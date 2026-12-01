@@ -91,6 +91,55 @@ pub fn update_atmosphere(
     }
 }
 
+// ----------------------------------------------------------------- globe
+
+#[derive(Clone, Debug, ShaderType)]
+pub struct GlobeUniform {
+    /// Toward the sun; w = sun intensity.
+    pub sun: Vec4,
+    /// Camera position; w = ambient light.
+    pub camera: Vec4,
+    /// x terrain layer, y bump strength, z colour detail, w noise seed.
+    pub params: Vec4,
+}
+
+/// The planet surface: simulation colours plus per-pixel fractal detail.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct GlobeMaterial {
+    #[uniform(0)]
+    pub data: GlobeUniform,
+}
+
+impl Default for GlobeMaterial {
+    fn default() -> Self {
+        GlobeMaterial {
+            data: GlobeUniform { sun: Vec4::new(1.0, 0.0, 0.0, 3.0), camera: Vec4::ZERO, params: Vec4::new(1.0, 1.0, 1.0, 0.0) },
+        }
+    }
+}
+
+impl Material for GlobeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/globe.wgsl".into()
+    }
+}
+
+pub fn update_globe_material(
+    mut materials: ResMut<Assets<GlobeMaterial>>,
+    camera: Query<&Transform, With<Camera3d>>,
+    sun: Query<&Transform, With<Sun>>,
+    day: Res<crate::DayNight>,
+    latest: Res<crate::ui::Latest>,
+) {
+    let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
+    let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
+    for (_, m) in materials.iter_mut() {
+        m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
+        m.data.camera = cam.translation.extend(if day.on { 0.025 } else { 0.3 });
+        m.data.params.x = if terrain { 1.0 } else { 0.0 };
+    }
+}
+
 // ------------------------------------------------------------ night glow
 
 #[derive(Clone, Debug, ShaderType)]
