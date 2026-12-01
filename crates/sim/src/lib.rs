@@ -4,6 +4,7 @@
 pub mod bench;
 pub mod climate;
 pub mod erosion;
+pub mod gyre;
 pub mod knobs;
 pub mod mesh;
 pub mod noise;

@@ -23,6 +23,7 @@ use std::f64::consts::PI;
 
 use rayon::prelude::*;
 
+use crate::gyre::{GyreParams, GyreSolver};
 use crate::mesh::{Mesh, V3, cross, dot, normalize, scale, sub};
 
 pub const SECONDS_PER_YEAR: f64 = 3.156e7;
@@ -150,6 +151,19 @@ pub struct ClimateParams {
     pub ocean_step_days: f64,
     /// Ocean iterations per climate update (scaled up for spin-up).
     pub ocean_iterations: usize,
+    /// Wind-driven gyres (Stommel): width of western boundary currents.
+    pub gyre_boundary_width_km: f64,
+    /// Depth of the wind-driven layer.
+    pub gyre_depth_m: f64,
+    pub air_density_kg_m3: f64,
+    pub seawater_density_kg_m3: f64,
+    /// Wind-stress drag coefficient (~1.3e-3).
+    pub wind_drag_coefficient: f64,
+    /// Icosphere level of the coarse gyre grid (gyres are basin-scale).
+    pub gyre_level: u32,
+    /// Gyre solver iterations per climate update (scaled up for spin-up).
+    pub gyre_iterations: usize,
+    pub gyre_relaxation: f64,
 
     // --- Dust (aeolian transport) ---
     /// Emission per (m/s above threshold)³ from bare, dry, ice-free land, m/yr.
@@ -247,6 +261,14 @@ impl Default for ClimateParams {
             maritime_passes: 3,
             ocean_step_days: 10.0,
             ocean_iterations: 8,
+            gyre_boundary_width_km: 300.0,
+            gyre_depth_m: 500.0,
+            air_density_kg_m3: 1.2,
+            seawater_density_kg_m3: 1025.0,
+            wind_drag_coefficient: 1.3e-3,
+            gyre_level: 5,
+            gyre_iterations: 50,
+            gyre_relaxation: 0.8,
 
             dust_emission: 4e-7,
             dust_threshold_m_s: 4.0,
@@ -369,6 +391,29 @@ fn smooth(mesh: &Mesh, f: &mut Vec<f64>, passes: u32, scratch: &mut Vec<f64>) {
     }
 }
 
+/// Where a cell's air or water was one time step ago: the mesh triangle
+/// and interpolation weights at the upstream point. Winds and currents are
+/// fixed within a climate update, so this is traced once and reused by
+/// every iteration (the main cost of semi-Lagrangian advection).
+type Stencil = ([u32; 3], [f64; 3]);
+
+fn upstream_stencil(mesh: &Mesh, east: &[V3], north: &[V3], vel: &[[f64; 2]], dt: f64, radius_m: f64) -> Vec<Stencil> {
+    (0..mesh.len())
+        .into_par_iter()
+        .map(|i| {
+            let v3 = [0, 1, 2].map(|k| east[i][k] * vel[i][0] + north[i][k] * vel[i][1]);
+            let upstream = normalize(sub(mesh.pos[i], scale(v3, dt / radius_m)));
+            let (v, loc) = mesh.locate(upstream, i as u32);
+            loc.unwrap_or(([v; 3], [1.0, 0.0, 0.0]))
+        })
+        .collect()
+}
+
+#[inline]
+fn sample(s: &Stencil, f: &[f64]) -> f64 {
+    s.1[0] * f[s.0[0] as usize] + s.1[1] * f[s.0[1] as usize] + s.1[2] * f[s.0[2] as usize]
+}
+
 pub struct Climate {
     /// Annual-mean surface air temperature, °C.
     pub temperature_c: Vec<f64>,
@@ -411,6 +456,10 @@ pub struct Climate {
     pub dust_source_m_yr: Vec<f64>,
     pub dust_deposition_m_yr: Vec<f64>,
     dust_load: Vec<f64>,
+    /// Geostrophic gyre velocity [east, north], m/s (part of `current`).
+    pub gyre_current: Vec<[f64; 2]>,
+    gyres: Option<GyreSolver>,
+    wind_stencil: Vec<Stencil>,
 }
 
 impl Climate {
@@ -451,6 +500,9 @@ impl Climate {
             dust_source_m_yr: vec![0.0; n],
             dust_deposition_m_yr: vec![0.0; n],
             dust_load: vec![0.0; n],
+            gyre_current: vec![[0.0; 2]; n],
+            gyres: None,
+            wind_stencil: Vec::new(),
         }
     }
 
@@ -470,11 +522,33 @@ impl Climate {
         self.energy_balance(p, mesh, h, sea);
         self.terrain(mesh, h, sea, radius_m);
         self.circulation(p, mesh, h, sea);
-        let ocean_iterations = iterations * p.ocean_iterations / p.iterations_per_step.max(1);
-        self.ocean(p, mesh, h, sea, radius_m, ocean_iterations.max(1));
+        self.wind_stencil = upstream_stencil(mesh, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
+        let scale_iters = |k: usize| (iterations * k / p.iterations_per_step.max(1)).max(1);
+        self.gyres_step(p, mesh, h, sea, radius_m, scale_iters(p.gyre_iterations));
+        self.ocean(p, mesh, h, sea, radius_m, scale_iters(p.ocean_iterations));
         self.moisture(p, mesh, h, sea, radius_m, iterations);
         self.update_vegetation(p, h, sea);
         self.dust(p, mesh, h, sea, radius_m, basin_depth, iterations);
+    }
+
+    /// Solve the wind-driven gyres on the coarse grid (built on first use).
+    fn gyres_step(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64, iterations: usize) {
+        let level = p.gyre_level.min(mesh.level);
+        if self.gyres.as_ref().is_none_or(|g| g.level != level) {
+            self.gyres = Some(GyreSolver::new(level, mesh, radius_m));
+        }
+        let gp = GyreParams {
+            rotation_hours: p.rotation_hours,
+            radius_m,
+            boundary_width_km: p.gyre_boundary_width_km,
+            depth_m: p.gyre_depth_m,
+            air_density: p.air_density_kg_m3,
+            water_density: p.seawater_density_kg_m3,
+            drag_coefficient: p.wind_drag_coefficient,
+            relaxation: p.gyre_relaxation,
+        };
+        let solver = self.gyres.as_mut().expect("built above");
+        self.gyre_current = solver.solve(mesh, h, sea, &self.wind, &self.east, &self.north, &gp, iterations);
     }
 
     /// Potential vegetation from water (precipitation) and warmth.
@@ -562,6 +636,11 @@ impl Climate {
                 })
                 .collect();
         }
+        // Add the geostrophic gyre flow to the Ekman drift.
+        for (c, g) in cur.iter_mut().zip(&self.gyre_current) {
+            c[0] += g[0];
+            c[1] += g[1];
+        }
 
         // Equilibrium SST: zonal temperature, cooled where winds drive surface
         // water offshore and cold water wells up (Ekman transport is 90° from
@@ -584,31 +663,31 @@ impl Climate {
         if self.sst.len() != n {
             self.sst = teq.clone();
         }
+        // Upstream stencils, renormalized over ocean cells only: land
+        // temperatures (cold peaks!) must not leak into the sea. All-land
+        // stencils get zero weight and fall back to equilibrium.
+        let stencil: Vec<Stencil> = upstream_stencil(mesh, east, north, &cur, dt, radius_m)
+            .into_par_iter()
+            .map(|(t, mut w)| {
+                for k in 0..3 {
+                    if h[t[k] as usize] > sea {
+                        w[k] = 0.0;
+                    }
+                }
+                let s = w[0] + w[1] + w[2];
+                if s > 1e-9 { (t, w.map(|x| x / s)) } else { (t, [0.0; 3]) }
+            })
+            .collect();
         for _ in 0..iterations {
             let src = &self.sst;
             let next: Vec<f64> = (0..n)
                 .into_par_iter()
                 .map(|i| {
-                    if h[i] > sea {
+                    let s = &stencil[i];
+                    if h[i] > sea || s.1 == [0.0; 3] {
                         return teq[i];
                     }
-                    let upstream = normalize(sub(mesh.pos[i], scale(to3(i, cur[i]), dt / radius_m)));
-                    let (v, loc) = mesh.locate(upstream, i as u32);
-                    // Interpolate from ocean cells only; land temperatures
-                    // (cold peaks!) must not leak into the sea.
-                    let (mut sum, mut wsum) = (0.0, 0.0);
-                    let cells: [(usize, f64); 3] = match loc {
-                        Some((t, w)) => [0, 1, 2].map(|k| (t[k] as usize, w[k])),
-                        None => [(v as usize, 1.0), (v as usize, 0.0), (v as usize, 0.0)],
-                    };
-                    for (c, w) in cells {
-                        if h[c] <= sea {
-                            sum += w * src[c];
-                            wsum += w;
-                        }
-                    }
-                    let adv = if wsum > 1e-9 { sum / wsum } else { teq[i] };
-                    teq[i] + (adv - teq[i]) * keep
+                    teq[i] + (sample(s, src) - teq[i]) * keep
                 })
                 .collect();
             self.sst = next;
@@ -660,20 +739,14 @@ impl Climate {
         let settle = 1.0 / (p.dust_settling_days * 86400.0).max(1.0);
         let trap = 1.0 / (p.dust_basin_trap_days * 86400.0).max(1.0);
         let relax = p.precip_relaxation.clamp(0.0, 1.0);
+        let _ = (mesh, radius_m);
         for _ in 0..iterations {
-            let (src, east, north, precip, source) =
-                (&self.dust_load, &self.east, &self.north, &self.precip_m_yr, &self.dust_source_m_yr);
+            let (src, precip, source, stencil) =
+                (&self.dust_load, &self.precip_m_yr, &self.dust_source_m_yr, &self.wind_stencil);
             let (load, dep): (Vec<f64>, Vec<f64>) = (0..n)
                 .into_par_iter()
                 .map(|i| {
-                    let v3 = [0, 1, 2].map(|k| east[i][k] * wind[i][0] + north[i][k] * wind[i][1]);
-                    let upstream = normalize(sub(mesh.pos[i], scale(v3, dt / radius_m)));
-                    let (v, loc) = mesh.locate(upstream, i as u32);
-                    let adv: f64 = match loc {
-                        Some((t, w)) => (0..3).map(|k| w[k] * src[t[k] as usize]).sum(),
-                        None => src[v as usize],
-                    };
-                    let l = adv + source[i] / SECONDS_PER_YEAR * dt;
+                    let l = sample(&stencil[i], src) + source[i] / SECONDS_PER_YEAR * dt;
                     let basin = basin_depth.is_some_and(|b| b[i] > p.dust_basin_min_depth_m);
                     let rate = settle + p.dust_washout * precip[i] / 86400.0 + if basin { trap } else { 0.0 };
                     let d = l * (1.0 - (-rate * dt).exp());
@@ -890,24 +963,20 @@ impl Climate {
         let tau_e = p.evap_timescale_days * 86400.0;
         let tau_c = p.condensation_timescale_hours * 3600.0;
 
+        let _ = (mesh, radius_m);
+        // Saturation is fixed within the update; compute it once.
+        let saturation: Vec<f64> = self.temperature_c.par_iter().map(|&t| p.saturation_kg_m2(t)).collect();
         for _ in 0..iterations {
-            let src = &self.moisture;
-            let (east, north, wind, temp) = (&self.east, &self.north, &self.wind, &self.temperature_c);
+            let (src, stencil) = (&self.moisture, &self.wind_stencil);
             let (circ, up, land_evap, sst_anom) = (&self.circulation, &self.upslope_m_s, &self.land_evap, &self.sst_anomaly);
+            let saturation = &saturation;
             self.scratch_w
                 .par_iter_mut()
                 .zip(self.scratch_p.par_iter_mut())
                 .enumerate()
                 .for_each(|(i, (w_out, p_out))| {
-                    let pos = mesh.pos[i];
-                    let v3 = [0, 1, 2].map(|k| east[i][k] * wind[i][0] + north[i][k] * wind[i][1]);
-                    let upstream = normalize(sub(pos, scale(v3, dt / radius_m)));
-                    let (v, loc) = mesh.locate(upstream, i as u32);
-                    let w_adv = match loc {
-                        Some((t, wt)) => (0..3).map(|k| wt[k] * src[t[k] as usize]).sum(),
-                        None => src[v as usize],
-                    };
-                    let sat = p.saturation_kg_m2(temp[i]);
+                    let w_adv = sample(&stencil[i], src);
+                    let sat = saturation[i];
                     let evap = if h[i] > sea {
                         land_evap[i]
                     } else {

@@ -147,6 +147,14 @@ knobs! {
     "numerics.maritime_passes": climate.maritime_passes, "", [0.0, 50.0], Numerics, "How far inland SST influence spreads, in passes.";
     "numerics.ocean_step": climate.ocean_step_days, "days", [0.1, 365.0], Numerics, "Pseudo-time step of the SST solver.";
     "numerics.ocean_iterations": climate.ocean_iterations, "", [1.0, 500.0], Numerics, "SST iterations per climate update.";
+    "ocean.boundary_current_width": climate.gyre_boundary_width_km, "km", [10.0, 5000.0], Ocean, "Width of western boundary currents (sets gyre friction).";
+    "ocean.wind_layer_depth": climate.gyre_depth_m, "m", [10.0, 6000.0], Ocean, "Depth of the wind-driven layer.";
+    "ocean.seawater_density": climate.seawater_density_kg_m3, "kg/m³", [500.0, 2000.0], Ocean, "Seawater density for wind-driven flow.";
+    "atmosphere.air_density": climate.air_density_kg_m3, "kg/m³", [0.01, 100.0], Atmosphere, "Surface air density (wind stress).";
+    "atmosphere.wind_drag": climate.wind_drag_coefficient, "", [0.0, 0.01], Atmosphere, "Wind-stress drag coefficient on the sea.";
+    "numerics.gyre_level": climate.gyre_level, "", [2.0, 8.0], Numerics, "Icosphere level of the coarse gyre grid.";
+    "numerics.gyre_iterations": climate.gyre_iterations, "", [1.0, 10000.0], Numerics, "Gyre solver iterations per climate update.";
+    "numerics.gyre_relaxation": climate.gyre_relaxation, "", [0.05, 1.0], Numerics, "Damping of gyre solver updates.";
     "surface.erodibility": k_fluvial, "m^(1-3m)/yr", [0.0, 1.0e-2], Surface, "Stream-power K: how easily rivers cut rock.";
     "surface.discharge_exponent": m_exp, "", [0.1, 1.0], Surface, "Stream-power m.";
     "surface.hillslope_diffusivity": kappa_m2_per_yr, "m²/yr", [0.0, 1.0e4], Surface, "Soil creep at the reference grid spacing.";

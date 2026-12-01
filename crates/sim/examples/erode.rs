@@ -32,6 +32,12 @@ fn report(world: &World) {
         s.global_mean_temp_c,
         s.mean_land_precip_m_yr,
     );
+    let speed = |v: &[[f64; 2]]| v.iter().map(|v| v[0].hypot(v[1])).fold(0.0, f64::max);
+    println!(
+        "    ocean: max current {:.2} m/s (gyre part {:.2} m/s)",
+        speed(&world.climate.current),
+        speed(&world.climate.gyre_current)
+    );
     let t = &world.plates;
     println!(
         "    crust cells: lost to collision {}, lost to gaps {}, gained by arcs {}",
@@ -103,5 +109,16 @@ fn main() {
         dt / 1e3,
         stepping,
         stepping.as_secs_f64() * 1e3 / steps as f64
+    );
+    let tm = world.timings;
+    let per = |d: Duration| d.as_secs_f64() * 1e3 / steps as f64;
+    println!(
+        "  per step: crust {:.1} | surface {:.1} | isostasy {:.1} | tectonics {:.1} | climate {:.1} | routing {:.1} ms",
+        per(tm.crust),
+        per(tm.surface),
+        per(tm.isostasy),
+        per(tm.tectonics),
+        per(tm.climate),
+        per(tm.routing)
     );
 }

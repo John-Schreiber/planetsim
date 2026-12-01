@@ -1,5 +1,7 @@
 //! The planet state and its time step.
 
+use std::time::{Duration, Instant};
+
 use rayon::prelude::*;
 
 use crate::climate::{Climate, ClimateParams};
@@ -133,6 +135,17 @@ impl Default for Params {
     }
 }
 
+/// Wall time spent in each phase of `World::step`, accumulated.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Timings {
+    pub crust: Duration,
+    pub surface: Duration,
+    pub isostasy: Duration,
+    pub tectonics: Duration,
+    pub climate: Duration,
+    pub routing: Duration,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Stats {
     pub land_fraction: f64,
@@ -171,6 +184,7 @@ pub struct World {
     /// Net thickness added (+) or removed (−) by surface processes, m. Rides
     /// with the crust and is compensated flexurally.
     pub surface_load: Vec<f64>,
+    pub timings: Timings,
     surface_change: Vec<f64>,
     pre_incision: Vec<f64>,
     /// Sediment carried past the shelf into the deep ocean, m³ (cumulative).
@@ -254,6 +268,7 @@ impl World {
             erosive_floor: vec![0.0; n],
             scratch: Vec::new(),
             surface_load: vec![0.0; n],
+            timings: Timings::default(),
             surface_change: vec![0.0; n],
             pre_incision: vec![0.0; n],
             sediment_to_deep_ocean_m3: 0.0,
@@ -311,6 +326,13 @@ impl World {
     /// 6. The climate updates on its own schedule.
     /// 7. Water is re-routed, so `flow` always matches the current surface.
     pub fn step(&mut self, dt: f64) {
+        let mut clock = Instant::now();
+        let mut lap = |slot: &mut Duration| {
+            let now = Instant::now();
+            *slot += now - clock;
+            clock = now;
+        };
+        let mut timings = self.timings;
         let p = &self.params;
         let tp = &p.tectonics;
         let (s_crit, kappa) = self.scaled_surface();
@@ -336,6 +358,7 @@ impl World {
         }
         Self::crustal_flow(&self.mesh, tp, sea, &mut self.elevation, &mut self.plates.thickness_m, &self.plates.continental, dt);
         self.surface_change.copy_from_slice(&self.elevation);
+        lap(&mut timings.crust);
 
         self.pre_incision.copy_from_slice(&self.elevation);
         erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, p.m_exp, dt);
@@ -357,6 +380,7 @@ impl World {
         let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
         erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
         erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
+        lap(&mut timings.surface);
 
         // Surface loads: material removed or added changes crustal thickness,
         // and is tracked separately as the surface load S.
@@ -408,6 +432,7 @@ impl World {
                 *h += (target - *h) * frac;
             });
         }
+        lap(&mut timings.isostasy);
 
         self.tectonic_clock_yr += dt;
         if p.tectonics.plate_count > 0 && self.tectonic_clock_yr >= p.tectonics.step_yr {
@@ -447,12 +472,17 @@ impl World {
             }
         }
 
+        lap(&mut timings.tectonics);
+
         self.steps += 1;
         if self.steps % self.params.climate_every_steps.max(1) as u64 == 0 {
             let iterations = self.params.climate.iterations_per_step;
             self.update_climate(iterations);
         }
+        lap(&mut timings.climate);
         self.route();
+        lap(&mut timings.routing);
+        self.timings = timings;
         self.time_yr += dt;
     }
 
