@@ -1,0 +1,118 @@
+# planetsim
+
+A planet-scale god game in the spirit of SimEarth. Plates, climate, rivers and
+life run as a physical simulation on a geodesic globe; you turn the knobs and
+watch what happens over millions of years. Design notes are in
+[DESIGN.md](DESIGN.md).
+
+## Build and run
+
+Needs a Rust toolchain (edition 2024) and a GPU with Vulkan, DX12 or Metal.
+
+```sh
+cargo run --release -p app              # default planet: level 6, seed 1
+cargo run --release -p app -- 7 42      # level 7, seed 42
+```
+
+Or build once and run the binary directly:
+
+```sh
+cargo build --release -p app
+target/release/app [LEVEL] [SEED]
+```
+
+Shaders and fonts are compiled into the binary, so it runs from any folder.
+
+| Argument | Default | Meaning |
+|----------|---------|---------|
+| `LEVEL`  | 6       | Mesh subdivision level. Cells = 10·4^LEVEL + 2 (level 6 is about 41k cells). Each step up costs roughly 4× as much. |
+| `SEED`   | 1       | World seed. The same level and seed always give the same planet. |
+
+To pick a level for your machine, run
+`cargo run --release -p sim --example bench`.
+
+## Controls
+
+Press **H** in the window to show or hide the key list.
+
+**View**
+
+| Key | Action |
+|-----|--------|
+| drag | rotate the globe |
+| scroll | zoom |
+| Z / Home | reset the view |
+| O | auto-rotate on/off |
+| D | day/night lighting on/off |
+| − / = | less / more relief exaggeration |
+| 1–6 | layer: terrain, rain, temperature, plates, fertility, life |
+| F | flow particles: off → wind → ocean currents |
+| Tab | tree of life |
+| K | knobs panel |
+| H | key help |
+
+**Time**
+
+| Key | Action |
+|-----|--------|
+| space | pause / resume |
+| [ / ] | halve / double game speed (starts at 1 Myr/s) |
+
+**Planet** (each key raises the knob; hold **Shift** to lower it)
+
+| Key | Knob |
+|-----|------|
+| R | rotation rate |
+| C | CO₂ |
+| T | axial tilt |
+| S | sunlight (solar constant) |
+| P | mantle plume rate |
+| W | ocean water volume |
+| B | bombardment (impact) rate |
+| V | mantle vigor |
+| N | nitrogen (air pressure) |
+
+**Events and restarts**
+
+| Key | Action |
+|-----|--------|
+| I | a 50 km asteroid impact somewhere (Shift+I: a comet) |
+| Backspace | restart this seed, keeping the knobs |
+| Enter | new planet with a new seed |
+| L | new planet with the next starting biosphere: lifeless, primordial, modern |
+
+## The screen
+
+- **Top:** time, speed, layer and seed.
+- **Left:** planet vitals (climate, sea, air, carbon), forecast fans, and the
+  knobs panel (K).
+- **Right:** life (lineages, biomass, gases, most abundant) and the event log.
+- **Bottom right:** the tree of life (Tab).
+
+## Files it writes
+
+- `out/viewer.jsonl`: one JSON line per second of frame times, simulation
+  pace and planet vitals, plus life events. Useful for debugging; `tail` it.
+  The path is fixed to this repo at build time.
+
+`PLANETSIM_NOVSYNC=1` renders without vsync, for profiling.
+
+## Headless tools
+
+The simulation crate runs without a window. Each example documents its
+arguments at the top of its file in [crates/sim/examples/](crates/sim/examples/):
+
+| Example | What it does |
+|---------|--------------|
+| `bench` | picks a mesh level for this machine |
+| `erode` | coupled run that exports terrain, rain, temperature and plate maps to `out/` |
+| `life` | runs evolution and prints the event log and top lineages |
+| `forecast` | times a forecast ensemble |
+| `compare` | compares land hypsometry across seeds against Earth's |
+| `scenario` | exports or loads a scenario folder |
+| `earth_import` | builds the "Earth today" scenario from ETOPO 2022 |
+
+```sh
+cargo run --release -p sim --example life -- 6 1 500
+cargo test -p sim
+```

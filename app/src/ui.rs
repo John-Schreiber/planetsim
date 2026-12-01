@@ -109,10 +109,12 @@ pub struct TreePanel;
 #[derive(Component)]
 pub struct EventsPanel;
 
-pub fn spawn_ui(mut commands: Commands, assets: Res<AssetServer>, mut images: ResMut<Assets<Image>>) {
+pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, mut images: ResMut<Assets<Image>>) {
+    // Built into the binary, so the exe runs from anywhere.
+    let mut font = |bytes: &[u8]| font_assets.add(Font::from_bytes(bytes.to_vec()));
     let fonts = UiFonts {
-        regular: assets.load("fonts/MonaspaceNeon-Regular.otf"),
-        bold: assets.load("fonts/MonaspaceNeon-SemiBold.otf"),
+        regular: font(include_bytes!("../assets/fonts/MonaspaceNeon-Regular.otf")),
+        bold: font(include_bytes!("../assets/fonts/MonaspaceNeon-SemiBold.otf")),
     };
     let mut canvas = |w: u32, h: u32| {
         images.add(Image::new(

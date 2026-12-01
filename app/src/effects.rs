@@ -14,6 +14,9 @@ use crate::{Globe, Sun, to_bevy};
 /// result registered under a fixed handle. (Built in: edit, then rebuild.)
 pub const GLOBE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("5b0c4f4e-6c3e-4a8e-9a57-2f1e0d6c9b11");
 pub const GLOW_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8d2a7b39-1f64-4c0e-b6a2-73e5c4d1a822");
+/// The atmosphere shader needs no noise; it is built in the same way so the
+/// binary has no files to find at run time.
+pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("c3e91f27-4b5d-4a08-8f6e-1d2b7a9c5e33");
 const NOISE_WGSL: &str = include_str!("../assets/shaders/noise.wgsl");
 
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
@@ -24,6 +27,10 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
         let _ = shaders.insert(&handle, bevy::shader::Shader::from_wgsl(format!("{NOISE_WGSL}
 {body}"), path));
     }
+    let _ = shaders.insert(
+        &ATMOSPHERE_SHADER,
+        bevy::shader::Shader::from_wgsl(include_str!("../assets/shaders/atmosphere.wgsl"), "shaders/atmosphere.wgsl"),
+    );
 }
 
 // ------------------------------------------------------------- atmosphere
@@ -51,7 +58,7 @@ pub struct AtmosphereMaterial {
 
 impl Material for AtmosphereMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/atmosphere.wgsl".into()
+        ShaderRef::Handle(ATMOSPHERE_SHADER)
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
