@@ -100,6 +100,84 @@ pub const NO_CHANGE: OnGain = OnGain {
     dispersal_mul: 1.0,
 };
 
+/// What carrying an innovation does to capacity and to the planet. The
+/// evolution code checks effects, never innovation names, so a new trait
+/// can reuse any effect without code. Each effect is one rule in
+/// `capacity()` or `feedbacks()`; the ones marked *hook* own state or
+/// physics of their own (see DESIGN.md, "Escape hatch: named hooks").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Effect {
+    /// Chemical energy in anoxic water (`life.methanogen_energy`), and the
+    /// methane feedback. *Hook: CH4.*
+    AnoxicEnergy,
+    /// Producers lose less light to ice (`life.dark_ice_shading`).
+    IceAlgae,
+    /// Oxygenic yield (`life.oxygenic_gain`, photorespiration) and the O2
+    /// feedback. *Hook: O2.*
+    Oxygenic,
+    /// Land producers without it are mats (`life.mat_yield`), for capacity
+    /// and for land cover.
+    Rooted,
+    /// Land producers grow tall (`life.lignin_gain`) and make wood. *Hook:
+    /// wood and coal.*
+    Canopy,
+    /// Consumers gain from oxygen (`life.respiration_gain`), and oxygen no
+    /// longer poisons.
+    Respiration,
+    /// Consumers eat soil and sediment (`life.burrow_food`), and loosen it
+    /// (`life.burrow_erodibility`).
+    Burrowing,
+    /// Land consumers eat wood (`life.wood_food`) and clear it. *Hook: wood.*
+    WoodEating,
+    /// More capacity on infertile ground (`life.rock_mining`), and faster
+    /// weathering (`life.rock_weathering`).
+    RockMining,
+    /// Wider cold side of the niche (`life.antifreeze_tolerance`).
+    ColdTolerance,
+    /// Complex life: more capacity with enough oxygen (`life.complex_gain`)
+    /// and little gene sharing (`life.complex_transfer`).
+    Complex,
+    /// Less predation (`life.shell_defense`); in the sea, carbonate burial.
+    Armor,
+    /// Shapes its surroundings (`life.tool_gain`). Counted as tool users.
+    NicheConstruction,
+}
+
+impl Effect {
+    pub const fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
+
+/// Effects of every innovation, indexed like `TREE`.
+pub const EFFECT_MASKS: [u32; INNOVATIONS] = {
+    let mut m = [0u32; INNOVATIONS];
+    let mut k = 0;
+    while k < INNOVATIONS {
+        let fx = TREE[k].effects;
+        let mut j = 0;
+        while j < fx.len() {
+            m[k] |= fx[j].bit();
+            j += 1;
+        }
+        k += 1;
+    }
+    m
+};
+
+/// The effects a set of innovations carries.
+pub fn effects_of(innov: u32) -> u32 {
+    let mut fx = 0;
+    let mut bits = innov;
+    while bits != 0 {
+        let k = bits.trailing_zeros() as usize;
+        fx |= EFFECT_MASKS[k];
+        bits &= bits - 1;
+    }
+    fx
+}
+
 /// How an innovation multiplies long-distance founder jumps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Jumps {
@@ -131,6 +209,8 @@ pub struct InnovationSpec {
     /// negative value is a ceiling (darkens), a positive one a floor.
     pub transfer_pigment: Option<f64>,
     pub jumps: Jumps,
+    /// What carrying it does (see `Effect`).
+    pub effects: &'static [Effect],
     /// Event text the first time it appears ("first life on land").
     pub milestone: Option<&'static str>,
 }
@@ -147,9 +227,11 @@ const BASE: InnovationSpec = InnovationSpec {
     gain: NO_CHANGE,
     transfer_pigment: None,
     jumps: Jumps::Normal,
+    effects: &[],
     milestone: None,
 };
 
+use Effect::*;
 use Signal::*;
 
 const fn gate_energy(e: Energy) -> Gate {
@@ -176,13 +258,13 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "oxygenic photosynthesis",
-        slug: "oxygenic",
+        slug: "oxygenic", effects: &[Oxygenic],
         requires: bit(PHOTOSYNTHESIS),
         pressure: sum(PHOTO, &[(Crowd, 1.0), (Infertile, 0.5)]),
         rarity: 0.5,
         ..BASE
     },
-    InnovationSpec { name: "oxygen respiration", slug: "respiration", upkeep: 0.97, pressure: sum(ANYONE, &[(Oxygen, 4.0)]), ..BASE },
+    InnovationSpec { name: "oxygen respiration", slug: "respiration", effects: &[Respiration], upkeep: 0.97, pressure: sum(ANYONE, &[(Oxygen, 4.0)]), ..BASE },
     InnovationSpec {
         name: "predation",
         slug: "predation",
@@ -194,7 +276,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "multicellularity",
-        slug: "multicellularity",
+        slug: "multicellularity", effects: &[Complex],
         requires: bit(RESPIRATION),
         upkeep: 0.9,
         founds: Rank::Order,
@@ -204,7 +286,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "hard parts",
-        slug: "hard_parts",
+        slug: "hard_parts", effects: &[Armor],
         requires: bit(MULTICELLULAR),
         upkeep: 0.9,
         pressure: sum(ANYONE, &[(Predation, 2.0)]),
@@ -230,16 +312,16 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "roots",
-        slug: "roots",
+        slug: "roots", effects: &[Rooted],
         requires: bit(DESICCATION) | bit(PHOTOSYNTHESIS),
         upkeep: 0.95,
         pressure: sum(LAND_PHOTO, &[(Arid, 1.0), (Crowd, 1.0)]),
         ..BASE
     },
-    InnovationSpec { name: "rock-dissolving chemistry", slug: "rock_dissolving", upkeep: 0.95, pressure: sum(ANYONE, &[(Infertile, 1.0)]), ..BASE },
+    InnovationSpec { name: "rock-dissolving chemistry", slug: "rock_dissolving", effects: &[RockMining], upkeep: 0.95, pressure: sum(ANYONE, &[(Infertile, 1.0)]), ..BASE },
     InnovationSpec {
         name: "antifreeze",
-        slug: "antifreeze",
+        slug: "antifreeze", effects: &[ColdTolerance],
         upkeep: 0.95,
         pressure: sum(ANYONE, &[(Cold, 2.0)]),
         gain: OnGain { tolerance_mul: 1.3, ..NO_CHANGE },
@@ -247,7 +329,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "dark pigment",
-        slug: "dark_pigment",
+        slug: "dark_pigment", effects: &[IceAlgae],
         requires: bit(PHOTOSYNTHESIS),
         upkeep: 0.98,
         pressure: sum(PHOTO, &[(Cold, 1.0), (Ice, 2.0)]),
@@ -267,7 +349,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "methanogenesis",
-        slug: "methanogenesis",
+        slug: "methanogenesis", effects: &[AnoxicEnergy],
         founds: Rank::Order,
         pressure: Pressure {
             gate: Gate { not_energy: Some(Energy::Photo), lacks: bit(RESPIRATION), ..ANYONE },
@@ -293,7 +375,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "burrowing",
-        slug: "burrowing",
+        slug: "burrowing", effects: &[Burrowing],
         requires: bit(MULTICELLULAR),
         upkeep: 0.95,
         pressure: sum(MULTI, &[(Predation, 1.0), (Cold, 0.3)]),
@@ -311,7 +393,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "lignin (wood)",
-        slug: "lignin",
+        slug: "lignin", effects: &[Canopy],
         requires: bit(ROOTS),
         upkeep: 0.95,
         founds: Rank::Order,
@@ -322,7 +404,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "lignin decay",
-        slug: "lignin_decay",
+        slug: "lignin_decay", effects: &[WoodEating],
         upkeep: 0.97,
         // Dead wood piling up is food nobody can eat yet.
         pressure: sum(Gate { habitat: Some(Habitat::Land), energy: Some(Energy::Hetero), ..ANYONE }, &[(Wood, 6.0)]),
@@ -330,7 +412,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "tool use",
-        slug: "tool_use",
+        slug: "tool_use", effects: &[NicheConstruction],
         requires: bit(MULTICELLULAR) | bit(DESICCATION),
         upkeep: 0.85,
         transferable: false,

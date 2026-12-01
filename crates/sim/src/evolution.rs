@@ -293,7 +293,7 @@ impl Default for EvolutionParams {
 // ------------------------------------------------------------ innovations
 
 pub use crate::traits::{INNOVATIONS, InnovationSpec, TREE, bit};
-use crate::traits::{Jumps, Pressure, Signal};
+use crate::traits::{Effect, Jumps, Pressure, Signal, effects_of};
 
 /// Indices into the hidden innovation tree.
 pub mod innov {
@@ -1349,7 +1349,11 @@ impl Evolution {
                 continue;
             }
             let split = self.time_myr - self.divergence(a.node, b.node);
-            let complex = if a.has(MULTICELLULAR) || b.has(MULTICELLULAR) { p.complex_transfer } else { 1.0 };
+            let complex = if (effects_of(a.innov) | effects_of(b.innov)) & Effect::Complex.bit() != 0 {
+                p.complex_transfer
+            } else {
+                1.0
+            };
             let rate = p.transfer_per_myr * complex * (-split / p.transfer_distance_myr.max(1e-6)).exp_d();
             for k in 0..INNOVATIONS {
                 let spec = &TREE[k];
@@ -1512,6 +1516,8 @@ impl Evolution {
         let mut t = LifeTotals::default();
         let total_area = 4.0 * std::f64::consts::PI;
         for l in &self.lineages {
+            let fx = effects_of(l.innov);
+            let has = |e: Effect| fx & e.bit() != 0;
             let photo = l.energy == Energy::Photo;
             let land = l.habitat == Habitat::Land;
             for r in 0..n {
@@ -1524,34 +1530,34 @@ impl Evolution {
                 if land {
                     t.land_biomass += x * a;
                     if photo {
-                        cover[r] += x * if l.has(ROOTS) { 1.0 } else { p.mat_yield };
+                        cover[r] += x * if has(Effect::Rooted) { 1.0 } else { p.mat_yield };
                     }
-                    if l.has(ROCK_DISSOLVING) {
+                    if has(Effect::RockMining) {
                         rock[r] += x;
                     }
-                    if photo && l.has(LIGNIN) {
+                    if photo && has(Effect::Canopy) {
                         wood[r] += x;
                     }
-                    if l.has(LIGNIN_DECAY) {
+                    if has(Effect::WoodEating) {
                         decomposers[r] += x;
                     }
-                    if l.has(TOOL_USE) {
+                    if has(Effect::NicheConstruction) {
                         t.tool_users += x * a;
                     }
                 }
                 if photo {
                     albedo[r] += x * l.pigment;
-                    if l.has(OXYGENIC) {
+                    if has(Effect::Oxygenic) {
                         t.oxygenic += x * a;
                     }
                 }
-                if l.has(METHANOGENESIS) {
+                if has(Effect::AnoxicEnergy) {
                     t.methanogens += x * a;
                 }
-                if !land && l.has(HARD_PARTS) {
+                if !land && has(Effect::Armor) {
                     t.shells += x * a;
                 }
-                if l.has(BURROWING) {
+                if has(Effect::Burrowing) {
                     burrow[r] += x;
                 }
             }
@@ -1689,6 +1695,8 @@ impl Evolution {
 #[allow(clippy::too_many_arguments)]
 fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
     let h = l.habitat as usize;
+    let fx = effects_of(l.innov);
+    let has = |e: Effect| fx & e.bit() != 0;
     let room = match l.habitat {
         Habitat::Sea => 1.0 - e.land,
         Habitat::Land => e.land,
@@ -1714,45 +1722,45 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
     let resource = match l.energy {
         Energy::Chemo => {
             let vent = if l.habitat == Habitat::Sea { p.vent_energy * e.vent } else { 0.0 };
-            let methane = if l.has(METHANOGENESIS) { p.methanogen_energy * anoxia } else { 0.0 };
+            let methane = if has(Effect::AnoxicEnergy) { p.methanogen_energy * anoxia } else { 0.0 };
             vent + p.rock_energy * (p.rock_floor + fert) + methane
         }
         Energy::Photo => {
-            let ice = if l.has(DARK_PIGMENT) { p.dark_ice_shading } else { p.ice_shading };
+            let ice = if has(Effect::IceAlgae) { p.dark_ice_shading } else { p.ice_shading };
             let mut y = e.light * (p.photo_floor + fert) * water * (1.0 - ice * e.ice);
-            if l.has(OXYGENIC) {
+            if has(Effect::Oxygenic) {
                 // Oxygen competes with CO2 at the carbon-fixing enzyme.
                 y *= p.oxygenic_gain / (1.0 + o2 / p.photorespiration_bar.max(1e-9));
             }
             if l.habitat == Habitat::Land {
                 y *= (-(o2 - p.fire_o2_bar).max(0.0) / p.fire_scale_bar.max(1e-9)).exp_d();
             }
-            if l.habitat == Habitat::Land && !l.has(ROOTS) {
+            if l.habitat == Habitat::Land && !has(Effect::Rooted) {
                 y *= p.mat_yield;
             }
-            if l.habitat == Habitat::Land && l.has(LIGNIN) {
+            if l.habitat == Habitat::Land && has(Effect::Canopy) {
                 y *= p.lignin_gain;
             }
             y
         }
         Energy::Hetero => {
-            let breath = if l.has(RESPIRATION) { 1.0 + p.respiration_gain * o2_ratio } else { 1.0 };
-            let soil = if l.has(BURROWING) { p.burrow_food } else { 1.0 };
+            let breath = if has(Effect::Respiration) { 1.0 + p.respiration_gain * o2_ratio } else { 1.0 };
+            let soil = if has(Effect::Burrowing) { p.burrow_food } else { 1.0 };
             // Decomposers that can break down lignin also eat wood.
-            let rot = if l.habitat == Habitat::Land && l.has(LIGNIN_DECAY) { p.wood_food * wood } else { 0.0 };
+            let rot = if l.habitat == Habitat::Land && has(Effect::WoodEating) { p.wood_food * wood } else { 0.0 };
             p.trophic_efficiency * (prod[h] + rot) * breath * soil
         }
     };
-    let rock = if l.has(ROCK_DISSOLVING) { 1.0 + p.rock_mining * (1.0 - fert) } else { 1.0 };
+    let rock = if has(Effect::RockMining) { 1.0 + p.rock_mining * (1.0 - fert) } else { 1.0 };
     // Thermal fit; antifreeze widens the cold side.
     let dt = temp - l.t_opt;
-    let tol = if dt < 0.0 && l.has(ANTIFREEZE) { l.t_tol * p.antifreeze_tolerance } else { l.t_tol };
+    let tol = if dt < 0.0 && has(Effect::ColdTolerance) { l.t_tol * p.antifreeze_tolerance } else { l.t_tol };
     let thermal = (-0.5 * (dt / tol).powi(2)).exp_d()
         * (p.reference_tolerance_k / l.t_tol.max(1e-6)).powf_d(p.generalist_cost).min(1.5);
-    let poison = if l.has(RESPIRATION) { 1.0 } else { 1.0 / (1.0 + o2 / p.o2_poison_bar.max(1e-9)) };
-    let complex = if l.has(MULTICELLULAR) { p.complex_gain * (o2 / p.complex_o2_bar.max(1e-9)).min(1.0) } else { 1.0 };
+    let poison = if has(Effect::Respiration) { 1.0 } else { 1.0 / (1.0 + o2 / p.o2_poison_bar.max(1e-9)) };
+    let complex = if has(Effect::Complex) { p.complex_gain * (o2 / p.complex_o2_bar.max(1e-9)).min(1.0) } else { 1.0 };
     let eaten = if l.energy != Energy::Hetero && prod[h] + het[h] > 0.0 {
-        let defense = if l.has(HARD_PARTS) { p.shell_defense } else { 1.0 };
+        let defense = if has(Effect::Armor) { p.shell_defense } else { 1.0 };
         1.0 - p.predation * defense * het[h] / (prod[h] + het[h])
     } else {
         1.0
@@ -1764,7 +1772,7 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
         }
     }
     let form = if l.converged.is_some() { 1.0 + p.attractor_bonus } else { 1.0 };
-    let tools = if l.has(TOOL_USE) { p.tool_gain } else { 1.0 };
+    let tools = if has(Effect::NicheConstruction) { p.tool_gain } else { 1.0 };
     (tools * resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
 }
 
