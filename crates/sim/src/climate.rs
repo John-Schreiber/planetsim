@@ -112,8 +112,56 @@ pub struct ClimateParams {
     /// Potential evapotranspiration, m/yr per K above `pet_zero_c`.
     pub pet_per_k: f64,
     pub pet_zero_c: f64,
-    /// Shape parameter of Fu's Budyko curve (~2.6).
+    /// Shape parameter of Fu's Budyko curve for bare ground (~2.0).
     pub budyko_w: f64,
+    /// Budyko shape under full vegetation (deep roots evaporate more; ~3.5).
+    pub budyko_w_vegetated: f64,
+    /// Open-water (lake) evaporation relative to potential evapotranspiration.
+    pub lake_evaporation_factor: f64,
+
+    // --- Vegetation ---
+    /// Water limit: cover rises as 1 − exp(−P / scale).
+    pub vegetation_precip_scale_m_yr: f64,
+    /// Temperature limit: cover ramps from this temperature over `vegetation_temp_range_k`.
+    pub vegetation_min_temp_c: f64,
+    pub vegetation_temp_range_k: f64,
+    /// Planetary albedo over fully vegetated land (`albedo_land` is bare ground).
+    pub albedo_vegetation: f64,
+    /// Dust emission scales with (1 − cover)^this.
+    pub vegetation_dust_exponent: f64,
+
+    // --- Ocean ---
+    /// Coriolis turning of the surface current from the wind (Ekman, ~45°).
+    pub ekman_turning_deg: f64,
+    /// Surface current speed per unit wind speed (~3 %).
+    pub current_wind_factor: f64,
+    pub current_smoothing_passes: u32,
+    /// Time for sea-surface temperature to forget where its water came from.
+    pub sst_relaxation_days: f64,
+    /// SST cooling per m/s of offshore Ekman transport at a coast (upwelling).
+    pub upwelling_k_per_m_s: f64,
+    /// Rain over the ocean scales by exp(this × SST anomaly): cold water
+    /// stabilizes the air above it.
+    pub sst_rain_sensitivity_per_k: f64,
+    /// Share of nearby SST anomaly felt by coastal land.
+    pub maritime_influence: f64,
+    /// How far inland the maritime influence reaches, in smoothing passes.
+    pub maritime_passes: u32,
+    pub ocean_step_days: f64,
+    /// Ocean iterations per climate update (scaled up for spin-up).
+    pub ocean_iterations: usize,
+
+    // --- Dust (aeolian transport) ---
+    /// Emission per (m/s above threshold)³ from bare, dry, ice-free land, m/yr.
+    pub dust_emission: f64,
+    pub dust_threshold_m_s: f64,
+    /// Time for dust to settle out of the air by gravity.
+    pub dust_settling_days: f64,
+    /// Rain washout: removal per day per m/yr of precipitation.
+    pub dust_washout: f64,
+    /// Time for dust to drop out over a closed basin (wind dies, dust trapped).
+    pub dust_basin_trap_days: f64,
+    pub dust_basin_min_depth_m: f64,
 
     // --- Numerics ---
     pub bands: usize,
@@ -136,7 +184,7 @@ impl Default for ClimateParams {
             co2_reference_ppm: 280.0,
             heat_diffusion: 0.44,
             albedo_ocean: 0.29,
-            albedo_land: 0.33,
+            albedo_land: 0.36,
             albedo_ice: 0.62,
             ice_temp_c: -10.0,
             lapse_k_per_km: 6.5,
@@ -179,7 +227,33 @@ impl Default for ClimateParams {
 
             pet_per_k: 0.065,
             pet_zero_c: -2.0,
-            budyko_w: 2.6,
+            budyko_w: 2.0,
+            budyko_w_vegetated: 3.5,
+            lake_evaporation_factor: 1.3,
+
+            vegetation_precip_scale_m_yr: 0.5,
+            vegetation_min_temp_c: -5.0,
+            vegetation_temp_range_k: 15.0,
+            albedo_vegetation: 0.30,
+            vegetation_dust_exponent: 2.0,
+
+            ekman_turning_deg: 45.0,
+            current_wind_factor: 0.03,
+            current_smoothing_passes: 4,
+            sst_relaxation_days: 120.0,
+            upwelling_k_per_m_s: 25.0,
+            sst_rain_sensitivity_per_k: 0.08,
+            maritime_influence: 0.6,
+            maritime_passes: 3,
+            ocean_step_days: 10.0,
+            ocean_iterations: 8,
+
+            dust_emission: 4e-7,
+            dust_threshold_m_s: 4.0,
+            dust_settling_days: 5.0,
+            dust_washout: 0.5,
+            dust_basin_trap_days: 0.25,
+            dust_basin_min_depth_m: 1.0,
 
             bands: 90,
             ebm_iterations: 8,
@@ -195,14 +269,26 @@ impl ClimateParams {
         self.saturation_ref_kg_m2 * (self.clausius_clapeyron_per_k * (t_c - self.saturation_ref_temp_c)).exp()
     }
 
-    /// Fraction of precipitation that evaporates (Fu's form of the Budyko curve).
-    pub fn et_fraction(&self, p_m_yr: f64, t_c: f64) -> f64 {
+    /// Fraction of precipitation that evaporates (Fu's form of the Budyko
+    /// curve). Vegetation shifts the curve toward more evaporation.
+    pub fn et_fraction(&self, p_m_yr: f64, t_c: f64, vegetation: f64) -> f64 {
         if p_m_yr <= 1e-9 {
             return 1.0;
         }
-        let pet = (self.pet_per_k * (t_c - self.pet_zero_c)).max(0.0);
-        let (phi, w) = (pet / p_m_yr, self.budyko_w);
+        let pet = self.pet_m_yr(t_c);
+        let w = self.budyko_w + (self.budyko_w_vegetated - self.budyko_w) * vegetation.clamp(0.0, 1.0);
+        let phi = pet / p_m_yr;
         (1.0 + phi - (1.0 + phi.powf(w)).powf(1.0 / w)).clamp(0.0, 1.0)
+    }
+
+    /// Potential evapotranspiration, m/yr.
+    pub fn pet_m_yr(&self, t_c: f64) -> f64 {
+        (self.pet_per_k * (t_c - self.pet_zero_c)).max(0.0)
+    }
+
+    /// Evaporation from open water (lakes), m/yr.
+    pub fn lake_evaporation_m_yr(&self, t_c: f64) -> f64 {
+        self.lake_evaporation_factor * self.pet_m_yr(t_c)
     }
 }
 
@@ -312,6 +398,19 @@ pub struct Climate {
     land_evap: Vec<f64>,
     scratch_w: Vec<f64>,
     scratch_p: Vec<f64>,
+    /// Vegetation cover, 0–1, set by water and warmth. Darkens land, raises
+    /// evapotranspiration, and holds down dust.
+    pub vegetation: Vec<f64>,
+    /// Ocean surface current [east, north], m/s.
+    pub current: Vec<[f64; 2]>,
+    /// Sea-surface temperature, °C (ocean cells).
+    pub sst: Vec<f64>,
+    /// SST minus the zonal energy-balance temperature, K (ocean cells).
+    pub sst_anomaly: Vec<f64>,
+    /// Dust lifted from the surface and laid down, m/yr of sediment.
+    pub dust_source_m_yr: Vec<f64>,
+    pub dust_deposition_m_yr: Vec<f64>,
+    dust_load: Vec<f64>,
 }
 
 impl Climate {
@@ -345,15 +444,247 @@ impl Climate {
             land_evap: vec![0.0; n],
             scratch_w: vec![0.0; n],
             scratch_p: vec![0.0; n],
+            vegetation: vec![0.5; n],
+            current: vec![[0.0; 2]; n],
+            sst: Vec::new(),
+            sst_anomaly: vec![0.0; n],
+            dust_source_m_yr: vec![0.0; n],
+            dust_deposition_m_yr: vec![0.0; n],
+            dust_load: vec![0.0; n],
         }
     }
 
-    /// Bring the climate into balance with the current terrain.
-    pub fn update(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64, iterations: usize) {
+    /// Bring the climate into balance with the current terrain. `basin_depth`
+    /// (closed-depression depth per cell, m) lets dust settle into basins.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        p: &ClimateParams,
+        mesh: &Mesh,
+        h: &[f64],
+        sea: f64,
+        radius_m: f64,
+        iterations: usize,
+        basin_depth: Option<&[f64]>,
+    ) {
         self.energy_balance(p, mesh, h, sea);
         self.terrain(mesh, h, sea, radius_m);
         self.circulation(p, mesh, h, sea);
+        let ocean_iterations = iterations * p.ocean_iterations / p.iterations_per_step.max(1);
+        self.ocean(p, mesh, h, sea, radius_m, ocean_iterations.max(1));
         self.moisture(p, mesh, h, sea, radius_m, iterations);
+        self.update_vegetation(p, h, sea);
+        self.dust(p, mesh, h, sea, radius_m, basin_depth, iterations);
+    }
+
+    /// Potential vegetation from water (precipitation) and warmth.
+    fn update_vegetation(&mut self, p: &ClimateParams, h: &[f64], sea: f64) {
+        let (precip, temp) = (&self.precip_m_yr, &self.temperature_c);
+        self.vegetation.par_iter_mut().enumerate().for_each(|(i, v)| {
+            *v = if h[i] <= sea || temp[i] < p.ice_temp_c {
+                0.0
+            } else {
+                let water = 1.0 - (-precip[i] / p.vegetation_precip_scale_m_yr.max(1e-6)).exp();
+                let warmth = ((temp[i] - p.vegetation_min_temp_c) / p.vegetation_temp_range_k.max(1e-6)).clamp(0.0, 1.0);
+                water * warmth
+            };
+        });
+    }
+
+    /// Wind-driven surface currents, sea-surface temperature with coastal
+    /// upwelling, and the maritime influence of SST on nearby land.
+    fn ocean(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64, iterations: usize) {
+        let n = mesh.len();
+        let spin = if p.rotation_hours < 0.0 { -1.0 } else { 1.0 };
+        let rot = |v: [f64; 2], a: f64| {
+            let (s, c) = a.sin_cos();
+            [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
+        };
+        let (east, north, lat, wind) = (&self.east, &self.north, &self.lat_deg, &self.wind);
+        let to3 = |k: usize, w: [f64; 2]| [0, 1, 2].map(|d| east[k][d] * w[0] + north[k][d] * w[1]);
+        // Coriolis turns water to the right in the north, left in the south.
+        let hemi = |i: usize| (if lat[i] >= 0.0 { 1.0 } else { -1.0 }) * spin;
+
+        // Offshore unit normal at coastal ocean cells.
+        let normal: Vec<[f64; 2]> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if h[i] > sea {
+                    return [0.0; 2];
+                }
+                let mut acc = [0.0; 3];
+                for &j in mesh.neighbors(i) {
+                    if h[j as usize] > sea {
+                        let d = sub(mesh.pos[i], mesh.pos[j as usize]);
+                        acc = [acc[0] + d[0], acc[1] + d[1], acc[2] + d[2]];
+                    }
+                }
+                let (x, y) = (dot(acc, east[i]), dot(acc, north[i]));
+                let l = (x * x + y * y).sqrt();
+                if l > 0.0 { [x / l, y / l] } else { [0.0; 2] }
+            })
+            .collect();
+
+        // Surface current: wind turned by Coriolis, steered along coasts.
+        let turn = p.ekman_turning_deg.to_radians();
+        let mut cur: Vec<[f64; 2]> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if h[i] > sea {
+                    return [0.0; 2];
+                }
+                let c = rot(wind[i], -hemi(i) * turn).map(|x| x * p.current_wind_factor);
+                let nn = normal[i];
+                let into = -(c[0] * nn[0] + c[1] * nn[1]);
+                if into > 0.0 { [c[0] + into * nn[0], c[1] + into * nn[1]] } else { c }
+            })
+            .collect();
+        for _ in 0..p.current_smoothing_passes {
+            let src = &cur;
+            cur = (0..n)
+                .into_par_iter()
+                .map(|i| {
+                    if h[i] > sea {
+                        return [0.0; 2];
+                    }
+                    let mut acc = to3(i, src[i]);
+                    let mut count = 1.0;
+                    for &j in mesh.neighbors(i) {
+                        let j = j as usize;
+                        if h[j] <= sea {
+                            let v = to3(j, src[j]);
+                            acc = [acc[0] + v[0], acc[1] + v[1], acc[2] + v[2]];
+                            count += 1.0;
+                        }
+                    }
+                    let acc = acc.map(|x| x / count);
+                    [dot(acc, east[i]), dot(acc, north[i])]
+                })
+                .collect();
+        }
+
+        // Equilibrium SST: zonal temperature, cooled where winds drive surface
+        // water offshore and cold water wells up (Ekman transport is 90° from
+        // the wind).
+        let teq: Vec<f64> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if h[i] > sea {
+                    return self.temperature_c[i];
+                }
+                let e = rot(wind[i], -hemi(i) * std::f64::consts::FRAC_PI_2).map(|x| x * p.current_wind_factor);
+                let offshore = (e[0] * normal[i][0] + e[1] * normal[i][1]).max(0.0);
+                self.temperature_c[i] - p.upwelling_k_per_m_s * offshore
+            })
+            .collect();
+
+        // Carry SST along the currents, relaxing toward equilibrium.
+        let dt = p.ocean_step_days * 86400.0;
+        let keep = (-dt / (p.sst_relaxation_days * 86400.0).max(1.0)).exp();
+        if self.sst.len() != n {
+            self.sst = teq.clone();
+        }
+        for _ in 0..iterations {
+            let src = &self.sst;
+            let next: Vec<f64> = (0..n)
+                .into_par_iter()
+                .map(|i| {
+                    if h[i] > sea {
+                        return teq[i];
+                    }
+                    let upstream = normalize(sub(mesh.pos[i], scale(to3(i, cur[i]), dt / radius_m)));
+                    let (v, loc) = mesh.locate(upstream, i as u32);
+                    // Interpolate from ocean cells only; land temperatures
+                    // (cold peaks!) must not leak into the sea.
+                    let (mut sum, mut wsum) = (0.0, 0.0);
+                    let cells: [(usize, f64); 3] = match loc {
+                        Some((t, w)) => [0, 1, 2].map(|k| (t[k] as usize, w[k])),
+                        None => [(v as usize, 1.0), (v as usize, 0.0), (v as usize, 0.0)],
+                    };
+                    for (c, w) in cells {
+                        if h[c] <= sea {
+                            sum += w * src[c];
+                            wsum += w;
+                        }
+                    }
+                    let adv = if wsum > 1e-9 { sum / wsum } else { teq[i] };
+                    teq[i] + (adv - teq[i]) * keep
+                })
+                .collect();
+            self.sst = next;
+        }
+
+        // Apply: the ocean takes its SST; coastal land feels part of the anomaly.
+        for i in 0..n {
+            self.sst_anomaly[i] = if h[i] <= sea { self.sst[i] - self.temperature_c[i] } else { 0.0 };
+        }
+        let mut spread = self.sst_anomaly.clone();
+        smooth(mesh, &mut spread, p.maritime_passes, &mut self.scratch_w);
+        for i in 0..n {
+            if h[i] <= sea {
+                self.temperature_c[i] = self.sst[i];
+            } else {
+                self.temperature_c[i] += p.maritime_influence * spread[i];
+            }
+        }
+        self.current = cur;
+    }
+
+    /// Aeolian transport: bare, dry, windy land loses dust, which rides the
+    /// wind and settles out by gravity, rain washout, and trapping in closed
+    /// basins (where it fills playas and makes loess downwind).
+    #[allow(clippy::too_many_arguments)]
+    fn dust(
+        &mut self,
+        p: &ClimateParams,
+        mesh: &Mesh,
+        h: &[f64],
+        sea: f64,
+        radius_m: f64,
+        basin_depth: Option<&[f64]>,
+        iterations: usize,
+    ) {
+        let n = mesh.len();
+        let (wind, veg, temp) = (&self.wind, &self.vegetation, &self.temperature_c);
+        self.dust_source_m_yr.par_iter_mut().enumerate().for_each(|(i, s)| {
+            *s = if h[i] <= sea || temp[i] < p.ice_temp_c {
+                0.0
+            } else {
+                let excess = (wind[i][0].hypot(wind[i][1]) - p.dust_threshold_m_s).max(0.0);
+                let bare = (1.0 - veg[i]).powf(p.vegetation_dust_exponent);
+                p.dust_emission * excess.powi(3) * bare
+            };
+        });
+
+        let dt = p.step_hours * 3600.0;
+        let settle = 1.0 / (p.dust_settling_days * 86400.0).max(1.0);
+        let trap = 1.0 / (p.dust_basin_trap_days * 86400.0).max(1.0);
+        let relax = p.precip_relaxation.clamp(0.0, 1.0);
+        for _ in 0..iterations {
+            let (src, east, north, precip, source) =
+                (&self.dust_load, &self.east, &self.north, &self.precip_m_yr, &self.dust_source_m_yr);
+            let (load, dep): (Vec<f64>, Vec<f64>) = (0..n)
+                .into_par_iter()
+                .map(|i| {
+                    let v3 = [0, 1, 2].map(|k| east[i][k] * wind[i][0] + north[i][k] * wind[i][1]);
+                    let upstream = normalize(sub(mesh.pos[i], scale(v3, dt / radius_m)));
+                    let (v, loc) = mesh.locate(upstream, i as u32);
+                    let adv: f64 = match loc {
+                        Some((t, w)) => (0..3).map(|k| w[k] * src[t[k] as usize]).sum(),
+                        None => src[v as usize],
+                    };
+                    let l = adv + source[i] / SECONDS_PER_YEAR * dt;
+                    let basin = basin_depth.is_some_and(|b| b[i] > p.dust_basin_min_depth_m);
+                    let rate = settle + p.dust_washout * precip[i] / 86400.0 + if basin { trap } else { 0.0 };
+                    let d = l * (1.0 - (-rate * dt).exp());
+                    (l - d, d / dt * SECONDS_PER_YEAR)
+                })
+                .unzip();
+            self.dust_load = load;
+            for (acc, now) in self.dust_deposition_m_yr.iter_mut().zip(&dep) {
+                *acc += relax * (now - *acc);
+            }
+        }
     }
 
     fn energy_balance(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64) {
@@ -383,7 +714,8 @@ impl Climate {
                 let alb = if self.temperature_c[i] < p.ice_temp_c {
                     p.albedo_ice
                 } else if h[i] > sea {
-                    p.albedo_land
+                    let v = self.vegetation[i];
+                    p.albedo_land * (1.0 - v) + p.albedo_vegetation * v
                 } else {
                     p.albedo_ocean
                 };
@@ -561,7 +893,7 @@ impl Climate {
         for _ in 0..iterations {
             let src = &self.moisture;
             let (east, north, wind, temp) = (&self.east, &self.north, &self.wind, &self.temperature_c);
-            let (circ, up, land_evap) = (&self.circulation, &self.upslope_m_s, &self.land_evap);
+            let (circ, up, land_evap, sst_anom) = (&self.circulation, &self.upslope_m_s, &self.land_evap, &self.sst_anomaly);
             self.scratch_w
                 .par_iter_mut()
                 .zip(self.scratch_p.par_iter_mut())
@@ -581,7 +913,9 @@ impl Climate {
                     } else {
                         (p.ocean_rel_humidity * sat - w_adv).max(0.0) / tau_e
                     };
-                    let oro = (p.orographic * up[i]).clamp(-p.orographic_limit, p.orographic_limit).exp();
+                    // Upslope wind lifts air (rain); cold sea surface stabilizes it (dry).
+                    let lift = p.orographic * up[i] + p.sst_rain_sensitivity_per_k * sst_anom[i];
+                    let oro = lift.clamp(-p.orographic_limit, p.orographic_limit).exp();
                     let rain = (w_adv * circ[i] * oro / tau_r + (w_adv - sat).max(0.0) / tau_c)
                         .min((w_adv + evap * dt) / dt);
                     *w_out = (w_adv + dt * (evap - rain)).max(0.0);
@@ -591,7 +925,7 @@ impl Climate {
 
             // Relax the precipitation estimate toward this iteration, then let
             // land recycle part of it (Budyko evapotranspiration).
-            let (rate, temp) = (&self.scratch_p, &self.temperature_c);
+            let (rate, temp, veg) = (&self.scratch_p, &self.temperature_c, &self.vegetation);
             let relax = p.precip_relaxation.clamp(0.0, 1.0);
             self.precip_m_yr
                 .par_iter_mut()
@@ -600,13 +934,17 @@ impl Climate {
                 .for_each(|(i, (pm, le))| {
                     let now = rate[i] * SECONDS_PER_YEAR / 1000.0;
                     *pm += relax * (now - *pm);
-                    *le = if h[i] > sea { *pm * p.et_fraction(*pm, temp[i]) * 1000.0 / SECONDS_PER_YEAR } else { 0.0 };
+                    *le = if h[i] > sea {
+                        *pm * p.et_fraction(*pm, temp[i], veg[i]) * 1000.0 / SECONDS_PER_YEAR
+                    } else {
+                        0.0
+                    };
                 });
         }
 
-        let (precip, temp) = (&self.precip_m_yr, &self.temperature_c);
+        let (precip, temp, veg) = (&self.precip_m_yr, &self.temperature_c, &self.vegetation);
         self.runoff_m_yr.par_iter_mut().enumerate().for_each(|(i, r)| {
-            *r = if h[i] > sea { precip[i] * (1.0 - p.et_fraction(precip[i], temp[i])) } else { 0.0 };
+            *r = if h[i] > sea { precip[i] * (1.0 - p.et_fraction(precip[i], temp[i], veg[i])) } else { 0.0 };
         });
     }
 }
@@ -644,7 +982,7 @@ mod tests {
         let h = vec![-1000.0; mesh.len()];
         let p = ClimateParams::default();
         let mut c = Climate::new(&mesh);
-        c.update(&p, &mesh, &h, 0.0, 6.371e6, 30);
+        c.update(&p, &mesh, &h, 0.0, 6.371e6, 30, None);
         let eq = c.band_temp_c[p.bands / 2];
         let pole = c.band_temp_c[p.bands - 1];
         assert!((20.0..35.0).contains(&eq), "equator {eq}");
@@ -652,7 +990,7 @@ mod tests {
         let base = c.global_mean_c;
 
         let warm = ClimateParams { co2_ppm: 560.0, ..p };
-        c.update(&warm, &mesh, &h, 0.0, 6.371e6, 30);
+        c.update(&warm, &mesh, &h, 0.0, 6.371e6, 30, None);
         assert!(c.global_mean_c > base + 1.0, "doubling CO2: {base} -> {}", c.global_mean_c);
     }
 
@@ -669,7 +1007,7 @@ mod tests {
         let mesh = Mesh::icosphere(5);
         let h = vec![-1000.0; mesh.len()];
         let mut c = Climate::new(&mesh);
-        c.update(&ClimateParams::default(), &mesh, &h, 0.0, 6.371e6, 160);
+        c.update(&ClimateParams::default(), &mesh, &h, 0.0, 6.371e6, 160, None);
         let mean_in = |lo: f64, hi: f64| {
             let v: Vec<f64> = (0..mesh.len()).filter(|&i| (lo..hi).contains(&c.lat_deg[i].abs())).map(|i| c.precip_m_yr[i]).collect();
             v.iter().sum::<f64>() / v.len() as f64
@@ -700,7 +1038,7 @@ mod tests {
                 ..Default::default()
             };
             let mut c = Climate::new(&mesh);
-            c.update(&p, &mesh, &h, 0.0, 6.371e6, 1);
+            c.update(&p, &mesh, &h, 0.0, 6.371e6, 1, None);
             let blocked = (0..mesh.len()).filter(|&i| c.blocking[i] > 0.5).count();
             let up: f64 = (0..mesh.len()).filter(|&i| h[i] > 1500.0).map(|i| c.upslope_m_s[i].max(0.0)).sum();
             (blocked, up)

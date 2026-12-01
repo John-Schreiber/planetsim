@@ -13,6 +13,8 @@ pub enum Category {
     /// Orbit, spin, size, composition. The broadest levers.
     Planet,
     Atmosphere,
+    /// Currents and sea-surface temperature.
+    Ocean,
     Surface,
     Interior,
     /// Starting world, used only when a planet is created.
@@ -85,7 +87,8 @@ knobs! {
     "atmosphere.co2_reference": climate.co2_reference_ppm, "ppm", [1.0, 1.0e5], Atmosphere, "CO2 at which OLR = A + B·T.";
     "atmosphere.heat_diffusion": climate.heat_diffusion, "W/m²/K", [0.0, 5.0], Atmosphere, "Poleward heat transport.";
     "atmosphere.albedo_ocean": climate.albedo_ocean, "", [0.0, 1.0], Atmosphere, "Planetary albedo over open ocean.";
-    "atmosphere.albedo_land": climate.albedo_land, "", [0.0, 1.0], Atmosphere, "Planetary albedo over land.";
+    "atmosphere.albedo_land": climate.albedo_land, "", [0.0, 1.0], Atmosphere, "Planetary albedo over bare land.";
+    "atmosphere.albedo_vegetation": climate.albedo_vegetation, "", [0.0, 1.0], Atmosphere, "Planetary albedo over fully vegetated land.";
     "atmosphere.albedo_ice": climate.albedo_ice, "", [0.0, 1.0], Atmosphere, "Planetary albedo over ice.";
     "atmosphere.ice_temperature": climate.ice_temp_c, "°C", [-40.0, 10.0], Atmosphere, "Annual mean below which ice persists.";
     "atmosphere.lapse_rate": climate.lapse_k_per_km, "K/km", [0.0, 15.0], Atmosphere, "Cooling with altitude.";
@@ -121,7 +124,29 @@ knobs! {
     // --------------------------------------------------------------- Surface
     "surface.pet_per_kelvin": climate.pet_per_k, "m/yr/K", [0.0, 1.0], Surface, "Potential evapotranspiration per kelvin.";
     "surface.pet_zero": climate.pet_zero_c, "°C", [-30.0, 30.0], Surface, "Temperature of zero potential evapotranspiration.";
-    "surface.budyko_w": climate.budyko_w, "", [1.01, 10.0], Surface, "Shape of the Budyko curve (higher = more evaporation).";
+    "surface.budyko_w": climate.budyko_w, "", [1.01, 10.0], Surface, "Budyko curve shape for bare ground (higher = more evaporation).";
+    "surface.budyko_w_vegetated": climate.budyko_w_vegetated, "", [1.01, 10.0], Surface, "Budyko curve shape under full vegetation.";
+    "surface.lake_evaporation": climate.lake_evaporation_factor, "", [0.0, 5.0], Surface, "Open-water evaporation relative to potential evapotranspiration.";
+    "surface.vegetation_precip_scale": climate.vegetation_precip_scale_m_yr, "m/yr", [0.01, 10.0], Surface, "Rainfall scale over which vegetation cover saturates.";
+    "surface.vegetation_min_temperature": climate.vegetation_min_temp_c, "°C", [-50.0, 40.0], Surface, "Temperature where plants start to grow.";
+    "surface.vegetation_temperature_range": climate.vegetation_temp_range_k, "K", [0.1, 60.0], Surface, "Warming over which cover goes from none to full.";
+    "surface.vegetation_dust_exponent": climate.vegetation_dust_exponent, "", [0.0, 10.0], Surface, "How strongly vegetation suppresses dust (emission ∝ bare^this).";
+    "surface.dust_emission": climate.dust_emission, "m/yr/(m/s)³", [0.0, 1.0e-4], Surface, "Dust lifted per cube of wind speed above threshold, on bare ground.";
+    "surface.dust_threshold": climate.dust_threshold_m_s, "m/s", [0.0, 30.0], Surface, "Wind speed needed to lift dust.";
+    "atmosphere.dust_settling": climate.dust_settling_days, "days", [0.1, 100.0], Atmosphere, "Time for dust to fall out by gravity.";
+    "atmosphere.dust_washout": climate.dust_washout, "1/day per m/yr", [0.0, 20.0], Atmosphere, "Rain washout of dust.";
+    "atmosphere.dust_basin_trap": climate.dust_basin_trap_days, "days", [0.01, 100.0], Atmosphere, "Time for dust to drop out over a closed basin.";
+    "atmosphere.dust_basin_min_depth": climate.dust_basin_min_depth_m, "m", [0.0, 1000.0], Atmosphere, "Depression depth that traps dust.";
+    "ocean.ekman_turning": climate.ekman_turning_deg, "°", [0.0, 90.0], Ocean, "Coriolis turning of surface currents from the wind.";
+    "ocean.current_wind_factor": climate.current_wind_factor, "", [0.0, 0.2], Ocean, "Surface current speed per unit wind speed.";
+    "ocean.sst_relaxation": climate.sst_relaxation_days, "days", [1.0, 3650.0], Ocean, "How long sea water remembers where it came from.";
+    "ocean.upwelling": climate.upwelling_k_per_m_s, "K/(m/s)", [0.0, 500.0], Ocean, "SST cooling per m/s of offshore Ekman transport.";
+    "ocean.sst_rain_sensitivity": climate.sst_rain_sensitivity_per_k, "1/K", [0.0, 1.0], Ocean, "Rain change per K of SST anomaly (cold water = stable, dry air).";
+    "ocean.maritime_influence": climate.maritime_influence, "", [0.0, 1.0], Ocean, "Share of nearby SST anomaly felt on coastal land.";
+    "numerics.current_smoothing": climate.current_smoothing_passes, "", [0.0, 50.0], Numerics, "Ocean current smoothing passes.";
+    "numerics.maritime_passes": climate.maritime_passes, "", [0.0, 50.0], Numerics, "How far inland SST influence spreads, in passes.";
+    "numerics.ocean_step": climate.ocean_step_days, "days", [0.1, 365.0], Numerics, "Pseudo-time step of the SST solver.";
+    "numerics.ocean_iterations": climate.ocean_iterations, "", [1.0, 500.0], Numerics, "SST iterations per climate update.";
     "surface.erodibility": k_fluvial, "m^(1-3m)/yr", [0.0, 1.0e-2], Surface, "Stream-power K: how easily rivers cut rock.";
     "surface.discharge_exponent": m_exp, "", [0.1, 1.0], Surface, "Stream-power m.";
     "surface.hillslope_diffusivity": kappa_m2_per_yr, "m²/yr", [0.0, 1.0e4], Surface, "Soil creep at the reference grid spacing.";
@@ -132,6 +157,8 @@ knobs! {
     "surface.alluvial_slope": alluvial_slope, "m/m", [0.0, 0.1], Surface, "Steepest slope rivers can build by deposition.";
     "surface.marine_fill_depth": marine_fill_depth_m, "m", [0.0, 1000.0], Surface, "Depth of delta tops and shelves.";
     "surface.marine_hops": marine_hops, "cells", [0.0, 100.0], Surface, "How far sediment travels seaward before reaching the deep ocean.";
+    "surface.lake_trap": lake_trap, "", [0.0, 1.0], Surface, "Fraction of incoming sediment that lakes trap.";
+    "surface.lake_min_depth": lake_min_depth_m, "m", [0.0, 1000.0], Surface, "Standing water shallower than this is a river flat, not a lake.";
 
     // -------------------------------------------------------------- Interior
     "interior.continental_density": tectonics.continental_density_kg_m3, "kg/m³", [1500.0, 4000.0], Interior, "Continental crust density.";
@@ -141,7 +168,8 @@ knobs! {
     "interior.oceanic_thickness": tectonics.oceanic_thickness_m, "m", [500.0, 30000.0], Interior, "Thickness of new oceanic crust.";
     "interior.crustal_flow": tectonics.crustal_flow_rate, "per 100 kyr", [0.0, 1.0], Interior, "How fast over-thick crust flows sideways.";
     "interior.max_crust_thickness": tectonics.max_crust_thickness_m, "m", [10000.0, 200000.0], Interior, "Crust thicker than this flows sideways (plateau height).";
-    "interior.flexure_passes": flexure_passes, "", [0.0, 50.0], Interior, "Width of the flexural response, in smoothing passes (0 = local Airy; fine at ~60 km cells).";
+    "interior.flexure_passes": flexure_passes, "", [0.0, 50.0], Interior, "Width of the flexural response to surface loads (erosion, sediment), in smoothing passes; 0 = local.";
+    "interior.flexural_memory": flexural_memory_myr, "Myr", [0.01, 1000.0], Interior, "Time for surface loads to relax from flexural to local compensation.";
     "interior.mantle_relaxation": mantle_relaxation_yr, "yr", [1.0, 1.0e7], Interior, "Time for isostatic rebound.";
     "interior.plate_count": tectonics.plate_count, "", [0.0, 200.0], Interior, "Plates at start (0 = no tectonics).";
     "interior.max_plates": tectonics.max_plates, "", [1.0, 1000.0], Interior, "Plates can multiply by rifting up to this many.";

@@ -237,7 +237,9 @@ pub type FxMap<V> = HashMap<u32, V, BuildHasherDefault<Fx>>;
 #[derive(Clone, Copy, Debug)]
 pub struct Crust {
     pub elevation: f64,
-    /// Any per-cell quantity that moves with the crust (isostatic state).
+    /// A per-cell quantity that rides with the crust: the world uses it for
+    /// the surface-process load (net erosion and deposition thickness), which
+    /// is compensated flexurally rather than locally.
     pub carried: f64,
     pub continental: bool,
     pub age_myr: f64,

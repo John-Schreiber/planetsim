@@ -19,8 +19,16 @@ pub struct Flow {
     pub stack: Vec<u32>,
     /// Surface with depressions filled: `filled - elevation` is lake depth.
     pub filled: Vec<f64>,
-    /// Water discharge through each cell, m³/yr.
+    /// Water discharge through each cell, m³/yr (after lake evaporation).
     pub discharge: Vec<f64>,
+    /// Discharge that drives erosion and sediment transport: the real
+    /// discharge, but never less than the accumulated floor runoff (rare
+    /// floods still cut deserts).
+    pub erosive_discharge: Vec<f64>,
+    /// Fraction of each depression cell under water: inflow ÷ the cell's
+    /// open-water evaporation, capped at 1. The rest is dry basin floor
+    /// (playa, salt flat).
+    pub lake_fraction: Vec<f64>,
 }
 
 impl Flow {
@@ -31,8 +39,26 @@ impl Flow {
             stack: Vec::with_capacity(n),
             filled: vec![0.0; n],
             discharge: vec![0.0; n],
+            erosive_discharge: vec![0.0; n],
+            lake_fraction: vec![0.0; n],
         }
     }
+
+    /// Depth of the depression at a cell (0 outside depressions).
+    pub fn basin_depth(&self, i: usize, h: &[f64]) -> f64 {
+        (self.filled[i] - h[i]).max(0.0)
+    }
+}
+
+/// Lake water-balance inputs for `route`.
+#[derive(Clone, Copy)]
+pub struct LakeBalance<'a> {
+    /// Floor runoff per cell for erosion only, m³/yr (not real water).
+    pub erosive_floor_m3_yr: &'a [f64],
+    /// Open-water evaporation from each cell if it were lake, m³/yr.
+    pub evaporation_m3_yr: &'a [f64],
+    /// Depressions shallower than this are river flats, not lakes.
+    pub min_depth_m: f64,
 }
 
 /// Min-heap entry for the priority flood.
@@ -63,7 +89,22 @@ impl Ord for Entry {
 /// pick steepest-descent receivers on the filled surface, accumulate discharge.
 /// `fill_eps` is the small rise forced across filled lakes, so every land cell
 /// has a strictly lower neighbor to drain into.
-pub fn route(mesh: &Mesh, h: &[f64], sea: f64, runoff: &[f64], radius_m: f64, fill_eps: f64, flow: &mut Flow) {
+///
+/// Lake water balance: water crossing a depression evaporates from each cell
+/// of it. Where inflow runs out the rest of the basin is dry, and a basin
+/// whose inflow is all evaporated passes nothing downstream (endorheic, like
+/// the Caspian or the Great Basin).
+#[allow(clippy::too_many_arguments)]
+pub fn route(
+    mesh: &Mesh,
+    h: &[f64],
+    sea: f64,
+    runoff: &[f64],
+    lakes: LakeBalance,
+    radius_m: f64,
+    fill_eps: f64,
+    flow: &mut Flow,
+) {
     let n = mesh.len();
     let mut closed = vec![false; n];
     let mut heap = BinaryHeap::new();
@@ -105,7 +146,7 @@ pub fn route(mesh: &Mesh, h: &[f64], sea: f64, runoff: &[f64], radius_m: f64, fi
         }
     }
 
-    let Flow { receiver, receiver_dist_m, filled, discharge, stack } = flow;
+    let Flow { receiver, receiver_dist_m, filled, discharge, erosive_discharge, stack, lake_fraction } = flow;
     let filled = &*filled;
     receiver
         .par_iter_mut()
@@ -129,11 +170,24 @@ pub fn route(mesh: &Mesh, h: &[f64], sea: f64, runoff: &[f64], radius_m: f64, fi
         });
 
     discharge.copy_from_slice(runoff);
+    // Accumulate the erosion floor separately (it is not real water).
+    erosive_discharge.copy_from_slice(lakes.erosive_floor_m3_yr);
     for &i in stack.iter().rev() {
-        let r = receiver[i as usize];
-        if r != i {
-            discharge[r as usize] += discharge[i as usize];
+        let i = i as usize;
+        lake_fraction[i] = 0.0;
+        if h[i] > sea && filled[i] - h[i] > lakes.min_depth_m {
+            let evap = lakes.evaporation_m3_yr[i];
+            lake_fraction[i] = if evap > 0.0 { (discharge[i] / evap).min(1.0) } else if discharge[i] > 0.0 { 1.0 } else { 0.0 };
+            discharge[i] = (discharge[i] - evap).max(0.0);
         }
+        let r = receiver[i] as usize;
+        if r != i {
+            discharge[r] += discharge[i];
+            erosive_discharge[r] += erosive_discharge[i];
+        }
+    }
+    for (e, &q) in erosive_discharge.iter_mut().zip(discharge.iter()) {
+        *e = e.max(q);
     }
 }
 
@@ -151,7 +205,7 @@ pub fn stream_power(h: &mut [f64], flow: &Flow, sea: f64, k: f64, m: f64, dt: f6
         if h[i] <= base {
             continue;
         }
-        let f = k * dt * flow.discharge[i].powf(m) / flow.receiver_dist_m[i];
+        let f = k * dt * flow.erosive_discharge[i].powf(m) / flow.receiver_dist_m[i];
         h[i] = (h[i] + f * base) / (1.0 + f);
     }
 }
@@ -168,6 +222,10 @@ pub struct Deposition {
     pub marine_depth_m: f64,
     /// How many cells seaward sediment can travel before it is lost to the deep ocean.
     pub marine_hops: u32,
+    /// Fraction of incoming sediment a lake traps (real lakes: ~0.9–1).
+    pub lake_trap: f64,
+    /// Water shallower than this is a river flat, not a lake.
+    pub lake_min_depth_m: f64,
 }
 
 /// Carry the rock eroded since `before` downstream as sediment and deposit it.
@@ -206,7 +264,15 @@ pub fn deposit(
             let cap = (h[r].max(sea) + d.alluvial_slope * flow.receiver_dist_m[i]).max(flow.filled[i]);
             (cap - h[i]).max(0.0)
         };
-        let rate = d.g * load / flow.discharge[i].max(1e-9);
+        // Measure against the surface the drainage network was built on,
+        // not the freshly incised bed, or every cutting channel looks like a lake.
+        let lake_depth = flow.filled[i] - before[i];
+        let rate = if lake_depth > d.lake_min_depth_m {
+            // Still water: the lake traps most of what flows in.
+            d.lake_trap * load / area_m2[i]
+        } else {
+            d.g * load / flow.erosive_discharge[i].max(1e-9)
+        };
         let dz = (rate * dt).min(load * dt / area_m2[i]).min(room);
         h[i] += dz;
         if r != i {
@@ -330,7 +396,9 @@ mod tests {
         let h: Vec<f64> = mesh.pos.iter().map(|&p| 1000.0 * noise.fbm(crate::mesh::scale(p, 2.0), 5)).collect();
         let runoff = vec![1.0; mesh.len()];
         let mut flow = Flow::new(mesh.len());
-        route(&mesh, &h, 0.0, &runoff, 6.371e6, 1e-3, &mut flow);
+        let no_evap = vec![0.0; mesh.len()];
+        let lakes = LakeBalance { erosive_floor_m3_yr: &no_evap, evaporation_m3_yr: &no_evap, min_depth_m: 1.0 };
+        route(&mesh, &h, 0.0, &runoff, lakes, 6.371e6, 1e-3, &mut flow);
 
         assert_eq!(flow.stack.len(), mesh.len());
         let mut seen = vec![false; mesh.len()];

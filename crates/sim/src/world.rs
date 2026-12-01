@@ -81,7 +81,14 @@ pub struct Params {
     pub alluvial_slope: f64,
     pub marine_fill_depth_m: f64,
     pub marine_hops: u32,
+    /// Fraction of incoming sediment that lakes trap.
+    pub lake_trap: f64,
+    /// Standing water shallower than this counts as river flat, not lake.
+    pub lake_min_depth_m: f64,
     pub flexure_passes: u32,
+    /// Time for surface loads to relax from flexural to local compensation
+    /// (viscoelastic lithosphere).
+    pub flexural_memory_myr: f64,
     pub mantle_relaxation_yr: f64,
     /// Grid spacing at which the surface knobs above are specified. At other
     /// spacings they are rescaled so landscapes look alike at any resolution.
@@ -110,7 +117,12 @@ impl Default for Params {
             alluvial_slope: 2e-3,
             marine_fill_depth_m: 30.0,
             marine_hops: 8,
-            flexure_passes: 0,
+            // Effective trap at 60 km cells: each cell lake also stands for
+            // sub-grid channels that carry part of the load straight through.
+            lake_trap: 0.6,
+            lake_min_depth_m: 1.0,
+            flexure_passes: 3,
+            flexural_memory_myr: 2.0,
             mantle_relaxation_yr: 5_000.0,
             reference_spacing_km: 60.0,
             threshold_slope_scale_exp: 0.5,
@@ -151,9 +163,14 @@ pub struct World {
     steps: u64,
     tectonic_clock_yr: f64,
     runoff: Vec<f64>,
+    /// Open-water evaporation per cell if it held a lake, m³/yr.
+    lake_evaporation: Vec<f64>,
+    /// Minimum runoff for erosion only (flash floods), m³/yr per cell.
+    erosive_floor: Vec<f64>,
     scratch: Vec<f64>,
-    /// Isostatic adjustment still to come, m (positive = rebound).
-    isostatic_pending: Vec<f64>,
+    /// Net thickness added (+) or removed (−) by surface processes, m. Rides
+    /// with the crust and is compensated flexurally.
+    pub surface_load: Vec<f64>,
     surface_change: Vec<f64>,
     pre_incision: Vec<f64>,
     /// Sediment carried past the shelf into the deep ocean, m³ (cumulative).
@@ -233,8 +250,10 @@ impl World {
             steps: 0,
             tectonic_clock_yr: 0.0,
             runoff: vec![0.0; n],
+            lake_evaporation: vec![0.0; n],
+            erosive_floor: vec![0.0; n],
             scratch: Vec::new(),
-            isostatic_pending: vec![0.0; n],
+            surface_load: vec![0.0; n],
             surface_change: vec![0.0; n],
             pre_incision: vec![0.0; n],
             sediment_to_deep_ocean_m3: 0.0,
@@ -247,14 +266,33 @@ impl World {
 
     fn update_climate(&mut self, iterations: usize) {
         let p = &self.params;
-        self.climate.update(&p.climate, &self.mesh, &self.elevation, p.sea_level_m, p.radius_m, iterations);
+        let sea = p.sea_level_m;
+        let basin: Vec<f64> = (0..self.mesh.len())
+            .map(|i| if self.elevation[i] > sea { self.flow.basin_depth(i, &self.elevation) } else { 0.0 })
+            .collect();
+        self.climate.update(&p.climate, &self.mesh, &self.elevation, sea, p.radius_m, iterations, Some(&basin));
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
-        self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i].max(floor) * area[i]);
+        self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
+        let elev = &self.elevation;
+        self.erosive_floor
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(i, f)| *f = if elev[i] > sea { floor * area[i] } else { 0.0 });
+        let temp = &self.climate.temperature_c;
+        self.lake_evaporation
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(i, e)| *e = p.climate.lake_evaporation_m_yr(temp[i]) * area[i]);
     }
 
     fn route(&mut self) {
         let p = &self.params;
-        erosion::route(&self.mesh, &self.elevation, p.sea_level_m, &self.runoff, p.radius_m, p.fill_epsilon_m, &mut self.flow);
+        let lakes = erosion::LakeBalance {
+            erosive_floor_m3_yr: &self.erosive_floor,
+            evaporation_m3_yr: &self.lake_evaporation,
+            min_depth_m: p.lake_min_depth_m,
+        };
+        erosion::route(&self.mesh, &self.elevation, p.sea_level_m, &self.runoff, lakes, p.radius_m, p.fill_epsilon_m, &mut self.flow);
     }
 
     /// Surface knobs rescaled to this mesh's spacing.
@@ -306,38 +344,67 @@ impl World {
             alluvial_slope: p.alluvial_slope * (self.spacing_km / p.reference_spacing_km).max(1e-6).powf(-p.threshold_slope_scale_exp),
             marine_depth_m: p.marine_fill_depth_m,
             marine_hops: p.marine_hops,
+            lake_trap: p.lake_trap,
+            lake_min_depth_m: p.lake_min_depth_m,
         };
         self.sediment_to_deep_ocean_m3 +=
             erosion::deposit(&self.mesh, &mut self.elevation, &self.pre_incision, &self.flow, &self.area_m2, sea, dt, &dep);
+        // Wind: deflation of bare dry ground, dust fall downwind and in basins.
+        {
+            let (src, fall) = (&self.climate.dust_source_m_yr, &self.climate.dust_deposition_m_yr);
+            self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| *h += (fall[i] - src[i]) * dt);
+        }
         let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
         erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
         erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
 
-        // Surface loads: material removed or added changes crustal thickness.
+        // Surface loads: material removed or added changes crustal thickness,
+        // and is tracked separately as the surface load S.
         {
-            let thick = &mut self.plates.thickness_m;
+            let forget = (-dt / (p.flexural_memory_myr * 1e6).max(1.0)).exp();
+            let (thick, load) = (&mut self.plates.thickness_m, &mut self.surface_load);
             let elev = &self.elevation;
-            thick.par_iter_mut().zip(&self.surface_change).enumerate().for_each(|(i, (t, &before))| {
-                *t = (*t + elev[i] - before).max(0.0);
-            });
+            thick.par_iter_mut().zip(load.par_iter_mut()).zip(&self.surface_change).enumerate().for_each(
+                |(i, ((t, s), &before))| {
+                    let delta = elev[i] - before;
+                    let new_t = (*t + delta).max(0.0);
+                    // Old loads relax viscoelastically into local compensation:
+                    // S decays into the tectonic part (T is unchanged).
+                    *s = (*s + new_t - *t) * forget;
+                    *t = new_t;
+                },
+            );
         }
         // Isostasy is stateless: every column relaxes toward the elevation its
-        // buoyancy calls for (crust thickness and density, thermal subsidence
-        // of ocean floor, plume swell), on the mantle's timescale. Optional
-        // flexure smooths the depth of the crustal root over neighbors.
+        // buoyancy calls for, on the mantle's timescale.
+        // - Tectonic crust (thickness minus surface load) balances locally
+        //   (Airy). That keeps the continent/ocean step at coasts sharp.
+        // - The surface load S is compensated flexurally: a single-cell lake
+        //   fill is carried by the plate's stiffness instead of sinking, while
+        //   eroding a whole range rebounds the region.
+        // - Plus thermal subsidence of ocean floor and plume swell.
         {
             let t = &self.plates;
-            let iso: Vec<f64> =
-                (0..self.mesh.len()).into_par_iter().map(|i| tp.isostatic_elevation(t.thickness_m[i], t.continental[i], sea)).collect();
+            let load = &self.surface_load;
+            let n = self.mesh.len();
+            let tectonic: Vec<f64> = (0..n)
+                .into_par_iter()
+                .map(|i| tp.isostatic_elevation((t.thickness_m[i] - load[i]).max(0.0), t.continental[i], sea))
+                .collect();
+            let (rc_c, rc_o, rm, rw) =
+                (tp.continental_density_kg_m3, tp.oceanic_density_kg_m3, tp.mantle_density_kg_m3, tp.water_density_kg_m3);
             let comp = &mut self.surface_change;
-            comp.par_iter_mut().enumerate().for_each(|(i, c)| *c = t.thickness_m[i] - iso[i]);
-            let local = comp.clone();
+            comp.par_iter_mut().enumerate().for_each(|(i, c)| {
+                let rc = if t.continental[i] { rc_c } else { rc_o };
+                let ratio = if tectonic[i] + load[i] > sea { rc / rm } else { (rc - rw) / (rm - rw) };
+                *c = load[i] * ratio;
+            });
             erosion::flexural_filter(&self.mesh, comp, p.flexure_passes, &mut self.scratch);
             let max_depth = sea + tp.max_ocean_depth_m;
             let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp();
             self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| {
                 let thermal = if t.continental[i] { 0.0 } else { Tectonics::ocean_floor(tp, sea, t.age_myr[i]) - max_depth };
-                let target = iso[i] + (local[i] - comp[i]) + thermal + t.dynamic_topo[i];
+                let target = tectonic[i] + load[i] - comp[i] + thermal + t.dynamic_topo[i];
                 *h += (target - *h) * frac;
             });
         }
@@ -352,10 +419,32 @@ impl World {
                 self.params.radius_m,
                 tdt,
                 &mut self.elevation,
-                &mut self.isostatic_pending,
+                &mut self.surface_load,
                 &mut self.uplift,
                 &mut self.scratch,
             );
+            // Re-sampling crust onto the nearest cell leaves cell-scale jitter
+            // in thickness. A lone thin cell would float as a pit (a fake
+            // lake). Real deformation is continuous, so raise any continental
+            // cell thinner than all its continental neighbors to the thinnest
+            // of them. Multi-cell basins and rifts are untouched.
+            let t = &mut self.plates;
+            for i in 0..self.mesh.len() {
+                if !t.continental[i] {
+                    continue;
+                }
+                let floor = self
+                    .mesh
+                    .neighbors(i)
+                    .iter()
+                    .map(|&j| j as usize)
+                    .filter(|&j| t.continental[j])
+                    .map(|j| t.thickness_m[j])
+                    .fold(f64::INFINITY, f64::min);
+                if floor.is_finite() && t.thickness_m[i] < floor {
+                    t.thickness_m[i] = floor;
+                }
+            }
         }
 
         self.steps += 1;
@@ -423,8 +512,8 @@ impl World {
                 land_area += self.area_m2[i];
                 sum_h += (h - sea) * self.area_m2[i];
                 sum_p += self.climate.precip_m_yr[i] * self.area_m2[i];
-                if self.flow.filled[i] - h > 1.0 {
-                    lake_area += self.area_m2[i];
+                if self.flow.lake_fraction[i] > 0.0 {
+                    lake_area += self.flow.lake_fraction[i] * self.area_m2[i];
                 }
             }
         }

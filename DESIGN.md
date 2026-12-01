@@ -278,6 +278,8 @@ learns to exploit:**
 | Rooted / mat-binding life   | Slower erosion and wider, single-channel rivers.                          |
 | Burrowers                   | Loosened soil, so more sediment and different deltas.                     |
 | Methane makers              | A strong greenhouse effect while it lasts.                                |
+| Lake productivity (eutrophication) | Organic sediment fills lakes far faster than rivers do: lake, then marsh, then meadow. Nutrient runoff from weathering and erosion speeds it up. |
+| Shelf blooms → anoxia       | Nutrient-rich runoff feeds coastal blooms. Bottom waters run out of oxygen, so more organic carbon gets buried, which draws down CO2 (cooling). Dead zones also kill shelf life. A loop players can trigger or exploit. |
 | Oxygen-like waste gas       | Poisons the old biosphere, then enables new energy sources.               |
 
 What evolves is generated procedurally. Names and descriptions come from the

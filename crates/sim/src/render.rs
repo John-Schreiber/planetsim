@@ -51,6 +51,7 @@ const TEMP: [(f64, [f64; 3]); 6] = [
     (32.0, [190.0, 50.0, 40.0]),
 ];
 const LAKE: [f64; 3] = [64.0, 118.0, 172.0];
+const SALT: [f64; 3] = [226.0, 218.0, 196.0];
 const RIVER: [f64; 3] = [38.0, 88.0, 190.0];
 const ICE: [f64; 3] = [236.0, 242.0, 248.0];
 const SEA_ICE: [f64; 3] = [196.0, 214.0, 230.0];
@@ -164,8 +165,11 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                         (c, 0.85 + 0.15 * lambert)
                     } else if temp < ice_t {
                         (ICE, land_shade)
-                    } else if s.of(&lake_depth) > 1.0 {
-                        (LAKE, 1.0)
+                    } else if s.of(&lake_depth) > world.params.lake_min_depth_m {
+                        // Wet lake, or a dry basin (playa / salt flat) where
+                        // evaporation outruns inflow.
+                        let wet = s.of(&world.flow.lake_fraction).clamp(0.0, 1.0);
+                        (mix(SALT, LAKE, wet), 1.0)
                     } else {
                         let p = s.of(&climate.precip_m_yr);
                         let wet = smoothstep(0.15, 0.8, p);
@@ -216,7 +220,11 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
         draw_rivers(world, &mut rgb, width, height);
     }
     if layer == Layer::Precipitation {
-        draw_wind(world, &mut rgb, width, height);
+        draw_arrows(world, &world.climate.wind, 0.09, false, &mut rgb, width, height);
+    }
+    if layer == Layer::Temperature {
+        // Ocean currents (~0.1–0.5 m/s) need a longer scale than winds.
+        draw_arrows(world, &world.climate.current, 3.0, true, &mut rgb, width, height);
     }
     rgb
 }
@@ -284,8 +292,9 @@ fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
     }
 }
 
-/// Short streaks showing the prevailing wind, with a bright head.
-fn draw_wind(world: &World, rgb: &mut [u8], width: usize, height: usize) {
+/// Short streaks showing a vector field (wind, currents), with a bright head.
+#[allow(clippy::too_many_arguments)]
+fn draw_arrows(world: &World, field: &[[f64; 2]], scale: f64, ocean_only: bool, rgb: &mut [u8], width: usize, height: usize) {
     let spacing = (width / 64).max(8);
     let mut hint = 0u32;
     for y in (spacing / 2..height).step_by(spacing) {
@@ -294,8 +303,11 @@ fn draw_wind(world: &World, rgb: &mut [u8], width: usize, height: usize) {
             let lon = -PI + (x as f64 + 0.5) / width as f64 * 2.0 * PI;
             let v = world.mesh.nearest(from_lon_lat(lon, lat), hint);
             hint = v;
-            let [u, vn] = world.climate.wind[v as usize];
-            let k = spacing as f64 * 0.09;
+            if ocean_only && world.elevation[v as usize] > world.params.sea_level_m {
+                continue;
+            }
+            let [u, vn] = field[v as usize];
+            let k = spacing as f64 * scale;
             let tail = (x as f64 - u * k / 2.0, y as f64 + vn * k / 2.0);
             let head = (x as f64 + u * k / 2.0, y as f64 - vn * k / 2.0);
             line(rgb, width, height, tail, head, 0, [25.0, 25.0, 30.0], 0.55);
