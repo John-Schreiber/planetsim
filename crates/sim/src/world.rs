@@ -773,10 +773,14 @@ impl World {
         let burial = 1.0
             + coupling * ep.shell_burial * (1.0 - (-4.0 * lt.shells).exp())
             + coupling * ep.wood_burial * (1.0 - (-4.0 * lt.coal).exp());
+        // Per-cell terms in parallel, summed in a fixed order: a parallel
+        // float sum depends on thread scheduling and breaks determinism.
         let weathering: f64 = (0..self.mesh.len())
             .into_par_iter()
-            .filter(|&i| self.elevation[i] > sea && c.temperature_c[i] > ice)
             .map(|i| {
+                if !(self.elevation[i] > sea && c.temperature_c[i] > ice) {
+                    return 0.0;
+                }
                 self.area_m2[i]
                     * c.runoff_m_yr[i].max(0.0).powf(g.weathering_runoff_exponent)
                     * (c.temperature_c[i] / g.weathering_temp_efold_k).exp()
@@ -784,6 +788,8 @@ impl World {
                     * (1.0 + g.weathering_vegetation * c.vegetation[i])
                     * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize])
             })
+            .collect::<Vec<f64>>()
+            .iter()
             .sum();
         let cp = &mut self.params.climate;
         let st = &mut self.geochem;
@@ -876,7 +882,16 @@ impl World {
 
     /// Volume of water below level `s`, m³.
     fn ocean_volume_at(&self, s: f64) -> f64 {
-        self.elevation.par_iter().zip(&self.area_m2).map(|(&h, &a)| (s - h).max(0.0) * a).sum()
+        // Fixed-size chunks summed in order: parallel but deterministic (see
+        // the weathering sum).
+        const CHUNK: usize = 4096;
+        self.elevation
+            .par_chunks(CHUNK)
+            .zip(self.area_m2.par_chunks(CHUNK))
+            .map(|(h, a)| h.iter().zip(a).map(|(&h, &a)| (s - h).max(0.0) * a).sum::<f64>())
+            .collect::<Vec<f64>>()
+            .iter()
+            .sum()
     }
 
     /// Solve sea level so the oceans hold the conserved water volume. Crust
