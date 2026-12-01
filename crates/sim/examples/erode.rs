@@ -77,8 +77,8 @@ fn report(world: &World) {
     );
     let t = &world.plates;
     println!(
-        "    crust cells: lost to collision {}, lost to gaps {}, gained by arcs {}",
-        t.crust_lost_collision, t.crust_lost_gap, t.crust_gained_arc
+        "    crust cells: lost to collision {}, lost to gaps {}, gained by arcs {}, lost to erosion {}",
+        t.crust_lost_collision, t.crust_lost_gap, t.crust_gained_arc, t.crust_lost_erosion
     );
     let sea = world.params.sea_level_m;
     let mut bins = [0usize; 6];

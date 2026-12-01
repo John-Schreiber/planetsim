@@ -114,6 +114,13 @@ pub struct TectonicParams {
     pub collision_thickening: f64,
     /// Oceanic crust that rises above this (relative to sea level) becomes continental.
     pub arc_emergence_m: f64,
+    /// Subduction erosion: where ocean floor dives under a continent, the
+    /// overriding margin loses this much crustal thickness per unit of
+    /// convergence (the forearc is scraped into the trench). Margin crust
+    /// thinned below `min_continental_thickness_m` turns into ocean floor.
+    /// The sink that balances arc growth, so the continental share can
+    /// settle instead of growing forever.
+    pub subduction_erosion: f64,
 
     // --- Mantle plumes (fixed in the mantle; plates slide over them) ---
     pub plume_initial_count: u32,
@@ -217,7 +224,8 @@ impl Default for TectonicParams {
             island_arc_uplift: 0.12,
             orogen_width_passes: 3,
             collision_thickening: 1.0,
-            arc_emergence_m: 0.0,
+            arc_emergence_m: 500.0,
+            subduction_erosion: 0.15,
             plume_initial_count: 6,
             plume_rate_per_myr: 0.05,
             plume_lifetime_myr: 100.0,
@@ -357,6 +365,8 @@ pub struct Tectonics {
     pub crust_lost_collision: u64,
     pub crust_lost_gap: u64,
     pub crust_gained_arc: u64,
+    /// Continental cells lost to subduction erosion (cumulative).
+    pub crust_lost_erosion: u64,
     /// Area of new ocean floor made, and of ocean floor subducted, in the
     /// last plate step (steradians). These drive volcanic outgassing and the
     /// deep water cycle.
@@ -574,6 +584,7 @@ impl Tectonics {
             crust_lost_collision: 0,
             crust_lost_gap: 0,
             crust_gained_arc: 0,
+            crust_lost_erosion: 0,
             spread_area_sr: 0.0,
             subducted_area_sr: 0.0,
             plumes: Vec::new(),
@@ -887,6 +898,20 @@ impl Tectonics {
                 } else {
                     self.plates[kl as usize].subducting += 1;
                     self.subducted_area_sr += mesh.area[i];
+                    // Ocean floor diving under a continent scrapes its margin.
+                    if pk.kind == Boundary::Subduction && p.subduction_erosion > 0.0 {
+                        let cut = p.subduction_erosion * pk.conv * dt_yr;
+                        self.tectonic_m[i] = (self.tectonic_m[i] - cut).max(0.0);
+                        self.thickness_m[i] = (self.thickness_m[i] - cut).max(0.0);
+                        if self.tectonic_m[i] < p.min_continental_thickness_m {
+                            // The margin is gone: the slab's own floor is here.
+                            self.continental[i] = false;
+                            self.age_myr[i] = cl.age_myr;
+                            self.tectonic_m[i] = p.oceanic_thickness_m;
+                            self.thickness_m[i] = p.oceanic_thickness_m;
+                            self.crust_lost_erosion += 1;
+                        }
+                    }
                 }
             }
         }

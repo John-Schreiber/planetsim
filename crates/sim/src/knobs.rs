@@ -257,6 +257,7 @@ knobs! {
     "interior.max_ocean_depth": tectonics.max_ocean_depth_m, "m", [-15000.0, 0.0], Interior, "Deepest old ocean floor.";
     "interior.collision_uplift": tectonics.collision_uplift, "", [0.0, 2.0], Interior, "Crustal thickening per unit convergence, continent–continent.";
     "interior.andean_uplift": tectonics.andean_uplift, "", [0.0, 2.0], Interior, "Crustal thickening per unit convergence, ocean under continent.";
+    "interior.subduction_erosion": tectonics.subduction_erosion, "", [0.0, 2.0], Interior, "Margin crust scraped off per unit convergence where ocean floor dives under a continent.";
     "interior.island_arc_uplift": tectonics.island_arc_uplift, "", [0.0, 2.0], Interior, "Crustal thickening per unit convergence, ocean under ocean.";
     "interior.orogen_width_passes": tectonics.orogen_width_passes, "", [0.0, 50.0], Interior, "Width of mountain belts, in smoothing passes.";
     "interior.collision_thickening": tectonics.collision_thickening, "", [0.0, 1.0], Interior, "Share of a consumed continent's crust added to the winner (1 = conserve volume).";
