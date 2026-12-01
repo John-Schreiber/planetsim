@@ -1260,11 +1260,15 @@ built* in their sections and are not repeated here.
    to ~500 ppm): a climate calibration job. Also seafloor ages for Earth,
    `epoch_ma`, past Earths, and craters rebounding too fast. ("Status and
    next steps" under "Snapshots and scenarios")
-9. **Coasts** (in progress in another session): the classifier
-   (`coast.rs`) and coast knobs are built and run with the climate. Still
-   to do: the shader painting coasts from the sim, the Coast map layer, the
-   Shore habitat for life, and coastal feedbacks (marsh, mangrove, blue
-   carbon). ("Planned: coasts as a biome and in the graphics")
+9. **Coasts**: built so far: the classifier (`coast.rs`) with 13 coast
+   knobs, run with each climate update and fed by reef-building life; the
+   Coast map layer (key 7); and the globe shader painting the shore fringe
+   and shallows from the sim's coast weights (sand, rock, mud, ice). Still
+   to do: the Shore habitat for life (`evolution.rs`), coastal feedbacks
+   (marsh and mangrove sediment trapping, blue carbon, reef shelter), dune
+   bands and coral patches in the shader, and calibrating the coast mix
+   against Earth (beaches are about 60% of shore cells today). ("Planned:
+   coasts as a biome and in the graphics")
 10. **Mesh and tectonics research**: a variable-density mesh and SPH
     tectonics, analysis only so far (`docs/mesh-and-tectonics.md`).
 
