@@ -424,8 +424,449 @@ Evolution is mostly logic, not per-cell maths:
 - **Cost:** about 1–1.5 ms per world step at level 6. Life updates with the
   climate (every 5 steps).
 
-Still to do: a tree-of-life view, eutrophication and shelf anoxia,
-salinity niches, lineage-level forecasts, and player actions on life.
+Still to do: a tree-of-life view, nutrient cycles (see the next section,
+which also covers eutrophication and shelf anoxia), salinity niches,
+lineage-level forecasts, and player actions on life.
+
+### Planned: biochemistry limits and nutrient cycles
+
+**Scope decision (2026-12-01).** Life is carbon chemistry in liquid water.
+Chemistry largely forces this, so there are no simulation paths for other
+chemistries or solvents. Molecular detail (genomes, codons, amino acids) is also
+out: it is far finer than anything the player could see. Biochemistry is
+modelled in layers:
+
+1. **Forced by planet state, deterministic:** the habitability window and
+   which metabolisms the available energy (redox, light, vents) can support.
+2. **Major transitions, rare and gated:** oxygenic photosynthesis, complex
+   cells, multicellularity. Each needs its preconditions plus luck and is
+   irreversible.
+3. **Frozen accidents, cosmetic:** rolled once per biosphere (pigment colour
+   set by the star's spectrum, handedness). They make each world's life
+   distinct without adding mechanics.
+4. **Convergent forms:** the attractor body plans already built.
+
+**Fixes to the current model (from a review on 2026-12-01):**
+
+- **A hard habitability window.** A lineage's preferred temperature currently
+  drifts without bounds, so life can adapt to any temperature. Add knobs: a
+  lower limit around −20 °C (brines stay liquid), and an upper limit at the
+  lower of boiling at the current surface pressure and ~122 °C (the highest
+  temperature any known organism tolerates). Sea life under ice stays viable.
+- **A "complex cell" innovation** (eukaryogenesis): not transferable, very
+  rare, and driven by luck rather than pressure. Multicellularity then
+  requires it. Some worlds will stay microbial for billions of years (a
+  "boring billion").
+- **Rarity per innovation.** Add a `rarity` field to `InnovationSpec`, exposed
+  as knobs: high for major transitions (oxygenic photosynthesis, complex
+  cells, tool use), low for minor adaptations (pigments, antifreeze). This
+  replaces the hard-coded `0.08` on tool use.
+- **No canned constants in `capacity()`.** Turn these into knobs: the ice
+  factors (0.3/0.85), the burrowing bonus (1.2), the rock-dissolving bonus
+  (0.5), the multicellular bonus (1.3), the 0.2/0.3 energy floors, the 0.08
+  above and the per-innovation upkeep values in `TREE`.
+
+**Nutrient cycles.** Fertility is currently an index recalculated from
+physics every step (`World::update_fertility`). Life reads it but never uses
+it up, so it cannot create shortages or gluts. Replace it with stocks that
+life draws down and returns:
+
+| Nutrient | Source | Sink | What it adds |
+|---|---|---|---|
+| **Phosphorus** | Rock only: weathering, ash, dust | Burial in sediment; uplift and weathering return it | The long-term limit on life. Oxygen-free seafloors release buried P, so dead zones feed further growth (the feedback behind ocean anoxic events). |
+| **Nitrogen** | Atmospheric N2, usable only once fixed; lightning fixes a little without life | Denitrification back to N2 in oxygen-free water | The short-term limit on growth. Fixation is costly and works poorly around oxygen. |
+| **Iron** (proposed) | Dissolved freely in oxygen-free oceans; dust, vents | Oxygen rusts it out (banded iron) | Oxygen-making life starves itself of iron; dusty regions become hotspots. |
+
+Sulfur and silica are deferred; they would follow the same pattern.
+
+- **Ocean (proposed):** one well-mixed deep-ocean stock per nutrient.
+  Regional surface supply = deep stock × upwelling, plus rivers and dust. The
+  deep ocean mixes in ~1 kyr, so this is realistic at our timesteps, and the
+  gyres and upwelling already computed do the work. Full transport by
+  currents is the more expensive alternative.
+- **Land:** a soil stock per ecoregion. Weathering, ash and dust add to it.
+  Leaching and erosion carry it to rivers and then to the ocean.
+- **Uptake and recycling.** Growth draws nutrients down and decay returns
+  them. What is buried is lost until tectonics brings it back.
+- **Limitation.** The scarcest nutrient caps growth: a smooth version of
+  Liebig's law of the minimum, replacing the current fertility term in
+  `capacity()`.
+- **A per-lineage nutrient-demand trait (proposed)** that drifts at
+  speciation. Fast, hungry growers use up a region, then slow, thrifty ones
+  take over, so evolution pushes regions into shortage or surplus on its own.
+  A separate N:P ratio per lineage is the finer alternative, probably too
+  fine for the scope above.
+- **Shortages create innovation pressure:** nitrogen fixation (new), rock-
+  dissolving chemistry (existing) to mine P, iron scavenging, and root fungi
+  that help plants take up nutrients.
+- **Surplus becomes eutrophication.** Blooms decay, water loses its oxygen,
+  complex sea life dies and buried P is released. This gives emergent dead
+  zones and mass-extinction risk for the player to manage, and more organic
+  burial draws down CO2.
+- **Player actions** follow the cost ladder. Broad actions (dust storms,
+  volcanic ash) are cheap. Targeted ones (iron-seeding one ocean region) are
+  expensive, and their second-order effects arrive later as dead zones.
+- All coefficients are knobs with Earth defaults. P, N and Fe each get a map
+  layer.
+
+**Open choices to confirm before building:** whether to include iron, the
+ocean model (deep pool versus full transport), and the lineage trait (one
+demand trait versus an N:P ratio).
+
+### Planned: data-driven traits
+
+Today each innovation is wired in by hand: an index in `innov`, an arm in
+the `innovate()` pressure match and special cases in `capacity()` and
+`feedbacks()`. Adding a trait means touching three functions. Instead,
+traits become **data built from a small vocabulary of generic hooks**, so
+new traits (including ones generated per world) need no new code.
+
+**Two kinds of trait, one definition format:**
+
+- **Switches** (innovations): on or off, with prerequisites, upkeep and
+  whether they can be transferred, as now.
+- **Axes** (continuous): a float per lineage with bounds, a drift size at
+  speciation and a cost curve. Body size, nutrient demand, evolvability,
+  attack, defense, ornament and dormancy are all axes. The thermal niche
+  becomes one too.
+
+**Each trait is described only in terms of shared vocabularies:**
+
+- **Pressures it answers** (why it appears): the existing signals (crowding,
+  cold, heat, aridity, ice, infertility, predation, coast, wood) plus new
+  ones (each nutrient's shortage, UV, low oxygen, disturbance). The trait
+  lists weights over them; the chance it appears is the weighted sum, as now.
+- **Effects** (what it does), from a fixed list of channels:
+  - capacity: a multiplier, optionally conditional on habitat, energy source
+    or an environment signal (for example "× (1 + k·ice)");
+  - tolerance: widening one side of a niche (temperature, salinity,
+    aridity, oxygen, UV);
+  - resource access: adding a term to the energy budget (vents, rock, wood,
+    fixed nitrogen, mined phosphorus);
+  - interaction: attack, defense, competition overlap;
+  - movement: dispersal, founder-jump distance, which barriers it crosses;
+  - planet feedback: emits or absorbs a gas (O2, CH4, CO2, N2), takes up or
+    releases a nutrient, changes albedo, weathering or erodibility, or
+    buries a sediment type (see the next section);
+  - evolution: speciation rate, mutation size, transfer rate.
+- **Upkeep** in the same channels, so every gain has a price.
+
+**Generic rules replace special cases:**
+
+- **Loss.** A lineage that pays a trait's upkeep while none of the pressures
+  that trait answers are present has a chance to drop it, which founds a
+  daughter lineage without it. This gives cave dwellers without pigment,
+  flightless island species, stripped-down parasites, and land life
+  returning to the sea.
+- **Mergers (symbiosis).** Rarely, two lineages sharing a region fuse. The
+  result takes the union of their switches and a blend of their axes. A
+  merger of a host and a respiring microbe *is* the complex-cell transition.
+  Lichens, coral with algae inside and nitrogen-fixing root partners arise
+  the same way. The tree of life becomes a network, and the tree view must
+  draw merge edges.
+- **Density-dependent disease.** Mortality rises with a lineage's own
+  density and with how much of a region it dominates. Monocultures crash;
+  diversity recovers. When a land bridge or other corridor joins two biotas,
+  disease spikes for a while (the plague of an interchange).
+- **Body size** is the first axis built. Bigger lineages win competition but
+  reproduce and speciate more slowly and die first in crises. Oxygen caps
+  the maximum size (giant insects in high-oxygen eras). Small isolated
+  regions pull size toward the middle (island dwarfs and giants). Crises
+  select for small survivors, which radiate and grow again.
+
+**Generated traits per world.** Each world also rolls a handful of new
+traits from the vocabularies: pick a pressure, an effect channel that
+relieves it, and an upkeep that scales with the gain. Traits must be
+adaptive (the effect must relieve the pressure) and paid for, so the
+generator cannot create a free lunch. Names and descriptions are built
+from the parts ("cold-driven dark carapace: wider cold tolerance, lower
+albedo, slower growth"). This replaces adding exotic traits by hand.
+
+**Authored and generated traits mix freely.** Both are rows in the same
+table and use the same channels, prerequisites, loss, transfer and merger
+rules. They differ only in where the row comes from:
+
+- **Authored landmark traits:** hand-designed, named, with tuned effects.
+  These carry the recognisable story beats. Candidates beyond the current
+  19: exoskeleton, endoskeleton, endothermy (warm blood), eyes, nervous
+  system, lungs, seeds, carbon-concentrating photosynthesis (C4-like),
+  nitrogen fixation, calcified shells, silica shells, venom, sociality.
+- **Generated traits:** rolled per world to fill gaps and add weirdness.
+  They can require authored traits ("needs exoskeleton") and authored
+  traits can require them, so they slot into the same tree.
+- **Per-world variants of authored traits:** a world can jitter an authored
+  trait's numbers and re-skin its name and material (a chitin, silica or
+  calcite exoskeleton), so landmarks stay recognisable without being
+  identical everywhere.
+
+**The vocabulary is designed from the authored list.** Each authored trait
+is a test case for the channels. Most fit with a few extra channels:
+
+- Endothermy: broad tolerance on both temperature sides, with upkeep that
+  scales with the gap between body and environment temperature (needs a
+  channel for upkeep conditional on the environment).
+- Exoskeleton: defense, plus a body-size cap that depends on O2, plus a
+  growth penalty (needs a channel that caps an axis).
+- Eyes and nervous system: attack, plus faster dispersal, with energy
+  upkeep.
+- Seeds: dormancy, plus longer founder jumps and tolerance to drought.
+
+**Escape hatch: named hooks.** A few traits own state or physics the
+channels can't express: lignin (the wood stock and coal burial),
+oxygenic photosynthesis (the O2 budget), methanogenesis (CH4), nitrogen
+fixation (the N stock). Their rows name a hook (`hook = "wood"`), and the
+hook is Rust code. The data still sets their prerequisites, pressures,
+upkeep and knobs; only the special mechanism is code. Generated traits may
+use channels only, never hooks, so the generator can't invent new physics.
+A hook is the exception: add one only when an authored trait truly needs
+new state, and try new channels first. Hooks stay in Rust, not Luau: they
+run per lineage, per region, per step inside parallel loops and in every
+forecast branch. Luau gets what runs rarely: loading the trait table at
+world creation, and callbacks on rare events (`on_innovation_discovered`,
+`on_extinction`, `on_merge`) for credits, discovery bonuses and naming.
+
+**Where definitions live.** Earth's traits are a data table in the sim
+crate. Every number in it is registered as a knob automatically
+(`life.trait.<name>.<field>`), so the no-canned-constants rule holds by
+construction. Moving the table to the Luau rules layer is possible later,
+but keeping it in Rust keeps the hot path fast.
+
+**Performance.** When a lineage gains, loses or merges traits, its
+effects are folded into a cached per-lineage set of multipliers and
+additive terms. `capacity()` and `feedbacks()` read the cache, so the cost
+per step stays about where it is.
+
+**Migration.** The current 19 innovations are rewritten as data first, with
+no behaviour change: the seed-1 primordial run (methane greenhouse, Great
+Oxidation glaciation, then respiration, multicellularity and land) and the
+seed-2 Carboniferous run must reproduce. New traits come after that.
+
+Later candidates for this system: arms races (attack/defense axes that
+ratchet with upkeep), evolvability as an axis plus an innovation that raises
+it, colonial superorganisms, and runaway ornaments that raise speciation.
+
+### Planned: names, descriptions and lore (Dwarf Fortress / RimWorld style)
+
+Today a lineage gets a fresh random name at every split (`genus()`), and
+`describe()` builds one line: colour, place, diet and body ("Xalorin, a
+pale vent rock-eating lattice"). Relatives share nothing, and nothing is
+remembered. The goal is life you can read like a bestiary and a history.
+
+- **Names that follow the tree.** Each lineage gets a two-part name in the
+  world's phonology: a clade stem plus its own epithet. Daughters keep the
+  stem; a key innovation, a merger or a long separation founds a new stem.
+  Relatedness becomes visible in the names ("Vashal ornu", "Vashal teki",
+  then "Kerumax" after it leaves the sea).
+- **Common names** built from traits in the DF manner: a few prominent
+  traits become compounds, with a body word chosen by body plan and diet
+  ("glasswing", "ashback strider", "mire lattice", "giant cave crawler",
+  "rockgnawer"). Size words come from the body-size axis (tiny … colossal).
+  A world's lexicon picks a subset of synonyms so each world has its own
+  flavour.
+- **Bestiary descriptions:** a short paragraph assembled from sentence
+  fragments, one slot each for appearance, habitat, diet, defence, behaviour
+  and reproduction. ("A small creature of the cold shallows, covered in dark
+  silica plates. It sifts drifting bloom from the water and burrows when
+  hunted. Its young wait out droughts as hard cysts.") Each trait row
+  carries its own fragments, so this fits the data-driven trait table:
+  authored traits have hand-written fragments, generated traits get them
+  from the parts of their recipe. Axes map to graded words.
+- **Lineage biographies, RimWorld style:** a few lines drawn from the
+  lineage's own event log. Descent, survived crises, lost and gained traits,
+  migrations, mergers. ("Descended from the Vashal vent mats. Survived the
+  Great Choking in deep refugia. Lost its pigment in the caves beneath the
+  Ochre Range.") This needs a small per-lineage history list.
+- **Named places.** Continents, seas, mountain ranges, island chains and
+  rifts get generated names when they form, and keep them as they drift,
+  in DF world-generation style ("the Ochre Range", "the Sea of Glass").
+  Biographies and events refer to them. Continents and supercontinents
+  follow the rules below.
+
+**Continents and supercontinents.** Names attach to continental crust (the
+per-cell `continental` flag in `tectonics.rs`), not to land above sea
+level, so a continent drowned by high seas keeps its name, and a
+continental shelf counts as part of it.
+
+- **Cratons carry identity.** The oldest continental crust (from
+  `age_myr`) is grouped into cratons, which survive many supercontinent
+  cycles, as Laurentia and Baltica have on Earth. Each craton gets a
+  permanent name. A continent is named after its largest craton, so names
+  last through rifting and collisions instead of churning.
+- **Tracking from step to step.** A continent is a connected group of
+  continental cells. Each step, groups are matched to the previous step's
+  by shared cells (cells ride their plates, so overlap is meaningful). The
+  best match keeps the name.
+- **Rifting.** When a continent splits, the piece holding the named craton
+  keeps the name. Other pieces take their own craton's name, or a new name
+  if they have none. Event: "the Vashal rift opens: Kerumax breaks away
+  from Ornuvia".
+- **Collision.** When continents join, the result takes the name of the
+  biggest craton. The others survive as named regions inside it ("the
+  Teki shield of Ornuvia") and return as continent names if it rifts
+  apart again along the old seam.
+- **Supercontinents.** When one continent holds more than a set share of
+  all continental crust (a knob, default around 0.75), it gets a new grand
+  name, built with a world-specific "all" prefix in its phonology, like
+  Pangaea or Rodinia. Each assembly gets a different name. Its breakup is
+  an event, and the fragments take back their cratons' names where they
+  can, so old continents re-emerge across cycles. The supercontinent cycle
+  becomes a named chronology: "the third assembly, Panvashal".
+- **Size classes.** Small pieces of continental crust are named as
+  microcontinents or island arcs, not continents. The area thresholds are
+  knobs.
+- **Display.** Names show as map labels that follow the crust as it
+  drifts, and appear in the timeline and biographies. Names never change
+  silently; every change is an event.
+
+**Names that evolve, like words.** Names descend the way words do in a
+language family, instead of being rolled fresh:
+
+- **Sound change.** Each world rolls a small set of sound laws in its
+  phonology: consonant shifts (v→b, sh→s, k→ch before i), vowel shifts,
+  lost endings, softening between vowels. Laws switch on at points in
+  time, so a name's form depends on when it branched off. A descendant's
+  name is its ancestor's name run through the laws that have switched on
+  since they split, plus a new epithet or suffix: Vashal → Vasal → Bazal.
+- **It applies to everything that descends:** lineage clade stems,
+  continents and fragments from a rift, cratons' regional names inside a
+  supercontinent, island arcs budding from a continent. Related things
+  sound related, and how far a name has drifted shows how long ago the
+  split was.
+- **Reconstructed ancestors.** Extinct ancestors and vanished continents
+  are shown with a reconstructed form marked with an asterisk, as
+  linguists write proto-forms (*Proto-Vashal). The tree-of-life view and
+  the timeline use these for nodes that never got a name of their own.
+- **Cheap and deterministic.** Laws are string rewrites applied when a
+  name is created. They draw from the evolution random stream, so forecast
+  branches can name things differently, as they already evolve
+  differently.
+
+**Provisional names for things still forming.** Things that are not yet
+stable get a provisional name, promoted to a full name (an event) once
+they stabilize:
+
+- **Protocontinents:** early continental crust too young or small to be a
+  craton (an age and area knob) is "Proto-X". It becomes a craton, with a
+  full name, when it is old and large enough. In a young world's first
+  hundreds of millions of years, most land is provisional.
+- **Assembling supercontinents:** when one continent passes a lower share
+  of continental crust (a knob below the supercontinent threshold), it is
+  "Proto-Panvashal" until assembly completes. If it breaks up before then,
+  the name is dropped with an event ("Proto-Panvashal never formed").
+- **Protocells and first life:** a lifeless world starting life
+  (`life.start` = 0 or 1) shows the first population as protocells before
+  it settles into a true lineage, then gives the founding lineage its name.
+- **Rifts that might fail:** a rift that has not yet opened an ocean is a
+  "proto-sea". It becomes a named sea once it floods, or a failed-rift
+  valley if it stalls.
+
+The thresholds for every provisional-to-full promotion are knobs.
+- **Named events and eras.** Mass extinctions are named from their cause
+  ("the Great Choking" for an anoxia event, "the Ashfall Dying" for
+  volcanism, "the Long White" for a snowball). Eras are split at mass
+  extinctions and named after their dominant lineages ("the Age of
+  Glasswings"), which gives the timeline a geological column.
+- **Where the text lives.** The lexicon, sentence templates and fragments
+  are data, moddable through the Luau rules layer, which already owns rare
+  event callbacks and naming. Generating text happens on events or when a
+  panel opens, never per step, so cost is irrelevant.
+- **Later:** a tool-using species could name things in its own language,
+  giving the same world a second set of names.
+
+### Planned: more feedback from life into geology
+
+The carbon cycle is one CO2 stock balanced between outgassing and
+weathering. Sediment does not record what it is made of, so buried carbon
+never comes back. The theme of this section: **life changes what the rocks
+are made of, and tectonics returns it millions of years later.**
+
+1. **Sediment tagged by composition:** carbonate, organic shale, coal, and
+   later banded iron and phosphate (with the nutrient cycles). Each has a
+   fate:
+   - Carbonate carried into a subduction zone returns as arc CO2. When open-
+     ocean shelled plankton evolve, carbonate burial moves from shelves to
+     the deep sea and gets subducted. This damps the carbon cycle and makes
+     snowball episodes less likely (Earth's "Mid-Mesozoic revolution").
+   - Organic shale and coal that are uplifted and weathered consume O2 and
+     release CO2. This closes the long-term oxygen and carbon loops; today
+     coal burial is a one-way sink.
+   - Organic-rich basins become fossil-fuel reserves for the tool-use
+     branch.
+2. **Methane hydrates.** Organic burial on cold continental margins builds a
+   frozen methane store that releases suddenly past a warming threshold
+   (PETM-style). A tipping point for the fragility layer, and one that grows
+   with the biosphere's productivity.
+3. **An ozone shield.** O2 produces ozone, which blocks UV. Until then, land
+   life needs a UV-tolerance trait or stays in the sea. A real causal gate on
+   colonizing land.
+4. **Reefs and carbonate platforms that build land.** Shelled sea life in
+   shallow warm water raises the seafloor (atolls, platforms, new coastline)
+   and shelters coasts from erosion.
+
+Smaller or later: plankton sulfur emissions brightening marine clouds (only
+if the climate gains a cloud term to scale; strength is debated, so a
+knob), plants turning braided rivers into meandering ones and thickening
+soils that hold water, and peat wetlands as a carbon store and methane
+source.
+
+Speculative, off by default and labelled as such in game: biogenic
+sediment lubricating subduction (Sobolev & Brown 2019), and life
+speeding continental crust growth (Rosing et al. 2006). Turning either on
+breaks the predictability rule below, and the knob text says so.
+
+### Rule: continents stay predictable
+
+**Decision (2026-12-01):** feedback from the surface (climate, erosion,
+sea level, life) into tectonics must be weak enough that continent
+formation can be forecast far ahead. Forecast branches should agree on
+where the continents go. Climate and life fan out; plates do not. This
+also lets the game forecast and name a supercontinent before it forms
+("Proto-Panvashal, forecast to assemble in ~180 Myr").
+
+**How:** plate motion and the continental-crust budget depend only on
+tectonic state. Surface processes may change elevation and the isostatic
+balance, but never which crust is continental, how plates move, or when
+they rift.
+
+**What already holds:** the tectonic random stream is separate from the
+hidden stream (`World::reseed` does not touch it), so branches roll the
+same plate events.
+
+**Leaks found in the current code (to fix):**
+
+- **Arc emergence reads surface elevation.** An arc cell becomes
+  continental when its elevation clears sea level plus
+  `arc_emergence_m` (`tectonics.rs`, step 7). Elevation includes erosion,
+  and sea level follows ice volume, so climate and life decide which arcs
+  become continents. Fix: base emergence on tectonic uplift accumulated
+  above the sea floor (or on tectonic thickness), with sea level fixed at
+  a reference datum for this test.
+- **Surface loads edit crustal thickness.** Erosion and deposition change
+  `thickness_m` directly (`World::step`, the surface-load pass), and
+  thickness feeds rift thinning and lower-crustal flow. Fix: keep a
+  tectonic thickness that plates use for every decision, and apply the
+  surface load only in isostasy (which already subtracts it).
+- **Continental area slows plates.** Keel drag scales with each plate's
+  continental area, so the first leak also changes plate speeds. Fixing
+  the first leak fixes this.
+- **The random stream can drift out of step.** Some draws happen only when
+  a condition holds (a plate is big enough to rift, a plume lands under a
+  big plate). If plate geometry ever differs between branches, every
+  later draw shifts and the futures diverge completely. Fix: a counter-
+  based stream keyed by (seed, plate, step, purpose), so a draw never
+  depends on how many came before.
+
+**What may still couple, weakly:** surface loads (ice sheets, sediment,
+eroded mountains) still move elevation through isostasy. That changes
+coastlines and heights, not plate motion, so the continents are still
+predictable. Random impacts change only the surface unless the player
+targets them; player actions on tectonics are inputs shared by every
+branch, so they stay predictable too.
+
+**Test:** run two branches from the same state with different hidden seeds
+(different life, climate noise and impacts) for 1 Gyr. Plate IDs,
+continental cells and named continents must match exactly. The test
+fails if any surface process leaks into plate decisions.
 
 **Forecasts show the impact, never the cause.** Forecast branches run the real
 evolution sim with different hidden seeds, so new innovations can emerge inside
@@ -448,6 +889,85 @@ the planet here, in some branches" becomes a skill.
 Discovery bonuses include each new key innovation, the first life on land, the
 first lineage living in air, and the first rise of a planet-altering gas.
 
+## Planned: coasts as a biome and in the graphics
+
+Today the sim has no notion of coast type. The viewer's shader paints
+beaches and turquoise shallows from noise near sea level
+(`app/assets/shaders/globe.wgsl`), so sand appears everywhere, including
+under cliffs and on ice coasts. Coasts should come from the physics, matter
+to life, and look like what they are.
+
+**Classifying coast cells (sim).** Every land or sea cell touching the
+shoreline gets a coast type, recomputed with the climate, from inputs the
+sim already has:
+
+| Input | Source |
+|---|---|
+| Wave energy | Onshore wind × fetch (open water upwind), from the climate winds |
+| Sediment supply | River sediment reaching the mouth, plus erosion of nearby slopes (`erosion.rs`) |
+| Slope and relief | Elevation near the shore |
+| Shelf width | Distance to the 200 m depth contour |
+| Tide range | A tide knob scaled by the moon and by shelf width (wide shelves amplify tides) |
+| Temperature, ice, rain | Climate |
+
+| Coast type | When |
+|---|---|
+| Sandy beach | Sediment supply and wave energy both moderate to high, gentle slope |
+| Dunes (behind beaches) | Sandy beach with onshore wind and a dry climate |
+| Barrier islands and lagoons | Sandy, wide gentle shelf, moderate tide |
+| Rocky cliffs | Steep relief, high wave energy, little sediment |
+| Delta | A big river's sediment outpaces the waves |
+| Tidal flats | Big tides, fine sediment, sheltered |
+| Salt marsh / mangrove | Sheltered and muddy; mangroves where warm (a temperature knob), marsh elsewhere. Needs life (see below). |
+| Reef coast | Warm, clear, shallow, little sediment. Needs reef-building life. |
+| Fjord / ice coast | Glaciated now or recently, high relief |
+
+Each type is a weighted score, not a hard rule, so cells can be mixed and
+types shift smoothly as climate and sea level change. All thresholds are
+knobs.
+
+**Coast as a habitat (evolution).** Add a third habitat, **Shore**
+(intertidal and shallow shelf), between Sea and Land:
+
+- The shelf is the richest sea habitat: light reaches the bottom, and
+  rivers and upwelling bring nutrients.
+- The intertidal zone exposes life to drying out at low tide, so it
+  becomes the route onto land. The existing coastal-crowding pressure
+  for desiccation tolerance moves here.
+- River mouths are brackish, a salinity niche.
+- Coast type changes the payout: deltas and marshes are rich, cliffs poor,
+  reefs rich only for reef dwellers.
+
+**Coastal feedbacks (with the data-driven traits):**
+
+- Salt marsh and mangroves are traits, not just a coast type. They trap
+  sediment, build land outward, protect coasts from erosion, and bury
+  carbon ("blue carbon").
+- Reefs shelter coasts and make lagoons (see "Reefs and carbonate
+  platforms").
+- Rising seas drown beaches and marshes; marshes keep up only if sediment
+  supply is high enough.
+
+**Graphics (viewer).** The sim sends coast type and its scores per cell to
+the viewer (alongside the existing height code). The shader paints from
+them instead of from noise:
+
+- sand only on sandy coasts, with paler dune bands inland where dunes
+  form;
+- dark rock and sharper relief on cliffs, and white ice cliffs on ice
+  coasts;
+- brown and green fans on deltas, grey-brown tidal flats, olive salt marsh,
+  dark green mangrove fringes;
+- turquoise shallows scaled by shelf depth and water clarity, with brown
+  river plumes where sediment is high and coral patches on reefs;
+- a thin animated surf line, stronger where wave energy is high.
+
+Fractal coastline noise stays for shape, but colour follows the sim. At
+close zoom, the focus patch can draw beaches and spits below cell size,
+labelled visual only like other procedural detail. A "Coast" map layer
+shows the types with a legend. Bays, capes, deltas and reefs get names (see
+the naming section).
+
 ## Simulation: several time scales, one planet
 
 | Process            | Typical step  | Method (starting point)                                                         |
@@ -457,6 +977,8 @@ first lineage living in air, and the first rise of a planet-altering gas.
 | Fluvial erosion    | ~10–100 kyr   | Stream-power law, solved implicitly with Braun & Willett 2013, plus hillslope diffusion and sediment transport and deposition. |
 | Climate            | ~yearly mean  | Energy balance with ocean heat layers, moisture advection, orographic rain, ice and albedo. |
 | Carbon cycle       | ~1 kyr        | Outgassing, silicate weathering (depends on temperature, runoff and fresh rock), organic burial. |
+| Nutrient cycles (planned) | ~10 kyr | P, N (and maybe Fe) stocks: rock and air sources, uptake and recycling by life, burial, a well-mixed deep ocean with regional upwelling. |
+| Sediment composition (planned) | ~1 Myr | Carbonate, organic shale, coal (later iron, phosphate) carried with the crust; subduction returns CO2, uplift oxidizes organics, cold margins store methane hydrate. |
 | Hydrology / sea    | per climate step | Sea level from ice volume and ocean basin volume; lakes from priority-flood. |
 | Evolution          | ~10 kyr       | Lineages on an ecoregion graph (see "Evolution" above). Feeds back into albedo, weathering, gases and erosion. |
 
