@@ -5,6 +5,7 @@
 //! blanket (volume-conserving), and comets deliver water to the oceans.
 //! Crater changes are surface loads, so big basins rebound flexurally.
 
+use crate::dmath::DetMath;
 use crate::mesh::{Mesh, V3, dot};
 use crate::rng::Rng;
 
@@ -78,22 +79,22 @@ pub fn sample(p: &ImpactParams, rng: &mut Rng, dt_yr: f64, time_yr: f64, pressur
     let mean = p.rate_per_myr * dt_yr / 1e6;
     // Poisson count by inversion (small means) or normal approximation.
     let count = if mean < 30.0 {
-        let (limit, mut k, mut prod) = ((-mean).exp(), 0usize, rng.f64());
+        let (limit, mut k, mut prod) = ((-mean).exp_d(), 0usize, rng.f64());
         while prod > limit {
             k += 1;
             prod *= rng.f64();
         }
         k
     } else {
-        let z = (-2.0 * rng.f64().max(1e-12).ln()).sqrt() * (2.0 * std::f64::consts::PI * rng.f64()).cos();
+        let z = (-2.0 * rng.f64().max(1e-12).ln_d()).sqrt() * (2.0 * std::f64::consts::PI * rng.f64()).cos_d();
         (mean + mean.sqrt() * z).round().max(0.0) as usize
     };
     (0..count)
         .map(|_| {
             // Truncated power law: invert the cumulative distribution.
             let (lo, hi, b) = (p.min_diameter_km, p.max_diameter_km.max(p.min_diameter_km), p.size_exponent.max(1e-3));
-            let (flo, fhi) = (lo.powf(-b), hi.powf(-b));
-            let d = (flo - rng.f64() * (flo - fhi)).powf(-1.0 / b);
+            let (flo, fhi) = (lo.powf_d(-b), hi.powf_d(-b));
+            let d = (flo - rng.f64() * (flo - fhi)).powf_d(-1.0 / b);
             impact(p, rng.unit_vector(), d, rng.f64() < p.comet_fraction, time_yr, pressure_bar)
         })
         .collect()
@@ -115,16 +116,16 @@ pub fn impact(p: &ImpactParams, pos: V3, diameter_km: f64, comet: bool, time_yr:
 /// which balances the excavated volume.
 pub fn apply_crater(mesh: &Mesh, elevation: &mut [f64], p: &ImpactParams, imp: &Impact, radius_m: f64) {
     let crater_km = imp.diameter_km * p.crater_ratio;
-    let depth = p.depth_coefficient_km * crater_km.powf(p.depth_exponent) * 1000.0;
+    let depth = p.depth_coefficient_km * crater_km.powf_d(p.depth_exponent) * 1000.0;
     let rim_angle = crater_km * 500.0 / radius_m;
     let ejecta = 0.375 * depth;
-    let cos_limit = (3.0 * rim_angle).min(std::f64::consts::PI).cos();
+    let cos_limit = (3.0 * rim_angle).min(std::f64::consts::PI).cos_d();
     for (i, &q) in mesh.pos.iter().enumerate() {
         let c = dot(q, imp.pos);
         if c < cos_limit {
             continue;
         }
-        let x = c.clamp(-1.0, 1.0).acos() / rim_angle;
+        let x = c.clamp(-1.0, 1.0).acos_d() / rim_angle;
         elevation[i] += if x < 1.0 { -depth * (1.0 - x * x) } else { ejecta / (x * x * x) };
     }
 }

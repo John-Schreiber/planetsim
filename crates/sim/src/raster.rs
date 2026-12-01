@@ -5,6 +5,7 @@
 //! single-band TIFFs; values are read as any integer or float type and
 //! written as 32-bit float.
 
+use crate::dmath::DetMath;
 use std::f64::consts::PI;
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
@@ -203,7 +204,7 @@ impl Raster {
     pub fn to_mesh(&self, mesh: &Mesh, kind: Kind) -> Vec<f64> {
         let n = mesh.len();
         let owner = Self::owners(self.width, self.height, mesh);
-        let row_weight: Vec<f64> = (0..self.height).map(|y| self.lon_lat(0, y).1.cos()).collect();
+        let row_weight: Vec<f64> = (0..self.height).map(|y| self.lon_lat(0, y).1.cos_d()).collect();
         let fill = |i: usize| {
             let (lon, lat) = crate::mesh::to_lon_lat(mesh.pos[i]);
             match kind {
@@ -256,7 +257,7 @@ mod tests {
     use super::*;
 
     fn smooth(lon: f64, lat: f64) -> f64 {
-        1000.0 * lat.sin() + 300.0 * (2.0 * lon).cos() * lat.cos()
+        1000.0 * lat.sin_d() + 300.0 * (2.0 * lon).cos_d() * lat.cos_d()
     }
 
     fn raster_of(w: usize, h: usize, f: impl Fn(f64, f64) -> f64) -> Raster {

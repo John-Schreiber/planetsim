@@ -23,6 +23,7 @@
 //!   rock-dissolving weathering, shell burial, erosion protection and
 //!   burrowing go back to the physics.
 
+use crate::dmath::DetMath;
 use rayon::prelude::*;
 
 use crate::mesh::{Mesh, V3, cross, dot, normalize, sub};
@@ -628,7 +629,7 @@ impl Evolution {
         vowels.truncate(4);
         let mut weights = [1.0; INNOVATIONS];
         for w in &mut weights {
-            *w = (p.innovation_weight_sigma * gaussian(&mut rng)).exp();
+            *w = (p.innovation_weight_sigma * gaussian(&mut rng)).exp_d();
             if rng.f64() < p.innovation_lock_chance {
                 *w = 0.0;
             }
@@ -980,7 +981,7 @@ impl Evolution {
     fn disperse(&mut self, p: &EvolutionParams, dt: f64) {
         let mesh = &self.mesh;
         self.lineages.par_iter_mut().for_each(|l| {
-            let s = (1.0 - (-p.dispersal_per_myr * l.dispersal * dt).exp()) as f32;
+            let s = (1.0 - (-p.dispersal_per_myr * l.dispersal * dt).exp_d()) as f32;
             let mut next = l.pop.clone();
             for r in 0..mesh.len() {
                 let n0 = l.pop[r];
@@ -1011,7 +1012,7 @@ impl Evolution {
                     }
                 }
             }
-            if self.rng.f64() >= 1.0 - (-rate * dt).exp() {
+            if self.rng.f64() >= 1.0 - (-rate * dt).exp_d() {
                 continue;
             }
             let Some(from) = self.random_occupied(li, p.occupancy) else { continue };
@@ -1060,7 +1061,7 @@ impl Evolution {
                 }
             }
         }
-        let phi = 1.0 - (-p.growth_per_myr * dt).exp();
+        let phi = 1.0 - (-p.growth_per_myr * dt).exp_d();
         let lineages = &self.lineages;
         let envs = &self.env;
         let wood = &self.wood;
@@ -1096,7 +1097,7 @@ impl Evolution {
                         }
                         let x = l.pop[r] as f64;
                         let ratio = (k[a] / demand.max(1e-12)).clamp(1e-3, 1e3);
-                        let mut next = x * ratio.powf(phi);
+                        let mut next = x * ratio.powf_d(phi);
                         if next < p.occupancy * 0.01 {
                             next = 0.0;
                         }
@@ -1111,7 +1112,7 @@ impl Evolution {
                             crowd,
                             cold: ((5.0 - t) / 15.0).max(0.0),
                             heat: ((t - 28.0) / 10.0).max(0.0),
-                            arid: (-e.precip_m_yr / p.land_water_m_yr.max(1e-6)).exp(),
+                            arid: (-e.precip_m_yr / p.land_water_m_yr.max(1e-6)).exp_d(),
                             infertile: 1.0
                                 - if l.habitat == Habitat::Land { e.soil_fertility } else { e.sea_fertility },
                             coast: (2.0 * e.land.min(1.0 - e.land)).clamp(0.0, 1.0),
@@ -1165,7 +1166,7 @@ impl Evolution {
             if total <= 0.0 {
                 continue;
             }
-            let chance = 1.0 - (-p.innovation_per_myr * total * dt).exp();
+            let chance = 1.0 - (-p.innovation_per_myr * total * dt).exp_d();
             if self.rng.f64() >= chance {
                 continue;
             }
@@ -1280,9 +1281,9 @@ impl Evolution {
         d.radiation = 0.0;
         // Peripheral populations start adapted to where they split off.
         d.t_opt = (0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0]).clamp(p.t_min_c, p.t_max_c);
-        d.t_tol = (d.t_tol * (p.mutation_trait * g[1]).exp()).clamp(2.0, 40.0);
-        d.water_need = (d.water_need * (p.mutation_trait * g[2]).exp()).clamp(0.1, 5.0);
-        d.dispersal = (d.dispersal * (p.mutation_trait * g[3]).exp()).clamp(0.05, 20.0);
+        d.t_tol = (d.t_tol * (p.mutation_trait * g[1]).exp_d()).clamp(2.0, 40.0);
+        d.water_need = (d.water_need * (p.mutation_trait * g[2]).exp_d()).clamp(0.1, 5.0);
+        d.dispersal = (d.dispersal * (p.mutation_trait * g[3]).exp_d()).clamp(0.05, 20.0);
         d.pigment = (d.pigment + 0.5 * p.mutation_trait * g[4]).clamp(-1.0, 1.0);
         for k in 0..4 {
             d.form[k] = (d.form[k] + p.mutation_trait * g[4 + k]).clamp(-1.5, 1.5);
@@ -1349,13 +1350,13 @@ impl Evolution {
             }
             let split = self.time_myr - self.divergence(a.node, b.node);
             let complex = if a.has(MULTICELLULAR) || b.has(MULTICELLULAR) { p.complex_transfer } else { 1.0 };
-            let rate = p.transfer_per_myr * complex * (-split / p.transfer_distance_myr.max(1e-6)).exp();
+            let rate = p.transfer_per_myr * complex * (-split / p.transfer_distance_myr.max(1e-6)).exp_d();
             for k in 0..INNOVATIONS {
                 let spec = &TREE[k];
                 if novel & bit(k) == 0 || !spec.transferable || a_innov & spec.requires != spec.requires {
                     continue;
                 }
-                if self.rng.f64() < 1.0 - (-rate * dt).exp() {
+                if self.rng.f64() < 1.0 - (-rate * dt).exp_d() {
                     let a = &mut self.lineages[li];
                     a.innov |= bit(k);
                     match spec.transfer_pigment {
@@ -1460,7 +1461,7 @@ impl Evolution {
             }
             let l = &self.lineages[li];
             let rate = p.speciation_per_myr * (1.0 + p.radiation_boost * l.radiation) * room;
-            if self.rng.f64() >= 1.0 - (-rate * dt).exp() {
+            if self.rng.f64() >= 1.0 - (-rate * dt).exp_d() {
                 continue;
             }
             let Some(r) = self.random_occupied(li, p.occupancy) else { continue };
@@ -1470,8 +1471,8 @@ impl Evolution {
     }
 
     fn adapt(&mut self, p: &EvolutionParams, dt: f64, stats: &[Pressures]) {
-        let f = 1.0 - (-p.adaptation_per_myr * dt).exp();
-        let decay = (-dt / p.radiation_decay_myr.max(1e-6)).exp();
+        let f = 1.0 - (-p.adaptation_per_myr * dt).exp_d();
+        let decay = (-dt / p.radiation_decay_myr.max(1e-6)).exp_d();
         for (l, s) in self.lineages.iter_mut().zip(stats) {
             if s.w > 0.0 {
                 l.t_opt = (l.t_opt + (s.temp - l.t_opt) * f).clamp(p.t_min_c, p.t_max_c);
@@ -1557,16 +1558,16 @@ impl Evolution {
         }
         for r in 0..n {
             let land = self.env[r].land.max(0.05);
-            cover[r] = 1.0 - (-p.cover_per_density * cover[r] / land).exp();
-            rock[r] = 1.0 - (-2.0 * rock[r] / land).exp();
-            burrow[r] = 1.0 - (-2.0 * burrow[r]).exp();
+            cover[r] = 1.0 - (-p.cover_per_density * cover[r] / land).exp_d();
+            rock[r] = 1.0 - (-2.0 * rock[r] / land).exp_d();
+            burrow[r] = 1.0 - (-2.0 * burrow[r]).exp_d();
             albedo[r] = (p.pigment_albedo * albedo[r]).clamp(-0.2, 0.2);
         }
         // Wood nobody can digest is buried: coal.
         let mut undecayed = vec![0.0; n];
         for r in 0..n {
             if wood[r] > 0.0 {
-                let left = (-p.decay_strength * decomposers[r] / wood[r].max(1e-9)).exp();
+                let left = (-p.decay_strength * decomposers[r] / wood[r].max(1e-9)).exp_d();
                 undecayed[r] = left;
                 let a = self.area[r] / total_area;
                 t.wood += wood[r] * a;
@@ -1702,7 +1703,7 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
     }
     let water = match l.habitat {
         Habitat::Sea => 1.0,
-        Habitat::Land => 1.0 - (-e.precip_m_yr / (p.land_water_m_yr * l.water_need).max(1e-6)).exp(),
+        Habitat::Land => 1.0 - (-e.precip_m_yr / (p.land_water_m_yr * l.water_need).max(1e-6)).exp_d(),
     };
     let fert = match l.habitat {
         Habitat::Sea => e.sea_fertility,
@@ -1724,7 +1725,7 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
                 y *= p.oxygenic_gain / (1.0 + o2 / p.photorespiration_bar.max(1e-9));
             }
             if l.habitat == Habitat::Land {
-                y *= (-(o2 - p.fire_o2_bar).max(0.0) / p.fire_scale_bar.max(1e-9)).exp();
+                y *= (-(o2 - p.fire_o2_bar).max(0.0) / p.fire_scale_bar.max(1e-9)).exp_d();
             }
             if l.habitat == Habitat::Land && !l.has(ROOTS) {
                 y *= p.mat_yield;
@@ -1746,8 +1747,8 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
     // Thermal fit; antifreeze widens the cold side.
     let dt = temp - l.t_opt;
     let tol = if dt < 0.0 && l.has(ANTIFREEZE) { l.t_tol * p.antifreeze_tolerance } else { l.t_tol };
-    let thermal = (-0.5 * (dt / tol).powi(2)).exp()
-        * (p.reference_tolerance_k / l.t_tol.max(1e-6)).powf(p.generalist_cost).min(1.5);
+    let thermal = (-0.5 * (dt / tol).powi(2)).exp_d()
+        * (p.reference_tolerance_k / l.t_tol.max(1e-6)).powf_d(p.generalist_cost).min(1.5);
     let poison = if l.has(RESPIRATION) { 1.0 } else { 1.0 / (1.0 + o2 / p.o2_poison_bar.max(1e-9)) };
     let complex = if l.has(MULTICELLULAR) { p.complex_gain * (o2 / p.complex_o2_bar.max(1e-9)).min(1.0) } else { 1.0 };
     let eaten = if l.energy != Energy::Hetero && prod[h] + het[h] > 0.0 {
@@ -1771,8 +1772,8 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
 fn overlap(a: &Lineage, b: &Lineage) -> f64 {
     let d = a.t_opt - b.t_opt;
     let s2 = a.t_tol * a.t_tol + b.t_tol * b.t_tol;
-    let water = (a.water_need.ln() - b.water_need.ln()).abs();
-    (-d * d / (2.0 * s2.max(1e-9))).exp() * (-0.5 * water).exp()
+    let water = (a.water_need.ln_d() - b.water_need.ln_d()).abs();
+    (-d * d / (2.0 * s2.max(1e-9))).exp_d() * (-0.5 * water).exp_d()
 }
 
 /// Per-region sample for a lineage's pressure statistics.
@@ -1883,7 +1884,7 @@ fn pressure_on(pr: &Pressure, l: &Lineage, s: &Pressures, o2: f64, o2_ratio: f64
 fn gaussian(rng: &mut Rng) -> f64 {
     let u = rng.f64().max(1e-12);
     let v = rng.f64();
-    (-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()
+    (-2.0 * u.ln_d()).sqrt() * (2.0 * std::f64::consts::PI * v).cos_d()
 }
 
 fn shuffle<T>(v: &mut [T], rng: &mut Rng) {

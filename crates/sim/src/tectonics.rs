@@ -23,6 +23,7 @@
 //! Ocean floor deepens with age (half-space cooling, depth ∝ √age). Arc crust
 //! that rises near sea level becomes continental, which is how continents grow.
 
+use crate::dmath::DetMath;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -403,7 +404,7 @@ const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.
 
 /// Rotation matrix about unit axis `k` by `theta` (Rodrigues).
 fn rotation(k: V3, theta: f64) -> [[f64; 3]; 3] {
-    let (s, c) = theta.sin_cos();
+    let (s, c) = theta.sin_cos_d();
     let t = 1.0 - c;
     let [x, y, z] = k;
     [
@@ -607,7 +608,7 @@ impl Tectonics {
         // 0. Tectonic thickness gains the uplift the world applied since the
         // last step (the same rule as `World::step`, without surface loads).
         if uplift.len() == n {
-            let lose = 1.0 - (-p.delamination_rate_per_myr * dt_myr).exp();
+            let lose = 1.0 - (-p.delamination_rate_per_myr * dt_myr).exp_d();
             for i in 0..n {
                 let t = &mut self.tectonic_m[i];
                 let room = (1.0 - *t / p.max_crust_thickness_m).clamp(0.0, 1.0);
@@ -640,7 +641,7 @@ impl Tectonics {
         // 2. Forces, wander, rifting. 3. Advance rotations.
         self.elapsed_myr += dt_myr;
         self.vigor = p.mantle_vigor
-            * if p.mantle_heat_decay_gyr > 0.0 { (-self.elapsed_myr / (p.mantle_heat_decay_gyr * 1000.0)).exp() } else { 1.0 };
+            * if p.mantle_heat_decay_gyr > 0.0 { (-self.elapsed_myr / (p.mantle_heat_decay_gyr * 1000.0)).exp_d() } else { 1.0 };
         self.dynamics(mesh, p, radius_m, dt_myr);
 
         // Bounding cap of each plate (centre, cos of angular radius), so each
@@ -655,7 +656,7 @@ impl Tectonics {
         let mut cap_angle = vec![0.0f64; np];
         for i in 0..n {
             let k = self.plate[i] as usize;
-            cap_angle[k] = cap_angle[k].max(dot(mesh.pos[i], centre[k]).clamp(-1.0, 1.0).acos());
+            cap_angle[k] = cap_angle[k].max(dot(mesh.pos[i], centre[k]).clamp(-1.0, 1.0).acos_d());
         }
         let margin = 3.0 * mesh.mean_spacing();
 
@@ -668,7 +669,7 @@ impl Tectonics {
                 pl.rotation = matmul(&step, &pl.rotation);
                 c = apply(&step, c);
             }
-            caps.push((c, (cap_angle[k] + margin).min(std::f64::consts::PI).cos()));
+            caps.push((c, (cap_angle[k] + margin).min(std::f64::consts::PI).cos_d()));
         }
 
         // 4. What lands where, and who wins.
@@ -878,7 +879,7 @@ impl Tectonics {
     /// step with the rate compounded over the interval.
     fn tectonic_flow(&mut self, mesh: &Mesh, p: &TectonicParams, dt_yr: f64) {
         let n = mesh.len();
-        let frac = 1.0 - (-p.crustal_flow_rate * dt_yr / 1e5).exp();
+        let frac = 1.0 - (-p.crustal_flow_rate * dt_yr / 1e5).exp_d();
         let thick = &self.tectonic_m;
         let mut delta = vec![0.0; n];
         for i in 0..n {
@@ -965,7 +966,7 @@ impl Tectonics {
             jammed[k] += collides as usize;
         }
 
-        let relax = 1.0 - (-dt_myr / p.plate_relaxation_myr.max(1e-6)).exp();
+        let relax = 1.0 - (-dt_myr / p.plate_relaxation_myr.max(1e-6)).exp_d();
         let wander = p.pole_wander_deg_per_myr.to_radians() * dt_myr.sqrt();
         for k in 0..np {
             if cells[k] == 0 {
@@ -1102,16 +1103,16 @@ impl Tectonics {
                 let x = mesh.pos[i];
                 let (mut s, mut v) = (0.0, 0.0);
                 for pl in plumes {
-                    let d = dot(x, pl.pos).clamp(-1.0, 1.0).acos();
+                    let d = dot(x, pl.pos).clamp(-1.0, 1.0).acos_d();
                     if d > 3.0 * swell_w.max(head_w) {
                         continue;
                     }
                     // The swell grows in over the head phase and fades at end of life.
                     let ramp = (pl.age_myr / head).min(1.0) * ((pl.lifetime_myr - pl.age_myr) / head).clamp(0.0, 1.0);
-                    s += pl.strength * ramp * p.plume_swell_m * (-(d / swell_w).powi(2)).exp();
-                    v += vigor * pl.strength * p.plume_volcanic_m_yr * (-(d / volc_w).powi(2)).exp();
+                    s += pl.strength * ramp * p.plume_swell_m * (-(d / swell_w).powi(2)).exp_d();
+                    v += vigor * pl.strength * p.plume_volcanic_m_yr * (-(d / volc_w).powi(2)).exp_d();
                     if pl.age_myr < head {
-                        v += vigor * pl.strength * p.plume_head_m_yr * (-(d / head_w).powi(2)).exp();
+                        v += vigor * pl.strength * p.plume_head_m_yr * (-(d / head_w).powi(2)).exp_d();
                     }
                 }
                 (s, v)
@@ -1161,7 +1162,7 @@ mod tests {
         let r = rotation([0.0, 0.0, 1.0], 0.1);
         let v = apply(&r, [1.0, 0.0, 0.0]);
         assert!((length(v) - 1.0).abs() < 1e-12);
-        assert!((v[1] - 0.1f64.sin()).abs() < 1e-12);
+        assert!((v[1] - 0.1f64.sin_d()).abs() < 1e-12);
         assert!(dot(v, [0.0, 0.0, 1.0]).abs() < 1e-12);
         let m = matmul(&r, &transpose(&r));
         for (a, b) in m.iter().flatten().zip(IDENTITY.iter().flatten()) {
@@ -1241,7 +1242,7 @@ mod tests {
         for _ in 0..500 {
             t.step(&mesh, &p, 0.0, 6.371e6, 2e5, &mut elev, &mut carried, &mut uplift, &mut scratch);
         }
-        let moved_km = dot(before, marker(&elev)).clamp(-1.0, 1.0).acos() * 6371.0;
+        let moved_km = dot(before, marker(&elev)).clamp(-1.0, 1.0).acos_d() * 6371.0;
         // 100 Myr × 1 cm/yr = 1000 km of travel (less off the plate's equator).
         assert!(moved_km > 300.0, "slow plate stuck: moved {moved_km:.0} km");
     }

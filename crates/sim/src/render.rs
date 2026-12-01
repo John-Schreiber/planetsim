@@ -1,6 +1,7 @@
 //! Debug rendering to an equirectangular RGB buffer. Pure Rust, no image
 //! dependency.
 
+use crate::dmath::DetMath;
 use std::f64::consts::PI;
 
 use rayon::prelude::*;
@@ -56,7 +57,7 @@ fn life_palette(world: &World) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
         let hue = lineage_hue(life.lineages[li].node);
         let room = if h == 1 { life.env[r].land } else { 1.0 - life.env[r].land };
         let density = total[r][h] / room.max(0.05);
-        let k = 0.25 + 0.75 * (1.0 - (-2.0 * density).exp());
+        let k = 0.25 + 0.75 * (1.0 - (-2.0 * density).exp_d());
         let dark = if h == 1 { [95.0, 90.0, 85.0] } else { [12.0, 16.0, 28.0] };
         mix(dark, hue, k)
     };
@@ -204,7 +205,7 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
                     }
                 }
                 Layer::Precipitation => {
-                    let col = ramp(&PRECIP, c.precip_m_yr[i].max(1e-3).log10());
+                    let col = ramp(&PRECIP, c.precip_m_yr[i].max(1e-3).log10_d());
                     if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.45) }
                 }
                 Layer::Temperature => {
@@ -263,7 +264,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
     let mut rgb = vec![0u8; width * height * 3];
     rgb.par_chunks_mut(width * 3).enumerate().for_each(|(y, row)| {
         let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;
-        let dx = (2.0 * PI * r * lat.cos() / width as f64).max(1000.0);
+        let dx = (2.0 * PI * r * lat.cos_d() / width as f64).max(1000.0);
         let dy = PI * r / height as f64;
         let (yu, yd) = (y.saturating_sub(1), (y + 1).min(height - 1));
         for x in 0..width {
@@ -303,7 +304,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                 }
                 Layer::Precipitation => {
                     let p = s.of(&climate.precip_m_yr).max(1e-3);
-                    let c = ramp(&PRECIP, p.log10());
+                    let c = ramp(&PRECIP, p.log10_d());
                     if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.45), 1.0) }
                 }
                 Layer::Temperature => {
@@ -417,7 +418,7 @@ fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
         if (b.0 - a.0).abs() > width as f64 / 2.0 {
             continue; // crosses the antimeridian
         }
-        let strength = ((q / threshold).ln() / 1000f64.ln()).clamp(0.0, 1.0);
+        let strength = ((q / threshold).ln_d() / 1000f64.ln_d()).clamp(0.0, 1.0);
         line(rgb, width, height, a, b, if strength > 0.5 { 1 } else { 0 }, RIVER, 0.6 + 0.4 * strength);
     }
 }
@@ -467,7 +468,7 @@ pub fn volcanic_glow(world: &World) -> Vec<f32> {
         })
         .collect();
     let mut field = |centre: crate::mesh::V3, radius_km: f64, strength: f32| {
-        let cos_r = (radius_km * 1000.0 / r).min(std::f64::consts::PI).cos();
+        let cos_r = (radius_km * 1000.0 / r).min(std::f64::consts::PI).cos_d();
         for (i, &p) in mesh.pos.iter().enumerate() {
             let c = crate::mesh::dot(p, centre);
             if c > cos_r {

@@ -1,6 +1,7 @@
 //! Landscape evolution: flow routing with lake filling, implicit stream-power
 //! incision (Braun & Willett 2013), and hillslope diffusion.
 
+use crate::dmath::DetMath;
 use rayon::prelude::*;
 
 use crate::mesh::Mesh;
@@ -233,7 +234,7 @@ pub fn stream_power(h: &mut [f64], flow: &Flow, sea: f64, k: f64, erodibility: &
             continue;
         }
         let k = k * erodibility.get(i).copied().unwrap_or(1.0);
-        let f = k * dt * flow.erosive_discharge[i].powf(m) / flow.receiver_dist_m[i];
+        let f = k * dt * flow.erosive_discharge[i].powf_d(m) / flow.receiver_dist_m[i];
         h[i] = (h[i] + f * base) / (1.0 + f);
     }
 }

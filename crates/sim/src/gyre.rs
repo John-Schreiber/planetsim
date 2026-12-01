@@ -12,6 +12,7 @@
 //! Gyres are basin-scale, so this runs on a coarse icosphere and is
 //! interpolated to the simulation mesh. Jacobi iteration, warm-started.
 
+use crate::dmath::DetMath;
 use rayon::prelude::*;
 
 use crate::mesh::{Mesh, V3, dot, sub, tangent_frame};
@@ -135,7 +136,7 @@ impl GyreSolver {
                 let f = self.coarse_to_fine[i] as usize;
                 let w3 = [0, 1, 2].map(|k| fine_east[f][k] * wind[f][0] + fine_north[f][k] * wind[f][1]);
                 let u = [dot(w3, self.east[i]), dot(w3, self.north[i])];
-                let s = p.air_density * p.drag_coefficient * u[0].hypot(u[1]);
+                let s = p.air_density * p.drag_coefficient * u[0].hypot_d(u[1]);
                 [s * u[0], s * u[1]]
             })
             .collect();
@@ -150,7 +151,7 @@ impl GyreSolver {
             })
             .collect();
         let beta: Vec<f64> = (0..n)
-            .map(|i| 2.0 * omega * self.coarse.pos[i][2].clamp(-1.0, 1.0).asin().cos() / r_m)
+            .map(|i| 2.0 * omega * self.coarse.pos[i][2].clamp(-1.0, 1.0).asin_d().cos_d() / r_m)
             .collect();
 
         for i in 0..n {
@@ -253,8 +254,8 @@ mod tests {
             .pos
             .iter()
             .map(|&q| {
-                let lat = q[2].asin().to_degrees();
-                [-8.0 * (std::f64::consts::PI * (lat - 10.0) / 40.0).cos(), 0.0]
+                let lat = q[2].asin_d().to_degrees();
+                [-8.0 * (std::f64::consts::PI * (lat - 10.0) / 40.0).cos_d(), 0.0]
             })
             .collect();
         let p = GyreParams {

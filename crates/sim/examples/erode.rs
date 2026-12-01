@@ -6,6 +6,7 @@
 //!
 //! Writes out/erode_*.png (terrain) and out/final_{precip,temp,plates}.png.
 
+use sim::dmath::DetMath;
 use std::time::{Duration, Instant};
 
 use sim::render::Layer;
@@ -68,7 +69,7 @@ fn report(world: &World) {
         -g.escaped_m3 / area,
         world.delivered_water_m3 / area,
     );
-    let speed = |v: &[[f64; 2]]| v.iter().map(|v| v[0].hypot(v[1])).fold(0.0, f64::max);
+    let speed = |v: &[[f64; 2]]| v.iter().map(|v| v[0].hypot_d(v[1])).fold(0.0, f64::max);
     println!(
         "    ocean: max current {:.2} m/s (gyre part {:.2} m/s)",
         speed(&world.climate.current),

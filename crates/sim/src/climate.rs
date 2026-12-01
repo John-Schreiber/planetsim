@@ -19,6 +19,7 @@
 //!
 //! Every coefficient lives in `ClimateParams`; nothing is hard-coded.
 
+use crate::dmath::DetMath;
 use std::f64::consts::PI;
 
 use rayon::prelude::*;
@@ -351,16 +352,16 @@ impl ClimateParams {
 
     /// Greenhouse forcing relative to the reference atmosphere, W/m².
     pub fn greenhouse_forcing(&self) -> f64 {
-        let co2 = self.co2_forcing_w_m2 * (self.co2_ppm.max(1e-6) / self.co2_reference_ppm).ln();
+        let co2 = self.co2_forcing_w_m2 * (self.co2_ppm.max(1e-6) / self.co2_reference_ppm).ln_d();
         let ch4 = self.ch4_forcing_w_m2 * (self.ch4_ppm.max(0.0).sqrt() - self.ch4_reference_ppm.sqrt());
         let pressure =
-            self.pressure_greenhouse_w_m2 * (self.surface_pressure_bar().max(1e-6) / self.reference_pressure_bar).ln();
+            self.pressure_greenhouse_w_m2 * (self.surface_pressure_bar().max(1e-6) / self.reference_pressure_bar).ln_d();
         co2 + ch4 + pressure
     }
 
     /// Column water vapour at saturation, kg/m² (≈ mm).
     pub fn saturation_kg_m2(&self, t_c: f64) -> f64 {
-        self.saturation_ref_kg_m2 * (self.clausius_clapeyron_per_k * (t_c - self.saturation_ref_temp_c)).exp()
+        self.saturation_ref_kg_m2 * (self.clausius_clapeyron_per_k * (t_c - self.saturation_ref_temp_c)).exp_d()
     }
 
     /// Fraction of precipitation that evaporates (Fu's form of the Budyko
@@ -372,7 +373,7 @@ impl ClimateParams {
         let pet = self.pet_m_yr(t_c);
         let w = self.budyko_w + (self.budyko_w_vegetated - self.budyko_w) * vegetation.clamp(0.0, 1.0);
         let phi = pet / p_m_yr;
-        (1.0 + phi - (1.0 + phi.powf(w)).powf(1.0 / w)).clamp(0.0, 1.0)
+        (1.0 + phi - (1.0 + phi.powf_d(w)).powf_d(1.0 / w)).clamp(0.0, 1.0)
     }
 
     /// Potential evapotranspiration, m/yr.
@@ -394,16 +395,16 @@ pub fn annual_insolation(solar_constant: f64, obliquity_rad: f64, lat: f64) -> f
     let mut sum = 0.0;
     for k in 0..SAMPLES {
         let lambda = 2.0 * PI * (k as f64 + 0.5) / SAMPLES as f64;
-        let dec = (obliquity_rad.sin() * lambda.sin()).asin();
-        let cos_h0 = -lat.tan() * dec.tan();
+        let dec = (obliquity_rad.sin_d() * lambda.sin_d()).asin_d();
+        let cos_h0 = -lat.tan_d() * dec.tan_d();
         let h0 = if cos_h0 >= 1.0 {
             0.0
         } else if cos_h0 <= -1.0 {
             PI
         } else {
-            cos_h0.acos()
+            cos_h0.acos_d()
         };
-        sum += solar_constant / PI * (h0 * lat.sin() * dec.sin() + lat.cos() * dec.cos() * h0.sin());
+        sum += solar_constant / PI * (h0 * lat.sin_d() * dec.sin_d() + lat.cos_d() * dec.cos_d() * h0.sin_d());
     }
     sum / SAMPLES as f64
 }
@@ -414,7 +415,7 @@ pub fn annual_insolation(solar_constant: f64, obliquity_rad: f64, lat: f64) -> f
 /// subtropical highs). Faster rotation gives narrower and more numerous
 /// cells. Slow rotation gives a single cell per hemisphere.
 pub fn cell_boundaries(p: &ClimateParams) -> Vec<f64> {
-    let ratio = (p.rotation_hours.abs() / 24.0).max(1e-3).powf(p.hadley_rotation_exponent);
+    let ratio = (p.rotation_hours.abs() / 24.0).max(1e-3).powf_d(p.hadley_rotation_exponent);
     let hadley = (p.hadley_width_ref_deg * ratio).min(90.0);
     let mut b = vec![0.0, hadley];
     let rest = 90.0 - hadley;
@@ -430,7 +431,7 @@ pub fn cell_boundaries(p: &ClimateParams) -> Vec<f64> {
 
 fn gauss(x: f64, mu: f64, w: f64) -> f64 {
     let d = (x - mu) / w;
-    (-d * d).exp()
+    (-d * d).exp_d()
 }
 
 /// Solve a tridiagonal system in place (Thomas algorithm).
@@ -560,7 +561,7 @@ impl Climate {
     /// Tangent frames and latitudes of the climate mesh: pure geometry.
     fn geometry(mesh: &Mesh) -> (Vec<V3>, Vec<V3>, Vec<f64>) {
         let (east, north): (Vec<V3>, Vec<V3>) = mesh.pos.iter().map(|&p| crate::mesh::tangent_frame(p)).unzip();
-        let lat_deg = mesh.pos.iter().map(|p| p[2].clamp(-1.0, 1.0).asin().to_degrees()).collect();
+        let lat_deg = mesh.pos.iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect();
         (east, north, lat_deg)
     }
 
@@ -680,7 +681,7 @@ impl Climate {
             *v = if h[i] <= sea || temp[i] < p.ice_temp_c {
                 0.0
             } else {
-                let water = 1.0 - (-precip[i] / p.vegetation_precip_scale_m_yr.max(1e-6)).exp();
+                let water = 1.0 - (-precip[i] / p.vegetation_precip_scale_m_yr.max(1e-6)).exp_d();
                 let warmth = ((temp[i] - p.vegetation_min_temp_c) / p.vegetation_temp_range_k.max(1e-6)).clamp(0.0, 1.0);
                 water * warmth * cover.get(i).copied().unwrap_or(1.0)
             };
@@ -693,7 +694,7 @@ impl Climate {
         let n = mesh.len();
         let spin = if p.rotation_hours < 0.0 { -1.0 } else { 1.0 };
         let rot = |v: [f64; 2], a: f64| {
-            let (s, c) = a.sin_cos();
+            let (s, c) = a.sin_cos_d();
             [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
         };
         let (east, north, lat, wind) = (&self.east, &self.north, &self.lat_deg, &self.wind);
@@ -782,7 +783,7 @@ impl Climate {
 
         // Carry SST along the currents, relaxing toward equilibrium.
         let dt = p.ocean_step_days * 86400.0;
-        let keep = (-dt / (p.sst_relaxation_days * 86400.0).max(1.0)).exp();
+        let keep = (-dt / (p.sst_relaxation_days * 86400.0).max(1.0)).exp_d();
         if self.sst.len() != n {
             self.sst = teq.clone();
         }
@@ -856,8 +857,8 @@ impl Climate {
             *s = if h[i] <= sea || temp[i] < p.ice_temp_c {
                 0.0
             } else {
-                let excess = (wind[i][0].hypot(wind[i][1]) - threshold).max(0.0);
-                let bare = (1.0 - veg[i]).powf(p.vegetation_dust_exponent);
+                let excess = (wind[i][0].hypot_d(wind[i][1]) - threshold).max(0.0);
+                let bare = (1.0 - veg[i]).powf_d(p.vegetation_dust_exponent);
                 p.dust_emission * excess.powi(3) * bare
             };
         });
@@ -876,7 +877,7 @@ impl Climate {
                     let l = sample(&stencil[i], src) + source[i] / SECONDS_PER_YEAR * dt;
                     let basin = basin_depth.is_some_and(|b| b[i] > p.dust_basin_min_depth_m);
                     let rate = settle + p.dust_washout * precip[i] / 86400.0 + if basin { trap } else { 0.0 };
-                    let d = l * (1.0 - (-rate * dt).exp());
+                    let d = l * (1.0 - (-rate * dt).exp_d());
                     (l - d, d / dt * SECONDS_PER_YEAR)
                 })
                 .unzip();
@@ -893,12 +894,12 @@ impl Climate {
         let dx = 2.0 / bands as f64;
         let xc: Vec<f64> = (0..bands).map(|j| -1.0 + (j as f64 + 0.5) * dx).collect();
         let obliquity = p.obliquity_deg.to_radians();
-        let insol: Vec<f64> = xc.iter().map(|&x| annual_insolation(p.solar_constant, obliquity, x.asin())).collect();
+        let insol: Vec<f64> = xc.iter().map(|&x| annual_insolation(p.solar_constant, obliquity, x.asin_d())).collect();
         let olr_a = p.olr_a - p.greenhouse_forcing();
         let band_of = |z: f64| (((z + 1.0) / dx) as usize).min(bands - 1);
         // A thicker atmosphere carries more heat poleward.
         let pressure = (p.surface_pressure_bar() / p.reference_pressure_bar).max(1e-6);
-        let diffusion = p.heat_diffusion * pressure.powf(p.pressure_heat_transport_exponent);
+        let diffusion = p.heat_diffusion * pressure.powf_d(p.pressure_heat_transport_exponent);
         // Dust in the air (wind-blown plus impact ejecta) brightens the planet.
         let n_cells = self.dust_load.len().max(1) as f64;
         let wind_dust_g_m2 = self.dust_load.iter().sum::<f64>() / n_cells * p.dust_density_kg_m3 * 1000.0;
@@ -956,7 +957,7 @@ impl Climate {
         let total: f64 = mesh.area.iter().sum();
         self.global_mean_c = (0..n).map(|i| self.temperature_c[i] * mesh.area[i]).sum::<f64>() / total;
         let jmax = (0..bands).max_by(|&i, &j| self.band_temp_c[i].total_cmp(&self.band_temp_c[j])).unwrap_or(bands / 2);
-        self.itcz_deg = xc[jmax].asin().to_degrees().clamp(-p.itcz_max_offset_deg, p.itcz_max_offset_deg);
+        self.itcz_deg = xc[jmax].asin_d().to_degrees().clamp(-p.itcz_max_offset_deg, p.itcz_max_offset_deg);
     }
 
     /// Least-squares surface gradient in the local east/north plane, and the
@@ -1013,14 +1014,14 @@ impl Climate {
                 // Surface air flows toward the cell's rising boundary, which is
                 // its even-numbered edge.
                 let poleward = k % 2 == 1;
-                let merid = (PI * t).sin() * p.meridional_m_s * if poleward { sgn } else { -sgn };
+                let merid = (PI * t).sin_d() * p.meridional_m_s * if poleward { sgn } else { -sgn };
                 let zonal = if k == 0 {
-                    let onset = p.doldrums.clamp(0.0, 1.0).asin() / PI;
-                    p.trade_wind_m_s * (PI * (onset + (1.0 - onset) * t)).sin()
+                    let onset = p.doldrums.clamp(0.0, 1.0).asin_d() / PI;
+                    p.trade_wind_m_s * (PI * (onset + (1.0 - onset) * t)).sin_d()
                 } else if poleward {
-                    p.westerly_m_s * (PI * t).sin()
+                    p.westerly_m_s * (PI * t).sin_d()
                 } else {
-                    p.polar_easterly_m_s * (PI * t).sin()
+                    p.polar_easterly_m_s * (PI * t).sin_d()
                 };
                 let (mut u, mut v) = (spin * if poleward { zonal } else { -zonal }, merid);
 
@@ -1121,7 +1122,7 @@ impl Climate {
                     };
                     // Upslope wind lifts air (rain); cold sea surface stabilizes it (dry).
                     let lift = p.orographic * up[i] + p.sst_rain_sensitivity_per_k * sst_anom[i];
-                    let oro = lift.clamp(-p.orographic_limit, p.orographic_limit).exp();
+                    let oro = lift.clamp(-p.orographic_limit, p.orographic_limit).exp_d();
                     let rain = (w_adv * circ[i] * oro / tau_r + (w_adv - sat).max(0.0) / tau_c)
                         .min((w_adv + evap * dt) / dt);
                     *w_out = (w_adv + dt * (evap - rain)).max(0.0);
@@ -1172,7 +1173,7 @@ mod tests {
             let mean: f64 = (0..n)
                 .map(|k| {
                     let x = -1.0 + (k as f64 + 0.5) * 2.0 / n as f64;
-                    annual_insolation(1361.0, tilt.to_radians(), x.asin())
+                    annual_insolation(1361.0, tilt.to_radians(), x.asin_d())
                 })
                 .sum::<f64>()
                 / n as f64;

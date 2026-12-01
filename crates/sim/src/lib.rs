@@ -4,6 +4,7 @@
 pub mod bench;
 pub mod climate;
 pub mod climate_grid;
+pub mod dmath;
 pub mod erosion;
 pub mod evolution;
 pub mod forecast;

@@ -3,6 +3,7 @@
 //! Each vertex is a simulation cell (the cell is its Voronoi region). Level L
 //! has 10·4^L + 2 cells: level 7 ≈ 164k (~55 km on Earth), level 8 ≈ 655k.
 
+use crate::dmath::DetMath;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -39,8 +40,8 @@ pub fn triple(a: V3, b: V3, c: V3) -> f64 {
 
 /// Unit vector for longitude/latitude in radians (z is the polar axis).
 pub fn from_lon_lat(lon: f64, lat: f64) -> V3 {
-    let c = lat.cos();
-    [c * lon.cos(), c * lon.sin(), lat.sin()]
+    let c = lat.cos_d();
+    [c * lon.cos_d(), c * lon.sin_d(), lat.sin_d()]
 }
 
 /// Local east and north unit vectors at a point on the unit sphere. At the
@@ -52,7 +53,7 @@ pub fn tangent_frame(p: V3) -> (V3, V3) {
 }
 
 pub fn to_lon_lat(p: V3) -> (f64, f64) {
-    (p[1].atan2(p[0]), p[2].clamp(-1.0, 1.0).asin())
+    (p[1].atan2_d(p[0]), p[2].clamp(-1.0, 1.0).asin_d())
 }
 
 /// Triangle containing a point, with barycentric-style weights summing to 1.
@@ -179,7 +180,7 @@ impl Mesh {
             list.dedup();
             for &j in list.iter() {
                 nbr.push(j);
-                nbr_angle.push(dot(pos[i], pos[j as usize]).clamp(-1.0, 1.0).acos());
+                nbr_angle.push(dot(pos[i], pos[j as usize]).clamp(-1.0, 1.0).acos_d());
             }
             nbr_off.push(nbr.len() as u32);
         }
@@ -320,7 +321,7 @@ mod tests {
         let mut misses = 0;
         for k in 0..2000 {
             let lon = (k as f64 * 0.731).rem_euclid(2.0 * PI) - PI;
-            let lat = ((k as f64 * 0.377).sin()) * 1.5;
+            let lat = ((k as f64 * 0.377).sin_d()) * 1.5;
             let (v, tri) = m.locate(from_lon_lat(lon, lat), hint);
             hint = v;
             if tri.is_none() {

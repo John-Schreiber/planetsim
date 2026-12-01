@@ -1,5 +1,6 @@
 //! The planet state and its time step.
 
+use crate::dmath::DetMath;
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
@@ -319,7 +320,7 @@ impl World {
             .map(|&v| {
                 let d = v - q;
                 if d > 0.0 {
-                    sea + g.land_relief_m * (d / (vmax - q)).powf(g.land_relief_exp)
+                    sea + g.land_relief_m * (d / (vmax - q)).powf_d(g.land_relief_exp)
                 } else {
                     // Rank among ocean cells: 0 = deepest noise (mid-ocean),
                     // 1 = next to the coast. Invert the triangular area–age
@@ -461,7 +462,7 @@ impl World {
         let cp = &mut self.params.climate;
         // Buried wood leaves its oxygen behind.
         let o2_target = ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal;
-        let frac = 1.0 - (-dt_yr / 1e6 / ep.o2_residence_myr.max(1e-6)).exp();
+        let frac = 1.0 - (-dt_yr / 1e6 / ep.o2_residence_myr.max(1e-6)).exp_d();
         cp.o2_bar = (cp.o2_bar + c * (o2_target - cp.o2_bar) * frac).max(0.0);
         let ch4_target = ep.ch4_abiotic_ppm + ep.ch4_ppm_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
         cp.ch4_ppm += c * (ch4_target - cp.ch4_ppm);
@@ -526,7 +527,7 @@ impl World {
     fn scaled_surface(&self) -> (f64, f64) {
         let p = &self.params;
         let r = (self.spacing_km / p.reference_spacing_km).max(1e-6);
-        (p.threshold_slope * r.powf(-p.threshold_slope_scale_exp), p.kappa_m2_per_yr * r.powf(p.kappa_scale_exp))
+        (p.threshold_slope * r.powf_d(-p.threshold_slope_scale_exp), p.kappa_m2_per_yr * r.powf_d(p.kappa_scale_exp))
     }
 
     /// Advance by `dt` years:
@@ -567,7 +568,7 @@ impl World {
                     *t += u * room * dt;
                     // Delamination: thick roots drip away.
                     if cont[i] && *t > tp.delamination_thickness_m {
-                        let lose = 1.0 - (-tp.delamination_rate_per_myr * dt / 1e6).exp();
+                        let lose = 1.0 - (-tp.delamination_rate_per_myr * dt / 1e6).exp_d();
                         *t -= (*t - tp.delamination_thickness_m) * lose;
                     }
                     *h += tp.isostatic_elevation(*t, cont[i], sea) - before;
@@ -581,7 +582,7 @@ impl World {
         erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, &self.erodibility, p.m_exp, dt);
         let dep = erosion::Deposition {
             g: p.deposition_g,
-            alluvial_slope: p.alluvial_slope * (self.spacing_km / p.reference_spacing_km).max(1e-6).powf(-p.threshold_slope_scale_exp),
+            alluvial_slope: p.alluvial_slope * (self.spacing_km / p.reference_spacing_km).max(1e-6).powf_d(-p.threshold_slope_scale_exp),
             marine_depth_m: p.marine_fill_depth_m,
             marine_hops: p.marine_hops,
             lake_trap: p.lake_trap,
@@ -617,7 +618,7 @@ impl World {
         // Surface loads: material removed or added changes crustal thickness,
         // and is tracked separately as the surface load S.
         {
-            let forget = (-dt / (p.flexural_memory_myr * 1e6).max(1.0)).exp();
+            let forget = (-dt / (p.flexural_memory_myr * 1e6).max(1.0)).exp_d();
             let (thick, load) = (&mut self.plates.thickness_m, &mut self.surface_load);
             let elev = &self.elevation;
             thick.par_iter_mut().zip(load.par_iter_mut()).zip(&self.surface_change).enumerate().for_each(
@@ -657,7 +658,7 @@ impl World {
             });
             erosion::flexural_filter(&self.mesh, comp, p.flexure_passes, &mut self.scratch);
             let max_depth = sea + tp.max_ocean_depth_m;
-            let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp();
+            let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp_d();
             self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| {
                 let thermal = if t.continental[i] { 0.0 } else { Tectonics::ocean_floor(tp, sea, t.age_myr[i]) - max_depth };
                 let target = tectonic[i] + load[i] - comp[i] + thermal + t.dynamic_topo[i];
@@ -764,11 +765,11 @@ impl World {
                 * g.water_regas_m
                 * self.plates.subducted_area_sr
                 * r2
-                * depth_ratio.max(0.0).powf(g.regas_depth_exponent);
+                * depth_ratio.max(0.0).powf_d(g.regas_depth_exponent);
         }
         let t = self.climate.global_mean_c;
         st.escaped_m3 += g.escape_m_per_myr
-            * ((t - g.escape_reference_c) / g.escape_efold_k.max(1e-6)).min(50.0).exp()
+            * ((t - g.escape_reference_c) / g.escape_efold_k.max(1e-6)).min(50.0).exp_d()
             * total_area
             * dt_yr
             / 1e6;
@@ -802,8 +803,8 @@ impl World {
         // ... and undecayed wood is buried as coal.
         let lt = self.life.totals;
         let burial = 1.0
-            + coupling * ep.shell_burial * (1.0 - (-4.0 * lt.shells).exp())
-            + coupling * ep.wood_burial * (1.0 - (-4.0 * lt.coal).exp());
+            + coupling * ep.shell_burial * (1.0 - (-4.0 * lt.shells).exp_d())
+            + coupling * ep.wood_burial * (1.0 - (-4.0 * lt.coal).exp_d());
         // Per-cell terms in parallel, summed in a fixed order: a parallel
         // float sum depends on thread scheduling and breaks determinism.
         let weathering: f64 = (0..self.mesh.len())
@@ -813,8 +814,8 @@ impl World {
                     return 0.0;
                 }
                 self.area_m2[i]
-                    * c.runoff_m_yr[i].max(0.0).powf(g.weathering_runoff_exponent)
-                    * (c.temperature_c[i] / g.weathering_temp_efold_k).exp()
+                    * c.runoff_m_yr[i].max(0.0).powf_d(g.weathering_runoff_exponent)
+                    * (c.temperature_c[i] / g.weathering_temp_efold_k).exp_d()
                     * (1.0 + g.weathering_relief_per_km * (self.elevation[i] - sea) / 1000.0)
                     * (1.0 + g.weathering_vegetation * c.vegetation[i])
                     * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize])
@@ -833,7 +834,7 @@ impl World {
         }
         let co2 = cp.co2_ppm.max(1e-6);
         let w_now =
-            (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf(g.weathering_co2_exponent) * burial;
+            (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf_d(g.weathering_co2_exponent) * burial;
 
         let ratio = |k: usize| if st.activity_ref[k] > 0.0 { st.activity[k] / st.activity_ref[k] } else { 1.0 };
         let weights = (g.ridge_weight + g.arc_weight + g.plume_weight).max(1e-9);
@@ -843,9 +844,9 @@ impl World {
         // Warming per e-fold of CO2, from the energy balance (no ice feedback).
         let sensitivity = cp.co2_forcing_w_m2 / cp.olr_b.max(1e-9);
         let k = (g.weathering_co2_exponent + sensitivity / g.weathering_temp_efold_k.max(1e-6)).max(1e-6);
-        let target = co2 * (outgassing / w_now).max(1e-12).powf(1.0 / k);
-        let frac = 1.0 - (-dt_yr / (g.carbon_timescale_kyr * 1e3).max(1.0)).exp();
-        cp.co2_ppm = (co2.ln() + (target.ln() - co2.ln()) * frac).exp().clamp(1e-3, 1e8);
+        let target = co2 * (outgassing / w_now).max(1e-12).powf_d(1.0 / k);
+        let frac = 1.0 - (-dt_yr / (g.carbon_timescale_kyr * 1e3).max(1.0)).exp_d();
+        cp.co2_ppm = (co2.ln_d() + (target.ln_d() - co2.ln_d()) * frac).exp_d().clamp(1e-3, 1e8);
         st.outgassing_now = outgassing;
         st.weathering_now = w_now;
     }
@@ -867,16 +868,16 @@ impl World {
                 let dust = c.dust_deposition_m_yr[i] * 1000.0 * g.fertility_dust;
                 if self.elevation[i] > sea {
                     let weathering = g.fertility_weathering
-                        * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf(g.weathering_runoff_exponent)
-                        * ((c.temperature_c[i] - g.escape_reference_c) / g.weathering_temp_efold_k).exp();
+                        * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf_d(g.weathering_runoff_exponent)
+                        * ((c.temperature_c[i] - g.escape_reference_c) / g.weathering_temp_efold_k).exp_d();
                     let ash = g.fertility_ash * self.uplift[i].max(0.0) * 1000.0;
                     let sediment = g.fertility_sediment * self.surface_load[i].max(0.0);
-                    let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr).max(0.0)).exp();
-                    ((1.0 - (-(weathering + dust + ash + sediment)).exp()) * leach, 0.0)
+                    let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr).max(0.0)).exp_d();
+                    ((1.0 - (-(weathering + dust + ash + sediment)).exp_d()) * leach, 0.0)
                 } else {
                     let upwelling = g.fertility_upwelling * c.upwelling_k[i];
                     let river = g.fertility_river * self.flow.discharge[i] / mean_cell_runoff.max(1e-9);
-                    (0.0, 1.0 - (-(upwelling + dust + river)).exp())
+                    (0.0, 1.0 - (-(upwelling + dust + river)).exp_d())
                 }
             })
             .unzip();

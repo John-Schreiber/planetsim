@@ -4,6 +4,7 @@
 //! their schedules) on two small meshes. Fit cost ∝ cells^α, predict upward,
 //! pick the finest level that fits the budget, then confirm by measuring it.
 
+use crate::dmath::DetMath;
 use std::time::Instant;
 
 use crate::world::{Params, World};
@@ -46,11 +47,11 @@ fn cells_at(level: u32) -> usize {
 /// Finest level whose step fits `budget_ms`, plus the timings behind the choice.
 pub fn choose_level(budget_ms: f64, max_level: u32, params: &Params, dt: f64) -> (u32, Vec<LevelTiming>) {
     let (a, b) = (time_level(4, params, dt), time_level(5, params, dt));
-    let alpha = ((b.ms_per_step / a.ms_per_step).ln() / (b.cells as f64 / a.cells as f64).ln()).clamp(0.8, 1.5);
+    let alpha = ((b.ms_per_step / a.ms_per_step).ln_d() / (b.cells as f64 / a.cells as f64).ln_d()).clamp(0.8, 1.5);
     let mut table = vec![a, b];
     let mut pick = if b.ms_per_step <= budget_ms { 5 } else { 4 };
     for level in 6..=max_level {
-        let predicted = b.ms_per_step * (cells_at(level) as f64 / b.cells as f64).powf(alpha);
+        let predicted = b.ms_per_step * (cells_at(level) as f64 / b.cells as f64).powf_d(alpha);
         table.push(LevelTiming {
             level,
             cells: cells_at(level),
