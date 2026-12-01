@@ -17,6 +17,8 @@ pub struct GenParams {
     pub macro_freq: f64,
     pub macro_weight: f64,
     pub macro_octaves: u32,
+    /// Stretch continent noise north–south (>1 = elongated N–S landmasses).
+    pub meridional_stretch: f64,
     pub land_relief_m: f64,
     pub land_relief_exp: f64,
     pub ocean_depth_m: f64,
@@ -33,11 +35,12 @@ impl Default for GenParams {
     fn default() -> Self {
         GenParams {
             land_fraction: 0.29,
-            continent_freq: 1.6,
+            continent_freq: 1.1,
             continent_octaves: 8,
-            macro_freq: 0.7,
-            macro_weight: 0.6,
+            macro_freq: 0.55,
+            macro_weight: 1.6,
             macro_octaves: 3,
+            meridional_stretch: 1.6,
             land_relief_m: 2000.0,
             land_relief_exp: 1.2,
             ocean_depth_m: 5500.0,
@@ -46,8 +49,8 @@ impl Default for GenParams {
             belt_octaves: 5,
             belt_lo: 0.55,
             belt_hi: 0.9,
-            belt_uplift_m_yr: 1.5e-3,
-            background_uplift_m_yr: 5e-6,
+            belt_uplift_m_yr: 1.0e-2,
+            background_uplift_m_yr: 3e-5,
         }
     }
 }
@@ -78,9 +81,6 @@ pub struct Params {
     pub alluvial_slope: f64,
     pub marine_fill_depth_m: f64,
     pub marine_hops: u32,
-    pub plateau_limit_m: f64,
-    pub crust_density_kg_m3: f64,
-    pub mantle_density_kg_m3: f64,
     pub flexure_passes: u32,
     pub mantle_relaxation_yr: f64,
     /// Grid spacing at which the surface knobs above are specified. At other
@@ -110,10 +110,7 @@ impl Default for Params {
             alluvial_slope: 2e-3,
             marine_fill_depth_m: 30.0,
             marine_hops: 8,
-            plateau_limit_m: 5_500.0,
-            crust_density_kg_m3: 2_800.0,
-            mantle_density_kg_m3: 3_300.0,
-            flexure_passes: 3,
+            flexure_passes: 0,
             mantle_relaxation_yr: 5_000.0,
             reference_spacing_km: 60.0,
             threshold_slope_scale_exp: 0.5,
@@ -121,13 +118,6 @@ impl Default for Params {
             fill_epsilon_m: 1e-3,
             climate_every_steps: 5,
         }
-    }
-}
-
-impl Params {
-    /// Fraction of removed rock thickness that rebounds (Airy isostasy).
-    pub fn isostatic_ratio(&self) -> f64 {
-        (self.crust_density_kg_m3 / self.mantle_density_kg_m3).clamp(0.0, 0.99)
     }
 }
 
@@ -149,8 +139,8 @@ pub struct World {
     pub seed: u32,
     /// Meters relative to the sea-level datum.
     pub elevation: Vec<f64>,
-    /// Tectonic uplift, m/yr: the surface rise that crustal thickening would
-    /// produce with no erosion, after isostatic compensation.
+    /// Crustal thickening rate, m/yr, from tectonics and plumes. The surface
+    /// rises by the isostatic share of it (~15 %).
     pub uplift: Vec<f64>,
     pub flow: Flow,
     pub climate: Climate,
@@ -188,8 +178,10 @@ impl World {
             .pos
             .par_iter()
             .map(|&p| {
-                continents.fbm(scale(p, g.continent_freq), g.continent_octaves)
-                    + g.macro_weight * continents.fbm(scale(p, g.macro_freq), g.macro_octaves)
+                // Compress z so features stretch north–south.
+                let q = [p[0], p[1], p[2] / g.meridional_stretch.max(1e-3)];
+                continents.fbm(scale(q, g.continent_freq), g.continent_octaves)
+                    + g.macro_weight * continents.fbm(scale(q, g.macro_freq), g.macro_octaves)
             })
             .collect();
         let mut sorted = raw.clone();
@@ -273,28 +265,38 @@ impl World {
     }
 
     /// Advance by `dt` years:
-    /// 1. Uplift (isostatically compensated crustal thickening).
-    /// 2. Rivers incise along the current drainage network.
-    /// 3. Hillslopes diffuse, then landslide where too steep.
-    /// 4. The crust rebounds from the mass removed.
+    /// 1. Crust thickens; the surface rises by its buoyancy (local Airy).
+    /// 2. Rivers incise and deposit; hillslopes diffuse; landslides.
+    /// 3. Those surface loads change crustal thickness, and the isostatic
+    ///    response spreads flexurally and relaxes on the mantle's timescale.
     /// 5. Plates move when their clock is due.
     /// 6. The climate updates on its own schedule.
     /// 7. Water is re-routed, so `flow` always matches the current surface.
     pub fn step(&mut self, dt: f64) {
         let p = &self.params;
-        let ratio = p.isostatic_ratio();
+        let tp = &p.tectonics;
         let (s_crit, kappa) = self.scaled_surface();
+        let sea = p.sea_level_m;
 
-        // Tectonic uplift is the net surface rise of crust thickened over its
-        // own root (local Airy compensation). Above the plateau limit the crust
-        // spreads instead. Only surface loads (erosion, sediment, later ice)
-        // go through flexure below. Spreading tectonic thickening flexurally
-        // would sink every coast near a mountain belt.
-        let (plateau, sea) = (p.plateau_limit_m, p.sea_level_m);
-        self.elevation.par_iter_mut().zip(&self.uplift).for_each(|(h, u)| {
-            let room = (1.0 - (*h - sea) / plateau).clamp(0.0, 1.0);
-            *h += u * room * dt;
-        });
+        // Thickened crust rises over its own root (local Airy). Crust past
+        // the maximum thickness flows sideways instead. Only surface loads go
+        // through flexure below; spreading tectonic thickening flexurally would
+        // sink every coast near a mountain belt.
+        {
+            let (thick, cont) = (&mut self.plates.thickness_m, &self.plates.continental);
+            self.elevation
+                .par_iter_mut()
+                .zip(thick.par_iter_mut())
+                .zip(&self.uplift)
+                .enumerate()
+                .for_each(|(i, ((h, t), &u))| {
+                    let room = (1.0 - *t / tp.max_crust_thickness_m).clamp(0.0, 1.0);
+                    let before = tp.isostatic_elevation(*t, cont[i], sea);
+                    *t += u * room * dt;
+                    *h += tp.isostatic_elevation(*t, cont[i], sea) - before;
+                });
+        }
+        Self::crustal_flow(&self.mesh, tp, sea, &mut self.elevation, &mut self.plates.thickness_m, &self.plates.continental, dt);
         self.surface_change.copy_from_slice(&self.elevation);
 
         self.pre_incision.copy_from_slice(&self.elevation);
@@ -311,19 +313,34 @@ impl World {
         erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
         erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
 
-        let (elev, change) = (&self.elevation, &mut self.surface_change);
-        change.par_iter_mut().zip(elev).for_each(|(c, &h)| *c = h - *c);
-        erosion::flexural_filter(&self.mesh, &mut self.surface_change, p.flexure_passes, &mut self.scratch);
-        let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp();
-        self.elevation
-            .par_iter_mut()
-            .zip(self.isostatic_pending.par_iter_mut())
-            .zip(&self.surface_change)
-            .for_each(|((h, pending), &c)| {
-                *pending -= ratio * c;
-                *h += *pending * frac;
-                *pending *= 1.0 - frac;
+        // Surface loads: material removed or added changes crustal thickness.
+        {
+            let thick = &mut self.plates.thickness_m;
+            let elev = &self.elevation;
+            thick.par_iter_mut().zip(&self.surface_change).enumerate().for_each(|(i, (t, &before))| {
+                *t = (*t + elev[i] - before).max(0.0);
             });
+        }
+        // Isostasy is stateless: every column relaxes toward the elevation its
+        // buoyancy calls for (crust thickness and density, thermal subsidence
+        // of ocean floor, plume swell), on the mantle's timescale. Optional
+        // flexure smooths the depth of the crustal root over neighbors.
+        {
+            let t = &self.plates;
+            let iso: Vec<f64> =
+                (0..self.mesh.len()).into_par_iter().map(|i| tp.isostatic_elevation(t.thickness_m[i], t.continental[i], sea)).collect();
+            let comp = &mut self.surface_change;
+            comp.par_iter_mut().enumerate().for_each(|(i, c)| *c = t.thickness_m[i] - iso[i]);
+            let local = comp.clone();
+            erosion::flexural_filter(&self.mesh, comp, p.flexure_passes, &mut self.scratch);
+            let max_depth = sea + tp.max_ocean_depth_m;
+            let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp();
+            self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| {
+                let thermal = if t.continental[i] { 0.0 } else { Tectonics::ocean_floor(tp, sea, t.age_myr[i]) - max_depth };
+                let target = iso[i] + (local[i] - comp[i]) + thermal + t.dynamic_topo[i];
+                *h += (target - *h) * frac;
+            });
+        }
 
         self.tectonic_clock_yr += dt;
         if p.tectonics.plate_count > 0 && self.tectonic_clock_yr >= p.tectonics.step_yr {
@@ -348,6 +365,51 @@ impl World {
         }
         self.route();
         self.time_yr += dt;
+    }
+
+    /// Lower-crustal flow: crust above the maximum thickness spreads to
+    /// thinner neighbors, conserving volume. Elevation follows by buoyancy.
+    /// This is what flattens orogenic plateaus.
+    fn crustal_flow(
+        mesh: &Mesh,
+        tp: &TectonicParams,
+        sea: f64,
+        elevation: &mut [f64],
+        thick: &mut [f64],
+        cont: &[bool],
+        dt: f64,
+    ) {
+        let n = mesh.len();
+        let frac = (tp.crustal_flow_rate * dt / 1e5).clamp(0.0, 1.0);
+        let mut delta = vec![0.0; n];
+        for i in 0..n {
+            let excess = thick[i] - tp.max_crust_thickness_m;
+            if excess <= 0.0 {
+                continue;
+            }
+            let nb = mesh.neighbors(i);
+            let lower: Vec<usize> = nb.iter().map(|&j| j as usize).filter(|&j| thick[j] < thick[i]).collect();
+            if lower.is_empty() {
+                continue;
+            }
+            let out = excess * frac;
+            delta[i] -= out;
+            let total_area: f64 = lower.iter().map(|&j| mesh.area[j]).sum();
+            for &j in &lower {
+                // Volume-conserving: thickness gain scales with area ratio.
+                delta[j] += out * mesh.area[i] / total_area;
+            }
+        }
+        for i in 0..n {
+            if delta[i] == 0.0 {
+                continue;
+            }
+            let t = thick[i];
+            let before = tp.isostatic_elevation(t, cont[i], sea);
+            let after_t = (t + delta[i]).max(0.0);
+            elevation[i] += tp.isostatic_elevation(after_t, cont[i], sea) - before;
+            thick[i] = after_t;
+        }
     }
 
     pub fn stats(&self) -> Stats {

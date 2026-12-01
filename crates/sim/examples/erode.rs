@@ -47,6 +47,12 @@ fn report(world: &World) {
             bins[b] += 1;
         }
     }
+    let top = (0..world.mesh.len()).max_by(|&a, &b| world.elevation[a].total_cmp(&world.elevation[b])).unwrap();
+    let iso = world.params.tectonics.isostatic_elevation(t.thickness_m[top], t.continental[top], sea);
+    println!(
+        "    peak cell: h {:.0} m, thickness {:.1} km, isostatic {:.0} m, swell {:.0} m, uplift {:.2e} m/yr, continental {}, boundary {:?}",
+        world.elevation[top], t.thickness_m[top] / 1e3, iso, t.dynamic_topo[top], world.uplift[top], t.continental[top], t.boundary[top]
+    );
     println!("    continental crust by depth: <-2km {} | -2..-1km {} | -1km..-300 {} | -300..0 {} | land {}", bins[0], bins[1], bins[2], bins[3], bins[4]);
 }
 

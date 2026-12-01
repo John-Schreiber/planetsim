@@ -132,12 +132,16 @@ knobs! {
     "surface.alluvial_slope": alluvial_slope, "m/m", [0.0, 0.1], Surface, "Steepest slope rivers can build by deposition.";
     "surface.marine_fill_depth": marine_fill_depth_m, "m", [0.0, 1000.0], Surface, "Depth of delta tops and shelves.";
     "surface.marine_hops": marine_hops, "cells", [0.0, 100.0], Surface, "How far sediment travels seaward before reaching the deep ocean.";
-    "surface.plateau_limit": plateau_limit_m, "m", [500.0, 20000.0], Surface, "Elevation where thick crust spreads instead of rising.";
 
     // -------------------------------------------------------------- Interior
-    "interior.crust_density": crust_density_kg_m3, "kg/m³", [1500.0, 4000.0], Interior, "Crust density (isostasy).";
-    "interior.mantle_density": mantle_density_kg_m3, "kg/m³", [2000.0, 6000.0], Interior, "Mantle density (isostasy).";
-    "interior.flexure_passes": flexure_passes, "", [0.0, 50.0], Interior, "Width of the flexural response, in smoothing passes.";
+    "interior.continental_density": tectonics.continental_density_kg_m3, "kg/m³", [1500.0, 4000.0], Interior, "Continental crust density.";
+    "interior.oceanic_density": tectonics.oceanic_density_kg_m3, "kg/m³", [1500.0, 4000.0], Interior, "Oceanic crust density.";
+    "interior.mantle_density": tectonics.mantle_density_kg_m3, "kg/m³", [2000.0, 6000.0], Interior, "Mantle density.";
+    "interior.water_density": tectonics.water_density_kg_m3, "kg/m³", [500.0, 2000.0], Interior, "Ocean water density.";
+    "interior.oceanic_thickness": tectonics.oceanic_thickness_m, "m", [500.0, 30000.0], Interior, "Thickness of new oceanic crust.";
+    "interior.crustal_flow": tectonics.crustal_flow_rate, "per 100 kyr", [0.0, 1.0], Interior, "How fast over-thick crust flows sideways.";
+    "interior.max_crust_thickness": tectonics.max_crust_thickness_m, "m", [10000.0, 200000.0], Interior, "Crust thicker than this flows sideways (plateau height).";
+    "interior.flexure_passes": flexure_passes, "", [0.0, 50.0], Interior, "Width of the flexural response, in smoothing passes (0 = local Airy; fine at ~60 km cells).";
     "interior.mantle_relaxation": mantle_relaxation_yr, "yr", [1.0, 1.0e7], Interior, "Time for isostatic rebound.";
     "interior.plate_count": tectonics.plate_count, "", [0.0, 200.0], Interior, "Plates at start (0 = no tectonics).";
     "interior.max_plates": tectonics.max_plates, "", [1.0, 1000.0], Interior, "Plates can multiply by rifting up to this many.";
@@ -146,6 +150,9 @@ knobs! {
     "interior.collision_drag": tectonics.collision_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a plate whose whole edge is in continental collision.";
     "interior.plate_relaxation": tectonics.plate_relaxation_myr, "Myr", [0.01, 1000.0], Interior, "Time for plate speed to follow its forces.";
     "interior.pole_wander": tectonics.pole_wander_deg_per_myr, "°/√Myr", [0.0, 90.0], Interior, "Random drift of plate motion direction.";
+    "interior.pole_alignment": tectonics.pole_alignment, "", [0.0, 1.0], Interior, "Pull of Euler poles toward the spin axis (N–S ranges).";
+    "interior.rift_thinning": tectonics.rift_thinning, "", [0.0, 1.0], Interior, "Thickness of stretched continent in a new rift, as a fraction.";
+    "interior.min_continental_thickness": tectonics.min_continental_thickness_m, "m", [1000.0, 60000.0], Interior, "Thinnest crust that stays continental when stretched.";
     "interior.rift_rate": tectonics.rift_rate_per_myr, "1/Myr", [0.0, 10.0], Interior, "Chance per Myr that a big plate splits.";
     "interior.rift_min_area": tectonics.rift_min_area_fraction, "", [0.0, 1.0], Interior, "Plates smaller than this fraction never rift.";
     "interior.rift_speed": tectonics.rift_speed_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Opening speed of a new rift.";
@@ -156,20 +163,20 @@ knobs! {
     "interior.ridge_depth": tectonics.ridge_depth_m, "m", [-6000.0, 0.0], Interior, "Depth of new ocean floor.";
     "interior.ocean_subsidence": tectonics.subsidence_m_per_sqrt_myr, "m/√Myr", [0.0, 2000.0], Interior, "Ocean-floor deepening with age.";
     "interior.max_ocean_depth": tectonics.max_ocean_depth_m, "m", [-15000.0, 0.0], Interior, "Deepest old ocean floor.";
-    "interior.collision_uplift": tectonics.collision_uplift, "", [0.0, 2.0], Interior, "Uplift per unit convergence, continent–continent.";
-    "interior.andean_uplift": tectonics.andean_uplift, "", [0.0, 2.0], Interior, "Uplift per unit convergence, ocean under continent.";
-    "interior.island_arc_uplift": tectonics.island_arc_uplift, "", [0.0, 2.0], Interior, "Uplift per unit convergence, ocean under ocean.";
+    "interior.collision_uplift": tectonics.collision_uplift, "", [0.0, 2.0], Interior, "Crustal thickening per unit convergence, continent–continent.";
+    "interior.andean_uplift": tectonics.andean_uplift, "", [0.0, 2.0], Interior, "Crustal thickening per unit convergence, ocean under continent.";
+    "interior.island_arc_uplift": tectonics.island_arc_uplift, "", [0.0, 2.0], Interior, "Crustal thickening per unit convergence, ocean under ocean.";
     "interior.orogen_width_passes": tectonics.orogen_width_passes, "", [0.0, 50.0], Interior, "Width of mountain belts, in smoothing passes.";
-    "interior.collision_thickening": tectonics.collision_thickening, "", [0.0, 1.0], Interior, "Share of a consumed continent's relief added to the winner.";
+    "interior.collision_thickening": tectonics.collision_thickening, "", [0.0, 1.0], Interior, "Share of a consumed continent's crust added to the winner (1 = conserve volume).";
     "interior.plume_initial_count": tectonics.plume_initial_count, "", [0.0, 100.0], Interior, "Mantle plumes at start.";
     "interior.plume_rate": tectonics.plume_rate_per_myr, "1/Myr", [0.0, 10.0], Interior, "New mantle plumes per Myr.";
     "interior.plume_lifetime": tectonics.plume_lifetime_myr, "Myr", [1.0, 2000.0], Interior, "Typical plume lifetime.";
     "interior.plume_swell": tectonics.plume_swell_m, "m", [0.0, 5000.0], Interior, "Height of the swell over a plume.";
     "interior.plume_swell_radius": tectonics.plume_swell_radius_km, "km", [10.0, 5000.0], Interior, "Width of the plume swell.";
-    "interior.plume_volcanism": tectonics.plume_volcanic_m_yr, "m/yr", [0.0, 0.05], Interior, "Volcanic build-up at a hotspot.";
+    "interior.plume_volcanism": tectonics.plume_volcanic_m_yr, "m/yr", [0.0, 0.05], Interior, "Volcanic crust added at a hotspot.";
     "interior.plume_volcanic_radius": tectonics.plume_volcanic_radius_km, "km", [10.0, 2000.0], Interior, "Width of hotspot volcanism.";
     "interior.plume_head_duration": tectonics.plume_head_myr, "Myr", [0.01, 50.0], Interior, "Length of the flood-basalt phase of a new plume.";
-    "interior.plume_head_volcanism": tectonics.plume_head_m_yr, "m/yr", [0.0, 0.05], Interior, "Flood-basalt build-up rate of a plume head.";
+    "interior.plume_head_volcanism": tectonics.plume_head_m_yr, "m/yr", [0.0, 0.05], Interior, "Flood-basalt crust added by a plume head.";
     "interior.plume_head_radius": tectonics.plume_head_radius_km, "km", [10.0, 5000.0], Interior, "Width of a plume-head flood basalt.";
     "interior.plume_rift_chance": tectonics.plume_rift_chance, "", [0.0, 1.0], Interior, "Chance a plume head rifts the plate above it.";
     "interior.arc_emergence": tectonics.arc_emergence_m, "m", [-5000.0, 1000.0], Interior, "Oceanic crust above this becomes continental.";
@@ -180,6 +187,7 @@ knobs! {
     "generation.continent_octaves": generation.continent_octaves, "", [1.0, 16.0], Generation, "Detail octaves of continents.";
     "generation.macro_frequency": generation.macro_freq, "", [0.05, 10.0], Generation, "Noise frequency of supercontinent-scale structure.";
     "generation.macro_weight": generation.macro_weight, "", [0.0, 5.0], Generation, "Weight of supercontinent-scale structure.";
+    "generation.meridional_stretch": generation.meridional_stretch, "", [0.2, 5.0], Generation, "Stretch of starting continents north–south (>1 = elongated N–S).";
     "generation.macro_octaves": generation.macro_octaves, "", [1.0, 16.0], Generation, "Octaves of supercontinent-scale structure.";
     "generation.land_relief": generation.land_relief_m, "m", [0.0, 10000.0], Generation, "Highest starting land.";
     "generation.land_relief_exponent": generation.land_relief_exp, "", [0.1, 5.0], Generation, "Shape of the starting land hypsometry.";

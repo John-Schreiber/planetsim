@@ -53,6 +53,14 @@ pub struct TectonicParams {
     pub plate_relaxation_myr: f64,
     /// Random drift of each plate's Euler pole.
     pub pole_wander_deg_per_myr: f64,
+    /// Pull of Euler poles toward the spin axis, 0–1. Aligned poles make
+    /// plates move east–west, so convergent ranges run north–south.
+    pub pole_alignment: f64,
+    /// When continental crust rifts, the gap gets stretched continental
+    /// crust this fraction as thick, while that stays above
+    /// `min_continental_thickness_m` (passive-margin stretching).
+    pub rift_thinning: f64,
+    pub min_continental_thickness_m: f64,
     /// Chance per Myr that a plate of `rift_min_area_fraction` splits; scales with size.
     pub rift_rate_per_myr: f64,
     /// Plates smaller than this fraction of the planet never rift.
@@ -68,13 +76,28 @@ pub struct TectonicParams {
     /// Ocean-floor subsidence: depth = ridge − c·√(age in Myr).
     pub subsidence_m_per_sqrt_myr: f64,
     pub max_ocean_depth_m: f64,
-    /// Uplift rate (m/yr) per m/yr of convergence, by setting.
+    // --- Isostasy: elevation is the buoyancy balance of each column ---
+    pub continental_density_kg_m3: f64,
+    pub oceanic_density_kg_m3: f64,
+    pub mantle_density_kg_m3: f64,
+    pub water_density_kg_m3: f64,
+    /// Thickness of new oceanic crust.
+    pub oceanic_thickness_m: f64,
+    /// Crust thicker than this flows sideways instead of thickening further
+    /// (sets plateau height, e.g. Tibet at ~70 km).
+    pub max_crust_thickness_m: f64,
+    /// Fraction of the excess over the maximum that flows to neighbors per
+    /// 100 kyr (lower-crustal flow).
+    pub crustal_flow_rate: f64,
+
+    /// Crustal thickening rate (m/yr) per m/yr of convergence, by setting.
     pub collision_uplift: f64,
     pub andean_uplift: f64,
     pub island_arc_uplift: f64,
     /// Neighbor-averaging passes that spread uplift into a mountain belt.
     pub orogen_width_passes: u32,
-    /// Fraction of a consumed continent's relief added to the winner.
+    /// Fraction of a consumed continent's crust added to the winner
+    /// (1 = continental volume is conserved).
     pub collision_thickening: f64,
     /// Oceanic crust that rises above this (relative to sea level) becomes continental.
     pub arc_emergence_m: f64,
@@ -87,7 +110,7 @@ pub struct TectonicParams {
     /// Height of the dynamic-topography swell over a plume.
     pub plume_swell_m: f64,
     pub plume_swell_radius_km: f64,
-    /// Volcanic build-up at the hotspot, m/yr (Hawaii-like island chains).
+    /// Volcanic crust added at the hotspot, m/yr (Hawaii-like island chains).
     pub plume_volcanic_m_yr: f64,
     pub plume_volcanic_radius_km: f64,
     /// Plume head: a short flood-basalt burst (large igneous province).
@@ -96,6 +119,45 @@ pub struct TectonicParams {
     pub plume_head_radius_km: f64,
     /// Chance that a plume head under a large plate rifts it.
     pub plume_rift_chance: f64,
+}
+
+impl TectonicParams {
+    fn crust_density(&self, continental: bool) -> f64 {
+        if continental { self.continental_density_kg_m3 } else { self.oceanic_density_kg_m3 }
+    }
+
+    /// Mass per area above the compensation depth of the reference column
+    /// (old, cold ocean floor), up to a constant that cancels.
+    fn reference_mass(&self, sea: f64) -> f64 {
+        let h = sea + self.max_ocean_depth_m;
+        let t = self.oceanic_thickness_m;
+        self.water_density_kg_m3 * (sea - h) + self.oceanic_density_kg_m3 * t + self.mantle_density_kg_m3 * (h - t)
+    }
+
+    /// Surface elevation of a cold column of crust floating on the mantle
+    /// (Airy isostasy, with seawater loading when it sits below sea level).
+    pub fn isostatic_elevation(&self, thickness_m: f64, continental: bool, sea: f64) -> f64 {
+        let (rc, rm, rw) = (self.crust_density(continental), self.mantle_density_kg_m3, self.water_density_kg_m3);
+        let r = self.reference_mass(sea);
+        let land = thickness_m * (1.0 - rc / rm) + r / rm;
+        if land >= sea {
+            land
+        } else {
+            (thickness_m * (rm - rc) + r - rw * sea) / (rm - rw)
+        }
+    }
+
+    /// Crust thickness that floats at elevation `h`.
+    pub fn thickness_for(&self, h: f64, continental: bool, sea: f64) -> f64 {
+        let (rc, rm, rw) = (self.crust_density(continental), self.mantle_density_kg_m3, self.water_density_kg_m3);
+        let r = self.reference_mass(sea);
+        let t = if h >= sea {
+            (h - r / rm) / (1.0 - rc / rm)
+        } else {
+            (h * (rm - rw) - r + rw * sea) / (rm - rc)
+        };
+        t.max(0.0)
+    }
 }
 
 impl Default for TectonicParams {
@@ -111,6 +173,9 @@ impl Default for TectonicParams {
             collision_drag_cm_yr: 20.0,
             plate_relaxation_myr: 20.0,
             pole_wander_deg_per_myr: 1.0,
+            pole_alignment: 0.6,
+            rift_thinning: 0.6,
+            min_continental_thickness_m: 22_000.0,
             rift_rate_per_myr: 0.01,
             rift_min_area_fraction: 0.12,
             rift_speed_cm_yr: 3.0,
@@ -119,21 +184,28 @@ impl Default for TectonicParams {
             ridge_depth_m: -2600.0,
             subsidence_m_per_sqrt_myr: 350.0,
             max_ocean_depth_m: -6500.0,
-            collision_uplift: 0.08,
-            andean_uplift: 0.04,
-            island_arc_uplift: 0.02,
+            continental_density_kg_m3: 2_800.0,
+            oceanic_density_kg_m3: 2_900.0,
+            mantle_density_kg_m3: 3_300.0,
+            water_density_kg_m3: 1_030.0,
+            oceanic_thickness_m: 7_000.0,
+            max_crust_thickness_m: 75_000.0,
+            crustal_flow_rate: 0.5,
+            collision_uplift: 0.25,
+            andean_uplift: 0.25,
+            island_arc_uplift: 0.12,
             orogen_width_passes: 3,
-            collision_thickening: 0.3,
+            collision_thickening: 1.0,
             arc_emergence_m: 0.0,
             plume_initial_count: 6,
             plume_rate_per_myr: 0.05,
             plume_lifetime_myr: 100.0,
             plume_swell_m: 800.0,
             plume_swell_radius_km: 800.0,
-            plume_volcanic_m_yr: 1.5e-3,
+            plume_volcanic_m_yr: 1.0e-2,
             plume_volcanic_radius_km: 90.0,
             plume_head_myr: 2.0,
-            plume_head_m_yr: 1.0e-3,
+            plume_head_m_yr: 6.0e-3,
             plume_head_radius_km: 600.0,
             plume_rift_chance: 0.5,
         }
@@ -171,6 +243,7 @@ pub struct Crust {
     pub age_myr: f64,
     /// Dynamic topography already applied to this column, m.
     pub dynamic_m: f64,
+    pub thickness_m: f64,
 }
 
 /// A mantle plume, fixed in the mantle frame.
@@ -237,6 +310,8 @@ pub struct Tectonics {
     pub plumes: Vec<Plume>,
     /// Dynamic topography currently applied per cell, m.
     pub dynamic_topo: Vec<f64>,
+    /// Crustal thickness per cell, m.
+    pub thickness_m: Vec<f64>,
     rest_index: Vec<u32>,
     rng: Rng,
 }
@@ -300,6 +375,14 @@ fn add(a: V3, b: V3) -> V3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
+/// Pull a pole toward the nearer end of the spin axis by `alignment` (0–1).
+fn align_pole(pole: V3, alignment: f64) -> V3 {
+    let a = alignment.clamp(0.0, 1.0);
+    let axis = if pole[2] >= 0.0 { [0.0, 0.0, 1.0] } else { [0.0, 0.0, -1.0] };
+    let v = add(scale(pole, 1.0 - a), scale(axis, a));
+    if length(v) < 1e-9 { axis } else { normalize(v) }
+}
+
 /// More buoyant crust wins: continental first, then younger.
 fn more_buoyant(a: &Crust, b: &Crust) -> bool {
     (a.continental, -a.age_myr).partial_cmp(&(b.continental, -b.age_myr)) == Some(Ordering::Greater)
@@ -355,14 +438,30 @@ impl Tectonics {
             })
             .collect();
 
+        // Continents get the thickness that floats them where they are; ocean
+        // floor gets standard oceanic crust (its depth is thermal, from age).
+        let thickness_m: Vec<f64> = elevation
+            .iter()
+            .zip(&continental)
+            .map(|(&h, &c)| if c { p.thickness_for(h, true, sea) } else { p.oceanic_thickness_m })
+            .collect();
+
         let mut plates: Vec<Plate> = (0..count)
             .map(|_| {
                 let speed = rng.range(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr) / 100.0 / radius_m;
-                Plate { omega: scale(rng.unit_vector(), speed), rotation: IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 }
+                let pole = align_pole(rng.unit_vector(), p.pole_alignment);
+                Plate { omega: scale(pole, speed), rotation: IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 }
             })
             .collect();
         for i in 0..n {
-            let crust = Crust { elevation: elevation[i], carried: 0.0, continental: continental[i], age_myr: age_myr[i], dynamic_m: 0.0 };
+            let crust = Crust {
+                elevation: elevation[i],
+                carried: 0.0,
+                continental: continental[i],
+                age_myr: age_myr[i],
+                dynamic_m: 0.0,
+                thickness_m: thickness_m[i],
+            };
             plates[plate[i] as usize].rest.insert(i as u32, crust);
         }
 
@@ -379,6 +478,7 @@ impl Tectonics {
             crust_gained_arc: 0,
             plumes: Vec::new(),
             dynamic_topo: vec![0.0; n],
+            thickness_m,
             rest_index: (0..n as u32).collect(),
             rng,
         };
@@ -438,6 +538,7 @@ impl Tectonics {
                 continental: self.continental[i],
                 age_myr: self.age_myr[i],
                 dynamic_m: self.dynamic_topo[i],
+                thickness_m: self.thickness_m[i],
             };
             self.plates[self.plate[i] as usize].rest.insert(self.rest_index[i], crust);
         }
@@ -528,6 +629,7 @@ impl Tectonics {
             continental: false,
             age_myr: 0.0,
             dynamic_m: 0.0,
+            thickness_m: p.oceanic_thickness_m,
         };
         for pl in &mut self.plates {
             pl.subducting = 0;
@@ -539,10 +641,24 @@ impl Tectonics {
             let c = match pk.crust {
                 Some(c) => Crust { age_myr: c.age_myr + dt_myr, ..c },
                 None => {
-                    if self.continental[i] {
-                        self.crust_lost_gap += 1;
+                    let stretched = self.thickness_m[i] * p.rift_thinning;
+                    if self.continental[i] && stretched >= p.min_continental_thickness_m {
+                        // Continental rift: the gap is stretched, thinned
+                        // continent (passive margin), not yet ocean floor.
+                        Crust {
+                            elevation: p.isostatic_elevation(stretched, true, sea),
+                            carried: 0.0,
+                            continental: true,
+                            age_myr: 0.0,
+                            dynamic_m: 0.0,
+                            thickness_m: stretched,
+                        }
+                    } else {
+                        if self.continental[i] {
+                            self.crust_lost_gap += 1;
+                        }
+                        new_ocean
                     }
-                    new_ocean
                 }
             };
             elevation[i] = c.elevation;
@@ -550,6 +666,7 @@ impl Tectonics {
             self.continental[i] = c.continental;
             self.age_myr[i] = c.age_myr;
             self.dynamic_topo[i] = c.dynamic_m;
+            self.thickness_m[i] = c.thickness_m;
             self.plate[i] = pk.plate;
             self.rest_index[i] = pk.rest;
             self.boundary[i] = pk.kind;
@@ -568,9 +685,9 @@ impl Tectonics {
                     self.crust_lost_collision += 1;
                     self.plates[kl as usize].colliding += 1;
                     self.plates[pk.plate as usize].colliding += 1;
-                    // A consumed continent's relief thickens the winner; it
-                    // goes through uplift so the plateau limit and isostasy apply.
-                    uplift[i] += p.collision_thickening * (cl.elevation - sea).max(0.0) / dt_yr;
+                    // A consumed continent's crust thickens the winner, so
+                    // continental volume is conserved.
+                    uplift[i] += p.collision_thickening * cl.thickness_m / dt_yr;
                 } else {
                     self.plates[kl as usize].subducting += 1;
                 }
@@ -640,6 +757,8 @@ impl Tectonics {
             let w = length(self.plates[k].omega);
             let dir = if w > 0.0 { scale(self.plates[k].omega, 1.0 / w) } else { self.rng.unit_vector() };
             let dir = normalize(add(dir, scale(self.rng.unit_vector(), wander)));
+            // Alignment also acts continuously, so wander doesn't erase it.
+            let dir = align_pole(dir, p.pole_alignment * relax);
             self.plates[k].omega = scale(dir, w + (target - w) * relax);
         }
 
@@ -782,6 +901,26 @@ impl Tectonics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isostasy_is_earthlike_and_invertible() {
+        let p = TectonicParams::default();
+        // Old ocean floor with standard crust sits at the reference depth.
+        let ocean = p.isostatic_elevation(p.oceanic_thickness_m, false, 0.0);
+        assert!((ocean - p.max_ocean_depth_m).abs() < 1.0, "ocean {ocean}");
+        // ~38 km of continental crust floats a few hundred metres up; 70 km makes a plateau.
+        let cont = p.isostatic_elevation(38_000.0, true, 0.0);
+        let plateau = p.isostatic_elevation(70_000.0, true, 0.0);
+        assert!((0.0..1500.0).contains(&cont), "continent {cont}");
+        assert!((4000.0..7000.0).contains(&plateau), "plateau {plateau}");
+        // Removing 1 km of rock from land lowers it ~150 m (rebound ~85 %).
+        let drop = p.isostatic_elevation(38_000.0, true, 0.0) - p.isostatic_elevation(37_000.0, true, 0.0);
+        assert!((120.0..180.0).contains(&drop), "drop {drop}");
+        for h in [-5000.0, -200.0, 0.0, 300.0, 4000.0] {
+            let t = p.thickness_for(h, true, 0.0);
+            assert!((p.isostatic_elevation(t, true, 0.0) - h).abs() < 1e-6, "inverse at {h}");
+        }
+    }
 
     #[test]
     fn rotation_is_orthonormal_and_moves_points() {
