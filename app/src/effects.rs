@@ -1,5 +1,5 @@
-//! Visual effects: the atmosphere shell and wind / ocean-current flow
-//! particles.
+//! Visual effects: the atmosphere shell, volcanic night glow, and wind /
+//! ocean-current flow particles.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -12,11 +12,17 @@ use crate::{Globe, Sun, to_bevy};
 #[derive(Clone, Debug, ShaderType)]
 pub struct AtmosphereUniform {
     pub color: Vec4,
+    /// Camera position; w = shell radius.
     pub camera: Vec4,
-    /// x strength, y rim sharpness, z sun-side bias, w twilight strength.
+    /// x strength, y limb sharpness, z sun-side bias, w twilight strength.
     pub params: Vec4,
+    /// Toward the sun; w = haze scale height (planet radii).
     pub sun: Vec4,
 }
+
+/// Radius of the atmosphere shell, planet radii. The haze fades out well
+/// inside it.
+const SHELL_RADIUS: f32 = 1.06;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct AtmosphereMaterial {
@@ -58,7 +64,7 @@ pub fn spawn_atmosphere(
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(5).expect("icosphere"))),
         MeshMaterial3d(material.clone()),
-        Transform::from_scale(Vec3::splat(1.035)),
+        Transform::from_scale(Vec3::splat(SHELL_RADIUS)),
     ));
     commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true });
 }
@@ -71,15 +77,60 @@ pub fn update_atmosphere(
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
     if let Some(mut m) = materials.get_mut(&shell.material) {
-        m.data.camera = cam.translation.extend(1.0);
-        m.data.sun = sun.translation.normalize_or_zero().extend(0.0);
-        // Glow scales with the column of air: thin air barely shows.
+        m.data.camera = cam.translation.extend(SHELL_RADIUS);
+        // Glow scales with the column of air: thin air barely shows, thick
+        // air shows a taller haze (exaggerated so it reads at globe scale).
         let thickness = shell.pressure_bar.max(0.0).sqrt().min(4.0);
+        let height = (0.009 * (1.0 + 0.35 * shell.pressure_bar.max(1e-3).ln())).clamp(0.003, 0.018);
+        m.data.sun = sun.translation.normalize_or_zero().extend(height);
         m.data.params.x = 0.9 * thickness;
         // With a real sun the night limb goes dark and twilight glows along
         // the terminator; thicker air scatters a broader, brighter band.
         m.data.params.z = if shell.day_night { 1.0 } else { 0.7 };
         m.data.params.w = if shell.day_night { 0.3 * thickness } else { 0.0 };
+    }
+}
+
+// ------------------------------------------------------------ night glow
+
+#[derive(Clone, Debug, ShaderType)]
+pub struct GlowUniform {
+    pub sun: Vec4,
+    /// x brightness, y 1 with a real sun.
+    pub params: Vec4,
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct GlowMaterial {
+    #[uniform(0)]
+    pub data: GlowUniform,
+}
+
+impl Material for GlowMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/nightglow.wgsl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+}
+
+#[derive(Resource)]
+pub struct NightGlow {
+    pub material: Handle<GlowMaterial>,
+    pub day_night: bool,
+}
+
+pub fn update_glow(
+    glow: Res<NightGlow>,
+    mut materials: ResMut<Assets<GlowMaterial>>,
+    sun: Query<&Transform, With<Sun>>,
+) {
+    let Ok(sun) = sun.single() else { return };
+    if let Some(mut m) = materials.get_mut(&glow.material) {
+        m.data.sun = sun.translation.normalize_or_zero().extend(0.0);
+        // Above 1 so the hottest spots bloom.
+        m.data.params = Vec4::new(4.0, if glow.day_night { 1.0 } else { 0.0 }, 0.0, 0.0);
     }
 }
 

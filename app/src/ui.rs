@@ -1,0 +1,403 @@
+//! Heads-up display: panels in a muted amber phosphor palette, Monaspace
+//! Neon, labels dim and values bright.
+//!
+//!   top centre   time, speed, layer, seed
+//!   left         Planet (climate, sea, air, carbon) and Knobs
+//!   right        Life (lineages, biomass, gases, most abundant) and Events
+//!   bottom       key help (H hides it)
+//!   bottom right tree of life (Tab shows it)
+
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use sim::evolution::EventKind;
+
+use crate::Frame;
+
+// Phosphor Amber (C:\Users\bzbb4\phosphor_themes\palettes.json).
+fn hex(rgb: u32) -> Color {
+    Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+fn panel_bg() -> Color {
+    hex(0x20190f).with_alpha(0.86)
+}
+fn line() -> Color {
+    hex(0x33281a)
+}
+fn fg() -> Color {
+    hex(0xc79a5b)
+}
+fn dim() -> Color {
+    hex(0x80653f)
+}
+fn bright() -> Color {
+    hex(0xe0b97c)
+}
+fn ok() -> Color {
+    hex(0x9c9f5e)
+}
+fn err() -> Color {
+    hex(0xc9694a)
+}
+fn info() -> Color {
+    hex(0xa08560)
+}
+
+pub const TREE_W: u32 = 760;
+pub const TREE_H: u32 = 300;
+
+#[derive(Resource)]
+pub struct UiFonts {
+    regular: Handle<Font>,
+    bold: Handle<Font>,
+}
+
+#[derive(Resource)]
+pub struct UiState {
+    pub help: bool,
+    pub tree: bool,
+    tree_image: Handle<Image>,
+}
+
+/// The latest frame's small fields (big arrays already taken by the globe).
+#[derive(Resource, Default)]
+pub struct Latest(pub Option<Frame>);
+
+/// Life numbers for the HUD, gathered on the simulation thread.
+#[derive(Clone, Default)]
+pub struct LifeData {
+    pub start: &'static str,
+    pub alive: usize,
+    pub ever: usize,
+    pub biomass: f64,
+    pub land: f64,
+    pub discovered: u32,
+    pub o2_bar: f64,
+    pub ch4_ppm: f64,
+    pub top: Option<String>,
+    pub events: Vec<(f64, EventKind, String)>,
+    /// Shown rows and living lineages in the tree image.
+    pub tree_rows: usize,
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum Body {
+    TimeBar,
+    Planet,
+    Knobs,
+    Life,
+    Events,
+    Help,
+    TreeAxis,
+}
+
+#[derive(Component)]
+pub struct HelpPanel;
+
+#[derive(Component)]
+pub struct TreePanel;
+
+/// Hidden while the tree is open (they share the right side).
+#[derive(Component)]
+pub struct EventsPanel;
+
+pub fn spawn_ui(mut commands: Commands, assets: Res<AssetServer>, mut images: ResMut<Assets<Image>>) {
+    let fonts = UiFonts {
+        regular: assets.load("fonts/MonaspaceNeon-Regular.otf"),
+        bold: assets.load("fonts/MonaspaceNeon-SemiBold.otf"),
+    };
+    let tree_image = images.add(Image::new(
+        Extent3d { width: TREE_W, height: TREE_H, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        vec![0; (TREE_W * TREE_H * 4) as usize],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    ));
+
+    let panel = |width: f32| {
+        (
+            Node {
+                width: Val::Px(width),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
+                row_gap: Val::Px(4.0),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
+                ..default()
+            },
+            BackgroundColor(panel_bg()),
+            BorderColor::all(line()),
+        )
+    };
+    let heading = |text: &str| {
+        (
+            Text::new(text.to_string()),
+            TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+            TextColor(bright()),
+        )
+    };
+    let body = |b: Body| (b, Text::new(""), TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() }, TextColor(fg()));
+
+    // Time bar, top centre.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(8.0),
+            width: Val::Percent(100.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        })
+        .with_children(|root| {
+            root.spawn(panel(700.0)).with_children(|p| {
+                p.spawn(body(Body::TimeBar));
+            });
+        });
+
+    // Left column.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(64.0),
+            left: Val::Px(10.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(8.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(panel(350.0)).with_children(|p| {
+                p.spawn(heading("PLANET"));
+                p.spawn(body(Body::Planet));
+            });
+            col.spawn(panel(350.0)).with_children(|p| {
+                p.spawn(heading("KNOBS"));
+                p.spawn(body(Body::Knobs));
+            });
+        });
+
+    // Right column.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(64.0),
+            right: Val::Px(10.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(8.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(panel(420.0)).with_children(|p| {
+                p.spawn(heading("LIFE"));
+                p.spawn(body(Body::Life));
+            });
+            col.spawn((EventsPanel, panel(420.0))).with_children(|p| {
+                p.spawn(heading("EVENTS"));
+                p.spawn(body(Body::Events));
+            });
+        });
+
+    // Tree of life, bottom right (Tab).
+    commands
+        .spawn((
+            TreePanel,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(44.0),
+                right: Val::Px(10.0),
+                display: Display::None,
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn(panel(TREE_W as f32 + 22.0)).with_children(|p| {
+                p.spawn(heading("TREE OF LIFE"));
+                p.spawn((
+                    ImageNode::new(tree_image.clone()),
+                    Node { width: Val::Px(TREE_W as f32), height: Val::Px(TREE_H as f32), ..default() },
+                ));
+                p.spawn(body(Body::TreeAxis));
+            });
+        });
+
+    // Key help, bottom (H).
+    commands
+        .spawn((
+            HelpPanel,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(8.0),
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_children(|root| {
+            root.spawn(panel(1180.0)).with_children(|p| {
+                p.spawn(body(Body::Help));
+            });
+        });
+
+    commands.insert_resource(UiState { help: true, tree: false, tree_image });
+    commands.insert_resource(fonts);
+}
+
+type Spans = Vec<(String, Color)>;
+
+fn kv(s: &mut Spans, label: &str, value: String) {
+    s.push((format!("{label:<10}"), dim()));
+    s.push((format!("{value}\n"), bright()));
+}
+
+fn sig(x: f64) -> String {
+    let a = x.abs();
+    if a >= 100.0 {
+        format!("{x:.0}")
+    } else if a >= 1.0 {
+        format!("{x:.2}")
+    } else {
+        format!("{x:.3}")
+    }
+}
+
+/// Rewrite every panel from the latest frame.
+#[allow(clippy::too_many_arguments)]
+pub fn update_ui(
+    mut commands: Commands,
+    latest: Res<Latest>,
+    state: Res<UiState>,
+    fonts: Res<UiFonts>,
+    orbit: Res<crate::Orbit>,
+    exaggeration: Res<crate::Exaggeration>,
+    globe: Res<crate::Globe>,
+    day: Res<crate::DayNight>,
+    bodies: Query<(Entity, &Body)>,
+    mut help: Query<&mut Node, (With<HelpPanel>, Without<TreePanel>, Without<EventsPanel>)>,
+    mut tree: Query<&mut Node, (With<TreePanel>, Without<HelpPanel>, Without<EventsPanel>)>,
+    mut events: Query<&mut Node, (With<EventsPanel>, Without<HelpPanel>, Without<TreePanel>)>,
+) {
+    if let Ok(mut n) = events.single_mut() {
+        n.display = if state.tree { Display::None } else { Display::Flex };
+    }
+    if let Ok(mut n) = help.single_mut() {
+        n.display = if state.help { Display::Flex } else { Display::None };
+    }
+    if let Ok(mut n) = tree.single_mut() {
+        n.display = if state.tree { Display::Flex } else { Display::None };
+    }
+    if !latest.is_changed() && !state.is_changed() && !orbit.is_changed() {
+        return;
+    }
+    let Some(f) = &latest.0 else { return };
+    let s = &f.stats;
+    for (entity, &b) in &bodies {
+        let mut sp: Spans = Vec::new();
+        match b {
+            Body::TimeBar => {
+                sp.push((format!("{:.1} Myr", f.time_myr), bright()));
+                if f.paused {
+                    sp.push(("  PAUSED".into(), err()));
+                }
+                sp.push((format!("   {:.1} Myr/s", f.steps_per_sec * 0.1), fg()));
+                sp.push((format!(" ({:.0} steps/s ×{})", f.steps_per_sec, f.batch), dim()));
+                sp.push((format!("   {:?}", f.layer), bright()));
+                sp.push((format!("   seed {}", f.seed), dim()));
+                sp.push((if day.on { "   day/night".into() } else { "   lit".into() }, dim()));
+            }
+            Body::Planet => {
+                kv(&mut sp, "temp", format!("{:.1} °C", s.global_mean_temp_c));
+                kv(&mut sp, "sea level", format!("{:+.0} m", s.sea_level_m));
+                kv(&mut sp, "land", format!("{:.1} %   lakes {:.1} %", 100.0 * s.land_fraction, 100.0 * s.lake_fraction_of_land));
+                kv(&mut sp, "relief", format!("mean {:.0} m   peak {:.0} m", s.mean_land_elevation_m, s.max_elevation_m));
+                kv(&mut sp, "land rain", format!("{:.2} m/yr", s.mean_land_precip_m_yr));
+                kv(&mut sp, "air", format!("{:.3} bar", f.pressure_bar));
+                kv(&mut sp, "CO2", format!("{} ppm", sig(f.co2)));
+                kv(&mut sp, "carbon", format!("out ×{:.2}  weather ×{:.2}", f.outgassing, f.weathering));
+                kv(&mut sp, "mantle", format!("vigor {:.2}   {} plates", f.vigor, f.plates));
+                kv(&mut sp, "impacts", format!("{}   comet water {:.0} m", f.impacts, f.comet_water_m));
+                let shown = crate::shown_exaggeration(exaggeration.0, &orbit);
+                kv(&mut sp, "view", format!("{:.0} km up   relief ×{:.1}", orbit.altitude * globe.radius_m / 1000.0, shown));
+            }
+            Body::Knobs => {
+                for (k, v) in &f.knobs {
+                    let short = k.split('.').next_back().unwrap_or(k);
+                    sp.push((format!("{short:<15}"), dim()));
+                    sp.push((format!("{}\n", sig(*v)), fg()));
+                }
+            }
+            Body::Life => {
+                let l = &f.life;
+                kv(&mut sp, "biosphere", format!("{} start", l.start));
+                kv(&mut sp, "lineages", format!("{} alive   {} ever", l.alive, l.ever));
+                kv(&mut sp, "biomass", format!("{:.2}   land {:.2}", l.biomass, l.land));
+                kv(&mut sp, "innovated", format!("{} of {}", l.discovered, sim::evolution::INNOVATIONS));
+                kv(&mut sp, "O2", format!("{:.3} bar", l.o2_bar));
+                kv(&mut sp, "CH4", format!("{} ppm", sig(l.ch4_ppm)));
+                if let Some(top) = &l.top {
+                    sp.push(("dominant  ".into(), dim()));
+                    sp.push((top.clone(), ok()));
+                }
+            }
+            Body::Events => {
+                if f.life.events.is_empty() {
+                    sp.push(("nothing yet".into(), dim()));
+                }
+                for (t, kind, text) in &f.life.events {
+                    let colour = match kind {
+                        EventKind::Innovation => bright(),
+                        EventKind::Milestone => ok(),
+                        EventKind::Convergence => info(),
+                        EventKind::MassExtinction => err(),
+                    };
+                    sp.push((format!("{t:>7.1} "), dim()));
+                    sp.push((format!("{text}\n"), colour));
+                }
+            }
+            Body::Help => {
+                let keys = [
+                    ("space", "pause"),
+                    ("[ ]", "speed"),
+                    ("1-6", "layers"),
+                    ("RCTSPWBVN", "knobs (Shift lowers)"),
+                    ("I", "impact (Shift comet)"),
+                    ("F", "wind/currents"),
+                    ("D", "day/night"),
+                    ("Tab", "tree of life"),
+                    ("L", "next biosphere"),
+                    ("Enter", "new seed"),
+                    ("Bksp", "restart"),
+                    ("- =", "relief"),
+                    ("O", "spin"),
+                    ("H", "hide help"),
+                ];
+                for (k, what) in keys {
+                    sp.push((k.into(), bright()));
+                    sp.push((format!(" {what}   "), dim()));
+                }
+            }
+            Body::TreeAxis => {
+                sp.push(("0 Myr".into(), dim()));
+                sp.push((format!("{:>40}", format!("{} rows, {} alive", f.life.tree_rows, f.life.alive)), fg()));
+                sp.push((format!("{:>37}", format!("now {:.1} Myr", f.time_myr)), dim()));
+            }
+        }
+        // Rebuild the spans under this text.
+        let mut e = commands.entity(entity);
+        e.despawn_related::<Children>();
+        e.insert(Text::new(""));
+        e.with_children(|t| {
+            for (text, colour) in sp {
+                t.spawn((
+                    TextSpan::new(text),
+                    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                    TextColor(colour),
+                ));
+            }
+        });
+    }
+}
+
+/// Copy the tree raster into its image.
+pub fn update_tree_image(state: &UiState, images: &mut Assets<Image>, rgba: Vec<u8>) {
+    if let Some(mut img) = images.get_mut(&state.tree_image) {
+        img.data = Some(rgba);
+    }
+}

@@ -401,7 +401,33 @@ pub struct Attractor {
 #[derive(Clone, Debug)]
 pub struct Event {
     pub time_myr: f64,
+    pub kind: EventKind,
+    /// The lineage it happened to, if any.
+    pub node: Option<u32>,
     pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventKind {
+    /// A new innovation, first or independent.
+    Innovation,
+    /// First life on land and similar milestones.
+    Milestone,
+    /// A lineage reached a body-plan attractor.
+    Convergence,
+    MassExtinction,
+}
+
+/// One row of the tree-of-life view.
+#[derive(Clone, Debug)]
+pub struct TreeRow {
+    pub node: u32,
+    /// Row of the parent, if it is shown.
+    pub parent_row: Option<usize>,
+    pub born_myr: f64,
+    pub died_myr: Option<f64>,
+    /// Biomass if alive.
+    pub biomass: Option<f64>,
 }
 
 /// Physical conditions of an ecoregion.
@@ -1014,10 +1040,10 @@ impl Evolution {
             format!("{} evolved {what} independently (origin {})", d.name, n)
         };
         if first || self.origins[k] <= 5 {
-            self.event(text);
+            self.event(EventKind::Innovation, Some(d.node), text);
         }
         if k == DESICCATION && first {
-            self.event(format!("first life on land: {}", d.name));
+            self.event(EventKind::Milestone, Some(d.node), format!("first life on land: {}", d.name));
         }
         self.lineages.push(d);
     }
@@ -1082,9 +1108,13 @@ impl Evolution {
             a.arrivals += 1;
             let (n, name) = (a.arrivals, a.name.clone());
             if n >= 2 && n <= 6 {
-                self.event(format!("{} became a {name}: the {} lineage to take that form independently", d.name, ordinal(n)));
+                self.event(
+                    EventKind::Convergence,
+                    Some(d.node),
+                    format!("{} became a {name}: the {} lineage to take that form independently", d.name, ordinal(n)),
+                );
             } else if n == 1 {
-                self.event(format!("{} took a new body plan: the {name}", d.name));
+                self.event(EventKind::Convergence, Some(d.node), format!("{} took a new body plan: the {name}", d.name));
             }
         }
     }
@@ -1255,10 +1285,10 @@ impl Evolution {
         }
         let died = before - self.lineages.len();
         if before >= 20 && died as f64 > 0.25 * before as f64 {
-            self.event(format!("mass extinction: {died} of {before} lineages lost"));
+            self.event(EventKind::MassExtinction, None, format!("mass extinction: {died} of {before} lineages lost"));
         }
         if before > 0 && self.lineages.is_empty() {
-            self.event("life is extinct".into());
+            self.event(EventKind::MassExtinction, None, "life is extinct".into());
         }
     }
 
@@ -1320,8 +1350,76 @@ impl Evolution {
         self.totals = t;
     }
 
-    fn event(&mut self, text: String) {
-        self.events.push(Event { time_myr: self.time_myr, text });
+    fn event(&mut self, kind: EventKind, node: Option<u32>, text: String) {
+        self.events.push(Event { time_myr: self.time_myr, kind, node, text });
+    }
+
+    /// The tree of life as rows, top to bottom: every lineage alive now and
+    /// its ancestors, plus the longest-lived extinct side branches, up to
+    /// `max_rows`. Each subtree is contiguous, children ordered by birth.
+    pub fn tree_rows(&self, max_rows: usize) -> Vec<TreeRow> {
+        let n = self.tree.len();
+        let mut keep = vec![false; n];
+        let mut alive = vec![None; n];
+        for l in &self.lineages {
+            alive[l.node as usize] = Some(l.biomass);
+            let mut x = l.node;
+            while x != ROOT && !keep[x as usize] {
+                keep[x as usize] = true;
+                x = self.tree[x as usize].parent;
+            }
+        }
+        let mut shown = keep.iter().filter(|&&k| k).count();
+        // Extinct side branches off the kept tree, longest-lived first.
+        let mut side: Vec<(f64, usize)> = (0..n)
+            .filter(|&i| !keep[i])
+            .filter(|&i| {
+                let p = self.tree[i].parent;
+                p == ROOT || keep[p as usize]
+            })
+            .map(|i| {
+                let t = &self.tree[i];
+                (t.died_myr.unwrap_or(self.time_myr) - t.born_myr, i)
+            })
+            .collect();
+        side.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, i) in side {
+            if shown >= max_rows {
+                break;
+            }
+            keep[i] = true;
+            shown += 1;
+        }
+        let mut children: Vec<Vec<u32>> = vec![Vec::new(); n];
+        let mut roots = Vec::new();
+        for i in 0..n {
+            if !keep[i] {
+                continue;
+            }
+            match self.tree[i].parent {
+                ROOT => roots.push(i as u32),
+                p if keep[p as usize] => children[p as usize].push(i as u32),
+                _ => roots.push(i as u32),
+            }
+        }
+        let by_birth = |a: &u32, b: &u32| self.tree[*a as usize].born_myr.total_cmp(&self.tree[*b as usize].born_myr);
+        roots.sort_by(by_birth);
+        for c in &mut children {
+            c.sort_by(by_birth);
+        }
+        let mut rows = Vec::with_capacity(shown);
+        // Depth-first, iteratively: (node, parent row).
+        let mut stack: Vec<(u32, Option<usize>)> = roots.iter().rev().map(|&r| (r, None)).collect();
+        while let Some((x, parent_row)) = stack.pop() {
+            let t = &self.tree[x as usize];
+            let row = rows.len();
+            rows.push(TreeRow { node: x, parent_row, born_myr: t.born_myr, died_myr: t.died_myr, biomass: alive[x as usize] });
+            for &c in children[x as usize].iter().rev() {
+                stack.push((c, Some(row)));
+            }
+        }
+        rows.truncate(max_rows.max(1));
+        rows
     }
 
     /// The lineage with the most biomass in each region, if any.

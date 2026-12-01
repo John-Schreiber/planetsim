@@ -8,7 +8,7 @@
 //!   cargo run --release -p app -- [level] [seed]
 //!
 //! Controls
-//!   drag: rotate · scroll: zoom · O: auto-rotate · D: day/night
+//!   drag: rotate · scroll: zoom · O: auto-rotate · D: day/night · H: help · Tab: tree of life
 //!   space: pause · [ ]: slower / faster
 //!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility · 6 life
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
@@ -31,11 +31,13 @@ use sim::{Params, World};
 
 mod effects;
 mod refine;
-use effects::{AtmosphereMaterial, AtmosphereShell, FlowField, FlowMode};
+mod tree;
+mod ui;
+use effects::{AtmosphereMaterial, AtmosphereShell, FlowField, FlowMode, GlowMaterial, NightGlow};
 
 /// Vertical exaggeration of relief on the globe (adjustable with - and =).
 #[derive(Resource)]
-struct Exaggeration(f32);
+pub struct Exaggeration(f32);
 
 enum KnobOp {
     Scale(f64),
@@ -53,9 +55,11 @@ enum Command {
     Strike(f64, bool),
     /// Cycle the starting biosphere and start a new planet.
     CycleLife,
+    /// Draw the tree of life into each frame.
+    ShowTree(bool),
 }
 
-struct Frame {
+pub struct Frame {
     time_myr: f64,
     seed: u32,
     pub sea_level: f32,
@@ -79,8 +83,11 @@ struct Frame {
     outgassing: f64,
     weathering: f64,
     vigor: f64,
-    /// Life summary and recent events, preformatted.
-    life: String,
+    life: ui::LifeData,
+    /// Volcanic glow per cell, 0–1.
+    glow: Vec<f32>,
+    /// Tree-of-life pixels when the panel is open.
+    tree: Option<Vec<u8>>,
 }
 
 #[derive(Resource)]
@@ -102,6 +109,8 @@ pub struct Globe {
     pub shown_exaggeration: f32,
     /// The finer render mesh over `topology`.
     pub refined: refine::Refined,
+    /// Same shape, a hair above, carrying the volcanic glow.
+    pub glow_mesh: Handle<Mesh>,
 }
 
 /// Render vertices to aim for: enough to round the silhouette and blend
@@ -112,7 +121,7 @@ const RENDER_VERTEX_BUDGET: usize = 400_000;
 /// and eases toward its target in log space, so each scroll notch moves the
 /// same fraction of the way down whether in orbit or skimming the surface.
 #[derive(Resource)]
-struct Orbit {
+pub struct Orbit {
     yaw: f32,
     pitch: f32,
     altitude: f32,
@@ -136,13 +145,10 @@ impl Orbit {
 
 /// Relief exaggeration shown at this zoom: the globe view is nearly true to
 /// scale (a round planet); close up, relief is exaggerated by the full knob.
-fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
+pub fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
     let t = orbit.closeness();
     base * (0.15 + 0.85 * t * t)
 }
-
-#[derive(Component)]
-struct Hud;
 
 #[derive(Component)]
 struct Sun;
@@ -161,6 +167,7 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
     let mut world = World::new(level, seed, Params::default());
     let dt = 1e5;
     let (mut paused, mut batch, mut layer) = (false, 1u32, Layer::Terrain);
+    let mut show_tree = false;
     let (mut last_publish, mut rate_clock, mut rate_steps, mut steps_per_sec) =
         (Instant::now() - Duration::from_secs(1), Instant::now(), 0u32, 0.0);
     loop {
@@ -191,6 +198,7 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                             world = World::new(level, seed, params);
                         }
                         Command::Strike(d, comet) => world.strike(None, d, comet),
+                        Command::ShowTree(on) => show_tree = on,
                         Command::CycleLife => {
                             let mut params = world.params.clone();
                             params.evolution.start = (params.evolution.start + 1) % 3;
@@ -242,37 +250,41 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                 outgassing: world.geochem.outgassing_now,
                 weathering: world.geochem.weathering_now,
                 vigor: world.plates.vigor,
-                life: life_summary(&world),
+                life: life_data(&world),
+                glow: sim::render::volcanic_glow(&world),
+                tree: None,
             };
+            let mut frame = frame;
+            if show_tree {
+                let (px, rows) = tree::draw(&world, ui::TREE_W, ui::TREE_H);
+                frame.tree = Some(px);
+                frame.life.tree_rows = rows;
+            }
             *out.lock().expect("frame lock") = Some(frame);
         }
     }
 }
 
-fn life_summary(world: &World) -> String {
+fn life_data(world: &World) -> ui::LifeData {
     let life = &world.life;
     let t = life.totals;
-    let start = ["lifeless", "primordial", "modern"][world.params.evolution.start.min(2) as usize];
-    let mut s = format!(
-        "life ({start} start): {} lineages ({} ever)   biomass {:.2} (land {:.2})   innovations {}/{}   O2 {:.3} bar   CH4 {:.1} ppm",
-        t.alive,
-        life.tree.len(),
-        t.biomass,
-        t.land_biomass,
-        t.discovered,
-        sim::evolution::INNOVATIONS,
-        world.params.climate.o2_bar,
-        world.params.climate.ch4_ppm,
-    );
-    if let Some(top) = life.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)) {
-        s += &format!("
-  most abundant: {}", top.describe(&life.attractors));
+    ui::LifeData {
+        start: ["lifeless", "primordial", "modern"][world.params.evolution.start.min(2) as usize],
+        alive: t.alive,
+        ever: life.tree.len(),
+        biomass: t.biomass,
+        land: t.land_biomass,
+        discovered: t.discovered,
+        o2_bar: world.params.climate.o2_bar,
+        ch4_ppm: world.params.climate.ch4_ppm,
+        top: life
+            .lineages
+            .iter()
+            .max_by(|a, b| a.biomass.total_cmp(&b.biomass))
+            .map(|l| l.describe(&life.attractors)),
+        events: life.events.iter().rev().take(9).rev().map(|e| (e.time_myr, e.kind, e.text.clone())).collect(),
+        tree_rows: 0,
     }
-    for e in life.events.iter().rev().take(4).collect::<Vec<_>>().into_iter().rev() {
-        s += &format!("
-  {:7.1} Myr  {}", e.time_myr, e.text);
-    }
-    s
 }
 
 /// Simulation coordinates have z as the polar axis; Bevy has y up.
@@ -301,13 +313,25 @@ fn main() {
         .insert_resource(LevelArg(level))
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, ui::spawn_ui))
+        .init_resource::<ui::Latest>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
+        .add_plugins(MaterialPlugin::<GlowMaterial>::default())
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
         .add_systems(
             Update,
-            (controls, advance_day, orbit_camera, apply_frame, reshape_globe, effects::update_atmosphere, effects::update_flow)
+            (
+                controls,
+                advance_day,
+                orbit_camera,
+                apply_frame,
+                reshape_globe,
+                effects::update_atmosphere,
+                effects::update_glow,
+                effects::update_flow,
+                ui::update_ui,
+            )
                 .chain(),
         )
         .run();
@@ -320,6 +344,7 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut glow_materials: ResMut<Assets<GlowMaterial>>,
     level: Res<LevelArg>,
 ) {
     let topology = sim::mesh::Mesh::icosphere(level.0);
@@ -333,7 +358,14 @@ fn setup(
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
+    // The glow layer shares the shape; its colour carries the glow.
+    let glow_mesh = meshes.add(mesh.clone());
     let handle = meshes.add(mesh);
+    let glow_material = glow_materials.add(GlowMaterial {
+        data: effects::GlowUniform { sun: Vec4::X, params: Vec4::new(3.0, 1.0, 0.0, 0.0) },
+    });
+    commands.spawn((Mesh3d(glow_mesh.clone()), MeshMaterial3d(glow_material.clone()), Transform::default()));
+    commands.insert_resource(NightGlow { material: glow_material, day_night: true });
 
     commands.spawn((
         Mesh3d(handle.clone()),
@@ -348,12 +380,21 @@ fn setup(
         sea_level: 0.0,
         shown_exaggeration: 0.0,
         refined,
+        glow_mesh,
     });
 
     // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).
+    // HDR so the volcanic glow can exceed white and bloom softly.
     commands.spawn((
         Camera3d::default(),
         Msaa::Sample4,
+        bevy::camera::Hdr,
+        bevy::post_process::bloom::Bloom {
+            intensity: 0.25,
+            // Only light brighter than white blooms: lava, not the day side.
+            prefilter: bevy::post_process::bloom::BloomPrefilter { threshold: 1.0, threshold_softness: 0.3 },
+            ..bevy::post_process::bloom::Bloom::NATURAL
+        },
         Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
@@ -361,12 +402,7 @@ fn setup(
         DirectionalLight { illuminance: 9000.0, ..default() },
         Transform::from_xyz(1.0, 1.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    commands.spawn((
-        Hud,
-        Text::new("starting…"),
-        TextFont { font_size: FontSize::Px(15.0), ..default() },
-        Node { position_type: PositionType::Absolute, top: Val::Px(10.0), left: Val::Px(10.0), ..default() },
-    ));
+
 }
 
 fn controls(
@@ -376,10 +412,18 @@ fn controls(
     mut exaggeration: ResMut<Exaggeration>,
     mut flow: ResMut<FlowField>,
     mut day: ResMut<DayNight>,
+    mut ui_state: ResMut<ui::UiState>,
 ) {
     // D: day/night with a real sun, or light from over the shoulder.
     if keys.just_pressed(KeyCode::KeyD) {
         day.on = !day.on;
+    }
+    if keys.just_pressed(KeyCode::KeyH) {
+        ui_state.help = !ui_state.help;
+    }
+    if keys.just_pressed(KeyCode::Tab) {
+        ui_state.tree = !ui_state.tree;
+        let _ = link.tx.send(Command::ShowTree(ui_state.tree));
     }
     // F: flow particles off → wind → ocean currents.
     if keys.just_pressed(KeyCode::KeyF) {
@@ -523,7 +567,7 @@ fn orbit_camera(
 /// round once per `day_seconds`, and its latitude swings through ±obliquity
 /// once per `year_days` days.
 #[derive(Resource)]
-struct DayNight {
+pub struct DayNight {
     on: bool,
     /// Sun longitude in the planet frame, radians.
     hour_angle: f32,
@@ -600,25 +644,28 @@ fn reshape_globe(
             normals[i] += n;
         }
     }
+    let normals: Vec<[f32; 3]> = normals.iter().map(|n| n.normalize_or_zero().to_array()).collect();
     if let Some(mut mesh) = meshes.get_mut(&globe.mesh) {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions.iter().map(|v| v.to_array()).collect::<Vec<_>>());
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_NORMAL,
-            normals.iter().map(|n| n.normalize_or_zero().to_array()).collect::<Vec<_>>(),
-        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals.clone());
+    }
+    if let Some(mut mesh) = meshes.get_mut(&globe.glow_mesh) {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions.iter().map(|v| (*v * 1.0004).to_array()).collect::<Vec<_>>());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     }
 }
 
 fn apply_frame(
     link: Res<Link>,
     mut globe: ResMut<Globe>,
-    exaggeration: Res<Exaggeration>,
-    orbit: Res<Orbit>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut hud: Query<&mut Text, With<Hud>>,
     mut flow: ResMut<FlowField>,
     mut shell: ResMut<AtmosphereShell>,
+    mut glow: ResMut<NightGlow>,
     mut day: ResMut<DayNight>,
+    mut latest: ResMut<ui::Latest>,
+    ui_state: Res<ui::UiState>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let Some(mut frame) = link.frame.lock().expect("frame lock").take() else { return };
     for &(k, v) in &frame.knobs {
@@ -629,6 +676,7 @@ fn apply_frame(
         }
     }
     shell.day_night = day.on;
+    glow.day_night = day.on;
     flow.wind = std::mem::take(&mut frame.wind);
     flow.current = std::mem::take(&mut frame.current);
     flow.land = std::mem::take(&mut frame.land);
@@ -642,47 +690,13 @@ fn apply_frame(
             frame.colors.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0]).collect();
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, globe.refined.blend(|i| linear[i]));
     }
-
-    if let Ok(mut text) = hud.single_mut() {
-        let s = &frame.stats;
-        let knobs: String = frame.knobs.iter().map(|(k, v)| format!("\n  {k} = {v:.4}")).collect();
-        **text = format!(
-            "t = {:.1} Myr{}   {:.0} steps/s ({:.1} Myr/s, batch {})   seed {}\n\
-             layer {:?}   plates {}   relief x{:.1} (x{:.0} close up)   altitude {:.0} km\n\
-             T {:.1} C   sea level {:+.0} m   land {:.1} %   mean land {:.0} m   peak {:.0} m   lakes {:.1} %   land rain {:.2} m/yr\n\
-             impacts {}   comet water {:.0} m global layer\n\
-             air {:.3} bar   CO2 {:.0} ubar   outgassing x{:.2}  weathering x{:.2}   mantle vigor {:.2}\n\
-             {}\n\
-             knobs:{}\n\
-             [space] pause  [ ] speed  1-6 layers (6 life)  R C T S P W B V N knobs (Shift lowers)  - = relief\n\
-             I impact (Shift: comet)  F flow (wind/currents)  Backspace restart  Enter new seed  L next biosphere  D day/night  O spin  drag/scroll view",
-            frame.time_myr,
-            if frame.paused { "  PAUSED" } else { "" },
-            frame.steps_per_sec,
-            frame.steps_per_sec * 0.1,
-            frame.batch,
-            frame.seed,
-            frame.layer,
-            frame.plates,
-            shown_exaggeration(exaggeration.0, &orbit),
-            exaggeration.0,
-            orbit.altitude * globe.radius_m / 1000.0,
-            s.global_mean_temp_c,
-            s.sea_level_m,
-            100.0 * s.land_fraction,
-            s.mean_land_elevation_m,
-            s.max_elevation_m,
-            100.0 * s.lake_fraction_of_land,
-            s.mean_land_precip_m_yr,
-            frame.impacts,
-            frame.comet_water_m,
-            frame.pressure_bar,
-            frame.co2,
-            frame.outgassing,
-            frame.weathering,
-            frame.vigor,
-            frame.life,
-            knobs,
-        );
+    frame.colors = Vec::new();
+    let g = std::mem::take(&mut frame.glow);
+    if let Some(mut mesh) = meshes.get_mut(&globe.glow_mesh) {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, globe.refined.blend(|i| [g[i], 0.0, 0.0, 1.0]));
     }
+    if let Some(px) = frame.tree.take() {
+        ui::update_tree_image(&ui_state, &mut images, px);
+    }
+    latest.0 = Some(frame);
 }

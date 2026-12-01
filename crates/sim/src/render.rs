@@ -64,7 +64,7 @@ fn life_palette(world: &World) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
 }
 
 /// A stable, saturated colour per tree node.
-fn lineage_hue(node: u32) -> [f64; 3] {
+pub fn lineage_hue(node: u32) -> [f64; 3] {
     let h = (node.wrapping_mul(2_654_435_761) >> 8) as f64 / (1u32 << 24) as f64;
     let f = |k: f64| {
         let x = (h * 6.0 + k) % 6.0;
@@ -447,4 +447,63 @@ fn draw_arrows(world: &World, field: &[[f64; 2]], scale: f64, ocean_only: bool, 
             blend(rgb, width, height, head.0 as isize, head.1 as isize, [250.0, 250.0, 250.0], 0.9);
         }
     }
+}
+
+/// Night-side glow of volcanism per cell, 0–1: arc volcanoes along
+/// subduction zones (a dotted chain), hotspot and flood-basalt fields over
+/// mantle plumes, and the melt sheets of recent impacts. Submarine sources
+/// glow only faintly.
+pub fn volcanic_glow(world: &World) -> Vec<f32> {
+    use crate::tectonics::Boundary;
+    let mesh = &world.mesh;
+    let n = mesh.len();
+    let sea = world.params.sea_level_m;
+    let tp = &world.params.tectonics;
+    let r = world.params.radius_m;
+    let t = &world.plates;
+    // A fixed per-cell hash, so volcano chains are stable from frame to frame.
+    let hash = |i: usize, k: u32| ((i as u32).wrapping_mul(2_654_435_761).wrapping_add(k.wrapping_mul(40_503)) >> 8) as f32 / (1u32 << 24) as f32;
+    let mut g: Vec<f32> = (0..n)
+        .map(|i| match t.boundary[i] {
+            Boundary::Subduction | Boundary::IslandArc if hash(i, 1) < 0.3 => 0.35 + 0.5 * hash(i, 2),
+            _ => 0.0,
+        })
+        .collect();
+    let mut field = |centre: crate::mesh::V3, radius_km: f64, strength: f32| {
+        let cos_r = (radius_km * 1000.0 / r).min(std::f64::consts::PI).cos();
+        for (i, &p) in mesh.pos.iter().enumerate() {
+            let c = crate::mesh::dot(p, centre);
+            if c > cos_r {
+                // Brightest at the centre, patchy toward the edge.
+                let edge = ((c - cos_r) / (1.0 - cos_r)).clamp(0.0, 1.0) as f32;
+                let patch = 0.6 + 0.4 * hash(i, 3);
+                g[i] = g[i].max(strength * edge.sqrt() * patch);
+            }
+        }
+    };
+    for pl in &t.plumes {
+        let head = pl.age_myr < tp.plume_head_myr;
+        let (radius, s) = if head {
+            (tp.plume_head_radius_km, 1.0)
+        } else {
+            (tp.plume_volcanic_radius_km, 0.6)
+        };
+        field(pl.pos, radius, s * pl.strength.clamp(0.3, 1.5) as f32);
+    }
+    // Impact melt cools over a couple of million years (at game speed, a
+    // fraction of a second to a few seconds).
+    let now = world.time_yr;
+    for imp in world.impacts.iter().rev().take_while(|imp| now - imp.time_yr < 2e6) {
+        if imp.airburst {
+            continue;
+        }
+        let fade = (1.0 - (now - imp.time_yr) / 2e6).clamp(0.0, 1.0) as f32;
+        field(imp.pos, 0.5 * world.params.impacts.crater_ratio * imp.diameter_km, fade);
+    }
+    for (i, x) in g.iter_mut().enumerate() {
+        if world.elevation[i] <= sea {
+            *x *= 0.2;
+        }
+    }
+    g
 }
