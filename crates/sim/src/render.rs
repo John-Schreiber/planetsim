@@ -23,6 +23,55 @@ pub enum Layer {
     /// Nutrients: soil fertility on land (brown → green), sea fertility in
     /// the ocean (deep blue → cyan).
     Fertility,
+    /// Life: each region tinted by its most abundant lineage (land and sea
+    /// separately), brighter where life is dense. Barren ground is grey.
+    Life,
+}
+
+/// Per region, the colour of the dominant land and sea lineage scaled by
+/// density.
+fn life_palette(world: &World) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
+    use crate::evolution::Habitat;
+    let life = &world.life;
+    let n = life.mesh.len();
+    let mut best = vec![[(usize::MAX, 0.0f32); 2]; n];
+    let mut total = vec![[0.0f64; 2]; n];
+    for (li, l) in life.lineages.iter().enumerate() {
+        let h = (l.habitat == Habitat::Land) as usize;
+        for r in 0..n {
+            let x = l.pop[r];
+            if x > 0.0 {
+                total[r][h] += x as f64;
+                if x > best[r][h].1 {
+                    best[r][h] = (li, x);
+                }
+            }
+        }
+    }
+    let colour = |r: usize, h: usize| -> [f64; 3] {
+        let (li, _) = best[r][h];
+        if li == usize::MAX {
+            return if h == 1 { [95.0, 90.0, 85.0] } else { [12.0, 16.0, 28.0] };
+        }
+        let hue = lineage_hue(life.lineages[li].node);
+        let room = if h == 1 { life.env[r].land } else { 1.0 - life.env[r].land };
+        let density = total[r][h] / room.max(0.05);
+        let k = 0.25 + 0.75 * (1.0 - (-2.0 * density).exp());
+        let dark = if h == 1 { [95.0, 90.0, 85.0] } else { [12.0, 16.0, 28.0] };
+        mix(dark, hue, k)
+    };
+    ((0..n).map(|r| colour(r, 1)).collect(), (0..n).map(|r| colour(r, 0)).collect())
+}
+
+/// A stable, saturated colour per tree node.
+fn lineage_hue(node: u32) -> [f64; 3] {
+    let h = (node.wrapping_mul(2_654_435_761) >> 8) as f64 / (1u32 << 24) as f64;
+    let f = |k: f64| {
+        let x = (h * 6.0 + k) % 6.0;
+        let v = (x - 3.0).abs() - 1.0;
+        40.0 + 200.0 * v.clamp(0.0, 1.0)
+    };
+    [f(0.0), f(4.0), f(2.0)]
 }
 
 const SOIL: [(f64, [f64; 3]); 3] = [(0.0, [120.0, 90.0, 60.0]), (0.5, [190.0, 170.0, 80.0]), (1.0, [60.0, 170.0, 70.0])];
@@ -134,6 +183,7 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
     let sea = world.params.sea_level_m;
     let ice_t = world.params.climate.ice_temp_c;
     let c = &world.climate;
+    let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     (0..world.mesh.len())
         .into_par_iter()
         .map(|i| {
@@ -165,6 +215,11 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
                     if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.3) }
                 }
                 Layer::Fertility => fertility_color(world, land, world.soil_fertility[i], world.sea_fertility[i]),
+                Layer::Life => {
+                    let (on_land, at_sea) = palette.as_ref().expect("built for this layer");
+                    let r = world.life.owner[i] as usize;
+                    if land { on_land[r] } else { at_sea[r] }
+                }
                 Layer::Plates => {
                     let t = &world.plates;
                     match t.boundary[i] {
@@ -198,6 +253,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
         .collect();
 
     let samples = sample_grid(mesh, width, height);
+    let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     let elev: Vec<f32> = samples.par_iter().map(|s| s.of(&world.elevation) as f32).collect();
 
     let r = world.params.radius_m;
@@ -260,6 +316,11 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                 Layer::Fertility => {
                     let c = fertility_color(world, land, s.of(&world.soil_fertility), s.of(&world.sea_fertility));
                     (c, if land { land_shade } else { 1.0 })
+                }
+                Layer::Life => {
+                    let (on_land, at_sea) = palette.as_ref().expect("built for this layer");
+                    let r = world.life.owner[s.nearest()] as usize;
+                    if land { (on_land[r], land_shade) } else { (at_sea[r], 1.0) }
                 }
                 Layer::Plates => {
                     use crate::tectonics::Boundary;

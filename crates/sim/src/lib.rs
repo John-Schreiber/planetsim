@@ -1,10 +1,11 @@
 //! Planet simulation core: geometry, climate, landscape evolution, plate
-//! tectonics, and (later) life. No rendering engine or scripting lives here.
+//! tectonics, and life. No rendering engine or scripting lives here.
 
 pub mod bench;
 pub mod climate;
 pub mod climate_grid;
 pub mod erosion;
+pub mod evolution;
 pub mod geochem;
 pub mod gyre;
 pub mod impacts;

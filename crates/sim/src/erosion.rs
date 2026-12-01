@@ -220,7 +220,7 @@ pub fn route(
 /// Implicit stream-power incision, E = K q^m S, with n = 1. Unconditionally
 /// stable, so time steps of 10–100 kyr are fine. Cells draining to the ocean
 /// use sea level as their base level. Cells in lakes are not incised.
-pub fn stream_power(h: &mut [f64], flow: &Flow, sea: f64, k: f64, m: f64, dt: f64) {
+pub fn stream_power(h: &mut [f64], flow: &Flow, sea: f64, k: f64, erodibility: &[f64], m: f64, dt: f64) {
     for &i in &flow.stack {
         let i = i as usize;
         let r = flow.receiver[i] as usize;
@@ -231,6 +231,7 @@ pub fn stream_power(h: &mut [f64], flow: &Flow, sea: f64, k: f64, m: f64, dt: f6
         if h[i] <= base {
             continue;
         }
+        let k = k * erodibility.get(i).copied().unwrap_or(1.0);
         let f = k * dt * flow.erosive_discharge[i].powf(m) / flow.receiver_dist_m[i];
         h[i] = (h[i] + f * base) / (1.0 + f);
     }

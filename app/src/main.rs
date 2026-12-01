@@ -10,12 +10,13 @@
 //! Controls
 //!   drag: rotate · scroll: zoom · O: auto-rotate
 //!   space: pause · [ ]: slower / faster
-//!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility
+//!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility · 6 life
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
 //!   P plume rate · W ocean water · B bombardment rate · V mantle vigor ·
 //!   N nitrogen (air pressure)
 //!   I: a 50 km impact somewhere (Shift: a comet)
 //!   - =: relief exaggeration · Backspace: restart (keeps knobs) · Enter: new seed
+//!   L: new planet with the next starting biosphere (lifeless, primordial, modern)
 
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -49,6 +50,8 @@ enum Command {
     Restart(bool),
     /// One impact now at a random place: diameter in km, comet or not.
     Strike(f64, bool),
+    /// Cycle the starting biosphere and start a new planet.
+    CycleLife,
 }
 
 struct Frame {
@@ -75,6 +78,8 @@ struct Frame {
     outgassing: f64,
     weathering: f64,
     vigor: f64,
+    /// Life summary and recent events, preformatted.
+    life: String,
 }
 
 #[derive(Resource)]
@@ -179,6 +184,14 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                             world = World::new(level, seed, params);
                         }
                         Command::Strike(d, comet) => world.strike(None, d, comet),
+                        Command::CycleLife => {
+                            let mut params = world.params.clone();
+                            params.evolution.start = (params.evolution.start + 1) % 3;
+                            params.sea_level_m = 0.0;
+                            params.climate = sim::climate::ClimateParams::default();
+                            seed = seed.wrapping_add(1);
+                            world = World::new(level, seed, params);
+                        }
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -222,10 +235,37 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                 outgassing: world.geochem.outgassing_now,
                 weathering: world.geochem.weathering_now,
                 vigor: world.plates.vigor,
+                life: life_summary(&world),
             };
             *out.lock().expect("frame lock") = Some(frame);
         }
     }
+}
+
+fn life_summary(world: &World) -> String {
+    let life = &world.life;
+    let t = life.totals;
+    let start = ["lifeless", "primordial", "modern"][world.params.evolution.start.min(2) as usize];
+    let mut s = format!(
+        "life ({start} start): {} lineages ({} ever)   biomass {:.2} (land {:.2})   innovations {}/{}   O2 {:.3} bar   CH4 {:.1} ppm",
+        t.alive,
+        life.tree.len(),
+        t.biomass,
+        t.land_biomass,
+        t.discovered,
+        sim::evolution::INNOVATIONS,
+        world.params.climate.o2_bar,
+        world.params.climate.ch4_ppm,
+    );
+    if let Some(top) = life.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)) {
+        s += &format!("
+  most abundant: {}", top.describe(&life.attractors));
+    }
+    for e in life.events.iter().rev().take(4).collect::<Vec<_>>().into_iter().rev() {
+        s += &format!("
+  {:7.1} Myr  {}", e.time_myr, e.text);
+    }
+    s
 }
 
 /// Simulation coordinates have z as the polar axis; Bevy has y up.
@@ -356,6 +396,9 @@ fn controls(
     if keys.just_pressed(KeyCode::Enter) {
         send(Command::Restart(true));
     }
+    if keys.just_pressed(KeyCode::KeyL) {
+        send(Command::CycleLife);
+    }
     // I: a 50 km asteroid somewhere; Shift+I: a 50 km comet.
     if keys.just_pressed(KeyCode::KeyI) {
         send(Command::Strike(50.0, lower));
@@ -366,6 +409,7 @@ fn controls(
         (KeyCode::Digit3, Layer::Temperature),
         (KeyCode::Digit4, Layer::Plates),
         (KeyCode::Digit5, Layer::Fertility),
+        (KeyCode::Digit6, Layer::Life),
     ] {
         if keys.just_pressed(key) {
             send(Command::Layer(layer));
@@ -530,9 +574,10 @@ fn apply_frame(
              T {:.1} C   sea level {:+.0} m   land {:.1} %   mean land {:.0} m   peak {:.0} m   lakes {:.1} %   land rain {:.2} m/yr\n\
              impacts {}   comet water {:.0} m global layer\n\
              air {:.3} bar   CO2 {:.0} ubar   outgassing x{:.2}  weathering x{:.2}   mantle vigor {:.2}\n\
+             {}\n\
              knobs:{}\n\
-             [space] pause  [ ] speed  1-5 layers  R C T S P W B V N knobs (Shift lowers)  - = relief\n\
-             I impact (Shift: comet)  F flow (wind/currents)  Backspace restart  Enter new seed  O spin  drag/scroll view",
+             [space] pause  [ ] speed  1-6 layers (6 life)  R C T S P W B V N knobs (Shift lowers)  - = relief\n\
+             I impact (Shift: comet)  F flow (wind/currents)  Backspace restart  Enter new seed  L next biosphere  O spin  drag/scroll view",
             frame.time_myr,
             if frame.paused { "  PAUSED" } else { "" },
             frame.steps_per_sec,
@@ -558,6 +603,7 @@ fn apply_frame(
             frame.outgassing,
             frame.weathering,
             frame.vigor,
+            frame.life,
             knobs,
         );
     }

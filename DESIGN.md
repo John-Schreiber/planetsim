@@ -346,6 +346,77 @@ Evolution is mostly logic, not per-cell maths:
   protection, organic burial). Cost is in data structures and branching, not
   floating point.
 
+### As built (first version, `crates/sim/src/evolution.rs`)
+
+- **Regions:** icosphere level 4 (2562 regions). Each gets temperature,
+  rain, land share, soil and sea fertility, ice, light, hydrothermal vents
+  (ridges, arcs, plumes) and its plate.
+- **Lineages** (up to 240 alive) have a habitat (sea or land), an energy
+  source (chemical, light or other life), a thermal niche, water need,
+  dispersal, pigment, a hidden 4-D body-plan vector, and 16 innovations.
+  Each has a density in every region.
+- **Ecology:** capacity comes from the energy source:
+  - vents and rock for chemical life;
+  - light × nutrients × water for producers, with oxygenic photosynthesis
+    ×3;
+  - producer biomass × trophic efficiency for consumers.
+
+  It is reduced by thermal fit, oxygen poisoning of anaerobes, a
+  generalist cost and predation. Competition is Lotka–Volterra-like, within a
+  guild, partly over one shared resource and partly by niche overlap.
+- **Spread:** diffusion to neighbor regions, rare long founder jumps (more
+  for fliers and spores), and plate motion carrying populations with the
+  crust.
+- **Speciation:** a range broken into separate pieces splits into separate
+  lineages, and peripheral populations bud off with shifted niches.
+  Speciation runs faster during the radiation that follows a key innovation.
+- **The innovation tree:** each innovation has prerequisites and an upkeep.
+  The chance of one appearing is the per-world weight × the pressure it
+  relieves:
+  - crowding → photosynthesis;
+  - oxygen → respiration;
+  - coastal crowding → desiccation tolerance (leaving the sea);
+  - predation → hard parts and burrowing;
+  - cold → antifreeze and dark pigment;
+  - heat → reflective coat;
+  - anoxia → methanogenesis;
+  - and so on.
+
+  Each world locks about 10% of innovations and weights the rest
+  log-normally. Transferable innovations spread between co-occurring
+  relatives, with a rate that falls e-fold per 30 Myr since they split;
+  complex life shares at 2% of the microbial rate.
+- **Carcinization:** 3 attractors per world in body-plan space, each with
+  a prerequisite. Speciation pulls nearby body plans in, and arrival earns a
+  capacity bonus. Independent arrivals are counted and announced.
+- **Feedbacks** (scaled together by `life.coupling`):
+  - O2 relaxes toward a level set by oxygenic biomass, with a residence of
+    4 Myr. It is self-limited by photorespiration and by wildfires above
+    0.25 bar.
+  - CH4 comes from methanogens and is destroyed fast in oxygenated air.
+  - Producers on land set the vegetation cover. Cover feeds albedo,
+    evapotranspiration, dust, weathering and erosion protection. Bare
+    continents are dusty, bright and erode faster.
+  - Pigment changes albedo, rock-dissolving life speeds weathering, shelled
+    sea life buries carbon, and burrowers raise erodibility.
+- **Starting biosphere** (`life.start`): 0 lifeless, 1 primordial (one vent
+  chemotroph in anoxic air), 2 modern (the default: plankton, land plants,
+  grazers, vent microbes).
+
+  A primordial run (level 5, seed 1) reproduced Earth's early story on its
+  own:
+  1. Methanogens raised CH4 to about 1000 ppm, a greenhouse that warmed the
+     planet while weathering drew CO2 down to a few ppm.
+  2. Oxygenic photosynthesis appeared at 100 Myr. Oxygen rose, methane
+     collapsed, the planet cooled from 18 to 7 °C, and 2/3 of lineages died
+     out (a Great Oxidation glaciation).
+  3. Respiration, multicellularity and land life followed.
+- **Cost:** about 1–1.5 ms per world step at level 6. Life updates with the
+  climate (every 5 steps).
+
+Still to do: a tree-of-life view, eutrophication and shelf anoxia,
+salinity niches, lineage-level forecasts, and player actions on life.
+
 **Forecasts show the impact, never the cause.** Forecast branches run the real
 evolution sim with different hidden seeds, so new innovations can emerge inside
 a branch. The forecast shows only their footprint: a CO2, oxygen, albedo or
@@ -427,5 +498,6 @@ all.
    actions (solar output, outgassing, comet belt, bombardment rate, targeted
    impact with mid-course correction).
 7. Evolution: ecoregions, lineages, speciation when ranges split, the first
-   key innovations that feed back into the physics, and the tree-of-life view.
+   key innovations that feed back into the physics (done, see "As built"),
+   and the tree-of-life view (to do).
 8. Free ensemble forecasts with hidden-seed branches, and the fragility layer.

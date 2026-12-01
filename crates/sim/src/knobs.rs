@@ -17,6 +17,8 @@ pub enum Category {
     Ocean,
     Surface,
     Interior,
+    /// Evolution and life's feedbacks on the planet.
+    Life,
     /// Starting world, used only when a planet is created.
     Generation,
     /// Solver settings: accuracy versus speed, no physical meaning.
@@ -305,6 +307,63 @@ knobs! {
     "numerics.orographic_smoothing": climate.orographic_smoothing_passes, "", [0.0, 20.0], Numerics, "Upslope field smoothing passes.";
     "numerics.climate_bands": climate.bands, "", [10.0, 720.0], Numerics, "Latitude bands in the energy balance.";
     "numerics.ebm_iterations": climate.ebm_iterations, "", [1.0, 50.0], Numerics, "Ice–albedo iterations per climate update.";
+    // ------------------------------------------------------------------ Life
+    "life.start": evolution.start, "", [0.0, 2.0], Life, "Starting biosphere: 0 lifeless, 1 primordial vent microbes in anoxic air, 2 modern-style (at creation).";
+    "life.regions_level": evolution.region_level, "", [1.0, 6.0], Life, "Ecoregion icosphere level (4 = 2562 regions; at creation).";
+    "life.max_lineages": evolution.max_lineages, "", [1.0, 2000.0], Life, "Most lineages alive at once.";
+    "life.growth": evolution.growth_per_myr, "1/Myr", [0.0, 1000.0], Life, "Population growth toward capacity.";
+    "life.dispersal": evolution.dispersal_per_myr, "1/Myr", [0.0, 100.0], Life, "Share of a population spreading to neighbor regions.";
+    "life.jumps": evolution.jump_per_myr, "1/Myr", [0.0, 100.0], Life, "Long-distance founder jumps (rafting, storms) per lineage.";
+    "life.jump_hops": evolution.jump_max_hops, "regions", [2.0, 50.0], Life, "Longest founder jump.";
+    "life.flight_jumps": evolution.flight_jump_factor, "×", [0.0, 1000.0], Life, "Founder jumps for fliers, relative.";
+    "life.speciation": evolution.speciation_per_myr, "1/Myr", [0.0, 100.0], Life, "Background speciation per lineage.";
+    "life.radiation_boost": evolution.radiation_boost, "×", [0.0, 100.0], Life, "Extra speciation right after a key innovation.";
+    "life.radiation_decay": evolution.radiation_decay_myr, "Myr", [0.01, 1000.0], Life, "How long an adaptive radiation lasts.";
+    "life.split_share": evolution.split_min_share, "", [0.0, 1.0], Life, "Share of a lineage a cut-off range fragment needs to become its own lineage.";
+    "life.occupancy": evolution.occupancy, "density", [1e-8, 0.5], Life, "Density that counts as present in a region.";
+    "life.extinction_biomass": evolution.extinction_biomass, "", [0.0, 0.1], Life, "Global biomass below which a lineage dies out.";
+    "life.mutation_temp": evolution.mutation_temp_k, "K", [0.0, 50.0], Life, "Thermal-niche shift at speciation.";
+    "life.mutation": evolution.mutation_trait, "", [0.0, 5.0], Life, "Drift of other traits at speciation (log scale).";
+    "life.adaptation": evolution.adaptation_per_myr, "1/Myr", [0.0, 100.0], Life, "Rate thermal niches track their range.";
+    "life.innovation": evolution.innovation_per_myr, "1/Myr", [0.0, 10.0], Life, "Innovation chance per lineage at full pressure.";
+    "life.innovation_lock": evolution.innovation_lock_chance, "", [0.0, 1.0], Life, "Chance each innovation is locked out on a world (at creation).";
+    "life.innovation_spread": evolution.innovation_weight_sigma, "", [0.0, 5.0], Life, "How unevenly a world favors innovations (at creation).";
+    "life.transfer": evolution.transfer_per_myr, "1/Myr", [0.0, 100.0], Life, "Innovation sharing between newly split relatives.";
+    "life.transfer_distance": evolution.transfer_distance_myr, "Myr", [0.01, 1.0e4], Life, "Sharing falls e-fold per this time since relatives split.";
+    "life.complex_transfer": evolution.complex_transfer, "×", [0.0, 1.0], Life, "Sharing by multicellular life, relative to microbes.";
+    "life.attractors": evolution.attractor_count, "", [0.0, 20.0], Life, "Body-plan attractors per world (at creation).";
+    "life.attractor_capture": evolution.attractor_capture, "", [0.0, 5.0], Life, "Body plans this close to an attractor fall toward it.";
+    "life.attractor_pull": evolution.attractor_pull, "", [0.0, 1.0], Life, "Share of the gap to an attractor closed per speciation.";
+    "life.attractor_bonus": evolution.attractor_bonus, "×", [0.0, 5.0], Life, "Capacity bonus for reaching an attractor.";
+    "life.vent_energy": evolution.vent_energy, "", [0.0, 100.0], Life, "Chemical energy at hydrothermal vents.";
+    "life.rock_energy": evolution.rock_energy, "", [0.0, 10.0], Life, "Chemical energy from rock everywhere.";
+    "life.methanogen_energy": evolution.methanogen_energy, "", [0.0, 10.0], Life, "Methanogens' energy in anoxic water.";
+    "life.oxygenic_gain": evolution.oxygenic_gain, "×", [0.0, 100.0], Life, "Oxygenic photosynthesis yield over anoxygenic.";
+    "life.photorespiration": evolution.photorespiration_bar, "bar", [1e-4, 100.0], Life, "Oxygen that halves oxygenic yield.";
+    "life.fire_o2": evolution.fire_o2_bar, "bar", [0.0, 100.0], Life, "Oxygen above which wildfires burn land life.";
+    "life.fire_scale": evolution.fire_scale_bar, "bar", [1e-4, 100.0], Life, "Fire losses rise e-fold per this much extra oxygen.";
+    "life.mat_yield": evolution.mat_yield, "×", [0.0, 1.0], Life, "Land producers without roots, relative to rooted.";
+    "life.trophic_efficiency": evolution.trophic_efficiency, "", [0.0, 1.0], Life, "Share of producers available to consumers.";
+    "life.shared_resource": evolution.shared_resource, "", [0.0, 1.0], Life, "How much a guild shares one resource rather than separate niches.";
+    "life.generalist_cost": evolution.generalist_cost, "", [0.0, 5.0], Life, "Yield penalty exponent for wide thermal tolerance.";
+    "life.reference_tolerance": evolution.reference_tolerance_k, "K", [0.1, 100.0], Life, "Thermal tolerance with no generalist cost.";
+    "life.predation": evolution.predation, "", [0.0, 1.0], Life, "Largest share of producers consumers can take.";
+    "life.shell_defense": evolution.shell_defense, "×", [0.0, 1.0], Life, "Predation on shelled lineages, relative.";
+    "life.o2_poison": evolution.o2_poison_bar, "bar", [1e-6, 10.0], Life, "Oxygen that halves anaerobic life.";
+    "life.complex_o2": evolution.complex_o2_bar, "bar", [0.0, 10.0], Life, "Oxygen multicellular life needs.";
+    "life.land_water": evolution.land_water_m_yr, "m/yr", [0.01, 10.0], Life, "Rain giving land life 63 % of its water.";
+    "life.coupling": evolution.coupling, "", [0.0, 1.0], Life, "Strength of all of life's effects on the planet (0 = none).";
+    "life.o2_per_biomass": evolution.o2_bar_per_biomass, "bar", [0.0, 100.0], Life, "Steady oxygen per unit of oxygenic biomass.";
+    "life.o2_residence": evolution.o2_residence_myr, "Myr", [0.01, 1000.0], Life, "Oxygen residence time against its sinks.";
+    "life.ch4_per_biomass": evolution.ch4_ppm_per_biomass, "ppm", [0.0, 1.0e6], Life, "Methane per unit of methanogen biomass in anoxic air.";
+    "life.ch4_abiotic": evolution.ch4_abiotic_ppm, "ppm", [0.0, 1.0e4], Life, "Methane from rock and volcanoes.";
+    "life.ch4_o2_half": evolution.ch4_o2_half_bar, "bar", [1e-8, 10.0], Life, "Oxygen that halves methane's lifetime.";
+    "life.cover": evolution.cover_per_density, "", [0.0, 100.0], Life, "Land cover per unit of producer density.";
+    "life.pigment_albedo": evolution.pigment_albedo, "", [0.0, 1.0], Life, "Albedo change per unit of pigment and density.";
+    "life.rock_weathering": evolution.rock_weathering, "×", [0.0, 100.0], Life, "Extra weathering under rock-dissolving life.";
+    "life.shell_burial": evolution.shell_burial, "×", [0.0, 100.0], Life, "Extra carbon burial at full shelled sea life.";
+    "life.erosion_protection": evolution.erosion_protection, "", [0.0, 1.0], Life, "Erosion reduction under full vegetation.";
+    "life.burrow_erodibility": evolution.burrow_erodibility, "×", [0.0, 10.0], Life, "Erodibility increase under dense burrowers.";
     "numerics.climate_iterations": climate.iterations_per_step, "", [1.0, 500.0], Numerics, "Moisture iterations per climate update.";
     "numerics.climate_spinup": climate.spinup_iterations, "", [0.0, 5000.0], Numerics, "Moisture iterations at planet creation.";
 }

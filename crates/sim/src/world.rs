@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use crate::climate::ClimateParams;
 use crate::climate_grid::{ClimateFields, ClimateGrid};
 use crate::erosion::{self, Flow};
+use crate::evolution::{Environment, Evolution, EvolutionParams};
 use crate::mesh::{Mesh, scale};
 use crate::geochem::{GeochemParams, GeochemState};
 use crate::impacts::{self, Impact, ImpactParams};
@@ -73,6 +74,7 @@ pub struct Params {
     pub generation: GenParams,
     pub impacts: ImpactParams,
     pub geochem: GeochemParams,
+    pub evolution: EvolutionParams,
     /// Stream-power erodibility K in E = K q^m S (q in m³/yr).
     pub k_fluvial: f64,
     pub m_exp: f64,
@@ -127,6 +129,7 @@ impl Default for Params {
             generation: GenParams::default(),
             impacts: ImpactParams::default(),
             geochem: GeochemParams::default(),
+            evolution: EvolutionParams::default(),
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
@@ -164,6 +167,7 @@ pub struct Timings {
     pub isostasy: Duration,
     pub tectonics: Duration,
     pub climate: Duration,
+    pub life: Duration,
     pub routing: Duration,
 }
 
@@ -231,11 +235,41 @@ pub struct World {
     /// Impacts queued by the player, applied next step.
     pending_impacts: Vec<Impact>,
     rng: Rng,
+    /// Life: lineages on ecoregions.
+    pub life: Evolution,
+    /// Climate cell → ecoregion.
+    climate_region: Vec<u32>,
+    /// Stream-power erodibility relative to bare rock, per cell (roots
+    /// protect, burrowers loosen).
+    pub erodibility: Vec<f64>,
 }
 
 fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Life's view of the physics, borrowing the world's fields individually so
+/// `world.life` stays free to mutate.
+macro_rules! environment {
+    ($w:expr, $vent:expr, $plumes:expr, $omega:expr) => {
+        Environment {
+            mesh: &$w.mesh,
+            elevation: &$w.elevation,
+            sea: $w.params.sea_level_m,
+            temperature_c: &$w.climate.temperature_c,
+            precip_m_yr: &$w.climate.precip_m_yr,
+            soil_fertility: &$w.soil_fertility,
+            sea_fertility: &$w.sea_fertility,
+            vent: $vent,
+            plumes: $plumes,
+            plate: &$w.plates.plate,
+            plate_omega: $omega,
+            ice_temp_c: $w.params.climate.ice_temp_c,
+            o2_bar: $w.params.climate.o2_bar,
+            radius_m: $w.params.radius_m,
+        }
+    };
 }
 
 impl World {
@@ -297,11 +331,19 @@ impl World {
         let area_m2: Vec<f64> = mesh.area.iter().map(|a| a * r2).collect();
         let spacing_km = mesh.mean_spacing() * params.radius_m / 1000.0;
         let plates = Tectonics::new(&mesh, &elevation, sea, &params.tectonics, params.radius_m, seed as u64);
+        let life = Evolution::new(&mesh, &params.evolution, seed as u64);
+        let climate_grid = ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset));
+        let climate_region = climate_grid.mesh.pos.iter().map(|&x| life.region_of(x) as u32).collect();
+        let mut params = params;
+        if params.evolution.start == 1 {
+            // Primordial life breathes anoxic air.
+            params.climate.o2_bar = 0.0;
+        }
 
         let mut world = World {
             flow: Flow::new(n),
             climate: ClimateFields::default(),
-            climate_grid: ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset)),
+            climate_grid,
             plates,
             mesh,
             params,
@@ -331,12 +373,90 @@ impl World {
             impacts: Vec::new(),
             pending_impacts: Vec::new(),
             rng: Rng::new(seed as u64 ^ 0x1a9_ac75),
+            life,
+            climate_region,
+            erodibility: vec![1.0; n],
         };
         world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
         world.update_climate(spinup);
+        world.update_fertility();
+        // Seed life into that climate, then let the climate see its cover.
+        {
+            let vent = world.vent_field();
+            let (plumes, omega) = world.plate_inputs();
+            let ep = world.params.evolution.clone();
+            let env = environment!(world, &vent, &plumes, &omega);
+            world.life.seed(&ep, &env);
+        }
+        world.apply_life();
+        world.update_climate((spinup / 4).max(1));
+        world.update_fertility();
+        world.update_erodibility();
         world.route();
         world
+    }
+
+    /// Hydrothermal activity per cell: spreading ridges and arcs.
+    fn vent_field(&self) -> Vec<f64> {
+        use crate::tectonics::Boundary;
+        self.plates
+            .boundary
+            .iter()
+            .map(|b| match b {
+                Boundary::Spreading | Boundary::IslandArc => 1.0,
+                Boundary::Subduction => 0.5,
+                _ => 0.0,
+            })
+            .collect()
+    }
+
+    fn plate_inputs(&self) -> (Vec<crate::mesh::V3>, Vec<crate::mesh::V3>) {
+        (self.plates.plumes.iter().map(|p| p.pos).collect(), self.plates.plates.iter().map(|p| p.omega).collect())
+    }
+
+    /// Advance life by `dt_yr` and let it change the air.
+    fn evolve(&mut self, dt_yr: f64) {
+        let vent = self.vent_field();
+        let (plumes, omega) = self.plate_inputs();
+        let ep = self.params.evolution.clone();
+        {
+            let env = environment!(self, &vent, &plumes, &omega);
+            self.life.step(&ep, &env, dt_yr);
+        }
+        // Gases: oxygen relaxes toward what oxygenic life sustains against
+        // its sinks; methane's short lifetime puts it at balance at once,
+        // far higher in anoxic air.
+        let t = self.life.totals;
+        let c = ep.coupling.clamp(0.0, 1.0);
+        let cp = &mut self.params.climate;
+        let o2_target = ep.o2_bar_per_biomass * t.oxygenic;
+        let frac = 1.0 - (-dt_yr / 1e6 / ep.o2_residence_myr.max(1e-6)).exp();
+        cp.o2_bar = (cp.o2_bar + c * (o2_target - cp.o2_bar) * frac).max(0.0);
+        let ch4_target = ep.ch4_abiotic_ppm + ep.ch4_ppm_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
+        cp.ch4_ppm += c * (ch4_target - cp.ch4_ppm);
+        self.apply_life();
+        self.update_erodibility();
+    }
+
+    /// Hand life's cover and pigment to the climate grid.
+    fn apply_life(&mut self) {
+        let c = self.params.evolution.coupling.clamp(0.0, 1.0);
+        let life = &self.life;
+        let clim = &mut self.climate_grid.climate;
+        clim.life_cover = self.climate_region.iter().map(|&r| 1.0 - c + c * life.cover[r as usize]).collect();
+        clim.life_albedo = self.climate_region.iter().map(|&r| c * life.albedo[r as usize]).collect();
+    }
+
+    fn update_erodibility(&mut self) {
+        let ep = &self.params.evolution;
+        let c = ep.coupling.clamp(0.0, 1.0);
+        let (veg, owner, burrow) = (&self.climate.vegetation, &self.life.owner, &self.life.burrow);
+        self.erodibility.par_iter_mut().enumerate().for_each(|(i, k)| {
+            let v = veg.get(i).copied().unwrap_or(0.0);
+            let b = burrow[owner[i] as usize];
+            *k = (1.0 - c * ep.erosion_protection * v) * (1.0 + c * ep.burrow_erodibility * b);
+        });
     }
 
     fn update_climate(&mut self, iterations: usize) {
@@ -428,7 +548,7 @@ impl World {
         lap(&mut timings.crust);
 
         self.pre_incision.copy_from_slice(&self.elevation);
-        erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, p.m_exp, dt);
+        erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, &self.erodibility, p.m_exp, dt);
         let dep = erosion::Deposition {
             g: p.deposition_g,
             alluvial_slope: p.alluvial_slope * (self.spacing_km / p.reference_spacing_km).max(1e-6).powf(-p.threshold_slope_scale_exp),
@@ -571,6 +691,9 @@ impl World {
             let iterations = self.params.climate.iterations_per_step;
             self.update_climate(iterations);
             self.update_fertility();
+            lap(&mut timings.climate);
+            self.evolve(interval_yr);
+            lap(&mut timings.life);
         }
         lap(&mut timings.climate);
         self.route();
@@ -642,6 +765,11 @@ impl World {
             return;
         }
         let ice = self.params.climate.ice_temp_c;
+        let ep = &self.params.evolution;
+        let coupling = ep.coupling.clamp(0.0, 1.0);
+        let life_weathering = coupling * ep.rock_weathering;
+        // Shelled sea life buries carbonate: an extra sink.
+        let burial = 1.0 + coupling * ep.shell_burial * (1.0 - (-4.0 * self.life.totals.shells).exp());
         let weathering: f64 = (0..self.mesh.len())
             .into_par_iter()
             .filter(|&i| self.elevation[i] > sea && c.temperature_c[i] > ice)
@@ -651,6 +779,7 @@ impl World {
                     * (c.temperature_c[i] / g.weathering_temp_efold_k).exp()
                     * (1.0 + g.weathering_relief_per_km * (self.elevation[i] - sea) / 1000.0)
                     * (1.0 + g.weathering_vegetation * c.vegetation[i])
+                    * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize])
             })
             .sum();
         let cp = &mut self.params.climate;
@@ -663,7 +792,8 @@ impl World {
             st.co2_ref = cp.co2_ppm.max(1e-6);
         }
         let co2 = cp.co2_ppm.max(1e-6);
-        let w_now = (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf(g.weathering_co2_exponent);
+        let w_now =
+            (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf(g.weathering_co2_exponent) * burial;
 
         let ratio = |k: usize| if st.activity_ref[k] > 0.0 { st.activity[k] / st.activity_ref[k] } else { 1.0 };
         let weights = (g.ridge_weight + g.arc_weight + g.plume_weight).max(1e-9);
@@ -879,5 +1009,34 @@ mod tests {
         }
         let rise = w.params.sea_level_m - before;
         assert!(rise > 150.0, "sea rose only {rise:.0} m");
+    }
+
+    /// A modern biosphere holds oxygen near Earth's level, keeps the land
+    /// green and diversifies.
+    #[test]
+    fn modern_biosphere_holds_oxygen() {
+        let mut w = World::new(4, 3, Params::default());
+        let lineages = w.life.lineages.len();
+        for _ in 0..400 {
+            w.step(1e5);
+        }
+        let o2 = w.params.climate.o2_bar;
+        assert!((0.1..0.4).contains(&o2), "O2 {o2:.3} bar");
+        assert!(w.life.totals.land_biomass > 0.05, "land life {:.3}", w.life.totals.land_biomass);
+        assert!(w.life.lineages.len() > lineages, "no diversification: {}", w.life.lineages.len());
+    }
+
+    /// Without life, oxygen decays away and the land is bare.
+    #[test]
+    fn lifeless_planet_loses_oxygen() {
+        let mut params = Params::default();
+        params.evolution.start = 0;
+        let mut w = World::new(4, 3, params);
+        for _ in 0..200 {
+            w.step(1e5);
+        }
+        assert!(w.params.climate.o2_bar < 0.02, "O2 {:.3}", w.params.climate.o2_bar);
+        let veg = w.climate.vegetation.iter().cloned().fold(0.0, f64::max);
+        assert!(veg < 1e-6, "vegetation without plants: {veg}");
     }
 }

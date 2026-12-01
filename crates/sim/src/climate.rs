@@ -540,6 +540,11 @@ pub struct Climate {
     pub gyre_current: Vec<[f64; 2]>,
     gyres: Option<GyreSolver>,
     wind_stencil: Vec<Stencil>,
+    /// Life's share of potential vegetation per cell, 0–1 (empty = full
+    /// cover, as if plants were everywhere they could grow).
+    pub life_cover: Vec<f64>,
+    /// Albedo change from pigmented life per cell.
+    pub life_albedo: Vec<f64>,
 }
 
 impl Climate {
@@ -587,6 +592,8 @@ impl Climate {
             gyre_current: vec![[0.0; 2]; n],
             gyres: None,
             wind_stencil: Vec::new(),
+            life_cover: Vec::new(),
+            life_albedo: Vec::new(),
         }
     }
 
@@ -638,14 +645,14 @@ impl Climate {
 
     /// Potential vegetation from water (precipitation) and warmth.
     fn update_vegetation(&mut self, p: &ClimateParams, h: &[f64], sea: f64) {
-        let (precip, temp) = (&self.precip_m_yr, &self.temperature_c);
+        let (precip, temp, cover) = (&self.precip_m_yr, &self.temperature_c, &self.life_cover);
         self.vegetation.par_iter_mut().enumerate().for_each(|(i, v)| {
             *v = if h[i] <= sea || temp[i] < p.ice_temp_c {
                 0.0
             } else {
                 let water = 1.0 - (-precip[i] / p.vegetation_precip_scale_m_yr.max(1e-6)).exp();
                 let warmth = ((temp[i] - p.vegetation_min_temp_c) / p.vegetation_temp_range_k.max(1e-6)).clamp(0.0, 1.0);
-                water * warmth
+                water * warmth * cover.get(i).copied().unwrap_or(1.0)
             };
         });
     }
@@ -889,7 +896,8 @@ impl Climate {
                     p.albedo_land * (1.0 - v) + p.albedo_vegetation * v
                 } else {
                     p.albedo_ocean
-                };
+                } + self.life_albedo.get(i).copied().unwrap_or(0.0);
+                let alb = alb.clamp(0.02, 0.95);
                 let bnd = band_of(mesh.pos[i][2]);
                 asum[bnd] += alb * mesh.area[i];
                 wsum[bnd] += mesh.area[i];
