@@ -19,6 +19,9 @@ Or build once and run the binary directly:
 ```sh
 cargo build --release -p app
 target/release/app [LEVEL] [SEED]
+target/release/app --scenario scenarios/test     # build a scenario folder
+target/release/app --load saves/quick.psnap      # continue a save
+target/release/app --help                        # usage
 ```
 
 Shaders and fonts are compiled into the binary, so it runs from any folder.
@@ -26,7 +29,11 @@ Shaders and fonts are compiled into the binary, so it runs from any folder.
 | Argument | Default | Meaning |
 |----------|---------|---------|
 | `LEVEL`  | 6       | Mesh subdivision level. Cells = 10·4^LEVEL + 2 (level 6 is about 41k cells). Each step up costs roughly 4× as much. |
-| `SEED`   | 1       | World seed. The same level and seed always give the same planet. |
+| `SEED`   | 1       | World seed. The same level and seed always give the same planet, on any platform. |
+| `--scenario DIR` | | Build a scenario folder (`scenarios/<name>/`). Make a test one with `cargo run --release -p sim --example scenario -- export scenarios/test 6 1 2`. |
+| `--load FILE` | | Continue a `.psnap` save. |
+
+Saves and scenarios carry their own mesh level, which overrides `LEVEL`.
 
 To pick a level for your machine, run
 `cargo run --release -p sim --example bench`.
@@ -81,9 +88,21 @@ Press **H** in the window to show or hide the key list.
 | Enter | new planet with a new seed |
 | L | new planet with the next starting biosphere: lifeless, primordial, modern |
 
+**Saves and scenarios**
+
+| Key | Action |
+|-----|--------|
+| F5 | quick save (`saves/quick.psnap`) |
+| Shift+F5 | a new named save (`saves/<seed>-<Myr>.psnap`) |
+| F9 | load the quick save |
+| F3 | open the next scenario in `scenarios/` |
+
+Notices (saved, loaded, a scenario's settling report, errors) appear under
+the time bar.
+
 ## The screen
 
-- **Top:** time, speed, layer and seed.
+- **Top:** time, speed, layer and seed; notices below it.
 - **Left:** planet vitals (climate, sea, air, carbon), forecast fans, and the
   knobs panel (K).
 - **Right:** life (lineages, biomass, gases, most abundant) and the event log.
@@ -91,6 +110,8 @@ Press **H** in the window to show or hide the key list.
 
 ## Files it writes
 
+- `saves/*.psnap`: saves (F5). They load and continue identically on any
+  platform.
 - `out/viewer.jsonl`: one JSON line per second of frame times, simulation
   pace and planet vitals, plus life events. Useful for debugging; `tail` it.
   The path is fixed to this repo at build time.

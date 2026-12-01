@@ -31,6 +31,9 @@ pub(crate) struct Prepared {
     /// Smooth normals at relief scale `normals_k` (radii per metre).
     pub(crate) normals: Vec<[f32; 3]>,
     pub(crate) normals_k: f32,
+    /// A new simulation mesh and render refinement, when the planet's mesh
+    /// level changed (a save or scenario at another level).
+    pub(crate) new_mesh: Option<(sim::mesh::Mesh, Arc<Refined>)>,
     /// Per cell, for the camera and flow particles.
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
@@ -47,7 +50,7 @@ pub(crate) struct PrepLink {
 const GLOW_ATTACK_S: f32 = 0.5;
 const GLOW_RELEASE_S: f32 = 3.0;
 
-pub(crate) fn spawn(topology: sim::mesh::Mesh, refined: Arc<Refined>, input: Arc<Mutex<Option<Frame>>>) -> PrepLink {
+pub(crate) fn spawn(mut topology: sim::mesh::Mesh, mut refined: Arc<Refined>, input: Arc<Mutex<Option<Frame>>>) -> PrepLink {
     let prepared: Arc<Mutex<Option<Prepared>>> = Arc::new(Mutex::new(None));
     let relief_k = Arc::new(AtomicU32::new(0f32.to_bits()));
     let link = PrepLink { prepared: prepared.clone(), relief_k: relief_k.clone() };
@@ -67,8 +70,23 @@ pub(crate) fn spawn(topology: sim::mesh::Mesh, refined: Arc<Refined>, input: Arc
             let gap = last.elapsed().as_secs_f32().clamp(0.02, 1.0);
             last = Instant::now();
             let k = f32::from_bits(relief_k.load(Ordering::Relaxed));
-            let p = pool.install(|| prepare(frame, &topology, &refined, &mut glow_env, gap, k));
-            *prepared.lock().expect("prepared slot") = Some(p);
+            let mut new_mesh = None;
+            if frame.elevation.len() != topology.len() {
+                (topology, refined) = crate::globe::render_mesh_for(frame.level);
+                glow_env.clear();
+                new_mesh = Some((topology.clone(), refined.clone()));
+            }
+            let mut p = pool.install(|| prepare(frame, &topology, &refined, &mut glow_env, gap, k));
+            p.new_mesh = new_mesh;
+            let mut slot = prepared.lock().expect("prepared slot");
+            // Replacing a frame the renderer never took: keep its mesh swap,
+            // or the renderer would get new-level data on the old mesh.
+            if let Some(unclaimed) = slot.take()
+                && p.new_mesh.is_none()
+            {
+                p.new_mesh = unclaimed.new_mesh;
+            }
+            *slot = Some(p);
         }
     });
     link
@@ -147,5 +165,5 @@ fn prepare(
     let glow: Vec<f32> = refined.blend(|i| [env[i]]).into_iter().map(|x| x[0]).collect();
     let positions = refined.positions(&h, k);
     let normals = refined.normals(&positions);
-    Prepared { frame, h, col, glow, normals, normals_k: k, elevation: elev, sea_level: sea }
+    Prepared { frame, h, col, glow, normals, normals_k: k, new_mesh: None, elevation: elev, sea_level: sea }
 }

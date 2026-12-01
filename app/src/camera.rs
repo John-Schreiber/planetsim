@@ -93,7 +93,7 @@ pub(crate) fn orbit_camera(
     let out = rot * Vec3::Z;
     let north = rot * Vec3::Y;
     // Altitude is above the shown ground under the camera.
-    let ground = if globe.elevation.is_empty() {
+    let ground = if globe.elevation.len() != globe.topology.len() {
         0.0
     } else {
         let sim_dir = [out.x as f64, -out.z as f64, out.y as f64];

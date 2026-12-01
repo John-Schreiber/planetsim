@@ -1,0 +1,68 @@
+//! Notices for the player: saves, loads, scenario reports, errors. Each
+//! shows under the time bar for a while after it arrives, then fades.
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use bevy::prelude::*;
+
+/// How long a notice stays, seconds (longer ones, like a scenario's relax
+/// report, get more time).
+const SHOW_S: f32 = 8.0;
+const PER_LINE_S: f32 = 3.0;
+
+#[derive(Component)]
+pub(crate) struct NoticeText;
+
+/// When each notice id was first seen.
+#[derive(Default)]
+pub(crate) struct Seen(HashMap<u64, Instant>);
+
+pub(crate) fn spawn_notices(mut commands: Commands) {
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(52.0),
+            width: Val::Percent(100.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        })
+        .with_children(|root| {
+            root.spawn((
+                NoticeText,
+                Text::new(""),
+                TextFont { font_size: FontSize::Px(14.0), ..default() },
+                TextColor(Color::srgb_u8(0xe0, 0xb9, 0x7c)),
+                TextLayout { justify: Justify::Center, ..default() },
+                BackgroundColor(Color::srgb_u8(0x20, 0x19, 0x0f).with_alpha(0.0)),
+                Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), ..default() },
+            ));
+        });
+}
+
+pub(crate) fn update_notices(
+    latest: Res<crate::ui::Latest>,
+    mut seen: Local<Seen>,
+    mut text: Query<(&mut Text, &mut TextColor, &mut BackgroundColor), With<NoticeText>>,
+) {
+    let Ok((mut text, mut colour, mut bg)) = text.single_mut() else { return };
+    let Some(frame) = &latest.0 else { return };
+    let now = Instant::now();
+    let mut shown: Vec<&str> = Vec::new();
+    let mut fade = 0.0f32;
+    for (id, msg) in &frame.notices {
+        let first = *seen.0.entry(*id).or_insert(now);
+        let life = SHOW_S + PER_LINE_S * msg.lines().count().saturating_sub(1) as f32;
+        let age = (now - first).as_secs_f32();
+        if age < life {
+            shown.push(msg);
+            fade = fade.max((life - age).min(1.0));
+        }
+    }
+    let joined = shown.join("\n");
+    if text.0 != joined {
+        text.0 = joined;
+    }
+    colour.0 = colour.0.with_alpha(fade);
+    bg.0 = bg.0.with_alpha(0.86 * fade);
+}

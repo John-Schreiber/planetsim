@@ -21,8 +21,6 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sim::render::Layer;
 
@@ -33,6 +31,7 @@ mod globe;
 mod simthread;
 mod telemetry;
 mod moon;
+mod notices;
 mod prep;
 mod raster;
 mod refine;
@@ -40,8 +39,8 @@ mod tree;
 mod ui;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
 use effects::{AtmosphereMaterial, FlowField, FlowMode, GlobeMaterial, GlowMaterial, NightGlow};
-use globe::{Globe, PrepLinkRes, RENDER_VERTEX_BUDGET, Smooth, apply_frame, reshape_globe};
-use simthread::{Command, KnobOp, Link, run_sim};
+use globe::{Globe, PrepLinkRes, Smooth, apply_frame, reshape_globe};
+use simthread::{Command, KnobOp, Link, Start, run_sim};
 
 /// Vertical exaggeration of relief on the globe (adjustable with - and =).
 #[derive(Resource)]
@@ -55,19 +54,72 @@ pub(crate) fn to_bevy(p: [f64; 3]) -> Vec3 {
     Vec3::new(p[0] as f32, p[2] as f32, -p[1] as f32)
 }
 
+const USAGE: &str = "planetsim: a live planet you can poke.
+
+Usage: app [LEVEL] [SEED]
+       app --scenario DIR      build a scenario folder (e.g. scenarios/test)
+       app --load FILE         continue a .psnap save (e.g. saves/quick.psnap)
+
+  LEVEL  mesh subdivision level (default 6, about 41k cells). Each step
+         quadruples the cell count and roughly quadruples the cost.
+  SEED   world seed (default 1). Same level and seed give the same planet,
+         on any platform.
+
+In the window: H shows the key list. F5 quick-saves (Shift+F5 a new named
+save in saves/), F9 loads the quick save, F3 opens the next scenario.
+
+Environment:
+  PLANETSIM_NOVSYNC=1   render without vsync (profiling)";
+
+/// Parse the command line into how the planet starts and the mesh level the
+/// view is built for (a save or scenario carries its own level).
+fn parse_args() -> (Start, u32) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let fail = |msg: String| -> ! {
+        eprintln!("{msg}
+
+{USAGE}");
+        std::process::exit(2)
+    };
+    if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help" | "/?" | "-?" | "help")) {
+        println!("{USAGE}");
+        std::process::exit(0);
+    }
+    let value = |flag: &str| -> Option<std::path::PathBuf> {
+        let i = args.iter().position(|a| a == flag)?;
+        Some(args.get(i + 1).map(std::path::PathBuf::from).unwrap_or_else(|| fail(format!("{flag} needs a path"))))
+    };
+    if let Some(dir) = value("--scenario") {
+        let scenario = sim::scenario::Scenario::read(&dir).unwrap_or_else(|e| fail(format!("can't open scenario: {e}")));
+        return (Start::Scenario(dir), scenario.manifest.level);
+    }
+    if let Some(file) = value("--load") {
+        let info = sim::snapshot::peek(&file).unwrap_or_else(|e| fail(format!("can't load {}: {e}", file.display())));
+        return (Start::Load(file), info.level);
+    }
+    if let Some(flag) = args.iter().find(|a| a.starts_with('-')) {
+        fail(format!("unknown option {flag}"));
+    }
+    let number = |i: usize, name: &str, default: u32| -> u32 {
+        args.get(i).map_or(default, |s| s.parse().unwrap_or_else(|_| fail(format!("{name} must be a whole number, got {s:?}"))))
+    };
+    let level = number(0, "LEVEL", 6);
+    if !(1..=9).contains(&level) {
+        fail(format!("LEVEL must be 1 to 9, got {level}"));
+    }
+    (Start::Generate(level, number(1, "SEED", 1)), level)
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(6);
-    let seed: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let (start, level) = parse_args();
 
     // sim thread ─▶ prep thread ─▶ render thread, each hand-off a one-slot
     // mailbox; rendering never waits on either (see prep.rs).
     let (tx, rx) = mpsc::channel();
     let frame = Arc::new(Mutex::new(None));
     let out = frame.clone();
-    thread::spawn(move || run_sim(level, seed, rx, out));
-    let topology = sim::mesh::Mesh::icosphere(level);
-    let refined = Arc::new(refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET)));
+    thread::spawn(move || run_sim(start, rx, out));
+    let (topology, refined) = globe::render_mesh_for(level);
     let prep_link = prep::spawn(topology.clone(), refined.clone(), frame.clone());
 
     App::new()
@@ -98,7 +150,7 @@ fn main() {
         })
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
-        .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon))
+        .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
         .init_resource::<ui::Latest>()
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
@@ -120,6 +172,7 @@ fn main() {
                 moon::update_moon,
                 effects::update_flow,
                 ui::update_ui,
+                notices::update_notices,
                 telemetry::write_telemetry,
             )
                 .chain(),
@@ -141,15 +194,7 @@ fn setup(
     mut render_mesh: ResMut<RenderMesh>,
 ) {
     let (topology, refined) = render_mesh.0.take().expect("render mesh built in main");
-    let positions: Vec<[f32; 3]> = refined.dir.iter().map(|&p| to_bevy(p).to_array()).collect();
-    let normals = positions.clone();
-    let colors = vec![[0.3f32, 0.3, 0.35, 1.0]; positions.len()];
-    let indices: Vec<u32> = refined.tris.iter().flat_map(|t| t.iter().copied()).collect();
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(indices));
+    let mesh = globe::blank_mesh(&refined);
     // The glow layer shares the shape; its colour carries the glow.
     let glow_mesh = meshes.add(mesh.clone());
     let handle = meshes.add(mesh);
@@ -213,6 +258,18 @@ fn controls(
     }
     if keys.just_pressed(KeyCode::KeyH) {
         ui_state.help = !ui_state.help;
+    }
+    // F5 quick save (Shift: a new named save), F9 load the quick save,
+    // F3 the next scenario in scenarios/.
+    if keys.just_pressed(KeyCode::F5) {
+        let named = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        let _ = link.tx.send(Command::Save(named));
+    }
+    if keys.just_pressed(KeyCode::F9) {
+        let _ = link.tx.send(Command::LoadQuick);
+    }
+    if keys.just_pressed(KeyCode::F3) {
+        let _ = link.tx.send(Command::NextScenario);
     }
     if keys.just_pressed(KeyCode::KeyK) {
         ui_state.knobs = !ui_state.knobs;

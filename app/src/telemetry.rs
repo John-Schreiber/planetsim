@@ -12,7 +12,7 @@ use bevy::prelude::*;
 
 /// Where the log goes: `<repo>/out/viewer.jsonl`.
 fn log_path() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("out").join("viewer.jsonl")
+    crate::simthread::repo_dir("out").join("viewer.jsonl")
 }
 
 #[derive(Resource)]
@@ -27,6 +27,8 @@ pub struct Telemetry {
     pub ui_rebuilds: u32,
     /// Events already written (index into the frame's event list).
     events_seen: usize,
+    /// Newest notice id already written.
+    notice_seen: u64,
     last_time_myr: f64,
 }
 
@@ -48,6 +50,7 @@ impl Default for Telemetry {
             reshape_ms: 0.0,
             ui_rebuilds: 0,
             events_seen: 0,
+            notice_seen: 0,
             last_time_myr: -1.0,
         }
     }
@@ -80,6 +83,12 @@ pub fn write_telemetry(mut t: ResMut<Telemetry>, time: Res<Time>, latest: Res<cr
 
     let elapsed = t.window_start.elapsed().as_secs_f32();
     let mut lines = new_events;
+    for (id, text) in &f.notices {
+        if *id > t.notice_seen {
+            lines.push(format!("{{\"notice\":\"{}\",\"t_myr\":{:.2}}}", esc(&text.replace('\n', " | ")), f.time_myr));
+            t.notice_seen = *id;
+        }
+    }
     if elapsed >= 1.0 {
         let s = &f.stats;
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;

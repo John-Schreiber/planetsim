@@ -107,6 +107,29 @@ pub(crate) fn lerp_vec<T: Lerp>(a: &[T], b: &[T], t: f32) -> Vec<T> {
     a.par_iter().zip(b).map(|(&x, &y)| T::lerp(x, y, t)).collect()
 }
 
+/// The simulation mesh at `level` and its render refinement.
+pub(crate) fn render_mesh_for(level: u32) -> (sim::mesh::Mesh, Arc<refine::Refined>) {
+    let topology = sim::mesh::Mesh::icosphere(level);
+    let refined = Arc::new(refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET)));
+    (topology, refined)
+}
+
+/// A sphere-shaped placeholder mesh over `refined`, filled in by frames.
+pub(crate) fn blank_mesh(refined: &refine::Refined) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let positions = refined.positions(&vec![0.0; refined.dir.len()], 0.0);
+    let normals = positions.clone();
+    let colors = vec![[0.3f32, 0.3, 0.35, 1.0]; positions.len()];
+    let indices: Vec<u32> = refined.tris.iter().flat_map(|t| t.iter().copied()).collect();
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
 /// Render vertices to aim for: enough to round the silhouette and blend
 /// colours smoothly; the terrain shader adds the fine detail. Each blend
 /// step re-uploads the mesh, so this is also the per-frame upload size.
@@ -193,10 +216,25 @@ pub(crate) fn apply_frame(
     mut latest: ResMut<ui::Latest>,
     ui_state: Res<ui::UiState>,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let Ok(mut slot) = prep.0.prepared.try_lock() else { return };
     let Some(mut p) = slot.take() else { return };
     drop(slot);
+    // A save or scenario at another mesh level: swap in its render mesh.
+    if let Some((topology, refined)) = p.new_mesh.take() {
+        let mesh = blank_mesh(&refined);
+        if let Some(mut m) = meshes.get_mut(&globe.mesh) {
+            *m = mesh.clone();
+        }
+        if let Some(mut m) = meshes.get_mut(&globe.glow_mesh) {
+            *m = mesh;
+        }
+        globe.topology = topology;
+        globe.refined = refined;
+        globe.smooth = Smooth::default();
+        globe.shown_exaggeration = 0.0;
+    }
     let frame = &mut p.frame;
     for &(k, v) in &frame.knobs {
         match k {

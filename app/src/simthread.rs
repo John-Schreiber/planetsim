@@ -2,6 +2,7 @@
 //! speed, runs forecasts on a separate pool, and publishes frames for the
 //! viewer about ten times a second.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +31,61 @@ pub(crate) enum Command {
     CycleLife,
     /// Draw the tree of life into each frame.
     ShowTree(bool),
+    /// Save the planet: to `saves/quick.psnap` (false) or a new file named
+    /// by seed and time (true).
+    Save(bool),
+    /// Load the quick save.
+    LoadQuick,
+    /// Open the next scenario in `scenarios/`.
+    NextScenario,
+}
+
+/// How the planet starts.
+#[derive(Clone, Debug)]
+pub(crate) enum Start {
+    /// Generate one: mesh level and seed.
+    Generate(u32, u32),
+    /// Build a scenario folder (`scenarios/<name>/`).
+    Scenario(PathBuf),
+    /// Load a `.psnap` save.
+    Load(PathBuf),
+}
+
+/// Repository folders for saves and scenarios.
+pub(crate) fn repo_dir(name: &str) -> PathBuf {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"));
+    app.parent().unwrap_or(app).join(name)
+}
+
+/// Build the starting planet, or explain why not.
+fn open(start: &Start) -> Result<(World, String), String> {
+    match start {
+        Start::Generate(level, seed) => Ok((World::new(*level, *seed, Params::default()), String::new())),
+        Start::Scenario(dir) => {
+            let scenario = sim::scenario::Scenario::read(dir).map_err(|e| format!("scenario: {e}"))?;
+            let name = scenario.manifest.name.clone();
+            let (world, report) = scenario.build().map_err(|e| format!("scenario {name}: {e}"))?;
+            let mut note = format!("opened scenario \"{name}\" (level {})", world.mesh.level);
+            if let Some(r) = report {
+                note += &format!("\n{r}");
+            }
+            Ok((world, note))
+        }
+        Start::Load(path) => {
+            let world = World::load(path).map_err(|e| format!("load {}: {e}", path.display()))?;
+            let note = format!("loaded {} ({:.1} Myr, level {})", path.display(), world.time_yr / 1e6, world.mesh.level);
+            Ok((world, note))
+        }
+    }
+}
+
+/// Scenario folders (those with a manifest), sorted by name.
+fn scenario_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(repo_dir("scenarios"))
+        .map(|it| it.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join("scenario.toml").is_file()).collect())
+        .unwrap_or_default();
+    dirs.sort();
+    dirs
 }
 
 pub(crate) struct Frame {
@@ -73,6 +129,10 @@ pub(crate) struct Frame {
     pub(crate) forecast_secs: Option<f64>,
     /// Simulation cost per step since the previous frame, by phase.
     pub(crate) step_ms: sim::world::Timings,
+    /// Icosphere level of the planet's mesh (saves and scenarios carry their own).
+    pub(crate) level: u32,
+    /// Messages for the player (saves, loads, errors), newest last, with ids.
+    pub(crate) notices: Vec<(u64, String)>,
 }
 
 #[derive(Resource)]
@@ -116,6 +176,14 @@ fn per_step(now: &sim::world::Timings, before: &sim::world::Timings, steps: u32)
     }
 }
 
+/// Show a notice right away, during a long load, by updating the waiting
+/// frame if there is one (the viewer keeps drawing meanwhile).
+fn publish_notice(out: &Arc<Mutex<Option<Frame>>>, notices: &[(u64, String)]) {
+    if let Some(f) = out.lock().expect("frame slot").as_mut() {
+        f.notices = notices.to_vec();
+    }
+}
+
 /// A new planet from `params`; sea level is solved afresh.
 fn fresh_world(level: u32, seed: u32, mut params: Params) -> World {
     params.sea_level_m = 0.0;
@@ -156,15 +224,35 @@ fn cores() -> usize {
 /// Run the simulation thread. The planet steps in its own rayon pool, and
 /// forecasts in another, so neither queues ahead of the render thread's
 /// parallel work in the global pool (that stalled frames for ~70 ms).
-pub(crate) fn run_sim(level: u32, seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
+pub(crate) fn run_sim(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
     let threads = cores().saturating_sub(cores() / 4 + 2).max(2);
     lower_priority(Background::Simulation);
     let pool = background_pool(threads, Background::Simulation);
-    pool.install(move || run_sim_in_pool(level, seed, rx, out));
+    pool.install(move || run_sim_in_pool(start, rx, out));
 }
 
-fn run_sim_in_pool(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
-    let mut world = World::new(level, seed, Params::default());
+fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
+    let mut notices: Vec<(u64, String)> = Vec::new();
+    let mut notice_id = 0u64;
+    let mut notify = |notices: &mut Vec<(u64, String)>, text: String| {
+        notice_id += 1;
+        notices.push((notice_id, text));
+        if notices.len() > 6 {
+            notices.remove(0);
+        }
+    };
+    let (mut world, note) = match open(&start) {
+        Ok(w) => w,
+        Err(e) => {
+            let (w, _) = open(&Start::Generate(6, 1)).expect("generated planet");
+            (w, format!("{e} — started a generated planet instead"))
+        }
+    };
+    if !note.is_empty() {
+        notify(&mut notices, note);
+    }
+    let mut seed = world.seed;
+    let mut scenario_index = 0usize;
     let dt = 1e5;
     let (mut paused, mut layer) = (false, Layer::Terrain);
     // Game speed: simulated time per real second. The physics step stays
@@ -233,18 +321,60 @@ fn run_sim_in_pool(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: 
                             if new_seed {
                                 seed = seed.wrapping_add(1);
                             }
-                            world = fresh_world(level, seed, world.params.clone());
+                            world = fresh_world(world.mesh.level, seed, world.params.clone());
                             (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
                         Command::Strike(d, comet) => world.strike(None, d, comet),
                         Command::ShowTree(on) => show_tree = on,
+                        Command::Save(named) => {
+                            let dir = repo_dir("saves");
+                            let name = if named {
+                                format!("{}-{:.1}Myr.{}", world.seed, world.time_yr / 1e6, sim::snapshot::EXTENSION)
+                            } else {
+                                format!("quick.{}", sim::snapshot::EXTENSION)
+                            };
+                            let path = dir.join(name);
+                            let msg = match std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| world.save(&path).map_err(|e| e.to_string())) {
+                                Ok(()) => format!("saved {}", path.display()),
+                                Err(e) => format!("save failed: {e}"),
+                            };
+                            notify(&mut notices, msg);
+                        }
+                        Command::LoadQuick | Command::NextScenario => {
+                            let start = if matches!(cmd, Command::LoadQuick) {
+                                Some(Start::Load(repo_dir("saves").join(format!("quick.{}", sim::snapshot::EXTENSION))))
+                            } else {
+                                let dirs = scenario_dirs();
+                                if dirs.is_empty() {
+                                    notify(&mut notices, "no scenarios in scenarios/".into());
+                                    None
+                                } else {
+                                    let d = dirs[scenario_index % dirs.len()].clone();
+                                    scenario_index += 1;
+                                    Some(Start::Scenario(d))
+                                }
+                            };
+                            if let Some(start) = start {
+                                notify(&mut notices, "loading…".into());
+                                publish_notice(&out, &notices);
+                                match open(&start) {
+                                    Ok((w, note)) => {
+                                        world = w;
+                                        seed = world.seed;
+                                        (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
+                                        notify(&mut notices, note);
+                                    }
+                                    Err(e) => notify(&mut notices, e),
+                                }
+                            }
+                        }
                         Command::CycleLife => {
                             let mut params = world.params.clone();
                             params.evolution.start = (params.evolution.start + 1) % 3;
                             // The air is the biosphere's: start from Earth's again.
                             params.climate = sim::climate::ClimateParams::default();
                             seed = seed.wrapping_add(1);
-                            world = fresh_world(level, seed, params);
+                            world = fresh_world(world.mesh.level, seed, params);
                             (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
                     }
@@ -343,6 +473,8 @@ fn run_sim_in_pool(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: 
                 forecasting,
                 forecast_secs,
                 step_ms: per_step,
+                level: world.mesh.level,
+                notices: notices.clone(),
             };
             let mut frame = frame;
             (frame.fan, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);
