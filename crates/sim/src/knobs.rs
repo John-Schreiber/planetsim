@@ -125,6 +125,7 @@ knobs! {
     "surface.erodibility": k_fluvial, "m^(1-3m)/yr", [0.0, 1.0e-2], Surface, "Stream-power K: how easily rivers cut rock.";
     "surface.discharge_exponent": m_exp, "", [0.1, 1.0], Surface, "Stream-power m.";
     "surface.hillslope_diffusivity": kappa_m2_per_yr, "m²/yr", [0.0, 1.0e4], Surface, "Soil creep at the reference grid spacing.";
+    "surface.marine_diffusivity": marine_kappa_m2_per_yr, "m²/yr", [0.0, 1.0e4], Surface, "Sea-floor creep at the reference grid spacing.";
     "surface.min_erosive_runoff": min_erosive_runoff_m_yr, "m/yr", [0.0, 2.0], Surface, "Floor on runoff for erosion (flash floods, ice).";
     "surface.threshold_slope": threshold_slope, "m/m", [0.001, 2.0], Surface, "Landslide slope at the reference grid spacing.";
     "surface.deposition": deposition_g, "", [0.0, 100.0], Surface, "Sediment deposition coefficient G; 0 = bedrock rivers only.";
@@ -139,6 +140,15 @@ knobs! {
     "interior.flexure_passes": flexure_passes, "", [0.0, 50.0], Interior, "Width of the flexural response, in smoothing passes.";
     "interior.mantle_relaxation": mantle_relaxation_yr, "yr", [1.0, 1.0e7], Interior, "Time for isostatic rebound.";
     "interior.plate_count": tectonics.plate_count, "", [0.0, 200.0], Interior, "Plates at start (0 = no tectonics).";
+    "interior.max_plates": tectonics.max_plates, "", [1.0, 1000.0], Interior, "Plates can multiply by rifting up to this many.";
+    "interior.slab_pull": tectonics.slab_pull_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Extra speed of a plate whose whole edge subducts.";
+    "interior.keel_drag": tectonics.keel_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a fully continental plate.";
+    "interior.collision_drag": tectonics.collision_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a plate whose whole edge is in continental collision.";
+    "interior.plate_relaxation": tectonics.plate_relaxation_myr, "Myr", [0.01, 1000.0], Interior, "Time for plate speed to follow its forces.";
+    "interior.pole_wander": tectonics.pole_wander_deg_per_myr, "°/√Myr", [0.0, 90.0], Interior, "Random drift of plate motion direction.";
+    "interior.rift_rate": tectonics.rift_rate_per_myr, "1/Myr", [0.0, 10.0], Interior, "Chance per Myr that a big plate splits.";
+    "interior.rift_min_area": tectonics.rift_min_area_fraction, "", [0.0, 1.0], Interior, "Plates smaller than this fraction never rift.";
+    "interior.rift_speed": tectonics.rift_speed_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Opening speed of a new rift.";
     "interior.plate_irregularity": tectonics.plate_irregularity, "", [0.0, 10.0], Interior, "Raggedness of plate outlines.";
     "interior.plate_speed_min": tectonics.plate_speed_min_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Slowest starting plate.";
     "interior.plate_speed_max": tectonics.plate_speed_max_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Fastest starting plate.";
@@ -151,6 +161,17 @@ knobs! {
     "interior.island_arc_uplift": tectonics.island_arc_uplift, "", [0.0, 2.0], Interior, "Uplift per unit convergence, ocean under ocean.";
     "interior.orogen_width_passes": tectonics.orogen_width_passes, "", [0.0, 50.0], Interior, "Width of mountain belts, in smoothing passes.";
     "interior.collision_thickening": tectonics.collision_thickening, "", [0.0, 1.0], Interior, "Share of a consumed continent's relief added to the winner.";
+    "interior.plume_initial_count": tectonics.plume_initial_count, "", [0.0, 100.0], Interior, "Mantle plumes at start.";
+    "interior.plume_rate": tectonics.plume_rate_per_myr, "1/Myr", [0.0, 10.0], Interior, "New mantle plumes per Myr.";
+    "interior.plume_lifetime": tectonics.plume_lifetime_myr, "Myr", [1.0, 2000.0], Interior, "Typical plume lifetime.";
+    "interior.plume_swell": tectonics.plume_swell_m, "m", [0.0, 5000.0], Interior, "Height of the swell over a plume.";
+    "interior.plume_swell_radius": tectonics.plume_swell_radius_km, "km", [10.0, 5000.0], Interior, "Width of the plume swell.";
+    "interior.plume_volcanism": tectonics.plume_volcanic_m_yr, "m/yr", [0.0, 0.05], Interior, "Volcanic build-up at a hotspot.";
+    "interior.plume_volcanic_radius": tectonics.plume_volcanic_radius_km, "km", [10.0, 2000.0], Interior, "Width of hotspot volcanism.";
+    "interior.plume_head_duration": tectonics.plume_head_myr, "Myr", [0.01, 50.0], Interior, "Length of the flood-basalt phase of a new plume.";
+    "interior.plume_head_volcanism": tectonics.plume_head_m_yr, "m/yr", [0.0, 0.05], Interior, "Flood-basalt build-up rate of a plume head.";
+    "interior.plume_head_radius": tectonics.plume_head_radius_km, "km", [10.0, 5000.0], Interior, "Width of a plume-head flood basalt.";
+    "interior.plume_rift_chance": tectonics.plume_rift_chance, "", [0.0, 1.0], Interior, "Chance a plume head rifts the plate above it.";
     "interior.arc_emergence": tectonics.arc_emergence_m, "m", [-5000.0, 1000.0], Interior, "Oceanic crust above this becomes continental.";
 
     // ------------------------------------------------------------ Generation

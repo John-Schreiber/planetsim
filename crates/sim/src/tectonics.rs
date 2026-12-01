@@ -1,37 +1,65 @@
-//! Rigid-plate tectonics on the fixed mesh.
+//! Plate tectonics on the fixed mesh.
 //!
-//! Each plate rotates about its own Euler pole. Every tectonic step, each cell
-//! asks every plate "did your material land here?" by rotating backwards and
-//! looking at what that plate held at the source. Then:
+//! Each plate keeps its crust in its own rest frame (a map from rest-frame
+//! cell to crust), plus the exact cumulative rotation from rest to now.
+//! Every tectonic step:
 //!
-//! - **One plate claims the cell:** its material moves in.
-//! - **No plate claims it** (plates moved apart): new oceanic crust at ridge
-//!   depth (sea-floor spreading).
-//! - **Several plates claim it** (plates converged): the most buoyant wins.
-//!   Continental beats oceanic, and young ocean floor beats old. The loser
-//!   subducts or, if continental, piles onto the winner. Convergence drives
-//!   uplift: collision orogens, Andean arcs, island arcs.
+//! 1. The current state of each cell is written back into its plate's rest
+//!    frame, so erosion and sediment travel with the plate.
+//! 2. Plate motions evolve. Slab pull speeds up plates whose edges subduct,
+//!    continental keels slow plates down, and poles wander. Large plates can
+//!    rift in two.
+//! 3. Rotations advance, and each cell asks every plate "what of yours is
+//!    here now?" Because rotations are cumulative and exact, sampling error
+//!    stays under half a cell and never builds up. Slow plates move, and
+//!    nothing sticks or streaks.
+//! 4. Boundaries resolve:
+//!    - **No plate claims the cell:** new ocean floor at ridge depth (spreading).
+//!    - **Several plates claim it:** the most buoyant wins. Continental beats
+//!      oceanic, and young ocean floor beats old. The loser subducts and is
+//!      removed. If it was continental, it thickens the winner. Convergence
+//!      drives uplift: collision orogens, Andean arcs, island arcs.
 //!
 //! Ocean floor deepens with age (half-space cooling, depth ∝ √age). Arc crust
 //! that rises near sea level becomes continental, which is how continents grow.
 
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use rayon::prelude::*;
 
-use crate::mesh::{Mesh, V3, cross, length, sub};
+use crate::mesh::{Mesh, V3, cross, dot, length, normalize, scale, sub};
 use crate::rng::Rng;
 
 #[derive(Clone, Debug)]
 pub struct TectonicParams {
     /// Number of plates at start; 0 disables tectonics.
     pub plate_count: u32,
+    /// Plates can multiply by rifting up to this many.
+    pub max_plates: u32,
     /// How ragged plate outlines are (0 = Voronoi-like).
     pub plate_irregularity: f64,
     pub plate_speed_min_cm_yr: f64,
     pub plate_speed_max_cm_yr: f64,
-    /// Years between plate moves. Should move plates about one cell or less.
+    /// Extra speed of a plate whose whole edge is subducting (slab pull).
+    pub slab_pull_cm_yr: f64,
+    /// Speed lost by a fully continental plate (keel drag).
+    pub keel_drag_cm_yr: f64,
+    /// Speed lost by a plate whose whole edge is in continental collision
+    /// (collisions stall, as India did against Asia).
+    pub collision_drag_cm_yr: f64,
+    /// Time for a plate's speed to adjust to its forces.
+    pub plate_relaxation_myr: f64,
+    /// Random drift of each plate's Euler pole.
+    pub pole_wander_deg_per_myr: f64,
+    /// Chance per Myr that a plate of `rift_min_area_fraction` splits; scales with size.
+    pub rift_rate_per_myr: f64,
+    /// Plates smaller than this fraction of the planet never rift.
+    pub rift_min_area_fraction: f64,
+    /// Opening speed of a new rift.
+    pub rift_speed_cm_yr: f64,
+    /// Years between plate moves.
     pub step_yr: f64,
     /// At start, crust shallower than this (relative to sea level) is continental.
     pub continental_shelf_m: f64,
@@ -50,15 +78,42 @@ pub struct TectonicParams {
     pub collision_thickening: f64,
     /// Oceanic crust that rises above this (relative to sea level) becomes continental.
     pub arc_emergence_m: f64,
+
+    // --- Mantle plumes (fixed in the mantle; plates slide over them) ---
+    pub plume_initial_count: u32,
+    /// New plumes per Myr.
+    pub plume_rate_per_myr: f64,
+    pub plume_lifetime_myr: f64,
+    /// Height of the dynamic-topography swell over a plume.
+    pub plume_swell_m: f64,
+    pub plume_swell_radius_km: f64,
+    /// Volcanic build-up at the hotspot, m/yr (Hawaii-like island chains).
+    pub plume_volcanic_m_yr: f64,
+    pub plume_volcanic_radius_km: f64,
+    /// Plume head: a short flood-basalt burst (large igneous province).
+    pub plume_head_myr: f64,
+    pub plume_head_m_yr: f64,
+    pub plume_head_radius_km: f64,
+    /// Chance that a plume head under a large plate rifts it.
+    pub plume_rift_chance: f64,
 }
 
 impl Default for TectonicParams {
     fn default() -> Self {
         TectonicParams {
             plate_count: 14,
+            max_plates: 40,
             plate_irregularity: 1.5,
             plate_speed_min_cm_yr: 1.0,
-            plate_speed_max_cm_yr: 8.0,
+            plate_speed_max_cm_yr: 10.0,
+            slab_pull_cm_yr: 8.0,
+            keel_drag_cm_yr: 3.0,
+            collision_drag_cm_yr: 20.0,
+            plate_relaxation_myr: 20.0,
+            pole_wander_deg_per_myr: 1.0,
+            rift_rate_per_myr: 0.01,
+            rift_min_area_fraction: 0.12,
+            rift_speed_cm_yr: 3.0,
             step_yr: 1.0e6,
             continental_shelf_m: -600.0,
             ridge_depth_m: -2600.0,
@@ -69,22 +124,82 @@ impl Default for TectonicParams {
             island_arc_uplift: 0.02,
             orogen_width_passes: 3,
             collision_thickening: 0.3,
-            arc_emergence_m: -300.0,
+            arc_emergence_m: 0.0,
+            plume_initial_count: 6,
+            plume_rate_per_myr: 0.05,
+            plume_lifetime_myr: 100.0,
+            plume_swell_m: 800.0,
+            plume_swell_radius_km: 800.0,
+            plume_volcanic_m_yr: 1.5e-3,
+            plume_volcanic_radius_km: 90.0,
+            plume_head_myr: 2.0,
+            plume_head_m_yr: 1.0e-3,
+            plume_head_radius_km: 600.0,
+            plume_rift_chance: 0.5,
         }
     }
 }
 
+/// Fast hasher for u32 keys (FxHash).
+#[derive(Default, Clone, Copy)]
+pub struct Fx(u64);
+impl Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b as u64);
+        }
+    }
+    fn write_u32(&mut self, i: u32) {
+        self.write_u64(i as u64);
+    }
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+pub type FxMap<V> = HashMap<u32, V, BuildHasherDefault<Fx>>;
+
+/// A column of crust and what rides on it.
 #[derive(Clone, Copy, Debug)]
+pub struct Crust {
+    pub elevation: f64,
+    /// Any per-cell quantity that moves with the crust (isostatic state).
+    pub carried: f64,
+    pub continental: bool,
+    pub age_myr: f64,
+    /// Dynamic topography already applied to this column, m.
+    pub dynamic_m: f64,
+}
+
+/// A mantle plume, fixed in the mantle frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Plume {
+    pub pos: V3,
+    pub age_myr: f64,
+    pub lifetime_myr: f64,
+    /// Strength multiplier.
+    pub strength: f64,
+}
+
 pub struct Plate {
-    /// Euler pole (unit vector); the plate rotates counter-clockwise about it.
-    pub pole: V3,
-    pub omega_rad_yr: f64,
+    /// Angular velocity vector, rad/yr (axis = Euler pole).
+    pub omega: V3,
+    /// Cumulative rotation from the rest frame to now.
+    pub rotation: [[f64; 3]; 3],
+    /// Crust by rest-frame cell.
+    pub rest: FxMap<Crust>,
+    /// Cells where this plate subducted last step (slab pull).
+    pub subducting: u32,
+    /// Cells where this plate was in continental collision last step.
+    pub colliding: u32,
 }
 
 impl Plate {
     /// Surface velocity at `x` (unit vector), m/yr.
     pub fn velocity(&self, x: V3, radius_m: f64) -> V3 {
-        cross(self.pole, x).map(|c| c * self.omega_rad_yr * radius_m)
+        scale(cross(self.omega, x), radius_m)
     }
 }
 
@@ -112,6 +227,18 @@ pub struct Tectonics {
     pub boundary: Vec<Boundary>,
     /// Convergence speed at the boundary, m/yr.
     pub convergence_m_yr: Vec<f64>,
+    /// Number of rifting events so far.
+    pub rifts: u32,
+    /// Continental cells consumed in collisions, lost to gaps, and gained by
+    /// arc emergence (cumulative; for diagnosing crust balance).
+    pub crust_lost_collision: u64,
+    pub crust_lost_gap: u64,
+    pub crust_gained_arc: u64,
+    pub plumes: Vec<Plume>,
+    /// Dynamic topography currently applied per cell, m.
+    pub dynamic_topo: Vec<f64>,
+    rest_index: Vec<u32>,
+    rng: Rng,
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +264,8 @@ impl Ord for Grow {
     }
 }
 
+const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
 /// Rotation matrix about unit axis `k` by `theta` (Rodrigues).
 fn rotation(k: V3, theta: f64) -> [[f64; 3]; 3] {
     let (s, c) = theta.sin_cos();
@@ -153,13 +282,37 @@ fn apply(m: &[[f64; 3]; 3], v: V3) -> V3 {
     [0, 1, 2].map(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
 }
 
+fn matmul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut m = [[0.0; 3]; 3];
+    for (r, row) in m.iter_mut().enumerate() {
+        for (c, v) in row.iter_mut().enumerate() {
+            *v = (0..3).map(|k| a[r][k] * b[k][c]).sum();
+        }
+    }
+    m
+}
+
+fn transpose(a: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    [0, 1, 2].map(|r| [0, 1, 2].map(|c| a[c][r]))
+}
+
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+/// More buoyant crust wins: continental first, then younger.
+fn more_buoyant(a: &Crust, b: &Crust) -> bool {
+    (a.continental, -a.age_myr).partial_cmp(&(b.continental, -b.age_myr)) == Some(Ordering::Greater)
+}
+
 #[derive(Clone, Copy)]
 struct Pick {
-    src: u32,
     plate: u16,
+    rest: u32,
+    crust: Option<Crust>,
     kind: Boundary,
     conv: f64,
-    loser: u32,
+    loser: Option<(u16, u32, Crust)>,
 }
 
 impl Tectonics {
@@ -189,14 +342,8 @@ impl Tectonics {
             }
         }
 
-        let plates = (0..count)
-            .map(|_| Plate {
-                pole: rng.unit_vector(),
-                omega_rad_yr: rng.range(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr) / 100.0 / radius_m,
-            })
-            .collect();
         let continental: Vec<bool> = elevation.iter().map(|&h| h > sea + p.continental_shelf_m).collect();
-        let age_myr = elevation
+        let age_myr: Vec<f64> = elevation
             .iter()
             .zip(&continental)
             .map(|(&h, &c)| {
@@ -207,19 +354,57 @@ impl Tectonics {
                 }
             })
             .collect();
-        Tectonics {
+
+        let mut plates: Vec<Plate> = (0..count)
+            .map(|_| {
+                let speed = rng.range(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr) / 100.0 / radius_m;
+                Plate { omega: scale(rng.unit_vector(), speed), rotation: IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 }
+            })
+            .collect();
+        for i in 0..n {
+            let crust = Crust { elevation: elevation[i], carried: 0.0, continental: continental[i], age_myr: age_myr[i], dynamic_m: 0.0 };
+            plates[plate[i] as usize].rest.insert(i as u32, crust);
+        }
+
+        let mut t = Tectonics {
             plates,
             plate,
             continental,
             age_myr,
             boundary: vec![Boundary::Interior; n],
             convergence_m_yr: vec![0.0; n],
+            rifts: 0,
+            crust_lost_collision: 0,
+            crust_lost_gap: 0,
+            crust_gained_arc: 0,
+            plumes: Vec::new(),
+            dynamic_topo: vec![0.0; n],
+            rest_index: (0..n as u32).collect(),
+            rng,
+        };
+        for _ in 0..p.plume_initial_count {
+            let pos = t.rng.unit_vector();
+            let lifetime = p.plume_lifetime_myr * t.rng.range(0.5, 1.5);
+            // Plumes present at the start are already past their head phase.
+            let age = t.rng.range(p.plume_head_myr.min(lifetime), lifetime);
+            let strength = t.rng.range(0.5, 1.5);
+            t.plumes.push(Plume { pos, age_myr: age, lifetime_myr: lifetime, strength });
         }
+        t
     }
 
     /// Ocean-floor elevation for crust of the given age.
     pub fn ocean_floor(p: &TectonicParams, sea: f64, age_myr: f64) -> f64 {
         sea + (p.ridge_depth_m - p.subsidence_m_per_sqrt_myr * age_myr.max(0.0).sqrt()).max(p.max_ocean_depth_m)
+    }
+
+    /// Plates that currently own at least one cell.
+    pub fn active_plates(&self) -> usize {
+        let mut seen = vec![false; self.plates.len()];
+        for &k in &self.plate {
+            seen[k as usize] = true;
+        }
+        seen.iter().filter(|&&s| s).count()
     }
 
     /// Move the plates by `dt_yr` and resolve their boundaries. `elevation`
@@ -239,116 +424,352 @@ impl Tectonics {
         scratch: &mut Vec<f64>,
     ) {
         let n = mesh.len();
-        let inverse: Vec<[[f64; 3]; 3]> =
-            self.plates.iter().map(|pl| rotation(pl.pole, -pl.omega_rad_yr * dt_yr)).collect();
-        let (plate, cont, age, elev, plates) = (&self.plate, &self.continental, &self.age_myr, &*elevation, &self.plates);
+        let dt_myr = dt_yr / 1e6;
 
-        // For each cell, which plates' material arrives here, and who wins.
+        // 1. Rebuild each plate's rest frame from its current cells, so
+        // erosion and sediment travel with the plate and no stale crust survives.
+        for pl in &mut self.plates {
+            pl.rest.clear();
+        }
+        for i in 0..n {
+            let crust = Crust {
+                elevation: elevation[i],
+                carried: carried[i],
+                continental: self.continental[i],
+                age_myr: self.age_myr[i],
+                dynamic_m: self.dynamic_topo[i],
+            };
+            self.plates[self.plate[i] as usize].rest.insert(self.rest_index[i], crust);
+        }
+
+        // 2. Forces, wander, rifting. 3. Advance rotations.
+        self.dynamics(mesh, p, radius_m, dt_myr);
+        for pl in &mut self.plates {
+            let w = length(pl.omega);
+            if w > 0.0 {
+                pl.rotation = matmul(&rotation(scale(pl.omega, 1.0 / w), w * dt_yr), &pl.rotation);
+            }
+        }
+
+        // 4. What lands where, and who wins.
+        let inverse: Vec<[[f64; 3]; 3]> = self.plates.iter().map(|pl| transpose(&pl.rotation)).collect();
+        let (plates, old_plate) = (&self.plates, &self.plate);
+        // Nearest-cell resampling is not one-to-one, so a plate's rest frame
+        // has scattered holes. Fill a hole from its neighbors only when most of
+        // them are present (plate interior), so plate edges don't creep.
+        let lookup = |k: usize, r: u32| -> Option<Crust> {
+            let rest = &plates[k].rest;
+            if let Some(&c) = rest.get(&r) {
+                return Some(c);
+            }
+            let nb = mesh.neighbors(r as usize);
+            let mut found = None;
+            let mut present = 0;
+            for &j in nb {
+                if let Some(&c) = rest.get(&j) {
+                    present += 1;
+                    found.get_or_insert(c);
+                }
+            }
+            if present * 3 >= nb.len() * 2 { found } else { None }
+        };
         let picks: Vec<Pick> = (0..n)
             .into_par_iter()
             .map(|i| {
                 let x = mesh.pos[i];
-                let mut winner: Option<(usize, usize)> = None;
-                let mut runner: Option<(usize, usize)> = None;
-                // More buoyant = continental, then younger.
-                let better = |a: (usize, usize), b: (usize, usize)| {
-                    (cont[a.1], -age[a.1]).partial_cmp(&(cont[b.1], -age[b.1])) == Some(Ordering::Greater)
-                };
+                let mut winner: Option<(usize, u32, Crust)> = None;
+                let mut runner: Option<(usize, u32, Crust)> = None;
                 for (k, inv) in inverse.iter().enumerate() {
-                    let j = mesh.nearest(apply(inv, x), i as u32) as usize;
-                    if plate[j] as usize != k {
+                    if plates[k].rest.is_empty() {
                         continue;
                     }
-                    let cand = (k, j);
+                    let r = mesh.nearest_fast(apply(inv, x));
+                    let Some(c) = lookup(k, r) else { continue };
+                    let cand = (k, r, c);
                     match winner {
                         None => winner = Some(cand),
-                        Some(w) if better(cand, w) => {
+                        Some(w) if more_buoyant(&c, &w.2) => {
                             runner = winner;
                             winner = Some(cand);
                         }
                         Some(_) => {
-                            if runner.is_none_or(|r| better(cand, r)) {
+                            if runner.is_none_or(|r| more_buoyant(&c, &r.2)) {
                                 runner = Some(cand);
                             }
                         }
                     }
                 }
                 match (winner, runner) {
-                    (None, _) => Pick { src: i as u32, plate: plate[i], kind: Boundary::Spreading, conv: 0.0, loser: u32::MAX },
-                    (Some((k, j)), None) => Pick { src: j as u32, plate: k as u16, kind: Boundary::Interior, conv: 0.0, loser: u32::MAX },
-                    (Some((k, j)), Some((kl, jl))) => {
+                    (None, _) => {
+                        let k = old_plate[i];
+                        let r = mesh.nearest_fast(apply(&inverse[k as usize], x));
+                        Pick { plate: k, rest: r, crust: None, kind: Boundary::Spreading, conv: 0.0, loser: None }
+                    }
+                    (Some((k, r, c)), None) => {
+                        Pick { plate: k as u16, rest: r, crust: Some(c), kind: Boundary::Interior, conv: 0.0, loser: None }
+                    }
+                    (Some((k, r, c)), Some((kl, rl, cl))) => {
                         let dv = sub(plates[k].velocity(x, radius_m), plates[kl].velocity(x, radius_m));
-                        let kind = match (cont[j], cont[jl]) {
+                        let kind = match (c.continental, cl.continental) {
                             (true, true) => Boundary::Collision,
                             (true, false) => Boundary::Subduction,
                             _ => Boundary::IslandArc,
                         };
-                        Pick { src: j as u32, plate: k as u16, kind, conv: length(dv), loser: jl as u32 }
+                        Pick { plate: k as u16, rest: r, crust: Some(c), kind, conv: length(dv), loser: Some((kl as u16, rl, cl)) }
                     }
                 }
             })
             .collect();
 
-        // Move crust.
-        let dt_myr = dt_yr / 1e6;
-        let new_ocean = Self::ocean_floor(p, sea, 0.0);
-        let moved: Vec<(f64, f64, bool, f64)> = picks
-            .par_iter()
-            .map(|pk| {
-                if pk.kind == Boundary::Spreading {
-                    return (new_ocean, 0.0, false, 0.0);
+        // 5. Apply: move crust, make new ocean floor, consume losers.
+        let new_ocean = Crust {
+            elevation: Self::ocean_floor(p, sea, 0.0),
+            carried: 0.0,
+            continental: false,
+            age_myr: 0.0,
+            dynamic_m: 0.0,
+        };
+        for pl in &mut self.plates {
+            pl.subducting = 0;
+            pl.colliding = 0;
+        }
+        uplift.clear();
+        uplift.resize(n, 0.0);
+        for (i, pk) in picks.iter().enumerate() {
+            let c = match pk.crust {
+                Some(c) => Crust { age_myr: c.age_myr + dt_myr, ..c },
+                None => {
+                    if self.continental[i] {
+                        self.crust_lost_gap += 1;
+                    }
+                    new_ocean
                 }
-                let s = pk.src as usize;
-                (elev[s], carried[s], cont[s], age[s] + dt_myr)
-            })
-            .collect();
-        // A consumed continent's relief thickens the winner. It goes through
-        // the uplift field so the plateau limit and isostasy apply to it.
-        let consumed: Vec<f64> = picks
-            .iter()
-            .map(|pk| match pk.kind {
-                Boundary::Collision => p.collision_thickening * (elev[pk.loser as usize] - sea).max(0.0) / dt_yr,
-                _ => 0.0,
-            })
-            .collect();
-        for (i, (pk, &(h, c, is_cont, a))) in picks.iter().zip(&moved).enumerate() {
-            elevation[i] = h;
-            carried[i] = c;
-            self.continental[i] = is_cont;
-            self.age_myr[i] = a;
+            };
+            elevation[i] = c.elevation;
+            carried[i] = c.carried;
+            self.continental[i] = c.continental;
+            self.age_myr[i] = c.age_myr;
+            self.dynamic_topo[i] = c.dynamic_m;
             self.plate[i] = pk.plate;
+            self.rest_index[i] = pk.rest;
             self.boundary[i] = pk.kind;
             self.convergence_m_yr[i] = pk.conv;
+
+            let gain = match pk.kind {
+                Boundary::Collision => p.collision_uplift,
+                Boundary::Subduction => p.andean_uplift,
+                Boundary::IslandArc => p.island_arc_uplift,
+                _ => 0.0,
+            };
+            uplift[i] = pk.conv * gain;
+            if let Some((kl, rl, cl)) = pk.loser {
+                self.plates[kl as usize].rest.remove(&rl);
+                if cl.continental {
+                    self.crust_lost_collision += 1;
+                    self.plates[kl as usize].colliding += 1;
+                    self.plates[pk.plate as usize].colliding += 1;
+                    // A consumed continent's relief thickens the winner; it
+                    // goes through uplift so the plateau limit and isostasy apply.
+                    uplift[i] += p.collision_thickening * (cl.elevation - sea).max(0.0) / dt_yr;
+                } else {
+                    self.plates[kl as usize].subducting += 1;
+                }
+            }
         }
 
-        // Uplift from convergence, spread into belts.
-        uplift.clear();
-        uplift.extend(picks.iter().zip(&consumed).map(|(pk, &extra)| {
-            extra
-                + pk.conv
-                    * match pk.kind {
-                        Boundary::Collision => p.collision_uplift,
-                        Boundary::Subduction => p.andean_uplift,
-                        Boundary::IslandArc => p.island_arc_uplift,
-                        _ => 0.0,
-                    }
-        }));
+        // 6. Spread uplift into belts.
         crate::erosion::flexural_filter(mesh, uplift, p.orogen_width_passes, scratch);
 
-        // Passive ocean floor subsides as it ages (keeping its sediment and
+        // Mantle plumes: swell (dynamic topography, which crust gains as it
+        // rides on and loses as it rides off), volcanic build-up at the hotspot,
+        // and flood basalts from young plume heads.
+        let volcanic = self.plumes_step(mesh, p, radius_m, dt_myr, elevation, uplift);
+
+        // 7. Passive ocean floor subsides as it ages (keeping sediment and
         // seamounts). Uplifted arcs can surface and become continental.
         for i in 0..n {
             if self.continental[i] {
                 continue;
             }
+            let tectonic = uplift[i] - volcanic[i];
             if uplift[i] <= 1e-6 {
                 let a = self.age_myr[i];
-                let sink = Self::ocean_floor(p, sea, a) - Self::ocean_floor(p, sea, (a - dt_myr).max(0.0));
-                elevation[i] += sink;
-            } else if elevation[i] > sea + p.arc_emergence_m {
+                elevation[i] += Self::ocean_floor(p, sea, a) - Self::ocean_floor(p, sea, (a - dt_myr).max(0.0));
+            } else if tectonic > 1e-6 && elevation[i] > sea + p.arc_emergence_m {
+                // Arcs make continents; hotspot islands stay oceanic and sink
+                // once they ride off the plume.
                 self.continental[i] = true;
+                self.crust_gained_arc += 1;
             }
         }
+    }
+
+    /// Plate forces (slab pull, keel drag), pole wander, and rifting.
+    fn dynamics(&mut self, mesh: &Mesh, p: &TectonicParams, radius_m: f64, dt_myr: f64) {
+        let n = mesh.len();
+        let np = self.plates.len();
+        let total: f64 = mesh.area.iter().sum();
+        let (mut area, mut cont, mut cells) = (vec![0.0; np], vec![0.0; np], vec![0usize; np]);
+        let mut centroid = vec![[0.0; 3]; np];
+        for i in 0..n {
+            let k = self.plate[i] as usize;
+            area[k] += mesh.area[i];
+            cells[k] += 1;
+            if self.continental[i] {
+                cont[k] += mesh.area[i];
+            }
+            centroid[k] = add(centroid[k], scale(mesh.pos[i], mesh.area[i]));
+        }
+
+        let relax = 1.0 - (-dt_myr / p.plate_relaxation_myr.max(1e-6)).exp();
+        let wander = p.pole_wander_deg_per_myr.to_radians() * dt_myr.sqrt();
+        for k in 0..np {
+            if cells[k] == 0 {
+                self.plates[k].rest.clear(); // fully consumed
+                continue;
+            }
+            // Slab pull scales with the fraction of the plate's edge that subducts.
+            let edge_cells = 2.0 * std::f64::consts::PI * (cells[k] as f64 / std::f64::consts::PI).sqrt();
+            let pull = (self.plates[k].subducting as f64 / edge_cells.max(1.0)).min(1.0);
+            let jam = (self.plates[k].colliding as f64 / edge_cells.max(1.0)).min(1.0);
+            let target_cm = (p.plate_speed_min_cm_yr + p.slab_pull_cm_yr * pull
+                - p.keel_drag_cm_yr * cont[k] / area[k]
+                - p.collision_drag_cm_yr * jam)
+                .clamp(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr.max(p.plate_speed_min_cm_yr));
+            let target = target_cm / 100.0 / radius_m;
+            let w = length(self.plates[k].omega);
+            let dir = if w > 0.0 { scale(self.plates[k].omega, 1.0 / w) } else { self.rng.unit_vector() };
+            let dir = normalize(add(dir, scale(self.rng.unit_vector(), wander)));
+            self.plates[k].omega = scale(dir, w + (target - w) * relax);
+        }
+
+        // Rifting: big plates occasionally split along a random great circle.
+        let active = cells.iter().filter(|&&c| c > 0).count();
+        let mut room = (p.max_plates as usize).saturating_sub(active);
+        for k in 0..np {
+            if room == 0 || self.plates.len() >= u16::MAX as usize {
+                break;
+            }
+            let frac = area[k] / total;
+            if frac < p.rift_min_area_fraction || cells[k] < 16 {
+                continue;
+            }
+            let chance = p.rift_rate_per_myr * dt_myr * frac / p.rift_min_area_fraction.max(1e-6);
+            if self.rng.f64() < chance {
+                self.rift(k, normalize(centroid[k]), None, mesh, p, radius_m);
+                room -= 1;
+            }
+        }
+    }
+
+    /// Split plate `k` along a great circle through its centroid; the halves
+    /// move apart at `rift_speed_cm_yr`.
+    fn rift(&mut self, k: usize, centroid: V3, through: Option<V3>, mesh: &Mesh, p: &TectonicParams, radius_m: f64) {
+        // The rift runs through the centroid and, if given, a plume.
+        let other = match through {
+            Some(t) if length(cross(centroid, t)) > 1e-3 => t,
+            _ => self.rng.unit_vector(),
+        };
+        let normal = normalize(cross(centroid, other));
+        // Rotation about `axis` (in the rift plane, ⊥ centroid) moves the
+        // centroid along ±normal, so the halves open the rift.
+        let axis = normalize(cross(normal, centroid));
+        let half = p.rift_speed_cm_yr / 100.0 / radius_m / 2.0;
+        let new_id = self.plates.len() as u16;
+        let rot = self.plates[k].rotation;
+        let mut new_plate = Plate {
+            omega: sub(self.plates[k].omega, scale(axis, half)),
+            rotation: rot,
+            rest: FxMap::default(),
+            subducting: 0,
+            colliding: 0,
+        };
+        self.plates[k].omega = add(self.plates[k].omega, scale(axis, half));
+        let moving: Vec<u32> =
+            self.plates[k].rest.keys().copied().filter(|&r| dot(apply(&rot, mesh.pos[r as usize]), normal) > 0.0).collect();
+        for r in moving {
+            if let Some(c) = self.plates[k].rest.remove(&r) {
+                new_plate.rest.insert(r, c);
+            }
+        }
+        for i in 0..mesh.len() {
+            if self.plate[i] as usize == k && dot(mesh.pos[i], normal) > 0.0 {
+                self.plate[i] = new_id;
+            }
+        }
+        self.plates.push(new_plate);
+        self.rifts += 1;
+    }
+
+    /// Age, spawn and retire plumes; apply their swell to `elevation` and
+    /// their volcanism to `uplift`. Returns the volcanic part of uplift per cell.
+    fn plumes_step(
+        &mut self,
+        mesh: &Mesh,
+        p: &TectonicParams,
+        radius_m: f64,
+        dt_myr: f64,
+        elevation: &mut [f64],
+        uplift: &mut [f64],
+    ) -> Vec<f64> {
+        let n = mesh.len();
+        for pl in &mut self.plumes {
+            pl.age_myr += dt_myr;
+        }
+        self.plumes.retain(|pl| pl.age_myr < pl.lifetime_myr);
+        if self.rng.f64() < p.plume_rate_per_myr * dt_myr {
+            let pos = self.rng.unit_vector();
+            let lifetime = p.plume_lifetime_myr * self.rng.range(0.5, 1.5);
+            let strength = self.rng.range(0.5, 1.5);
+            self.plumes.push(Plume { pos, age_myr: 0.0, lifetime_myr: lifetime, strength });
+            // A plume head under a big plate can split it.
+            let k = self.plate[mesh.nearest_fast(pos) as usize] as usize;
+            let (mut area, mut cen) = (0.0, [0.0; 3]);
+            for i in 0..n {
+                if self.plate[i] as usize == k {
+                    area += mesh.area[i];
+                    cen = add(cen, scale(mesh.pos[i], mesh.area[i]));
+                }
+            }
+            let frac = area / (4.0 * std::f64::consts::PI);
+            if frac > 0.5 * p.rift_min_area_fraction && self.rng.f64() < p.plume_rift_chance {
+                self.rift(k, normalize(cen), Some(pos), mesh, p, radius_m);
+            }
+        }
+
+        let r_km = radius_m / 1000.0;
+        let swell_w = (p.plume_swell_radius_km / r_km).max(1e-6);
+        let volc_w = (p.plume_volcanic_radius_km / r_km).max(1e-6);
+        let head_w = (p.plume_head_radius_km / r_km).max(1e-6);
+        let head = p.plume_head_myr.max(1e-6);
+        let plumes = &self.plumes;
+        let (swell, volcanic): (Vec<f64>, Vec<f64>) = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let x = mesh.pos[i];
+                let (mut s, mut v) = (0.0, 0.0);
+                for pl in plumes {
+                    let d = dot(x, pl.pos).clamp(-1.0, 1.0).acos();
+                    if d > 3.0 * swell_w.max(head_w) {
+                        continue;
+                    }
+                    // The swell grows in over the head phase and fades at end of life.
+                    let ramp = (pl.age_myr / head).min(1.0) * ((pl.lifetime_myr - pl.age_myr) / head).clamp(0.0, 1.0);
+                    s += pl.strength * ramp * p.plume_swell_m * (-(d / swell_w).powi(2)).exp();
+                    v += pl.strength * p.plume_volcanic_m_yr * (-(d / volc_w).powi(2)).exp();
+                    if pl.age_myr < head {
+                        v += pl.strength * p.plume_head_m_yr * (-(d / head_w).powi(2)).exp();
+                    }
+                }
+                (s, v)
+            })
+            .unzip();
+        for i in 0..n {
+            elevation[i] += swell[i] - self.dynamic_topo[i];
+            self.dynamic_topo[i] = swell[i];
+            uplift[i] += volcanic[i];
+        }
+        volcanic
     }
 
     /// Fraction of the surface covered by continental crust.
@@ -361,7 +782,6 @@ impl Tectonics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::dot;
 
     #[test]
     fn rotation_is_orthonormal_and_moves_points() {
@@ -370,30 +790,94 @@ mod tests {
         assert!((length(v) - 1.0).abs() < 1e-12);
         assert!((v[1] - 0.1f64.sin()).abs() < 1e-12);
         assert!(dot(v, [0.0, 0.0, 1.0]).abs() < 1e-12);
+        let m = matmul(&r, &transpose(&r));
+        for (a, b) in m.iter().flatten().zip(IDENTITY.iter().flatten()) {
+            assert!((a - b).abs() < 1e-12);
+        }
+    }
+
+    fn run(p: &TectonicParams, steps: usize) -> (Mesh, Tectonics, f64, usize, usize, Vec<f64>) {
+        let mesh = Mesh::icosphere(5);
+        let mut elev: Vec<f64> = mesh.pos.iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
+        let mut t = Tectonics::new(&mesh, &elev, 0.0, p, 6.371e6, 3);
+        let cont0 = t.continental_fraction(&mesh);
+        let (mut carried, mut uplift, mut scratch) = (vec![0.0; mesh.len()], Vec::new(), Vec::new());
+        let (mut spread, mut converge) = (0, 0);
+        for _ in 0..steps {
+            t.step(&mesh, p, 0.0, 6.371e6, 2e6, &mut elev, &mut carried, &mut uplift, &mut scratch);
+            spread += t.boundary.iter().filter(|&&b| b == Boundary::Spreading).count();
+            converge += t
+                .boundary
+                .iter()
+                .filter(|&&b| matches!(b, Boundary::Subduction | Boundary::Collision | Boundary::IslandArc))
+                .count();
+        }
+        (mesh, t, cont0, spread, converge, uplift)
     }
 
     #[test]
-    fn plates_cover_sphere_and_ridges_make_ocean() {
-        let mesh = Mesh::icosphere(5);
-        let p = TectonicParams { plate_count: 8, ..Default::default() };
-        let mut elev: Vec<f64> = mesh.pos.iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
-        let mut t = Tectonics::new(&mesh, &elev, 0.0, &p, 6.371e6, 3);
+    fn plates_spread_converge_and_keep_continents() {
+        let p = TectonicParams { plate_count: 8, rift_rate_per_myr: 0.0, ..Default::default() };
+        let (mesh, t, cont0, spread, converge, uplift) = run(&p, 20);
         assert!(t.plate.iter().all(|&k| (k as usize) < t.plates.len()));
-        let cont0 = t.continental_fraction(&mesh);
-
-        let (mut carried, mut uplift, mut scratch) = (vec![0.0; mesh.len()], Vec::new(), Vec::new());
-        let mut spread = 0;
-        let mut converge = 0;
-        for _ in 0..20 {
-            t.step(&mesh, &p, 0.0, 6.371e6, 2e6, &mut elev, &mut carried, &mut uplift, &mut scratch);
-            spread += t.boundary.iter().filter(|&&b| b == Boundary::Spreading).count();
-            converge += t.boundary.iter().filter(|&&b| matches!(b, Boundary::Subduction | Boundary::Collision | Boundary::IslandArc)).count();
-        }
         assert!(spread > 0, "no spreading ridges");
         assert!(converge > 0, "no convergent boundaries");
         assert!(uplift.iter().any(|&u| u > 0.0));
-        // Continents drift but aren't destroyed wholesale.
         let cont1 = t.continental_fraction(&mesh);
         assert!(cont1 > 0.5 * cont0, "continents vanished: {cont0} -> {cont1}");
+    }
+
+    #[test]
+    fn slow_plates_still_move() {
+        // A plate moving a fraction of a cell per step must still travel:
+        // cumulative rotation means no sticking.
+        let mesh = Mesh::icosphere(5);
+        let mut elev = vec![-4000.0; mesh.len()];
+        let p = TectonicParams {
+            plate_count: 1,
+            plate_speed_min_cm_yr: 1.0,
+            plate_speed_max_cm_yr: 1.0,
+            pole_wander_deg_per_myr: 0.0,
+            rift_rate_per_myr: 0.0,
+            plume_initial_count: 0,
+            plume_rate_per_myr: 0.0,
+            ..Default::default()
+        };
+        let mut t = Tectonics::new(&mesh, &elev, 0.0, &p, 6.371e6, 9);
+        // Mark one continent-sized patch and follow it.
+        let marker = |e: &[f64]| -> V3 {
+            let mut c = [0.0; 3];
+            for (i, &h) in e.iter().enumerate() {
+                if h > 0.0 {
+                    c = add(c, mesh.pos[i]);
+                }
+            }
+            normalize(c)
+        };
+        let pole = normalize(t.plates[0].omega);
+        let start_dir = normalize(cross(pole, [0.3, 0.2, 0.9]));
+        for (i, e) in elev.iter_mut().enumerate() {
+            if dot(mesh.pos[i], start_dir) > 0.97 {
+                *e = 500.0;
+                t.continental[i] = true;
+            }
+        }
+        let before = marker(&elev);
+        let (mut carried, mut uplift, mut scratch) = (vec![0.0; mesh.len()], Vec::new(), Vec::new());
+        // 1 cm/yr for 0.2 Myr steps = 2 km per step, far below the ~240 km cell.
+        for _ in 0..500 {
+            t.step(&mesh, &p, 0.0, 6.371e6, 2e5, &mut elev, &mut carried, &mut uplift, &mut scratch);
+        }
+        let moved_km = dot(before, marker(&elev)).clamp(-1.0, 1.0).acos() * 6371.0;
+        // 100 Myr × 1 cm/yr = 1000 km of travel (less off the plate's equator).
+        assert!(moved_km > 300.0, "slow plate stuck: moved {moved_km:.0} km");
+    }
+
+    #[test]
+    fn big_plates_rift() {
+        let p = TectonicParams { plate_count: 3, rift_rate_per_myr: 0.2, ..Default::default() };
+        let (_, t, _, _, _, _) = run(&p, 20);
+        assert!(t.rifts > 0, "no rifts");
+        assert!(t.active_plates() > 3);
     }
 }

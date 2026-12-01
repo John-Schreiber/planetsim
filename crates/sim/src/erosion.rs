@@ -272,16 +272,30 @@ pub fn flexural_filter(mesh: &Mesh, field: &mut Vec<f64>, passes: u32, scratch: 
     }
 }
 
-/// Linear hillslope diffusion, explicit with automatic sub-stepping.
-pub fn diffuse(mesh: &Mesh, h: &mut Vec<f64>, area_m2: &[f64], kappa: f64, dt: f64, scratch: &mut Vec<f64>) {
-    if kappa <= 0.0 {
+/// Linear hillslope diffusion, explicit with automatic sub-stepping. Links
+/// where both cells are above `sea` use `kappa` (soil creep). Links touching
+/// the sea floor use `kappa_marine`, which is much weaker, so coasts keep
+/// their continental slopes.
+#[allow(clippy::too_many_arguments)]
+pub fn diffuse(
+    mesh: &Mesh,
+    h: &mut Vec<f64>,
+    area_m2: &[f64],
+    sea: f64,
+    kappa: f64,
+    kappa_marine: f64,
+    dt: f64,
+    scratch: &mut Vec<f64>,
+) {
+    let kmax = kappa.max(kappa_marine);
+    if kmax <= 0.0 {
         return;
     }
     // Ratio of Voronoi edge length to cell spacing on a near-equilateral mesh.
     const W: f64 = 0.577_350_269_189_625_8;
     let n = mesh.len();
     let rate_max = (0..n)
-        .map(|i| kappa * W * mesh.neighbors(i).len() as f64 / area_m2[i])
+        .map(|i| kmax * W * mesh.neighbors(i).len() as f64 / area_m2[i])
         .fold(0.0, f64::max);
     let substeps = (dt * rate_max / 0.4).ceil().max(1.0);
     let dts = dt / substeps;
@@ -290,8 +304,16 @@ pub fn diffuse(mesh: &Mesh, h: &mut Vec<f64>, area_m2: &[f64], kappa: f64, dt: f
         let src = &*h;
         scratch.par_iter_mut().enumerate().for_each(|(i, out)| {
             let hi = src[i];
-            let s: f64 = mesh.neighbors(i).iter().map(|&j| src[j as usize] - hi).sum();
-            *out = hi + dts * kappa * W * s / area_m2[i];
+            let s: f64 = mesh
+                .neighbors(i)
+                .iter()
+                .map(|&j| {
+                    let hj = src[j as usize];
+                    let k = if hi > sea && hj > sea { kappa } else { kappa_marine };
+                    k * (hj - hi)
+                })
+                .sum();
+            *out = hi + dts * W * s / area_m2[i];
         });
         std::mem::swap(h, scratch);
     }

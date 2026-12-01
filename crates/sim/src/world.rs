@@ -65,6 +65,8 @@ pub struct Params {
     pub m_exp: f64,
     /// Hillslope diffusivity at the reference spacing, m²/yr.
     pub kappa_m2_per_yr: f64,
+    /// Diffusivity of links touching the sea floor, m²/yr.
+    pub marine_kappa_m2_per_yr: f64,
     /// Floor on runoff used for erosion, m/yr. Deserts still erode in rare
     /// floods, and ice erodes too.
     pub min_erosive_runoff_m_yr: f64,
@@ -101,6 +103,7 @@ impl Default for Params {
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
+            marine_kappa_m2_per_yr: 0.05,
             min_erosive_runoff_m_yr: 0.08,
             threshold_slope: 0.1,
             deposition_g: 1.0,
@@ -282,14 +285,17 @@ impl World {
         let ratio = p.isostatic_ratio();
         let (s_crit, kappa) = self.scaled_surface();
 
-        // Thickening by U/(1−r) raises the surface by U once compensated.
-        // Above the plateau limit the crust spreads instead.
-        self.surface_change.copy_from_slice(&self.elevation);
-        let (thicken, plateau, sea) = (1.0 / (1.0 - ratio), p.plateau_limit_m, p.sea_level_m);
+        // Tectonic uplift is the net surface rise of crust thickened over its
+        // own root (local Airy compensation). Above the plateau limit the crust
+        // spreads instead. Only surface loads (erosion, sediment, later ice)
+        // go through flexure below. Spreading tectonic thickening flexurally
+        // would sink every coast near a mountain belt.
+        let (plateau, sea) = (p.plateau_limit_m, p.sea_level_m);
         self.elevation.par_iter_mut().zip(&self.uplift).for_each(|(h, u)| {
             let room = (1.0 - (*h - sea) / plateau).clamp(0.0, 1.0);
-            *h += u * thicken * room * dt;
+            *h += u * room * dt;
         });
+        self.surface_change.copy_from_slice(&self.elevation);
 
         self.pre_incision.copy_from_slice(&self.elevation);
         erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, p.m_exp, dt);
@@ -301,7 +307,8 @@ impl World {
         };
         self.sediment_to_deep_ocean_m3 +=
             erosion::deposit(&self.mesh, &mut self.elevation, &self.pre_incision, &self.flow, &self.area_m2, sea, dt, &dep);
-        erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, kappa, dt, &mut self.scratch);
+        let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
+        erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
         erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
 
         let (elev, change) = (&self.elevation, &mut self.surface_change);

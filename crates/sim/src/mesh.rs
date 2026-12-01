@@ -62,6 +62,10 @@ pub struct Mesh {
     nbr_angle: Vec<f64>,
     vtri_off: Vec<u32>,
     vtri: Vec<u32>,
+    /// Lat/lon table of nearby cells, for starting point-location walks anywhere.
+    grid_w: usize,
+    grid_h: usize,
+    grid: Vec<u32>,
 }
 
 impl Mesh {
@@ -159,7 +163,36 @@ impl Mesh {
             vtri_off.push(vtri.len() as u32);
         }
 
-        Mesh { level, pos, tris, area, nbr_off, nbr, nbr_angle, vtri_off, vtri }
+        let mut mesh = Mesh { level, pos, tris, area, nbr_off, nbr, nbr_angle, vtri_off, vtri, grid_w: 0, grid_h: 0, grid: Vec::new() };
+        let gh = ((n as f64).sqrt() as usize).max(8);
+        let gw = 2 * gh;
+        let mut grid = vec![0u32; gw * gh];
+        let mut hint = 0u32;
+        for y in 0..gh {
+            let lat = PI / 2.0 - (y as f64 + 0.5) / gh as f64 * PI;
+            for x in 0..gw {
+                let lon = -PI + (x as f64 + 0.5) / gw as f64 * 2.0 * PI;
+                hint = mesh.nearest(from_lon_lat(lon, lat), hint);
+                grid[y * gw + x] = hint;
+            }
+        }
+        (mesh.grid_w, mesh.grid_h, mesh.grid) = (gw, gh, grid);
+        mesh
+    }
+
+    /// A cell near direction `p`, from the lookup table.
+    #[inline]
+    pub fn hint(&self, p: V3) -> u32 {
+        let (lon, lat) = to_lon_lat(p);
+        let x = (((lon + PI) / (2.0 * PI)) * self.grid_w as f64) as usize;
+        let y = (((PI / 2.0 - lat) / PI) * self.grid_h as f64) as usize;
+        self.grid[y.min(self.grid_h - 1) * self.grid_w + x.min(self.grid_w - 1)]
+    }
+
+    /// Nearest cell to `p` with no prior hint.
+    #[inline]
+    pub fn nearest_fast(&self, p: V3) -> u32 {
+        self.nearest(p, self.hint(p))
     }
 
     pub fn len(&self) -> usize {

@@ -1,6 +1,8 @@
 //! Coupled run: plates, uplift, climate, rivers. Exports maps.
 //!
-//!   cargo run --release -p sim --example erode -- [level] [myr] [seed]
+//!   cargo run --release -p sim --example erode -- [level] [myr] [seed] [knob=value ...]
+//!
+//! e.g. `-- 7 100 1 planet.rotation=12 interior.rift_rate=0.05`
 //!
 //! Writes out/erode_*.png (terrain) and out/final_{precip,temp,plates}.png.
 
@@ -18,8 +20,10 @@ fn save(world: &World, path: &str, layer: Layer) {
 fn report(world: &World) {
     let s = world.stats();
     println!(
-        "t = {:>5.1} Myr | land {:>4.1}% (crust {:>4.1}%) | max {:>5.0} m | mean land {:>4.0} m | lakes {:>4.1}% | T {:>5.1} C | land P {:.2} m/yr",
+        "t = {:>5.1} Myr | plates {:>2} (rifts {:>2}) | land {:>4.1}% (crust {:>4.1}%) | max {:>5.0} m | mean land {:>4.0} m | lakes {:>4.1}% | T {:>5.1} C | land P {:.2} m/yr",
         world.time_yr / 1e6,
+        world.plates.active_plates(),
+        world.plates.rifts,
         100.0 * s.land_fraction,
         100.0 * s.continental_fraction,
         s.max_elevation_m,
@@ -28,6 +32,22 @@ fn report(world: &World) {
         s.global_mean_temp_c,
         s.mean_land_precip_m_yr,
     );
+    let t = &world.plates;
+    println!(
+        "    crust cells: lost to collision {}, lost to gaps {}, gained by arcs {}",
+        t.crust_lost_collision, t.crust_lost_gap, t.crust_gained_arc
+    );
+    let sea = world.params.sea_level_m;
+    let mut bins = [0usize; 6];
+    let edges = [-6000.0, -2000.0, -1000.0, -300.0, 0.0, 1e9];
+    for i in 0..world.mesh.len() {
+        if t.continental[i] {
+            let h = world.elevation[i] - sea;
+            let b = (0..5).find(|&b| h < edges[b + 1] && h >= edges[b]).unwrap_or(0);
+            bins[b] += 1;
+        }
+    }
+    println!("    continental crust by depth: <-2km {} | -2..-1km {} | -1km..-300 {} | -300..0 {} | land {}", bins[0], bins[1], bins[2], bins[3], bins[4]);
 }
 
 fn main() {
@@ -38,7 +58,14 @@ fn main() {
     let dt = 1e5;
 
     let t0 = Instant::now();
-    let mut world = World::new(level, seed, Params::default());
+    let mut params = Params::default();
+    for kv in args.iter().skip(4) {
+        let (k, v) = kv.split_once('=').expect("knob overrides look like key=value");
+        let v: f64 = v.parse().expect("knob value must be a number");
+        params.set_knob(k, v).unwrap_or_else(|e| panic!("{k}: {e:?}"));
+        println!("knob {k} = {v}");
+    }
+    let mut world = World::new(level, seed, params);
     println!(
         "level {level}: {} cells, ~{:.0} km spacing, {} plates, built in {:.2?}",
         world.mesh.len(),
