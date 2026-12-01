@@ -28,6 +28,12 @@ fn fade(t: f64) -> f64 {
 }
 
 #[inline]
+/// Hermite step from 0 at `e0` to 1 at `e1`.
+pub fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }

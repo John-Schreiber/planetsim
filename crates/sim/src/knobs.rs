@@ -60,7 +60,7 @@ macro_rules! knobs {
             pub fn set_knob(&mut self, key: &str, value: f64) -> Result<(), KnobError> {
                 match key {
                     $( $key => {
-                        if !(value >= $min && value <= $max) {
+                        if !($min..=$max).contains(&value) {
                             return Err(KnobError::OutOfRange { key: $key, value, min: $min, max: $max });
                         }
                         self.$($field).+ = value as _;

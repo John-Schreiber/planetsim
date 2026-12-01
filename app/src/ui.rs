@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::evolution::EventKind;
 
-use crate::Frame;
+use crate::simthread::Frame;
 
 // Phosphor Amber (C:\Users\bzbb4\phosphor_themes\palettes.json).
 fn hex(rgb: u32) -> Color {
@@ -365,7 +365,7 @@ pub fn update_ui(
                 kv(&mut sp, "carbon", format!("out ×{:.2}  weather ×{:.2}", f.outgassing, f.weathering));
                 kv(&mut sp, "mantle", format!("vigor {:.2}   {} plates", f.vigor, f.plates));
                 kv(&mut sp, "impacts", format!("{}   comet water {:.0} m", f.impacts, f.comet_water_m));
-                let shown = crate::shown_exaggeration(exaggeration.0, &orbit);
+                let shown = crate::camera::shown_exaggeration(exaggeration.0, &orbit);
                 kv(&mut sp, "view", format!("{:.0} km up   relief ×{:.1}", orbit.altitude * globe.radius_m / 1000.0, shown));
             }
             Body::FanRow(k) => {

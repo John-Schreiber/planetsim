@@ -1,0 +1,173 @@
+//! The orbit camera (log-altitude zoom, horizon tilt near the ground, home
+//! view) and the visual day/night cycle that places the sun.
+
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::prelude::*;
+
+use crate::globe::Globe;
+use crate::{Sun, to_bevy};
+
+/// Camera around the globe (radius 1). Zoom is in altitude above the surface
+/// and eases toward its target in log space, so each scroll notch moves the
+/// same fraction of the way down whether in orbit or skimming the surface.
+#[derive(Resource)]
+pub(crate) struct Orbit {
+    pub(crate) yaw: f32,
+    pub(crate) pitch: f32,
+    pub(crate) altitude: f32,
+    pub(crate) target_altitude: f32,
+    pub(crate) spin: bool,
+    /// Easing back to the home view (Z or Home); any drag or scroll cancels.
+    pub(crate) resetting: bool,
+}
+
+/// The starting view: tilted a little north, the whole globe in frame.
+pub(crate) const HOME_PITCH: f32 = 0.3;
+
+pub(crate) const HOME_ALTITUDE: f32 = 2.2;
+
+pub(crate) const MIN_ALTITUDE: f32 = 0.004;
+
+pub(crate) const MAX_ALTITUDE: f32 = 7.0;
+
+/// Altitudes over which the view changes from globe to close-up.
+pub(crate) const GLOBE_ALTITUDE: f32 = 2.0;
+
+pub(crate) const CLOSE_ALTITUDE: f32 = 0.03;
+
+impl Orbit {
+    /// 0 at globe view, 1 close to the surface.
+    fn closeness(&self) -> f32 {
+        let t = (GLOBE_ALTITUDE / self.altitude).ln() / (GLOBE_ALTITUDE / CLOSE_ALTITUDE).ln();
+        t.clamp(0.0, 1.0)
+    }
+}
+
+/// Relief exaggeration shown at this zoom: the globe view is nearly true to
+/// scale (a round planet); close up, relief is exaggerated by the full knob.
+pub(crate) fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
+    let t = orbit.closeness();
+    base * (0.15 + 0.85 * t * t)
+}
+
+pub(crate) fn orbit_camera(
+    mut orbit: ResMut<Orbit>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    time: Res<Time>,
+    globe: Res<Globe>,
+    day: Res<DayNight>,
+    mut camera: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Sun>)>,
+    mut sun: Query<&mut Transform, (With<Sun>, Without<Camera3d>)>,
+) {
+    let dt = time.delta_secs();
+    // Pan speed follows altitude, so a drag moves the ground under the cursor
+    // about the same amount at any zoom.
+    let pan = 0.005 * orbit.altitude.min(1.0).max(0.02);
+    if buttons.pressed(MouseButton::Left) || scroll.delta.y != 0.0 {
+        orbit.resetting = false;
+    }
+    if orbit.resetting {
+        let ease = 1.0 - (-dt * 6.0).exp();
+        orbit.pitch += (HOME_PITCH - orbit.pitch) * ease;
+        if (orbit.pitch - HOME_PITCH).abs() < 1e-3 && (orbit.altitude / HOME_ALTITUDE - 1.0).abs() < 1e-3 {
+            orbit.resetting = false;
+        }
+    }
+    if buttons.pressed(MouseButton::Left) {
+        orbit.yaw -= motion.delta.x * pan;
+        orbit.pitch = (orbit.pitch + motion.delta.y * pan).clamp(-1.55, 1.55);
+    } else if orbit.spin {
+        orbit.yaw += dt * 0.05 * orbit.altitude.min(1.0);
+    }
+    if scroll.delta.y != 0.0 {
+        orbit.target_altitude =
+            (orbit.target_altitude * (-scroll.delta.y * 0.18).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+    }
+    // Ease toward the target in log space.
+    let ease = 1.0 - (-dt * 8.0).exp();
+    orbit.altitude = (orbit.altitude.ln() + (orbit.target_altitude.ln() - orbit.altitude.ln()) * ease).exp();
+
+    let rot = Quat::from_rotation_y(orbit.yaw) * Quat::from_rotation_x(-orbit.pitch);
+    let out = rot * Vec3::Z;
+    let north = rot * Vec3::Y;
+    // Altitude is above the shown ground under the camera.
+    let ground = if globe.elevation.is_empty() {
+        0.0
+    } else {
+        let sim_dir = [out.x as f64, -out.z as f64, out.y as f64];
+        let c = globe.topology.nearest_fast(sim_dir) as usize;
+        globe.shown_exaggeration / globe.radius_m * (globe.elevation[c] - globe.sea_level).max(0.0)
+    };
+    let eye = out * (1.0 + ground + orbit.altitude);
+    // Close to the ground the view tilts up toward the horizon.
+    let tilt = 1.2 * orbit.closeness().powf(1.5);
+    let look = -out * tilt.cos() + north * tilt.sin();
+    let up = north * tilt.cos() + out * tilt.sin();
+    if let Ok((mut t, mut projection)) = camera.single_mut() {
+        *t = Transform::from_translation(eye).looking_to(look, up);
+        if let Projection::Perspective(p) = projection.as_mut() {
+            p.near = (orbit.altitude * 0.02).clamp(1e-5, 0.1);
+        }
+    }
+    // Day/night: the sun stays put and the planet turns under it. Otherwise
+    // light comes from over the viewer's shoulder so the visible side is lit.
+    let from = if day.on {
+        day.sun_dir()
+    } else {
+        rot * Vec3::new(0.6, 0.5, 1.0)
+    };
+    if let Ok(mut t) = sun.single_mut() {
+        *t = Transform::from_translation(from).looking_at(Vec3::ZERO, if from.cross(Vec3::Y).length() > 1e-3 { Vec3::Y } else { Vec3::X });
+    }
+}
+
+/// A visual day and year. The simulation's steps are 100 kyr, so this cycle
+/// is for looking at the planet, not part of the physics: the sun sweeps
+/// round once per `day_seconds`, and its latitude swings through ±obliquity
+/// once per `year_days` days.
+#[derive(Resource)]
+pub(crate) struct DayNight {
+    pub(crate) on: bool,
+    /// Sun longitude in the planet frame, radians.
+    pub(crate) hour_angle: f32,
+    /// Year phase, radians.
+    pub(crate) season: f32,
+    pub(crate) day_seconds: f32,
+    pub(crate) year_days: f32,
+    pub(crate) obliquity_deg: f32,
+    /// −1 for retrograde spin.
+    pub(crate) spin: f32,
+}
+
+impl Default for DayNight {
+    fn default() -> Self {
+        DayNight { on: true, hour_angle: 0.0, season: 0.0, day_seconds: 60.0, year_days: 8.0, obliquity_deg: 23.44, spin: 1.0 }
+    }
+}
+
+impl DayNight {
+    /// Direction toward the sun, Bevy world coordinates.
+    fn sun_dir(&self) -> Vec3 {
+        let dec = self.obliquity_deg.to_radians() * self.season.sin();
+        let (c, s) = (dec.cos() as f64, dec.sin() as f64);
+        let h = self.hour_angle as f64;
+        to_bevy([c * h.cos(), c * h.sin(), s])
+    }
+}
+
+pub(crate) fn advance_day(mut day: ResMut<DayNight>, time: Res<Time>, mut ambient: ResMut<GlobalAmbientLight>) {
+    let dt = time.delta_secs();
+    let turn = std::f32::consts::TAU * dt / day.day_seconds.max(1e-3);
+    // A prograde planet turns east, so its sun moves west.
+    day.hour_angle = (day.hour_angle - day.spin * turn).rem_euclid(std::f32::consts::TAU);
+    day.season = (day.season + turn / day.year_days.max(1e-3)).rem_euclid(std::f32::consts::TAU);
+    // Night is dim and bluish but still readable.
+    let (color, brightness) =
+        if day.on { (Color::srgb(0.55, 0.65, 1.0), 25.0) } else { (Color::WHITE, 80.0) };
+    if ambient.brightness != brightness {
+        ambient.brightness = brightness;
+        ambient.color = color;
+    }
+}

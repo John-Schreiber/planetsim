@@ -66,10 +66,6 @@ pub fn refine(mesh: &Mesh, m: u32) -> Refined {
 }
 
 impl Refined {
-    pub fn len(&self) -> usize {
-        self.source.len()
-    }
-
     /// Blend a per-cell field onto the render vertices.
     pub fn blend<const N: usize>(&self, f: impl Fn(usize) -> [f32; N]) -> Vec<[f32; N]> {
         self.source

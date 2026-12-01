@@ -245,10 +245,7 @@ pub struct World {
     pub erodibility: Vec<f64>,
 }
 
-fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::noise::smoothstep;
 
 /// Life's view of the physics, borrowing the world's fields individually so
 /// `world.life` stays free to mutate.

@@ -14,7 +14,7 @@
 
 use rayon::prelude::*;
 
-use crate::mesh::{Mesh, V3, cross, dot, normalize, sub};
+use crate::mesh::{Mesh, V3, dot, sub, tangent_frame};
 
 #[derive(Clone, Copy, Debug)]
 pub struct GyreParams {
@@ -47,17 +47,11 @@ pub struct GyreSolver {
     pub psi: Vec<f64>,
 }
 
-pub(crate) fn frame(p: V3) -> (V3, V3) {
-    let e = cross([0.0, 0.0, 1.0], p);
-    let e = if dot(e, e) < 1e-18 { [1.0, 0.0, 0.0] } else { normalize(e) };
-    (e, cross(p, e))
-}
-
 impl GyreSolver {
     pub fn new(level: u32, fine: &Mesh, radius_m: f64) -> Self {
         let coarse = Mesh::icosphere(level);
         let n = coarse.len();
-        let (east, north): (Vec<V3>, Vec<V3>) = coarse.pos.iter().map(|&p| frame(p)).unzip();
+        let (east, north): (Vec<V3>, Vec<V3>) = coarse.pos.iter().map(|&p| tangent_frame(p)).unzip();
         let grad_w = (0..n)
             .map(|i| {
                 let nb = coarse.neighbors(i);
@@ -241,7 +235,7 @@ mod tests {
                 if lon > deg(-70.0) && lon < deg(-10.0) && lat > deg(10.0) && lat < deg(50.0) { -4000.0 } else { 500.0 }
             })
             .collect();
-        let (fe, fn_): (Vec<V3>, Vec<V3>) = fine.pos.iter().map(|&q| frame(q)).unzip();
+        let (fe, fn_): (Vec<V3>, Vec<V3>) = fine.pos.iter().map(|&q| tangent_frame(q)).unzip();
         let wind: Vec<[f64; 2]> = fine
             .pos
             .iter()

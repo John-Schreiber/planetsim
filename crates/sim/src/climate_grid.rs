@@ -10,8 +10,7 @@
 use rayon::prelude::*;
 
 use crate::climate::{Climate, ClimateParams};
-use crate::gyre::frame;
-use crate::mesh::{Mesh, V3, dot};
+use crate::mesh::{Mesh, V3, dot, tangent_frame};
 
 /// Climate fields on the terrain mesh.
 #[derive(Clone, Default)]
@@ -55,8 +54,8 @@ impl ClimateGrid {
                 loc.unwrap_or(([v; 3], [1.0, 0.0, 0.0]))
             })
             .collect();
-        let fine_frame = fine.pos.iter().map(|&p| frame(p)).collect();
-        let coarse_frame = mesh.pos.iter().map(|&p| frame(p)).collect();
+        let fine_frame = fine.pos.iter().map(|&p| tangent_frame(p)).collect();
+        let coarse_frame = mesh.pos.iter().map(|&p| tangent_frame(p)).collect();
         let climate = Climate::new(&mesh);
         ClimateGrid { mesh, climate, owner, stencil, fine_frame, coarse_frame }
     }

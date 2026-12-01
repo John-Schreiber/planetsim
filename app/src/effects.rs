@@ -271,9 +271,7 @@ pub fn update_flow(mut flow: ResMut<FlowField>, globe: Res<Globe>, time: Res<Tim
             .pos
             .iter()
             .map(|&p| {
-                let e = sim::mesh::cross([0.0, 0.0, 1.0], p);
-                let e = if sim::mesh::dot(e, e) < 1e-18 { [1.0, 0.0, 0.0] } else { sim::mesh::normalize(e) };
-                (e, sim::mesh::cross(p, e))
+                sim::mesh::tangent_frame(p)
             })
             .collect();
         flow.rng = 0x9e37_79b9_7f4a_7c15;

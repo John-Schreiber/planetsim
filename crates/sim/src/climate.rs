@@ -24,7 +24,7 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 
 use crate::gyre::{GyreParams, GyreSolver};
-use crate::mesh::{Mesh, V3, cross, dot, normalize, scale, sub};
+use crate::mesh::{Mesh, V3, dot, normalize, scale, sub};
 
 pub const SECONDS_PER_YEAR: f64 = 3.156e7;
 
@@ -551,14 +551,7 @@ pub struct Climate {
 impl Climate {
     pub fn new(mesh: &Mesh) -> Self {
         let n = mesh.len();
-        let mut east = Vec::with_capacity(n);
-        let mut north = Vec::with_capacity(n);
-        for &p in &mesh.pos {
-            let e = cross([0.0, 0.0, 1.0], p);
-            let e = if dot(e, e) < 1e-18 { [1.0, 0.0, 0.0] } else { normalize(e) };
-            east.push(e);
-            north.push(cross(p, e));
-        }
+        let (east, north): (Vec<V3>, Vec<V3>) = mesh.pos.iter().map(|&p| crate::mesh::tangent_frame(p)).unzip();
         Climate {
             temperature_c: vec![15.0; n],
             precip_m_yr: vec![1.0; n],

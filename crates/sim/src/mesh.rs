@@ -43,6 +43,14 @@ pub fn from_lon_lat(lon: f64, lat: f64) -> V3 {
     [c * lon.cos(), c * lon.sin(), lat.sin()]
 }
 
+/// Local east and north unit vectors at a point on the unit sphere. At the
+/// poles, where east is undefined, east is taken along +x.
+pub fn tangent_frame(p: V3) -> (V3, V3) {
+    let e = cross([0.0, 0.0, 1.0], p);
+    let e = if dot(e, e) < 1e-18 { [1.0, 0.0, 0.0] } else { normalize(e) };
+    (e, cross(p, e))
+}
+
 pub fn to_lon_lat(p: V3) -> (f64, f64) {
     (p[1].atan2(p[0]), p[2].clamp(-1.0, 1.0).asin())
 }
