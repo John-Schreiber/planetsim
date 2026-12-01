@@ -137,25 +137,25 @@ fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
 use crate::noise::smoothstep;
 
 /// Where each pixel falls on the mesh: three cells and interpolation weights.
-struct Sample {
-    tri: [u32; 3],
-    w: [f32; 3],
+pub(crate) struct Sample {
+    pub(crate) tri: [u32; 3],
+    pub(crate) w: [f32; 3],
 }
 
 impl Sample {
     /// The cell with the largest weight, for categorical fields.
-    fn nearest(&self) -> usize {
+    pub(crate) fn nearest(&self) -> usize {
         let k = (0..3).max_by(|&a, &b| self.w[a].total_cmp(&self.w[b])).unwrap_or(0);
         self.tri[k] as usize
     }
 
     #[inline]
-    fn of(&self, f: &[f64]) -> f64 {
+    pub(crate) fn of(&self, f: &[f64]) -> f64 {
         (0..3).map(|k| self.w[k] as f64 * f[self.tri[k] as usize]).sum()
     }
 }
 
-fn sample_grid(mesh: &Mesh, width: usize, height: usize) -> Vec<Sample> {
+pub(crate) fn sample_grid(mesh: &Mesh, width: usize, height: usize) -> Vec<Sample> {
     let mut out: Vec<Sample> = (0..width * height).map(|_| Sample { tri: [0; 3], w: [1.0, 0.0, 0.0] }).collect();
     out.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
         let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;

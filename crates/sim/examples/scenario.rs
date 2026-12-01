@@ -1,0 +1,66 @@
+//! Export a generated planet as a scenario, or load one and report it.
+//!
+//!   cargo run --release -p sim --example scenario -- export <dir> [level] [seed] [myr]
+//!   cargo run --release -p sim --example scenario -- load <dir> [myr]
+//!
+//! `export` runs a fresh planet for `myr` and writes it out. `load` builds the
+//! scenario (settling it if the manifest asks), prints how far settling
+//! moved it, then optionally runs it on for `myr` and prints the stats.
+
+use sim::scenario::{self, Scenario};
+use sim::{Params, World};
+
+const DT: f64 = 1e5;
+
+fn stats(w: &World) {
+    let s = w.stats();
+    println!(
+        "  t {:.2} Myr  land {:.3}  sea {:.1} m  T {:.2} °C  max {:.0} m  CO2 {:.0} ppm",
+        w.time_yr / 1e6,
+        s.land_fraction,
+        s.sea_level_m,
+        s.global_mean_temp_c,
+        s.max_elevation_m,
+        w.params.climate.co2_ppm
+    );
+}
+
+fn run(w: &mut World, myr: f64) {
+    for _ in 0..(myr * 1e6 / DT).round() as usize {
+        w.step(DT);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let arg = |i: usize| args.get(i).map(String::as_str);
+    let num = |i: usize, d: f64| arg(i).map_or(d, |s| s.parse().expect("number"));
+    match (arg(0), arg(1)) {
+        (Some("export"), Some(dir)) => {
+            let (level, seed, myr) = (num(2, 6.0) as u32, num(3, 1.0) as u32, num(4, 0.0));
+            let mut w = World::new(level, seed, Params::default());
+            run(&mut w, myr);
+            stats(&w);
+            let m = scenario::export(&w, dir, &format!("seed {seed}"), scenario::default_width(level)).unwrap();
+            println!("wrote {dir} ({} knobs differ from defaults)", m.knobs.len());
+        }
+        (Some("load"), Some(dir)) => {
+            let s = Scenario::read(dir).unwrap_or_else(|e| panic!("{e}"));
+            println!("{} (level {}, seed {})", s.manifest.name, s.manifest.level, s.manifest.seed);
+            let (mut w, report) = s.build().unwrap_or_else(|e| panic!("{e}"));
+            if let Some(r) = report {
+                println!("{r}");
+            }
+            stats(&w);
+            let myr = num(2, 0.0);
+            if myr > 0.0 {
+                run(&mut w, myr);
+                stats(&w);
+            }
+        }
+        _ => {
+            eprintln!("usage: scenario export <dir> [level] [seed] [myr] | scenario load <dir> [myr]");
+            std::process::exit(2);
+        }
+    }
+}
