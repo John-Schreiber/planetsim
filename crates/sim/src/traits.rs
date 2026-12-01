@@ -111,10 +111,15 @@ pub enum Jumps {
 
 pub struct InnovationSpec {
     pub name: &'static str,
+    /// Short key for knobs: `life.trait.<slug>.upkeep`.
+    pub slug: &'static str,
     /// Innovations needed first.
     pub requires: u32,
-    /// Capacity multiplier paid for carrying it.
+    /// Capacity multiplier paid for carrying it (default for the knob).
     pub upkeep: f64,
+    /// Relative chance it appears under a given pressure (default for the
+    /// knob): low for major transitions, which took luck as well as need.
+    pub rarity: f64,
     /// Can spread between lineages by transfer (body-plan shifts cannot).
     pub transferable: bool,
     /// The taxon rank a lineage founded by this innovation starts: major
@@ -132,8 +137,10 @@ pub struct InnovationSpec {
 
 const BASE: InnovationSpec = InnovationSpec {
     name: "",
+    slug: "",
     requires: 0,
     upkeep: 1.0,
+    rarity: 1.0,
     transferable: true,
     founds: Rank::Family,
     pressure: Pressure { gate: ANYONE, times: None, bias: 0.0, terms: &[], scale: 1.0 },
@@ -151,9 +158,6 @@ const fn gate_energy(e: Energy) -> Gate {
 const fn sum(gate: Gate, terms: &'static [(Signal, f64)]) -> Pressure {
     Pressure { gate, times: None, bias: 0.0, terms, scale: 1.0 }
 }
-const fn scaled(gate: Gate, terms: &'static [(Signal, f64)], scale: f64) -> Pressure {
-    Pressure { gate, times: None, bias: 0.0, terms, scale }
-}
 
 const PHOTO: Gate = gate_energy(Energy::Photo);
 const LAND_PHOTO: Gate = Gate { habitat: Some(Habitat::Land), energy: Some(Energy::Photo), ..ANYONE };
@@ -163,6 +167,7 @@ const LAND_MULTI: Gate = Gate { habitat: Some(Habitat::Land), has: bit(MULTICELL
 pub const TREE: [InnovationSpec; INNOVATIONS] = [
     InnovationSpec {
         name: "photosynthesis",
+        slug: "photosynthesis",
         transferable: false,
         founds: Rank::Order,
         pressure: sum(gate_energy(Energy::Chemo), &[(Crowd, 1.0)]),
@@ -171,13 +176,16 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "oxygenic photosynthesis",
+        slug: "oxygenic",
         requires: bit(PHOTOSYNTHESIS),
         pressure: sum(PHOTO, &[(Crowd, 1.0), (Infertile, 0.5)]),
+        rarity: 0.5,
         ..BASE
     },
-    InnovationSpec { name: "oxygen respiration", upkeep: 0.97, pressure: sum(ANYONE, &[(Oxygen, 4.0)]), ..BASE },
+    InnovationSpec { name: "oxygen respiration", slug: "respiration", upkeep: 0.97, pressure: sum(ANYONE, &[(Oxygen, 4.0)]), ..BASE },
     InnovationSpec {
         name: "predation",
+        slug: "predation",
         transferable: false,
         founds: Rank::Order,
         pressure: Pressure { bias: 0.3, ..sum(Gate { not_energy: Some(Energy::Hetero), ..ANYONE }, &[(Crowd, 1.0)]) },
@@ -186,21 +194,25 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "multicellularity",
+        slug: "multicellularity",
         requires: bit(RESPIRATION),
         upkeep: 0.9,
         founds: Rank::Order,
         pressure: sum(Gate { complex_o2: true, ..ANYONE }, &[(Predation, 1.0), (Crowd, 1.0)]),
+        rarity: 0.5,
         ..BASE
     },
     InnovationSpec {
         name: "hard parts",
+        slug: "hard_parts",
         requires: bit(MULTICELLULAR),
         upkeep: 0.9,
-        pressure: scaled(ANYONE, &[(Predation, 2.0)], 1.0),
+        pressure: sum(ANYONE, &[(Predation, 2.0)]),
         ..BASE
     },
     InnovationSpec {
         name: "desiccation tolerance",
+        slug: "desiccation",
         upkeep: 0.95,
         transferable: false,
         founds: Rank::Order,
@@ -218,14 +230,16 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "roots",
+        slug: "roots",
         requires: bit(DESICCATION) | bit(PHOTOSYNTHESIS),
         upkeep: 0.95,
         pressure: sum(LAND_PHOTO, &[(Arid, 1.0), (Crowd, 1.0)]),
         ..BASE
     },
-    InnovationSpec { name: "rock-dissolving chemistry", upkeep: 0.95, pressure: sum(ANYONE, &[(Infertile, 1.0)]), ..BASE },
+    InnovationSpec { name: "rock-dissolving chemistry", slug: "rock_dissolving", upkeep: 0.95, pressure: sum(ANYONE, &[(Infertile, 1.0)]), ..BASE },
     InnovationSpec {
         name: "antifreeze",
+        slug: "antifreeze",
         upkeep: 0.95,
         pressure: sum(ANYONE, &[(Cold, 2.0)]),
         gain: OnGain { tolerance_mul: 1.3, ..NO_CHANGE },
@@ -233,6 +247,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "dark pigment",
+        slug: "dark_pigment",
         requires: bit(PHOTOSYNTHESIS),
         upkeep: 0.98,
         pressure: sum(PHOTO, &[(Cold, 1.0), (Ice, 2.0)]),
@@ -242,6 +257,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "reflective coat",
+        slug: "reflective",
         requires: bit(PHOTOSYNTHESIS),
         upkeep: 0.97,
         pressure: sum(PHOTO, &[(Heat, 2.0)]),
@@ -251,6 +267,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "methanogenesis",
+        slug: "methanogenesis",
         founds: Rank::Order,
         pressure: Pressure {
             gate: Gate { not_energy: Some(Energy::Photo), lacks: bit(RESPIRATION), ..ANYONE },
@@ -264,6 +281,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "flight",
+        slug: "flight",
         requires: bit(MULTICELLULAR) | bit(DESICCATION),
         upkeep: 0.85,
         transferable: false,
@@ -275,6 +293,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "burrowing",
+        slug: "burrowing",
         requires: bit(MULTICELLULAR),
         upkeep: 0.95,
         pressure: sum(MULTI, &[(Predation, 1.0), (Cold, 0.3)]),
@@ -282,6 +301,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "spores and seeds",
+        slug: "spores",
         requires: bit(ROOTS),
         upkeep: 0.97,
         pressure: sum(LAND_PHOTO, &[(Arid, 2.0)]),
@@ -291,6 +311,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "lignin (wood)",
+        slug: "lignin",
         requires: bit(ROOTS),
         upkeep: 0.95,
         founds: Rank::Order,
@@ -301,6 +322,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "lignin decay",
+        slug: "lignin_decay",
         upkeep: 0.97,
         // Dead wood piling up is food nobody can eat yet.
         pressure: sum(Gate { habitat: Some(Habitat::Land), energy: Some(Energy::Hetero), ..ANYONE }, &[(Wood, 6.0)]),
@@ -308,16 +330,14 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     },
     InnovationSpec {
         name: "tool use",
+        slug: "tool_use",
         requires: bit(MULTICELLULAR) | bit(DESICCATION),
         upkeep: 0.85,
         transferable: false,
         founds: Rank::Order,
+        pressure: sum(Gate { energy: Some(Energy::Hetero), ..LAND_MULTI }, &[(Crowd, 1.0), (Predation, 1.0), (Cold, 0.5)]),
         // Rare: big brains are a long shot even under pressure.
-        pressure: scaled(
-            Gate { energy: Some(Energy::Hetero), ..LAND_MULTI },
-            &[(Crowd, 1.0), (Predation, 1.0), (Cold, 0.5)],
-            0.08,
-        ),
+        rarity: 0.08,
         gain: OnGain { dispersal_mul: 2.0, ..NO_CHANGE },
         jumps: Jumps::Times(3.0),
         milestone: Some("first tool users"),

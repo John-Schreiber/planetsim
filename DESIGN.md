@@ -448,6 +448,8 @@ modelled in layers:
 
 **Fixes to the current model (from a review on 2026-12-01):**
 
+*Status: built on 2026-12-01 (branch evo-traits), except the boiling point's dependence on surface pressure. That needs the surface pressure passed in through `Environment` (world.rs), so for now `life.t_max` is a fixed 122 °C. Sea life sees the water temperature, which never drops below `life.sea_min_temp` (−1.8 °C) under ice. Defaults for rarity: oxygenic photosynthesis 0.5, multicellularity 0.5, tool use 0.08, the rest 1. Each innovation's upkeep and rarity are knobs `life.trait.<slug>.upkeep` / `.rarity`.*
+
 - **A hard habitability window.** A lineage's preferred temperature currently
   drifts without bounds, so life can adapt to any temperature. Add knobs: a
   lower limit around −20 °C (brines stay liquid), and an upper limit at the
@@ -514,6 +516,8 @@ ocean model (deep pool versus full transport), and the lineage trait (one
 demand trait versus an N:P ratio).
 
 ### Planned: data-driven traits
+
+*Status: step 1 built on 2026-12-01 (`traits.rs`). Prerequisites, upkeep, transfer, the rank founded, pressure (gate plus weighted signals), effects on gain, transfer pigment, jumps and milestones are all data. `capacity()` and `feedbacks()` are still keyed by innovation and are next to move to effect channels. The rewrite reproduced three reference runs byte for byte.*
 
 Today each innovation is wired in by hand: an index in `innov`, an arm in
 the `innovate()` pressure match and special cases in `capacity()` and

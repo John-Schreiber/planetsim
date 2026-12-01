@@ -172,6 +172,36 @@ pub struct EvolutionParams {
     pub o2_per_coal: f64,
     /// Capacity of tool users relative to others (niche construction).
     pub tool_gain: f64,
+    // --- Habitability and capacity terms ---
+    /// Life needs liquid water: no lineage can use water colder than
+    /// `t_min_c` (brines stay liquid well below 0 °C) or hotter than
+    /// `t_max_c` (Earth's record is ~122 °C). Thermal niches stay inside.
+    pub t_min_c: f64,
+    pub t_max_c: f64,
+    /// Sea water under ice stays at its freezing point, so sea life sees at
+    /// least this temperature however cold the air above it is, °C.
+    pub sea_min_temp_c: f64,
+    /// Share of light that ice cover takes from producers, and the same for
+    /// producers with dark pigment (ice algae).
+    pub ice_shading: f64,
+    pub dark_ice_shading: f64,
+    /// Yield at zero fertility relative to full: producers, and rock-eaters.
+    pub photo_floor: f64,
+    pub rock_floor: f64,
+    /// Extra food from oxygen respiration at today's oxygen, relative.
+    pub respiration_gain: f64,
+    /// Food of burrowing consumers relative to others.
+    pub burrow_food: f64,
+    /// Capacity gain of rock-dissolving life on fully infertile ground.
+    pub rock_mining: f64,
+    /// Capacity of multicellular life with enough oxygen, relative.
+    pub complex_gain: f64,
+    /// Antifreeze widens the cold side of the niche by this factor.
+    pub antifreeze_tolerance: f64,
+    /// Per-innovation upkeep and rarity (knobs `life.trait.<slug>.*`),
+    /// defaulting to the innovation table.
+    pub trait_upkeep: [f64; INNOVATIONS],
+    pub trait_rarity: [f64; INNOVATIONS],
 }
 
 impl Default for EvolutionParams {
@@ -241,6 +271,20 @@ impl Default for EvolutionParams {
             wood_burial: 0.6,
             o2_per_coal: 0.3,
             tool_gain: 1.4,
+            t_min_c: -20.0,
+            t_max_c: 122.0,
+            sea_min_temp_c: -1.8,
+            ice_shading: 0.85,
+            dark_ice_shading: 0.3,
+            photo_floor: 0.2,
+            rock_floor: 0.3,
+            respiration_gain: 1.0,
+            burrow_food: 1.2,
+            rock_mining: 0.5,
+            complex_gain: 1.3,
+            antifreeze_tolerance: 2.0,
+            trait_upkeep: std::array::from_fn(|k| TREE[k].upkeep),
+            trait_rarity: std::array::from_fn(|k| TREE[k].rarity),
         }
     }
 }
@@ -475,6 +519,17 @@ pub struct RegionEnv {
     /// Annual light relative to the equator.
     pub light: f64,
     pub plate: u16,
+}
+
+impl RegionEnv {
+    /// The temperature life in `habitat` lives at: the surface on land; in
+    /// the sea, never below freezing, since water under ice stays liquid.
+    pub fn temp_for(&self, habitat: Habitat, p: &EvolutionParams) -> f64 {
+        match habitat {
+            Habitat::Land => self.temp_c,
+            Habitat::Sea => self.temp_c.max(p.sea_min_temp_c),
+        }
+    }
 }
 
 /// Inputs from the physics, on the terrain mesh.
@@ -1046,15 +1101,16 @@ impl Evolution {
                             next = 0.0;
                         }
                         let crowd = if demand > 0.0 { 1.0 - x / demand } else { 0.0 };
+                        let t = e.temp_for(l.habitat, p);
                         let w = area[r] * x;
                         let share = |h: usize| if prod[h] + het[h] > 0.0 { het[h] / (prod[h] + het[h]) } else { 0.0 };
                         let sample = Sample {
                             w,
                             wood: undecayed[r],
-                            temp: e.temp_c,
+                            temp: t,
                             crowd,
-                            cold: ((5.0 - e.temp_c) / 15.0).max(0.0),
-                            heat: ((e.temp_c - 28.0) / 10.0).max(0.0),
+                            cold: ((5.0 - t) / 15.0).max(0.0),
+                            heat: ((t - 28.0) / 10.0).max(0.0),
                             arid: (-e.precip_m_yr / p.land_water_m_yr.max(1e-6)).exp(),
                             infertile: 1.0
                                 - if l.habitat == Habitat::Land { e.soil_fertility } else { e.sea_fertility },
@@ -1102,7 +1158,7 @@ impl Evolution {
                 }
                 let pressure = pressure_on(&spec.pressure, l, s, o2, o2_ratio, p);
                 if pressure > 0.0 {
-                    candidates.push((k, pressure * self.weights[k]));
+                    candidates.push((k, pressure * self.weights[k] * p.trait_rarity[k]));
                 }
             }
             let total: f64 = candidates.iter().map(|c| c.1).sum();
@@ -1210,7 +1266,7 @@ impl Evolution {
         let parent_node = self.lineages[li].node;
         let node = self.tree.len() as u32;
         self.tree.push(Node { parent: parent_node, born_myr: self.time_myr, died_myr: None, name: name.clone(), genus });
-        let local_t = self.env[region].temp_c;
+        let local_t = self.env[region].temp_for(self.lineages[li].habitat, p);
         let g = [0; 8].map(|_| gaussian(&mut self.rng));
         let mut d = self.lineages[li].clone();
         let parent = &mut self.lineages[li];
@@ -1223,7 +1279,7 @@ impl Evolution {
         d.name = name;
         d.radiation = 0.0;
         // Peripheral populations start adapted to where they split off.
-        d.t_opt = 0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0];
+        d.t_opt = (0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0]).clamp(p.t_min_c, p.t_max_c);
         d.t_tol = (d.t_tol * (p.mutation_trait * g[1]).exp()).clamp(2.0, 40.0);
         d.water_need = (d.water_need * (p.mutation_trait * g[2]).exp()).clamp(0.1, 5.0);
         d.dispersal = (d.dispersal * (p.mutation_trait * g[3]).exp()).clamp(0.05, 20.0);
@@ -1387,7 +1443,8 @@ impl Evolution {
                     self.lineages[li].pop[r] = 0.0;
                 }
                 // Isolated populations drift from where they are, not toward it.
-                d.t_opt = self.lineages[li].t_opt + p.mutation_temp_k * 0.5 * gaussian(&mut self.rng);
+                d.t_opt = (self.lineages[li].t_opt + p.mutation_temp_k * 0.5 * gaussian(&mut self.rng))
+                    .clamp(p.t_min_c, p.t_max_c);
                 self.lineages.push(d);
             }
         }
@@ -1417,7 +1474,7 @@ impl Evolution {
         let decay = (-dt / p.radiation_decay_myr.max(1e-6)).exp();
         for (l, s) in self.lineages.iter_mut().zip(stats) {
             if s.w > 0.0 {
-                l.t_opt += (s.temp - l.t_opt) * f;
+                l.t_opt = (l.t_opt + (s.temp - l.t_opt) * f).clamp(p.t_min_c, p.t_max_c);
             }
             l.radiation *= decay;
         }
@@ -1638,6 +1695,11 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
     if room <= 1e-6 {
         return 0.0;
     }
+    // No liquid water, no life.
+    let temp = e.temp_for(l.habitat, p);
+    if temp < p.t_min_c || temp > p.t_max_c {
+        return 0.0;
+    }
     let water = match l.habitat {
         Habitat::Sea => 1.0,
         Habitat::Land => 1.0 - (-e.precip_m_yr / (p.land_water_m_yr * l.water_need).max(1e-6)).exp(),
@@ -1652,11 +1714,11 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
         Energy::Chemo => {
             let vent = if l.habitat == Habitat::Sea { p.vent_energy * e.vent } else { 0.0 };
             let methane = if l.has(METHANOGENESIS) { p.methanogen_energy * anoxia } else { 0.0 };
-            vent + p.rock_energy * (0.3 + fert) + methane
+            vent + p.rock_energy * (p.rock_floor + fert) + methane
         }
         Energy::Photo => {
-            let ice = if l.has(DARK_PIGMENT) { 0.3 } else { 0.85 };
-            let mut y = e.light * (0.2 + fert) * water * (1.0 - ice * e.ice);
+            let ice = if l.has(DARK_PIGMENT) { p.dark_ice_shading } else { p.ice_shading };
+            let mut y = e.light * (p.photo_floor + fert) * water * (1.0 - ice * e.ice);
             if l.has(OXYGENIC) {
                 // Oxygen competes with CO2 at the carbon-fixing enzyme.
                 y *= p.oxygenic_gain / (1.0 + o2 / p.photorespiration_bar.max(1e-9));
@@ -1673,21 +1735,21 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
             y
         }
         Energy::Hetero => {
-            let breath = if l.has(RESPIRATION) { 1.0 + o2_ratio } else { 1.0 };
-            let soil = if l.has(BURROWING) { 1.2 } else { 1.0 };
+            let breath = if l.has(RESPIRATION) { 1.0 + p.respiration_gain * o2_ratio } else { 1.0 };
+            let soil = if l.has(BURROWING) { p.burrow_food } else { 1.0 };
             // Decomposers that can break down lignin also eat wood.
             let rot = if l.habitat == Habitat::Land && l.has(LIGNIN_DECAY) { p.wood_food * wood } else { 0.0 };
             p.trophic_efficiency * (prod[h] + rot) * breath * soil
         }
     };
-    let rock = if l.has(ROCK_DISSOLVING) { 1.0 + 0.5 * (1.0 - fert) } else { 1.0 };
+    let rock = if l.has(ROCK_DISSOLVING) { 1.0 + p.rock_mining * (1.0 - fert) } else { 1.0 };
     // Thermal fit; antifreeze widens the cold side.
-    let dt = e.temp_c - l.t_opt;
-    let tol = if dt < 0.0 && l.has(ANTIFREEZE) { l.t_tol * 2.0 } else { l.t_tol };
+    let dt = temp - l.t_opt;
+    let tol = if dt < 0.0 && l.has(ANTIFREEZE) { l.t_tol * p.antifreeze_tolerance } else { l.t_tol };
     let thermal = (-0.5 * (dt / tol).powi(2)).exp()
         * (p.reference_tolerance_k / l.t_tol.max(1e-6)).powf(p.generalist_cost).min(1.5);
     let poison = if l.has(RESPIRATION) { 1.0 } else { 1.0 / (1.0 + o2 / p.o2_poison_bar.max(1e-9)) };
-    let complex = if l.has(MULTICELLULAR) { 1.3 * (o2 / p.complex_o2_bar.max(1e-9)).min(1.0) } else { 1.0 };
+    let complex = if l.has(MULTICELLULAR) { p.complex_gain * (o2 / p.complex_o2_bar.max(1e-9)).min(1.0) } else { 1.0 };
     let eaten = if l.energy != Energy::Hetero && prod[h] + het[h] > 0.0 {
         let defense = if l.has(HARD_PARTS) { p.shell_defense } else { 1.0 };
         1.0 - p.predation * defense * het[h] / (prod[h] + het[h])
@@ -1695,9 +1757,9 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
         1.0
     };
     let mut upkeep = 1.0;
-    for (k, spec) in TREE.iter().enumerate() {
+    for (k, &u) in p.trait_upkeep.iter().enumerate() {
         if l.has(k) {
-            upkeep *= spec.upkeep;
+            upkeep *= u;
         }
     }
     let form = if l.converged.is_some() { 1.0 + p.attractor_bonus } else { 1.0 };
@@ -1955,6 +2017,27 @@ mod tests {
         assert_eq!(evo.divergence(3, 1), 60.0);
         assert_eq!(evo.divergence(3, 2), 10.0);
         assert_eq!(evo.divergence(2, 0), 40.0);
+    }
+
+    /// No liquid water, no life: land beyond the window is dead, but sea
+    /// life under a frozen sky still lives at the water's freezing point.
+    #[test]
+    fn habitability_window() {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams::default();
+        let mut sea = lineage(&mut evo, Habitat::Sea, Energy::Chemo, 0);
+        let mut land = lineage(&mut evo, Habitat::Land, Energy::Chemo, 0);
+        sea.t_opt = 0.0;
+        land.t_opt = 0.0;
+        let k = |l: &Lineage, land_share: f64, t: f64| {
+            let e = RegionEnv { land: land_share, temp_c: t, vent: 0.5, soil_fertility: 0.5, sea_fertility: 0.5, ..Default::default() };
+            capacity(&p, l, &e, 0.0, [0.0; 2], [0.0; 2], 0.0)
+        };
+        assert!(k(&land, 1.0, -10.0) > 0.0);
+        assert_eq!(k(&land, 1.0, p.t_min_c - 1.0), 0.0, "frozen land is dead");
+        assert_eq!(k(&land, 1.0, p.t_max_c + 1.0), 0.0, "boiling land is dead");
+        assert!(k(&sea, 0.0, -40.0) > 0.0, "the sea under ice stays liquid");
+        assert_eq!(k(&sea, 0.0, -40.0), k(&sea, 0.0, p.sea_min_temp_c), "at its freezing point");
     }
 
     /// Oxygen poisons anaerobes; respiration protects; complex life needs it.

@@ -52,7 +52,7 @@ macro_rules! knobs {
             pub fn knob(&self, key: &str) -> Option<f64> {
                 match key {
                     $( $key => Some(self.$($field).+ as f64), )*
-                    _ => None,
+                    _ => self.trait_knob(key),
                 }
             }
 
@@ -66,7 +66,7 @@ macro_rules! knobs {
                         self.$($field).+ = value as _;
                         Ok(())
                     } )*
-                    _ => Err(KnobError::Unknown(key.to_string())),
+                    _ => self.set_trait_knob(key, value),
                 }
             }
         }
@@ -372,8 +372,83 @@ knobs! {
     "life.wood_burial": evolution.wood_burial, "×", [0.0, 100.0], Life, "Extra carbon burial at full cover of undecayed wood (coal).";
     "life.o2_per_coal": evolution.o2_per_coal, "bar", [0.0, 100.0], Life, "Steady oxygen per unit of undecayed wood.";
     "life.tool_gain": evolution.tool_gain, "×", [0.0, 10.0], Life, "Capacity of tool users relative to others.";
+    "life.t_min": evolution.t_min_c, "°C", [-100.0, 50.0], Life, "Coldest water life can use (brines stay liquid below 0 °C).";
+    "life.t_max": evolution.t_max_c, "°C", [0.0, 200.0], Life, "Hottest water life can use (~122 °C is Earth's record).";
+    "life.sea_min_temp": evolution.sea_min_temp_c, "°C", [-10.0, 10.0], Life, "Sea water stays at least this warm under ice (its freezing point).";
+    "life.ice_shading": evolution.ice_shading, "", [0.0, 1.0], Life, "Share of light ice cover takes from producers.";
+    "life.dark_ice_shading": evolution.dark_ice_shading, "", [0.0, 1.0], Life, "The same for producers with dark pigment (ice algae).";
+    "life.photo_floor": evolution.photo_floor, "", [0.0, 5.0], Life, "Producers' yield at zero fertility, relative to full.";
+    "life.rock_floor": evolution.rock_floor, "", [0.0, 5.0], Life, "Rock-eaters' energy at zero fertility, relative to full.";
+    "life.respiration_gain": evolution.respiration_gain, "×", [0.0, 10.0], Life, "Extra food consumers get from oxygen respiration at today's oxygen.";
+    "life.burrow_food": evolution.burrow_food, "×", [0.0, 10.0], Life, "Food of burrowing consumers relative to others (soil and sediment).";
+    "life.rock_mining": evolution.rock_mining, "", [0.0, 10.0], Life, "Capacity gain of rock-dissolving life on infertile ground.";
+    "life.complex_gain": evolution.complex_gain, "×", [0.0, 10.0], Life, "Capacity of multicellular life with enough oxygen, relative to microbes.";
+    "life.antifreeze_tolerance": evolution.antifreeze_tolerance, "×", [1.0, 10.0], Life, "Widening of the cold side of the niche by antifreeze.";
     "numerics.climate_iterations": climate.iterations_per_step, "", [1.0, 500.0], Numerics, "Moisture iterations per climate update.";
     "numerics.climate_spinup": climate.spinup_iterations, "", [0.0, 5000.0], Numerics, "Moisture iterations at planet creation.";
+}
+
+// ------------------------------------------------- per-innovation knobs
+
+/// Fields every innovation has a knob for: `life.trait.<slug>.<field>`.
+const TRAIT_FIELDS: [(&str, &str, f64, f64, &str); 2] = [
+    ("upkeep", "×", 0.0, 2.0, "Capacity multiplier paid for carrying it."),
+    ("rarity", "×", 0.0, 100.0, "Chance it appears under a given pressure, relative (low = rare)."),
+];
+
+/// Knobs generated from the innovation table, in table order.
+pub fn trait_knobs() -> &'static [Knob] {
+    use std::sync::OnceLock;
+    static LIST: OnceLock<Vec<Knob>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut v = Vec::new();
+        for spec in crate::traits::TREE.iter() {
+            for (field, units, min, max, doc) in TRAIT_FIELDS {
+                let key: &'static str = Box::leak(format!("life.trait.{}.{field}", spec.slug).into_boxed_str());
+                v.push(Knob { key, units, min, max, category: Category::Life, doc });
+            }
+        }
+        v
+    })
+}
+
+/// Every knob: the fixed list, then the per-innovation ones.
+pub fn all_knobs() -> impl Iterator<Item = &'static Knob> {
+    KNOBS.iter().chain(trait_knobs())
+}
+
+impl Params {
+    /// `life.trait.<slug>.<field>` → (innovation index, field).
+    fn parse_trait_key(key: &str) -> Option<(usize, &str)> {
+        let rest = key.strip_prefix("life.trait.")?;
+        let (slug, field) = rest.rsplit_once('.')?;
+        let k = crate::traits::TREE.iter().position(|s| s.slug == slug)?;
+        Some((k, field))
+    }
+
+    fn trait_knob(&self, key: &str) -> Option<f64> {
+        let (k, field) = Self::parse_trait_key(key)?;
+        match field {
+            "upkeep" => Some(self.evolution.trait_upkeep[k]),
+            "rarity" => Some(self.evolution.trait_rarity[k]),
+            _ => None,
+        }
+    }
+
+    fn set_trait_knob(&mut self, key: &str, value: f64) -> Result<(), KnobError> {
+        let Some(knob) = trait_knobs().iter().find(|k| k.key == key) else {
+            return Err(KnobError::Unknown(key.to_string()));
+        };
+        if !(knob.min..=knob.max).contains(&value) {
+            return Err(KnobError::OutOfRange { key: knob.key, value, min: knob.min, max: knob.max });
+        }
+        let (k, field) = Self::parse_trait_key(key).expect("listed key parses");
+        match field {
+            "upkeep" => self.evolution.trait_upkeep[k] = value,
+            _ => self.evolution.trait_rarity[k] = value,
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -384,7 +459,7 @@ mod tests {
     fn defaults_in_range_and_keys_unique() {
         let p = Params::default();
         let mut keys = std::collections::HashSet::new();
-        for k in KNOBS {
+        for k in all_knobs() {
             assert!(keys.insert(k.key), "duplicate key {}", k.key);
             let v = p.knob(k.key).unwrap();
             assert!(v >= k.min && v <= k.max, "{} = {v} outside [{}, {}]", k.key, k.min, k.max);
@@ -400,5 +475,9 @@ mod tests {
         assert_eq!(p.tectonics.plate_count, 7);
         assert!(matches!(p.set_knob("planet.obliquity", 120.0), Err(KnobError::OutOfRange { .. })));
         assert!(matches!(p.set_knob("nope", 1.0), Err(KnobError::Unknown(_))));
+        p.set_knob("life.trait.tool_use.rarity", 0.5).unwrap();
+        assert_eq!(p.knob("life.trait.tool_use.rarity"), Some(0.5));
+        assert!(matches!(p.set_knob("life.trait.tool_use.upkeep", 9.0), Err(KnobError::OutOfRange { .. })));
+        assert!(matches!(p.set_knob("life.trait.nope.upkeep", 1.0), Err(KnobError::Unknown(_))));
     }
 }
