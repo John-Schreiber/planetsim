@@ -445,6 +445,9 @@ pub fn update_ui(
                         EventKind::Milestone => ok(),
                         EventKind::Convergence => info(),
                         EventKind::MassExtinction => err(),
+                        // Kinds added later (e.g. trait loss) show dimmed.
+                        #[allow(unreachable_patterns)]
+                        _ => fg(),
                     };
                     sp.push((format!("{t:>7.1} "), dim()));
                     sp.push((format!("{text}\n"), colour));
