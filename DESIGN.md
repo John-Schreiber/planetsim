@@ -1000,8 +1000,106 @@ the naming section).
 | Hydrology / sea    | per climate step | Sea level from ice volume and ocean basin volume; lakes from priority-flood. |
 | Evolution          | ~10 kyr       | Lineages on an ecoregion graph (see "Evolution" above). Feeds back into albedo, weathering, gases and erosion. |
 
-**Determinism:** a seeded RNG and fixed step order. A save file is the seed plus
-the action log.
+**Determinism:** a seeded RNG and fixed step order. A save file is a full state
+snapshot (see "Planned: snapshots and scenarios"); the seed plus the action log
+still replays a run from its start on the same build.
+
+## Planned: snapshots and scenarios
+
+Agreed 2026-12-01. A planet can't be run backwards to find an Earthlike seed:
+erosion, diffusion, clamps and extinctions are many-to-one, the coupled system
+is chaotic, and a 32-bit seed only picks among noise planets. So Earth (or any
+authored world) comes in as an initial state, and the same machinery gives
+save and load.
+
+**Two formats, one construction path.**
+
+1. **Snapshot (`.psnap`): exact save and load.** serde + postcard + zstd.
+   The header holds a magic number, a format version, the git hash, the mesh
+   level and the hidden seed. It stores all `World` state except what is
+   rebuilt from the level (terrain, region and climate meshes, stencils,
+   tangent frames, `area_m2`), `Plate.rest` (rebuilt from per-cell arrays at
+   the start of every tectonic step), timings, and scratch buffers that are
+   written before every read (each checked one by one). Solver fields that
+   warm-start the next update (moisture, gyres, SST) are state and are saved.
+   It includes all three RNG streams (`World`, `Tectonics`, `Evolution`) and
+   queued player impacts. It stores the whole `Params`, since some fields
+   have no knob.
+   - **Promise:** on the same build, loading and running gives a bit-for-bit
+     identical future. Saves from another build load but don't replay exactly.
+   - **Compatibility:** bump the format version on any state change and refuse
+     other versions until 1.0. No migrations.
+   - Forecasts still never see the restored hidden RNG.
+2. **Scenario: an authored folder** with `scenario.toml` plus equirectangular
+   rasters (f32 GeoTIFF or 16-bit PNG):
+   ```toml
+   name = "Earth today"
+   level = 7                     # maps are resampled to the mesh
+   start_ma = 0
+   seed = 42                     # hidden timeline seed
+   relax = true                  # settle before play (below)
+   [knobs]                       # by key, so they survive struct changes
+   "planet.co2" = 420
+   [fields]
+   elevation   = "elevation.tif" # required
+   crust_age   = "age.tif"       # optional: else from depth, as now
+   plate_id    = "plates.png"    # optional: else random growth, as now
+   continental = "continental.png"
+   thickness   = "thickness.tif"
+   [plates]                      # Euler poles by plate id; else random
+   1 = { lat = -1.2, lon = -127.5, deg_per_myr = 0.64 }
+   [life]
+   start = "none"                # none | primordial | snapshot
+   ```
+   A scenario may name a `.psnap` instead of rasters, so a played and saved
+   world can ship as a scenario.
+3. **One construction path.** Split `World::new` into `InitialFields`
+   (elevation plus optional plates, age, continental mask, thickness, plumes)
+   and `World::assemble(level, fields, params, seed)` (everything after the
+   noise: plates, climate spin-up, life). The noise generator becomes one
+   source of `InitialFields`. `Tectonics::from_fields` fills gaps with the
+   formulas `Tectonics::new` uses today. Resampling averages continuous
+   fields by area and takes the majority plate id.
+
+**Relaxing.** Real topography won't sit in balance with the sim's isostasy,
+flexure and climate. With `relax`, the loader freezes the plates, settles
+isostasy and flexure, and spins up climate, then reports how much each field
+moved. That drift is also a calibration test: Earth with Earth-default
+knobs should stay roughly Earth.
+
+**Snapshot → scenario exporter (testing tool).** It writes a snapshot's
+fields to scenario rasters plus a `scenario.toml` holding the knobs that
+differ from the defaults. Uses:
+- Round-trip test of the loader without external data: snapshot → scenario →
+  load at the same level → fields match within resampling error, and plate
+  ids and continental masks match except along boundaries.
+- Hand editing: export a played world, repaint a map, load it again.
+- Golden scenarios for regression tests.
+The importer and the exporter share the raster code.
+
+**Earth importer.** Rust, as a `sim` example or small tool crate: no second
+language. It writes scenario folders; the sim only reads rasters. Raw
+downloads stay out of git in `data/` (ignored); generated scenarios are
+committed if small.
+- First target: **relaxed Earth today with no life**. ETOPO 2022 elevation
+  (GeoTIFF), Bird PB2002 plates with NNR-MORVEL56 Euler poles (plain text),
+  crust age derived from depth at first (the Seton et al. 2020 grid is
+  netCDF; add it if a pure-Rust reader works), present-day knobs.
+- Later: past Earth (e.g. Pangaea at 250 Ma) from PALEOMAP elevation. Plate
+  ids there come from GPlates, whose reconstruction library (pygplates) is
+  Python-only; that is the one case that may justify a Python step, run
+  offline to write rasters.
+
+**Order of work.**
+1. Determinism harness: a state-hash test (two runs with one seed match; save at
+   step k, load and run to N matches an unbroken run).
+2. Snapshot save and load in `sim`.
+3. The `assemble` split, proven by hash to make the same worlds as before.
+4. Scenario format and loader, `Tectonics::from_fields`, relaxing, and the
+   snapshot → scenario exporter with its round-trip test.
+5. App: Save, Load and Open Scenario in `simthread`, an `rfd` file dialog,
+   optional autosave.
+6. Rust Earth importer and the "Earth today" scenario; check its drift.
 
 ## Map: zoom from globe to close-up
 
