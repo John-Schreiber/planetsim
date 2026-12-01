@@ -184,6 +184,7 @@ pub struct Stats {
     pub sea_level_m: f64,
 }
 
+#[derive(Clone)]
 pub struct World {
     pub mesh: Mesh,
     pub params: Params,
@@ -851,6 +852,13 @@ impl World {
         }
         self.soil_fertility = soil;
         self.sea_fertility = water;
+    }
+
+    /// Replace the hidden random streams (impacts, evolution). Forecast
+    /// branches use this so none of them follows the real timeline.
+    pub fn reseed(&mut self, seed: u64) {
+        self.rng = Rng::new(seed ^ 0x1a9_ac75);
+        self.life.reseed(seed);
     }
 
     /// Queue an impact for the next step: a random place if `pos` is None.

@@ -6,6 +6,7 @@ pub mod climate;
 pub mod climate_grid;
 pub mod erosion;
 pub mod evolution;
+pub mod forecast;
 pub mod geochem;
 pub mod gyre;
 pub mod impacts;

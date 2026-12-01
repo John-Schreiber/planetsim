@@ -31,6 +31,7 @@ pub struct GyreParams {
     pub relaxation: f64,
 }
 
+#[derive(Clone)]
 pub struct GyreSolver {
     pub level: u32,
     coarse: Mesh,

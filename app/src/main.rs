@@ -30,7 +30,9 @@ use sim::render::Layer;
 use sim::{Params, World};
 
 mod effects;
+mod fan;
 mod moon;
+mod raster;
 mod refine;
 mod tree;
 mod ui;
@@ -90,6 +92,13 @@ pub struct Frame {
     glow: Vec<f32>,
     /// Tree-of-life pixels when the panel is open.
     tree: Option<Vec<u8>>,
+    /// Forecast fan pixels and the numbers beside each row.
+    fan: Vec<u8>,
+    fan_labels: Vec<fan::RowLabel>,
+    /// When the shown forecast split from the real timeline, and whether a
+    /// new one is being computed.
+    forecast_from: Option<f64>,
+    forecasting: bool,
 }
 
 #[derive(Resource)]
@@ -256,6 +265,9 @@ const SHOWN_KNOBS: [&str; 7] = [
     "planet.impact_rate",
 ];
 
+/// How often a new forecast is started (one runs at a time).
+const FORECAST_EVERY: Duration = Duration::from_secs(4);
+
 /// Starting game speed, Myr per second.
 const DEFAULT_MYR_PER_S: f64 = 1.0;
 const MIN_TARGET_MYR_S: f64 = 0.05;
@@ -271,6 +283,30 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
     let mut target_myr_s = DEFAULT_MYR_PER_S;
     let (mut due, mut clock) = (0.0f64, Instant::now());
     let mut show_tree = false;
+    // Forecasts run on their own thread and thread pool, so the live
+    // planet keeps its pace. Each request carries a generation so results
+    // from before a restart are dropped.
+    let fparams = sim::forecast::ForecastParams::default();
+    let (req_tx, req_rx) = mpsc::channel::<(World, u64, u64)>();
+    let (res_tx, res_rx) = mpsc::channel::<(sim::forecast::Forecast, u64)>();
+    {
+        let fparams = fparams.clone();
+        thread::spawn(move || {
+            let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).max(2);
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("forecast pool");
+            while let Ok((w, seed, generation)) = req_rx.recv() {
+                let f = pool.install(|| sim::forecast::run(&w, &fparams, seed));
+                if res_tx.send((f, generation)).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    let (mut generation, mut forecast_seed) = (0u64, 0x5eed_f04e_ca57u64);
+    let mut forecast: Option<sim::forecast::Forecast> = None;
+    let mut forecasting = false;
+    let mut last_request = Instant::now() - Duration::from_secs(60);
+    let mut history: Vec<sim::forecast::Probe> = vec![world.probe()];
     let (mut last_publish, mut rate_clock, mut rate_steps, mut steps_per_sec) =
         (Instant::now() - Duration::from_secs(1), Instant::now(), 0u32, 0.0);
     loop {
@@ -306,6 +342,7 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                             let mut params = world.params.clone();
                             params.sea_level_m = 0.0;
                             world = World::new(level, seed, params);
+                            (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
                         Command::Strike(d, comet) => world.strike(None, d, comet),
                         Command::ShowTree(on) => show_tree = on,
@@ -316,6 +353,7 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                             params.climate = sim::climate::ClimateParams::default();
                             seed = seed.wrapping_add(1);
                             world = World::new(level, seed, params);
+                            (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
                     }
                 }
@@ -342,6 +380,32 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                 rate_steps += 1;
             } else {
                 thread::sleep(Duration::from_millis(2));
+            }
+        }
+        // History for the fans, every quarter Myr, the last 200 Myr.
+        if history.last().is_none_or(|p| world.time_yr / 1e6 - p.time_myr >= 0.25) {
+            history.push(world.probe());
+            let keep_from = world.time_yr / 1e6 - 200.0;
+            if history.first().is_some_and(|p| p.time_myr < keep_from) {
+                history.retain(|p| p.time_myr >= keep_from);
+            }
+        }
+        // Forecasts: collect results; ask for a fresh one every few seconds
+        // (and right after a change), one at a time.
+        while let Ok((f, g)) = res_rx.try_recv() {
+            forecasting = false;
+            if g == generation {
+                forecast = Some(f);
+            }
+        }
+        if dirty {
+            last_request = Instant::now() - Duration::from_secs(60);
+        }
+        if !forecasting && !paused && last_request.elapsed() >= FORECAST_EVERY {
+            forecast_seed = forecast_seed.wrapping_add(0x9e37_79b9);
+            if req_tx.send((world.clone(), forecast_seed, generation)).is_ok() {
+                forecasting = true;
+                last_request = Instant::now();
             }
         }
         if rate_clock.elapsed() >= Duration::from_secs(1) {
@@ -376,8 +440,13 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                 life: life_data(&world),
                 glow: sim::render::volcanic_glow(&world),
                 tree: None,
+                fan: Vec::new(),
+                fan_labels: Vec::new(),
+                forecast_from: forecast.as_ref().map(|f| f.start_myr),
+                forecasting,
             };
             let mut frame = frame;
+            (frame.fan, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);
             if show_tree {
                 let (px, rows) = tree::draw(&world, ui::TREE_W, ui::TREE_H);
                 frame.tree = Some(px);
@@ -443,7 +512,7 @@ fn main() {
         .insert_resource(LevelArg(level))
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
-        .add_systems(Startup, (setup, ui::spawn_ui, moon::spawn_moon))
+        .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon))
         .init_resource::<ui::Latest>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlowMaterial>::default())
@@ -554,6 +623,9 @@ fn controls(
     }
     if keys.just_pressed(KeyCode::KeyH) {
         ui_state.help = !ui_state.help;
+    }
+    if keys.just_pressed(KeyCode::KeyK) {
+        ui_state.knobs = !ui_state.knobs;
     }
     if keys.just_pressed(KeyCode::Tab) {
         ui_state.tree = !ui_state.tree;
@@ -902,5 +974,6 @@ fn apply_frame(
     if let Some(px) = frame.tree.take() {
         ui::update_tree_image(&ui_state, &mut images, px);
     }
+    ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan));
     latest.0 = Some(frame);
 }

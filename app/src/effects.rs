@@ -7,6 +7,25 @@ use bevy::shader::ShaderRef;
 
 use crate::{Globe, Sun, to_bevy};
 
+// ---------------------------------------------------------------- shaders
+
+/// Shaders that share `noise.wgsl`. Plain WGSL assets get no `#import`
+/// processing in Bevy 0.20, so the noise source is prepended here and the
+/// result registered under a fixed handle. (Built in: edit, then rebuild.)
+pub const GLOBE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("5b0c4f4e-6c3e-4a8e-9a57-2f1e0d6c9b11");
+pub const GLOW_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8d2a7b39-1f64-4c0e-b6a2-73e5c4d1a822");
+const NOISE_WGSL: &str = include_str!("../assets/shaders/noise.wgsl");
+
+pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
+    for (handle, body, path) in [
+        (GLOBE_SHADER, include_str!("../assets/shaders/globe.wgsl"), "shaders/globe.wgsl"),
+        (GLOW_SHADER, include_str!("../assets/shaders/nightglow.wgsl"), "shaders/nightglow.wgsl"),
+    ] {
+        let _ = shaders.insert(&handle, bevy::shader::Shader::from_wgsl(format!("{NOISE_WGSL}
+{body}"), path));
+    }
+}
+
 // ------------------------------------------------------------- atmosphere
 
 #[derive(Clone, Debug, ShaderType)]
@@ -120,7 +139,7 @@ impl Default for GlobeMaterial {
 
 impl Material for GlobeMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/globe.wgsl".into()
+        ShaderRef::Handle(GLOBE_SHADER)
     }
 }
 
@@ -157,7 +176,7 @@ pub struct GlowMaterial {
 
 impl Material for GlowMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/nightglow.wgsl".into()
+        ShaderRef::Handle(GLOW_SHADER)
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
@@ -179,7 +198,7 @@ pub fn update_glow(
     if let Some(mut m) = materials.get_mut(&glow.material) {
         m.data.sun = sun.translation.normalize_or_zero().extend(0.0);
         // Above 1 so the hottest spots bloom.
-        m.data.params = Vec4::new(4.0, if glow.day_night { 1.0 } else { 0.0 }, 0.0, 0.0);
+        m.data.params = Vec4::new(3.0, if glow.day_night { 1.0 } else { 0.0 }, 0.0, 0.0);
     }
 }
 

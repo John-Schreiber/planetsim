@@ -50,6 +50,7 @@ pub fn to_lon_lat(p: V3) -> (f64, f64) {
 /// Triangle containing a point, with barycentric-style weights summing to 1.
 pub type Located = ([u32; 3], [f64; 3]);
 
+#[derive(Clone)]
 pub struct Mesh {
     pub level: u32,
     pub pos: Vec<V3>,

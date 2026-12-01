@@ -523,6 +523,7 @@ pub struct LifeTotals {
     pub discovered: u32,
 }
 
+#[derive(Clone)]
 pub struct Evolution {
     pub mesh: Mesh,
     /// Terrain cell → region.
@@ -694,6 +695,11 @@ impl Evolution {
             self.ecology(p, 0.5, env.o2_bar);
         }
         self.feedbacks(p);
+    }
+
+    /// Replace the random stream (forecast branches).
+    pub fn reseed(&mut self, seed: u64) {
+        self.rng = Rng::new(seed ^ 0x11fe_5eed);
     }
 
     /// A generated name in this world's phonology.

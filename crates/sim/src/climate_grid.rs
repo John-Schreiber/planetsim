@@ -31,6 +31,7 @@ pub struct ClimateFields {
     pub itcz_deg: f64,
 }
 
+#[derive(Clone)]
 pub struct ClimateGrid {
     pub mesh: Mesh,
     pub climate: Climate,

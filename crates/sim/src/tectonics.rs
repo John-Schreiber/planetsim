@@ -280,6 +280,7 @@ pub struct Plume {
     pub drift_axis: V3,
 }
 
+#[derive(Clone)]
 pub struct Plate {
     /// Angular velocity vector, rad/yr (axis = Euler pole).
     pub omega: V3,
@@ -315,6 +316,7 @@ pub enum Boundary {
     IslandArc = 4,
 }
 
+#[derive(Clone)]
 pub struct Tectonics {
     pub plates: Vec<Plate>,
     pub plate: Vec<u16>,

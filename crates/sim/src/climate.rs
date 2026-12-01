@@ -486,6 +486,7 @@ fn sample(s: &Stencil, f: &[f64]) -> f64 {
     s.1[0] * f[s.0[0] as usize] + s.1[1] * f[s.0[1] as usize] + s.1[2] * f[s.0[2] as usize]
 }
 
+#[derive(Clone)]
 pub struct Climate {
     /// Annual-mean surface air temperature, °C.
     pub temperature_c: Vec<f64>,

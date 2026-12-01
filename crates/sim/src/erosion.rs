@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use crate::mesh::Mesh;
 
 /// Drainage network for the current surface.
+#[derive(Clone)]
 pub struct Flow {
     /// Steepest-descent receiver of each cell; a cell that drains nowhere
     /// (ocean, or a base cell) is its own receiver.

@@ -2,7 +2,7 @@
 //! Neon, labels dim and values bright.
 //!
 //!   top centre   time, speed, layer, seed
-//!   left         Planet (climate, sea, air, carbon) and Knobs
+//!   left         Planet (climate, sea, air, carbon), Forecast fans, Knobs (K)
 //!   right        Life (lineages, biomass, gases, most abundant) and Events
 //!   bottom       key help (H hides it)
 //!   bottom right tree of life (Tab shows it)
@@ -56,7 +56,9 @@ pub struct UiFonts {
 pub struct UiState {
     pub help: bool,
     pub tree: bool,
+    pub knobs: bool,
     tree_image: Handle<Image>,
+    fan_image: Handle<Image>,
 }
 
 /// The latest frame's small fields (big arrays already taken by the globe).
@@ -83,6 +85,9 @@ pub struct LifeData {
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum Body {
     TimeBar,
+    /// Label beside forecast row k.
+    FanRow(u8),
+    FanStatus,
     Planet,
     Knobs,
     Life,
@@ -93,6 +98,9 @@ pub enum Body {
 
 #[derive(Component)]
 pub struct HelpPanel;
+
+#[derive(Component)]
+pub struct KnobsPanel;
 
 #[derive(Component)]
 pub struct TreePanel;
@@ -106,13 +114,17 @@ pub fn spawn_ui(mut commands: Commands, assets: Res<AssetServer>, mut images: Re
         regular: assets.load("fonts/MonaspaceNeon-Regular.otf"),
         bold: assets.load("fonts/MonaspaceNeon-SemiBold.otf"),
     };
-    let tree_image = images.add(Image::new(
-        Extent3d { width: TREE_W, height: TREE_H, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        vec![0; (TREE_W * TREE_H * 4) as usize],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    ));
+    let mut canvas = |w: u32, h: u32| {
+        images.add(Image::new(
+            Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            vec![0; (w * h * 4) as usize],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        ))
+    };
+    let tree_image = canvas(TREE_W, TREE_H);
+    let fan_image = canvas(crate::fan::FAN_W, crate::fan::FAN_H);
 
     let panel = |width: f32| {
         (
@@ -168,7 +180,30 @@ pub fn spawn_ui(mut commands: Commands, assets: Res<AssetServer>, mut images: Re
                 p.spawn(heading("PLANET"));
                 p.spawn(body(Body::Planet));
             });
-            col.spawn(panel(350.0)).with_children(|p| {
+            col.spawn(panel(350.0 + 120.0)).with_children(|p| {
+                p.spawn(heading("FORECAST"));
+                p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
+                    row.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(150.0), ..default() }).with_children(|labels| {
+                        for k in 0..crate::fan::ROWS.len() {
+                            labels
+                                .spawn(Node { height: Val::Px(crate::fan::ROW_H as f32), ..default() })
+                                .with_children(|cell| {
+                                    cell.spawn(body(Body::FanRow(k as u8)));
+                                });
+                        }
+                    });
+                    row.spawn((
+                        ImageNode::new(fan_image.clone()),
+                        Node {
+                            width: Val::Px(crate::fan::FAN_W as f32),
+                            height: Val::Px(crate::fan::FAN_H as f32),
+                            ..default()
+                        },
+                    ));
+                });
+                p.spawn(body(Body::FanStatus));
+            });
+            col.spawn((KnobsPanel, panel(350.0))).with_children(|p| {
                 p.spawn(heading("KNOBS"));
                 p.spawn(body(Body::Knobs));
             });
@@ -236,7 +271,7 @@ pub fn spawn_ui(mut commands: Commands, assets: Res<AssetServer>, mut images: Re
             });
         });
 
-    commands.insert_resource(UiState { help: true, tree: false, tree_image });
+    commands.insert_resource(UiState { help: true, tree: false, knobs: false, tree_image, fan_image });
     commands.insert_resource(fonts);
 }
 
@@ -245,6 +280,18 @@ type Spans = Vec<(String, Color)>;
 fn kv(s: &mut Spans, label: &str, value: String) {
     s.push((format!("{label:<10}"), dim()));
     s.push((format!("{value}\n"), bright()));
+}
+
+/// Three significant digits at most, for tight columns.
+fn short(x: f64) -> String {
+    let a = x.abs();
+    if a >= 100.0 {
+        format!("{x:.0}")
+    } else if a >= 10.0 {
+        format!("{x:.1}")
+    } else {
+        format!("{x:.2}")
+    }
 }
 
 fn sig(x: f64) -> String {
@@ -270,10 +317,14 @@ pub fn update_ui(
     globe: Res<crate::Globe>,
     day: Res<crate::DayNight>,
     bodies: Query<(Entity, &Body)>,
-    mut help: Query<&mut Node, (With<HelpPanel>, Without<TreePanel>, Without<EventsPanel>)>,
-    mut tree: Query<&mut Node, (With<TreePanel>, Without<HelpPanel>, Without<EventsPanel>)>,
-    mut events: Query<&mut Node, (With<EventsPanel>, Without<HelpPanel>, Without<TreePanel>)>,
+    mut help: Query<&mut Node, (With<HelpPanel>, Without<TreePanel>, Without<EventsPanel>, Without<KnobsPanel>)>,
+    mut tree: Query<&mut Node, (With<TreePanel>, Without<HelpPanel>, Without<EventsPanel>, Without<KnobsPanel>)>,
+    mut events: Query<&mut Node, (With<EventsPanel>, Without<HelpPanel>, Without<TreePanel>, Without<KnobsPanel>)>,
+    mut knobs: Query<&mut Node, (With<KnobsPanel>, Without<HelpPanel>, Without<TreePanel>, Without<EventsPanel>)>,
 ) {
+    if let Ok(mut n) = knobs.single_mut() {
+        n.display = if state.knobs { Display::Flex } else { Display::None };
+    }
     if let Ok(mut n) = events.single_mut() {
         n.display = if state.tree { Display::None } else { Display::Flex };
     }
@@ -316,6 +367,29 @@ pub fn update_ui(
                 kv(&mut sp, "impacts", format!("{}   comet water {:.0} m", f.impacts, f.comet_water_m));
                 let shown = crate::shown_exaggeration(exaggeration.0, &orbit);
                 kv(&mut sp, "view", format!("{:.0} km up   relief ×{:.1}", orbit.altitude * globe.radius_m / 1000.0, shown));
+            }
+            Body::FanRow(k) => {
+                let series = &sim::forecast::SERIES[crate::fan::ROWS[k as usize]];
+                if let Some(l) = f.fan_labels.get(k as usize) {
+                    sp.push((format!("{}\n", series.name), dim()));
+                    sp.push((format!("{} {}\n", sig(l.now), series.units), bright()));
+                    if let Some([mid, lo, hi]) = l.ahead {
+                        sp.push((format!("→{} ", short(mid)), hex(0x9fb57a)));
+                        sp.push((format!("{}–{}", short(lo), short(hi)), dim()));
+                    }
+                }
+            }
+            Body::FanStatus => {
+                let horizon = sim::forecast::ForecastParams::default();
+                match f.forecast_from {
+                    Some(t) => {
+                        sp.push((format!("{} futures, {:.0} Myr ahead, from {:.1} Myr", horizon.branches, horizon.horizon_myr, t), dim()));
+                    }
+                    None => sp.push(("no forecast yet".into(), dim())),
+                }
+                if f.forecasting {
+                    sp.push(("   computing…".into(), fg()));
+                }
             }
             Body::Knobs => {
                 for (k, v) in &f.knobs {
@@ -368,6 +442,7 @@ pub fn update_ui(
                     ("- =", "relief"),
                     ("O", "spin"),
                     ("Z", "reset view"),
+                    ("K", "knobs"),
                     ("H", "hide help"),
                 ];
                 for (k, what) in keys {
@@ -400,6 +475,13 @@ pub fn update_ui(
 /// Copy the tree raster into its image.
 pub fn update_tree_image(state: &UiState, images: &mut Assets<Image>, rgba: Vec<u8>) {
     if let Some(mut img) = images.get_mut(&state.tree_image) {
+        img.data = Some(rgba);
+    }
+}
+
+/// Copy the forecast raster into its image.
+pub fn update_fan_image(state: &UiState, images: &mut Assets<Image>, rgba: Vec<u8>) {
+    if let Some(mut img) = images.get_mut(&state.fan_image) {
         img.data = Some(rgba);
     }
 }

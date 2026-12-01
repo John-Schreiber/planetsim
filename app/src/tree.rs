@@ -7,58 +7,13 @@
 use sim::World;
 use sim::evolution::EventKind;
 
-pub struct Raster {
-    w: usize,
-    h: usize,
-    px: Vec<u8>,
-}
+use crate::raster::{Raster, Rgb, hex};
 
-impl Raster {
-    fn new(w: usize, h: usize) -> Self {
-        Raster { w, h, px: vec![0; w * h * 4] }
-    }
-
-    /// Blend a colour (sRGB 0–255) over a pixel.
-    fn put(&mut self, x: i32, y: i32, c: [u8; 3], a: f32) {
-        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
-            return;
-        }
-        let i = (y as usize * self.w + x as usize) * 4;
-        let p = &mut self.px[i..i + 4];
-        for k in 0..3 {
-            p[k] = (p[k] as f32 * (1.0 - a) + c[k] as f32 * a) as u8;
-        }
-        p[3] = (p[3] as f32 + (255.0 - p[3] as f32) * a) as u8;
-    }
-
-    fn hline(&mut self, x0: i32, x1: i32, y: i32, thick: i32, c: [u8; 3], a: f32) {
-        for dy in 0..thick.max(1) {
-            for x in x0..=x1.max(x0) {
-                self.put(x, y + dy - thick / 2, c, a);
-            }
-        }
-    }
-
-    fn vline(&mut self, x: i32, y0: i32, y1: i32, c: [u8; 3], a: f32) {
-        for y in y0.min(y1)..=y0.max(y1) {
-            self.put(x, y, c, a);
-        }
-    }
-
-    fn dot(&mut self, x: i32, y: i32, c: [u8; 3]) {
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                self.put(x + dx, y + dy, c, if dx == 0 || dy == 0 { 1.0 } else { 0.5 });
-            }
-        }
-    }
-}
-
-const DIM: [u8; 3] = [0x80, 0x65, 0x3f];
-const LINE: [u8; 3] = [0x33, 0x28, 0x1a];
-const AMBER: [u8; 3] = [0xe0, 0xb9, 0x7c];
-const SAGE: [u8; 3] = [0x9c, 0x9f, 0x5e];
-const RED: [u8; 3] = [0xc9, 0x69, 0x4a];
+const DIM: Rgb = hex(0x80653f);
+const LINE: Rgb = hex(0x33281a);
+const AMBER: Rgb = hex(0xe0b97c);
+const SAGE: Rgb = hex(0x9c9f5e);
+const RED: Rgb = hex(0xc9694a);
 
 /// Draw the tree; returns the pixels (RGBA8, sRGB) and the row count.
 pub fn draw(world: &World, w: u32, h: u32) -> (Vec<u8>, usize) {
@@ -116,7 +71,7 @@ pub fn draw(world: &World, w: u32, h: u32) -> (Vec<u8>, usize) {
         let c = match ev.kind {
             EventKind::Innovation => AMBER,
             EventKind::Convergence => SAGE,
-            EventKind::Milestone => [0xf0, 0xe8, 0xd8],
+            EventKind::Milestone => hex(0xf0e8d8),
             EventKind::MassExtinction => continue,
         };
         r.dot(x_of(ev.time_myr), y_of(*row), c);
