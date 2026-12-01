@@ -388,6 +388,7 @@ knobs! {
     "life.loss": evolution.loss_per_myr, "1/Myr", [0.0, 100.0], Life, "Trait loss per lineage per Myr, scaled by the trait's upkeep, when nothing pushes to keep it.";
     "life.loss_pressure": evolution.loss_pressure, "", [1e-6, 100.0], Life, "Pressure that halves the chance of losing a trait.";
     "life.disease": evolution.disease_per_myr, "1/Myr", [0.0, 100.0], Life, "Disease mortality of a lineage that holds all of its habitat's biomass in a region.";
+    "life.reef_cover": evolution.reef_cover, "", [0.0, 100.0], Life, "Reef cover per unit density of shelled sea life (feeds reef coasts).";
     "life.disease_exponent": evolution.disease_exponent, "", [0.0, 10.0], Life, "How sharply disease falls with a lineage's share of its region.";
     // ---------------------------------------------------------------- Coast
     "coast.wave_wind": coast.wave_wind_m_s, "m/s", [0.1, 100.0], Surface, "Onshore wind over open water that counts as high wave energy.";

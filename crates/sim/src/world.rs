@@ -442,6 +442,7 @@ impl World {
 
     /// Reclassify the shoreline from the current climate, rivers and relief.
     pub fn update_coast(&mut self) {
+        let reef = self.life.reef_life(&self.params.evolution);
         let input = crate::coast::CoastInputs {
             mesh: &self.mesh,
             elevation: &self.elevation,
@@ -453,7 +454,7 @@ impl World {
             discharge: &self.flow.discharge,
             receiver: &self.flow.receiver,
             vegetation: &self.climate.vegetation,
-            reef_life: None,
+            reef_life: Some(&reef),
         };
         self.coast = crate::coast::classify(&self.params.coast, &input);
     }

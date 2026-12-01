@@ -210,6 +210,9 @@ pub struct EvolutionParams {
     /// Monocultures crash; diverse regions barely notice.
     pub disease_per_myr: f64,
     pub disease_exponent: f64,
+    /// Reef cover (0–1) per unit density of shelled sea life:
+    /// cover = 1 − exp(−reef_cover × density). Feeds the coast classifier.
+    pub reef_cover: f64,
     /// Per-innovation upkeep and rarity (knobs `life.trait.<slug>.*`),
     /// defaulting to the innovation table.
     pub trait_upkeep: [f64; INNOVATIONS],
@@ -299,6 +302,7 @@ impl Default for EvolutionParams {
             loss_pressure: 0.2,
             disease_per_myr: 0.5,
             disease_exponent: 2.0,
+            reef_cover: 4.0,
             trait_upkeep: std::array::from_fn(|k| TREE[k].upkeep),
             trait_rarity: std::array::from_fn(|k| TREE[k].rarity),
         }
@@ -866,6 +870,24 @@ impl Evolution {
         }
         let order = self.taxon_at(genus, Rank::Order);
         self.found_taxa(Rank::Family, Some(order), energy)
+    }
+
+    /// Reef-building life per terrain cell, 0–1: the density of shelled
+    /// (`Armor`) sea lineages in the cell's region, saturating. The coast
+    /// classifier turns it into reef coasts where the water is warm,
+    /// shallow and clear.
+    pub fn reef_life(&self, p: &EvolutionParams) -> Vec<f64> {
+        let mut density = vec![0.0; self.mesh.len()];
+        for l in &self.lineages {
+            if l.habitat != Habitat::Sea || effects_of(l.innov) & Effect::Armor.bit() == 0 {
+                continue;
+            }
+            for (d, &x) in density.iter_mut().zip(&l.pop) {
+                *d += x as f64;
+            }
+        }
+        let cover: Vec<f64> = density.iter().map(|&d| 1.0 - (-p.reef_cover * d).exp_d()).collect();
+        self.owner.iter().map(|&r| cover[r as usize]).collect()
     }
 
     /// A lineage's description with its place in the taxonomy:
@@ -2149,6 +2171,29 @@ mod tests {
         assert_eq!(evo.divergence(3, 1), 60.0);
         assert_eq!(evo.divergence(3, 2), 10.0);
         assert_eq!(evo.divergence(2, 0), 40.0);
+    }
+
+    /// Reef life comes from shelled sea lineages only, saturates, and is
+    /// spread to terrain cells through their regions.
+    #[test]
+    fn reef_life_from_shelled_sea_life() {
+        let (fine, mut evo) = world_like(4);
+        let p = EvolutionParams::default();
+        let shelled = bit(RESPIRATION) | bit(MULTICELLULAR) | bit(HARD_PARTS);
+        let mut reef = lineage(&mut evo, Habitat::Sea, Energy::Hetero, shelled);
+        let mut land = lineage(&mut evo, Habitat::Land, Energy::Hetero, shelled);
+        let mut soft = lineage(&mut evo, Habitat::Sea, Energy::Hetero, bit(RESPIRATION) | bit(MULTICELLULAR));
+        reef.pop[2] = 0.5;
+        land.pop[3] = 5.0;
+        soft.pop[4] = 5.0;
+        evo.lineages = vec![reef, land, soft];
+        let r = evo.reef_life(&p);
+        assert_eq!(r.len(), fine.len());
+        let cell_in = |region: u32| r[evo.owner.iter().position(|&o| o == region).unwrap()];
+        let expect = 1.0 - (-p.reef_cover * 0.5).exp_d();
+        assert!((cell_in(2) - expect).abs() < 1e-12);
+        assert_eq!(cell_in(3), 0.0, "land life builds no reefs");
+        assert_eq!(cell_in(4), 0.0, "soft-bodied sea life builds no reefs");
     }
 
     /// Unneeded traits with upkeep get lost; traits others depend on, and
