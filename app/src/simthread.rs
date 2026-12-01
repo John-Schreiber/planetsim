@@ -372,7 +372,7 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
             .lineages
             .iter()
             .max_by(|a, b| a.biomass.total_cmp(&b.biomass))
-            .map(|l| l.describe(&life.attractors)),
+            .map(|l| life.describe(l)),
         events: life.events.iter().rev().take(9).rev().map(|e| (e.time_myr, e.kind, e.text.clone())).collect(),
         tree_rows: 0,
     }

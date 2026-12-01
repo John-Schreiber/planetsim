@@ -90,7 +90,7 @@ fn main() {
             l.t_tol,
             l.habitat,
             l.energy,
-            l.describe(&world.life.attractors)
+            world.life.describe(l)
         );
     }
     let producers = ranked.iter().filter(|l| l.energy != Energy::Hetero).count();
