@@ -169,7 +169,9 @@ pub fn update_flow(mut flow: ResMut<FlowField>, globe: Res<Globe>, time: Res<Tim
         _ => (0.12, Color::srgba(0.4, 1.0, 1.0, 0.95)),
     };
     let dt = time.delta_secs().min(0.1) as f64;
-    let radius = 1.02;
+    // Particles skim just above the shown ground.
+    let relief = globe.shown_exaggeration / globe.radius_m;
+    let has_elevation = globe.elevation.len() == topo.len();
     for idx in 0..flow.particles.len() {
         let mut pt = flow.particles[idx];
         pt.cell = topo.nearest(pt.pos, pt.cell);
@@ -184,6 +186,8 @@ pub fn update_flow(mut flow: ResMut<FlowField>, globe: Res<Globe>, time: Res<Tim
         // Streak along the flow, length ∝ speed.
         let tail = sim::mesh::normalize([0, 1, 2].map(|d| pt.pos[d] - vel[d] * k * 0.6));
         let fade = (1.0 - (2.0 * pt.age / pt.life - 1.0).abs()).clamp(0.0, 1.0);
+        let ground = if has_elevation { relief * (globe.elevation[c] - globe.sea_level).max(0.0) } else { 0.0 };
+        let radius = 1.003 + ground;
         gizmos.line(to_bevy(tail) * radius, to_bevy(pt.pos) * radius, color.with_alpha(color.alpha() * fade));
         pt.pos = next;
         pt.age += dt as f32;

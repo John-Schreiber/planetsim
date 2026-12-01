@@ -54,8 +54,8 @@ enum Command {
 struct Frame {
     time_myr: f64,
     seed: u32,
-    sea_level: f32,
-    elevation: Vec<f32>,
+    pub sea_level: f32,
+    pub elevation: Vec<f32>,
     colors: Vec<[f32; 3]>,
     stats: sim::Stats,
     plates: usize,
@@ -84,18 +84,49 @@ struct Link {
 }
 
 #[derive(Resource)]
-struct Globe {
-    mesh: Handle<Mesh>,
-    topology: sim::mesh::Mesh,
-    radius_m: f32,
+pub struct Globe {
+    pub mesh: Handle<Mesh>,
+    pub topology: sim::mesh::Mesh,
+    pub radius_m: f32,
+    /// Latest elevation and sea level, kept so the shape can be rebuilt when
+    /// the zoom changes the relief exaggeration.
+    pub elevation: Vec<f32>,
+    pub sea_level: f32,
+    /// Exaggeration the mesh was last built with.
+    pub shown_exaggeration: f32,
 }
 
+/// Camera around the globe (radius 1). Zoom is in altitude above the surface
+/// and eases toward its target in log space, so each scroll notch moves the
+/// same fraction of the way down whether in orbit or skimming the surface.
 #[derive(Resource)]
 struct Orbit {
     yaw: f32,
     pitch: f32,
-    distance: f32,
+    altitude: f32,
+    target_altitude: f32,
     spin: bool,
+}
+
+const MIN_ALTITUDE: f32 = 0.004;
+const MAX_ALTITUDE: f32 = 7.0;
+/// Altitudes over which the view changes from globe to close-up.
+const GLOBE_ALTITUDE: f32 = 2.0;
+const CLOSE_ALTITUDE: f32 = 0.03;
+
+impl Orbit {
+    /// 0 at globe view, 1 close to the surface.
+    fn closeness(&self) -> f32 {
+        let t = (GLOBE_ALTITUDE / self.altitude).ln() / (GLOBE_ALTITUDE / CLOSE_ALTITUDE).ln();
+        t.clamp(0.0, 1.0)
+    }
+}
+
+/// Relief exaggeration shown at this zoom: the globe view is nearly true to
+/// scale (a round planet); close up, relief is exaggerated by the full knob.
+fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
+    let t = orbit.closeness();
+    base * (0.15 + 0.85 * t * t)
 }
 
 #[derive(Component)]
@@ -219,14 +250,17 @@ fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.04)))
         .insert_resource(Link { tx, frame })
-        .insert_resource(Orbit { yaw: 0.0, pitch: 0.3, distance: 3.2, spin: true })
+        .insert_resource(Orbit { yaw: 0.0, pitch: 0.3, altitude: 2.2, target_altitude: 2.2, spin: true })
         .insert_resource(LevelArg(level))
         .insert_resource(Exaggeration(15.0))
         .add_systems(Startup, setup)
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
-        .add_systems(Update, (controls, orbit_camera, apply_frame, effects::update_atmosphere, effects::update_flow))
+        .add_systems(
+            Update,
+            (controls, orbit_camera, apply_frame, reshape_globe, effects::update_atmosphere, effects::update_flow).chain(),
+        )
         .run();
 }
 
@@ -256,7 +290,14 @@ fn setup(
         MeshMaterial3d(materials.add(StandardMaterial { perceptual_roughness: 0.9, ..default() })),
         Transform::default(),
     ));
-    commands.insert_resource(Globe { mesh: handle, topology, radius_m: 6.371e6 });
+    commands.insert_resource(Globe {
+        mesh: handle,
+        topology,
+        radius_m: 6.371e6,
+        elevation: Vec::new(),
+        sea_level: 0.0,
+        shown_exaggeration: 0.0,
+    });
 
     commands.spawn((Camera3d::default(), Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y)));
     commands.spawn((
@@ -355,21 +396,49 @@ fn orbit_camera(
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
-    mut camera: Query<&mut Transform, (With<Camera3d>, Without<Sun>)>,
+    globe: Res<Globe>,
+    mut camera: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Sun>)>,
     mut sun: Query<&mut Transform, (With<Sun>, Without<Camera3d>)>,
 ) {
+    let dt = time.delta_secs();
+    // Pan speed follows altitude, so a drag moves the ground under the cursor
+    // about the same amount at any zoom.
+    let pan = 0.005 * orbit.altitude.min(1.0).max(0.02);
     if buttons.pressed(MouseButton::Left) {
-        orbit.yaw -= motion.delta.x * 0.005;
-        orbit.pitch = (orbit.pitch + motion.delta.y * 0.005).clamp(-1.5, 1.5);
+        orbit.yaw -= motion.delta.x * pan;
+        orbit.pitch = (orbit.pitch + motion.delta.y * pan).clamp(-1.55, 1.55);
     } else if orbit.spin {
-        orbit.yaw += time.delta_secs() * 0.05;
+        orbit.yaw += dt * 0.05 * orbit.altitude.min(1.0);
     }
-    orbit.distance = (orbit.distance * (1.0 - scroll.delta.y * 0.08)).clamp(1.15, 8.0);
+    if scroll.delta.y != 0.0 {
+        orbit.target_altitude =
+            (orbit.target_altitude * (-scroll.delta.y * 0.18).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+    }
+    // Ease toward the target in log space.
+    let ease = 1.0 - (-dt * 8.0).exp();
+    orbit.altitude = (orbit.altitude.ln() + (orbit.target_altitude.ln() - orbit.altitude.ln()) * ease).exp();
+
     let rot = Quat::from_rotation_y(orbit.yaw) * Quat::from_rotation_x(-orbit.pitch);
-    let eye = rot * Vec3::new(0.0, 0.0, orbit.distance);
-    let cam = Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);
-    if let Ok(mut t) = camera.single_mut() {
-        *t = cam;
+    let out = rot * Vec3::Z;
+    let north = rot * Vec3::Y;
+    // Altitude is above the shown ground under the camera.
+    let ground = if globe.elevation.is_empty() {
+        0.0
+    } else {
+        let sim_dir = [out.x as f64, -out.z as f64, out.y as f64];
+        let c = globe.topology.nearest_fast(sim_dir) as usize;
+        globe.shown_exaggeration / globe.radius_m * (globe.elevation[c] - globe.sea_level).max(0.0)
+    };
+    let eye = out * (1.0 + ground + orbit.altitude);
+    // Close to the ground the view tilts up toward the horizon.
+    let tilt = 1.2 * orbit.closeness().powf(1.5);
+    let look = -out * tilt.cos() + north * tilt.sin();
+    let up = north * tilt.cos() + out * tilt.sin();
+    if let Ok((mut t, mut projection)) = camera.single_mut() {
+        *t = Transform::from_translation(eye).looking_to(look, up);
+        if let Projection::Perspective(p) = projection.as_mut() {
+            p.near = (orbit.altitude * 0.02).clamp(1e-5, 0.1);
+        }
     }
     // Light from over the viewer's shoulder, so the visible side is lit.
     if let Ok(mut t) = sun.single_mut() {
@@ -383,28 +452,28 @@ fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-fn apply_frame(
-    link: Res<Link>,
-    globe: Res<Globe>,
+/// Rebuild the globe's shape when new elevation arrives or the zoom changes
+/// the shown relief by more than a few percent.
+fn reshape_globe(
+    mut globe: ResMut<Globe>,
     exaggeration: Res<Exaggeration>,
+    orbit: Res<Orbit>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut hud: Query<&mut Text, With<Hud>>,
-    mut flow: ResMut<FlowField>,
-    mut shell: ResMut<AtmosphereShell>,
 ) {
-    let Some(mut frame) = link.frame.lock().expect("frame lock").take() else { return };
-    flow.wind = std::mem::take(&mut frame.wind);
-    flow.current = std::mem::take(&mut frame.current);
-    flow.land = std::mem::take(&mut frame.land);
-    shell.pressure_bar = frame.pressure_bar as f32;
+    let x = shown_exaggeration(exaggeration.0, &orbit);
+    let last = globe.shown_exaggeration;
+    if globe.elevation.is_empty() || (last > 0.0 && (x / last - 1.0).abs() < 0.03) {
+        return;
+    }
+    globe.shown_exaggeration = x;
     let topo = &globe.topology;
-    let k = exaggeration.0 / globe.radius_m;
+    let k = x / globe.radius_m;
     // The sea surface is the sphere; land stands above it.
     let positions: Vec<Vec3> = topo
         .pos
         .iter()
-        .zip(&frame.elevation)
-        .map(|(&p, &h)| to_bevy(p) * (1.0 + k * (h - frame.sea_level).max(0.0)))
+        .zip(&globe.elevation)
+        .map(|(&p, &h)| to_bevy(p) * (1.0 + k * (h - globe.sea_level).max(0.0)))
         .collect();
     let mut normals = vec![Vec3::ZERO; positions.len()];
     for t in &topo.tris {
@@ -420,6 +489,28 @@ fn apply_frame(
             Mesh::ATTRIBUTE_NORMAL,
             normals.iter().map(|n| n.normalize_or_zero().to_array()).collect::<Vec<_>>(),
         );
+    }
+}
+
+fn apply_frame(
+    link: Res<Link>,
+    mut globe: ResMut<Globe>,
+    exaggeration: Res<Exaggeration>,
+    orbit: Res<Orbit>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut hud: Query<&mut Text, With<Hud>>,
+    mut flow: ResMut<FlowField>,
+    mut shell: ResMut<AtmosphereShell>,
+) {
+    let Some(mut frame) = link.frame.lock().expect("frame lock").take() else { return };
+    flow.wind = std::mem::take(&mut frame.wind);
+    flow.current = std::mem::take(&mut frame.current);
+    flow.land = std::mem::take(&mut frame.land);
+    shell.pressure_bar = frame.pressure_bar as f32;
+    globe.elevation = std::mem::take(&mut frame.elevation);
+    globe.sea_level = frame.sea_level;
+    globe.shown_exaggeration = 0.0; // new shape: rebuild
+    if let Some(mut mesh) = meshes.get_mut(&globe.mesh) {
         mesh.insert_attribute(
             Mesh::ATTRIBUTE_COLOR,
             frame
@@ -435,7 +526,7 @@ fn apply_frame(
         let knobs: String = frame.knobs.iter().map(|(k, v)| format!("\n  {k} = {v:.4}")).collect();
         **text = format!(
             "t = {:.1} Myr{}   {:.0} steps/s ({:.1} Myr/s, batch {})   seed {}\n\
-             layer {:?}   plates {}   relief x{:.0}\n\
+             layer {:?}   plates {}   relief x{:.1} (x{:.0} close up)   altitude {:.0} km\n\
              T {:.1} C   sea level {:+.0} m   land {:.1} %   mean land {:.0} m   peak {:.0} m   lakes {:.1} %   land rain {:.2} m/yr\n\
              impacts {}   comet water {:.0} m global layer\n\
              air {:.3} bar   CO2 {:.0} ubar   outgassing x{:.2}  weathering x{:.2}   mantle vigor {:.2}\n\
@@ -450,7 +541,9 @@ fn apply_frame(
             frame.seed,
             frame.layer,
             frame.plates,
+            shown_exaggeration(exaggeration.0, &orbit),
             exaggeration.0,
+            orbit.altitude * globe.radius_m / 1000.0,
             s.global_mean_temp_c,
             s.sea_level_m,
             100.0 * s.land_fraction,
