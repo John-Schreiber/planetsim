@@ -32,6 +32,42 @@ fn report(world: &World) {
         s.global_mean_temp_c,
         s.mean_land_precip_m_yr,
     );
+    let (mut age_sum, mut ocean_n) = (0.0, 0usize);
+    for i in 0..world.mesh.len() {
+        if !world.plates.continental[i] {
+            age_sum += world.plates.age_myr[i];
+            ocean_n += 1;
+        }
+    }
+    println!("    sea level {:+.0} m, mean ocean-floor age {:.0} Myr", s.sea_level_m, age_sum / ocean_n.max(1) as f64);
+    let speeds: Vec<f64> = world
+        .plates
+        .plates
+        .iter()
+        .filter(|p| !p.rest.is_empty())
+        .map(|p| (p.omega[0].powi(2) + p.omega[1].powi(2) + p.omega[2].powi(2)).sqrt() * world.params.radius_m * 100.0)
+        .collect();
+    println!(
+        "    plate speeds (cm/yr): mean {:.1}, max {:.1}; spreading {:.4} sr/step, subducting {:.4}",
+        speeds.iter().sum::<f64>() / speeds.len().max(1) as f64,
+        speeds.iter().cloned().fold(0.0, f64::max),
+        world.plates.spread_area_sr,
+        world.plates.subducted_area_sr
+    );
+    let (cp, g) = (&world.params.climate, &world.geochem);
+    let area: f64 = world.area_m2.iter().sum();
+    println!(
+        "    air {:.3} bar, CO2 {:.0} µbar | outgassing x{:.2} weathering x{:.2} | dust {:.3} g/m² | water: degassed {:+.0} regassed {:+.0} escaped {:+.0} comets {:+.0} m",
+        cp.surface_pressure_bar(),
+        cp.co2_ppm,
+        g.outgassing_now,
+        g.weathering_now,
+        world.climate_grid.climate.dust_column_g_m2,
+        g.degassed_m3 / area,
+        -g.regassed_m3 / area,
+        -g.escaped_m3 / area,
+        world.delivered_water_m3 / area,
+    );
     let speed = |v: &[[f64; 2]]| v.iter().map(|v| v[0].hypot(v[1])).fold(0.0, f64::max);
     println!(
         "    ocean: max current {:.2} m/s (gyre part {:.2} m/s)",
@@ -104,6 +140,7 @@ fn main() {
     save(&world, "out/final_precip.png", Layer::Precipitation);
     save(&world, "out/final_temp.png", Layer::Temperature);
     save(&world, "out/final_plates.png", Layer::Plates);
+    save(&world, "out/final_fertility.png", Layer::Fertility);
     println!(
         "{steps} steps of {:.0} kyr in {:.2?} ({:.1} ms/step)",
         dt / 1e3,

@@ -74,11 +74,32 @@ macro_rules! knobs {
 knobs! {
     // ---------------------------------------------------------------- Planet
     "planet.radius": radius_m, "m", [1.0e6, 2.0e7], Planet, "Planet radius.";
-    "planet.sea_level": sea_level_m, "m", [-6000.0, 6000.0], Planet, "Sea level relative to the elevation datum.";
+    "planet.ocean_volume": ocean_volume_factor, "× start", [0.0, 10.0], Planet, "Ocean water relative to the start; sea level follows (comets add, loss to space removes).";
+    "planet.impact_rate": impacts.rate_per_myr, "1/Myr", [0.0, 1.0e5], Planet, "Impacts per Myr of bodies at least the minimum size.";
+    "planet.impact_min_size": impacts.min_diameter_km, "km", [0.1, 1000.0], Planet, "Smallest impactor counted.";
+    "planet.impact_max_size": impacts.max_diameter_km, "km", [0.1, 3000.0], Planet, "Largest impactor.";
+    "planet.impact_size_exponent": impacts.size_exponent, "", [0.1, 6.0], Planet, "Size-distribution slope b in N(>D) ∝ D^−b.";
+    "planet.comet_fraction": impacts.comet_fraction, "", [0.0, 1.0], Planet, "Share of impactors that are water-rich comets.";
+    "planet.comet_water": impacts.comet_water_fraction, "", [0.0, 1.0], Planet, "Water as a share of comet mass.";
+    "surface.crater_ratio": impacts.crater_ratio, "", [1.0, 50.0], Surface, "Crater diameter per impactor diameter.";
+    "surface.crater_depth_coefficient": impacts.depth_coefficient_km, "km", [0.0, 5.0], Surface, "Pike law: crater depth = a · D^b (km).";
+    "surface.crater_depth_exponent": impacts.depth_exponent, "", [0.0, 1.0], Surface, "Pike law exponent b.";
+    "surface.comet_density": impacts.comet_density_kg_m3, "kg/m³", [100.0, 3000.0], Surface, "Bulk density of comets.";
     "planet.solar_constant": climate.solar_constant, "W/m²", [50.0, 5000.0], Planet, "Sunlight at the planet's distance.";
     "planet.obliquity": climate.obliquity_deg, "°", [0.0, 90.0], Planet, "Axial tilt; high tilt warms the poles.";
     "planet.rotation": climate.rotation_hours, "h", [-5000.0, 5000.0], Planet, "Day length; sets circulation cells. Negative = retrograde.";
-    "planet.co2": climate.co2_ppm, "ppm", [0.0, 1.0e6], Planet, "Atmospheric CO2.";
+    "planet.co2": climate.co2_ppm, "µbar", [0.0, 1.0e8], Planet, "CO2 partial pressure (= ppm at 1 bar); evolves with the carbon cycle.";
+    "planet.n2": climate.n2_bar, "bar", [0.0, 100.0], Planet, "Nitrogen partial pressure.";
+    "planet.o2": climate.o2_bar, "bar", [0.0, 100.0], Planet, "Oxygen partial pressure.";
+    "planet.argon": climate.argon_bar, "bar", [0.0, 100.0], Planet, "Argon partial pressure.";
+    "planet.ch4": climate.ch4_ppm, "µbar", [0.0, 1.0e6], Planet, "Methane partial pressure.";
+    "atmosphere.ch4_forcing": climate.ch4_forcing_w_m2, "W/m²/√µbar", [0.0, 10.0], Atmosphere, "Methane greenhouse strength.";
+    "atmosphere.ch4_reference": climate.ch4_reference_ppm, "µbar", [0.0, 1.0e6], Atmosphere, "Methane at which its forcing is zero.";
+    "atmosphere.reference_pressure": climate.reference_pressure_bar, "bar", [0.001, 1000.0], Atmosphere, "Pressure at which greenhouse and transport knobs are given.";
+    "atmosphere.pressure_greenhouse": climate.pressure_greenhouse_w_m2, "W/m²", [0.0, 100.0], Atmosphere, "Extra greenhouse per e-fold of pressure (line broadening).";
+    "atmosphere.pressure_heat_transport": climate.pressure_heat_transport_exponent, "", [0.0, 3.0], Atmosphere, "Heat transport ∝ pressure^this.";
+    "atmosphere.dust_albedo": climate.dust_albedo_per_g_m2, "1/(g/m²)", [0.0, 10.0], Atmosphere, "Albedo increase per g/m² of airborne dust.";
+    "atmosphere.dust_density": climate.dust_density_kg_m3, "kg/m³", [500.0, 5000.0], Atmosphere, "Density of dust grains.";
 
     // ------------------------------------------------------------ Atmosphere
     "atmosphere.olr_a": climate.olr_a, "W/m²", [100.0, 300.0], Atmosphere, "Outgoing longwave at 0 °C.";
@@ -150,7 +171,6 @@ knobs! {
     "ocean.boundary_current_width": climate.gyre_boundary_width_km, "km", [10.0, 5000.0], Ocean, "Width of western boundary currents (sets gyre friction).";
     "ocean.wind_layer_depth": climate.gyre_depth_m, "m", [10.0, 6000.0], Ocean, "Depth of the wind-driven layer.";
     "ocean.seawater_density": climate.seawater_density_kg_m3, "kg/m³", [500.0, 2000.0], Ocean, "Seawater density for wind-driven flow.";
-    "atmosphere.air_density": climate.air_density_kg_m3, "kg/m³", [0.01, 100.0], Atmosphere, "Surface air density (wind stress).";
     "atmosphere.wind_drag": climate.wind_drag_coefficient, "", [0.0, 0.01], Atmosphere, "Wind-stress drag coefficient on the sea.";
     "numerics.gyre_level": climate.gyre_level, "", [2.0, 8.0], Numerics, "Icosphere level of the coarse gyre grid.";
     "numerics.gyre_iterations": climate.gyre_iterations, "", [1.0, 10000.0], Numerics, "Gyre solver iterations per climate update.";
@@ -181,7 +201,41 @@ knobs! {
     "interior.mantle_relaxation": mantle_relaxation_yr, "yr", [1.0, 1.0e7], Interior, "Time for isostatic rebound.";
     "interior.plate_count": tectonics.plate_count, "", [0.0, 200.0], Interior, "Plates at start (0 = no tectonics).";
     "interior.max_plates": tectonics.max_plates, "", [1.0, 1000.0], Interior, "Plates can multiply by rifting up to this many.";
-    "interior.slab_pull": tectonics.slab_pull_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Extra speed of a plate whose whole edge subducts.";
+    "interior.slab_pull": tectonics.slab_pull_cm_yr, "cm/yr", [0.0, 100.0], Interior, "Extra speed of a plate whose whole edge subducts.";
+    "interior.delamination_thickness": tectonics.delamination_thickness_m, "m", [10000.0, 200000.0], Interior, "Continental crust thicker than this delaminates.";
+    "interior.delamination_rate": tectonics.delamination_rate_per_myr, "1/Myr", [0.0, 10.0], Interior, "Share of the excess root lost per Myr.";
+    "interior.mantle_vigor": tectonics.mantle_vigor, "× Earth", [0.0, 10.0], Interior, "Mantle convection vigor (internal heat): scales plate speeds and plumes.";
+    "interior.mantle_heat_decay": tectonics.mantle_heat_decay_gyr, "Gyr", [0.0, 100.0], Interior, "Vigor decays e-fold over this time as radiogenic heat runs down (0 = never).";
+    "interior.volcanic_outgassing": geochem.outgassing, "× start", [0.0, 100.0], Interior, "Volcanic CO2 outgassing relative to the starting planet.";
+    "interior.outgassing_ridge_share": geochem.ridge_weight, "", [0.0, 1.0], Interior, "Share of outgassing from spreading ridges.";
+    "interior.outgassing_arc_share": geochem.arc_weight, "", [0.0, 1.0], Interior, "Share of outgassing from subduction arcs.";
+    "interior.outgassing_plume_share": geochem.plume_weight, "", [0.0, 1.0], Interior, "Share of outgassing from plumes.";
+    "interior.water_degassing": geochem.water_degas_m, "m", [0.0, 10000.0], Interior, "Water released per m² of new ocean floor (column).";
+    "interior.water_regassing": geochem.water_regas_m, "m", [0.0, 10000.0], Interior, "Water carried down per m² of subducted floor (column).";
+    "interior.regassing_depth_exponent": geochem.regas_depth_exponent, "", [0.0, 5.0], Interior, "Regassing ∝ ocean depth^this (sea-level self-regulation).";
+    "surface.weathering_temperature": geochem.weathering_temp_efold_k, "K", [1.0, 100.0], Surface, "Warming per e-fold of silicate weathering.";
+    "surface.weathering_co2": geochem.weathering_co2_exponent, "", [0.0, 2.0], Surface, "Weathering ∝ CO2^this.";
+    "surface.weathering_runoff": geochem.weathering_runoff_exponent, "", [0.0, 2.0], Surface, "Weathering ∝ runoff^this.";
+    "surface.weathering_relief": geochem.weathering_relief_per_km, "1/km", [0.0, 10.0], Surface, "Extra weathering per km of elevation (fresh rock).";
+    "surface.weathering_vegetation": geochem.weathering_vegetation, "", [0.0, 10.0], Surface, "Extra weathering under full vegetation (roots).";
+    "atmosphere.carbon_timescale": geochem.carbon_timescale_kyr, "kyr", [1.0, 100000.0], Atmosphere, "Time for CO2 to approach weathering balance.";
+    "atmosphere.escape": geochem.escape_m_per_myr, "m/Myr", [0.0, 1.0e6], Atmosphere, "Hydrogen escape at the reference temperature (global water layer).";
+    "atmosphere.escape_reference_temperature": geochem.escape_reference_c, "°C", [-100.0, 200.0], Atmosphere, "Temperature at which escape is the base rate.";
+    "atmosphere.escape_temperature": geochem.escape_efold_k, "K", [0.1, 100.0], Atmosphere, "Warming per e-fold of hydrogen escape.";
+    "surface.fertility_weathering": geochem.fertility_weathering, "", [0.0, 10.0], Surface, "Soil fertility from rock weathering.";
+    "surface.fertility_dust": geochem.fertility_dust, "per m/kyr", [0.0, 1.0e4], Surface, "Fertility from dust fall.";
+    "surface.fertility_ash": geochem.fertility_ash, "per m/kyr", [0.0, 1.0e4], Surface, "Soil fertility from fresh volcanic crust.";
+    "surface.fertility_sediment": geochem.fertility_sediment, "per m", [0.0, 10.0], Surface, "Soil fertility from fresh sediment.";
+    "surface.fertility_leaching": geochem.fertility_leaching, "per m/yr", [0.0, 10.0], Surface, "Leaching by rain above the threshold.";
+    "surface.leaching_threshold": geochem.leaching_threshold_m_yr, "m/yr", [0.0, 10.0], Surface, "Rainfall above which soils leach.";
+    "ocean.fertility_upwelling": geochem.fertility_upwelling, "per K", [0.0, 10.0], Ocean, "Sea fertility per K of upwelling cooling.";
+    "ocean.fertility_river": geochem.fertility_river, "", [0.0, 1.0], Ocean, "Sea fertility from river mouths.";
+    "surface.vegetation_fertility_floor": geochem.vegetation_fertility_floor, "", [0.0, 1.0], Surface, "Vegetation on infertile ground relative to fertile.";
+    "numerics.geochem_calibration": geochem.calibration_plate_steps, "plate steps", [0.0, 1000.0], Numerics, "Plate steps before the carbon and water cycles are calibrated.";
+    "planet.impact_shielding": impacts.shielding_km_per_bar, "km/bar", [0.0, 10.0], Planet, "Impactors smaller than this × pressure airburst.";
+    "planet.impact_dust": impacts.dust_mass_ratio, "", [0.0, 1000.0], Planet, "Dust lofted per kg of impactor.";
+    "atmosphere.impact_dust_residence": impacts.dust_residence_yr, "yr", [0.0, 1000.0], Atmosphere, "Time impact dust stays aloft.";
+    "surface.asteroid_density": impacts.asteroid_density_kg_m3, "kg/m³", [500.0, 10000.0], Surface, "Bulk density of asteroids.";
     "interior.keel_drag": tectonics.keel_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a fully continental plate.";
     "interior.collision_drag": tectonics.collision_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a plate whose whole edge is in continental collision.";
     "interior.plate_relaxation": tectonics.plate_relaxation_myr, "Myr", [0.01, 1000.0], Interior, "Time for plate speed to follow its forces.";
@@ -215,6 +269,7 @@ knobs! {
     "interior.plume_head_volcanism": tectonics.plume_head_m_yr, "m/yr", [0.0, 0.05], Interior, "Flood-basalt crust added by a plume head.";
     "interior.plume_head_radius": tectonics.plume_head_radius_km, "km", [10.0, 5000.0], Interior, "Width of a plume-head flood basalt.";
     "interior.plume_rift_chance": tectonics.plume_rift_chance, "", [0.0, 1.0], Interior, "Chance a plume head rifts the plate above it.";
+    "interior.plume_drift": tectonics.plume_drift_cm_yr, "cm/yr", [0.0, 50.0], Interior, "How fast plumes drift through the mantle.";
     "interior.arc_emergence": tectonics.arc_emergence_m, "m", [-5000.0, 1000.0], Interior, "Oceanic crust above this becomes continental.";
 
     // ------------------------------------------------------------ Generation
@@ -227,8 +282,7 @@ knobs! {
     "generation.macro_octaves": generation.macro_octaves, "", [1.0, 16.0], Generation, "Octaves of supercontinent-scale structure.";
     "generation.land_relief": generation.land_relief_m, "m", [0.0, 10000.0], Generation, "Highest starting land.";
     "generation.land_relief_exponent": generation.land_relief_exp, "", [0.1, 5.0], Generation, "Shape of the starting land hypsometry.";
-    "generation.ocean_depth": generation.ocean_depth_m, "m", [0.0, 12000.0], Generation, "Deepest starting ocean.";
-    "generation.ocean_depth_exponent": generation.ocean_depth_exp, "", [0.1, 5.0], Generation, "Shape of the starting ocean hypsometry.";
+    "generation.initial_ocean_max_age": generation.initial_ocean_max_age_myr, "Myr", [0.0, 1000.0], Generation, "Oldest starting ocean floor (sets starting ocean depths).";
     "generation.belt_frequency": generation.belt_freq, "", [0.1, 20.0], Generation, "Noise frequency of starting mountain belts.";
     "generation.belt_octaves": generation.belt_octaves, "", [1.0, 16.0], Generation, "Octaves of starting mountain belts.";
     "generation.belt_low": generation.belt_lo, "", [0.0, 1.0], Generation, "Ridged-noise value where belts begin.";
@@ -241,7 +295,9 @@ knobs! {
     "numerics.threshold_slope_scaling": threshold_slope_scale_exp, "", [0.0, 2.0], Numerics, "Landslide slope ∝ spacing^-this.";
     "numerics.diffusivity_scaling": kappa_scale_exp, "", [0.0, 3.0], Numerics, "Effective diffusivity ∝ spacing^this.";
     "numerics.fill_epsilon": fill_epsilon_m, "m", [1.0e-6, 1.0], Numerics, "Gradient forced across filled lakes.";
+    "numerics.flood_bucket": flood_bucket_m, "m", [1.0e-4, 1000.0], Numerics, "Height resolution of the drainage flood queue.";
     "numerics.climate_every_steps": climate_every_steps, "steps", [1.0, 1000.0], Numerics, "Climate update interval.";
+    "numerics.climate_level_offset": climate_level_offset, "levels", [0.0, 4.0], Numerics, "Climate runs this many icosphere levels coarser than terrain (set at creation).";
     "numerics.tectonic_step": tectonics.step_yr, "yr", [1.0e4, 1.0e8], Numerics, "Time between plate moves.";
     "numerics.climate_step": climate.step_hours, "h", [0.5, 48.0], Numerics, "Pseudo-time step of the moisture solver.";
     "numerics.precip_relaxation": climate.precip_relaxation, "", [0.01, 1.0], Numerics, "Smoothing of precipitation across iterations.";

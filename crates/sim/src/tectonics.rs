@@ -44,6 +44,12 @@ pub struct TectonicParams {
     pub plate_speed_max_cm_yr: f64,
     /// Extra speed of a plate whose whole edge is subducting (slab pull).
     pub slab_pull_cm_yr: f64,
+    /// Convective vigor of the mantle relative to present-day Earth (internal
+    /// heat). Scales plate speeds, plume rate and plume volcanism.
+    pub mantle_vigor: f64,
+    /// Vigor decays e-fold over this many Gyr as radiogenic heat runs down
+    /// (0 = no decay).
+    pub mantle_heat_decay_gyr: f64,
     /// Speed lost by a fully continental plate (keel drag).
     pub keel_drag_cm_yr: f64,
     /// Speed lost by a plate whose whole edge is in continental collision
@@ -89,6 +95,11 @@ pub struct TectonicParams {
     /// Fraction of the excess over the maximum that flows to neighbors per
     /// 100 kyr (lower-crustal flow).
     pub crustal_flow_rate: f64,
+    /// Continental crust thicker than this loses its excess root by
+    /// delamination (dense eclogite dripping into the mantle).
+    pub delamination_thickness_m: f64,
+    /// Fraction of the excess lost per Myr.
+    pub delamination_rate_per_myr: f64,
 
     /// Crustal thickening rate (m/yr) per m/yr of convergence, by setting.
     pub collision_uplift: f64,
@@ -119,6 +130,8 @@ pub struct TectonicParams {
     pub plume_head_radius_km: f64,
     /// Chance that a plume head under a large plate rifts it.
     pub plume_rift_chance: f64,
+    /// Drift speed of plumes through the mantle.
+    pub plume_drift_cm_yr: f64,
 }
 
 impl TectonicParams {
@@ -127,18 +140,20 @@ impl TectonicParams {
     }
 
     /// Mass per area above the compensation depth of the reference column
-    /// (old, cold ocean floor), up to a constant that cancels.
-    fn reference_mass(&self, sea: f64) -> f64 {
-        let h = sea + self.max_ocean_depth_m;
+    /// (old, cold ocean floor at the elevation datum's sea level), up to a
+    /// constant that cancels. It is pinned to the datum, not to the current
+    /// sea level: adding water must drown coasts, not lift continents.
+    fn reference_mass(&self) -> f64 {
+        let h = self.max_ocean_depth_m;
         let t = self.oceanic_thickness_m;
-        self.water_density_kg_m3 * (sea - h) + self.oceanic_density_kg_m3 * t + self.mantle_density_kg_m3 * (h - t)
+        self.water_density_kg_m3 * (0.0 - h) + self.oceanic_density_kg_m3 * t + self.mantle_density_kg_m3 * (h - t)
     }
 
     /// Surface elevation of a cold column of crust floating on the mantle
     /// (Airy isostasy, with seawater loading when it sits below sea level).
     pub fn isostatic_elevation(&self, thickness_m: f64, continental: bool, sea: f64) -> f64 {
         let (rc, rm, rw) = (self.crust_density(continental), self.mantle_density_kg_m3, self.water_density_kg_m3);
-        let r = self.reference_mass(sea);
+        let r = self.reference_mass();
         let land = thickness_m * (1.0 - rc / rm) + r / rm;
         if land >= sea {
             land
@@ -150,7 +165,7 @@ impl TectonicParams {
     /// Crust thickness that floats at elevation `h`.
     pub fn thickness_for(&self, h: f64, continental: bool, sea: f64) -> f64 {
         let (rc, rm, rw) = (self.crust_density(continental), self.mantle_density_kg_m3, self.water_density_kg_m3);
-        let r = self.reference_mass(sea);
+        let r = self.reference_mass();
         let t = if h >= sea {
             (h - r / rm) / (1.0 - rc / rm)
         } else {
@@ -168,7 +183,9 @@ impl Default for TectonicParams {
             plate_irregularity: 1.5,
             plate_speed_min_cm_yr: 1.0,
             plate_speed_max_cm_yr: 10.0,
-            slab_pull_cm_yr: 8.0,
+            slab_pull_cm_yr: 24.0,
+            mantle_vigor: 1.0,
+            mantle_heat_decay_gyr: 3.0,
             keel_drag_cm_yr: 3.0,
             collision_drag_cm_yr: 20.0,
             plate_relaxation_myr: 20.0,
@@ -191,6 +208,8 @@ impl Default for TectonicParams {
             oceanic_thickness_m: 7_000.0,
             max_crust_thickness_m: 75_000.0,
             crustal_flow_rate: 0.5,
+            delamination_thickness_m: 45_000.0,
+            delamination_rate_per_myr: 0.05,
             collision_uplift: 0.25,
             andean_uplift: 0.25,
             island_arc_uplift: 0.12,
@@ -208,6 +227,7 @@ impl Default for TectonicParams {
             plume_head_m_yr: 6.0e-3,
             plume_head_radius_km: 600.0,
             plume_rift_chance: 0.5,
+            plume_drift_cm_yr: 1.0,
         }
     }
 }
@@ -256,6 +276,8 @@ pub struct Plume {
     pub lifetime_myr: f64,
     /// Strength multiplier.
     pub strength: f64,
+    /// Axis the plume slowly drifts around (mantle flow).
+    pub drift_axis: V3,
 }
 
 pub struct Plate {
@@ -304,11 +326,20 @@ pub struct Tectonics {
     pub convergence_m_yr: Vec<f64>,
     /// Number of rifting events so far.
     pub rifts: u32,
+    /// Time since the planet was made, Myr (for mantle heat decay).
+    pub elapsed_myr: f64,
+    /// Mantle vigor now (after decay).
+    pub vigor: f64,
     /// Continental cells consumed in collisions, lost to gaps, and gained by
     /// arc emergence (cumulative; for diagnosing crust balance).
     pub crust_lost_collision: u64,
     pub crust_lost_gap: u64,
     pub crust_gained_arc: u64,
+    /// Area of new ocean floor made, and of ocean floor subducted, in the
+    /// last plate step (steradians). These drive volcanic outgassing and the
+    /// deep water cycle.
+    pub spread_area_sr: f64,
+    pub subducted_area_sr: f64,
     pub plumes: Vec<Plume>,
     /// Dynamic topography currently applied per cell, m.
     pub dynamic_topo: Vec<f64>,
@@ -475,9 +506,13 @@ impl Tectonics {
             boundary: vec![Boundary::Interior; n],
             convergence_m_yr: vec![0.0; n],
             rifts: 0,
+            elapsed_myr: 0.0,
+            vigor: p.mantle_vigor,
             crust_lost_collision: 0,
             crust_lost_gap: 0,
             crust_gained_arc: 0,
+            spread_area_sr: 0.0,
+            subducted_area_sr: 0.0,
             plumes: Vec::new(),
             dynamic_topo: vec![0.0; n],
             thickness_m,
@@ -490,7 +525,8 @@ impl Tectonics {
             // Plumes present at the start are already past their head phase.
             let age = t.rng.range(p.plume_head_myr.min(lifetime), lifetime);
             let strength = t.rng.range(0.5, 1.5);
-            t.plumes.push(Plume { pos, age_myr: age, lifetime_myr: lifetime, strength });
+            let drift_axis = normalize(cross(pos, t.rng.unit_vector()));
+            t.plumes.push(Plume { pos, age_myr: age, lifetime_myr: lifetime, strength, drift_axis });
         }
         t
     }
@@ -546,12 +582,37 @@ impl Tectonics {
         }
 
         // 2. Forces, wander, rifting. 3. Advance rotations.
+        self.elapsed_myr += dt_myr;
+        self.vigor = p.mantle_vigor
+            * if p.mantle_heat_decay_gyr > 0.0 { (-self.elapsed_myr / (p.mantle_heat_decay_gyr * 1000.0)).exp() } else { 1.0 };
         self.dynamics(mesh, p, radius_m, dt_myr);
-        for pl in &mut self.plates {
+
+        // Bounding cap of each plate (centre, cos of angular radius), so each
+        // cell only asks the few plates that could cover it.
+        let np = self.plates.len();
+        let mut centre = vec![[0.0; 3]; np];
+        for i in 0..n {
+            let k = self.plate[i] as usize;
+            centre[k] = add(centre[k], mesh.pos[i]);
+        }
+        let centre: Vec<V3> = centre.into_iter().map(|c| if length(c) > 0.0 { normalize(c) } else { [0.0, 0.0, 1.0] }).collect();
+        let mut cap_angle = vec![0.0f64; np];
+        for i in 0..n {
+            let k = self.plate[i] as usize;
+            cap_angle[k] = cap_angle[k].max(dot(mesh.pos[i], centre[k]).clamp(-1.0, 1.0).acos());
+        }
+        let margin = 3.0 * mesh.mean_spacing();
+
+        let mut caps = Vec::with_capacity(np);
+        for (k, pl) in self.plates.iter_mut().enumerate() {
             let w = length(pl.omega);
+            let mut c = centre[k];
             if w > 0.0 {
-                pl.rotation = matmul(&rotation(scale(pl.omega, 1.0 / w), w * dt_yr), &pl.rotation);
+                let step = rotation(scale(pl.omega, 1.0 / w), w * dt_yr);
+                pl.rotation = matmul(&step, &pl.rotation);
+                c = apply(&step, c);
             }
+            caps.push((c, (cap_angle[k] + margin).min(std::f64::consts::PI).cos()));
         }
 
         // 4. What lands where, and who wins.
@@ -583,7 +644,7 @@ impl Tectonics {
                 let mut winner: Option<(usize, u32, Crust)> = None;
                 let mut runner: Option<(usize, u32, Crust)> = None;
                 for (k, inv) in inverse.iter().enumerate() {
-                    if plates[k].rest.is_empty() {
+                    if plates[k].rest.is_empty() || dot(x, caps[k].0) < caps[k].1 {
                         continue;
                     }
                     let r = mesh.nearest_fast(apply(inv, x));
@@ -633,6 +694,8 @@ impl Tectonics {
             dynamic_m: 0.0,
             thickness_m: p.oceanic_thickness_m,
         };
+        self.spread_area_sr = 0.0;
+        self.subducted_area_sr = 0.0;
         for pl in &mut self.plates {
             pl.subducting = 0;
             pl.colliding = 0;
@@ -659,6 +722,7 @@ impl Tectonics {
                         if self.continental[i] {
                             self.crust_lost_gap += 1;
                         }
+                        self.spread_area_sr += mesh.area[i];
                         new_ocean
                     }
                 }
@@ -692,6 +756,7 @@ impl Tectonics {
                     uplift[i] += p.collision_thickening * cl.thickness_m / dt_yr;
                 } else {
                     self.plates[kl as usize].subducting += 1;
+                    self.subducted_area_sr += mesh.area[i];
                 }
             }
         }
@@ -740,6 +805,39 @@ impl Tectonics {
             centroid[k] = add(centroid[k], scale(mesh.pos[i], mesh.area[i]));
         }
 
+        // Plate edges, measured geometrically (independent of how far plates
+        // moved this step, which would make slow plates feel no pull and stall
+        // further): a trench is an edge where this plate's ocean floor
+        // converges on more buoyant crust; a collision is converging continent
+        // against continent.
+        let (mut edge, mut trench, mut jammed) = (vec![0usize; np], vec![0usize; np], vec![0usize; np]);
+        for i in 0..n {
+            let k = self.plate[i] as usize;
+            let x = mesh.pos[i];
+            let vi = self.plates[k].velocity(x, radius_m);
+            let (mut on_edge, mut subducts, mut collides) = (false, false, false);
+            for &j in mesh.neighbors(i) {
+                let j = j as usize;
+                let kj = self.plate[j] as usize;
+                if kj == k {
+                    continue;
+                }
+                on_edge = true;
+                let closing = dot(sub(vi, self.plates[kj].velocity(x, radius_m)), sub(mesh.pos[j], x));
+                if closing <= 0.0 {
+                    continue;
+                }
+                if self.continental[i] && self.continental[j] {
+                    collides = true;
+                } else if !self.continental[i] && (self.continental[j] || self.age_myr[j] < self.age_myr[i]) {
+                    subducts = true;
+                }
+            }
+            edge[k] += on_edge as usize;
+            trench[k] += subducts as usize;
+            jammed[k] += collides as usize;
+        }
+
         let relax = 1.0 - (-dt_myr / p.plate_relaxation_myr.max(1e-6)).exp();
         let wander = p.pole_wander_deg_per_myr.to_radians() * dt_myr.sqrt();
         for k in 0..np {
@@ -747,15 +845,14 @@ impl Tectonics {
                 self.plates[k].rest.clear(); // fully consumed
                 continue;
             }
-            // Slab pull scales with the fraction of the plate's edge that subducts.
-            let edge_cells = 2.0 * std::f64::consts::PI * (cells[k] as f64 / std::f64::consts::PI).sqrt();
-            let pull = (self.plates[k].subducting as f64 / edge_cells.max(1.0)).min(1.0);
-            let jam = (self.plates[k].colliding as f64 / edge_cells.max(1.0)).min(1.0);
+            // Slab pull scales with the share of the plate's edge that is trench.
+            let pull = trench[k] as f64 / edge[k].max(1) as f64;
+            let jam = jammed[k] as f64 / edge[k].max(1) as f64;
             let target_cm = (p.plate_speed_min_cm_yr + p.slab_pull_cm_yr * pull
                 - p.keel_drag_cm_yr * cont[k] / area[k]
                 - p.collision_drag_cm_yr * jam)
                 .clamp(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr.max(p.plate_speed_min_cm_yr));
-            let target = target_cm / 100.0 / radius_m;
+            let target = target_cm * self.vigor / 100.0 / radius_m;
             let w = length(self.plates[k].omega);
             let dir = if w > 0.0 { scale(self.plates[k].omega, 1.0 / w) } else { self.rng.unit_vector() };
             let dir = normalize(add(dir, scale(self.rng.unit_vector(), wander)));
@@ -834,15 +931,20 @@ impl Tectonics {
         uplift: &mut [f64],
     ) -> Vec<f64> {
         let n = mesh.len();
+        // Plumes age and drift slowly with mantle flow (Hawaii's moved south
+        // while the Emperor chain formed).
+        let drift = p.plume_drift_cm_yr / 100.0 * dt_myr * 1e6 / radius_m;
         for pl in &mut self.plumes {
             pl.age_myr += dt_myr;
+            pl.pos = normalize(apply(&rotation(pl.drift_axis, drift), pl.pos));
         }
         self.plumes.retain(|pl| pl.age_myr < pl.lifetime_myr);
-        if self.rng.f64() < p.plume_rate_per_myr * dt_myr {
+        if self.rng.f64() < p.plume_rate_per_myr * self.vigor * dt_myr {
             let pos = self.rng.unit_vector();
             let lifetime = p.plume_lifetime_myr * self.rng.range(0.5, 1.5);
             let strength = self.rng.range(0.5, 1.5);
-            self.plumes.push(Plume { pos, age_myr: 0.0, lifetime_myr: lifetime, strength });
+            let drift_axis = normalize(cross(pos, self.rng.unit_vector()));
+            self.plumes.push(Plume { pos, age_myr: 0.0, lifetime_myr: lifetime, strength, drift_axis });
             // A plume head under a big plate can split it.
             let k = self.plate[mesh.nearest_fast(pos) as usize] as usize;
             let (mut area, mut cen) = (0.0, [0.0; 3]);
@@ -864,6 +966,7 @@ impl Tectonics {
         let head_w = (p.plume_head_radius_km / r_km).max(1e-6);
         let head = p.plume_head_myr.max(1e-6);
         let plumes = &self.plumes;
+        let vigor = self.vigor;
         let (swell, volcanic): (Vec<f64>, Vec<f64>) = (0..n)
             .into_par_iter()
             .map(|i| {
@@ -877,9 +980,9 @@ impl Tectonics {
                     // The swell grows in over the head phase and fades at end of life.
                     let ramp = (pl.age_myr / head).min(1.0) * ((pl.lifetime_myr - pl.age_myr) / head).clamp(0.0, 1.0);
                     s += pl.strength * ramp * p.plume_swell_m * (-(d / swell_w).powi(2)).exp();
-                    v += pl.strength * p.plume_volcanic_m_yr * (-(d / volc_w).powi(2)).exp();
+                    v += vigor * pl.strength * p.plume_volcanic_m_yr * (-(d / volc_w).powi(2)).exp();
                     if pl.age_myr < head {
-                        v += pl.strength * p.plume_head_m_yr * (-(d / head_w).powi(2)).exp();
+                        v += vigor * pl.strength * p.plume_head_m_yr * (-(d / head_w).powi(2)).exp();
                     }
                 }
                 (s, v)

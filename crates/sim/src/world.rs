@@ -4,10 +4,14 @@ use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-use crate::climate::{Climate, ClimateParams};
+use crate::climate::ClimateParams;
+use crate::climate_grid::{ClimateFields, ClimateGrid};
 use crate::erosion::{self, Flow};
 use crate::mesh::{Mesh, scale};
+use crate::geochem::{GeochemParams, GeochemState};
+use crate::impacts::{self, Impact, ImpactParams};
 use crate::noise::Noise;
+use crate::rng::Rng;
 use crate::tectonics::{TectonicParams, Tectonics};
 
 /// Starting-world generation. Used only when a planet is created.
@@ -23,8 +27,11 @@ pub struct GenParams {
     pub meridional_stretch: f64,
     pub land_relief_m: f64,
     pub land_relief_exp: f64,
-    pub ocean_depth_m: f64,
-    pub ocean_depth_exp: f64,
+    /// Oldest starting ocean floor. Starting ages follow Earth's area–age
+    /// distribution (area falls linearly with age, so the mean is a third of
+    /// this), and depths follow from age. Ridges sit mid-ocean; the oldest
+    /// floor lies along the coasts, as in the Atlantic.
+    pub initial_ocean_max_age_myr: f64,
     pub belt_freq: f64,
     pub belt_octaves: u32,
     pub belt_lo: f64,
@@ -45,8 +52,7 @@ impl Default for GenParams {
             meridional_stretch: 1.6,
             land_relief_m: 2000.0,
             land_relief_exp: 1.2,
-            ocean_depth_m: 5500.0,
-            ocean_depth_exp: 0.5,
+            initial_ocean_max_age_myr: 180.0,
             belt_freq: 2.2,
             belt_octaves: 5,
             belt_lo: 0.55,
@@ -65,6 +71,8 @@ pub struct Params {
     pub climate: ClimateParams,
     pub tectonics: TectonicParams,
     pub generation: GenParams,
+    pub impacts: ImpactParams,
+    pub geochem: GeochemParams,
     /// Stream-power erodibility K in E = K q^m S (q in m³/yr).
     pub k_fluvial: f64,
     pub m_exp: f64,
@@ -98,7 +106,15 @@ pub struct Params {
     pub threshold_slope_scale_exp: f64,
     pub kappa_scale_exp: f64,
     pub fill_epsilon_m: f64,
+    /// Height resolution of the drainage flood's bucket queue, m.
+    pub flood_bucket_m: f64,
     pub climate_every_steps: u32,
+    /// Ocean water volume relative to the planet's starting ocean. Sea level
+    /// is solved so the oceans hold exactly this much water.
+    pub ocean_volume_factor: f64,
+    /// The climate runs this many icosphere levels coarser than the terrain
+    /// (each level is 4× fewer cells). Fixed when the planet is created.
+    pub climate_level_offset: u32,
 }
 
 impl Default for Params {
@@ -109,6 +125,8 @@ impl Default for Params {
             climate: ClimateParams::default(),
             tectonics: TectonicParams::default(),
             generation: GenParams::default(),
+            impacts: ImpactParams::default(),
+            geochem: GeochemParams::default(),
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
@@ -130,7 +148,10 @@ impl Default for Params {
             threshold_slope_scale_exp: 0.5,
             kappa_scale_exp: 1.0,
             fill_epsilon_m: 1e-3,
+            flood_bucket_m: 1.0,
             climate_every_steps: 5,
+            ocean_volume_factor: 1.0,
+            climate_level_offset: 1,
         }
     }
 }
@@ -156,6 +177,7 @@ pub struct Stats {
     pub global_mean_temp_c: f64,
     pub mean_land_precip_m_yr: f64,
     pub itcz_deg: f64,
+    pub sea_level_m: f64,
 }
 
 pub struct World {
@@ -168,7 +190,10 @@ pub struct World {
     /// rises by the isostatic share of it (~15 %).
     pub uplift: Vec<f64>,
     pub flow: Flow,
-    pub climate: Climate,
+    /// Climate interpolated to the terrain mesh.
+    pub climate: ClimateFields,
+    /// The climate itself, on its own (coarser) mesh.
+    pub climate_grid: ClimateGrid,
     pub plates: Tectonics,
     pub area_m2: Vec<f64>,
     pub spacing_km: f64,
@@ -189,6 +214,23 @@ pub struct World {
     pre_incision: Vec<f64>,
     /// Sediment carried past the shelf into the deep ocean, m³ (cumulative).
     pub sediment_to_deep_ocean_m3: f64,
+    /// Ocean water volume at creation, m³. Sea level holds
+    /// `ocean_volume_factor` times this.
+    pub initial_ocean_volume_m3: f64,
+    /// Water delivered by comets since creation, m³ (adds to the oceans).
+    pub delivered_water_m3: f64,
+    /// Impact dust lofted since the last climate update, kg.
+    impact_dust_kg: f64,
+    /// Carbon and water cycles.
+    pub geochem: GeochemState,
+    /// Nutrient indices, 0–1: soil on land, water at sea.
+    pub soil_fertility: Vec<f64>,
+    pub sea_fertility: Vec<f64>,
+    /// Every impact so far, oldest first.
+    pub impacts: Vec<Impact>,
+    /// Impacts queued by the player, applied next step.
+    pending_impacts: Vec<Impact>,
+    rng: Rng,
 }
 
 fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
@@ -218,17 +260,24 @@ impl World {
         let mut sorted = raw.clone();
         sorted.sort_by(f64::total_cmp);
         let q = sorted[((1.0 - g.land_fraction).clamp(0.0, 1.0) * (n - 1) as f64) as usize];
-        let (vmin, vmax) = (sorted[0], sorted[n - 1]);
+        let vmax = sorted[n - 1];
         let sea = params.sea_level_m;
 
+        let ocean_cells = sorted.partition_point(|&x| x <= q).max(1);
         let elevation: Vec<f64> = raw
             .iter()
             .map(|&v| {
                 let d = v - q;
-                sea + if d > 0.0 {
-                    g.land_relief_m * (d / (vmax - q)).powf(g.land_relief_exp)
+                if d > 0.0 {
+                    sea + g.land_relief_m * (d / (vmax - q)).powf(g.land_relief_exp)
                 } else {
-                    -g.ocean_depth_m * (-d / (q - vmin)).powf(g.ocean_depth_exp)
+                    // Rank among ocean cells: 0 = deepest noise (mid-ocean),
+                    // 1 = next to the coast. Invert the triangular area–age
+                    // distribution so ages run young at mid-ocean ridges to
+                    // old along the coasts.
+                    let u = (sorted.partition_point(|&x| x < v) as f64 / ocean_cells as f64).clamp(0.0, 1.0);
+                    let age = g.initial_ocean_max_age_myr * (1.0 - (1.0 - u).sqrt());
+                    Tectonics::ocean_floor(&params.tectonics, sea, age)
                 }
             })
             .collect();
@@ -251,7 +300,8 @@ impl World {
 
         let mut world = World {
             flow: Flow::new(n),
-            climate: Climate::new(&mesh),
+            climate: ClimateFields::default(),
+            climate_grid: ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset)),
             plates,
             mesh,
             params,
@@ -272,7 +322,17 @@ impl World {
             surface_change: vec![0.0; n],
             pre_incision: vec![0.0; n],
             sediment_to_deep_ocean_m3: 0.0,
+            initial_ocean_volume_m3: 0.0,
+            delivered_water_m3: 0.0,
+            impact_dust_kg: 0.0,
+            geochem: GeochemState::default(),
+            soil_fertility: vec![0.5; n],
+            sea_fertility: vec![0.5; n],
+            impacts: Vec::new(),
+            pending_impacts: Vec::new(),
+            rng: Rng::new(seed as u64 ^ 0x1a9_ac75),
         };
+        world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
         world.update_climate(spinup);
         world.route();
@@ -285,7 +345,8 @@ impl World {
         let basin: Vec<f64> = (0..self.mesh.len())
             .map(|i| if self.elevation[i] > sea { self.flow.basin_depth(i, &self.elevation) } else { 0.0 })
             .collect();
-        self.climate.update(&p.climate, &self.mesh, &self.elevation, sea, p.radius_m, iterations, Some(&basin));
+        self.climate =
+            self.climate_grid.update(&p.climate, &self.mesh, &self.elevation, &basin, sea, p.radius_m, iterations);
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
         self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
         let elev = &self.elevation;
@@ -305,6 +366,7 @@ impl World {
         let lakes = erosion::LakeBalance {
             erosive_floor_m3_yr: &self.erosive_floor,
             evaporation_m3_yr: &self.lake_evaporation,
+            flood_bucket_m: p.flood_bucket_m,
             min_depth_m: p.lake_min_depth_m,
         };
         erosion::route(&self.mesh, &self.elevation, p.sea_level_m, &self.runoff, lakes, p.radius_m, p.fill_epsilon_m, &mut self.flow);
@@ -353,6 +415,11 @@ impl World {
                     let room = (1.0 - *t / tp.max_crust_thickness_m).clamp(0.0, 1.0);
                     let before = tp.isostatic_elevation(*t, cont[i], sea);
                     *t += u * room * dt;
+                    // Delamination: thick roots drip away.
+                    if cont[i] && *t > tp.delamination_thickness_m {
+                        let lose = 1.0 - (-tp.delamination_rate_per_myr * dt / 1e6).exp();
+                        *t -= (*t - tp.delamination_thickness_m) * lose;
+                    }
                     *h += tp.isostatic_elevation(*t, cont[i], sea) - before;
                 });
         }
@@ -380,6 +447,21 @@ impl World {
         let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
         erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
         erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
+        // Bombardment: craters are surface loads (big basins rebound
+        // flexurally); comets add water to the oceans.
+        // Thick air shields the surface from small bodies (airbursts); every
+        // impact lofts dust.
+        let pressure = p.climate.surface_pressure_bar();
+        let mut arrived = impacts::sample(&p.impacts, &mut self.rng, dt, self.time_yr, pressure);
+        arrived.append(&mut self.pending_impacts);
+        for imp in &arrived {
+            if !imp.airburst {
+                impacts::apply_crater(&self.mesh, &mut self.elevation, &self.params.impacts, imp, self.params.radius_m);
+            }
+            self.delivered_water_m3 += imp.water_m3;
+            self.impact_dust_kg += imp.mass_kg * self.params.impacts.dust_mass_ratio;
+        }
+        self.impacts.extend(arrived);
         lap(&mut timings.surface);
 
         // Surface loads: material removed or added changes crustal thickness,
@@ -470,20 +552,214 @@ impl World {
                     t.thickness_m[i] = floor;
                 }
             }
+            self.water_cycle(tdt);
         }
 
         lap(&mut timings.tectonics);
 
         self.steps += 1;
-        if self.steps % self.params.climate_every_steps.max(1) as u64 == 0 {
+        let every = self.params.climate_every_steps.max(1);
+        if self.steps % every as u64 == 0 {
+            let interval_yr = every as f64 * dt;
+            self.carbon_cycle(interval_yr);
+            self.update_sea_level();
+            // Impact dust: the average column over the interval.
+            let total_area: f64 = self.area_m2.iter().sum();
+            self.climate_grid.climate.impact_dust_g_m2 =
+                self.impact_dust_kg * self.params.impacts.dust_residence_yr / interval_yr / total_area * 1000.0;
+            self.impact_dust_kg = 0.0;
             let iterations = self.params.climate.iterations_per_step;
             self.update_climate(iterations);
+            self.update_fertility();
         }
         lap(&mut timings.climate);
         self.route();
         lap(&mut timings.routing);
         self.timings = timings;
         self.time_yr += dt;
+    }
+
+    /// Deep water cycle and escape, once per plate step; also tracks the
+    /// tectonic activity that drives volcanic outgassing.
+    fn water_cycle(&mut self, dt_yr: f64) {
+        let g = &self.params.geochem;
+        let sea = self.params.sea_level_m;
+        let r2 = self.params.radius_m * self.params.radius_m;
+        let (mut volume, mut ocean_area, mut total_area) = (0.0, 0.0, 0.0);
+        for (&h, &a) in self.elevation.iter().zip(&self.area_m2) {
+            total_area += a;
+            if h < sea {
+                volume += (sea - h) * a;
+                ocean_area += a;
+            }
+        }
+        let depth = if ocean_area > 0.0 { volume / ocean_area } else { 0.0 };
+        let st = &mut self.geochem;
+        st.plate_steps += 1;
+        let calibrated = st.plate_steps > g.calibration_plate_steps;
+        if calibrated && st.reference_ocean_depth_m <= 0.0 {
+            // The planet as it is now is the balanced reference.
+            st.reference_ocean_depth_m = depth.max(1.0);
+            st.activity_ref = st.activity;
+            let regas = g.water_regas_m * st.activity[1];
+            st.regas_balance = if regas > 0.0 { g.water_degas_m * st.activity[0] / regas } else { 1.0 };
+        }
+        if calibrated {
+            let depth_ratio = depth / st.reference_ocean_depth_m;
+            st.degassed_m3 += g.water_degas_m * self.plates.spread_area_sr * r2 * g.outgassing;
+            st.regassed_m3 += st.regas_balance
+                * g.water_regas_m
+                * self.plates.subducted_area_sr
+                * r2
+                * depth_ratio.max(0.0).powf(g.regas_depth_exponent);
+        }
+        let t = self.climate.global_mean_c;
+        st.escaped_m3 += g.escape_m_per_myr
+            * ((t - g.escape_reference_c) / g.escape_efold_k.max(1e-6)).min(50.0).exp()
+            * total_area
+            * dt_yr
+            / 1e6;
+
+        let now = [self.plates.spread_area_sr, self.plates.subducted_area_sr, self.plates.plumes.len() as f64];
+        for k in 0..3 {
+            if st.activity[k] == 0.0 {
+                st.activity[k] = now[k];
+            } else {
+                st.activity[k] += g.activity_smoothing * (now[k] - st.activity[k]);
+            }
+        }
+    }
+
+    /// Silicate-weathering thermostat: relax CO2 toward the level where
+    /// weathering balances volcanic outgassing. Weathering responds to
+    /// temperature, which responds to CO2, so the balance point is solved
+    /// with the climate's own CO2 sensitivity.
+    fn carbon_cycle(&mut self, dt_yr: f64) {
+        let g = self.params.geochem.clone();
+        let sea = self.params.sea_level_m;
+        let c = &self.climate;
+        if c.temperature_c.is_empty() {
+            return;
+        }
+        let ice = self.params.climate.ice_temp_c;
+        let weathering: f64 = (0..self.mesh.len())
+            .into_par_iter()
+            .filter(|&i| self.elevation[i] > sea && c.temperature_c[i] > ice)
+            .map(|i| {
+                self.area_m2[i]
+                    * c.runoff_m_yr[i].max(0.0).powf(g.weathering_runoff_exponent)
+                    * (c.temperature_c[i] / g.weathering_temp_efold_k).exp()
+                    * (1.0 + g.weathering_relief_per_km * (self.elevation[i] - sea) / 1000.0)
+                    * (1.0 + g.weathering_vegetation * c.vegetation[i])
+            })
+            .sum();
+        let cp = &mut self.params.climate;
+        let st = &mut self.geochem;
+        if st.weathering_ref <= 0.0 {
+            if weathering <= 0.0 {
+                return;
+            }
+            st.weathering_ref = weathering;
+            st.co2_ref = cp.co2_ppm.max(1e-6);
+        }
+        let co2 = cp.co2_ppm.max(1e-6);
+        let w_now = (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf(g.weathering_co2_exponent);
+
+        let ratio = |k: usize| if st.activity_ref[k] > 0.0 { st.activity[k] / st.activity_ref[k] } else { 1.0 };
+        let weights = (g.ridge_weight + g.arc_weight + g.plume_weight).max(1e-9);
+        let activity = (g.ridge_weight * ratio(0) + g.arc_weight * ratio(1) + g.plume_weight * ratio(2)) / weights;
+        let outgassing = g.outgassing * activity;
+
+        // Warming per e-fold of CO2, from the energy balance (no ice feedback).
+        let sensitivity = cp.co2_forcing_w_m2 / cp.olr_b.max(1e-9);
+        let k = (g.weathering_co2_exponent + sensitivity / g.weathering_temp_efold_k.max(1e-6)).max(1e-6);
+        let target = co2 * (outgassing / w_now).max(1e-12).powf(1.0 / k);
+        let frac = 1.0 - (-dt_yr / (g.carbon_timescale_kyr * 1e3).max(1.0)).exp();
+        cp.co2_ppm = (co2.ln() + (target.ln() - co2.ln()) * frac).exp().clamp(1e-3, 1e8);
+        st.outgassing_now = outgassing;
+        st.weathering_now = w_now;
+    }
+
+    /// Rough nutrient indices. Soil: weathering, dust fall, volcanic ash and
+    /// fresh sediment, minus leaching by heavy rain. Sea: upwelling, dust
+    /// fall and river mouths. Soil fertility scales vegetation.
+    fn update_fertility(&mut self) {
+        let g = &self.params.geochem;
+        let sea = self.params.sea_level_m;
+        let c = &self.climate;
+        let n = self.mesh.len();
+        let land: Vec<usize> = (0..n).filter(|&i| self.elevation[i] > sea).collect();
+        let mean_runoff = land.iter().map(|&i| c.runoff_m_yr[i]).sum::<f64>() / land.len().max(1) as f64;
+        let mean_cell_runoff = self.runoff.iter().sum::<f64>() / land.len().max(1) as f64;
+        let (soil, water): (Vec<f64>, Vec<f64>) = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let dust = c.dust_deposition_m_yr[i] * 1000.0 * g.fertility_dust;
+                if self.elevation[i] > sea {
+                    let weathering = g.fertility_weathering
+                        * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf(g.weathering_runoff_exponent)
+                        * ((c.temperature_c[i] - g.escape_reference_c) / g.weathering_temp_efold_k).exp();
+                    let ash = g.fertility_ash * self.uplift[i].max(0.0) * 1000.0;
+                    let sediment = g.fertility_sediment * self.surface_load[i].max(0.0);
+                    let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr).max(0.0)).exp();
+                    ((1.0 - (-(weathering + dust + ash + sediment)).exp()) * leach, 0.0)
+                } else {
+                    let upwelling = g.fertility_upwelling * c.upwelling_k[i];
+                    let river = g.fertility_river * self.flow.discharge[i] / mean_cell_runoff.max(1e-9);
+                    (0.0, 1.0 - (-(upwelling + dust + river)).exp())
+                }
+            })
+            .unzip();
+        let floor = g.vegetation_fertility_floor;
+        for (v, s) in self.climate.vegetation.iter_mut().zip(&soil) {
+            *v *= floor + (1.0 - floor) * s;
+        }
+        self.soil_fertility = soil;
+        self.sea_fertility = water;
+    }
+
+    /// Queue an impact for the next step: a random place if `pos` is None.
+    pub fn strike(&mut self, pos: Option<crate::mesh::V3>, diameter_km: f64, comet: bool) {
+        let pos = pos.unwrap_or_else(|| self.rng.unit_vector());
+        let pressure = self.params.climate.surface_pressure_bar();
+        self.pending_impacts.push(impacts::impact(&self.params.impacts, pos, diameter_km, comet, self.time_yr, pressure));
+    }
+
+    /// Water in the oceans now, m³.
+    pub fn ocean_water_m3(&self) -> f64 {
+        let g = &self.geochem;
+        (self.initial_ocean_volume_m3 * self.params.ocean_volume_factor + self.delivered_water_m3 + g.degassed_m3
+            - g.regassed_m3
+            - g.escaped_m3)
+            .max(0.0)
+    }
+
+    /// Volume of water below level `s`, m³.
+    fn ocean_volume_at(&self, s: f64) -> f64 {
+        self.elevation.par_iter().zip(&self.area_m2).map(|(&h, &a)| (s - h).max(0.0) * a).sum()
+    }
+
+    /// Solve sea level so the oceans hold the conserved water volume. Crust
+    /// that rises (plumes, young ocean floor, sediment) pushes the sea up;
+    /// basins that deepen let it fall.
+    fn update_sea_level(&mut self) {
+        let target = self.ocean_water_m3();
+        let (mut lo, mut hi) = self.elevation.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+        if target <= 0.0 {
+            self.params.sea_level_m = lo;
+            return;
+        }
+        // Enough water to drown everything: raise the sea above the peak.
+        let total: f64 = self.area_m2.iter().sum();
+        if self.ocean_volume_at(hi) < target {
+            self.params.sea_level_m = hi + (target - self.ocean_volume_at(hi)) / total;
+            return;
+        }
+        for _ in 0..40 {
+            let mid = 0.5 * (lo + hi);
+            if self.ocean_volume_at(mid) < target { lo = mid } else { hi = mid }
+        }
+        self.params.sea_level_m = 0.5 * (lo + hi);
     }
 
     /// Lower-crustal flow: crust above the maximum thickness spreads to
@@ -557,6 +833,51 @@ impl World {
             global_mean_temp_c: self.climate.global_mean_c,
             mean_land_precip_m_yr: per_land(sum_p),
             itcz_deg: self.climate.itcz_deg,
+            sea_level_m: sea,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The silicate-weathering thermostat pulls a CO2 spike back toward
+    /// balance within a few carbon timescales.
+    #[test]
+    fn weathering_thermostat_recovers_from_co2_spike() {
+        let mut w = World::new(4, 3, Params::default());
+        let dt = 1e5;
+        // Let the plates settle so the cycle calibrates.
+        for _ in 0..300 {
+            w.step(dt);
+        }
+        let baseline = w.params.climate.co2_ppm;
+        w.params.climate.co2_ppm = baseline * 8.0;
+        for _ in 0..50 {
+            w.step(dt);
+        }
+        let after = w.params.climate.co2_ppm;
+        assert!(after < baseline * 2.0, "CO2 did not recover: baseline {baseline:.0}, after {after:.0}");
+        assert!(after > baseline * 0.5, "CO2 overshot: baseline {baseline:.0}, after {after:.0}");
+    }
+
+    /// Comet water raises the sea; deeper oceans regas faster, pulling back.
+    #[test]
+    fn comet_water_raises_sea_level() {
+        let mut w = World::new(4, 3, Params::default());
+        let dt = 1e5;
+        for _ in 0..10 {
+            w.step(dt);
+        }
+        let before = w.params.sea_level_m;
+        let area: f64 = w.area_m2.iter().sum();
+        // A 200 m global layer of water.
+        w.delivered_water_m3 += 200.0 * area;
+        for _ in 0..5 {
+            w.step(dt);
+        }
+        let rise = w.params.sea_level_m - before;
+        assert!(rise > 150.0, "sea rose only {rise:.0} m");
     }
 }

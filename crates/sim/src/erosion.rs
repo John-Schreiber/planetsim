@@ -1,9 +1,6 @@
 //! Landscape evolution: flow routing with lake filling, implicit stream-power
 //! incision (Braun & Willett 2013), and hillslope diffusion.
 
-use std::cmp::Ordering;
-use std::collections::BinaryHeap;
-
 use rayon::prelude::*;
 
 use crate::mesh::Mesh;
@@ -57,33 +54,12 @@ pub struct LakeBalance<'a> {
     pub erosive_floor_m3_yr: &'a [f64],
     /// Open-water evaporation from each cell if it were lake, m³/yr.
     pub evaporation_m3_yr: &'a [f64],
+    /// Height resolution of the flood's bucket queue, m.
+    pub flood_bucket_m: f64,
     /// Depressions shallower than this are river flats, not lakes.
     pub min_depth_m: f64,
 }
 
-/// Min-heap entry for the priority flood.
-#[derive(Clone, Copy)]
-struct Entry {
-    key: f64,
-    idx: u32,
-}
-impl PartialEq for Entry {
-    fn eq(&self, o: &Self) -> bool {
-        self.cmp(o) == Ordering::Equal
-    }
-}
-impl Eq for Entry {}
-impl PartialOrd for Entry {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
-}
-impl Ord for Entry {
-    fn cmp(&self, o: &Self) -> Ordering {
-        // Reversed: BinaryHeap is a max-heap and we want the lowest first.
-        o.key.total_cmp(&self.key).then_with(|| o.idx.cmp(&self.idx))
-    }
-}
 
 /// Build the drainage network: priority-flood from the coast (filling lakes),
 /// pick steepest-descent receivers on the filled surface, accumulate discharge.
@@ -107,41 +83,63 @@ pub fn route(
 ) {
     let n = mesh.len();
     let mut closed = vec![false; n];
-    let mut heap = BinaryHeap::new();
-    flow.stack.clear();
 
+    // Priority flood with a bucket queue (O(1) per cell). Pop order only
+    // needs to be approximately lowest-first: every cell's filled level is
+    // strictly above the cell it was reached from, whatever the order, so
+    // every land cell keeps a strictly lower neighbour to drain into. The
+    // downstream order is built exactly from the receivers afterwards.
+    let bucket_m = lakes.flood_bucket_m.max(1e-6);
+    let mut buckets: Vec<Vec<u32>> = Vec::new();
+    let mut base = f64::INFINITY;
+    let mut seeds = Vec::new();
     for i in 0..n {
         if h[i] <= sea {
             closed[i] = true;
             flow.filled[i] = h[i];
-            flow.stack.push(i as u32);
             if mesh.neighbors(i).iter().any(|&j| h[j as usize] > sea) {
-                heap.push(Entry { key: sea, idx: i as u32 });
+                seeds.push((sea, i));
             }
         }
     }
-    if flow.stack.is_empty() {
+    if seeds.is_empty() && !closed.iter().any(|&c| c) {
         // No ocean: everything drains to the lowest cell.
         let lo = (0..n).min_by(|&a, &b| h[a].total_cmp(&h[b])).unwrap_or(0);
         closed[lo] = true;
         flow.filled[lo] = h[lo];
-        heap.push(Entry { key: h[lo], idx: lo as u32 });
+        seeds.push((h[lo], lo));
     }
-
-    // Pop order is non-decreasing in `filled`, so pushing land cells to the
-    // stack as they are popped puts every receiver before its donors.
-    while let Some(Entry { key, idx }) = heap.pop() {
-        let c = idx as usize;
-        if h[c] > sea {
-            flow.stack.push(idx);
+    for &(key, _) in &seeds {
+        base = base.min(key);
+    }
+    let bucket_of = |key: f64| ((key - base) / bucket_m).max(0.0) as usize;
+    let push = |buckets: &mut Vec<Vec<u32>>, key: f64, idx: usize| {
+        let b = bucket_of(key);
+        if b >= buckets.len() {
+            buckets.resize_with(b + 1, Vec::new);
         }
+        buckets[b].push(idx as u32);
+    };
+    for &(key, i) in &seeds {
+        push(&mut buckets, key, i);
+    }
+    let mut cursor = 0;
+    while cursor < buckets.len() {
+        let Some(idx) = buckets[cursor].pop() else {
+            cursor += 1;
+            continue;
+        };
+        let c = idx as usize;
+        let key = flow.filled[c];
         for &j in mesh.neighbors(c) {
             let j = j as usize;
             if !closed[j] {
                 closed[j] = true;
                 let f = h[j].max(key + fill_eps);
                 flow.filled[j] = f;
-                heap.push(Entry { key: f, idx: j as u32 });
+                push(&mut buckets, f, j);
+                // Pushes never land below the cursor (keys only rise), but
+                // a same-bucket push must be revisited.
             }
         }
     }
@@ -168,6 +166,34 @@ pub fn route(
                 }
             }
         });
+
+    // Downstream order: breadth-first from the outlets up the receiver tree,
+    // so every receiver comes before its donors.
+    let mut donor_count = vec![0u32; n + 1];
+    for (i, &r) in receiver.iter().enumerate() {
+        if r as usize != i {
+            donor_count[r as usize + 1] += 1;
+        }
+    }
+    for i in 0..n {
+        donor_count[i + 1] += donor_count[i];
+    }
+    let mut fill_at = donor_count.clone();
+    let mut donors = vec![0u32; donor_count[n] as usize];
+    for (i, &r) in receiver.iter().enumerate() {
+        if r as usize != i {
+            donors[fill_at[r as usize] as usize] = i as u32;
+            fill_at[r as usize] += 1;
+        }
+    }
+    stack.clear();
+    stack.extend((0..n as u32).filter(|&i| receiver[i as usize] == i));
+    let mut head = 0;
+    while head < stack.len() {
+        let c = stack[head] as usize;
+        head += 1;
+        stack.extend_from_slice(&donors[donor_count[c] as usize..donor_count[c + 1] as usize]);
+    }
 
     discharge.copy_from_slice(runoff);
     // Accumulate the erosion floor separately (it is not real water).
@@ -397,7 +423,8 @@ mod tests {
         let runoff = vec![1.0; mesh.len()];
         let mut flow = Flow::new(mesh.len());
         let no_evap = vec![0.0; mesh.len()];
-        let lakes = LakeBalance { erosive_floor_m3_yr: &no_evap, evaporation_m3_yr: &no_evap, min_depth_m: 1.0 };
+        let lakes =
+            LakeBalance { erosive_floor_m3_yr: &no_evap, evaporation_m3_yr: &no_evap, flood_bucket_m: 1.0, min_depth_m: 1.0 };
         route(&mesh, &h, 0.0, &runoff, lakes, 6.371e6, 1e-3, &mut flow);
 
         assert_eq!(flow.stack.len(), mesh.len());

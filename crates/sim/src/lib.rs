@@ -3,8 +3,11 @@
 
 pub mod bench;
 pub mod climate;
+pub mod climate_grid;
 pub mod erosion;
+pub mod geochem;
 pub mod gyre;
+pub mod impacts;
 pub mod knobs;
 pub mod mesh;
 pub mod noise;

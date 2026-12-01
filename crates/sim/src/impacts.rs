@@ -1,0 +1,130 @@
+//! Bombardment: asteroid and comet impacts.
+//!
+//! Impacts arrive as a Poisson process with a power-law size distribution
+//! (cumulative N(>D) ∝ D^−b). Each one digs a crater and lays an ejecta
+//! blanket (volume-conserving), and comets deliver water to the oceans.
+//! Crater changes are surface loads, so big basins rebound flexurally.
+
+use crate::mesh::{Mesh, V3, dot};
+use crate::rng::Rng;
+
+#[derive(Clone, Debug)]
+pub struct ImpactParams {
+    /// Impacts per Myr of bodies at least `min_diameter_km` across.
+    pub rate_per_myr: f64,
+    pub min_diameter_km: f64,
+    pub max_diameter_km: f64,
+    /// Cumulative size-distribution slope b in N(>D) ∝ D^−b (~2).
+    pub size_exponent: f64,
+    /// Final crater diameter per impactor diameter (~10–20).
+    pub crater_ratio: f64,
+    /// Complex-crater depth (Pike): depth_km = a · D_crater_km^b.
+    pub depth_coefficient_km: f64,
+    pub depth_exponent: f64,
+    /// Share of impactors that are comets.
+    pub comet_fraction: f64,
+    pub comet_density_kg_m3: f64,
+    /// Water as a share of comet mass.
+    pub comet_water_fraction: f64,
+    pub water_density_kg_m3: f64,
+    pub asteroid_density_kg_m3: f64,
+    /// Bodies smaller than this × surface pressure (bar) break up and
+    /// airburst: no crater (Venus at 90 bar has none under ~2 km craters).
+    pub shielding_km_per_bar: f64,
+    /// Dust lofted per kg of impactor (ejecta fines, vaporized rock).
+    pub dust_mass_ratio: f64,
+    /// Time impact dust stays aloft.
+    pub dust_residence_yr: f64,
+}
+
+impl Default for ImpactParams {
+    fn default() -> Self {
+        ImpactParams {
+            rate_per_myr: 0.1,
+            min_diameter_km: 5.0,
+            max_diameter_km: 300.0,
+            size_exponent: 2.0,
+            crater_ratio: 15.0,
+            depth_coefficient_km: 0.196,
+            depth_exponent: 0.301,
+            comet_fraction: 0.2,
+            comet_density_kg_m3: 600.0,
+            comet_water_fraction: 0.4,
+            water_density_kg_m3: 1000.0,
+            asteroid_density_kg_m3: 3000.0,
+            shielding_km_per_bar: 0.05,
+            dust_mass_ratio: 5.0,
+            dust_residence_yr: 2.0,
+        }
+    }
+}
+
+/// One impact that happened.
+#[derive(Clone, Copy, Debug)]
+pub struct Impact {
+    pub pos: V3,
+    pub diameter_km: f64,
+    pub comet: bool,
+    /// Water delivered, m³.
+    pub water_m3: f64,
+    pub mass_kg: f64,
+    /// Broke up in the atmosphere: no crater.
+    pub airburst: bool,
+    pub time_yr: f64,
+}
+
+/// Draw this step's impacts under an atmosphere of `pressure_bar`.
+pub fn sample(p: &ImpactParams, rng: &mut Rng, dt_yr: f64, time_yr: f64, pressure_bar: f64) -> Vec<Impact> {
+    let mean = p.rate_per_myr * dt_yr / 1e6;
+    // Poisson count by inversion (small means) or normal approximation.
+    let count = if mean < 30.0 {
+        let (limit, mut k, mut prod) = ((-mean).exp(), 0usize, rng.f64());
+        while prod > limit {
+            k += 1;
+            prod *= rng.f64();
+        }
+        k
+    } else {
+        let z = (-2.0 * rng.f64().max(1e-12).ln()).sqrt() * (2.0 * std::f64::consts::PI * rng.f64()).cos();
+        (mean + mean.sqrt() * z).round().max(0.0) as usize
+    };
+    (0..count)
+        .map(|_| {
+            // Truncated power law: invert the cumulative distribution.
+            let (lo, hi, b) = (p.min_diameter_km, p.max_diameter_km.max(p.min_diameter_km), p.size_exponent.max(1e-3));
+            let (flo, fhi) = (lo.powf(-b), hi.powf(-b));
+            let d = (flo - rng.f64() * (flo - fhi)).powf(-1.0 / b);
+            impact(p, rng.unit_vector(), d, rng.f64() < p.comet_fraction, time_yr, pressure_bar)
+        })
+        .collect()
+}
+
+/// An impact of a given size at a given place.
+pub fn impact(p: &ImpactParams, pos: V3, diameter_km: f64, comet: bool, time_yr: f64, pressure_bar: f64) -> Impact {
+    let r = diameter_km * 500.0;
+    let volume = 4.0 / 3.0 * std::f64::consts::PI * r * r * r;
+    let density = if comet { p.comet_density_kg_m3 } else { p.asteroid_density_kg_m3 };
+    // Water arrives either way: an airbursting comet rains it out.
+    let water_m3 = if comet { volume * p.comet_density_kg_m3 * p.comet_water_fraction / p.water_density_kg_m3 } else { 0.0 };
+    let airburst = diameter_km < p.shielding_km_per_bar * pressure_bar;
+    Impact { pos, diameter_km, comet, water_m3, mass_kg: volume * density, airburst, time_yr }
+}
+
+/// Dig the crater and lay the ejecta: a parabolic bowl inside the rim and an
+/// ejecta blanket thinning as (distance / radius)^−3 out to three radii,
+/// which balances the excavated volume.
+pub fn apply_crater(mesh: &Mesh, elevation: &mut [f64], p: &ImpactParams, imp: &Impact, radius_m: f64) {
+    let crater_km = imp.diameter_km * p.crater_ratio;
+    let depth = p.depth_coefficient_km * crater_km.powf(p.depth_exponent) * 1000.0;
+    let rim_angle = crater_km * 500.0 / radius_m;
+    let ejecta = 0.375 * depth;
+    let cos_limit = (3.0 * rim_angle).min(std::f64::consts::PI).cos();
+    for (i, &q) in mesh.pos.iter().enumerate() {
+        let c = dot(q, imp.pos);
+        if c < cos_limit {
+            continue;
+        }
+        let x = c.clamp(-1.0, 1.0).acos() / rim_angle;
+        elevation[i] += if x < 1.0 { -depth * (1.0 - x * x) } else { ejecta / (x * x * x) };
+    }
+}

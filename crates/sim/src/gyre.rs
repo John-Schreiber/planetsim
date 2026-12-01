@@ -46,7 +46,7 @@ pub struct GyreSolver {
     pub psi: Vec<f64>,
 }
 
-fn frame(p: V3) -> (V3, V3) {
+pub(crate) fn frame(p: V3) -> (V3, V3) {
     let e = cross([0.0, 0.0, 1.0], p);
     let e = if dot(e, e) < 1e-18 { [1.0, 0.0, 0.0] } else { normalize(e) };
     (e, cross(p, e))

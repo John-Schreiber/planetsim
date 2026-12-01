@@ -36,7 +36,29 @@ pub struct ClimateParams {
     pub obliquity_deg: f64,
     /// Day length in hours; negative = retrograde. Sets the circulation cells.
     pub rotation_hours: f64,
+    /// CO2 partial pressure in µbar (= ppm on an Earth-pressure planet).
+    /// Evolves with the carbon cycle.
     pub co2_ppm: f64,
+
+    // --- Atmosphere composition (partial pressures) ---
+    pub n2_bar: f64,
+    pub o2_bar: f64,
+    pub argon_bar: f64,
+    /// Methane partial pressure, µbar.
+    pub ch4_ppm: f64,
+    /// Methane forcing, W/m² per √µbar (IPCC form ΔF = a(√M − √M₀)).
+    pub ch4_forcing_w_m2: f64,
+    pub ch4_reference_ppm: f64,
+    /// Pressure at which the other greenhouse and transport knobs are given.
+    pub reference_pressure_bar: f64,
+    /// Extra greenhouse forcing per e-fold of surface pressure (pressure
+    /// broadening of absorption lines), W/m².
+    pub pressure_greenhouse_w_m2: f64,
+    /// Poleward heat transport ∝ (pressure / reference)^this.
+    pub pressure_heat_transport_exponent: f64,
+    /// Albedo increase per g/m² of dust in the air column.
+    pub dust_albedo_per_g_m2: f64,
+    pub dust_density_kg_m3: f64,
 
     // --- Radiation ---
     /// Outgoing longwave radiation, OLR = A + B·T (W/m², T in °C).
@@ -155,7 +177,6 @@ pub struct ClimateParams {
     pub gyre_boundary_width_km: f64,
     /// Depth of the wind-driven layer.
     pub gyre_depth_m: f64,
-    pub air_density_kg_m3: f64,
     pub seawater_density_kg_m3: f64,
     /// Wind-stress drag coefficient (~1.3e-3).
     pub wind_drag_coefficient: f64,
@@ -191,6 +212,17 @@ impl Default for ClimateParams {
             obliquity_deg: 23.44,
             rotation_hours: 24.0,
             co2_ppm: 280.0,
+            n2_bar: 0.78,
+            o2_bar: 0.21,
+            argon_bar: 0.0093,
+            ch4_ppm: 0.7,
+            ch4_forcing_w_m2: 1.14,
+            ch4_reference_ppm: 0.7,
+            reference_pressure_bar: 1.013,
+            pressure_greenhouse_w_m2: 8.0,
+            pressure_heat_transport_exponent: 1.0,
+            dust_albedo_per_g_m2: 0.05,
+            dust_density_kg_m3: 2600.0,
 
             olr_a: 203.3,
             olr_b: 2.09,
@@ -263,7 +295,6 @@ impl Default for ClimateParams {
             ocean_iterations: 8,
             gyre_boundary_width_km: 300.0,
             gyre_depth_m: 500.0,
-            air_density_kg_m3: 1.2,
             seawater_density_kg_m3: 1025.0,
             wind_drag_coefficient: 1.3e-3,
             gyre_level: 5,
@@ -285,7 +316,48 @@ impl Default for ClimateParams {
     }
 }
 
+/// Molar masses, kg/mol, and the gas constant (physical constants, not knobs).
+const M_N2: f64 = 0.028_013;
+const M_O2: f64 = 0.031_998;
+const M_AR: f64 = 0.039_948;
+const M_CO2: f64 = 0.044_01;
+const M_CH4: f64 = 0.016_04;
+const R_GAS: f64 = 8.314_462;
+/// Molar mass of Earth's air, used only to state the dust threshold at the
+/// reference pressure.
+const M_AIR_EARTH: f64 = 0.028_96;
+
 impl ClimateParams {
+    /// Surface pressure from the partial pressures, bar.
+    pub fn surface_pressure_bar(&self) -> f64 {
+        self.n2_bar + self.o2_bar + self.argon_bar + (self.co2_ppm + self.ch4_ppm) * 1e-6
+    }
+
+    /// Mean molar mass of the air, kg/mol.
+    pub fn mean_molar_mass(&self) -> f64 {
+        let p = self.surface_pressure_bar().max(1e-12);
+        (self.n2_bar * M_N2
+            + self.o2_bar * M_O2
+            + self.argon_bar * M_AR
+            + self.co2_ppm * 1e-6 * M_CO2
+            + self.ch4_ppm * 1e-6 * M_CH4)
+            / p
+    }
+
+    /// Surface air density at temperature `t_c`, kg/m³ (ideal gas).
+    pub fn air_density(&self, t_c: f64) -> f64 {
+        self.surface_pressure_bar() * 1e5 * self.mean_molar_mass() / (R_GAS * (t_c + 273.15).max(1.0))
+    }
+
+    /// Greenhouse forcing relative to the reference atmosphere, W/m².
+    pub fn greenhouse_forcing(&self) -> f64 {
+        let co2 = self.co2_forcing_w_m2 * (self.co2_ppm.max(1e-6) / self.co2_reference_ppm).ln();
+        let ch4 = self.ch4_forcing_w_m2 * (self.ch4_ppm.max(0.0).sqrt() - self.ch4_reference_ppm.sqrt());
+        let pressure =
+            self.pressure_greenhouse_w_m2 * (self.surface_pressure_bar().max(1e-6) / self.reference_pressure_bar).ln();
+        co2 + ch4 + pressure
+    }
+
     /// Column water vapour at saturation, kg/m² (≈ mm).
     pub fn saturation_kg_m2(&self, t_c: f64) -> f64 {
         self.saturation_ref_kg_m2 * (self.clausius_clapeyron_per_k * (t_c - self.saturation_ref_temp_c)).exp()
@@ -452,10 +524,18 @@ pub struct Climate {
     pub sst: Vec<f64>,
     /// SST minus the zonal energy-balance temperature, K (ocean cells).
     pub sst_anomaly: Vec<f64>,
+    /// Coastal upwelling cooling, K (cold, nutrient-rich water brought up).
+    pub upwelling_k: Vec<f64>,
     /// Dust lifted from the surface and laid down, m/yr of sediment.
     pub dust_source_m_yr: Vec<f64>,
     pub dust_deposition_m_yr: Vec<f64>,
     dust_load: Vec<f64>,
+    /// Impact dust in the air column, g/m² (set by the world each update).
+    pub impact_dust_g_m2: f64,
+    /// Total dust in the air column last update, g/m².
+    pub dust_column_g_m2: f64,
+    /// Surface air density last update, kg/m³.
+    pub air_density_kg_m3: f64,
     /// Geostrophic gyre velocity [east, north], m/s (part of `current`).
     pub gyre_current: Vec<[f64; 2]>,
     gyres: Option<GyreSolver>,
@@ -497,9 +577,13 @@ impl Climate {
             current: vec![[0.0; 2]; n],
             sst: Vec::new(),
             sst_anomaly: vec![0.0; n],
+            upwelling_k: vec![0.0; n],
             dust_source_m_yr: vec![0.0; n],
             dust_deposition_m_yr: vec![0.0; n],
             dust_load: vec![0.0; n],
+            impact_dust_g_m2: 0.0,
+            dust_column_g_m2: 0.0,
+            air_density_kg_m3: 1.2,
             gyre_current: vec![[0.0; 2]; n],
             gyres: None,
             wind_stencil: Vec::new(),
@@ -520,6 +604,7 @@ impl Climate {
         basin_depth: Option<&[f64]>,
     ) {
         self.energy_balance(p, mesh, h, sea);
+        self.air_density_kg_m3 = p.air_density(self.global_mean_c);
         self.terrain(mesh, h, sea, radius_m);
         self.circulation(p, mesh, h, sea);
         self.wind_stencil = upstream_stencil(mesh, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
@@ -542,7 +627,7 @@ impl Climate {
             radius_m,
             boundary_width_km: p.gyre_boundary_width_km,
             depth_m: p.gyre_depth_m,
-            air_density: p.air_density_kg_m3,
+            air_density: self.air_density_kg_m3,
             water_density: p.seawater_density_kg_m3,
             drag_coefficient: p.wind_drag_coefficient,
             relaxation: p.gyre_relaxation,
@@ -645,17 +730,18 @@ impl Climate {
         // Equilibrium SST: zonal temperature, cooled where winds drive surface
         // water offshore and cold water wells up (Ekman transport is 90° from
         // the wind).
-        let teq: Vec<f64> = (0..n)
+        self.upwelling_k = (0..n)
             .into_par_iter()
             .map(|i| {
                 if h[i] > sea {
-                    return self.temperature_c[i];
+                    return 0.0;
                 }
                 let e = rot(wind[i], -hemi(i) * std::f64::consts::FRAC_PI_2).map(|x| x * p.current_wind_factor);
                 let offshore = (e[0] * normal[i][0] + e[1] * normal[i][1]).max(0.0);
-                self.temperature_c[i] - p.upwelling_k_per_m_s * offshore
+                p.upwelling_k_per_m_s * offshore
             })
             .collect();
+        let teq: Vec<f64> = (0..n).map(|i| self.temperature_c[i] - self.upwelling_k[i]).collect();
 
         // Carry SST along the currents, relaxing toward equilibrium.
         let dt = p.ocean_step_days * 86400.0;
@@ -725,11 +811,15 @@ impl Climate {
     ) {
         let n = mesh.len();
         let (wind, veg, temp) = (&self.wind, &self.vegetation, &self.temperature_c);
+        // Lifting needs a wind stress ρu² above threshold, so the threshold
+        // speed scales as 1/√ρ: thin air needs far stronger winds (Mars).
+        let reference_density = p.reference_pressure_bar * 1e5 * M_AIR_EARTH / (R_GAS * 288.15);
+        let threshold = p.dust_threshold_m_s * (reference_density / self.air_density_kg_m3.max(1e-9)).sqrt();
         self.dust_source_m_yr.par_iter_mut().enumerate().for_each(|(i, s)| {
             *s = if h[i] <= sea || temp[i] < p.ice_temp_c {
                 0.0
             } else {
-                let excess = (wind[i][0].hypot(wind[i][1]) - p.dust_threshold_m_s).max(0.0);
+                let excess = (wind[i][0].hypot(wind[i][1]) - threshold).max(0.0);
                 let bare = (1.0 - veg[i]).powf(p.vegetation_dust_exponent);
                 p.dust_emission * excess.powi(3) * bare
             };
@@ -767,11 +857,19 @@ impl Climate {
         let xc: Vec<f64> = (0..bands).map(|j| -1.0 + (j as f64 + 0.5) * dx).collect();
         let obliquity = p.obliquity_deg.to_radians();
         let insol: Vec<f64> = xc.iter().map(|&x| annual_insolation(p.solar_constant, obliquity, x.asin())).collect();
-        let olr_a = p.olr_a - p.co2_forcing_w_m2 * (p.co2_ppm / p.co2_reference_ppm).ln();
+        let olr_a = p.olr_a - p.greenhouse_forcing();
         let band_of = |z: f64| (((z + 1.0) / dx) as usize).min(bands - 1);
+        // A thicker atmosphere carries more heat poleward.
+        let pressure = (p.surface_pressure_bar() / p.reference_pressure_bar).max(1e-6);
+        let diffusion = p.heat_diffusion * pressure.powf(p.pressure_heat_transport_exponent);
+        // Dust in the air (wind-blown plus impact ejecta) brightens the planet.
+        let n_cells = self.dust_load.len().max(1) as f64;
+        let wind_dust_g_m2 = self.dust_load.iter().sum::<f64>() / n_cells * p.dust_density_kg_m3 * 1000.0;
+        self.dust_column_g_m2 = wind_dust_g_m2 + self.impact_dust_g_m2;
+        let dust_albedo = p.dust_albedo_per_g_m2 * self.dust_column_g_m2;
 
         // Diffusion coefficients at band interfaces: D (1 − x²) / dx².
-        let k_iface = |x: f64| p.heat_diffusion * (1.0 - x * x).max(0.0) / (dx * dx);
+        let k_iface = |x: f64| diffusion * (1.0 - x * x).max(0.0) / (dx * dx);
         let (mut a, mut b, mut c) = (vec![0.0; bands], vec![0.0; bands], vec![0.0; bands]);
         for j in 0..bands {
             let km = if j > 0 { k_iface(xc[j] - dx / 2.0) } else { 0.0 };
@@ -799,6 +897,7 @@ impl Climate {
             let mut rhs: Vec<f64> = (0..bands)
                 .map(|j| {
                     let alb = if wsum[j] > 0.0 { asum[j] / wsum[j] } else { p.albedo_ocean };
+                    let alb = (alb + dust_albedo).min(0.95);
                     insol[j] * (1.0 - alb) - olr_a
                 })
                 .collect();

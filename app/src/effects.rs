@@ -1,0 +1,193 @@
+//! Visual effects: the atmosphere shell and wind / ocean-current flow
+//! particles.
+
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::shader::ShaderRef;
+
+use crate::{Globe, Sun, to_bevy};
+
+// ------------------------------------------------------------- atmosphere
+
+#[derive(Clone, Debug, ShaderType)]
+pub struct AtmosphereUniform {
+    pub color: Vec4,
+    pub camera: Vec4,
+    /// x strength, y rim sharpness, z sun-side bias.
+    pub params: Vec4,
+    pub sun: Vec4,
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct AtmosphereMaterial {
+    #[uniform(0)]
+    pub data: AtmosphereUniform,
+}
+
+impl Material for AtmosphereMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/atmosphere.wgsl".into()
+    }
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+#[derive(Resource)]
+pub struct AtmosphereShell {
+    pub material: Handle<AtmosphereMaterial>,
+    /// Surface pressure, bar (set from each sim frame).
+    pub pressure_bar: f32,
+}
+
+pub fn spawn_atmosphere(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<AtmosphereMaterial>>,
+) {
+    let material = materials.add(AtmosphereMaterial {
+        data: AtmosphereUniform {
+            color: Vec4::new(0.35, 0.6, 1.0, 1.0),
+            camera: Vec4::ZERO,
+            params: Vec4::new(1.0, 5.0, 0.7, 0.0),
+            sun: Vec4::new(1.0, 1.0, 1.0, 0.0),
+        },
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(5).expect("icosphere"))),
+        MeshMaterial3d(material.clone()),
+        Transform::from_scale(Vec3::splat(1.035)),
+    ));
+    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0 });
+}
+
+pub fn update_atmosphere(
+    shell: Res<AtmosphereShell>,
+    mut materials: ResMut<Assets<AtmosphereMaterial>>,
+    camera: Query<&Transform, With<Camera3d>>,
+    sun: Query<&Transform, With<Sun>>,
+) {
+    let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
+    if let Some(mut m) = materials.get_mut(&shell.material) {
+        m.data.camera = cam.translation.extend(1.0);
+        m.data.sun = sun.translation.normalize_or_zero().extend(0.0);
+        // Glow scales with the column of air: thin air barely shows.
+        m.data.params.x = 0.9 * shell.pressure_bar.max(0.0).sqrt().min(4.0);
+    }
+}
+
+// ------------------------------------------------------------------- flow
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlowMode {
+    #[default]
+    Off,
+    Wind,
+    Currents,
+}
+
+#[derive(Clone, Copy)]
+struct Particle {
+    /// Position on the unit sphere, simulation coordinates.
+    pos: [f64; 3],
+    cell: u32,
+    age: f32,
+    life: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct FlowField {
+    pub mode: FlowMode,
+    /// Latest wind and current per cell, [east, north] m/s.
+    pub wind: Vec<[f32; 2]>,
+    pub current: Vec<[f32; 2]>,
+    /// Land mask per cell (currents only live at sea).
+    pub land: Vec<bool>,
+    particles: Vec<Particle>,
+    frames: Vec<([f64; 3], [f64; 3])>,
+    rng: u64,
+}
+
+impl FlowField {
+    fn random(&mut self) -> f64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn spawn(&mut self, topo: &sim::mesh::Mesh) -> Particle {
+        loop {
+            let z = 2.0 * self.random() - 1.0;
+            let a = 2.0 * std::f64::consts::PI * self.random();
+            let r = (1.0 - z * z).max(0.0).sqrt();
+            let pos = [r * a.cos(), r * a.sin(), z];
+            let cell = topo.nearest_fast(pos);
+            if self.mode == FlowMode::Currents && self.land.get(cell as usize).copied().unwrap_or(true) {
+                continue;
+            }
+            let life = 2.0 + 3.0 * self.random() as f32;
+            return Particle { pos, cell, age: 0.0, life };
+        }
+    }
+}
+
+const PARTICLES: usize = 4000;
+
+pub fn update_flow(mut flow: ResMut<FlowField>, globe: Res<Globe>, time: Res<Time>, mut gizmos: Gizmos) {
+    if flow.mode == FlowMode::Off {
+        flow.particles.clear();
+        return;
+    }
+    let topo = &globe.topology;
+    if flow.frames.len() != topo.len() {
+        flow.frames = topo
+            .pos
+            .iter()
+            .map(|&p| {
+                let e = sim::mesh::cross([0.0, 0.0, 1.0], p);
+                let e = if sim::mesh::dot(e, e) < 1e-18 { [1.0, 0.0, 0.0] } else { sim::mesh::normalize(e) };
+                (e, sim::mesh::cross(p, e))
+            })
+            .collect();
+        flow.rng = 0x9e37_79b9_7f4a_7c15;
+    }
+    let field_len = match flow.mode {
+        FlowMode::Wind => flow.wind.len(),
+        _ => flow.current.len(),
+    };
+    if field_len != topo.len() {
+        return;
+    }
+    while flow.particles.len() < PARTICLES {
+        let p = flow.spawn(topo);
+        flow.particles.push(p);
+    }
+    // Angular speed per m/s, chosen so both fields read well on screen.
+    let (k, color) = match flow.mode {
+        FlowMode::Wind => (0.004, Color::srgba(1.0, 1.0, 1.0, 0.9)),
+        _ => (0.12, Color::srgba(0.4, 1.0, 1.0, 0.95)),
+    };
+    let dt = time.delta_secs().min(0.1) as f64;
+    let radius = 1.02;
+    for idx in 0..flow.particles.len() {
+        let mut pt = flow.particles[idx];
+        pt.cell = topo.nearest(pt.pos, pt.cell);
+        let c = pt.cell as usize;
+        let v = match flow.mode {
+            FlowMode::Wind => flow.wind[c],
+            _ => flow.current[c],
+        };
+        let (e, n) = flow.frames[c];
+        let vel = [0, 1, 2].map(|d| e[d] * v[0] as f64 + n[d] * v[1] as f64);
+        let next = sim::mesh::normalize([0, 1, 2].map(|d| pt.pos[d] + vel[d] * k * dt));
+        // Streak along the flow, length ∝ speed.
+        let tail = sim::mesh::normalize([0, 1, 2].map(|d| pt.pos[d] - vel[d] * k * 0.6));
+        let fade = (1.0 - (2.0 * pt.age / pt.life - 1.0).abs()).clamp(0.0, 1.0);
+        gizmos.line(to_bevy(tail) * radius, to_bevy(pt.pos) * radius, color.with_alpha(color.alpha() * fade));
+        pt.pos = next;
+        pt.age += dt as f32;
+        let dead = pt.age > pt.life || (flow.mode == FlowMode::Currents && flow.land[c]);
+        flow.particles[idx] = if dead { flow.spawn(topo) } else { pt };
+    }
+}

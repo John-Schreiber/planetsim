@@ -20,6 +20,17 @@ pub enum Layer {
     /// spreading = yellow, subduction = red, collision = magenta,
     /// island arc = orange.
     Plates,
+    /// Nutrients: soil fertility on land (brown → green), sea fertility in
+    /// the ocean (deep blue → cyan).
+    Fertility,
+}
+
+const SOIL: [(f64, [f64; 3]); 3] = [(0.0, [120.0, 90.0, 60.0]), (0.5, [190.0, 170.0, 80.0]), (1.0, [60.0, 170.0, 70.0])];
+const SEA: [(f64, [f64; 3]); 3] = [(0.0, [10.0, 20.0, 60.0]), (0.5, [30.0, 90.0, 150.0]), (1.0, [90.0, 220.0, 200.0])];
+
+fn fertility_color(world: &World, land: bool, soil: f64, sea: f64) -> [f64; 3] {
+    let _ = world;
+    if land { ramp(&SOIL, soil) } else { ramp(&SEA, sea) }
 }
 
 type Ramp = [(f64, [f64; 3])];
@@ -116,6 +127,63 @@ fn sample_grid(mesh: &Mesh, width: usize, height: usize) -> Vec<Sample> {
     out
 }
 
+/// Colour of every cell for a layer, linear 0–1 RGB, without hillshade
+/// (a 3D viewer lights the surface itself).
+pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
+    use crate::tectonics::Boundary;
+    let sea = world.params.sea_level_m;
+    let ice_t = world.params.climate.ice_temp_c;
+    let c = &world.climate;
+    (0..world.mesh.len())
+        .into_par_iter()
+        .map(|i| {
+            let e = world.elevation[i];
+            let land = e > sea;
+            let rgb = match layer {
+                Layer::Terrain => {
+                    let t = c.temperature_c[i];
+                    let basin = world.flow.filled[i] - e;
+                    if !land {
+                        if t < ice_t { SEA_ICE } else { ramp(&OCEAN, sea - e) }
+                    } else if t < ice_t {
+                        ICE
+                    } else if basin > world.params.lake_min_depth_m {
+                        mix(SALT, LAKE, world.flow.lake_fraction[i].clamp(0.0, 1.0))
+                    } else {
+                        let green = ramp(&LAND, e - sea);
+                        let dry = ramp(&DESERT, e - sea);
+                        let t = c.vegetation[i].max(smoothstep(2800.0, 4000.0, e - sea));
+                        mix(dry, green, t)
+                    }
+                }
+                Layer::Precipitation => {
+                    let col = ramp(&PRECIP, c.precip_m_yr[i].max(1e-3).log10());
+                    if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.45) }
+                }
+                Layer::Temperature => {
+                    let col = ramp(&TEMP, c.temperature_c[i]);
+                    if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.3) }
+                }
+                Layer::Fertility => fertility_color(world, land, world.soil_fertility[i], world.sea_fertility[i]),
+                Layer::Plates => {
+                    let t = &world.plates;
+                    match t.boundary[i] {
+                        Boundary::Spreading => [250.0, 220.0, 60.0],
+                        Boundary::Subduction => [230.0, 50.0, 40.0],
+                        Boundary::Collision => [230.0, 60.0, 220.0],
+                        Boundary::IslandArc => [250.0, 140.0, 40.0],
+                        Boundary::Interior => {
+                            let hue = plate_color(t.plate[i]);
+                            if t.continental[i] { hue } else { mix(hue, [15.0, 20.0, 35.0], 0.6) }
+                        }
+                    }
+                }
+            };
+            rgb.map(|x| (x / 255.0) as f32)
+        })
+        .collect()
+}
+
 /// Render the world to `width`×`height` RGB8 pixels (equirectangular).
 pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec<u8> {
     let mesh = &world.mesh;
@@ -188,6 +256,10 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                 Layer::Temperature => {
                     let c = ramp(&TEMP, s.of(&climate.temperature_c));
                     if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.3), 1.0) }
+                }
+                Layer::Fertility => {
+                    let c = fertility_color(world, land, s.of(&world.soil_fertility), s.of(&world.sea_fertility));
+                    (c, if land { land_shade } else { 1.0 })
                 }
                 Layer::Plates => {
                     use crate::tectonics::Boundary;

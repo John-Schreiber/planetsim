@@ -294,6 +294,67 @@ branches can agree about the climate yet disagree about which lineage takes over
 the land. That disagreement then feeds into albedo, weathering and erosion. Life
 is why the far future stays uncertain even with free forecasts.
 
+### A hidden innovation tree, plus competition
+
+Evolution is mostly logic, not per-cell maths:
+
+- **Innovation tree.** Each innovation (photosynthesis, multicellularity, hard
+  parts, roots, flight, rock-dissolving chemistry, …) has prerequisites and an
+  upkeep cost: energy, water or a nutrient. No lineage can have everything, so
+  specialization comes out of the costs. The tree is hidden; the player learns
+  it by watching it unfold. Seeds can weight or lock branches, which is where
+  "weird" comes from.
+- **Competition and specialization.** Lineages compete in proportion to how
+  much their niches overlap. Generalists survive anywhere and lose head-to-head;
+  specialists win their niche and die with it. Climate, substrate, light and
+  nutrients set what each region pays out.
+- **Pressure unlocks branches.** An innovation's chance of appearing scales
+  with the pressure it would relieve, not with time alone: drought favours
+  desiccation tolerance, crowded niches favour new energy sources, predation
+  favours hard parts, cold favours antifreeze chemistry. This is a player lever.
+  Buying a specific innovation is the precise, expensive end of the cost
+  ladder, if it is offered at all. Creating pressure (cooling the planet, an
+  impact, isolating a population, crowding a niche) is cheaper and indirect;
+  what life invents in response is up to life.
+- **Related lineages share innovations.** Transfer chance falls with distance
+  on the tree of life (time since the lineages split): close relatives share
+  readily (gene transfer, hybridization), distant ones almost never. Innovations
+  spread through clades. The transfer rate is a knob per group (microbes high,
+  complex life low), and diversity speeds innovation by giving lineages more
+  relatives to borrow from.
+- **Parallel and convergent evolution.** The tree is over traits, not
+  lineages, so unrelated lineages under the same pressure can reach the same
+  node independently (eyes, flight, C4 photosynthesis evolved many times on
+  Earth). Related lineages share prerequisites, so the same pressure tends to
+  produce the same innovation in several of them (parallel evolution),
+  reinforced by sharing between relatives.
+- **Carcinization: attractor body plans.** Some trait combinations pay off
+  across many niches. Drift is biased toward an attractor once a lineage is
+  near it, so several lineages independently fall into the same form.
+  Attractors vary per seed, so each world has its own crab.
+- **Migration.** Populations ride the crust: ecoregions and their populations
+  move with the plates (the same rest-frame bookkeeping the crust uses), so
+  drifting continents carry their life with them. Barriers come from the
+  physics: oceans, mountains, deserts, ice, and climate a lineage cannot
+  tolerate. Corridors open and close on their own: land bridges when sea level
+  falls or plates collide (an interchange), rifts that split populations.
+  Dispersal ability comes from innovations (flight, swimming, rafting,
+  wind- and water-borne seeds) and sets which barriers a lineage can cross and
+  how fast it spreads over the region graph.
+- **What stays numeric is sparse.** Populations per (lineage, region), plus a
+  few feedbacks into the physics (albedo, weathering, gases, erosion
+  protection, organic burial). Cost is in data structures and branching, not
+  floating point.
+
+**Forecasts show the impact, never the cause.** Forecast branches run the real
+evolution sim with different hidden seeds, so new innovations can emerge inside
+a branch. The forecast shows only their footprint: a CO2, oxygen, albedo or
+temperature fan that splits partway along. An innovation is named only when it
+appears in the real timeline, which is the discovery moment and its bonus.
+Branches may find different innovations from each other and from reality, so
+forecasts can't be mined to reveal the tree. Reading "something living changes
+the planet here, in some branches" becomes a skill.
+
 ### Acting on life (follows the cost ladder)
 
 | Action                                          | Directness | Notes                                              |
