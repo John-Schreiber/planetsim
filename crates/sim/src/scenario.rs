@@ -16,15 +16,18 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::knobs::{KnobError, all_knobs};
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, V3, from_lon_lat, length, scale, to_lon_lat};
 use crate::raster::{Kind, Raster, RasterError};
+use crate::tectonics::PlateFields;
 use crate::world::{InitialFields, Params, World};
 
 pub const MANIFEST: &str = "scenario.toml";
 
-/// The manifest. Unknown keys are errors, so a field this build can't use
-/// yet (plate ids, crust age, Euler poles) fails loudly instead of being
-/// ignored.
+/// Plate per cell and each plate's angular velocity (see `PlateFields`).
+type PlateSet = (Vec<u16>, Vec<V3>);
+
+/// The manifest. Unknown keys are errors, so a misspelt or unsupported
+/// field fails loudly instead of being ignored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -48,6 +51,36 @@ pub struct Manifest {
     #[serde(default)]
     pub life: LifeSpec,
     pub fields: FieldFiles,
+    /// Euler pole of each plate, keyed by its id in the `plate_id` raster.
+    /// Required for every id when `plate_id` is given; not allowed without it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plates: BTreeMap<String, PlatePole>,
+}
+
+/// A plate's rotation: counterclockwise about the pole, in the mantle frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlatePole {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Pole latitude and longitude, degrees.
+    pub lat: f64,
+    pub lon: f64,
+    /// Rotation rate, degrees per Myr.
+    pub deg_per_myr: f64,
+}
+
+impl PlatePole {
+    /// Angular velocity vector, rad/yr.
+    pub fn omega(&self) -> V3 {
+        scale(from_lon_lat(self.lon.to_radians(), self.lat.to_radians()), self.deg_per_myr.to_radians() / 1e6)
+    }
+
+    pub fn from_omega(omega: V3, name: &str) -> Self {
+        let rate = length(omega);
+        let (lon, lat) = if rate > 0.0 { to_lon_lat(scale(omega, 1.0 / rate)) } else { (0.0, std::f64::consts::FRAC_PI_2) };
+        PlatePole { name: name.to_string(), lat: lat.to_degrees(), lon: lon.to_degrees(), deg_per_myr: (rate * 1e6).to_degrees() }
+    }
 }
 
 /// Raster files, relative to the scenario folder.
@@ -61,6 +94,20 @@ pub struct FieldFiles {
     /// step anyway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uplift: Option<PathBuf>,
+    /// Plate id per pixel (whole numbers; each needs an entry in `[plates]`).
+    /// Default: plates grown from random seeds with random poles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate_id: Option<PathBuf>,
+    /// Crust age, Myr. Default: from depth for ocean floor, 0 on continents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crust_age: Option<PathBuf>,
+    /// Continental crust where > 0.5. Default: elevation above the shelf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continental: Option<PathBuf>,
+    /// Crustal thickness, m. Default: the thickness that floats each column
+    /// where it is (continents), standard oceanic crust (ocean floor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +197,8 @@ pub enum ScenarioError {
     Write(toml::ser::Error),
     Raster(PathBuf, RasterError),
     Knob(KnobError),
+    /// Inconsistent manifest or fields.
+    Invalid(String),
 }
 
 impl std::fmt::Display for ScenarioError {
@@ -163,6 +212,7 @@ impl std::fmt::Display for ScenarioError {
             ScenarioError::Knob(KnobError::OutOfRange { key, value, min, max }) => {
                 write!(f, "knob {key} = {value} is outside [{min}, {max}]")
             }
+            ScenarioError::Invalid(why) => write!(f, "{why}"),
         }
     }
 }
@@ -210,7 +260,52 @@ impl Scenario {
             Some(file) => self.raster(file)?.to_mesh(mesh, Kind::Continuous),
             None => vec![params.generation.background_uplift_m_yr; mesh.len()],
         };
-        Ok(InitialFields { elevation, uplift })
+        let field = |file: &Option<PathBuf>, kind| -> Result<Option<Vec<f64>>, ScenarioError> {
+            file.as_ref().map(|file| Ok(self.raster(file)?.to_mesh(mesh, kind))).transpose()
+        };
+        let plates = PlateFields {
+            plates: self.plates(field(&f.plate_id, Kind::Categorical)?)?,
+            age_myr: field(&f.crust_age, Kind::Continuous)?,
+            continental: field(&f.continental, Kind::Categorical)?.map(|v| v.iter().map(|&x| x > 0.5).collect()),
+            thickness_m: field(&f.thickness, Kind::Continuous)?,
+        };
+        Ok(InitialFields { elevation, uplift, plates })
+    }
+
+    /// Dense plate ids (in order of raster id) and their angular velocities.
+    fn plates(&self, ids: Option<Vec<f64>>) -> Result<Option<PlateSet>, ScenarioError> {
+        let poles = &self.manifest.plates;
+        let Some(ids) = ids else {
+            return if poles.is_empty() {
+                Ok(None)
+            } else {
+                Err(ScenarioError::Invalid("[plates] is given but fields.plate_id is not".into()))
+            };
+        };
+        let mut by_id: BTreeMap<u32, &PlatePole> = BTreeMap::new();
+        for (key, pole) in poles {
+            let id = key.parse().map_err(|_| ScenarioError::Invalid(format!("[plates] key {key:?} is not a plate id")))?;
+            by_id.insert(id, pole);
+        }
+        let mut present: Vec<u32> = Vec::with_capacity(ids.len());
+        for &v in &ids {
+            if v < 0.0 || v.fract() != 0.0 || v > u32::MAX as f64 {
+                return Err(ScenarioError::Invalid(format!("plate id {v} is not a whole number")));
+            }
+            present.push(v as u32);
+        }
+        present.sort_unstable();
+        present.dedup();
+        if present.len() > u16::MAX as usize {
+            return Err(ScenarioError::Invalid(format!("{} plates; at most {} are supported", present.len(), u16::MAX)));
+        }
+        let mut omega = Vec::with_capacity(present.len());
+        for id in &present {
+            let pole = by_id.get(id).ok_or_else(|| ScenarioError::Invalid(format!("plate {id} has no entry in [plates]")))?;
+            omega.push(pole.omega());
+        }
+        let dense = ids.iter().map(|&v| present.binary_search(&(v as u32)).unwrap() as u16).collect();
+        Ok(Some((dense, omega)))
     }
 
     /// Build the planet, then settle it if the manifest asks.
@@ -267,14 +362,16 @@ pub fn default_width(level: u32) -> usize {
 }
 
 /// Write `world` as a scenario in `dir`: elevation (relative to the current
-/// sea level) and uplift rasters drawn cell by cell (so loading at the same
-/// level gives the fields back exactly), the knobs that differ from the defaults,
-/// and the starting biosphere setting. Atmosphere knobs carry the current
-/// gases. The ocean-volume knob is left out: the exported sea level already
-/// holds today's water, so the new planet starts at 1×.
+/// sea level), uplift, plate ids, crust age, continents and thickness, drawn
+/// cell by cell (so loading at the same level gives them back exactly); each
+/// plate's Euler pole; the knobs that differ from the defaults; and the
+/// starting biosphere setting. Atmosphere knobs carry the current gases. The
+/// ocean-volume knob is left out: the exported sea level already holds
+/// today's water, so the new planet starts at 1×.
 ///
-/// Not carried yet: plates, crust age and thickness (re-derived from
-/// elevation on load), and living lineages.
+/// Not carried: living lineages, plate rotation history, and the split of
+/// thickness into tectonic crust and surface load (all of it loads as
+/// tectonic crust). For an exact copy, use a snapshot.
 pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, width: usize) -> Result<Manifest, ScenarioError> {
     let dir = dir.as_ref();
     std::fs::create_dir_all(dir).map_err(|e| ScenarioError::Io(dir.to_path_buf(), e))?;
@@ -289,6 +386,18 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, width: usize) ->
     };
     write("elevation.tif", &rel)?;
     write("uplift.tif", &world.uplift)?;
+    let t = &world.plates;
+    // Only plates that own cells, renumbered densely in id order.
+    let mut used: Vec<u16> = t.plate.clone();
+    used.sort_unstable();
+    used.dedup();
+    let ids: Vec<f64> = t.plate.iter().map(|k| used.binary_search(k).unwrap() as f64).collect();
+    write("plate_id.tif", &ids)?;
+    write("crust_age.tif", &t.age_myr)?;
+    write("continental.tif", &t.continental.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect::<Vec<_>>())?;
+    write("thickness.tif", &t.thickness_m)?;
+    let plates =
+        used.iter().enumerate().map(|(i, &k)| (i.to_string(), PlatePole::from_omega(t.plates[k as usize].omega, ""))).collect();
 
     let defaults = Params::default();
     let knobs = all_knobs()
@@ -307,7 +416,15 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, width: usize) ->
         relax: None,
         knobs,
         life: LifeSpec { start: LifeStart::from_code(world.params.evolution.start) },
-        fields: FieldFiles { elevation: "elevation.tif".into(), uplift: Some("uplift.tif".into()) },
+        fields: FieldFiles {
+            elevation: "elevation.tif".into(),
+            uplift: Some("uplift.tif".into()),
+            plate_id: Some("plate_id.tif".into()),
+            crust_age: Some("crust_age.tif".into()),
+            continental: Some("continental.tif".into()),
+            thickness: Some("thickness.tif".into()),
+        },
+        plates,
     };
     let text = toml::to_string_pretty(&manifest).map_err(ScenarioError::Write)?;
     let path = dir.join(MANIFEST);
@@ -340,8 +457,8 @@ mod tests {
         let m: Manifest = toml::from_str(ok).unwrap();
         assert_eq!(m.knobs["planet.obliquity"], 30.0);
         assert_eq!(m.life.start, LifeStart::Primordial);
-        let unsupported = format!("{ok}plate_id = \"p.tif\"\n");
-        assert!(toml::from_str::<Manifest>(&unsupported).is_err());
+        let misspelt = format!("{ok}plate_ids = \"p.tif\"\n");
+        assert!(toml::from_str::<Manifest>(&misspelt).is_err());
     }
 
     #[test]
@@ -363,7 +480,8 @@ mod tests {
         params.set_knob("planet.obliquity", 31.0).unwrap();
         params.evolution.start = 0;
         let mut w = World::new(level, 11, params);
-        for _ in 0..5 {
+        // Past a plate step, so plates have moved and rest frames rebuilt.
+        for _ in 0..15 {
             w.step(1e5);
         }
         let dir = tmp("roundtrip");
@@ -389,10 +507,62 @@ mod tests {
         close(&orig, &f.elevation, "elevation");
         close(&w.uplift, &f.uplift, "uplift");
 
-        // And the loaded fields build a planet.
+        // Plates come back renumbered densely, with the same poles and crust.
+        let t = &w.plates;
+        let mut used = t.plate.clone();
+        used.sort_unstable();
+        used.dedup();
+        let (ids, omega) = f.plates.plates.clone().expect("plates loaded");
+        for (i, (&k, &d)) in t.plate.iter().zip(&ids).enumerate() {
+            assert_eq!(used[d as usize], k, "plate at cell {i}");
+        }
+        for (d, &k) in used.iter().enumerate() {
+            let (a, b) = (t.plates[k as usize].omega, omega[d]);
+            let tol = 1e-12 * crate::mesh::length(a).max(1e-30);
+            assert!((0..3).all(|c| (a[c] - b[c]).abs() <= tol), "Euler vector of plate {k}: {a:?} vs {b:?}");
+        }
+        close(&t.age_myr, f.plates.age_myr.as_ref().unwrap(), "crust age");
+        close(&t.thickness_m, f.plates.thickness_m.as_ref().unwrap(), "thickness");
+        assert_eq!(&t.continental, f.plates.continental.as_ref().unwrap());
+
+        // And the loaded fields build a planet with those plates.
         let built = World::assemble(mesh, f, s.manifest.seed, p);
+        assert_eq!(built.plates.plates.len(), used.len());
+        assert!(built.plates.plate.iter().zip(&ids).all(|(a, b)| a == b));
         let (a, b) = (w.stats().land_fraction, built.stats().land_fraction);
         assert!((a - b).abs() < 0.05, "land fraction {a:.3} vs {b:.3}");
+    }
+
+    #[test]
+    fn plate_poles_must_match_plate_ids() {
+        let dir = tmp("poles");
+        std::fs::create_dir_all(&dir).unwrap();
+        Raster::new(8, 4, vec![0.0; 32]).unwrap().write_tiff(dir.join("e.tif")).unwrap();
+        let ids: Vec<f32> = (0..32).map(|i| if i % 8 < 4 { 2.0 } else { 7.0 }).collect();
+        Raster::new(8, 4, ids).unwrap().write_tiff(dir.join("p.tif")).unwrap();
+        let mesh = Mesh::icosphere(2);
+        let load = |toml: &str| {
+            let s = Scenario { dir: dir.clone(), manifest: toml::from_str(toml).unwrap() };
+            s.fields(&mesh, &Params::default()).map(|f| f.plates.plates)
+        };
+        let base = "name='t'\nlevel=2\nseed=1\n[fields]\nelevation='e.tif'\n";
+        let pole = |id: u32| format!("[plates.{id}]\nlat=10\nlon=20\ndeg_per_myr=0.5\n");
+        let with_ids = format!("{base}plate_id='p.tif'\n");
+        let ok = load(&format!("{with_ids}{}{}", pole(2), pole(7))).unwrap().unwrap();
+        assert_eq!(ok.1.len(), 2);
+        assert!(ok.0.iter().all(|&k| k < 2) && ok.0.contains(&0) && ok.0.contains(&1));
+        let missing = load(&format!("{with_ids}{}", pole(2)));
+        let orphan = load(&format!("{base}{}", pole(2)));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(matches!(missing, Err(ScenarioError::Invalid(ref m)) if m.contains("plate 7")), "{missing:?}");
+        assert!(matches!(orphan, Err(ScenarioError::Invalid(_))), "{orphan:?}");
+    }
+
+    #[test]
+    fn pole_round_trips() {
+        let p = PlatePole { name: String::new(), lat: -33.5, lon: 141.25, deg_per_myr: 0.87 };
+        let q = PlatePole::from_omega(p.omega(), "");
+        assert!((p.lat - q.lat).abs() < 1e-9 && (p.lon - q.lon).abs() < 1e-9 && (p.deg_per_myr - q.deg_per_myr).abs() < 1e-12);
     }
 
     #[test]

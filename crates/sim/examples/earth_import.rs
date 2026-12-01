@@ -1,4 +1,4 @@
-//! Build the "Earth today" scenario from ETOPO 2022.
+//! Build the "Earth today" scenario from ETOPO 2022 and Bird's PB2002 plates.
 //!
 //! 1. Download surface elevation (public domain, NOAA NCEI), every 5th
 //!    sample of the 60 arc-second grid (1/12°, ~37 MB), through OPeNDAP:
@@ -9,19 +9,32 @@
 //!    to read without a netCDF library. A global single-band GeoTIFF works
 //!    too.)
 //!
-//! 2. cargo run --release -p sim --example earth_import -- data/etopo/etopo2022_surface_s5.dods scenarios/earth-today [level] [factor]
+//! 2. Optional, for real plates: Bird (2003), "An updated digital model of
+//!    plate boundaries", G-cubed 4(3), 1027. Plate outlines and Euler poles:
 //!
-//! It block-averages by `factor` (default 3: 1/4°), writes elevation.tif and
-//! a scenario.toml (Earth-default knobs, no life, settle on load). Plates are
-//! grown from random seeds until the loader takes plate ids and Euler poles.
+//!    curl -o data/pb2002/PB2002_plates.dig.txt http://peterbird.name/oldFTP/PB2002/PB2002_plates.dig.txt
+//!    curl -o data/pb2002/PB2002_poles.dat.txt  http://peterbird.name/oldFTP/PB2002/PB2002_poles.dat.txt
+//!
+//! 3. cargo run --release -p sim --example earth_import -- data/etopo/etopo2022_surface_s5.dods scenarios/earth-today [level] [factor] [--plates data/pb2002]
+//!
+//! It block-averages elevation by `factor` (default 3: 1/4°) and writes
+//! elevation.tif and a scenario.toml (Earth-default knobs, no life, settle on
+//! load). With `--plates`, it also writes plate_id.tif and each plate's Euler
+//! pole. PB2002's poles are relative to the Pacific plate; they are shifted to
+//! the no-net-rotation frame (the lithosphere as a whole doesn't turn), which
+//! is the sim's mantle frame. Without `--plates`, plates are grown at random.
 //!
 //! Surface elevation includes the ice sheets: the sim reads Antarctica and
 //! Greenland as high land, and their ice regrows from the climate.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use rayon::prelude::*;
+use sim::dmath::DetMath;
+use sim::mesh::{V3, cross, dot, from_lon_lat, normalize, scale, sub};
 use sim::raster::Raster;
-use sim::scenario::{FieldFiles, LifeSpec, LifeStart, MANIFEST, Manifest, RelaxSpec};
+use sim::scenario::{FieldFiles, LifeSpec, LifeStart, MANIFEST, Manifest, PlatePole, RelaxSpec};
 
 /// The float32 array from a DAP2 `.dods` response holding one 2-D grid
 /// (`z[lat][lon]`), latitude ascending. Returns a north-up raster.
@@ -55,10 +68,172 @@ fn read_dods(path: &Path) -> Raster {
     Raster::new(w, h, data).unwrap()
 }
 
+/// A plate outline on the unit sphere, with a bounding cap for quick rejects.
+struct Outline {
+    code: String,
+    verts: Vec<V3>,
+    centre: V3,
+    /// cos of the cap's angular radius.
+    cos_radius: f64,
+}
+
+impl Outline {
+    fn new(code: String, verts: Vec<V3>) -> Self {
+        let centre = normalize(verts.iter().fold([0.0; 3], |a, &v| [a[0] + v[0], a[1] + v[1], a[2] + v[2]]));
+        // A cap smaller than a hemisphere is convex, so a cap around the
+        // vertices also holds the outline. Pad it a little.
+        let cos_radius = verts.iter().map(|&v| dot(v, centre)).fold(1.0, f64::min) - 1e-6;
+        assert!(cos_radius > 0.0, "plate {code} spans more than a hemisphere");
+        Outline { code, verts, centre, cos_radius }
+    }
+
+    /// Winding test: the edges seen from `p` turn through ±2π if `p` is
+    /// inside, 0 if outside. Works across the dateline and around the poles.
+    fn contains(&self, p: V3) -> bool {
+        if dot(p, self.centre) < self.cos_radius {
+            return false;
+        }
+        let tangent = |v: V3| sub(v, scale(p, dot(v, p)));
+        let mut turn = 0.0;
+        let n = self.verts.len();
+        for k in 0..n {
+            let (a, b) = (tangent(self.verts[k]), tangent(self.verts[(k + 1) % n]));
+            turn += dot(cross(a, b), p).atan2_d(dot(a, b));
+        }
+        turn.abs() > std::f64::consts::PI
+    }
+}
+
+/// PB2002_plates.dig.txt: a two-letter code, then "lon,lat" lines, then
+/// "*** end of line segment ***", per plate.
+fn read_outlines(path: &Path) -> Vec<Outline> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut out = Vec::new();
+    let mut code: Option<String> = None;
+    let mut verts = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.starts_with("***") {
+            let mut v: Vec<V3> = std::mem::take(&mut verts);
+            if v.len() > 1 && dot(v[0], v[v.len() - 1]) > 1.0 - 1e-15 {
+                v.pop(); // closing point repeats the first
+            }
+            out.push(Outline::new(code.take().expect("outline without a code"), v));
+        } else if let Some((lon, lat)) = line.split_once(',') {
+            let (lon, lat): (f64, f64) = (lon.trim().parse().expect("lon"), lat.trim().parse().expect("lat"));
+            verts.push(from_lon_lat(lon.to_radians(), lat.to_radians()));
+        } else {
+            code = Some(line.to_string());
+        }
+    }
+    out
+}
+
+/// PB2002_poles.dat.txt: code, pole latitude, longitude, °/Myr relative to
+/// the Pacific plate.
+fn read_poles(path: &Path) -> BTreeMap<String, V3> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    text.lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let code = f.next()?.to_string();
+            let lat: f64 = f.next()?.parse().ok()?;
+            let lon: f64 = f.next()?.parse().ok()?;
+            let rate: f64 = f.next()?.parse().ok()?;
+            Some((code, scale(from_lon_lat(lon.to_radians(), lat.to_radians()), rate.to_radians() / 1e6)))
+        })
+        .collect()
+}
+
+/// Solve the 3×3 system `m x = b` (Cramer's rule; `m` is well conditioned).
+fn solve3(m: [[f64; 3]; 3], b: V3) -> V3 {
+    let det = |m: [[f64; 3]; 3]| dot(m[0], cross(m[1], m[2]));
+    let d = det(m);
+    let col = |k: usize| {
+        let mut c = m;
+        for (r, row) in c.iter_mut().enumerate() {
+            row[k] = b[r];
+        }
+        det(c) / d
+    };
+    [col(0), col(1), col(2)]
+}
+
+/// Plate id per pixel and each plate's Euler vector in the no-net-rotation
+/// frame. Ids index the returned list, in outline-file order.
+fn plates(dir: &Path, width: usize, height: usize) -> (Raster, Vec<(String, V3)>) {
+    let outlines = read_outlines(&dir.join("PB2002_plates.dig.txt"));
+    let poles = read_poles(&dir.join("PB2002_poles.dat.txt"));
+    let mut raster = Raster::new(width, height, vec![-1.0; width * height]).unwrap();
+    let geo = raster.clone();
+    raster.data.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        for (x, v) in row.iter_mut().enumerate() {
+            let (lon, lat) = geo.lon_lat(x, y);
+            let p = from_lon_lat(lon, lat);
+            if let Some(k) = outlines.iter().position(|o| o.contains(p)) {
+                *v = k as f32;
+            }
+        }
+    });
+    // Pixels on a shared edge can fall in no outline: take a neighbour's.
+    let mut missing = raster.data.iter().filter(|&&v| v < 0.0).count();
+    println!("plates: {} outlines, {missing} unassigned pixels before filling", outlines.len());
+    while missing > 0 {
+        let prev = raster.data.clone();
+        for y in 0..height {
+            for x in 0..width {
+                if prev[y * width + x] >= 0.0 {
+                    continue;
+                }
+                let around = [(x + width - 1) % width, (x + 1) % width].map(|xx| prev[y * width + xx]);
+                let vert = [y.saturating_sub(1), (y + 1).min(height - 1)].map(|yy| prev[yy * width + x]);
+                if let Some(&k) = around.iter().chain(&vert).find(|&&k| k >= 0.0) {
+                    raster.data[y * width + x] = k;
+                }
+            }
+        }
+        let now = raster.data.iter().filter(|&&v| v < 0.0).count();
+        assert!(now < missing, "plate fill stalled");
+        missing = now;
+    }
+
+    // No net rotation: shift every pole by the area-weighted mean rotation,
+    // Σ_k M_k ω_k = M ω_shift with M_k = Σ_cells area (I − r rᵀ).
+    let rel: Vec<V3> =
+        outlines.iter().map(|o| *poles.get(&o.code).unwrap_or_else(|| panic!("no pole for plate {}", o.code))).collect();
+    let mut m = [[0.0; 3]; 3];
+    let mut rhs = [0.0; 3];
+    for y in 0..height {
+        let (_, lat) = raster.lon_lat(0, y);
+        let w = lat.cos_d();
+        for x in 0..width {
+            let (lon, lat) = raster.lon_lat(x, y);
+            let r = from_lon_lat(lon, lat);
+            let om = rel[raster.data[y * width + x] as usize];
+            for i in 0..3 {
+                for j in 0..3 {
+                    let a = w * (if i == j { 1.0 } else { 0.0 } - r[i] * r[j]);
+                    m[i][j] += a;
+                    rhs[i] += a * om[j];
+                }
+            }
+        }
+    }
+    let shift = solve3(m, rhs);
+    let to_cm_yr = |o: V3| o.iter().map(|c| c * c).sum::<f64>().sqrt() * 6.371e6 * 100.0;
+    println!("no-net-rotation shift: {:.4} °/Myr", (to_cm_yr(shift) / 6.371e8 * 1e6).to_degrees());
+    let list = outlines.iter().zip(&rel).map(|(o, &om)| (o.code.clone(), sub(om, shift))).collect();
+    (raster, list)
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let plates_dir = args.iter().position(|a| a == "--plates").map(|i| {
+        let dir = args.get(i + 1).expect("--plates needs a directory").clone();
+        args.drain(i..=i + 1);
+        dir
+    });
     if args.len() < 2 {
-        eprintln!("usage: earth_import <etopo.dods|etopo.tif> <out dir> [level=7] [factor=3]");
+        eprintln!("usage: earth_import <etopo.dods|etopo.tif> <out dir> [level=7] [factor=3] [--plates <PB2002 dir>]");
         std::process::exit(2);
     }
     let input = Path::new(&args[0]);
@@ -81,18 +256,42 @@ fn main() {
 
     std::fs::create_dir_all(out).unwrap();
     r.write_tiff(out.join("elevation.tif")).unwrap();
+
+    let mut description = "Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain), \
+        Earth-default knobs, no life."
+        .to_string();
+    let mut fields = FieldFiles {
+        elevation: "elevation.tif".into(),
+        uplift: None,
+        plate_id: None,
+        crust_age: None,
+        continental: None,
+        thickness: None,
+    };
+    let mut poles = BTreeMap::new();
+    if let Some(dir) = plates_dir {
+        // Half the elevation resolution is plenty for plate outlines.
+        let (ids, list) = plates(Path::new(&dir), r.width / 2, r.height / 2);
+        ids.write_tiff(out.join("plate_id.tif")).unwrap();
+        fields.plate_id = Some("plate_id.tif".into());
+        for (k, (code, omega)) in list.into_iter().enumerate() {
+            poles.insert(k.to_string(), PlatePole::from_omega(omega, &code));
+        }
+        description += " Plates and Euler poles from Bird (2003) PB2002, shifted to no net rotation.";
+    } else {
+        description += " Plates are grown at random (no --plates given).";
+    }
     let manifest = Manifest {
         name: "Earth today".into(),
-        description: "Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain), \
-            Earth-default knobs, no life. Plates are grown at random until plate ids and Euler poles are supported."
-            .into(),
+        description,
         level,
         seed: 1,
         epoch_ma: 0.0,
         relax: Some(RelaxSpec::default()),
         knobs: Default::default(),
         life: LifeSpec { start: LifeStart::None },
-        fields: FieldFiles { elevation: "elevation.tif".into(), uplift: None },
+        fields,
+        plates: poles,
     };
     std::fs::write(out.join(MANIFEST), toml::to_string_pretty(&manifest).unwrap()).unwrap();
     println!("wrote {}", out.display());

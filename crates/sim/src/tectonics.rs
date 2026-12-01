@@ -322,6 +322,20 @@ pub enum Boundary {
     IslandArc = 4,
 }
 
+/// Starting plates and crust for `Tectonics::from_fields`. `None` parts
+/// are made the way `Tectonics::new` makes them.
+#[derive(Clone, Debug, Default)]
+pub struct PlateFields {
+    /// Plate per cell, and each plate's angular velocity (rad/yr, axis =
+    /// Euler pole). Ids index the velocity list.
+    pub plates: Option<(Vec<u16>, Vec<V3>)>,
+    /// Crust age per cell, Myr.
+    pub age_myr: Option<Vec<f64>>,
+    pub continental: Option<Vec<bool>>,
+    /// Crustal thickness per cell, m.
+    pub thickness_m: Option<Vec<f64>>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Tectonics {
     pub plates: Vec<Plate>,
@@ -461,58 +475,78 @@ struct Pick {
 
 impl Tectonics {
     pub fn new(mesh: &Mesh, elevation: &[f64], sea: f64, p: &TectonicParams, radius_m: f64, seed: u64) -> Self {
+        Self::from_fields(mesh, elevation, sea, p, radius_m, seed, PlateFields::default())
+    }
+
+    /// Plates and crust from given fields (scenarios). Whatever `fields`
+    /// leaves out is made as `new` makes it: plates grown from random seeds
+    /// with random Euler poles, continents where elevation clears the shelf,
+    /// ocean-floor age from depth, thickness that floats each column where it
+    /// is. `tectonic_m` starts equal to thickness (no surface loads yet),
+    /// `datum_m` at `sea`, and the step counter at zero.
+    pub fn from_fields(
+        mesh: &Mesh,
+        elevation: &[f64],
+        sea: f64,
+        p: &TectonicParams,
+        radius_m: f64,
+        seed: u64,
+        fields: PlateFields,
+    ) -> Self {
         let n = mesh.len();
         let mut rng = Rng::new(seed ^ 0x7ec7_0000_0000);
-        let count = (p.plate_count.max(1) as usize).min(n).min(u16::MAX as usize);
-
-        // Grow plates from random seeds; jittered costs give ragged outlines.
-        let jitter: Vec<f64> = (0..n).map(|_| rng.f64()).collect();
-        let mut plate = vec![u16::MAX; n];
-        let mut heap = BinaryHeap::new();
-        for k in 0..count {
-            heap.push(Grow { cost: 0.0, cell: rng.below(n) as u32, plate: k as u16 });
-        }
-        while let Some(Grow { cost, cell, plate: k }) = heap.pop() {
-            let c = cell as usize;
-            if plate[c] != u16::MAX {
-                continue;
+        let PlateFields { plates: given, age_myr, continental, thickness_m } = fields;
+        let (plate, omega) = match given {
+            Some((plate, omega)) => {
+                assert_eq!(plate.len(), n, "plate ids for {} cells, mesh has {n}", plate.len());
+                assert!(
+                    plate.iter().all(|&k| (k as usize) < omega.len()),
+                    "plate ids must index the {} Euler vectors",
+                    omega.len()
+                );
+                (plate, omega)
             }
-            plate[c] = k;
-            for (&j, &a) in mesh.neighbors(c).iter().zip(mesh.neighbor_angles(c)) {
-                if plate[j as usize] == u16::MAX {
-                    let step = a * (1.0 + p.plate_irregularity * jitter[j as usize]);
-                    heap.push(Grow { cost: cost + step, cell: j, plate: k });
-                }
+            None => Self::random_plates(mesh, p, radius_m, &mut rng),
+        };
+        for (what, len) in [
+            ("continental", continental.as_ref().map(Vec::len)),
+            ("crust age", age_myr.as_ref().map(Vec::len)),
+            ("thickness", thickness_m.as_ref().map(Vec::len)),
+        ] {
+            if let Some(len) = len {
+                assert_eq!(len, n, "{what} for {len} cells, mesh has {n}");
             }
         }
 
-        let continental: Vec<bool> = elevation.iter().map(|&h| h > sea + p.continental_shelf_m).collect();
-        let age_myr: Vec<f64> = elevation
-            .iter()
-            .zip(&continental)
-            .map(|(&h, &c)| {
-                if c {
-                    0.0
-                } else {
-                    (((sea + p.ridge_depth_m) - h).max(0.0) / p.subsidence_m_per_sqrt_myr.max(1e-9)).powi(2)
-                }
-            })
-            .collect();
+        let continental: Vec<bool> =
+            continental.unwrap_or_else(|| elevation.iter().map(|&h| h > sea + p.continental_shelf_m).collect());
+        let age_myr: Vec<f64> = age_myr.unwrap_or_else(|| {
+            elevation
+                .iter()
+                .zip(&continental)
+                .map(|(&h, &c)| {
+                    if c {
+                        0.0
+                    } else {
+                        (((sea + p.ridge_depth_m) - h).max(0.0) / p.subsidence_m_per_sqrt_myr.max(1e-9)).powi(2)
+                    }
+                })
+                .collect()
+        });
 
         // Continents get the thickness that floats them where they are; ocean
         // floor gets standard oceanic crust (its depth is thermal, from age).
-        let thickness_m: Vec<f64> = elevation
-            .iter()
-            .zip(&continental)
-            .map(|(&h, &c)| if c { p.thickness_for(h, true, sea) } else { p.oceanic_thickness_m })
-            .collect();
+        let thickness_m: Vec<f64> = thickness_m.unwrap_or_else(|| {
+            elevation
+                .iter()
+                .zip(&continental)
+                .map(|(&h, &c)| if c { p.thickness_for(h, true, sea) } else { p.oceanic_thickness_m })
+                .collect()
+        });
 
-        let mut plates: Vec<Plate> = (0..count)
-            .map(|_| {
-                let speed = rng.range(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr) / 100.0 / radius_m;
-                let pole = align_pole(rng.unit_vector(), p.pole_alignment);
-                Plate { omega: scale(pole, speed), rotation: IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 }
-            })
+        let mut plates: Vec<Plate> = omega
+            .into_iter()
+            .map(|omega| Plate { omega, rotation: IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 })
             .collect();
         for i in 0..n {
             let crust = Crust {
@@ -561,6 +595,39 @@ impl Tectonics {
             t.plumes.push(Plume { pos, age_myr: age, lifetime_myr: lifetime, strength, drift_axis });
         }
         t
+    }
+
+    /// Plates grown from random seeds (jittered costs give ragged outlines),
+    /// each with a random Euler pole and speed.
+    fn random_plates(mesh: &Mesh, p: &TectonicParams, radius_m: f64, rng: &mut Rng) -> (Vec<u16>, Vec<V3>) {
+        let n = mesh.len();
+        let count = (p.plate_count.max(1) as usize).min(n).min(u16::MAX as usize);
+        let jitter: Vec<f64> = (0..n).map(|_| rng.f64()).collect();
+        let mut plate = vec![u16::MAX; n];
+        let mut heap = BinaryHeap::new();
+        for k in 0..count {
+            heap.push(Grow { cost: 0.0, cell: rng.below(n) as u32, plate: k as u16 });
+        }
+        while let Some(Grow { cost, cell, plate: k }) = heap.pop() {
+            let c = cell as usize;
+            if plate[c] != u16::MAX {
+                continue;
+            }
+            plate[c] = k;
+            for (&j, &a) in mesh.neighbors(c).iter().zip(mesh.neighbor_angles(c)) {
+                if plate[j as usize] == u16::MAX {
+                    let step = a * (1.0 + p.plate_irregularity * jitter[j as usize]);
+                    heap.push(Grow { cost: cost + step, cell: j, plate: k });
+                }
+            }
+        }
+        let omega = (0..count)
+            .map(|_| {
+                let speed = rng.range(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr) / 100.0 / radius_m;
+                scale(align_pole(rng.unit_vector(), p.pole_alignment), speed)
+            })
+            .collect();
+        (plate, omega)
     }
 
     /// Ocean-floor elevation for crust of the given age.

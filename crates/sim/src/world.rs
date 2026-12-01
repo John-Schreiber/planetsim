@@ -14,7 +14,7 @@ use crate::geochem::{GeochemParams, GeochemState};
 use crate::impacts::{self, Impact, ImpactParams};
 use crate::noise::Noise;
 use crate::rng::Rng;
-use crate::tectonics::{TectonicParams, Tectonics};
+use crate::tectonics::{PlateFields, TectonicParams, Tectonics};
 
 /// Starting-world generation. Used only when a planet is created.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -186,13 +186,16 @@ pub struct Stats {
 }
 
 /// Per-cell starting fields for a new planet, from the noise generator or a
-/// scenario. Plates, crust age and thickness are derived from elevation.
+/// scenario.
 #[derive(Clone, Debug, Default)]
 pub struct InitialFields {
     /// Meters relative to the sea-level datum.
     pub elevation: Vec<f64>,
     /// Crustal thickening rate, m/yr.
     pub uplift: Vec<f64>,
+    /// Plates, crust age, continents and thickness; whatever is left out is
+    /// derived from elevation (see `Tectonics::from_fields`).
+    pub plates: PlateFields,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -343,7 +346,7 @@ impl World {
                 g.background_uplift_m_yr + g.belt_uplift_m_yr * belt * belt * land
             })
             .collect();
-        InitialFields { elevation, uplift }
+        InitialFields { elevation, uplift, plates: PlateFields::default() }
     }
 
     /// Build a planet from starting fields on `mesh`: plates, climate
@@ -352,7 +355,7 @@ impl World {
     pub fn assemble(mesh: Mesh, fields: InitialFields, seed: u32, params: Params) -> Self {
         let n = mesh.len();
         let level = mesh.level;
-        let InitialFields { elevation, uplift } = fields;
+        let InitialFields { elevation, uplift, plates } = fields;
         assert_eq!(elevation.len(), n, "elevation has {} cells, mesh has {n}", elevation.len());
         assert_eq!(uplift.len(), n, "uplift has {} cells, mesh has {n}", uplift.len());
         let sea = params.sea_level_m;
@@ -360,7 +363,7 @@ impl World {
         let r2 = params.radius_m * params.radius_m;
         let area_m2: Vec<f64> = mesh.area.iter().map(|a| a * r2).collect();
         let spacing_km = mesh.mean_spacing() * params.radius_m / 1000.0;
-        let plates = Tectonics::new(&mesh, &elevation, sea, &params.tectonics, params.radius_m, seed as u64);
+        let plates = Tectonics::from_fields(&mesh, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates);
         let life = Evolution::new(&mesh, &params.evolution, seed as u64);
         let climate_grid = ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset));
         let climate_region = climate_grid.mesh.pos.iter().map(|&x| life.region_of(x) as u32).collect();
