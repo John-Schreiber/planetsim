@@ -73,6 +73,7 @@ pub fn draw(world: &World, w: u32, h: u32) -> (Vec<u8>, usize) {
             EventKind::Convergence => SAGE,
             EventKind::Milestone => hex(0xf0e8d8),
             EventKind::MassExtinction => continue,
+            EventKind::Loss => hex(0xa0705a),
             // Kinds added later (e.g. trait loss): a dim dot.
             #[allow(unreachable_patterns)]
             _ => DIM,

@@ -445,6 +445,7 @@ pub fn update_ui(
                         EventKind::Milestone => ok(),
                         EventKind::Convergence => info(),
                         EventKind::MassExtinction => err(),
+                        EventKind::Loss => hex(0xa0705a),
                         // Kinds added later (e.g. trait loss) show dimmed.
                         #[allow(unreachable_patterns)]
                         _ => fg(),
