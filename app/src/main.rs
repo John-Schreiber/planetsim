@@ -8,7 +8,7 @@
 //!   cargo run --release -p app -- [level] [seed]
 //!
 //! Controls
-//!   drag: rotate · scroll: zoom · O: auto-rotate · D: day/night · H: help · Tab: tree of life
+//!   drag: rotate · scroll: zoom · Z/Home: reset view · O: auto-rotate · D: day/night · H: help · Tab: tree of life
 //!   space: pause · [ ]: slower / faster
 //!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility · 6 life
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
@@ -127,7 +127,13 @@ pub struct Orbit {
     altitude: f32,
     target_altitude: f32,
     spin: bool,
+    /// Easing back to the home view (Z or Home); any drag or scroll cancels.
+    resetting: bool,
 }
+
+/// The starting view: tilted a little north, the whole globe in frame.
+const HOME_PITCH: f32 = 0.3;
+const HOME_ALTITUDE: f32 = 2.2;
 
 const MIN_ALTITUDE: f32 = 0.004;
 const MAX_ALTITUDE: f32 = 7.0;
@@ -309,7 +315,14 @@ fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.04)))
         .insert_resource(Link { tx, frame })
-        .insert_resource(Orbit { yaw: 0.0, pitch: 0.3, altitude: 2.2, target_altitude: 2.2, spin: true })
+        .insert_resource(Orbit {
+            yaw: 0.0,
+            pitch: HOME_PITCH,
+            altitude: HOME_ALTITUDE,
+            target_altitude: HOME_ALTITUDE,
+            spin: true,
+            resetting: false,
+        })
         .insert_resource(LevelArg(level))
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
@@ -449,6 +462,11 @@ fn controls(
     if keys.just_pressed(KeyCode::KeyO) {
         orbit.spin = !orbit.spin;
     }
+    // Z / Home: back to the home view (keeps the longitude you are over).
+    if keys.just_pressed(KeyCode::KeyZ) || keys.just_pressed(KeyCode::Home) {
+        orbit.resetting = true;
+        orbit.target_altitude = HOME_ALTITUDE;
+    }
     if keys.just_pressed(KeyCode::Equal) {
         exaggeration.0 = (exaggeration.0 * 1.5).min(200.0);
     }
@@ -514,6 +532,16 @@ fn orbit_camera(
     // Pan speed follows altitude, so a drag moves the ground under the cursor
     // about the same amount at any zoom.
     let pan = 0.005 * orbit.altitude.min(1.0).max(0.02);
+    if buttons.pressed(MouseButton::Left) || scroll.delta.y != 0.0 {
+        orbit.resetting = false;
+    }
+    if orbit.resetting {
+        let ease = 1.0 - (-dt * 6.0).exp();
+        orbit.pitch += (HOME_PITCH - orbit.pitch) * ease;
+        if (orbit.pitch - HOME_PITCH).abs() < 1e-3 && (orbit.altitude / HOME_ALTITUDE - 1.0).abs() < 1e-3 {
+            orbit.resetting = false;
+        }
+    }
     if buttons.pressed(MouseButton::Left) {
         orbit.yaw -= motion.delta.x * pan;
         orbit.pitch = (orbit.pitch + motion.delta.y * pan).clamp(-1.55, 1.55);

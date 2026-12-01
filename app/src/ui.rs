@@ -366,6 +366,7 @@ pub fn update_ui(
                     ("Bksp", "restart"),
                     ("- =", "relief"),
                     ("O", "spin"),
+                    ("Z", "reset view"),
                     ("H", "hide help"),
                 ];
                 for (k, what) in keys {
