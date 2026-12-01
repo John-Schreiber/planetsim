@@ -830,6 +830,10 @@ breaks the predictability rule below, and the knob text says so.
 
 ### Rule: continents stay predictable
 
+*Status: built on 2026-12-01 (branch evo-traits). Plate decisions read `Tectonics::tectonic_m`, a thickness kept by tectonic processes alone: spreading, rifting, convergence and plume uplift, delamination, lower-crustal flow, and the thin-cell floor, mirroring the rules `World::step` applies to the full thickness but without surface loads. Arc emergence uses the isostatic height of tectonic crust against a fixed datum (sea level at creation). Random draws are keyed by (seed, step, purpose, plate), so the only random state is `seed` and `steps`. Test: `tests/predictable_plates.rs` runs two hidden-seed branches for 300 Myr and requires identical plates, continents and tectonic crust. It fails on the old code (8 vs 10 rifts).*
+
+*Known issue, pre-existing: the continental-crust share drifts upward over long runs (level 5, seed 1: 29 % → 64 % in 1 Gyr before this change, 69 % after). That is a crust-budget calibration problem (arc gain outpaces loss), separate from predictability. Without the thin-cell floor on tectonic thickness, crust held at about 36 %, but only because rifts destroyed crust at jitter-thin cells, which is an artifact.*
+
 **Decision (2026-12-01):** feedback from the surface (climate, erosion,
 sea level, life) into tectonics must be weak enough that continent
 formation can be forecast far ahead. Forecast branches should agree on

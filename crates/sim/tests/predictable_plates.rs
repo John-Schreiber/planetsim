@@ -1,0 +1,33 @@
+//! DESIGN.md, "Rule: continents stay predictable": the surface (climate,
+//! erosion, sea level, impacts, life) must not change where the plates go.
+//! Two branches of one world with different hidden seeds get different
+//! life, impacts and so a different surface, but identical plates.
+
+use sim::{Params, World};
+
+fn branch(hidden: u64) -> World {
+    let mut w = World::new(4, 5, Params::default());
+    w.reseed(hidden);
+    w
+}
+
+#[test]
+fn plates_ignore_the_hidden_seed() {
+    let (mut a, mut b) = (branch(1), branch(2));
+    let dt = 2e5;
+    let myr = 300.0;
+    for _ in 0..(myr * 1e6 / dt) as usize {
+        a.step(dt);
+        b.step(dt);
+    }
+    // The test means something only if the branches really differ above
+    // the plates and the plates really did something.
+    assert_ne!(a.elevation, b.elevation, "hidden seeds should change the surface");
+    let (pa, pb) = (&a.plates, &b.plates);
+    assert!(pa.rifts > 0 || pa.crust_gained_arc > 0, "no rifting or arc growth in {myr} Myr");
+    assert_eq!(pa.rifts, pb.rifts, "rifting differs");
+    assert_eq!(pa.crust_gained_arc, pb.crust_gained_arc, "arc growth differs");
+    assert_eq!(pa.plate, pb.plate, "plate ownership differs");
+    assert_eq!(pa.continental, pb.continental, "continents differ");
+    assert_eq!(pa.tectonic_m, pb.tectonic_m, "tectonic crust differs");
+}

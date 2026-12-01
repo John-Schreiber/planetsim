@@ -266,6 +266,8 @@ pub struct Crust {
     /// Dynamic topography already applied to this column, m.
     pub dynamic_m: f64,
     pub thickness_m: f64,
+    /// Thickness from tectonic processes only (see `Tectonics::tectonic_m`).
+    pub tectonic_m: f64,
 }
 
 /// A mantle plume, fixed in the mantle frame.
@@ -345,10 +347,30 @@ pub struct Tectonics {
     pub plumes: Vec<Plume>,
     /// Dynamic topography currently applied per cell, m.
     pub dynamic_topo: Vec<f64>,
-    /// Crustal thickness per cell, m.
+    /// Crustal thickness per cell, m. Surface processes change it too.
     pub thickness_m: Vec<f64>,
+    /// Crustal thickness from tectonic processes alone (spreading, rifting,
+    /// convergence, plumes, delamination), m. Plate decisions read this,
+    /// never `thickness_m`, so erosion, deposition, ice and life can't
+    /// change where continents go: forecasts agree on the plates.
+    pub tectonic_m: Vec<f64>,
+    /// Fixed sea-level datum for plate decisions (sea level at creation), so
+    /// ice ages and comets can't decide which arcs become continents.
+    pub datum_m: f64,
     rest_index: Vec<u32>,
-    rng: Rng,
+    /// Random draws are keyed by (seed, step, purpose, plate): a pure
+    /// function, so a draw never depends on how many came before, and the
+    /// only random state to save is the seed and the step count.
+    pub seed: u64,
+    pub steps: u64,
+}
+
+/// Purposes of keyed random draws.
+mod purpose {
+    pub const WANDER: u64 = 1;
+    pub const RIFT: u64 = 2;
+    pub const RIFT_AXIS: u64 = 3;
+    pub const PLUME: u64 = 4;
 }
 
 #[derive(Clone, Copy)]
@@ -496,6 +518,7 @@ impl Tectonics {
                 age_myr: age_myr[i],
                 dynamic_m: 0.0,
                 thickness_m: thickness_m[i],
+                tectonic_m: thickness_m[i],
             };
             plates[plate[i] as usize].rest.insert(i as u32, crust);
         }
@@ -517,17 +540,20 @@ impl Tectonics {
             subducted_area_sr: 0.0,
             plumes: Vec::new(),
             dynamic_topo: vec![0.0; n],
+            tectonic_m: thickness_m.clone(),
             thickness_m,
+            datum_m: sea,
             rest_index: (0..n as u32).collect(),
-            rng,
+            seed,
+            steps: 0,
         };
         for _ in 0..p.plume_initial_count {
-            let pos = t.rng.unit_vector();
-            let lifetime = p.plume_lifetime_myr * t.rng.range(0.5, 1.5);
+            let pos = rng.unit_vector();
+            let lifetime = p.plume_lifetime_myr * rng.range(0.5, 1.5);
             // Plumes present at the start are already past their head phase.
-            let age = t.rng.range(p.plume_head_myr.min(lifetime), lifetime);
-            let strength = t.rng.range(0.5, 1.5);
-            let drift_axis = normalize(cross(pos, t.rng.unit_vector()));
+            let age = rng.range(p.plume_head_myr.min(lifetime), lifetime);
+            let strength = rng.range(0.5, 1.5);
+            let drift_axis = normalize(cross(pos, rng.unit_vector()));
             t.plumes.push(Plume { pos, age_myr: age, lifetime_myr: lifetime, strength, drift_axis });
         }
         t
@@ -536,6 +562,14 @@ impl Tectonics {
     /// Ocean-floor elevation for crust of the given age.
     pub fn ocean_floor(p: &TectonicParams, sea: f64, age_myr: f64) -> f64 {
         sea + (p.ridge_depth_m - p.subsidence_m_per_sqrt_myr * age_myr.max(0.0).sqrt()).max(p.max_ocean_depth_m)
+    }
+
+    /// A random stream for one decision: a pure function of the seed, the
+    /// step, the purpose and `key` (usually the plate).
+    fn keyed(&self, purpose: u64, key: u64) -> Rng {
+        let mut a = Rng::new(self.seed ^ 0x7ec7_0000_0000 ^ purpose.wrapping_mul(0xd1b5_4a32_d192_ed03));
+        let mut b = Rng::new(a.next_u64() ^ self.steps.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        Rng::new(b.next_u64() ^ key.wrapping_mul(0xc2b2_ae3d_27d4_eb4f))
     }
 
     /// Plates that currently own at least one cell.
@@ -565,6 +599,22 @@ impl Tectonics {
     ) {
         let n = mesh.len();
         let dt_myr = dt_yr / 1e6;
+        self.steps += 1;
+
+        // 0. Tectonic thickness gains the uplift the world applied since the
+        // last step (the same rule as `World::step`, without surface loads).
+        if uplift.len() == n {
+            let lose = 1.0 - (-p.delamination_rate_per_myr * dt_myr).exp();
+            for i in 0..n {
+                let t = &mut self.tectonic_m[i];
+                let room = (1.0 - *t / p.max_crust_thickness_m).clamp(0.0, 1.0);
+                *t += uplift[i] * room * dt_yr;
+                if self.continental[i] && *t > p.delamination_thickness_m {
+                    *t -= (*t - p.delamination_thickness_m) * lose;
+                }
+            }
+            self.tectonic_flow(mesh, p, dt_yr);
+        }
 
         // 1. Rebuild each plate's rest frame from its current cells, so
         // erosion and sediment travel with the plate and no stale crust survives.
@@ -579,6 +629,7 @@ impl Tectonics {
                 age_myr: self.age_myr[i],
                 dynamic_m: self.dynamic_topo[i],
                 thickness_m: self.thickness_m[i],
+                tectonic_m: self.tectonic_m[i],
             };
             self.plates[self.plate[i] as usize].rest.insert(self.rest_index[i], crust);
         }
@@ -695,6 +746,7 @@ impl Tectonics {
             age_myr: 0.0,
             dynamic_m: 0.0,
             thickness_m: p.oceanic_thickness_m,
+            tectonic_m: p.oceanic_thickness_m,
         };
         self.spread_area_sr = 0.0;
         self.subducted_area_sr = 0.0;
@@ -708,8 +760,11 @@ impl Tectonics {
             let c = match pk.crust {
                 Some(c) => Crust { age_myr: c.age_myr + dt_myr, ..c },
                 None => {
+                    // Whether the gap stays continent is a plate decision:
+                    // tectonic thickness only.
                     let stretched = self.thickness_m[i] * p.rift_thinning;
-                    if self.continental[i] && stretched >= p.min_continental_thickness_m {
+                    let stretched_tectonic = self.tectonic_m[i] * p.rift_thinning;
+                    if self.continental[i] && stretched_tectonic >= p.min_continental_thickness_m {
                         // Continental rift: the gap is stretched, thinned
                         // continent (passive margin), not yet ocean floor.
                         Crust {
@@ -719,6 +774,7 @@ impl Tectonics {
                             age_myr: 0.0,
                             dynamic_m: 0.0,
                             thickness_m: stretched,
+                            tectonic_m: stretched_tectonic,
                         }
                     } else {
                         if self.continental[i] {
@@ -735,6 +791,7 @@ impl Tectonics {
             self.age_myr[i] = c.age_myr;
             self.dynamic_topo[i] = c.dynamic_m;
             self.thickness_m[i] = c.thickness_m;
+            self.tectonic_m[i] = c.tectonic_m;
             self.plate[i] = pk.plate;
             self.rest_index[i] = pk.rest;
             self.boundary[i] = pk.kind;
@@ -755,7 +812,7 @@ impl Tectonics {
                     self.plates[pk.plate as usize].colliding += 1;
                     // A consumed continent's crust thickens the winner, so
                     // continental volume is conserved.
-                    uplift[i] += p.collision_thickening * cl.thickness_m / dt_yr;
+                    uplift[i] += p.collision_thickening * cl.tectonic_m / dt_yr;
                 } else {
                     self.plates[kl as usize].subducting += 1;
                     self.subducted_area_sr += mesh.area[i];
@@ -781,13 +838,78 @@ impl Tectonics {
             if uplift[i] <= 1e-6 {
                 let a = self.age_myr[i];
                 elevation[i] += Self::ocean_floor(p, sea, a) - Self::ocean_floor(p, sea, (a - dt_myr).max(0.0));
-            } else if tectonic > 1e-6 && elevation[i] > sea + p.arc_emergence_m {
+            } else if tectonic > 1e-6 && self.tectonic_elevation(p, i) > self.datum_m + p.arc_emergence_m {
                 // Arcs make continents; hotspot islands stay oceanic and sink
-                // once they ride off the plume.
+                // once they ride off the plume. Judged on tectonic crust
+                // against the fixed datum, not on the eroded surface and the
+                // current sea level.
                 self.continental[i] = true;
                 self.crust_gained_arc += 1;
             }
         }
+
+        // Nearest-cell resampling leaves cell-scale jitter in thickness; a
+        // lone thin continental cell is an artifact, not a rift. Raise it to
+        // its thinnest continental neighbor (as `World::step` does for the
+        // full thickness).
+        for i in 0..n {
+            if !self.continental[i] {
+                continue;
+            }
+            let floor = mesh
+                .neighbors(i)
+                .iter()
+                .map(|&j| j as usize)
+                .filter(|&j| self.continental[j])
+                .map(|j| self.tectonic_m[j])
+                .fold(f64::INFINITY, f64::min);
+            if floor.is_finite() && self.tectonic_m[i] < floor {
+                self.tectonic_m[i] = floor;
+            }
+        }
+    }
+
+    /// Lower-crustal flow on the tectonic thickness over `dt_yr`: crust past
+    /// the maximum thickness spreads to thinner neighbors, conserving
+    /// volume. The same rule as `World::crustal_flow`, applied once per plate
+    /// step with the rate compounded over the interval.
+    fn tectonic_flow(&mut self, mesh: &Mesh, p: &TectonicParams, dt_yr: f64) {
+        let n = mesh.len();
+        let frac = 1.0 - (-p.crustal_flow_rate * dt_yr / 1e5).exp();
+        let thick = &self.tectonic_m;
+        let mut delta = vec![0.0; n];
+        for i in 0..n {
+            let excess = thick[i] - p.max_crust_thickness_m;
+            if excess <= 0.0 {
+                continue;
+            }
+            let lower: Vec<usize> = mesh.neighbors(i).iter().map(|&j| j as usize).filter(|&j| thick[j] < thick[i]).collect();
+            if lower.is_empty() {
+                continue;
+            }
+            let out = excess * frac;
+            delta[i] -= out;
+            let total_area: f64 = lower.iter().map(|&j| mesh.area[j]).sum();
+            for &j in &lower {
+                delta[j] += out * mesh.area[i] / total_area;
+            }
+        }
+        for (t, d) in self.tectonic_m.iter_mut().zip(&delta) {
+            *t = (*t + d).max(0.0);
+        }
+    }
+
+    /// Where cell `i` would stand on its tectonic crust alone, against the
+    /// fixed datum: the isostatic target `World::step` uses, without surface
+    /// loads.
+    fn tectonic_elevation(&self, p: &TectonicParams, i: usize) -> f64 {
+        let d = self.datum_m;
+        let thermal = if self.continental[i] {
+            0.0
+        } else {
+            Self::ocean_floor(p, d, self.age_myr[i]) - (d + p.max_ocean_depth_m)
+        };
+        p.isostatic_elevation(self.tectonic_m[i], self.continental[i], d) + thermal + self.dynamic_topo[i]
     }
 
     /// Plate forces (slab pull, keel drag), pole wander, and rifting.
@@ -856,8 +978,9 @@ impl Tectonics {
                 .clamp(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr.max(p.plate_speed_min_cm_yr));
             let target = target_cm * self.vigor / 100.0 / radius_m;
             let w = length(self.plates[k].omega);
-            let dir = if w > 0.0 { scale(self.plates[k].omega, 1.0 / w) } else { self.rng.unit_vector() };
-            let dir = normalize(add(dir, scale(self.rng.unit_vector(), wander)));
+            let mut rng = self.keyed(purpose::WANDER, k as u64);
+            let dir = if w > 0.0 { scale(self.plates[k].omega, 1.0 / w) } else { rng.unit_vector() };
+            let dir = normalize(add(dir, scale(rng.unit_vector(), wander)));
             // Alignment also acts continuously, so wander doesn't erase it.
             let dir = align_pole(dir, p.pole_alignment * relax);
             self.plates[k].omega = scale(dir, w + (target - w) * relax);
@@ -875,7 +998,7 @@ impl Tectonics {
                 continue;
             }
             let chance = p.rift_rate_per_myr * dt_myr * frac / p.rift_min_area_fraction.max(1e-6);
-            if self.rng.f64() < chance {
+            if self.keyed(purpose::RIFT, k as u64).f64() < chance {
                 self.rift(k, normalize(centroid[k]), None, mesh, p, radius_m);
                 room -= 1;
             }
@@ -888,7 +1011,7 @@ impl Tectonics {
         // The rift runs through the centroid and, if given, a plume.
         let other = match through {
             Some(t) if length(cross(centroid, t)) > 1e-3 => t,
-            _ => self.rng.unit_vector(),
+            _ => self.keyed(purpose::RIFT_AXIS, ((k as u64) << 32) | self.rifts as u64).unit_vector(),
         };
         let normal = normalize(cross(centroid, other));
         // Rotation about `axis` (in the rift plane, ⊥ centroid) moves the
@@ -941,11 +1064,12 @@ impl Tectonics {
             pl.pos = normalize(apply(&rotation(pl.drift_axis, drift), pl.pos));
         }
         self.plumes.retain(|pl| pl.age_myr < pl.lifetime_myr);
-        if self.rng.f64() < p.plume_rate_per_myr * self.vigor * dt_myr {
-            let pos = self.rng.unit_vector();
-            let lifetime = p.plume_lifetime_myr * self.rng.range(0.5, 1.5);
-            let strength = self.rng.range(0.5, 1.5);
-            let drift_axis = normalize(cross(pos, self.rng.unit_vector()));
+        let mut rng = self.keyed(purpose::PLUME, 0);
+        if rng.f64() < p.plume_rate_per_myr * self.vigor * dt_myr {
+            let pos = rng.unit_vector();
+            let lifetime = p.plume_lifetime_myr * rng.range(0.5, 1.5);
+            let strength = rng.range(0.5, 1.5);
+            let drift_axis = normalize(cross(pos, rng.unit_vector()));
             self.plumes.push(Plume { pos, age_myr: 0.0, lifetime_myr: lifetime, strength, drift_axis });
             // A plume head under a big plate can split it.
             let k = self.plate[mesh.nearest_fast(pos) as usize] as usize;
@@ -957,7 +1081,7 @@ impl Tectonics {
                 }
             }
             let frac = area / (4.0 * std::f64::consts::PI);
-            if frac > 0.5 * p.rift_min_area_fraction && self.rng.f64() < p.plume_rift_chance {
+            if frac > 0.5 * p.rift_min_area_fraction && rng.f64() < p.plume_rift_chance {
                 self.rift(k, normalize(cen), Some(pos), mesh, p, radius_m);
             }
         }
