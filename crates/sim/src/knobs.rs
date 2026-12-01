@@ -384,6 +384,10 @@ knobs! {
     "life.rock_mining": evolution.rock_mining, "", [0.0, 10.0], Life, "Capacity gain of rock-dissolving life on infertile ground.";
     "life.complex_gain": evolution.complex_gain, "×", [0.0, 10.0], Life, "Capacity of multicellular life with enough oxygen, relative to microbes.";
     "life.antifreeze_tolerance": evolution.antifreeze_tolerance, "×", [1.0, 10.0], Life, "Widening of the cold side of the niche by antifreeze.";
+    "life.loss": evolution.loss_per_myr, "1/Myr", [0.0, 100.0], Life, "Trait loss per lineage per Myr, scaled by the trait's upkeep, when nothing pushes to keep it.";
+    "life.loss_pressure": evolution.loss_pressure, "", [1e-6, 100.0], Life, "Pressure that halves the chance of losing a trait.";
+    "life.disease": evolution.disease_per_myr, "1/Myr", [0.0, 100.0], Life, "Disease mortality of a lineage that holds all of its habitat's biomass in a region.";
+    "life.disease_exponent": evolution.disease_exponent, "", [0.0, 10.0], Life, "How sharply disease falls with a lineage's share of its region.";
     "numerics.climate_iterations": climate.iterations_per_step, "", [1.0, 500.0], Numerics, "Moisture iterations per climate update.";
     "numerics.climate_spinup": climate.spinup_iterations, "", [0.0, 5000.0], Numerics, "Moisture iterations at planet creation.";
 }

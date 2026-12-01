@@ -199,6 +199,17 @@ pub struct EvolutionParams {
     pub complex_gain: f64,
     /// Antifreeze widens the cold side of the niche by this factor.
     pub antifreeze_tolerance: f64,
+    // --- Trait loss and disease ---
+    /// Trait loss: a lineage paying upkeep for a trait it no longer needs
+    /// founds a daughter without it at `loss_per_myr × (1 − upkeep) /
+    /// (1 + pressure / loss_pressure)` per Myr. Free traits are never lost.
+    pub loss_per_myr: f64,
+    pub loss_pressure: f64,
+    /// Disease: mortality per Myr of a lineage holding all of its habitat's
+    /// biomass in a region, falling with its share as share^disease_exponent.
+    /// Monocultures crash; diverse regions barely notice.
+    pub disease_per_myr: f64,
+    pub disease_exponent: f64,
     /// Per-innovation upkeep and rarity (knobs `life.trait.<slug>.*`),
     /// defaulting to the innovation table.
     pub trait_upkeep: [f64; INNOVATIONS],
@@ -284,6 +295,10 @@ impl Default for EvolutionParams {
             rock_mining: 0.5,
             complex_gain: 1.3,
             antifreeze_tolerance: 2.0,
+            loss_per_myr: 0.1,
+            loss_pressure: 0.2,
+            disease_per_myr: 0.5,
+            disease_exponent: 2.0,
             trait_upkeep: std::array::from_fn(|k| TREE[k].upkeep),
             trait_rarity: std::array::from_fn(|k| TREE[k].rarity),
         }
@@ -484,7 +499,7 @@ pub struct Event {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EventKind {
-    /// A new innovation, first or independent.
+    /// A new innovation, first or independent, or a trait lost.
     Innovation,
     /// First life on land and similar milestones.
     Milestone,
@@ -588,6 +603,8 @@ pub struct Evolution {
     /// Innovations that have appeared, and independent origins of each.
     pub discovered: u32,
     pub origins: [u32; INNOVATIONS],
+    /// Innovations some lineage has lost, and how many times.
+    pub losses: [u32; INNOVATIONS],
     pub time_myr: f64,
     pub totals: LifeTotals,
     /// Per region, 0–1: producer cover on land, rock-dissolving cover,
@@ -646,6 +663,7 @@ impl Evolution {
             attractors: Vec::new(),
             weights,
             discovered: 0,
+            losses: [0; INNOVATIONS],
             origins: [0; INNOVATIONS],
             time_myr: 0.0,
             totals: LifeTotals::default(),
@@ -927,6 +945,7 @@ impl Evolution {
         self.disperse(p, dt);
         let stats = self.ecology(p, dt, env.o2_bar);
         self.innovate(p, dt, env.o2_bar, &stats);
+        self.lose(p, dt, env.o2_bar, &stats);
         self.transfer(p, dt);
         self.split_ranges(p);
         self.bud(p, dt);
@@ -1098,6 +1117,12 @@ impl Evolution {
                         let x = l.pop[r] as f64;
                         let ratio = (k[a] / demand.max(1e-12)).clamp(1e-3, 1e3);
                         let mut next = x * ratio.powf_d(phi);
+                        // Disease spreads best through a dominant host.
+                        let total = prod[l.habitat as usize] + het[l.habitat as usize];
+                        if p.disease_per_myr > 0.0 && total > 0.0 {
+                            let dominance = (x / total).min(1.0);
+                            next *= (-p.disease_per_myr * dt * dominance.powf_d(p.disease_exponent)).exp_d();
+                        }
                         if next < p.occupancy * 0.01 {
                             next = 0.0;
                         }
@@ -1181,6 +1206,104 @@ impl Evolution {
             }
             self.found_with(p, li, pick);
         }
+    }
+
+    /// Trait loss: traits that cost upkeep but relieve little pressure are
+    /// dropped by a daughter lineage. A trait another trait depends on is
+    /// kept, as are traits that set the energy source (losing them would
+    /// leave the lineage with no way to live). Losing a habitat shift goes
+    /// back (desiccation tolerance lost: a return to the sea).
+    fn lose(&mut self, p: &EvolutionParams, dt: f64, o2: f64, stats: &[Pressures]) {
+        // Lineages founded by `innovate` this step have no stats yet.
+        let count = stats.len().min(self.lineages.len());
+        let o2_ratio = (o2 / 0.21).min(1.0);
+        for li in 0..count {
+            if self.lineages.len() >= p.max_lineages as usize {
+                return;
+            }
+            let l = &self.lineages[li];
+            let s = &stats[li];
+            if s.w <= 0.0 {
+                continue;
+            }
+            let needed: u32 = TREE.iter().enumerate().filter(|&(k, _)| l.has(k)).fold(0, |m, (_, t)| m | t.requires);
+            let mut candidates: Vec<(usize, f64)> = Vec::new();
+            for (k, spec) in TREE.iter().enumerate() {
+                let cost = 1.0 - p.trait_upkeep[k];
+                if !l.has(k) || needed & bit(k) != 0 || spec.gain.energy.is_some() || cost <= 0.0 {
+                    continue;
+                }
+                let pressure = pressure_on(&spec.pressure, l, s, o2, o2_ratio, p);
+                candidates.push((k, cost / (1.0 + pressure / p.loss_pressure.max(1e-9))));
+            }
+            let total: f64 = candidates.iter().map(|c| c.1).sum();
+            if total <= 0.0 || self.rng.f64() >= 1.0 - (-p.loss_per_myr * total * dt).exp_d() {
+                continue;
+            }
+            let mut t = self.rng.f64() * total;
+            let mut pick = candidates[0].0;
+            for &(k, w) in &candidates {
+                t -= w;
+                if t <= 0.0 {
+                    pick = k;
+                    break;
+                }
+            }
+            self.found_without(p, li, pick);
+        }
+    }
+
+    /// A daughter lineage that has lost innovation `k`, undoing what gaining
+    /// it did.
+    fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize) {
+        let spec = &TREE[k];
+        let gain = spec.gain;
+        // A lineage returning to the sea starts where land meets water.
+        let back = gain.habitat.is_some();
+        let region = if back {
+            let l = &self.lineages[li];
+            (0..self.mesh.len())
+                .filter(|&r| l.pop[r] as f64 > p.occupancy && self.env[r].land < 0.95)
+                .min_by(|&a, &b| (self.env[a].land - 0.5).abs().total_cmp(&(self.env[b].land - 0.5).abs()))
+        } else {
+            self.random_occupied(li, p.occupancy)
+        };
+        let Some(region) = region else { return };
+        let mut d = self.daughter(p, li, region, 0.3);
+        d.innov &= !bit(k);
+        d.radiation = 0.5;
+        if back {
+            d.habitat = Habitat::Sea;
+        }
+        if gain.pigment.is_some() {
+            d.pigment = 0.0;
+        }
+        if gain.tolerance_mul != 1.0 {
+            d.t_tol /= gain.tolerance_mul;
+        }
+        if gain.water_need_mul != 1.0 {
+            d.water_need /= gain.water_need_mul;
+        }
+        if gain.dispersal_mul != 1.0 {
+            d.dispersal /= gain.dispersal_mul;
+        }
+        let first = self.losses[k] == 0;
+        self.losses[k] += 1;
+        let what = spec.name;
+        if self.losses[k] <= 3 {
+            let text = if back {
+                format!("{} lost {what} and returned to the sea", d.name)
+            } else {
+                format!("{} lost {what}", d.name)
+            };
+            // Logged as an innovation event (a change of traits) until the viewer
+            // knows a separate kind.
+            self.event(EventKind::Innovation, Some(d.node), text);
+        }
+        if first && back {
+            self.event(EventKind::Milestone, Some(d.node), format!("first return to the sea: {}", d.name));
+        }
+        self.lineages.push(d);
     }
 
     /// A daughter lineage carrying innovation `k`.
@@ -2026,6 +2149,24 @@ mod tests {
         assert_eq!(evo.divergence(3, 1), 60.0);
         assert_eq!(evo.divergence(3, 2), 10.0);
         assert_eq!(evo.divergence(2, 0), 40.0);
+    }
+
+    /// Unneeded traits with upkeep get lost; traits others depend on, and
+    /// traits that set the energy source, never are.
+    #[test]
+    fn unneeded_traits_are_lost() {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams { loss_per_myr: 1e6, ..Default::default() };
+        let innov = bit(PHOTOSYNTHESIS) | bit(DESICCATION) | bit(ROOTS) | bit(ANTIFREEZE);
+        let mut l = lineage(&mut evo, Habitat::Land, Energy::Photo, innov);
+        l.pop[3] = 1.0;
+        evo.lineages.push(l);
+        let stats = vec![Pressures { w: 1.0, ..Default::default() }];
+        evo.lose(&p, 1.0, 0.21, &stats);
+        assert_eq!(evo.lineages.len(), 2, "a daughter dropped a trait");
+        let d = &evo.lineages[1];
+        assert_eq!(innov & !d.innov, bit(ANTIFREEZE), "only antifreeze is free to go: {:b}", innov & !d.innov);
+        assert_eq!(evo.losses[ANTIFREEZE], 1);
     }
 
     /// No liquid water, no life: land beyond the window is dead, but sea
