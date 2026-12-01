@@ -499,12 +499,14 @@ pub struct Event {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EventKind {
-    /// A new innovation, first or independent, or a trait lost.
+    /// A new innovation, first or independent.
     Innovation,
     /// First life on land and similar milestones.
     Milestone,
     /// A lineage reached a body-plan attractor.
     Convergence,
+    /// A lineage lost a trait it no longer needed.
+    Loss,
     MassExtinction,
 }
 
@@ -1296,9 +1298,7 @@ impl Evolution {
             } else {
                 format!("{} lost {what}", d.name)
             };
-            // Logged as an innovation event (a change of traits) until the viewer
-            // knows a separate kind.
-            self.event(EventKind::Innovation, Some(d.node), text);
+            self.event(EventKind::Loss, Some(d.node), text);
         }
         if first && back {
             self.event(EventKind::Milestone, Some(d.node), format!("first return to the sea: {}", d.name));
