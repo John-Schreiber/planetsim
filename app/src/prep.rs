@@ -28,6 +28,9 @@ pub(crate) struct Prepared {
     pub(crate) h: Vec<f32>,
     pub(crate) col: Vec<[f32; 4]>,
     pub(crate) glow: Vec<f32>,
+    /// Coast weights per render vertex: (sand, rock) and (mud, ice).
+    pub(crate) coast_a: Vec<[f32; 2]>,
+    pub(crate) coast_b: Vec<[f32; 2]>,
     /// Smooth normals at relief scale `normals_k` (radii per metre).
     pub(crate) normals: Vec<[f32; 3]>,
     pub(crate) normals_k: f32,
@@ -163,7 +166,14 @@ fn prepare(
     let col = refined.blend(|i| linear[i]);
     let env = &*glow_env;
     let glow: Vec<f32> = refined.blend(|i| [env[i]]).into_iter().map(|x| x[0]).collect();
+    let coast = std::mem::take(&mut frame.coast);
+    let (coast_a, coast_b) = if coast.len() == topo.len() {
+        let w = refined.blend(|i| coast[i]);
+        (w.iter().map(|c| [c[0], c[1]]).collect(), w.iter().map(|c| [c[2], c[3]]).collect())
+    } else {
+        (vec![[0.0; 2]; refined.dir.len()], vec![[0.0; 2]; refined.dir.len()])
+    };
     let positions = refined.positions(&h, k);
     let normals = refined.normals(&positions);
-    Prepared { frame, h, col, glow, normals, normals_k: k, new_mesh: None, elevation: elev, sea_level: sea }
+    Prepared { frame, h, col, glow, coast_a, coast_b, normals, normals_k: k, new_mesh: None, elevation: elev, sea_level: sea }
 }

@@ -15,6 +15,9 @@ struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
+    // Coast weights from the simulation: (sand, rock) and (mud, ice).
+    @location(2) coast_a: vec2<f32>,
+    @location(3) coast_b: vec2<f32>,
     @location(5) color: vec4<f32>,
 };
 
@@ -78,12 +81,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var base = in.color.rgb;
     var n = n0;
     var spec = 0.0;
+    // Coast type near the shore (simulation): sand, rock, mud and silt, ice.
+    let sand = in.coast_a.x;
+    let rock = in.coast_a.y;
+    let mud = in.coast_b.x;
+    let shore_ice = in.coast_b.y;
 
     if (land) {
         // Ridged relief, rougher with height; bump the normal by its
         // gradient along two tangents (finite differences at pixel scale
         // plus a floor so the large octaves still register).
-        let rough = (0.25 + 1.75 * height) * g.params.y;
+        let rough = (0.25 + 1.75 * height + 1.5 * rock) * g.params.y;
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
         let e = max(footprint * 1.5, 1e-5);
@@ -98,9 +106,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let steep = clamp(length(slope_vec) * 2.5, 0.0, 1.0);
 
         if (terrain) {
-            if (hc0 <= 0.5) {
-                // Land the noise pulled up from the sea: beach and lowland.
-                base = vec3<f32>(0.30, 0.27, 0.16);
+            // The shore fringe (within ~70 m of sea level) takes the coast
+            // type: sand on beaches and dunes, dark rock on cliffs, silt on
+            // deltas and tidal flats, white on ice coasts. Elsewhere, and on
+            // shores the sim calls none of these, plain lowland.
+            let near = 1.0 - smoothstep(0.5, 0.506, hc);
+            let total = sand + rock + mud + shore_ice;
+            if (total > 0.05) {
+                let c = (sand * vec3<f32>(0.52, 0.44, 0.27) + rock * vec3<f32>(0.10, 0.09, 0.085)
+                    + mud * vec3<f32>(0.17, 0.14, 0.08) + shore_ice * vec3<f32>(0.80, 0.84, 0.90)) / total;
+                base = mix(base, c, near * min(total, 1.0));
+            } else if (hc0 <= 0.5) {
+                base = vec3<f32>(0.24, 0.22, 0.14);
             }
             // Mottled vegetation and soil.
             let mottle = fbm(up, 180.0, footprint, 0.0);
@@ -126,8 +143,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let deep = vec3<f32>(0.004, 0.011, 0.061);
             var sea = mix(shallow, mid, smoothstep(0.0, 1000.0, depth_m));
             sea = mix(sea, deep, smoothstep(1000.0, 6000.0, depth_m));
-            // Turquoise shallows hugging the coast.
-            sea = mix(sea, vec3<f32>(0.04, 0.20, 0.26), (1.0 - smoothstep(0.0, 80.0, depth_m)) * 0.6);
+            // Shallows hugging the coast: turquoise over sand, brown silt
+            // plumes off deltas and tidal flats, pale under ice coasts.
+            let hug = 1.0 - smoothstep(0.0, 80.0, depth_m);
+            sea = mix(sea, vec3<f32>(0.04, 0.20, 0.26), hug * 0.6 * (0.3 + 0.7 * sand));
+            let plume = (1.0 - smoothstep(0.0, 300.0, depth_m)) * mud;
+            sea = mix(sea, vec3<f32>(0.10, 0.08, 0.04), plume * 0.6);
+            sea = mix(sea, vec3<f32>(0.55, 0.62, 0.70), hug * shore_ice * 0.7);
             // Ice is bright *and* white; desert sand dilated from the coast
             // is bright but warm, so test both.
             let c = in.color.rgb;
@@ -140,7 +162,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         n = normalize(n0 + (normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001)) * w) * 0.02);
         let hv = normalize(s + v);
         let fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        spec = pow(max(dot(n, hv), 0.0), 900.0) * 1.5 + pow(max(dot(n, hv), 0.0), 60.0) * 0.06 + fres * 0.12 * max(dot(up, s), 0.0);
+        spec = pow(max(dot(n, hv), 0.0), 900.0) * 0.5 + pow(max(dot(n, hv), 0.0), 60.0) * 0.06 + fres * 0.12 * max(dot(up, s), 0.0);
     }
 
     let lambert = max(dot(n, s), 0.0);

@@ -116,6 +116,8 @@ pub(crate) struct Frame {
     pub(crate) life: ui::LifeData,
     /// Volcanic glow per cell, 0–1.
     pub(crate) glow: Vec<f32>,
+    /// Coast weights per cell: sand, rock, mud, ice (0–1).
+    pub(crate) coast: Vec<[f32; 4]>,
     /// Tree-of-life pixels when the panel is open.
     pub(crate) tree: Option<Vec<u8>>,
     /// Forecast fan pixels and the numbers beside each row.
@@ -182,6 +184,18 @@ fn publish_notice(out: &Arc<Mutex<Option<Frame>>>, notices: &[(u64, String)]) {
     if let Some(f) = out.lock().expect("frame slot").as_mut() {
         f.notices = notices.to_vec();
     }
+}
+
+/// Coast weights for the shader: sand (beach, dunes, barrier), rock
+/// (cliffs), mud (delta, tidal flats, marsh, mangroves), ice.
+fn coast_weights(world: &World) -> Vec<[f32; 4]> {
+    let s = &world.coast.scores;
+    if s.len() != world.mesh.len() {
+        return vec![[0.0; 4]; world.mesh.len()];
+    }
+    s.iter()
+        .map(|c| [c[0].max(c[1]).max(c[2]), c[3], c[4].max(c[5]).max(c[6]).max(c[7]), c[9]])
+        .collect()
 }
 
 /// A new planet from `params`; sea level is solved afresh.
@@ -466,6 +480,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 vigor: world.plates.vigor,
                 life: life_data(&world),
                 glow: sim::render::volcanic_glow(&world),
+                coast: coast_weights(&world),
                 tree: None,
                 fan: Vec::new(),
                 fan_labels: Vec::new(),

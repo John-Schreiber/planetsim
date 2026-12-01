@@ -41,6 +41,8 @@ pub(crate) struct Smooth {
     next_col: Vec<[f32; 4]>,
     prev_glow: Vec<f32>,
     next_glow: Vec<f32>,
+    /// Coast weights waiting to be uploaded (change only with new frames).
+    pending_coast: Option<(Vec<[f32; 2]>, Vec<[f32; 2]>)>,
     /// Normals waiting to be uploaded, and the relief scale they were made for.
     pending_normals: Option<Vec<[f32; 3]>>,
     normals_k: f32,
@@ -74,6 +76,7 @@ impl Smooth {
         }
         (self.next_h, self.next_col, self.next_glow) = (h, col, glow);
         self.pending_normals = Some(std::mem::take(&mut p.normals));
+        self.pending_coast = Some((std::mem::take(&mut p.coast_a), std::mem::take(&mut p.coast_b)));
         self.normals_k = p.normals_k;
         self.arrived = Some(now);
         self.shown_t = -1.0;
@@ -126,6 +129,9 @@ pub(crate) fn blank_mesh(refined: &refine::Refined) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    // Coast weights ride in the UV slots (the globe shader reads them).
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; refined.dir.len()]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32; 2]; refined.dir.len()]);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
@@ -167,6 +173,7 @@ pub(crate) fn reshape_globe(
     globe.smooth.shown_t = t;
     globe.smooth.shown_at = Some(Instant::now());
     let pending = globe.smooth.pending_normals.take();
+    let coast = globe.smooth.pending_coast.take();
     let sm = &globe.smooth;
     let h = lerp_vec(&sm.prev_h, &sm.next_h, t);
     let positions = globe.refined.positions(&h, k);
@@ -187,6 +194,10 @@ pub(crate) fn reshape_globe(
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
         if let Some(n) = &normals {
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n.clone());
+        }
+        if let Some((a, b)) = coast {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, a);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, b);
         }
     }
     if let Some(mut mesh) = meshes.get_mut(&globe.glow_mesh) {
