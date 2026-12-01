@@ -247,7 +247,8 @@ impl Default for EvolutionParams {
 
 // ------------------------------------------------------------ innovations
 
-pub const INNOVATIONS: usize = 19;
+pub use crate::traits::{INNOVATIONS, InnovationSpec, TREE, bit};
+use crate::traits::{Jumps, Pressure, Signal};
 
 /// Indices into the hidden innovation tree.
 pub mod innov {
@@ -272,51 +273,6 @@ pub mod innov {
     pub const TOOL_USE: usize = 18;
 }
 use innov::*;
-
-const fn bit(i: usize) -> u32 {
-    1 << i
-}
-
-pub struct InnovationSpec {
-    pub name: &'static str,
-    /// Innovations needed first.
-    pub requires: u32,
-    /// Capacity multiplier paid for carrying it.
-    pub upkeep: f64,
-    /// Can spread between lineages by transfer (body-plan shifts cannot).
-    pub transferable: bool,
-    /// The taxon rank a lineage founded by this innovation starts: major
-    /// transitions found an order, the rest a family.
-    pub founds: Rank,
-}
-
-const fn spec(name: &'static str, requires: u32, upkeep: f64, transferable: bool, founds: Rank) -> InnovationSpec {
-    InnovationSpec { name, requires, upkeep, transferable, founds }
-}
-
-use Rank::{Family as FAM, Order as ORD};
-
-pub const TREE: [InnovationSpec; INNOVATIONS] = [
-    spec("photosynthesis", 0, 1.0, false, ORD),
-    spec("oxygenic photosynthesis", bit(PHOTOSYNTHESIS), 1.0, true, FAM),
-    spec("oxygen respiration", 0, 0.97, true, FAM),
-    spec("predation", 0, 1.0, false, ORD),
-    spec("multicellularity", bit(RESPIRATION), 0.9, true, ORD),
-    spec("hard parts", bit(MULTICELLULAR), 0.9, true, FAM),
-    spec("desiccation tolerance", 0, 0.95, false, ORD),
-    spec("roots", bit(DESICCATION) | bit(PHOTOSYNTHESIS), 0.95, true, FAM),
-    spec("rock-dissolving chemistry", 0, 0.95, true, FAM),
-    spec("antifreeze", 0, 0.95, true, FAM),
-    spec("dark pigment", bit(PHOTOSYNTHESIS), 0.98, true, FAM),
-    spec("reflective coat", bit(PHOTOSYNTHESIS), 0.97, true, FAM),
-    spec("methanogenesis", 0, 1.0, true, ORD),
-    spec("flight", bit(MULTICELLULAR) | bit(DESICCATION), 0.85, false, ORD),
-    spec("burrowing", bit(MULTICELLULAR), 0.95, true, FAM),
-    spec("spores and seeds", bit(ROOTS), 0.97, true, FAM),
-    spec("lignin (wood)", bit(ROOTS), 0.95, true, ORD),
-    spec("lignin decay", 0, 0.97, true, FAM),
-    spec("tool use", bit(MULTICELLULAR) | bit(DESICCATION), 0.85, false, ORD),
-];
 
 // --------------------------------------------------------------- taxonomy
 
@@ -589,8 +545,9 @@ pub struct Evolution {
     pub undecayed: Vec<f64>,
     /// Orders, families and genera.
     pub taxa: Vec<Taxon>,
-    consonants: Vec<&'static str>,
-    vowels: Vec<&'static str>,
+    /// The world's phonology, as indices into `CONSONANTS` and `VOWELS`.
+    consonants: Vec<u8>,
+    vowels: Vec<u8>,
     rng: Rng,
     /// Names draw from their own stream, so naming never changes the
     /// dynamics.
@@ -608,8 +565,8 @@ impl Evolution {
         let mut rng = Rng::new(seed ^ 0x11fe_5eed);
         let mut name_rng = Rng::new(seed ^ 0x7a40_0a3e);
         // A phonology per world: names sound alike within a world.
-        let mut consonants: Vec<&str> = CONSONANTS.to_vec();
-        let mut vowels: Vec<&str> = VOWELS.to_vec();
+        let mut consonants: Vec<u8> = (0..CONSONANTS.len() as u8).collect();
+        let mut vowels: Vec<u8> = (0..VOWELS.len() as u8).collect();
         shuffle(&mut consonants, &mut name_rng);
         shuffle(&mut vowels, &mut name_rng);
         consonants.truncate(9);
@@ -754,8 +711,8 @@ impl Evolution {
     fn word(&mut self, syllables: usize) -> String {
         let mut s = String::new();
         for _ in 0..syllables {
-            s += self.consonants[self.name_rng.below(self.consonants.len())];
-            s += self.vowels[self.name_rng.below(self.vowels.len())];
+            s += CONSONANTS[self.consonants[self.name_rng.below(self.consonants.len())] as usize];
+            s += VOWELS[self.vowels[self.name_rng.below(self.vowels.len())] as usize];
         }
         if self.name_rng.f64() < 0.5 {
             s += ["n", "r", "s", "x", "l"][self.name_rng.below(5)];
@@ -989,11 +946,16 @@ impl Evolution {
         let count = self.lineages.len();
         for li in 0..count {
             let l = &self.lineages[li];
-            let rate = p.jump_per_myr
-                * l.dispersal
-                * if l.has(FLIGHT) { p.flight_jump_factor } else { 1.0 }
-                * if l.has(TOOL_USE) { 3.0 } else { 1.0 }
-                * if l.has(SPORES) { 3.0 } else { 1.0 };
+            let mut rate = p.jump_per_myr * l.dispersal;
+            for (k, spec) in TREE.iter().enumerate() {
+                if l.has(k) {
+                    match spec.jumps {
+                        Jumps::Normal => {}
+                        Jumps::Flight => rate *= p.flight_jump_factor,
+                        Jumps::Times(x) => rate *= x,
+                    }
+                }
+            }
             if self.rng.f64() >= 1.0 - (-rate * dt).exp() {
                 continue;
             }
@@ -1133,43 +1095,12 @@ impl Evolution {
             if s.w <= 0.0 {
                 continue;
             }
-            let photo = l.energy == Energy::Photo;
-            let land = l.habitat == Habitat::Land;
-            let multi = l.has(MULTICELLULAR);
             let mut candidates: Vec<(usize, f64)> = Vec::new();
             for (k, spec) in TREE.iter().enumerate() {
                 if l.has(k) || l.innov & spec.requires != spec.requires || self.weights[k] == 0.0 {
                     continue;
                 }
-                let pressure = match k {
-                    PHOTOSYNTHESIS => if l.energy == Energy::Chemo { s.crowd } else { 0.0 },
-                    OXYGENIC => if photo { s.crowd + s.infertile * 0.5 } else { 0.0 },
-                    RESPIRATION => o2_ratio * 4.0,
-                    PREDATION => if l.energy != Energy::Hetero { 0.3 + s.crowd } else { 0.0 },
-                    MULTICELLULAR => if o2 > p.complex_o2_bar { s.predation + s.crowd } else { 0.0 },
-                    HARD_PARTS => s.predation * 2.0,
-                    DESICCATION => if !land { s.coast * (0.5 + s.crowd) * 2.0 } else { 0.0 },
-                    ROOTS => if land && photo { s.arid + s.crowd } else { 0.0 },
-                    ROCK_DISSOLVING => s.infertile,
-                    ANTIFREEZE => s.cold * 2.0,
-                    DARK_PIGMENT => if photo { s.cold + s.ice * 2.0 } else { 0.0 },
-                    REFLECTIVE => if photo { s.heat * 2.0 } else { 0.0 },
-                    METHANOGENESIS => {
-                        if l.energy != Energy::Photo && !l.has(RESPIRATION) { (1.0 - o2_ratio) * (0.5 + s.crowd) } else { 0.0 }
-                    }
-                    FLIGHT => if land && multi { s.crowd + s.predation } else { 0.0 },
-                    BURROWING => if multi { s.predation + 0.3 * s.cold } else { 0.0 },
-                    SPORES => if land && photo { s.arid * 2.0 } else { 0.0 },
-                    // Light is the contested resource once land is green.
-                    LIGNIN => if land && photo { s.crowd * 2.0 } else { 0.0 },
-                    // Dead wood piling up is food nobody can eat yet.
-                    LIGNIN_DECAY => if land && l.energy == Energy::Hetero { s.wood * 6.0 } else { 0.0 },
-                    TOOL_USE => {
-                        // Rare: big brains are a long shot even under pressure.
-                        if land && multi && l.energy == Energy::Hetero { 0.08 * (s.crowd + s.predation + 0.5 * s.cold) } else { 0.0 }
-                    }
-                    _ => 0.0,
-                };
+                let pressure = pressure_on(&spec.pressure, l, s, o2, o2_ratio, p);
                 if pressure > 0.0 {
                     candidates.push((k, pressure * self.weights[k]));
                 }
@@ -1197,8 +1128,10 @@ impl Evolution {
 
     /// A daughter lineage carrying innovation `k`.
     fn found_with(&mut self, p: &EvolutionParams, li: usize, k: usize) {
+        let spec = &TREE[k];
+        let gain = spec.gain;
         // Land founders start on the most coastal occupied region.
-        let region = if k == DESICCATION {
+        let region = if gain.at_coast {
             let l = &self.lineages[li];
             (0..self.mesh.len())
                 .filter(|&r| l.pop[r] as f64 > p.occupancy && self.env[r].land > 0.05)
@@ -1209,13 +1142,8 @@ impl Evolution {
         let Some(region) = region else { return };
         // A key innovation founds a new order or family, named for the
         // energy source the founder will have.
-        let energy = match k {
-            PHOTOSYNTHESIS => Energy::Photo,
-            PREDATION => Energy::Hetero,
-            METHANOGENESIS => Energy::Chemo,
-            _ => self.lineages[li].energy,
-        };
-        let founds = TREE[k].founds;
+        let energy = gain.energy.unwrap_or(self.lineages[li].energy);
+        let founds = spec.founds;
         let parent = match founds {
             Rank::Order => None,
             Rank::Family => Some(self.taxon_at(self.lineages[li].genus, Rank::Order)),
@@ -1226,26 +1154,28 @@ impl Evolution {
         let mut d = self.daughter_in(p, li, region, 0.3, Some(genus));
         d.innov |= bit(k);
         d.radiation = 1.0;
-        match k {
-            PHOTOSYNTHESIS => d.energy = Energy::Photo,
-            PREDATION => d.energy = Energy::Hetero,
-            DESICCATION => {
-                d.habitat = Habitat::Land;
-                d.pop[region] = (p.occupancy * 10.0) as f32;
-            }
-            DARK_PIGMENT => d.pigment = -0.8,
-            REFLECTIVE => d.pigment = 0.8,
-            ANTIFREEZE => d.t_tol *= 1.3,
-            SPORES => d.water_need *= 0.5,
-            TOOL_USE => d.dispersal *= 2.0,
-            FLIGHT => d.dispersal *= 3.0,
-            METHANOGENESIS => d.energy = Energy::Chemo,
-            _ => {}
+        d.energy = energy;
+        if let Some((habitat, founders)) = gain.habitat {
+            d.habitat = habitat;
+            d.pop[region] = (p.occupancy * founders) as f32;
+        }
+        if let Some(pigment) = gain.pigment {
+            d.pigment = pigment;
+        }
+        // Multipliers of exactly 1 change nothing, so they are skipped.
+        if gain.tolerance_mul != 1.0 {
+            d.t_tol *= gain.tolerance_mul;
+        }
+        if gain.water_need_mul != 1.0 {
+            d.water_need *= gain.water_need_mul;
+        }
+        if gain.dispersal_mul != 1.0 {
+            d.dispersal *= gain.dispersal_mul;
         }
         let first = self.discovered & bit(k) == 0;
         self.discovered |= bit(k);
         self.origins[k] += 1;
-        let what = TREE[k].name;
+        let what = spec.name;
         let rank = if founds == Rank::Order { "order" } else { "family" };
         let text = if first {
             format!("{} evolved {what}: a new branch of life, the {rank} {founded}", d.name)
@@ -1256,14 +1186,8 @@ impl Evolution {
         if first || self.origins[k] <= 5 {
             self.event(EventKind::Innovation, Some(d.node), text);
         }
-        if k == DESICCATION && first {
-            self.event(EventKind::Milestone, Some(d.node), format!("first life on land: {}", d.name));
-        }
-        if k == LIGNIN && first {
-            self.event(EventKind::Milestone, Some(d.node), format!("first forests: {}", d.name));
-        }
-        if k == TOOL_USE && first {
-            self.event(EventKind::Milestone, Some(d.node), format!("first tool users: {}", d.name));
+        if let (Some(milestone), true) = (spec.milestone, first) {
+            self.event(EventKind::Milestone, Some(d.node), format!("{milestone}: {}", d.name));
         }
         self.lineages.push(d);
     }
@@ -1378,11 +1302,10 @@ impl Evolution {
                 if self.rng.f64() < 1.0 - (-rate * dt).exp() {
                     let a = &mut self.lineages[li];
                     a.innov |= bit(k);
-                    if k == DARK_PIGMENT {
-                        a.pigment = a.pigment.min(-0.6);
-                    }
-                    if k == REFLECTIVE {
-                        a.pigment = a.pigment.max(0.6);
+                    match spec.transfer_pigment {
+                        Some(x) if x < 0.0 => a.pigment = a.pigment.min(x),
+                        Some(x) => a.pigment = a.pigment.max(x),
+                        None => {}
                     }
                 }
             }
@@ -1858,6 +1781,41 @@ impl Pressures {
             *x /= w;
         }
     }
+}
+
+/// How strongly a lineage is pushed toward an innovation (0 if it can't
+/// evolve it): `times × (bias + Σ weight·signal) × scale`, evaluated in
+/// that order.
+fn pressure_on(pr: &Pressure, l: &Lineage, s: &Pressures, o2: f64, o2_ratio: f64, p: &EvolutionParams) -> f64 {
+    let g = &pr.gate;
+    let open = g.habitat.is_none_or(|h| l.habitat == h)
+        && g.energy.is_none_or(|e| l.energy == e)
+        && g.not_energy.is_none_or(|e| l.energy != e)
+        && l.innov & g.has == g.has
+        && l.innov & g.lacks == 0
+        && (!g.complex_o2 || o2 > p.complex_o2_bar);
+    if !open {
+        return 0.0;
+    }
+    let signal = |x: Signal| match x {
+        Signal::Crowd => s.crowd,
+        Signal::Cold => s.cold,
+        Signal::Heat => s.heat,
+        Signal::Arid => s.arid,
+        Signal::Infertile => s.infertile,
+        Signal::Coast => s.coast,
+        Signal::Ice => s.ice,
+        Signal::Predation => s.predation,
+        Signal::Wood => s.wood,
+        Signal::Oxygen => o2_ratio,
+        Signal::Anoxia => 1.0 - o2_ratio,
+    };
+    let mut inner = pr.bias;
+    for &(x, w) in pr.terms {
+        inner += w * signal(x);
+    }
+    let times = pr.times.map_or(1.0, signal);
+    times * inner * pr.scale
 }
 
 fn gaussian(rng: &mut Rng) -> f64 {

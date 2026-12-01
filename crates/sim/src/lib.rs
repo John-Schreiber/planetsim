@@ -16,6 +16,7 @@ pub mod noise;
 pub mod render;
 pub mod rng;
 pub mod tectonics;
+pub mod traits;
 pub mod world;
 
 pub use world::{Params, Stats, World};
