@@ -28,11 +28,12 @@ use std::collections::{BinaryHeap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::mesh::{Mesh, V3, cross, dot, length, normalize, scale, sub};
 use crate::rng::Rng;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TectonicParams {
     /// Number of plates at start; 0 disables tectonics.
     pub plate_count: u32,
@@ -254,7 +255,7 @@ impl Hasher for Fx {
 pub type FxMap<V> = HashMap<u32, V, BuildHasherDefault<Fx>>;
 
 /// A column of crust and what rides on it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Crust {
     pub elevation: f64,
     /// A per-cell quantity that rides with the crust: the world uses it for
@@ -271,7 +272,7 @@ pub struct Crust {
 }
 
 /// A mantle plume, fixed in the mantle frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Plume {
     pub pos: V3,
     pub age_myr: f64,
@@ -282,13 +283,15 @@ pub struct Plume {
     pub drift_axis: V3,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Plate {
     /// Angular velocity vector, rad/yr (axis = Euler pole).
     pub omega: V3,
     /// Cumulative rotation from the rest frame to now.
     pub rotation: [[f64; 3]; 3],
-    /// Crust by rest-frame cell.
+    /// Crust by rest-frame cell. Not saved: `Tectonics::step` rebuilds it
+    /// from the per-cell arrays before using it.
+    #[serde(skip)]
     pub rest: FxMap<Crust>,
     /// Cells where this plate subducted last step (slab pull).
     pub subducting: u32,
@@ -304,7 +307,7 @@ impl Plate {
 }
 
 /// What happened at a cell in the last tectonic step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Boundary {
     Interior = 0,
@@ -318,7 +321,7 @@ pub enum Boundary {
     IslandArc = 4,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Tectonics {
     pub plates: Vec<Plate>,
     pub plate: Vec<u16>,
