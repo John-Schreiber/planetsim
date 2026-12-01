@@ -1167,7 +1167,8 @@ written against raw wgpu and then rewritten for Bevy. Only the egui panels would
 carry over, and bevy_egui runs those as they are. The simulation lives in its own
 crate, so the front end stays thin either way.
 
-For iteration speed, dev builds use Bevy's `dynamic_linking` feature to keep
+For iteration speed, the `fast` profile (`cargo fast`) skips LTO, builds in
+parallel and incrementally, and uses Bevy's `dynamic_linking` feature to keep
 rebuilds short. Headless `sim` work (PNG exports, tests) never compiles Bevy at
 all.
 
@@ -1284,3 +1285,47 @@ built* in their sections and are not repeated here.
     because plates are predictable).
 13. **Map**: the focus patch for close zoom ("Map: zoom from globe to
     close-up").
+
+### Viewer, performance and tooling
+
+14. **GPU-side frame blending.** Each blend step re-uploads the whole
+    render mesh (~170k vertices). Morph targets (or a custom vertex shader)
+    would upload once per sim frame and blend on the GPU, so the render
+    mesh could be denser again.
+15. **Forecast cost.** One ensemble (6 branches × 20 Myr at level 6) takes
+    ~3–5 s on a quarter of the cores, every 6 s. Options: fewer branches at
+    high game speed, a coarser forecast mesh once a world can be resampled
+    between levels (snapshots make this feasible), or running branches on
+    the Linux box.
+16. **Hot paths.** Stream-power erosion's `powf_d` per cell (the bulk of the
+    4 % libm cost) could be cached per routing; drainage routing (~1.7 ms)
+    is still serial; the evolution competition loop is O(n²) per region.
+17. **Cross-platform check as a habit.** `scripts/crossplatform.ps1` is
+    manual. Hash `World::snapshot_bytes()` instead of comparing printed
+    output, and run it before pushes (a git hook or a scheduled run on the
+    Linux box).
+18. **Small viewer debts**: the tree of life is a dense barcode once
+    hundreds of lineages are alive (group by family); continental-shelf
+    bands still trace cell outlines up close (data resolution: the focus
+    patch is the fix); the Monaspace OFL licence text should ship beside
+    the bundled fonts.
+
+### Open decisions (for the owner)
+
+- **Default-world cooling.** Land life keeps drawing CO2 down (to ~100–130
+  ppm by 200–300 Myr), leaving the default world near the snowball
+  threshold; an impact can tip it (seen once at 285 Myr). Realistic and a
+  challenge, or should plant weathering saturate harder?
+- **Coast mix.** About 60 % of shore cells are beaches; Earth has fewer.
+  Calibrate against Earth today once its coasts can be checked?
+- **Pushing.** Sessions commit locally; the owner decides when to push.
+
+### Suggested order
+
+1. Rules in Luau with credits and the first actions (11): the game loop
+   everything else is judged against.
+2. Earth-today calibration (8) and the default-world cooling decision, so
+   the starting worlds are stable.
+3. The Shore habitat and coastal feedbacks (9), then nutrient cycles (2).
+4. GPU frame blending (14) and the focus patch (13) for close-up play.
+5. Mesh and tectonics research (10) only after the game loop exists.
