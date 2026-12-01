@@ -8,7 +8,7 @@
 use crate::mesh::{Mesh, V3, dot};
 use crate::rng::Rng;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImpactParams {
     /// Impacts per Myr of bodies at least `min_diameter_km` across.
     pub rate_per_myr: f64,
@@ -60,7 +60,7 @@ impl Default for ImpactParams {
 }
 
 /// One impact that happened.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Impact {
     pub pos: V3,
     pub diameter_km: f64,

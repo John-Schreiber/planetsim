@@ -16,7 +16,7 @@ use rayon::prelude::*;
 
 use crate::mesh::{Mesh, V3, dot, sub, tangent_frame};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GyreParams {
     pub rotation_hours: f64,
     pub radius_m: f64,
@@ -31,7 +31,7 @@ pub struct GyreParams {
     pub relaxation: f64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct GyreSolver {
     pub level: u32,
     coarse: Mesh,

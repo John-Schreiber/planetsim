@@ -30,7 +30,7 @@ use crate::rng::Rng;
 
 // ------------------------------------------------------------- parameters
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EvolutionParams {
     /// Starting biosphere: 0 lifeless, 1 primordial vent microbes in anoxic
     /// air, 2 a modern-style biosphere (oxygenic plankton, land plants,
@@ -321,7 +321,7 @@ use innov::*;
 // --------------------------------------------------------------- taxonomy
 
 /// Taxon ranks, broadest first. Species are the lineages themselves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Rank {
     Order,
     Family,
@@ -331,7 +331,7 @@ pub enum Rank {
 /// A named group in the tree of life. Each taxon is founded by one
 /// lineage and takes its name from its founding genus, so names trace
 /// ancestry: genus Vashal → family Vashalidae → order Vashalales.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Taxon {
     pub rank: Rank,
     pub name: String,
@@ -342,20 +342,20 @@ pub struct Taxon {
 
 // ---------------------------------------------------------------- lineage
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Habitat {
     Sea = 0,
     Land = 1,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Energy {
     Chemo = 0,
     Photo = 1,
     Hetero = 2,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Lineage {
     /// Node in the tree of life.
     pub node: u32,
@@ -450,7 +450,7 @@ fn quadrant(a: f64, b: f64) -> usize {
 }
 
 /// A node in the tree of life.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Node {
     pub parent: u32,
     pub born_myr: f64,
@@ -463,7 +463,7 @@ pub struct Node {
 pub const ROOT: u32 = u32::MAX;
 
 /// A body plan that pays off in many niches.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Attractor {
     pub form: [f64; 4],
     pub requires: u32,
@@ -472,7 +472,7 @@ pub struct Attractor {
     pub arrivals: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Event {
     pub time_myr: f64,
     pub kind: EventKind,
@@ -481,7 +481,7 @@ pub struct Event {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EventKind {
     /// A new innovation, first or independent.
     Innovation,
@@ -505,7 +505,7 @@ pub struct TreeRow {
 }
 
 /// Physical conditions of an ecoregion.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct RegionEnv {
     pub land: f64,
     pub temp_c: f64,
@@ -555,7 +555,7 @@ pub struct Environment<'a> {
 
 /// Global indices of life's effect, each a fraction of the planet at unit
 /// density.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct LifeTotals {
     pub biomass: f64,
     pub land_biomass: f64,
@@ -571,7 +571,7 @@ pub struct LifeTotals {
     pub discovered: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Evolution {
     pub mesh: Mesh,
     /// Terrain cell → region.

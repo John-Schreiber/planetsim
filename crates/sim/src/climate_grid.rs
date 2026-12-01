@@ -13,7 +13,7 @@ use crate::climate::{Climate, ClimateParams};
 use crate::mesh::{Mesh, V3, dot, tangent_frame};
 
 /// Climate fields on the terrain mesh.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ClimateFields {
     pub temperature_c: Vec<f64>,
     pub precip_m_yr: Vec<f64>,
@@ -30,23 +30,39 @@ pub struct ClimateFields {
     pub itcz_deg: f64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ClimateGrid {
     pub mesh: Mesh,
     pub climate: Climate,
+    // Fine ↔ climate mesh lookups: pure geometry, rebuilt on load
+    // (`restore_geometry`).
     /// Fine cell → climate cell that averages it.
+    #[serde(skip)]
     owner: Vec<u32>,
     /// Fine cell → climate triangle and weights for interpolation.
+    #[serde(skip)]
     stencil: Vec<([u32; 3], [f64; 3])>,
+    #[serde(skip)]
     fine_frame: Vec<(V3, V3)>,
+    #[serde(skip)]
     coarse_frame: Vec<(V3, V3)>,
 }
 
 impl ClimateGrid {
     pub fn new(fine: &Mesh, level: u32) -> Self {
         let mesh = Mesh::icosphere(level.min(fine.level));
-        let owner = fine.pos.par_iter().map(|&p| mesh.nearest_fast(p)).collect();
-        let stencil = fine
+        let climate = Climate::new(&mesh);
+        let mut grid =
+            ClimateGrid { mesh, climate, owner: Vec::new(), stencil: Vec::new(), fine_frame: Vec::new(), coarse_frame: Vec::new() };
+        grid.build_lookups(fine);
+        grid
+    }
+
+    /// The fine ↔ climate mesh lookups.
+    fn build_lookups(&mut self, fine: &Mesh) {
+        let mesh = &self.mesh;
+        self.owner = fine.pos.par_iter().map(|&p| mesh.nearest_fast(p)).collect();
+        self.stencil = fine
             .pos
             .par_iter()
             .map(|&p| {
@@ -54,10 +70,14 @@ impl ClimateGrid {
                 loc.unwrap_or(([v; 3], [1.0, 0.0, 0.0]))
             })
             .collect();
-        let fine_frame = fine.pos.iter().map(|&p| tangent_frame(p)).collect();
-        let coarse_frame = mesh.pos.iter().map(|&p| tangent_frame(p)).collect();
-        let climate = Climate::new(&mesh);
-        ClimateGrid { mesh, climate, owner, stencil, fine_frame, coarse_frame }
+        self.fine_frame = fine.pos.iter().map(|&p| tangent_frame(p)).collect();
+        self.coarse_frame = mesh.pos.iter().map(|&p| tangent_frame(p)).collect();
+    }
+
+    /// Rebuild the geometry a snapshot leaves out.
+    pub(crate) fn restore_geometry(&mut self, fine: &Mesh) {
+        self.build_lookups(fine);
+        self.climate.restore_geometry(&self.mesh);
     }
 
     /// Average a fine field onto the climate mesh (area-weighted).

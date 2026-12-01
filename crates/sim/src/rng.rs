@@ -2,7 +2,7 @@
 
 use crate::mesh::{V3, normalize};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Rng(u64);
 
 impl Rng {

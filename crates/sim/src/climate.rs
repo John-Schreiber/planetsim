@@ -28,7 +28,7 @@ use crate::mesh::{Mesh, V3, dot, normalize, scale, sub};
 
 pub const SECONDS_PER_YEAR: f64 = 3.156e7;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClimateParams {
     // --- Planet and orbit ---
     pub solar_constant: f64,
@@ -486,7 +486,7 @@ fn sample(s: &Stencil, f: &[f64]) -> f64 {
     s.1[0] * f[s.0[0] as usize] + s.1[1] * f[s.0[1] as usize] + s.1[2] * f[s.0[2] as usize]
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Climate {
     /// Annual-mean surface air temperature, °C.
     pub temperature_c: Vec<f64>,
@@ -506,8 +506,12 @@ pub struct Climate {
     pub band_temp_c: Vec<f64>,
     pub itcz_deg: f64,
     pub global_mean_c: f64,
+    // Geometry of the climate mesh: rebuilt on load (`restore_geometry`).
+    #[serde(skip)]
     east: Vec<V3>,
+    #[serde(skip)]
     north: Vec<V3>,
+    #[serde(skip)]
     pub(crate) lat_deg: Vec<f64>,
     /// Surface gradient [east, north] (m/m) and local relief (m).
     grad: Vec<[f64; 2]>,
@@ -543,6 +547,7 @@ pub struct Climate {
     wind_stencil: Vec<Stencil>,
     /// Time spent per phase: energy balance, terrain, circulation, gyres,
     /// ocean, moisture, vegetation + dust (+ one spare), accumulated.
+    #[serde(skip)]
     pub timings: [std::time::Duration; 8],
     /// Life's share of potential vegetation per cell, 0–1 (empty = full
     /// cover, as if plants were everywhere they could grow).
@@ -552,9 +557,21 @@ pub struct Climate {
 }
 
 impl Climate {
+    /// Tangent frames and latitudes of the climate mesh: pure geometry.
+    fn geometry(mesh: &Mesh) -> (Vec<V3>, Vec<V3>, Vec<f64>) {
+        let (east, north): (Vec<V3>, Vec<V3>) = mesh.pos.iter().map(|&p| crate::mesh::tangent_frame(p)).unzip();
+        let lat_deg = mesh.pos.iter().map(|p| p[2].clamp(-1.0, 1.0).asin().to_degrees()).collect();
+        (east, north, lat_deg)
+    }
+
+    /// Rebuild the geometry a snapshot leaves out.
+    pub(crate) fn restore_geometry(&mut self, mesh: &Mesh) {
+        (self.east, self.north, self.lat_deg) = Self::geometry(mesh);
+    }
+
     pub fn new(mesh: &Mesh) -> Self {
         let n = mesh.len();
-        let (east, north): (Vec<V3>, Vec<V3>) = mesh.pos.iter().map(|&p| crate::mesh::tangent_frame(p)).unzip();
+        let (east, north, lat_deg) = Self::geometry(mesh);
         Climate {
             temperature_c: vec![15.0; n],
             precip_m_yr: vec![1.0; n],
@@ -566,7 +583,7 @@ impl Climate {
             band_temp_c: Vec::new(),
             itcz_deg: 0.0,
             global_mean_c: 15.0,
-            lat_deg: mesh.pos.iter().map(|p| p[2].clamp(-1.0, 1.0).asin().to_degrees()).collect(),
+            lat_deg,
             east,
             north,
             grad: vec![[0.0; 2]; n],

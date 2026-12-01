@@ -16,7 +16,7 @@ use crate::rng::Rng;
 use crate::tectonics::{TectonicParams, Tectonics};
 
 /// Starting-world generation. Used only when a planet is created.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GenParams {
     pub land_fraction: f64,
     pub continent_freq: f64,
@@ -65,7 +65,7 @@ impl Default for GenParams {
 }
 
 /// All simulation knobs. See `knobs.rs` for the registry with units and ranges.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Params {
     pub radius_m: f64,
     pub sea_level_m: f64,
@@ -194,7 +194,7 @@ pub struct InitialFields {
     pub uplift: Vec<f64>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     pub mesh: Mesh,
     pub params: Params,
@@ -224,6 +224,7 @@ pub struct World {
     /// Net thickness added (+) or removed (−) by surface processes, m. Rides
     /// with the crust and is compensated flexurally.
     pub surface_load: Vec<f64>,
+    #[serde(skip)]
     pub timings: Timings,
     surface_change: Vec<f64>,
     pre_incision: Vec<f64>,

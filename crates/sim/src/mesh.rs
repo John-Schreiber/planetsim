@@ -77,6 +77,25 @@ pub struct Mesh {
     grid: Vec<u32>,
 }
 
+/// A mesh is fully determined by its subdivision level, so it serializes as
+/// that one number and is rebuilt on load.
+impl serde::Serialize for Mesh {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.level.serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Mesh {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let level = u32::deserialize(d)?;
+        // Level 12 is ~168M cells, well past anything that runs.
+        if level > 12 {
+            return Err(serde::de::Error::custom(format!("mesh level {level} is out of range")));
+        }
+        Ok(Mesh::icosphere(level))
+    }
+}
+
 impl Mesh {
     pub fn icosphere(level: u32) -> Self {
         let t = (1.0 + 5f64.sqrt()) / 2.0;

@@ -14,7 +14,7 @@
 //!   volcanic ash and fresh sediment, minus leaching) and at sea (upwelling,
 //!   dust, river mouths).
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GeochemParams {
     // --- Carbon ---
     /// Volcanic CO2 outgassing relative to the starting planet.
@@ -111,7 +111,7 @@ impl Default for GeochemParams {
 }
 
 /// Running state of the cycles.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct GeochemState {
     /// Weathering index of the starting planet (0 = not yet measured).
     pub weathering_ref: f64,

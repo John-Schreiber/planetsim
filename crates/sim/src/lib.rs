@@ -17,6 +17,7 @@ pub mod raster;
 pub mod render;
 pub mod rng;
 pub mod scenario;
+pub mod snapshot;
 pub mod tectonics;
 pub mod traits;
 pub mod world;

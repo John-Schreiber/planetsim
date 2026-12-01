@@ -1014,7 +1014,8 @@ save and load.
 
 **Two formats, one construction path.**
 
-1. **Snapshot (`.psnap`): exact save and load.** serde + postcard + zstd.
+1. **Snapshot (`.psnap`): exact save and load.** serde + postcard +
+   deflate (flate2: pure Rust and already in the tree; zstd would need a C build).
    The header holds a magic number, a format version, the git hash, the mesh
    level and the hidden seed. It stores all `World` state except what is
    rebuilt from the level (terrain, region and climate meshes, stencils,
