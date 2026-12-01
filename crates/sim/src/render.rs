@@ -1,0 +1,305 @@
+//! Debug rendering to an equirectangular RGB buffer. Pure Rust, no image
+//! dependency.
+
+use std::f64::consts::PI;
+
+use rayon::prelude::*;
+
+use crate::mesh::{Mesh, from_lon_lat, to_lon_lat};
+use crate::world::World;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// Hypsometric tint, greened by rainfall, with ice, lakes and rivers.
+    Terrain,
+    /// Annual precipitation with prevailing-wind arrows and rivers.
+    Precipitation,
+    /// Annual-mean temperature.
+    Temperature,
+    /// Plates (continental crust bright, oceanic dark) and their boundaries:
+    /// spreading = yellow, subduction = red, collision = magenta,
+    /// island arc = orange.
+    Plates,
+}
+
+type Ramp = [(f64, [f64; 3])];
+
+const OCEAN: [(f64, [f64; 3]); 3] = [(0.0, [70.0, 130.0, 175.0]), (1000.0, [35.0, 80.0, 140.0]), (6000.0, [12.0, 28.0, 70.0])];
+const LAND: [(f64, [f64; 3]); 6] = [
+    (0.0, [72.0, 120.0, 62.0]),
+    (300.0, [112.0, 142.0, 74.0]),
+    (900.0, [172.0, 160.0, 104.0]),
+    (1800.0, [150.0, 118.0, 88.0]),
+    (3000.0, [128.0, 112.0, 104.0]),
+    (4200.0, [238.0, 238.0, 238.0]),
+];
+const DESERT: [(f64, [f64; 3]); 3] = [(0.0, [214.0, 190.0, 140.0]), (1200.0, [190.0, 150.0, 105.0]), (3000.0, [150.0, 125.0, 110.0])];
+const PRECIP: [(f64, [f64; 3]); 6] = [
+    (-1.5, [130.0, 85.0, 45.0]),
+    (-0.9, [210.0, 180.0, 110.0]),
+    (-0.4, [170.0, 200.0, 110.0]),
+    (0.0, [70.0, 160.0, 110.0]),
+    (0.35, [45.0, 105.0, 175.0]),
+    (0.7, [70.0, 40.0, 150.0]),
+];
+const TEMP: [(f64, [f64; 3]); 6] = [
+    (-40.0, [80.0, 40.0, 140.0]),
+    (-15.0, [60.0, 110.0, 200.0]),
+    (0.0, [210.0, 230.0, 240.0]),
+    (12.0, [140.0, 200.0, 110.0]),
+    (22.0, [240.0, 190.0, 70.0]),
+    (32.0, [190.0, 50.0, 40.0]),
+];
+const LAKE: [f64; 3] = [64.0, 118.0, 172.0];
+const RIVER: [f64; 3] = [38.0, 88.0, 190.0];
+const ICE: [f64; 3] = [236.0, 242.0, 248.0];
+const SEA_ICE: [f64; 3] = [196.0, 214.0, 230.0];
+
+fn ramp(stops: &Ramp, x: f64) -> [f64; 3] {
+    if x <= stops[0].0 {
+        return stops[0].1;
+    }
+    for w in stops.windows(2) {
+        let ((x0, c0), (x1, c1)) = (w[0], w[1]);
+        if x <= x1 {
+            let t = (x - x0) / (x1 - x0);
+            return [0, 1, 2].map(|k| c0[k] + (c1[k] - c0[k]) * t);
+        }
+    }
+    stops[stops.len() - 1].1
+}
+
+fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Where each pixel falls on the mesh: three cells and interpolation weights.
+struct Sample {
+    tri: [u32; 3],
+    w: [f32; 3],
+}
+
+impl Sample {
+    /// The cell with the largest weight, for categorical fields.
+    fn nearest(&self) -> usize {
+        let k = (0..3).max_by(|&a, &b| self.w[a].total_cmp(&self.w[b])).unwrap_or(0);
+        self.tri[k] as usize
+    }
+
+    #[inline]
+    fn of(&self, f: &[f64]) -> f64 {
+        (0..3).map(|k| self.w[k] as f64 * f[self.tri[k] as usize]).sum()
+    }
+}
+
+fn sample_grid(mesh: &Mesh, width: usize, height: usize) -> Vec<Sample> {
+    let mut out: Vec<Sample> = (0..width * height).map(|_| Sample { tri: [0; 3], w: [1.0, 0.0, 0.0] }).collect();
+    out.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;
+        let mut hint = 0u32;
+        for (x, s) in row.iter_mut().enumerate() {
+            let lon = -PI + (x as f64 + 0.5) / width as f64 * 2.0 * PI;
+            let (v, tri) = mesh.locate(from_lon_lat(lon, lat), hint);
+            hint = v;
+            *s = match tri {
+                Some((t, w)) => Sample { tri: t, w: w.map(|x| x as f32) },
+                None => Sample { tri: [v; 3], w: [1.0, 0.0, 0.0] },
+            };
+        }
+    });
+    out
+}
+
+/// Render the world to `width`×`height` RGB8 pixels (equirectangular).
+pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec<u8> {
+    let mesh = &world.mesh;
+    let sea = world.params.sea_level_m;
+    let ice_t = world.params.climate.ice_temp_c;
+    let climate = &world.climate;
+    let lake_depth: Vec<f64> = (0..mesh.len())
+        .map(|i| {
+            let h = world.elevation[i];
+            if h > sea { world.flow.filled[i] - h } else { 0.0 }
+        })
+        .collect();
+
+    let samples = sample_grid(mesh, width, height);
+    let elev: Vec<f32> = samples.par_iter().map(|s| s.of(&world.elevation) as f32).collect();
+
+    let r = world.params.radius_m;
+    let light = {
+        let (lx, ly, lz) = (-1.0f64, 1.0, 1.2); // from the north-west, raised
+        let n = (lx * lx + ly * ly + lz * lz).sqrt();
+        [lx / n, ly / n, lz / n]
+    };
+    const EXAGGERATION: f64 = 30.0;
+    let mut rgb = vec![0u8; width * height * 3];
+    rgb.par_chunks_mut(width * 3).enumerate().for_each(|(y, row)| {
+        let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;
+        let dx = (2.0 * PI * r * lat.cos() / width as f64).max(1000.0);
+        let dy = PI * r / height as f64;
+        let (yu, yd) = (y.saturating_sub(1), (y + 1).min(height - 1));
+        for x in 0..width {
+            let i = y * width + x;
+            let s = &samples[i];
+            let e = elev[i] as f64;
+            let (xl, xr) = ((x + width - 1) % width, (x + 1) % width);
+            let gx = (elev[y * width + xr] - elev[y * width + xl]) as f64 / (2.0 * dx) * EXAGGERATION;
+            let gy = (elev[yu * width + x] - elev[yd * width + x]) as f64 / (2.0 * dy) * EXAGGERATION;
+            let l = (gx * gx + gy * gy + 1.0).sqrt();
+            let lambert = ((-gx * light[0] - gy * light[1] + light[2]) / l).max(0.0);
+            let land = e > sea;
+            let land_shade = 0.45 + 0.75 * lambert;
+
+            let (base, shade) = match layer {
+                Layer::Terrain => {
+                    let temp = s.of(&climate.temperature_c);
+                    if !land {
+                        let c = if temp < ice_t { SEA_ICE } else { ramp(&OCEAN, sea - e) };
+                        (c, 0.85 + 0.15 * lambert)
+                    } else if temp < ice_t {
+                        (ICE, land_shade)
+                    } else if s.of(&lake_depth) > 1.0 {
+                        (LAKE, 1.0)
+                    } else {
+                        let p = s.of(&climate.precip_m_yr);
+                        let wet = smoothstep(0.15, 0.8, p);
+                        let green = ramp(&LAND, e - sea);
+                        let dry = ramp(&DESERT, e - sea);
+                        // Snow and rock stay as they are above ~3 km.
+                        let t = wet.max(smoothstep(2800.0, 4000.0, e - sea));
+                        (mix(dry, green, t), land_shade)
+                    }
+                }
+                Layer::Precipitation => {
+                    let p = s.of(&climate.precip_m_yr).max(1e-3);
+                    let c = ramp(&PRECIP, p.log10());
+                    if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.45), 1.0) }
+                }
+                Layer::Temperature => {
+                    let c = ramp(&TEMP, s.of(&climate.temperature_c));
+                    if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.3), 1.0) }
+                }
+                Layer::Plates => {
+                    use crate::tectonics::Boundary;
+                    let t = &world.plates;
+                    let c = s.nearest();
+                    let edge = match t.boundary[c] {
+                        Boundary::Spreading => Some([250.0, 220.0, 60.0]),
+                        Boundary::Subduction => Some([230.0, 50.0, 40.0]),
+                        Boundary::Collision => Some([230.0, 60.0, 220.0]),
+                        Boundary::IslandArc => Some([250.0, 140.0, 40.0]),
+                        Boundary::Interior => None,
+                    };
+                    match edge {
+                        Some(col) => (col, 1.0),
+                        None => {
+                            let hue = plate_color(t.plate[c]);
+                            let base = if t.continental[c] { hue } else { mix(hue, [15.0, 20.0, 35.0], 0.6) };
+                            (base, if land { land_shade } else { 1.0 })
+                        }
+                    }
+                }
+            };
+            for k in 0..3 {
+                row[x * 3 + k] = (base[k] * shade).clamp(0.0, 255.0) as u8;
+            }
+        }
+    });
+
+    if matches!(layer, Layer::Terrain | Layer::Precipitation) {
+        draw_rivers(world, &mut rgb, width, height);
+    }
+    if layer == Layer::Precipitation {
+        draw_wind(world, &mut rgb, width, height);
+    }
+    rgb
+}
+
+/// A distinct, muted colour per plate.
+fn plate_color(id: u16) -> [f64; 3] {
+    let h = (id as f64 * 0.618_033_988_75).fract() * 6.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    [r, g, b].map(|c| 70.0 + 130.0 * c)
+}
+
+fn blend(rgb: &mut [u8], width: usize, height: usize, x: isize, y: isize, c: [f64; 3], alpha: f64) {
+    if y < 0 || y as usize >= height {
+        return;
+    }
+    let o = (y as usize * width + x.rem_euclid(width as isize) as usize) * 3;
+    for k in 0..3 {
+        rgb[o + k] = (rgb[o + k] as f64 * (1.0 - alpha) + c[k] * alpha) as u8;
+    }
+}
+
+fn line(rgb: &mut [u8], width: usize, height: usize, a: (f64, f64), b: (f64, f64), half_width: isize, c: [f64; 3], alpha: f64) {
+    let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0) as usize;
+    for s in 0..=steps {
+        let t = s as f64 / steps as f64;
+        let (cx, cy) = ((a.0 + (b.0 - a.0) * t) as isize, (a.1 + (b.1 - a.1) * t) as isize);
+        for oy in -half_width..=half_width {
+            for ox in -half_width..=half_width {
+                blend(rgb, width, height, cx + ox, cy + oy, c, alpha);
+            }
+        }
+    }
+}
+
+/// Segments from each well-fed land cell to its receiver.
+fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
+    let mesh = &world.mesh;
+    let mean_area = world.area_m2.iter().sum::<f64>() / world.area_m2.len() as f64;
+    // About 40 cells' worth of runoff at 0.3 m/yr.
+    let threshold = 40.0 * mean_area * 0.3;
+    let to_px = |i: usize| {
+        let (lon, lat) = to_lon_lat(mesh.pos[i]);
+        ((lon + PI) / (2.0 * PI) * width as f64, (PI / 2.0 - lat) / PI * height as f64)
+    };
+    for i in 0..mesh.len() {
+        let q = world.flow.discharge[i];
+        let rcv = world.flow.receiver[i] as usize;
+        if rcv == i || q < threshold || world.elevation[i] <= world.params.sea_level_m {
+            continue;
+        }
+        let (a, b) = (to_px(i), to_px(rcv));
+        if (b.0 - a.0).abs() > width as f64 / 2.0 {
+            continue; // crosses the antimeridian
+        }
+        let strength = ((q / threshold).ln() / 1000f64.ln()).clamp(0.0, 1.0);
+        line(rgb, width, height, a, b, if strength > 0.5 { 1 } else { 0 }, RIVER, 0.6 + 0.4 * strength);
+    }
+}
+
+/// Short streaks showing the prevailing wind, with a bright head.
+fn draw_wind(world: &World, rgb: &mut [u8], width: usize, height: usize) {
+    let spacing = (width / 64).max(8);
+    let mut hint = 0u32;
+    for y in (spacing / 2..height).step_by(spacing) {
+        for x in (spacing / 2..width).step_by(spacing) {
+            let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;
+            let lon = -PI + (x as f64 + 0.5) / width as f64 * 2.0 * PI;
+            let v = world.mesh.nearest(from_lon_lat(lon, lat), hint);
+            hint = v;
+            let [u, vn] = world.climate.wind[v as usize];
+            let k = spacing as f64 * 0.09;
+            let tail = (x as f64 - u * k / 2.0, y as f64 + vn * k / 2.0);
+            let head = (x as f64 + u * k / 2.0, y as f64 - vn * k / 2.0);
+            line(rgb, width, height, tail, head, 0, [25.0, 25.0, 30.0], 0.55);
+            blend(rgb, width, height, head.0 as isize, head.1 as isize, [250.0, 250.0, 250.0], 0.9);
+        }
+    }
+}

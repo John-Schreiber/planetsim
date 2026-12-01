@@ -1,0 +1,714 @@
+//! Annual-mean climate.
+//!
+//! 1. Temperature: a 1D (latitude) energy-balance model (Budyko/North style).
+//!    Insolation is computed from the solar constant and obliquity. Longwave
+//!    cooling includes CO2 forcing, heat diffuses toward the poles, and ice
+//!    raises albedo. Mountains are colder by the lapse rate.
+//! 2. Circulation: banded cells (Hadley, Ferrel, polar…) whose number and
+//!    width follow the rotation rate. They set the prevailing winds and where
+//!    air rises (wet) or sinks (dry).
+//! 3. Terrain acts on the wind. Ranges too high for the flow to climb (low
+//!    Froude number) block it and turn it along their flanks. Rough land
+//!    slows it.
+//! 4. Moisture: column water is carried downwind (semi-Lagrangian on the
+//!    sphere). The ocean evaporates toward saturation, and land recycles part
+//!    of its rain. Rain is enhanced by upslope wind and saturation (cold
+//!    mountain tops) and suppressed by descending lee winds, so rain shadows
+//!    emerge.
+//! 5. Runoff: P − ET from the Budyko (Fu) curve.
+//!
+//! Every coefficient lives in `ClimateParams`; nothing is hard-coded.
+
+use std::f64::consts::PI;
+
+use rayon::prelude::*;
+
+use crate::mesh::{Mesh, V3, cross, dot, normalize, scale, sub};
+
+pub const SECONDS_PER_YEAR: f64 = 3.156e7;
+
+#[derive(Clone, Debug)]
+pub struct ClimateParams {
+    // --- Planet and orbit ---
+    pub solar_constant: f64,
+    /// Axial tilt, degrees. Sets how insolation is split between equator and poles.
+    pub obliquity_deg: f64,
+    /// Day length in hours; negative = retrograde. Sets the circulation cells.
+    pub rotation_hours: f64,
+    pub co2_ppm: f64,
+
+    // --- Radiation ---
+    /// Outgoing longwave radiation, OLR = A + B·T (W/m², T in °C).
+    pub olr_a: f64,
+    pub olr_b: f64,
+    /// Radiative forcing per e-folding of CO2, W/m² (5.35 on Earth).
+    pub co2_forcing_w_m2: f64,
+    pub co2_reference_ppm: f64,
+    /// Meridional heat diffusion, W/m²/K.
+    pub heat_diffusion: f64,
+    pub albedo_ocean: f64,
+    pub albedo_land: f64,
+    pub albedo_ice: f64,
+    /// Annual-mean temperature below which a cell is ice-covered.
+    pub ice_temp_c: f64,
+    pub lapse_k_per_km: f64,
+
+    // --- Circulation ---
+    /// Hadley cell width for a 24 h day, degrees.
+    pub hadley_width_ref_deg: f64,
+    /// Hadley width ∝ (day length)^exponent. Held–Hou theory says 1; GCMs suggest ~0.5.
+    pub hadley_rotation_exponent: f64,
+    /// Width of each extra-tropical cell for a 24 h day, degrees.
+    pub extratropical_cell_ref_deg: f64,
+    /// Furthest the ITCZ can follow the thermal equator, degrees.
+    pub itcz_max_offset_deg: f64,
+    pub trade_wind_m_s: f64,
+    pub westerly_m_s: f64,
+    pub polar_easterly_m_s: f64,
+    pub meridional_m_s: f64,
+    /// Trade-wind strength at the ITCZ relative to its peak (doldrums), 0–1.
+    pub doldrums: f64,
+
+    // --- Rain belts (multipliers on the rain rate) ---
+    pub rain_base: f64,
+    pub rain_itcz: f64,
+    pub rain_itcz_width_deg: f64,
+    pub rain_front: f64,
+    pub subsidence_dryness: f64,
+    pub polar_dryness: f64,
+    pub rain_floor: f64,
+
+    // --- Terrain and wind ---
+    /// Brunt–Väisälä frequency, 1/s. A more stable atmosphere is blocked by
+    /// lower mountains (Froude number U / (N h)).
+    pub static_stability_per_s: f64,
+    /// Extra drag over land (fraction of speed lost).
+    pub land_drag: f64,
+    /// Drag per km of local relief.
+    pub roughness_drag_per_km: f64,
+    pub wind_smoothing_passes: u32,
+
+    // --- Moisture ---
+    pub step_hours: f64,
+    pub rain_timescale_days: f64,
+    pub evap_timescale_days: f64,
+    /// How fast supersaturated air rains out.
+    pub condensation_timescale_hours: f64,
+    pub ocean_rel_humidity: f64,
+    /// Saturated column water at the reference temperature, kg/m².
+    pub saturation_ref_kg_m2: f64,
+    pub saturation_ref_temp_c: f64,
+    /// Clausius–Clapeyron scaling, per K (~0.07).
+    pub clausius_clapeyron_per_k: f64,
+    /// Rain multiplier is exp(orographic · upslope wind in m/s).
+    pub orographic: f64,
+    /// Cap on |orographic · upslope| (e-folds).
+    pub orographic_limit: f64,
+    pub orographic_smoothing_passes: u32,
+    /// Weight of each new iteration in the running precipitation estimate.
+    pub precip_relaxation: f64,
+
+    // --- Land water ---
+    /// Potential evapotranspiration, m/yr per K above `pet_zero_c`.
+    pub pet_per_k: f64,
+    pub pet_zero_c: f64,
+    /// Shape parameter of Fu's Budyko curve (~2.6).
+    pub budyko_w: f64,
+
+    // --- Numerics ---
+    pub bands: usize,
+    pub ebm_iterations: u32,
+    pub iterations_per_step: usize,
+    pub spinup_iterations: usize,
+}
+
+impl Default for ClimateParams {
+    fn default() -> Self {
+        ClimateParams {
+            solar_constant: 1361.0,
+            obliquity_deg: 23.44,
+            rotation_hours: 24.0,
+            co2_ppm: 280.0,
+
+            olr_a: 203.3,
+            olr_b: 2.09,
+            co2_forcing_w_m2: 5.35,
+            co2_reference_ppm: 280.0,
+            heat_diffusion: 0.44,
+            albedo_ocean: 0.29,
+            albedo_land: 0.33,
+            albedo_ice: 0.62,
+            ice_temp_c: -10.0,
+            lapse_k_per_km: 6.5,
+
+            hadley_width_ref_deg: 30.0,
+            hadley_rotation_exponent: 0.5,
+            extratropical_cell_ref_deg: 30.0,
+            itcz_max_offset_deg: 12.0,
+            trade_wind_m_s: 7.0,
+            westerly_m_s: 9.0,
+            polar_easterly_m_s: 4.0,
+            meridional_m_s: 1.5,
+            doldrums: 0.45,
+
+            rain_base: 0.35,
+            rain_itcz: 1.6,
+            rain_itcz_width_deg: 8.0,
+            rain_front: 0.8,
+            subsidence_dryness: 0.25,
+            polar_dryness: 0.2,
+            rain_floor: 0.08,
+
+            static_stability_per_s: 0.01,
+            land_drag: 0.25,
+            roughness_drag_per_km: 0.5,
+            wind_smoothing_passes: 2,
+
+            step_hours: 6.0,
+            rain_timescale_days: 7.0,
+            evap_timescale_days: 2.0,
+            condensation_timescale_hours: 3.0,
+            ocean_rel_humidity: 0.8,
+            saturation_ref_kg_m2: 25.0,
+            saturation_ref_temp_c: 15.0,
+            clausius_clapeyron_per_k: 0.07,
+            orographic: 8.0,
+            orographic_limit: 3.0,
+            orographic_smoothing_passes: 1,
+            precip_relaxation: 0.25,
+
+            pet_per_k: 0.065,
+            pet_zero_c: -2.0,
+            budyko_w: 2.6,
+
+            bands: 90,
+            ebm_iterations: 8,
+            iterations_per_step: 12,
+            spinup_iterations: 160,
+        }
+    }
+}
+
+impl ClimateParams {
+    /// Column water vapour at saturation, kg/m² (≈ mm).
+    pub fn saturation_kg_m2(&self, t_c: f64) -> f64 {
+        self.saturation_ref_kg_m2 * (self.clausius_clapeyron_per_k * (t_c - self.saturation_ref_temp_c)).exp()
+    }
+
+    /// Fraction of precipitation that evaporates (Fu's form of the Budyko curve).
+    pub fn et_fraction(&self, p_m_yr: f64, t_c: f64) -> f64 {
+        if p_m_yr <= 1e-9 {
+            return 1.0;
+        }
+        let pet = (self.pet_per_k * (t_c - self.pet_zero_c)).max(0.0);
+        let (phi, w) = (pet / p_m_yr, self.budyko_w);
+        (1.0 + phi - (1.0 + phi.powf(w)).powf(1.0 / w)).clamp(0.0, 1.0)
+    }
+}
+
+/// Annual-mean top-of-atmosphere insolation (W/m²) at `lat` (radians), for a
+/// circular orbit with the given obliquity: daily-mean insolation averaged
+/// over the orbit.
+pub fn annual_insolation(solar_constant: f64, obliquity_rad: f64, lat: f64) -> f64 {
+    const SAMPLES: usize = 96;
+    let mut sum = 0.0;
+    for k in 0..SAMPLES {
+        let lambda = 2.0 * PI * (k as f64 + 0.5) / SAMPLES as f64;
+        let dec = (obliquity_rad.sin() * lambda.sin()).asin();
+        let cos_h0 = -lat.tan() * dec.tan();
+        let h0 = if cos_h0 >= 1.0 {
+            0.0
+        } else if cos_h0 <= -1.0 {
+            PI
+        } else {
+            cos_h0.acos()
+        };
+        sum += solar_constant / PI * (h0 * lat.sin() * dec.sin() + lat.cos() * dec.cos() * h0.sin());
+    }
+    sum / SAMPLES as f64
+}
+
+/// Latitudes (degrees from the ITCZ) of the boundaries between circulation
+/// cells, from 0 to 90. Even-numbered boundaries have rising air (wet: the
+/// ITCZ, polar fronts). Odd-numbered ones have sinking air (dry: the
+/// subtropical highs). Faster rotation gives narrower and more numerous
+/// cells. Slow rotation gives a single cell per hemisphere.
+pub fn cell_boundaries(p: &ClimateParams) -> Vec<f64> {
+    let ratio = (p.rotation_hours.abs() / 24.0).max(1e-3).powf(p.hadley_rotation_exponent);
+    let hadley = (p.hadley_width_ref_deg * ratio).min(90.0);
+    let mut b = vec![0.0, hadley];
+    let rest = 90.0 - hadley;
+    let cell = p.extratropical_cell_ref_deg * ratio;
+    if rest > 0.15 * cell {
+        let extra = (rest / cell).round().max(1.0) as usize;
+        for k in 1..=extra {
+            b.push(hadley + rest * k as f64 / extra as f64);
+        }
+    }
+    b
+}
+
+fn gauss(x: f64, mu: f64, w: f64) -> f64 {
+    let d = (x - mu) / w;
+    (-d * d).exp()
+}
+
+/// Solve a tridiagonal system in place (Thomas algorithm).
+fn thomas(a: &[f64], b: &[f64], c: &[f64], d: &mut [f64]) {
+    let n = d.len();
+    let mut cp = vec![0.0; n];
+    let mut bp = b[0];
+    cp[0] = c[0] / bp;
+    d[0] /= bp;
+    for i in 1..n {
+        bp = b[i] - a[i] * cp[i - 1];
+        cp[i] = c[i] / bp;
+        d[i] = (d[i] - a[i] * d[i - 1]) / bp;
+    }
+    for i in (0..n - 1).rev() {
+        d[i] -= cp[i] * d[i + 1];
+    }
+}
+
+/// Average a per-cell field with its neighbors, `passes` times.
+fn smooth(mesh: &Mesh, f: &mut Vec<f64>, passes: u32, scratch: &mut Vec<f64>) {
+    scratch.resize(f.len(), 0.0);
+    for _ in 0..passes {
+        let src = &*f;
+        scratch.par_iter_mut().enumerate().for_each(|(i, o)| {
+            let nb = mesh.neighbors(i);
+            *o = 0.5 * src[i] + 0.5 * nb.iter().map(|&j| src[j as usize]).sum::<f64>() / nb.len() as f64;
+        });
+        std::mem::swap(f, scratch);
+    }
+}
+
+pub struct Climate {
+    /// Annual-mean surface air temperature, °C.
+    pub temperature_c: Vec<f64>,
+    /// Annual precipitation, m/yr.
+    pub precip_m_yr: Vec<f64>,
+    /// Annual runoff (P − ET), m/yr. Zero over the ocean.
+    pub runoff_m_yr: Vec<f64>,
+    /// Column water vapour, kg/m².
+    pub moisture: Vec<f64>,
+    /// Prevailing surface wind [east, north], m/s, after terrain effects.
+    pub wind: Vec<[f64; 2]>,
+    /// Wind component up the terrain slope, m/s (negative = descending lee).
+    pub upslope_m_s: Vec<f64>,
+    /// Fraction of the wind blocked by terrain, 0–1.
+    pub blocking: Vec<f64>,
+    /// Zonal-mean temperature on bands in sin(latitude).
+    pub band_temp_c: Vec<f64>,
+    pub itcz_deg: f64,
+    pub global_mean_c: f64,
+    east: Vec<V3>,
+    north: Vec<V3>,
+    pub(crate) lat_deg: Vec<f64>,
+    /// Surface gradient [east, north] (m/m) and local relief (m).
+    grad: Vec<[f64; 2]>,
+    relief_m: Vec<f64>,
+    circulation: Vec<f64>,
+    land_evap: Vec<f64>,
+    scratch_w: Vec<f64>,
+    scratch_p: Vec<f64>,
+}
+
+impl Climate {
+    pub fn new(mesh: &Mesh) -> Self {
+        let n = mesh.len();
+        let mut east = Vec::with_capacity(n);
+        let mut north = Vec::with_capacity(n);
+        for &p in &mesh.pos {
+            let e = cross([0.0, 0.0, 1.0], p);
+            let e = if dot(e, e) < 1e-18 { [1.0, 0.0, 0.0] } else { normalize(e) };
+            east.push(e);
+            north.push(cross(p, e));
+        }
+        Climate {
+            temperature_c: vec![15.0; n],
+            precip_m_yr: vec![1.0; n],
+            runoff_m_yr: vec![0.0; n],
+            moisture: vec![15.0; n],
+            wind: vec![[0.0; 2]; n],
+            upslope_m_s: vec![0.0; n],
+            blocking: vec![0.0; n],
+            band_temp_c: Vec::new(),
+            itcz_deg: 0.0,
+            global_mean_c: 15.0,
+            lat_deg: mesh.pos.iter().map(|p| p[2].clamp(-1.0, 1.0).asin().to_degrees()).collect(),
+            east,
+            north,
+            grad: vec![[0.0; 2]; n],
+            relief_m: vec![0.0; n],
+            circulation: vec![1.0; n],
+            land_evap: vec![0.0; n],
+            scratch_w: vec![0.0; n],
+            scratch_p: vec![0.0; n],
+        }
+    }
+
+    /// Bring the climate into balance with the current terrain.
+    pub fn update(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64, iterations: usize) {
+        self.energy_balance(p, mesh, h, sea);
+        self.terrain(mesh, h, sea, radius_m);
+        self.circulation(p, mesh, h, sea);
+        self.moisture(p, mesh, h, sea, radius_m, iterations);
+    }
+
+    fn energy_balance(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64) {
+        let n = mesh.len();
+        let bands = p.bands.max(3);
+        let dx = 2.0 / bands as f64;
+        let xc: Vec<f64> = (0..bands).map(|j| -1.0 + (j as f64 + 0.5) * dx).collect();
+        let obliquity = p.obliquity_deg.to_radians();
+        let insol: Vec<f64> = xc.iter().map(|&x| annual_insolation(p.solar_constant, obliquity, x.asin())).collect();
+        let olr_a = p.olr_a - p.co2_forcing_w_m2 * (p.co2_ppm / p.co2_reference_ppm).ln();
+        let band_of = |z: f64| (((z + 1.0) / dx) as usize).min(bands - 1);
+
+        // Diffusion coefficients at band interfaces: D (1 − x²) / dx².
+        let k_iface = |x: f64| p.heat_diffusion * (1.0 - x * x).max(0.0) / (dx * dx);
+        let (mut a, mut b, mut c) = (vec![0.0; bands], vec![0.0; bands], vec![0.0; bands]);
+        for j in 0..bands {
+            let km = if j > 0 { k_iface(xc[j] - dx / 2.0) } else { 0.0 };
+            let kp = if j + 1 < bands { k_iface(xc[j] + dx / 2.0) } else { 0.0 };
+            a[j] = -km;
+            c[j] = -kp;
+            b[j] = p.olr_b + km + kp;
+        }
+
+        for _ in 0..p.ebm_iterations.max(1) {
+            let (mut asum, mut wsum) = (vec![0.0; bands], vec![0.0; bands]);
+            for i in 0..n {
+                let alb = if self.temperature_c[i] < p.ice_temp_c {
+                    p.albedo_ice
+                } else if h[i] > sea {
+                    p.albedo_land
+                } else {
+                    p.albedo_ocean
+                };
+                let bnd = band_of(mesh.pos[i][2]);
+                asum[bnd] += alb * mesh.area[i];
+                wsum[bnd] += mesh.area[i];
+            }
+            let mut rhs: Vec<f64> = (0..bands)
+                .map(|j| {
+                    let alb = if wsum[j] > 0.0 { asum[j] / wsum[j] } else { p.albedo_ocean };
+                    insol[j] * (1.0 - alb) - olr_a
+                })
+                .collect();
+            thomas(&a, &b, &c, &mut rhs);
+            self.band_temp_c = rhs;
+
+            let bt = &self.band_temp_c;
+            self.temperature_c.par_iter_mut().enumerate().for_each(|(i, t)| {
+                let z = mesh.pos[i][2];
+                let f = ((z + 1.0) / dx - 0.5).clamp(0.0, (bands - 1) as f64);
+                let j0 = (f as usize).min(bands - 2);
+                let fr = f - j0 as f64;
+                let zonal = bt[j0] * (1.0 - fr) + bt[j0 + 1] * fr;
+                *t = zonal - p.lapse_k_per_km * (h[i] - sea).max(0.0) / 1000.0;
+            });
+        }
+
+        let total: f64 = mesh.area.iter().sum();
+        self.global_mean_c = (0..n).map(|i| self.temperature_c[i] * mesh.area[i]).sum::<f64>() / total;
+        let jmax = (0..bands).max_by(|&i, &j| self.band_temp_c[i].total_cmp(&self.band_temp_c[j])).unwrap_or(bands / 2);
+        self.itcz_deg = xc[jmax].asin().to_degrees().clamp(-p.itcz_max_offset_deg, p.itcz_max_offset_deg);
+    }
+
+    /// Least-squares surface gradient in the local east/north plane, and the
+    /// RMS relief to neighbors.
+    fn terrain(&mut self, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64) {
+        let (east, north) = (&self.east, &self.north);
+        self.grad.par_iter_mut().zip(self.relief_m.par_iter_mut()).enumerate().for_each(|(i, (g, rel))| {
+            let si = h[i].max(sea);
+            let (mut sxx, mut sxy, mut syy, mut sxh, mut syh, mut ss) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            let nb = mesh.neighbors(i);
+            for &j in nb {
+                let d = sub(mesh.pos[j as usize], mesh.pos[i]);
+                let (dx, dy) = (dot(d, east[i]) * radius_m, dot(d, north[i]) * radius_m);
+                let dh = h[j as usize].max(sea) - si;
+                sxx += dx * dx;
+                sxy += dx * dy;
+                syy += dy * dy;
+                sxh += dx * dh;
+                syh += dy * dh;
+                ss += dh * dh;
+            }
+            let det = sxx * syy - sxy * sxy;
+            *g = if det.abs() < 1e-12 {
+                [0.0, 0.0]
+            } else {
+                [(syy * sxh - sxy * syh) / det, (sxx * syh - sxy * sxh) / det]
+            };
+            *rel = (ss / nb.len() as f64).sqrt();
+        });
+    }
+
+    /// Prevailing winds and rain factor from the circulation cells, then the
+    /// terrain's effect on the wind, then the upslope component.
+    fn circulation(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64) {
+        let bounds = cell_boundaries(p);
+        let ncell = bounds.len() - 1;
+        // Coriolis turns equatorward surface flow westward (easterlies) and
+        // poleward flow eastward (westerlies). Retrograde spin flips this.
+        let spin = if p.rotation_hours < 0.0 { -1.0 } else { 1.0 };
+        let itcz = self.itcz_deg;
+        let (lat, grad, relief) = (&self.lat_deg, &self.grad, &self.relief_m);
+        self.wind
+            .par_iter_mut()
+            .zip(self.circulation.par_iter_mut())
+            .zip(self.blocking.par_iter_mut())
+            .enumerate()
+            .for_each(|(i, ((w, circ), blocked))| {
+                let rel = lat[i] - itcz;
+                let sgn = if rel >= 0.0 { 1.0 } else { -1.0 };
+                let s = rel.abs().min(90.0);
+                let k = (0..ncell).find(|&k| s < bounds[k + 1]).unwrap_or(ncell - 1);
+                let (lo, hi) = (bounds[k], bounds[k + 1]);
+                let t = ((s - lo) / (hi - lo)).clamp(0.0, 1.0);
+                // Surface air flows toward the cell's rising boundary, which is
+                // its even-numbered edge.
+                let poleward = k % 2 == 1;
+                let merid = (PI * t).sin() * p.meridional_m_s * if poleward { sgn } else { -sgn };
+                let zonal = if k == 0 {
+                    let onset = p.doldrums.clamp(0.0, 1.0).asin() / PI;
+                    p.trade_wind_m_s * (PI * (onset + (1.0 - onset) * t)).sin()
+                } else if poleward {
+                    p.westerly_m_s * (PI * t).sin()
+                } else {
+                    p.polar_easterly_m_s * (PI * t).sin()
+                };
+                let (mut u, mut v) = (spin * if poleward { zonal } else { -zonal }, merid);
+
+                // Terrain: flow that can't climb a range (Froude < 1) is turned
+                // along it. Rough and land surfaces slow it.
+                let height = (h[i] - sea).max(0.0);
+                let g = grad[i];
+                let gl = (g[0] * g[0] + g[1] * g[1]).sqrt();
+                *blocked = 0.0;
+                if height > 0.0 && gl > 1e-9 {
+                    let speed = (u * u + v * v).sqrt();
+                    let froude = speed / (p.static_stability_per_s * height);
+                    let b = (1.0 - froude).clamp(0.0, 1.0);
+                    let (nx, ny) = (g[0] / gl, g[1] / gl);
+                    let into = u * nx + v * ny;
+                    if into > 0.0 {
+                        u -= b * into * nx;
+                        v -= b * into * ny;
+                    }
+                    *blocked = b;
+                }
+                let land = if h[i] > sea { 1.0 } else { 0.0 };
+                let drag = 1.0 / (1.0 + land * p.land_drag + p.roughness_drag_per_km * relief[i] / 1000.0);
+                *w = [u * drag, v * drag];
+
+                // Rising air is wet (ITCZ, polar fronts). Sinking air is dry
+                // (subtropical highs, the poles).
+                let mut c = p.rain_base - p.polar_dryness * gauss(s, 90.0, 15.0);
+                for (j, &bj) in bounds.iter().enumerate().take(ncell) {
+                    let width = (bounds[(j + 1).min(ncell)] - bounds[j.saturating_sub(1)]) / 2.0;
+                    c += match j {
+                        0 => p.rain_itcz * gauss(s, 0.0, p.rain_itcz_width_deg),
+                        _ if j % 2 == 0 => p.rain_front * gauss(s, bj - 0.15 * width, 0.42 * width),
+                        _ => -p.subsidence_dryness * gauss(s, bj, 0.27 * width),
+                    };
+                }
+                *circ = c.max(p.rain_floor);
+            });
+
+        self.smooth_wind(mesh, p.wind_smoothing_passes);
+
+        let (wind, grad) = (&self.wind, &self.grad);
+        self.upslope_m_s
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(i, up)| *up = wind[i][0] * grad[i][0] + wind[i][1] * grad[i][1]);
+        smooth(mesh, &mut self.upslope_m_s, p.orographic_smoothing_passes, &mut self.scratch_w);
+    }
+
+    /// Average wind vectors with neighbors (in 3D, then back to east/north).
+    fn smooth_wind(&mut self, mesh: &Mesh, passes: u32) {
+        let (east, north) = (&self.east, &self.north);
+        for _ in 0..passes {
+            let to3 = |i: usize, w: [f64; 2]| [0, 1, 2].map(|k| east[i][k] * w[0] + north[i][k] * w[1]);
+            let src = &self.wind;
+            let next: Vec<[f64; 2]> = (0..mesh.len())
+                .into_par_iter()
+                .map(|i| {
+                    let nb = mesh.neighbors(i);
+                    let mut acc = to3(i, src[i]).map(|x| 0.5 * x);
+                    for &j in nb {
+                        let v = to3(j as usize, src[j as usize]);
+                        for k in 0..3 {
+                            acc[k] += 0.5 * v[k] / nb.len() as f64;
+                        }
+                    }
+                    [dot(acc, east[i]), dot(acc, north[i])]
+                })
+                .collect();
+            self.wind = next;
+        }
+    }
+
+    fn moisture(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64, iterations: usize) {
+        let dt = p.step_hours * 3600.0;
+        let tau_r = p.rain_timescale_days * 86400.0;
+        let tau_e = p.evap_timescale_days * 86400.0;
+        let tau_c = p.condensation_timescale_hours * 3600.0;
+
+        for _ in 0..iterations {
+            let src = &self.moisture;
+            let (east, north, wind, temp) = (&self.east, &self.north, &self.wind, &self.temperature_c);
+            let (circ, up, land_evap) = (&self.circulation, &self.upslope_m_s, &self.land_evap);
+            self.scratch_w
+                .par_iter_mut()
+                .zip(self.scratch_p.par_iter_mut())
+                .enumerate()
+                .for_each(|(i, (w_out, p_out))| {
+                    let pos = mesh.pos[i];
+                    let v3 = [0, 1, 2].map(|k| east[i][k] * wind[i][0] + north[i][k] * wind[i][1]);
+                    let upstream = normalize(sub(pos, scale(v3, dt / radius_m)));
+                    let (v, loc) = mesh.locate(upstream, i as u32);
+                    let w_adv = match loc {
+                        Some((t, wt)) => (0..3).map(|k| wt[k] * src[t[k] as usize]).sum(),
+                        None => src[v as usize],
+                    };
+                    let sat = p.saturation_kg_m2(temp[i]);
+                    let evap = if h[i] > sea {
+                        land_evap[i]
+                    } else {
+                        (p.ocean_rel_humidity * sat - w_adv).max(0.0) / tau_e
+                    };
+                    let oro = (p.orographic * up[i]).clamp(-p.orographic_limit, p.orographic_limit).exp();
+                    let rain = (w_adv * circ[i] * oro / tau_r + (w_adv - sat).max(0.0) / tau_c)
+                        .min((w_adv + evap * dt) / dt);
+                    *w_out = (w_adv + dt * (evap - rain)).max(0.0);
+                    *p_out = rain;
+                });
+            std::mem::swap(&mut self.moisture, &mut self.scratch_w);
+
+            // Relax the precipitation estimate toward this iteration, then let
+            // land recycle part of it (Budyko evapotranspiration).
+            let (rate, temp) = (&self.scratch_p, &self.temperature_c);
+            let relax = p.precip_relaxation.clamp(0.0, 1.0);
+            self.precip_m_yr
+                .par_iter_mut()
+                .zip(self.land_evap.par_iter_mut())
+                .enumerate()
+                .for_each(|(i, (pm, le))| {
+                    let now = rate[i] * SECONDS_PER_YEAR / 1000.0;
+                    *pm += relax * (now - *pm);
+                    *le = if h[i] > sea { *pm * p.et_fraction(*pm, temp[i]) * 1000.0 / SECONDS_PER_YEAR } else { 0.0 };
+                });
+        }
+
+        let (precip, temp) = (&self.precip_m_yr, &self.temperature_c);
+        self.runoff_m_yr.par_iter_mut().enumerate().for_each(|(i, r)| {
+            *r = if h[i] > sea { precip[i] * (1.0 - p.et_fraction(precip[i], temp[i])) } else { 0.0 };
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insolation_matches_earth() {
+        let eps = 23.44f64.to_radians();
+        let eq = annual_insolation(1361.0, eps, 0.0);
+        let pole = annual_insolation(1361.0, eps, PI / 2.0);
+        assert!((410.0..425.0).contains(&eq), "equator {eq}");
+        assert!((165.0..180.0).contains(&pole), "pole {pole}");
+        // Global mean is S0/4 whatever the tilt.
+        for tilt in [0.0f64, 23.44, 60.0, 90.0] {
+            let n = 400;
+            let mean: f64 = (0..n)
+                .map(|k| {
+                    let x = -1.0 + (k as f64 + 0.5) * 2.0 / n as f64;
+                    annual_insolation(1361.0, tilt.to_radians(), x.asin())
+                })
+                .sum::<f64>()
+                / n as f64;
+            assert!((mean - 1361.0 / 4.0).abs() < 1.0, "tilt {tilt}: {mean}");
+        }
+        // High obliquity warms the poles more than the equator.
+        assert!(annual_insolation(1361.0, 1.4, PI / 2.0) > annual_insolation(1361.0, 1.4, 0.0));
+    }
+
+    #[test]
+    fn earthlike_temperatures_and_co2_warms() {
+        let mesh = Mesh::icosphere(4);
+        let h = vec![-1000.0; mesh.len()];
+        let p = ClimateParams::default();
+        let mut c = Climate::new(&mesh);
+        c.update(&p, &mesh, &h, 0.0, 6.371e6, 30);
+        let eq = c.band_temp_c[p.bands / 2];
+        let pole = c.band_temp_c[p.bands - 1];
+        assert!((20.0..35.0).contains(&eq), "equator {eq}");
+        assert!((-40.0..-5.0).contains(&pole), "pole {pole}");
+        let base = c.global_mean_c;
+
+        let warm = ClimateParams { co2_ppm: 560.0, ..p };
+        c.update(&warm, &mesh, &h, 0.0, 6.371e6, 30);
+        assert!(c.global_mean_c > base + 1.0, "doubling CO2: {base} -> {}", c.global_mean_c);
+    }
+
+    #[test]
+    fn rotation_sets_cells() {
+        let at = |hours: f64| cell_boundaries(&ClimateParams { rotation_hours: hours, ..Default::default() });
+        assert_eq!(at(24.0), vec![0.0, 30.0, 60.0, 90.0]);
+        assert!(at(6.0).len() > 4, "fast spin: more cells");
+        assert_eq!(at(24.0 * 20.0), vec![0.0, 90.0], "slow spin: one cell");
+    }
+
+    #[test]
+    fn subtropics_drier_than_itcz() {
+        let mesh = Mesh::icosphere(5);
+        let h = vec![-1000.0; mesh.len()];
+        let mut c = Climate::new(&mesh);
+        c.update(&ClimateParams::default(), &mesh, &h, 0.0, 6.371e6, 160);
+        let mean_in = |lo: f64, hi: f64| {
+            let v: Vec<f64> = (0..mesh.len()).filter(|&i| (lo..hi).contains(&c.lat_deg[i].abs())).map(|i| c.precip_m_yr[i]).collect();
+            v.iter().sum::<f64>() / v.len() as f64
+        };
+        let (itcz, subtropics) = (mean_in(0.0, 5.0), mean_in(22.0, 30.0));
+        assert!(itcz > 1.5 * subtropics, "itcz {itcz} subtropics {subtropics}");
+    }
+
+    #[test]
+    fn high_ridge_blocks_and_deflects_wind() {
+        // A tall north–south ridge in the westerlies should block the eastward
+        // flow on its windward flank and turn it along the ridge.
+        let mesh = Mesh::icosphere(5);
+        let h: Vec<f64> = mesh
+            .pos
+            .iter()
+            .map(|p| {
+                let (lon, lat) = crate::mesh::to_lon_lat(*p);
+                if (lat.to_degrees() - 45.0).abs() < 15.0 { 4000.0 * gauss(lon.to_degrees(), 0.0, 4.0) - 10.0 } else { -1000.0 }
+            })
+            .collect();
+        // Total upslope flow on the windward flank, with and without blocking.
+        let climb = |stability: f64| {
+            let p = ClimateParams {
+                wind_smoothing_passes: 0,
+                orographic_smoothing_passes: 0,
+                static_stability_per_s: stability,
+                ..Default::default()
+            };
+            let mut c = Climate::new(&mesh);
+            c.update(&p, &mesh, &h, 0.0, 6.371e6, 1);
+            let blocked = (0..mesh.len()).filter(|&i| c.blocking[i] > 0.5).count();
+            let up: f64 = (0..mesh.len()).filter(|&i| h[i] > 1500.0).map(|i| c.upslope_m_s[i].max(0.0)).sum();
+            (blocked, up)
+        };
+        let (blocked_stable, up_stable) = climb(0.02);
+        let (blocked_weak, up_weak) = climb(0.001);
+        assert!(blocked_stable > 0, "stable air should be blocked somewhere");
+        assert!(blocked_weak * 5 < blocked_stable, "weakly stable air should mostly pass over: {blocked_weak} vs {blocked_stable}");
+        assert!(up_stable < 0.7 * up_weak, "blocking should cut upslope flow: {up_stable} vs {up_weak}");
+    }
+}

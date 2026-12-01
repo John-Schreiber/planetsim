@@ -1,0 +1,15 @@
+//! Planet simulation core: geometry, climate, landscape evolution, plate
+//! tectonics, and (later) life. No rendering engine or scripting lives here.
+
+pub mod bench;
+pub mod climate;
+pub mod erosion;
+pub mod knobs;
+pub mod mesh;
+pub mod noise;
+pub mod render;
+pub mod rng;
+pub mod tectonics;
+pub mod world;
+
+pub use world::{Params, Stats, World};

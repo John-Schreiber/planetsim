@@ -1,0 +1,74 @@
+//! Coupled run: plates, uplift, climate, rivers. Exports maps.
+//!
+//!   cargo run --release -p sim --example erode -- [level] [myr] [seed]
+//!
+//! Writes out/erode_*.png (terrain) and out/final_{precip,temp,plates}.png.
+
+use std::time::{Duration, Instant};
+
+use sim::render::Layer;
+use sim::{Params, World};
+
+fn save(world: &World, path: &str, layer: Layer) {
+    let (w, h) = (2048, 1024);
+    let rgb = sim::render::equirect(world, w, h, layer);
+    image::save_buffer(path, &rgb, w as u32, h as u32, image::ColorType::Rgb8).expect("write png");
+}
+
+fn report(world: &World) {
+    let s = world.stats();
+    println!(
+        "t = {:>5.1} Myr | land {:>4.1}% (crust {:>4.1}%) | max {:>5.0} m | mean land {:>4.0} m | lakes {:>4.1}% | T {:>5.1} C | land P {:.2} m/yr",
+        world.time_yr / 1e6,
+        100.0 * s.land_fraction,
+        100.0 * s.continental_fraction,
+        s.max_elevation_m,
+        s.mean_land_elevation_m,
+        100.0 * s.lake_fraction_of_land,
+        s.global_mean_temp_c,
+        s.mean_land_precip_m_yr,
+    );
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(7);
+    let myr: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let seed: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let dt = 1e5;
+
+    let t0 = Instant::now();
+    let mut world = World::new(level, seed, Params::default());
+    println!(
+        "level {level}: {} cells, ~{:.0} km spacing, {} plates, built in {:.2?}",
+        world.mesh.len(),
+        world.spacing_km,
+        world.plates.plates.len(),
+        t0.elapsed()
+    );
+    std::fs::create_dir_all("out").expect("create out/");
+    save(&world, "out/erode_0000.png", Layer::Terrain);
+    save(&world, "out/start_plates.png", Layer::Plates);
+    report(&world);
+
+    let steps = (myr * 1e6 / dt).round().max(1.0) as usize;
+    let mut stepping = Duration::ZERO;
+    for s in 1..=steps {
+        let t = Instant::now();
+        world.step(dt);
+        stepping += t.elapsed();
+        if s % (steps / 4).max(1) == 0 || s == steps {
+            save(&world, &format!("out/erode_{s:04}.png"), Layer::Terrain);
+            report(&world);
+        }
+    }
+    save(&world, "out/final_precip.png", Layer::Precipitation);
+    save(&world, "out/final_temp.png", Layer::Temperature);
+    save(&world, "out/final_plates.png", Layer::Plates);
+    println!(
+        "{steps} steps of {:.0} kyr in {:.2?} ({:.1} ms/step)",
+        dt / 1e3,
+        stepping,
+        stepping.as_secs_f64() * 1e3 / steps as f64
+    );
+}

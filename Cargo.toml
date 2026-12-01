@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/sim", "crates/rules", "app"]
+
+[workspace.package]
+edition = "2024"
+
+# The simulation is maths-heavy; keep debug builds usable.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
