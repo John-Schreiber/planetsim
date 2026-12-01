@@ -29,6 +29,8 @@ scp -q -o BatchMode=yes $tar "${LinuxHost}:/tmp/planetsim-check.tar"
 scp -q -o BatchMode=yes $scriptFile "${LinuxHost}:/tmp/linux-check.sh"
 $job = Start-Job -ArgumentList $LinuxHost, $LifeArgs {
     param($h, $a)
+    # The Linux side prints UTF-8 (±, ›); decode it as such.
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
     ssh -o BatchMode=yes $h "LIFE_ARGS='$a' bash /tmp/linux-check.sh" 2>&1
 }
 
