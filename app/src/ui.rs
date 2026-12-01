@@ -277,6 +277,15 @@ pub fn spawn_ui(mut commands: Commands, assets: Res<AssetServer>, mut images: Re
 
 type Spans = Vec<(String, Color)>;
 
+/// Smoothed frames per second, and when the panels were last rebuilt.
+pub struct Fps(f32, std::time::Instant);
+
+impl Default for Fps {
+    fn default() -> Self {
+        Fps(0.0, std::time::Instant::now())
+    }
+}
+
 fn kv(s: &mut Spans, label: &str, value: String) {
     s.push((format!("{label:<10}"), dim()));
     s.push((format!("{value}\n"), bright()));
@@ -317,6 +326,9 @@ pub fn update_ui(
     globe: Res<crate::Globe>,
     day: Res<crate::DayNight>,
     bodies: Query<(Entity, &Body)>,
+    time: Res<Time>,
+    mut fps: Local<Fps>,
+    mut telemetry: ResMut<crate::telemetry::Telemetry>,
     mut help: Query<&mut Node, (With<HelpPanel>, Without<TreePanel>, Without<EventsPanel>, Without<KnobsPanel>)>,
     mut tree: Query<&mut Node, (With<TreePanel>, Without<HelpPanel>, Without<EventsPanel>, Without<KnobsPanel>)>,
     mut events: Query<&mut Node, (With<EventsPanel>, Without<HelpPanel>, Without<TreePanel>, Without<KnobsPanel>)>,
@@ -334,9 +346,18 @@ pub fn update_ui(
     if let Ok(mut n) = tree.single_mut() {
         n.display = if state.tree { Display::Flex } else { Display::None };
     }
-    if !latest.is_changed() && !state.is_changed() && !orbit.is_changed() {
+    let dt = time.delta_secs().max(1e-4);
+    fps.0 = if fps.0 > 0.0 { fps.0 + 0.05 * (1.0 / dt - fps.0) } else { 1.0 / dt };
+    // Rebuild text when there is a new frame or a panel toggled; camera
+    // moves (the "view" line) refresh it at most five times a second. The
+    // camera touches its state every frame, so its change flag alone would
+    // rebuild every panel every frame.
+    let camera_due = orbit.is_changed() && fps.1.elapsed().as_secs_f32() > 0.2;
+    if !latest.is_changed() && !state.is_changed() && !camera_due {
         return;
     }
+    fps.1 = std::time::Instant::now();
+    telemetry.ui_rebuilds += 1;
     let Some(f) = &latest.0 else { return };
     let s = &f.stats;
     for (entity, &b) in &bodies {
@@ -344,6 +365,7 @@ pub fn update_ui(
         match b {
             Body::TimeBar => {
                 sp.push((format!("{:.1} Myr", f.time_myr), bright()));
+                sp.push((format!("   {:.0} fps", fps.0), dim()));
                 if f.paused {
                     sp.push(("  PAUSED".into(), err()));
                 }

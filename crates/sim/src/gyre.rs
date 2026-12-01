@@ -158,31 +158,44 @@ impl GyreSolver {
                 self.psi[i] = 0.0;
             }
         }
+        // The operator is fixed for this solve: build it once as a sparse
+        // matrix (per ocean cell: neighbour coefficients and the diagonal).
+        // r ∇²ψ: Σ lap (ψ_j − ψ_i); β ∂ψ/∂x: Σ β w_x (ψ_j − ψ_i).
+        let mut start = Vec::with_capacity(n + 1);
+        let mut cols: Vec<u32> = Vec::with_capacity(n * 6);
+        let mut coef: Vec<f64> = Vec::with_capacity(n * 6);
+        let mut inv_diag = vec![0.0; n];
+        for i in 0..n {
+            start.push(cols.len());
+            if !ocean[i] {
+                continue;
+            }
+            let lap = friction * W / (self.coarse.area[i] * r_m * r_m);
+            let mut diag = 0.0;
+            for (&j, w) in self.coarse.neighbors(i).iter().zip(&self.grad_w[i]) {
+                let c = lap + beta[i] * w[0];
+                cols.push(j);
+                coef.push(c);
+                diag += c;
+            }
+            inv_diag[i] = if diag.abs() < 1e-30 { 0.0 } else { 1.0 / diag };
+        }
+        start.push(cols.len());
+        // Gauss–Seidel in place, under-relaxed: converges about twice as fast
+        // per sweep as Jacobi and needs no second buffer.
+        let psi = &mut self.psi;
         for _ in 0..iterations {
-            let psi = &self.psi;
-            let next: Vec<f64> = (0..n)
-                .into_par_iter()
-                .map(|i| {
-                    if !ocean[i] {
-                        return 0.0;
-                    }
-                    let a = self.coarse.area[i] * r_m * r_m;
-                    let lap = friction * W / a;
-                    let (mut off, mut diag) = (0.0, 0.0);
-                    for (&j, w) in self.coarse.neighbors(i).iter().zip(&self.grad_w[i]) {
-                        let pj = psi[j as usize];
-                        // r ∇²ψ: Σ lap (ψ_j − ψ_i); β ∂ψ/∂x: Σ β w_x (ψ_j − ψ_i).
-                        off += (lap + beta[i] * w[0]) * pj;
-                        diag += lap + beta[i] * w[0];
-                    }
-                    if diag.abs() < 1e-30 {
-                        return psi[i];
-                    }
-                    let target = (off - forcing[i]) / diag;
-                    psi[i] + p.relaxation * (target - psi[i])
-                })
-                .collect();
-            self.psi = next;
+            for i in 0..n {
+                if inv_diag[i] == 0.0 {
+                    continue;
+                }
+                let mut off = 0.0;
+                for k in start[i]..start[i + 1] {
+                    off += coef[k] * psi[cols[k] as usize];
+                }
+                let target = (off - forcing[i]) * inv_diag[i];
+                psi[i] += p.relaxation * (target - psi[i]);
+            }
         }
 
         // Velocity on coarse cells: u = −∂ψ/∂y, v = ∂ψ/∂x.

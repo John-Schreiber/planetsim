@@ -7,3 +7,4 @@ edition.workspace = true
 sim = { path = "../crates/sim" }
 bevy = "0.20"
 rayon = "1.10"
+thread-priority = "1"

@@ -141,7 +141,7 @@ mod tests {
             w.step(1e5);
         }
         let before = w.time_yr;
-        let f = run(&w, &ForecastParams { branches: 4, horizon_myr: 4.0, sample_myr: 1.0, dt_yr: 1e5 }, 42);
+        let f = run(&w, &ForecastParams { branches: 4, horizon_myr: 4.0, sample_myr: 1.0, ..Default::default() }, 42);
         assert_eq!(w.time_yr, before);
         assert_eq!(f.branches.len(), 4);
         assert!(f.branches.iter().all(|b| b.len() == 5));

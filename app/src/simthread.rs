@@ -69,12 +69,15 @@ pub(crate) struct Frame {
     /// new one is being computed.
     pub(crate) forecast_from: Option<f64>,
     pub(crate) forecasting: bool,
+    /// Wall time of the last forecast, s.
+    pub(crate) forecast_secs: Option<f64>,
+    /// Simulation cost per step since the previous frame, by phase.
+    pub(crate) step_ms: sim::world::Timings,
 }
 
 #[derive(Resource)]
 pub(crate) struct Link {
     pub(crate) tx: mpsc::Sender<Command>,
-    pub(crate) frame: Arc<Mutex<Option<Frame>>>,
 }
 
 pub(crate) const SHOWN_KNOBS: [&str; 7] = [
@@ -88,7 +91,7 @@ pub(crate) const SHOWN_KNOBS: [&str; 7] = [
 ];
 
 /// How often a new forecast is started (one runs at a time).
-pub(crate) const FORECAST_EVERY: Duration = Duration::from_secs(4);
+pub(crate) const FORECAST_EVERY: Duration = Duration::from_secs(6);
 
 /// Starting game speed, Myr per second.
 pub(crate) const DEFAULT_MYR_PER_S: f64 = 1.0;
@@ -98,13 +101,69 @@ pub(crate) const MIN_TARGET_MYR_S: f64 = 0.05;
 /// Doubling past this runs unthrottled.
 pub(crate) const MAX_TARGET_MYR_S: f64 = 64.0;
 
+/// Average cost per step between two snapshots of the world's timings.
+fn per_step(now: &sim::world::Timings, before: &sim::world::Timings, steps: u32) -> sim::world::Timings {
+    let n = steps.max(1);
+    let d = |a: Duration, b: Duration| a.saturating_sub(b) / n;
+    sim::world::Timings {
+        crust: d(now.crust, before.crust),
+        surface: d(now.surface, before.surface),
+        isostasy: d(now.isostasy, before.isostasy),
+        tectonics: d(now.tectonics, before.tectonics),
+        climate: d(now.climate, before.climate),
+        life: d(now.life, before.life),
+        routing: d(now.routing, before.routing),
+    }
+}
+
 /// A new planet from `params`; sea level is solved afresh.
 fn fresh_world(level: u32, seed: u32, mut params: Params) -> World {
     params.sea_level_m = 0.0;
     World::new(level, seed, params)
 }
 
-pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
+/// Background threads run below the render thread, so a busy machine slows
+/// the simulation rather than the view. Forecasts are the most expendable.
+#[derive(Clone, Copy)]
+pub(crate) enum Background {
+    Simulation,
+    Forecast,
+}
+
+pub(crate) fn lower_priority(kind: Background) {
+    use thread_priority::{ThreadPriority, ThreadPriorityValue, set_current_thread_priority};
+    let priority = match kind {
+        Background::Simulation => ThreadPriorityValue::try_from(30u8).map(ThreadPriority::Crossplatform).unwrap_or(ThreadPriority::Min),
+        Background::Forecast => ThreadPriority::Min,
+    };
+    // Best effort: failing to lower a priority is harmless.
+    let _ = set_current_thread_priority(priority);
+}
+
+/// A rayon pool whose threads all run at a background priority.
+pub(crate) fn background_pool(threads: usize, kind: Background) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .start_handler(move |_| lower_priority(kind))
+        .build()
+        .expect("background pool")
+}
+
+fn cores() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+}
+
+/// Run the simulation thread. The planet steps in its own rayon pool, and
+/// forecasts in another, so neither queues ahead of the render thread's
+/// parallel work in the global pool (that stalled frames for ~70 ms).
+pub(crate) fn run_sim(level: u32, seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
+    let threads = cores().saturating_sub(cores() / 4 + 2).max(2);
+    lower_priority(Background::Simulation);
+    let pool = background_pool(threads, Background::Simulation);
+    pool.install(move || run_sim_in_pool(level, seed, rx, out));
+}
+
+fn run_sim_in_pool(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
     let mut world = World::new(level, seed, Params::default());
     let dt = 1e5;
     let (mut paused, mut layer) = (false, Layer::Terrain);
@@ -118,15 +177,17 @@ pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, ou
     // from before a restart are dropped.
     let fparams = sim::forecast::ForecastParams::default();
     let (req_tx, req_rx) = mpsc::channel::<(World, u64, u64)>();
-    let (res_tx, res_rx) = mpsc::channel::<(sim::forecast::Forecast, u64)>();
+    let (res_tx, res_rx) = mpsc::channel::<(sim::forecast::Forecast, u64, f64)>();
     {
         let fparams = fparams.clone();
         thread::spawn(move || {
-            let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).max(2);
-            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("forecast pool");
+            let threads = (cores() / 4).max(2);
+            lower_priority(Background::Forecast);
+            let pool = background_pool(threads, Background::Forecast);
             while let Ok((w, seed, generation)) = req_rx.recv() {
+                let t = Instant::now();
                 let f = pool.install(|| sim::forecast::run(&w, &fparams, seed));
-                if res_tx.send((f, generation)).is_err() {
+                if res_tx.send((f, generation, t.elapsed().as_secs_f64())).is_err() {
                     return;
                 }
             }
@@ -135,6 +196,9 @@ pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, ou
     let (mut generation, mut forecast_seed) = (0u64, 0x5eed_f04e_ca57u64);
     let mut forecast: Option<sim::forecast::Forecast> = None;
     let mut forecasting = false;
+    let mut forecast_secs: Option<f64> = None;
+    // Per-step cost between frames, from the world's accumulated timings.
+    let (mut last_timings, mut steps_since_frame) = (world.timings, 0u32);
     let mut last_request = Instant::now() - Duration::from_secs(60);
     let mut history: Vec<sim::forecast::Probe> = vec![world.probe()];
     let (mut last_publish, mut rate_clock, mut rate_steps, mut steps_per_sec) =
@@ -198,6 +262,7 @@ pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, ou
         } else if target_myr_s.is_infinite() {
             world.step(dt);
             rate_steps += 1;
+            steps_since_frame += 1;
         } else {
             // Never bank more than a few steps, so a slow frame doesn't
             // trigger a burst to catch up.
@@ -206,6 +271,7 @@ pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, ou
                 world.step(dt);
                 due -= 1.0;
                 rate_steps += 1;
+                steps_since_frame += 1;
             } else {
                 thread::sleep(Duration::from_millis(2));
             }
@@ -220,7 +286,8 @@ pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, ou
         }
         // Forecasts: collect results; ask for a fresh one every few seconds
         // (and right after a change), one at a time.
-        while let Ok((f, g)) = res_rx.try_recv() {
+        while let Ok((f, g, secs)) = res_rx.try_recv() {
+            forecast_secs = Some(secs);
             forecasting = false;
             if g == generation {
                 forecast = Some(f);
@@ -242,6 +309,8 @@ pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, ou
         }
         if dirty || last_publish.elapsed() >= Duration::from_millis(100) {
             last_publish = Instant::now();
+            let per_step = per_step(&world.timings, &last_timings, steps_since_frame);
+            (last_timings, steps_since_frame) = (world.timings, 0);
             let frame = Frame {
                 time_myr: world.time_yr / 1e6,
                 seed,
@@ -272,6 +341,8 @@ pub(crate) fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, ou
                 fan_labels: Vec::new(),
                 forecast_from: forecast.as_ref().map(|f| f.start_myr),
                 forecasting,
+                forecast_secs,
+                step_ms: per_step,
             };
             let mut frame = frame;
             (frame.fan, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);

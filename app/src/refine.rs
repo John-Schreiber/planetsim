@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
+
 use sim::mesh::{Mesh, normalize};
 
 pub struct Refined {
@@ -16,6 +18,9 @@ pub struct Refined {
     /// Unit direction of each render vertex, simulation coordinates.
     pub dir: Vec<[f64; 3]>,
     pub tris: Vec<[u32; 3]>,
+    /// Triangles around each render vertex (CSR): `vertex_tris[tri_start[v]..tri_start[v + 1]]`.
+    tri_start: Vec<u32>,
+    vertex_tris: Vec<u32>,
 }
 
 /// Split factor that keeps the render mesh near `budget` vertices.
@@ -62,17 +67,73 @@ pub fn refine(mesh: &Mesh, m: u32) -> Refined {
             }
         }
     }
-    Refined { source, dir, tris }
+    let mut count = vec![0u32; source.len() + 1];
+    for t in &tris {
+        for &v in t {
+            count[v as usize + 1] += 1;
+        }
+    }
+    for i in 1..count.len() {
+        count[i] += count[i - 1];
+    }
+    let mut fill = count.clone();
+    let mut vertex_tris = vec![0u32; tris.len() * 3];
+    for (k, t) in tris.iter().enumerate() {
+        for &v in t {
+            vertex_tris[fill[v as usize] as usize] = k as u32;
+            fill[v as usize] += 1;
+        }
+    }
+    Refined { source, dir, tris, tri_start: count, vertex_tris }
 }
 
 impl Refined {
     /// Blend a per-cell field onto the render vertices.
-    pub fn blend<const N: usize>(&self, f: impl Fn(usize) -> [f32; N]) -> Vec<[f32; N]> {
+    pub fn blend<const N: usize>(&self, f: impl Fn(usize) -> [f32; N] + Sync) -> Vec<[f32; N]> {
         self.source
-            .iter()
+            .par_iter()
             .map(|(t, w)| {
                 let (a, b, c) = (f(t[0] as usize), f(t[1] as usize), f(t[2] as usize));
                 std::array::from_fn(|k| w[0] * a[k] + w[1] * b[k] + w[2] * c[k])
+            })
+            .collect()
+    }
+
+    /// Smooth vertex normals for vertex positions `p` (area-weighted).
+    pub fn normals(&self, p: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        let face: Vec<[f32; 3]> = self
+            .tris
+            .par_iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| p[i as usize]);
+                let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+            })
+            .collect();
+        (0..p.len())
+            .into_par_iter()
+            .map(|v| {
+                let mut n = [0.0f32; 3];
+                for &t in &self.vertex_tris[self.tri_start[v] as usize..self.tri_start[v + 1] as usize] {
+                    let f = face[t as usize];
+                    n = [n[0] + f[0], n[1] + f[1], n[2] + f[2]];
+                }
+                let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-20);
+                [n[0] / l, n[1] / l, n[2] / l]
+            })
+            .collect()
+    }
+
+    /// Vertex positions in Bevy coordinates (y up) for heights `h` above sea
+    /// (m) at relief scale `k` (radii per metre); the sea is the unit sphere.
+    pub fn positions(&self, h: &[f32], k: f32) -> Vec<[f32; 3]> {
+        self.dir
+            .par_iter()
+            .zip(h)
+            .map(|(p, &h)| {
+                let s = 1.0 + k * h;
+                [p[0] as f32 * s, p[2] as f32 * s, -p[1] as f32 * s]
             })
             .collect()
     }

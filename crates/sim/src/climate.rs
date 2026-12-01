@@ -541,6 +541,9 @@ pub struct Climate {
     pub gyre_current: Vec<[f64; 2]>,
     gyres: Option<GyreSolver>,
     wind_stencil: Vec<Stencil>,
+    /// Time spent per phase: energy balance, terrain, circulation, gyres,
+    /// ocean, moisture, vegetation + dust (+ one spare), accumulated.
+    pub timings: [std::time::Duration; 8],
     /// Life's share of potential vegetation per cell, 0–1 (empty = full
     /// cover, as if plants were everywhere they could grow).
     pub life_cover: Vec<f64>,
@@ -586,6 +589,7 @@ impl Climate {
             gyre_current: vec![[0.0; 2]; n],
             gyres: None,
             wind_stencil: Vec::new(),
+            timings: Default::default(),
             life_cover: Vec::new(),
             life_albedo: Vec::new(),
         }
@@ -604,17 +608,32 @@ impl Climate {
         iterations: usize,
         basin_depth: Option<&[f64]>,
     ) {
+        let mut clock = std::time::Instant::now();
+        let mut lap = |k: usize, t: &mut [std::time::Duration; 8]| {
+            let now = std::time::Instant::now();
+            t[k] += now - clock;
+            clock = now;
+        };
+        let mut t = self.timings;
         self.energy_balance(p, mesh, h, sea);
         self.air_density_kg_m3 = p.air_density(self.global_mean_c);
+        lap(0, &mut t);
         self.terrain(mesh, h, sea, radius_m);
+        lap(1, &mut t);
         self.circulation(p, mesh, h, sea);
         self.wind_stencil = upstream_stencil(mesh, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
+        lap(2, &mut t);
         let scale_iters = |k: usize| (iterations * k / p.iterations_per_step.max(1)).max(1);
         self.gyres_step(p, mesh, h, sea, radius_m, scale_iters(p.gyre_iterations));
+        lap(3, &mut t);
         self.ocean(p, mesh, h, sea, radius_m, scale_iters(p.ocean_iterations));
+        lap(4, &mut t);
         self.moisture(p, mesh, h, sea, radius_m, iterations);
+        lap(5, &mut t);
         self.update_vegetation(p, h, sea);
         self.dust(p, mesh, h, sea, radius_m, basin_depth, iterations);
+        lap(6, &mut t);
+        self.timings = t;
     }
 
     /// Solve the wind-driven gyres on the coarse grid (built on first use).

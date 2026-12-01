@@ -1,90 +1,80 @@
-//! The globe mesh: a refined render mesh over the simulation mesh, fed by
-//! simulation frames and blended between them so steps glide.
+//! The globe mesh on the render thread: takes prepared frames from the prep
+//! stage without ever blocking, and blends between the last two so steps
+//! glide. All per-frame expansion work happens in `prep`; this only blends
+//! and uploads.
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use bevy::prelude::*;
-use sim::render::Layer;
+use rayon::prelude::*;
 
 use crate::camera::{DayNight, Orbit, shown_exaggeration};
 use crate::effects::{AtmosphereShell, FlowField, NightGlow};
-use crate::simthread::Link;
-use crate::{Exaggeration, refine, to_bevy, ui};
+use crate::prep::{PrepLink, Prepared};
+use crate::{Exaggeration, refine, ui};
 
 #[derive(Resource)]
 pub(crate) struct Globe {
     pub(crate) mesh: Handle<Mesh>,
-    pub(crate) topology: sim::mesh::Mesh,
     pub(crate) radius_m: f32,
-    /// Latest elevation and sea level, kept so the shape can be rebuilt when
-    /// the zoom changes the relief exaggeration.
+    /// Latest cell elevation and sea level (camera ground, flow particles).
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
-    /// Exaggeration the mesh was last built with.
+    /// Relief exaggeration currently shown.
     pub(crate) shown_exaggeration: f32,
+    pub(crate) topology: sim::mesh::Mesh,
     /// The finer render mesh over `topology`.
-    pub(crate) refined: refine::Refined,
+    pub(crate) refined: Arc<refine::Refined>,
     /// Same shape, a hair above, carrying the volcanic glow.
     pub(crate) glow_mesh: Handle<Mesh>,
-    /// The two latest simulation frames per cell, blended for display so
-    /// steps glide instead of jumping: linear colour + height code, glow,
-    /// elevation and sea level.
     pub(crate) smooth: Smooth,
 }
 
+/// Blending between the last two prepared frames.
 #[derive(Default)]
 pub(crate) struct Smooth {
-    pub(crate) prev_col: Vec<[f32; 4]>,
-    pub(crate) next_col: Vec<[f32; 4]>,
-    pub(crate) prev_glow: Vec<f32>,
-    pub(crate) next_glow: Vec<f32>,
-    pub(crate) prev_elev: Vec<f32>,
-    pub(crate) next_elev: Vec<f32>,
-    pub(crate) prev_sea: f32,
-    pub(crate) next_sea: f32,
-    pub(crate) arrived: Option<Instant>,
+    prev_h: Vec<f32>,
+    next_h: Vec<f32>,
+    prev_col: Vec<[f32; 4]>,
+    next_col: Vec<[f32; 4]>,
+    prev_glow: Vec<f32>,
+    next_glow: Vec<f32>,
+    /// Normals waiting to be uploaded, and the relief scale they were made for.
+    pending_normals: Option<Vec<[f32; 3]>>,
+    normals_k: f32,
+    arrived: Option<Instant>,
     /// Typical time between frames, s (smoothed).
-    pub(crate) period: f32,
-    /// Blend shown last (0 = previous frame, 1 = latest).
-    pub(crate) shown_t: f32,
-    /// Volcanic glow after its envelope: lava brightens over ~half a second
-    /// and smoulders out over a few, instead of blinking with each frame.
-    pub(crate) glow_env: Vec<f32>,
+    period: f32,
+    /// Blend shown last (0 = previous frame, 1 = latest), and when.
+    shown_t: f32,
+    shown_at: Option<Instant>,
 }
 
-/// Glow envelope time constants, seconds.
-pub(crate) const GLOW_ATTACK_S: f32 = 0.5;
-
-pub(crate) const GLOW_RELEASE_S: f32 = 3.0;
+/// Shortest interval between blend steps, seconds (each re-uploads the mesh).
+const BLEND_INTERVAL_S: f32 = 0.04;
 
 impl Smooth {
-    fn push(&mut self, col: Vec<[f32; 4]>, glow: Vec<f32>, elev: Vec<f32>, sea: f32) {
+    fn push(&mut self, p: &mut Prepared) {
         let now = Instant::now();
-        let mut gap = 0.1;
         if let Some(t) = self.arrived {
-            gap = (now - t).as_secs_f32().clamp(0.02, 1.0);
+            let gap = (now - t).as_secs_f32().clamp(0.02, 1.0);
             self.period = if self.period > 0.0 { self.period + 0.3 * (gap - self.period) } else { gap };
         }
-        if self.glow_env.len() != glow.len() {
-            self.glow_env = glow.clone();
-        } else {
-            let (up, down) = (1.0 - (-gap / GLOW_ATTACK_S).exp(), 1.0 - (-gap / GLOW_RELEASE_S).exp());
-            for (e, &g) in self.glow_env.iter_mut().zip(&glow) {
-                *e += (g - *e) * if g > *e { up } else { down };
-            }
-        }
-        let glow = self.glow_env.clone();
+        let (h, col, glow) = (std::mem::take(&mut p.h), std::mem::take(&mut p.col), std::mem::take(&mut p.glow));
         // Start the next blend from what is on screen now.
         let t = self.blend_t();
-        if !self.next_col.is_empty() && self.next_col.len() == col.len() {
+        if self.next_h.len() == h.len() {
+            self.prev_h = lerp_vec(&self.prev_h, &self.next_h, t);
             self.prev_col = lerp_vec(&self.prev_col, &self.next_col, t);
             self.prev_glow = lerp_vec(&self.prev_glow, &self.next_glow, t);
-            self.prev_elev = lerp_vec(&self.prev_elev, &self.next_elev, t);
-            self.prev_sea += (self.next_sea - self.prev_sea) * t;
         } else {
-            (self.prev_col, self.prev_glow, self.prev_elev, self.prev_sea) = (col.clone(), glow.clone(), elev.clone(), sea);
+            (self.prev_h, self.prev_col, self.prev_glow) = (h.clone(), col.clone(), glow.clone());
         }
-        (self.next_col, self.next_glow, self.next_elev, self.next_sea) = (col, glow, elev, sea);
+        (self.next_h, self.next_col, self.next_glow) = (h, col, glow);
+        self.pending_normals = Some(std::mem::take(&mut p.normals));
+        self.normals_k = p.normals_k;
         self.arrived = Some(now);
         self.shown_t = -1.0;
     }
@@ -97,7 +87,7 @@ impl Smooth {
     }
 }
 
-pub(crate) trait Lerp: Copy {
+pub(crate) trait Lerp: Copy + Send + Sync {
     fn lerp(a: Self, b: Self, t: f32) -> Self;
 }
 
@@ -114,85 +104,87 @@ impl Lerp for [f32; 4] {
 }
 
 pub(crate) fn lerp_vec<T: Lerp>(a: &[T], b: &[T], t: f32) -> Vec<T> {
-    a.iter().zip(b).map(|(&x, &y)| T::lerp(x, y, t)).collect()
+    a.par_iter().zip(b).map(|(&x, &y)| T::lerp(x, y, t)).collect()
 }
 
 /// Render vertices to aim for: enough to round the silhouette and blend
-/// colours smoothly without slowing frame updates.
-pub(crate) const RENDER_VERTEX_BUDGET: usize = 400_000;
+/// colours smoothly; the terrain shader adds the fine detail. Each blend
+/// step re-uploads the mesh, so this is also the per-frame upload size.
+pub(crate) const RENDER_VERTEX_BUDGET: usize = 170_000;
 
-/// sRGB component (0–1) to linear, which is what vertex colours expect.
-pub(crate) fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
-/// Rebuild the globe's shape when new elevation arrives or the zoom changes
-/// the shown relief by more than a few percent.
+/// Show the blend between the last two frames. Positions, colours and glow
+/// update at most every `BLEND_INTERVAL_S`; normals come prepared with each
+/// frame and are recomputed here only when the relief scale has changed.
 pub(crate) fn reshape_globe(
     mut globe: ResMut<Globe>,
     exaggeration: Res<Exaggeration>,
     orbit: Res<Orbit>,
+    prep: Res<PrepLinkRes>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut telemetry: ResMut<crate::telemetry::Telemetry>,
 ) {
-    if globe.smooth.next_col.is_empty() {
-        return;
-    }
     let x = shown_exaggeration(exaggeration.0, &orbit);
-    let last = globe.shown_exaggeration;
-    let t = globe.smooth.blend_t();
-    let zoomed = last <= 0.0 || (x / last - 1.0).abs() >= 0.03;
-    // Rebuild when the blend has moved enough to see, or the relief scale
-    // changed; always land exactly on the latest frame.
-    let moved = (t - globe.smooth.shown_t).abs() >= 0.12 || (t >= 1.0 && globe.smooth.shown_t < 1.0);
-    if !zoomed && !moved {
+    prep.0.relief_k.store((x / globe.radius_m).to_bits(), Ordering::Relaxed);
+    if globe.smooth.next_h.is_empty() {
         return;
     }
-    globe.shown_exaggeration = x;
+    let t = globe.smooth.blend_t();
+    let zoomed = (x / globe.shown_exaggeration.max(1e-6) - 1.0).abs() >= 0.03;
+    let recent = globe.smooth.shown_at.is_some_and(|at| at.elapsed().as_secs_f32() < BLEND_INTERVAL_S);
+    let landing = t >= 1.0 && globe.smooth.shown_t < 1.0;
+    let moved = (t - globe.smooth.shown_t).abs() > 1e-3 && (!recent || landing);
+    if !zoomed && !moved && globe.smooth.pending_normals.is_none() {
+        return;
+    }
+    let started = Instant::now();
+    if zoomed {
+        globe.shown_exaggeration = x;
+    }
+    let k = globe.shown_exaggeration / globe.radius_m;
     globe.smooth.shown_t = t;
+    globe.smooth.shown_at = Some(Instant::now());
+    let pending = globe.smooth.pending_normals.take();
     let sm = &globe.smooth;
-    let col = lerp_vec(&sm.prev_col, &sm.next_col, t);
-    let glow = lerp_vec(&sm.prev_glow, &sm.next_glow, t);
-    let elev = lerp_vec(&sm.prev_elev, &sm.next_elev, t);
-    let sea = sm.prev_sea + (sm.next_sea - sm.prev_sea) * t;
-
-    let k = x / globe.radius_m;
-    // The sea surface is the sphere; land stands above it.
-    let height = globe.refined.blend(|i| [(elev[i] - sea).max(0.0)]);
-    let positions: Vec<Vec3> =
-        globe.refined.dir.iter().zip(&height).map(|(&p, h)| to_bevy(p) * (1.0 + k * h[0])).collect();
-    let mut normals = vec![Vec3::ZERO; positions.len()];
-    for tri in &globe.refined.tris {
-        let [a, b, c] = tri.map(|i| i as usize);
-        let n = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
-        for i in [a, b, c] {
-            normals[i] += n;
+    let h = lerp_vec(&sm.prev_h, &sm.next_h, t);
+    let positions = globe.refined.positions(&h, k);
+    let colors = lerp_vec(&sm.prev_col, &sm.next_col, t);
+    let glow: Vec<[f32; 4]> =
+        sm.prev_glow.par_iter().zip(&sm.next_glow).map(|(&a, &b)| [a + (b - a) * t, 0.0, 0.0, 1.0]).collect();
+    // Prepared normals fit if they were made at (about) this relief scale.
+    let fits = (sm.normals_k / k.max(1e-12) - 1.0).abs() < 0.03;
+    let normals = match pending {
+        Some(n) if fits && !zoomed => Some(n),
+        Some(_) => Some(globe.refined.normals(&positions)),
+        None if zoomed => Some(globe.refined.normals(&positions)),
+        None => None,
+    };
+    let glow_positions: Vec<[f32; 3]> = positions.par_iter().map(|v| v.map(|c| c * 1.0004)).collect();
+    if let Some(mut mesh) = meshes.get_mut(&globe.mesh) {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        if let Some(n) = &normals {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n.clone());
         }
     }
-    let normals: Vec<[f32; 3]> = normals.iter().map(|n| n.normalize_or_zero().to_array()).collect();
-    let colors = globe.refined.blend(|i| col[i]);
-    let glow_colors = globe.refined.blend(|i| [glow[i], 0.0, 0.0, 1.0]);
-    if let Some(mut mesh) = meshes.get_mut(&globe.mesh) {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions.iter().map(|v| v.to_array()).collect::<Vec<_>>());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals.clone());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    }
     if let Some(mut mesh) = meshes.get_mut(&globe.glow_mesh) {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions.iter().map(|v| (*v * 1.0004).to_array()).collect::<Vec<_>>());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, glow_colors);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, glow_positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, glow);
+        if let Some(n) = normals {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n);
+        }
     }
-    globe.elevation = elev;
-    globe.sea_level = sea;
+    telemetry.reshapes += 1;
+    telemetry.reshape_ms += started.elapsed().as_secs_f32() * 1000.0;
 }
 
-/// Height code for the globe shader: 0.5 at the coast, 1 at 6 km up, 0 at
-/// 6 km down.
-pub(crate) fn height_code(h: f32, sea: f32) -> f32 {
-    0.5 + 0.5 * ((h - sea) / 6000.0).clamp(-1.0, 1.0)
-}
+/// The prep stage's mailbox, as a Bevy resource.
+#[derive(Resource)]
+pub(crate) struct PrepLinkRes(pub(crate) PrepLink);
 
+/// Take the newest prepared frame, if one is ready, without ever blocking.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_frame(
-    link: Res<Link>,
+    prep: Res<PrepLinkRes>,
     mut globe: ResMut<Globe>,
     mut flow: ResMut<FlowField>,
     mut shell: ResMut<AtmosphereShell>,
@@ -202,7 +194,10 @@ pub(crate) fn apply_frame(
     ui_state: Res<ui::UiState>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let Some(mut frame) = link.frame.lock().expect("frame lock").take() else { return };
+    let Ok(mut slot) = prep.0.prepared.try_lock() else { return };
+    let Some(mut p) = slot.take() else { return };
+    drop(slot);
+    let frame = &mut p.frame;
     for &(k, v) in &frame.knobs {
         match k {
             "planet.obliquity" => day.obliquity_deg = v as f32,
@@ -216,53 +211,12 @@ pub(crate) fn apply_frame(
     flow.current = std::mem::take(&mut frame.current);
     flow.land = std::mem::take(&mut frame.land);
     shell.pressure_bar = frame.pressure_bar as f32;
-    // Blend in linear light so the in-between shades are right; alpha
-    // carries the height code for the terrain shader.
-    let elev = std::mem::take(&mut frame.elevation);
-    let sea = frame.sea_level;
-    let mut linear: Vec<[f32; 4]> = frame
-        .colors
-        .iter()
-        .zip(&elev)
-        .map(|(c, &h)| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), height_code(h, sea)])
-        .collect();
-    if frame.layer == Layer::Terrain {
-        // The terrain shader paints the sea itself; give coastal sea cells
-        // their land neighbours' colour so land colours run cleanly up to
-        // the (fractal) coast instead of blending with water. Ice stays.
-        let topo = &globe.topology;
-        let source = linear.clone();
-        for i in 0..topo.len() {
-            let c = source[i];
-            let bright = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.45;
-            if elev[i] > sea || bright {
-                continue;
-            }
-            let (mut sum, mut k) = ([0.0f32; 3], 0.0);
-            for &j in topo.neighbors(i) {
-                let j = j as usize;
-                if elev[j] > sea {
-                    for d in 0..3 {
-                        sum[d] += source[j][d];
-                    }
-                    k += 1.0;
-                }
-            }
-            if k > 0.0 {
-                linear[i] = [sum[0] / k, sum[1] / k, sum[2] / k, c[3]];
-            }
-        }
-    }
-    frame.colors = Vec::new();
-    let g = std::mem::take(&mut frame.glow);
-    if globe.elevation.is_empty() {
-        globe.elevation = elev.clone();
-        globe.sea_level = sea;
-    }
-    globe.smooth.push(linear, g, elev, sea);
     if let Some(px) = frame.tree.take() {
         ui::update_tree_image(&ui_state, &mut images, px);
     }
     ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan));
-    latest.0 = Some(frame);
+    globe.smooth.push(&mut p);
+    globe.elevation = std::mem::take(&mut p.elevation);
+    globe.sea_level = p.sea_level;
+    latest.0 = Some(p.frame);
 }

@@ -31,14 +31,16 @@ mod effects;
 mod fan;
 mod globe;
 mod simthread;
+mod telemetry;
 mod moon;
+mod prep;
 mod raster;
 mod refine;
 mod tree;
 mod ui;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
 use effects::{AtmosphereMaterial, FlowField, FlowMode, GlobeMaterial, GlowMaterial, NightGlow};
-use globe::{Globe, RENDER_VERTEX_BUDGET, Smooth, apply_frame, reshape_globe};
+use globe::{Globe, PrepLinkRes, RENDER_VERTEX_BUDGET, Smooth, apply_frame, reshape_globe};
 use simthread::{Command, KnobOp, Link, run_sim};
 
 /// Vertical exaggeration of relief on the globe (adjustable with - and =).
@@ -58,18 +60,34 @@ fn main() {
     let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(6);
     let seed: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
 
+    // sim thread ─▶ prep thread ─▶ render thread, each hand-off a one-slot
+    // mailbox; rendering never waits on either (see prep.rs).
     let (tx, rx) = mpsc::channel();
     let frame = Arc::new(Mutex::new(None));
     let out = frame.clone();
     thread::spawn(move || run_sim(level, seed, rx, out));
+    let topology = sim::mesh::Mesh::icosphere(level);
+    let refined = Arc::new(refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET)));
+    let prep_link = prep::spawn(topology.clone(), refined.clone(), frame.clone());
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "planetsim".into(), ..default() }),
+            primary_window: Some(Window {
+                title: "planetsim".into(),
+                // PLANETSIM_NOVSYNC=1 renders as fast as possible (for profiling).
+                present_mode: if std::env::var_os("PLANETSIM_NOVSYNC").is_some() {
+                    bevy::window::PresentMode::AutoNoVsync
+                } else {
+                    bevy::window::PresentMode::AutoVsync
+                },
+                ..default()
+            }),
             ..default()
         }))
         .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.04)))
-        .insert_resource(Link { tx, frame })
+        .insert_resource(Link { tx })
+        .insert_resource(PrepLinkRes(prep_link))
+        .insert_resource(RenderMesh(Some((topology, refined))))
         .insert_resource(Orbit {
             yaw: 0.0,
             pitch: HOME_PITCH,
@@ -78,11 +96,11 @@ fn main() {
             spin: true,
             resetting: false,
         })
-        .insert_resource(LevelArg(level))
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
         .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon))
         .init_resource::<ui::Latest>()
+        .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlowMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
@@ -102,24 +120,27 @@ fn main() {
                 moon::update_moon,
                 effects::update_flow,
                 ui::update_ui,
+                telemetry::write_telemetry,
             )
                 .chain(),
         )
         .run();
 }
 
+
+/// The simulation mesh and its render refinement, built in `main` (the prep
+/// thread needs them too) and moved into `Globe` at startup.
 #[derive(Resource)]
-struct LevelArg(u32);
+struct RenderMesh(Option<(sim::mesh::Mesh, Arc<refine::Refined>)>);
 
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<GlobeMaterial>>,
     mut glow_materials: ResMut<Assets<GlowMaterial>>,
-    level: Res<LevelArg>,
+    mut render_mesh: ResMut<RenderMesh>,
 ) {
-    let topology = sim::mesh::Mesh::icosphere(level.0);
-    let refined = refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET));
+    let (topology, refined) = render_mesh.0.take().expect("render mesh built in main");
     let positions: Vec<[f32; 3]> = refined.dir.iter().map(|&p| to_bevy(p).to_array()).collect();
     let normals = positions.clone();
     let colors = vec![[0.3f32, 0.3, 0.35, 1.0]; positions.len()];
