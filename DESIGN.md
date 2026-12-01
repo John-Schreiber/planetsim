@@ -1004,7 +1004,7 @@ the naming section).
 snapshot (see "Planned: snapshots and scenarios"); the seed plus the action log
 still replays a run from its start on the same build.
 
-## Planned: snapshots and scenarios
+## Snapshots and scenarios (built; see "Status and next steps" at the end)
 
 Agreed 2026-12-01. A planet can't be run backwards to find an Earthlike seed:
 erosion, diffusion, clamps and extinctions are many-to-one, the coupled system
@@ -1104,16 +1104,40 @@ committed if small.
   Python-only; that is the one case that may justify a Python step, run
   offline to write rasters.
 
-**Order of work.**
-1. Determinism harness: a state-hash test (two runs with one seed match; save at
-   step k, load and run to N matches an unbroken run).
-2. Snapshot save and load in `sim`.
-3. The `assemble` split, proven by hash to make the same worlds as before.
-4. Scenario format and loader, `Tectonics::from_fields`, relaxing, and the
-   snapshot → scenario exporter with its round-trip test.
-5. App: Save, Load and Open Scenario in `simthread`, an `rfd` file dialog,
-   optional autosave.
-6. Rust Earth importer and the "Earth today" scenario; check its drift.
+**Status and next steps** (2026-12-01).
+
+Built in `crates/sim`:
+- `tests/determinism.rs` (same seed → same state digest) and
+  `tests/snapshot.rs` (save → load → 30 more steps stays byte-identical).
+- `World::noise_fields` + `World::assemble`; `Tectonics::from_fields` with
+  `PlateFields` (`Tectonics::new` is `from_fields` with nothing given).
+- `snapshot.rs`: `World::save/load`, `snapshot::peek`, `FORMAT` (bump it on
+  any change to a serialized struct).
+- `raster.rs`, `scenario.rs`: scenario folders with elevation, uplift, plate
+  ids, crust age, continents, thickness and `[plates]` Euler poles; `relax`;
+  `export` (exact round trip at the same level).
+- `examples/scenario.rs` (export / load and report),
+  `examples/earth_import.rs` (ETOPO 2022 + PB2002 plates in a
+  no-net-rotation frame; data goes in `data/`, output in `scenarios/`).
+
+Next:
+1. **App** (in progress in another session): F5/F9 quick save and load,
+   Shift+F5 named saves in `saves/`, Open scenario, and a panel for the relax
+   report.
+2. **Earth today drifts cold.** Settling cools the global mean from 11.8 to
+   8.7 °C and drops sea level 59 m in 100 kyr (ice grows), with real or random
+   plates alike; CO2 climbs to ~470–510 ppm over 5 Myr. A climate calibration
+   job: Earth with Earth-default knobs should stay roughly Earth.
+3. **Seafloor ages for Earth.** Ages are derived from depth. The Seton et
+   al. 2020 age grid is netCDF only; add it if a pure-Rust reader works, or
+   fetch it through OPeNDAP the way ETOPO is fetched.
+4. **`epoch_ma`** is only a label; decide whether the clock or mantle heat
+   (`elapsed_myr`) should start from it.
+5. **Past Earths** (e.g. 250 Ma) from PALEOMAP elevation; plate ids need
+   GPlates (pygplates, Python), the one case that may justify a Python step.
+6. Minor: craters rebound ~3.5 km within ~100 kyr in normal stepping (crater
+   excavation seems not to change crustal thickness, so isostasy erases it).
+   Seen while testing relax; not investigated.
 
 ## Map: zoom from globe to close-up
 
