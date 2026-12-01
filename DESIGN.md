@@ -1030,6 +1030,19 @@ save and load.
    - **Compatibility:** bump the format version on any state change and refuse
      other versions until 1.0. No migrations.
    - Forecasts still never see the restored hidden RNG.
+   - **Evolution** (checked with the evo-traits author). Rebuilt on load:
+     `mesh` (level = `min(region_level, terrain level)`), `owner`, `area`,
+     and `env` (rewritten by `update_env` before anything reads it).
+     Saved: lineages, tree, events, attractors, taxa, discovered, origins,
+     `time_myr`, `weights` (rolled once at creation and not re-derivable),
+     `totals`, the per-region outputs (cover, rock, burrow, albedo, wood,
+     undecayed), consonants/vowels, `rng`, `name_rng`. `Lineage.pop` is sized
+     to the region mesh, so snapshots load only at the same region level.
+   - **Tectonics** (after the predictable-continents rewrite): the random
+     state is `seed` + `steps` (draws are a pure function of seed, step,
+     purpose, plate). `Plate.rest` is skipped (rebuilt every step).
+     `from_fields` sets `tectonic_m` = thickness, `datum_m` = the import's
+     sea level, `steps` = 0.
 2. **Scenario: an authored folder** with `scenario.toml` plus equirectangular
    rasters (f32 GeoTIFF or 16-bit PNG):
    ```toml
