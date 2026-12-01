@@ -13,7 +13,7 @@ use crate::{Globe, Sun, to_bevy};
 pub struct AtmosphereUniform {
     pub color: Vec4,
     pub camera: Vec4,
-    /// x strength, y rim sharpness, z sun-side bias.
+    /// x strength, y rim sharpness, z sun-side bias, w twilight strength.
     pub params: Vec4,
     pub sun: Vec4,
 }
@@ -38,6 +38,8 @@ pub struct AtmosphereShell {
     pub material: Handle<AtmosphereMaterial>,
     /// Surface pressure, bar (set from each sim frame).
     pub pressure_bar: f32,
+    /// A real sun: dark night side and a twilight band at the terminator.
+    pub day_night: bool,
 }
 
 pub fn spawn_atmosphere(
@@ -58,7 +60,7 @@ pub fn spawn_atmosphere(
         MeshMaterial3d(material.clone()),
         Transform::from_scale(Vec3::splat(1.035)),
     ));
-    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0 });
+    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true });
 }
 
 pub fn update_atmosphere(
@@ -72,7 +74,12 @@ pub fn update_atmosphere(
         m.data.camera = cam.translation.extend(1.0);
         m.data.sun = sun.translation.normalize_or_zero().extend(0.0);
         // Glow scales with the column of air: thin air barely shows.
-        m.data.params.x = 0.9 * shell.pressure_bar.max(0.0).sqrt().min(4.0);
+        let thickness = shell.pressure_bar.max(0.0).sqrt().min(4.0);
+        m.data.params.x = 0.9 * thickness;
+        // With a real sun the night limb goes dark and twilight glows along
+        // the terminator; thicker air scatters a broader, brighter band.
+        m.data.params.z = if shell.day_night { 1.0 } else { 0.7 };
+        m.data.params.w = if shell.day_night { 0.3 * thickness } else { 0.0 };
     }
 }
 

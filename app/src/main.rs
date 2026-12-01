@@ -8,7 +8,7 @@
 //!   cargo run --release -p app -- [level] [seed]
 //!
 //! Controls
-//!   drag: rotate · scroll: zoom · O: auto-rotate
+//!   drag: rotate · scroll: zoom · O: auto-rotate · D: day/night
 //!   space: pause · [ ]: slower / faster
 //!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility · 6 life
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
@@ -30,6 +30,7 @@ use sim::render::Layer;
 use sim::{Params, World};
 
 mod effects;
+mod refine;
 use effects::{AtmosphereMaterial, AtmosphereShell, FlowField, FlowMode};
 
 /// Vertical exaggeration of relief on the globe (adjustable with - and =).
@@ -99,7 +100,13 @@ pub struct Globe {
     pub sea_level: f32,
     /// Exaggeration the mesh was last built with.
     pub shown_exaggeration: f32,
+    /// The finer render mesh over `topology`.
+    pub refined: refine::Refined,
 }
+
+/// Render vertices to aim for: enough to round the silhouette and blend
+/// colours smoothly without slowing frame updates.
+const RENDER_VERTEX_BUDGET: usize = 400_000;
 
 /// Camera around the globe (radius 1). Zoom is in altitude above the surface
 /// and eases toward its target in log space, so each scroll notch moves the
@@ -293,13 +300,15 @@ fn main() {
         .insert_resource(Orbit { yaw: 0.0, pitch: 0.3, altitude: 2.2, target_altitude: 2.2, spin: true })
         .insert_resource(LevelArg(level))
         .insert_resource(Exaggeration(15.0))
+        .insert_resource(DayNight::default())
         .add_systems(Startup, setup)
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
         .add_systems(
             Update,
-            (controls, orbit_camera, apply_frame, reshape_globe, effects::update_atmosphere, effects::update_flow).chain(),
+            (controls, advance_day, orbit_camera, apply_frame, reshape_globe, effects::update_atmosphere, effects::update_flow)
+                .chain(),
         )
         .run();
 }
@@ -314,10 +323,11 @@ fn setup(
     level: Res<LevelArg>,
 ) {
     let topology = sim::mesh::Mesh::icosphere(level.0);
-    let positions: Vec<[f32; 3]> = topology.pos.iter().map(|&p| to_bevy(p).to_array()).collect();
+    let refined = refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET));
+    let positions: Vec<[f32; 3]> = refined.dir.iter().map(|&p| to_bevy(p).to_array()).collect();
     let normals = positions.clone();
     let colors = vec![[0.3f32, 0.3, 0.35, 1.0]; positions.len()];
-    let indices: Vec<u32> = topology.tris.iter().flat_map(|t| t.iter().copied()).collect();
+    let indices: Vec<u32> = refined.tris.iter().flat_map(|t| t.iter().copied()).collect();
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
@@ -337,9 +347,15 @@ fn setup(
         elevation: Vec::new(),
         sea_level: 0.0,
         shown_exaggeration: 0.0,
+        refined,
     });
 
-    commands.spawn((Camera3d::default(), Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y)));
+    // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).
+    commands.spawn((
+        Camera3d::default(),
+        Msaa::Sample4,
+        Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
     commands.spawn((
         Sun,
         DirectionalLight { illuminance: 9000.0, ..default() },
@@ -359,7 +375,12 @@ fn controls(
     mut orbit: ResMut<Orbit>,
     mut exaggeration: ResMut<Exaggeration>,
     mut flow: ResMut<FlowField>,
+    mut day: ResMut<DayNight>,
 ) {
+    // D: day/night with a real sun, or light from over the shoulder.
+    if keys.just_pressed(KeyCode::KeyD) {
+        day.on = !day.on;
+    }
     // F: flow particles off → wind → ocean currents.
     if keys.just_pressed(KeyCode::KeyF) {
         flow.mode = match flow.mode {
@@ -441,6 +462,7 @@ fn orbit_camera(
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
     globe: Res<Globe>,
+    day: Res<DayNight>,
     mut camera: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Sun>)>,
     mut sun: Query<&mut Transform, (With<Sun>, Without<Camera3d>)>,
 ) {
@@ -484,10 +506,64 @@ fn orbit_camera(
             p.near = (orbit.altitude * 0.02).clamp(1e-5, 0.1);
         }
     }
-    // Light from over the viewer's shoulder, so the visible side is lit.
+    // Day/night: the sun stays put and the planet turns under it. Otherwise
+    // light comes from over the viewer's shoulder so the visible side is lit.
+    let from = if day.on {
+        day.sun_dir()
+    } else {
+        rot * Vec3::new(0.6, 0.5, 1.0)
+    };
     if let Ok(mut t) = sun.single_mut() {
-        let from = rot * Vec3::new(0.6, 0.5, 1.0);
-        *t = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
+        *t = Transform::from_translation(from).looking_at(Vec3::ZERO, if from.cross(Vec3::Y).length() > 1e-3 { Vec3::Y } else { Vec3::X });
+    }
+}
+
+/// A visual day and year. The simulation's steps are 100 kyr, so this cycle
+/// is for looking at the planet, not part of the physics: the sun sweeps
+/// round once per `day_seconds`, and its latitude swings through ±obliquity
+/// once per `year_days` days.
+#[derive(Resource)]
+struct DayNight {
+    on: bool,
+    /// Sun longitude in the planet frame, radians.
+    hour_angle: f32,
+    /// Year phase, radians.
+    season: f32,
+    day_seconds: f32,
+    year_days: f32,
+    obliquity_deg: f32,
+    /// −1 for retrograde spin.
+    spin: f32,
+}
+
+impl Default for DayNight {
+    fn default() -> Self {
+        DayNight { on: true, hour_angle: 0.0, season: 0.0, day_seconds: 60.0, year_days: 8.0, obliquity_deg: 23.44, spin: 1.0 }
+    }
+}
+
+impl DayNight {
+    /// Direction toward the sun, Bevy world coordinates.
+    fn sun_dir(&self) -> Vec3 {
+        let dec = self.obliquity_deg.to_radians() * self.season.sin();
+        let (c, s) = (dec.cos() as f64, dec.sin() as f64);
+        let h = self.hour_angle as f64;
+        to_bevy([c * h.cos(), c * h.sin(), s])
+    }
+}
+
+fn advance_day(mut day: ResMut<DayNight>, time: Res<Time>, mut ambient: ResMut<GlobalAmbientLight>) {
+    let dt = time.delta_secs();
+    let turn = std::f32::consts::TAU * dt / day.day_seconds.max(1e-3);
+    // A prograde planet turns east, so its sun moves west.
+    day.hour_angle = (day.hour_angle - day.spin * turn).rem_euclid(std::f32::consts::TAU);
+    day.season = (day.season + turn / day.year_days.max(1e-3)).rem_euclid(std::f32::consts::TAU);
+    // Night is dim and bluish but still readable.
+    let (color, brightness) =
+        if day.on { (Color::srgb(0.55, 0.65, 1.0), 25.0) } else { (Color::WHITE, 80.0) };
+    if ambient.brightness != brightness {
+        ambient.brightness = brightness;
+        ambient.color = color;
     }
 }
 
@@ -510,17 +586,14 @@ fn reshape_globe(
         return;
     }
     globe.shown_exaggeration = x;
-    let topo = &globe.topology;
     let k = x / globe.radius_m;
     // The sea surface is the sphere; land stands above it.
-    let positions: Vec<Vec3> = topo
-        .pos
-        .iter()
-        .zip(&globe.elevation)
-        .map(|(&p, &h)| to_bevy(p) * (1.0 + k * (h - globe.sea_level).max(0.0)))
-        .collect();
+    let (elev, sea) = (&globe.elevation, globe.sea_level);
+    let height = globe.refined.blend(|i| [(elev[i] - sea).max(0.0)]);
+    let positions: Vec<Vec3> =
+        globe.refined.dir.iter().zip(&height).map(|(&p, h)| to_bevy(p) * (1.0 + k * h[0])).collect();
     let mut normals = vec![Vec3::ZERO; positions.len()];
-    for t in &topo.tris {
+    for t in &globe.refined.tris {
         let [a, b, c] = t.map(|i| i as usize);
         let n = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
         for i in [a, b, c] {
@@ -545,8 +618,17 @@ fn apply_frame(
     mut hud: Query<&mut Text, With<Hud>>,
     mut flow: ResMut<FlowField>,
     mut shell: ResMut<AtmosphereShell>,
+    mut day: ResMut<DayNight>,
 ) {
     let Some(mut frame) = link.frame.lock().expect("frame lock").take() else { return };
+    for &(k, v) in &frame.knobs {
+        match k {
+            "planet.obliquity" => day.obliquity_deg = v as f32,
+            "planet.rotation" => day.spin = if v < 0.0 { -1.0 } else { 1.0 },
+            _ => {}
+        }
+    }
+    shell.day_night = day.on;
     flow.wind = std::mem::take(&mut frame.wind);
     flow.current = std::mem::take(&mut frame.current);
     flow.land = std::mem::take(&mut frame.land);
@@ -555,14 +637,10 @@ fn apply_frame(
     globe.sea_level = frame.sea_level;
     globe.shown_exaggeration = 0.0; // new shape: rebuild
     if let Some(mut mesh) = meshes.get_mut(&globe.mesh) {
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_COLOR,
-            frame
-                .colors
-                .iter()
-                .map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0])
-                .collect::<Vec<_>>(),
-        );
+        // Blend in linear light so the in-between shades are right.
+        let linear: Vec<[f32; 4]> =
+            frame.colors.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0]).collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, globe.refined.blend(|i| linear[i]));
     }
 
     if let Ok(mut text) = hud.single_mut() {
@@ -577,7 +655,7 @@ fn apply_frame(
              {}\n\
              knobs:{}\n\
              [space] pause  [ ] speed  1-6 layers (6 life)  R C T S P W B V N knobs (Shift lowers)  - = relief\n\
-             I impact (Shift: comet)  F flow (wind/currents)  Backspace restart  Enter new seed  L next biosphere  O spin  drag/scroll view",
+             I impact (Shift: comet)  F flow (wind/currents)  Backspace restart  Enter new seed  L next biosphere  D day/night  O spin  drag/scroll view",
             frame.time_myr,
             if frame.paused { "  PAUSED" } else { "" },
             frame.steps_per_sec,
