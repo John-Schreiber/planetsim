@@ -424,7 +424,7 @@ Evolution is mostly logic, not per-cell maths:
 - **Cost:** about 1–1.5 ms per world step at level 6. Life updates with the
   climate (every 5 steps).
 
-Still to do: a tree-of-life view, nutrient cycles (see the next section,
+Still to do (see also "Unfinished work" at the end): nutrient cycles (see the next section,
 which also covers eutrophication and shelf anoxia), salinity niches,
 lineage-level forecasts, and player actions on life.
 
@@ -1185,5 +1185,98 @@ all.
    impact with mid-course correction).
 7. Evolution: ecoregions, lineages, speciation when ranges split, the first
    key innovations that feed back into the physics (done, see "As built"),
-   and the tree-of-life view (to do).
+   and the tree-of-life view (done, `app/src/tree.rs`).
 8. Free ensemble forecasts with hidden-seed branches, and the fragility layer.
+
+## Unfinished work (as of 2026-12-01)
+
+One list of what is planned or half-built, grouped by area. Each item
+points to the section with the detail. Done items are marked *Status:
+built* in their sections and are not repeated here.
+
+**Working rules for every change** (they hold for all of these):
+- Runs must stay deterministic, on one machine and across Windows and
+  Linux. In `crates/sim`, use `crate::dmath::DetMath` (`.exp_d()`,
+  `.powf_d()`, …), never the platform `f64` functions (`cargo clippy`
+  flags them), and never a parallel float `sum`/`reduce`. Check with
+  `tests/determinism.rs` and `pwsh scripts/crossplatform.ps1`.
+- Bump `sim::snapshot::FORMAT` whenever a serialized struct gains, loses
+  or retypes a field (`tests/snapshot.rs`).
+- Plate decisions must not read surface state (`tests/predictable_plates.rs`).
+- Every coefficient is a knob (`knobs.rs`; per-innovation keys
+  `life.trait.<slug>.*`).
+
+### Life and evolution
+
+1. **Boiling point from surface pressure.** `life.t_max` is a fixed 122 °C.
+   Pass surface pressure into `evolution::Environment` (world.rs) and cap
+   it at the boiling point there. ("Planned: biochemistry limits …")
+2. **Nutrient cycles** (P, N, maybe Fe) as stocks life draws down,
+   eutrophication and shelf anoxia, a nutrient-demand trait, N fixation.
+   Three choices still open: whether to include iron, a deep-pool or
+   full-transport ocean, and one demand trait or an N:P ratio. (Same
+   section.)
+3. **Traits as data, remaining steps** ("Planned: data-driven traits"):
+   - continuous trait axes (body size first: competition, slower
+     speciation, extinction risk, O2-capped size, island dwarfs and
+     giants), with an axis definition format beside the switches;
+   - mergers (symbiosis), including a rare **complex-cell** innovation that
+     multicellularity then requires;
+   - the disease spike when a corridor joins two biotas (density-dependent
+     disease itself is built);
+   - per-world generated traits from the pressure × effect vocabulary;
+   - more authored landmark traits (exoskeleton, endothermy, eyes, seeds,
+     nitrogen fixation, silica shells, venom, sociality), each a test case
+     for the effect vocabulary;
+   - Luau loading of the trait table and rare-event callbacks
+     (`on_innovation_discovered`, `on_extinction`, `on_merge`);
+   - `describe()` and the starting biospheres in `seed()` still name
+     innovations directly.
+   Built so far: the table (`traits.rs`), pressures, gains, effects,
+   rarity and upkeep knobs, trait loss (with return to the sea), disease.
+4. **Names, descriptions and lore** ("Planned: names, descriptions and
+   lore"): common names and bestiary paragraphs from trait fragments,
+   lineage biographies from per-lineage history, named places and
+   continents (cratons, supercontinents, proto-names), named extinctions
+   and eras, names that change by sound laws. Built: binomial taxonomy
+   (genus, family, order).
+5. **Life → geology feedbacks** ("Planned: more feedback from life into
+   geology"): sediment tagged by composition (carbonate subduction returns
+   CO2, uplifted organics consume O2, fossil-fuel basins), methane
+   hydrates, the ozone shield gating land life, reefs building land.
+   Reef life already feeds the coast classifier (`Evolution::reef_life`).
+6. **Viewer and play** ("Still to do" under "As built"): salinity niches,
+   lineage-level forecasts, player actions on life ("Acting on life").
+   The tree-of-life view exists (`app/src/tree.rs`).
+
+### Planet physics
+
+7. **Crust budget follow-up.** Continental crust now settles near 40 %
+   (`interior.subduction_erosion` 0.15, `interior.arc_emergence` 500 m), but
+   seed 2 still creeps upward at 1 Gyr. Check runs of 2–3 Gyr and several
+   seeds, and margin churn (cells flipping between ocean and continent).
+   ("Rule: continents stay predictable")
+8. **Earth today drifts cold** after relaxing (11.8 → 8.7 °C, CO2 climbing
+   to ~500 ppm): a climate calibration job. Also seafloor ages for Earth,
+   `epoch_ma`, past Earths, and craters rebounding too fast. ("Status and
+   next steps" under "Snapshots and scenarios")
+9. **Coasts** (in progress in another session): the classifier
+   (`coast.rs`) and coast knobs are built and run with the climate. Still
+   to do: the shader painting coasts from the sim, the Coast map layer, the
+   Shore habitat for life, and coastal feedbacks (marsh, mangrove, blue
+   carbon). ("Planned: coasts as a biome and in the graphics")
+10. **Mesh and tectonics research**: a variable-density mesh and SPH
+    tectonics, analysis only so far (`docs/mesh-and-tectonics.md`).
+
+### Game layer
+
+11. **Rules in Luau**: `crates/rules` is an empty stub. Needed: the Luau
+    host, credits and the cost formula with lead time ("Credits (working
+    proposal)", still only proposed), and the first actions (solar output,
+    outgassing, comet belt, bombardment rate, targeted impact).
+12. **Forecasts**: the hidden-seed ensemble and fan panel exist. Still to
+    do: the fragility layer, and forecast-ahead naming (for example
+    "Proto-Panvashal, forecast to assemble in ~180 Myr", now possible
+    because plates are predictable).
+13. **Map**: the focus patch for close zoom ("Map: zoom from globe to
+    close-up").
