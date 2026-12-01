@@ -67,7 +67,8 @@ impl CoastType {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CoastParams {
     /// Wind speed (m/s) whose onshore waves count as "high energy".
     pub wave_wind_m_s: f64,
@@ -102,19 +103,19 @@ pub struct CoastParams {
 impl Default for CoastParams {
     fn default() -> Self {
         CoastParams {
-            wave_wind_m_s: 8.0,
+            wave_wind_m_s: 6.0,
             fetch_rings: 3,
             sediment_discharge_m3_yr: 5e10,
             sediment_relief_m: 1500.0,
             cliff_rise_m: 600.0,
             shelf_depth_m: 200.0,
-            wide_shelf_km: 150.0,
+            wide_shelf_km: 100.0,
             tide_m: 1.0,
             big_tide_m: 4.0,
             dune_dry_m_yr: 0.5,
             mangrove_min_c: 20.0,
             reef_min_c: 20.0,
-            ice_c: -2.0,
+            ice_c: -5.0,
         }
     }
 }
@@ -227,18 +228,17 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
             continue;
         }
         let nb = mesh.neighbors(i);
-        let x = mesh.pos[i];
-        // Wave energy: wind from open water toward the shore. Onshore means
-        // blowing from a sea neighbour toward a land one.
-        let (e, nrt) = tangent_frame(x);
-        let w = input.wind[i];
-        let w3 = [0, 1, 2].map(|k| e[k] * w[0] + nrt[k] * w[1]);
+        // Wave energy: wind over the water blowing toward the shore. Waves
+        // are raised at sea, so use the wind on the sea side (land drag
+        // slows the wind over the shore cell itself).
         let mut onshore: f64 = 0.0;
         for &j in nb {
             let j = j as usize;
             if is_sea(j) != is_sea(i) {
-                // Direction from the sea side to the land side.
                 let (s, l) = if is_sea(i) { (i, j) } else { (j, i) };
+                let (e, nrt) = tangent_frame(mesh.pos[s]);
+                let w = input.wind[s];
+                let w3 = [0, 1, 2].map(|k| e[k] * w[0] + nrt[k] * w[1]);
                 let d = normalize(sub(mesh.pos[l], mesh.pos[s]));
                 onshore = onshore.max(dot(w3, d));
             }
@@ -299,20 +299,25 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         let ice = 1.0 - smooth(p.ice_c - 4.0, p.ice_c + 2.0, t);
         let green = input.vegetation[i].max(nb.iter().map(|&j| input.vegetation[j as usize]).fold(0.0, f64::max));
         let reef_life = input.reef_life.map_or(0.0, |r| r[i]);
-        let sheltered = 1.0 - wave;
+        let sheltered = 1.0 - smooth(0.05, 0.4, wave);
+        // Mud: river silt, or fine sediment trapped by big tides.
+        let mud = smooth(0.15, 0.6, sediment + 0.3 * big_tide);
         let gentle = 1.0 - steep;
 
         // Scores, in `TYPES` order.
-        let beach = smooth(0.1, 0.5, sediment + 0.3 * wave) * smooth(0.1, 0.5, wave + 0.2) * gentle;
+        // Sand comes from rivers and from waves working the coast itself.
+        let sand = smooth(0.0, 0.4, sediment + 0.5 * wave + 0.1);
+        let beach = sand * smooth(0.0, 0.4, wave + 0.1) * gentle;
+        // On wide, gentle shelves sandy coasts become barrier systems.
         let s = [
-            beach,
+            beach * (1.0 - 0.6 * wide),
             beach * dry * smooth(0.0, 0.5, onshore.max(0.0) / p.wave_wind_m_s),
             beach * wide * (1.0 - big_tide),
             steep * smooth(0.2, 0.6, wave) * (1.0 - sediment),
             big_sediment * smooth(0.0, 0.6, big_sediment - 0.5 * wave + 0.3),
             big_tide * sheltered * sediment.max(0.3) * gentle,
-            sheltered * sediment.max(0.2) * gentle * green * (1.0 - warm_mangrove),
-            sheltered * sediment.max(0.2) * gentle * green * warm_mangrove,
+            sheltered * mud * gentle * green * (1.0 - warm_mangrove),
+            sheltered * mud * gentle * green * warm_mangrove,
             warm_reef * (1.0 - sediment) * wide.max(0.3) * reef_life,
             ice * smooth(0.0, 0.5, rise / p.cliff_rise_m + 0.3),
         ];

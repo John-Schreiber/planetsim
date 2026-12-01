@@ -389,6 +389,20 @@ knobs! {
     "life.loss_pressure": evolution.loss_pressure, "", [1e-6, 100.0], Life, "Pressure that halves the chance of losing a trait.";
     "life.disease": evolution.disease_per_myr, "1/Myr", [0.0, 100.0], Life, "Disease mortality of a lineage that holds all of its habitat's biomass in a region.";
     "life.disease_exponent": evolution.disease_exponent, "", [0.0, 10.0], Life, "How sharply disease falls with a lineage's share of its region.";
+    // ---------------------------------------------------------------- Coast
+    "coast.wave_wind": coast.wave_wind_m_s, "m/s", [0.1, 100.0], Surface, "Onshore wind over open water that counts as high wave energy.";
+    "coast.fetch_rings": coast.fetch_rings, "rings", [1.0, 10.0], Surface, "Neighbour rings searched for open water upwind (fetch).";
+    "coast.sediment_discharge": coast.sediment_discharge_m3_yr, "m³/yr", [1.0e6, 1.0e14], Surface, "River discharge at the shore that counts as a big sediment supply.";
+    "coast.sediment_relief": coast.sediment_relief_m, "m", [1.0, 10000.0], Surface, "Relief at which drained land counts as fully erodible.";
+    "coast.cliff_rise": coast.cliff_rise_m, "m per 60 km", [1.0, 10000.0], Surface, "Rise behind the shore that counts as steep (cliffs).";
+    "coast.shelf_depth": coast.shelf_depth_m, "m", [1.0, 2000.0], Surface, "Depth of the continental shelf edge.";
+    "coast.wide_shelf": coast.wide_shelf_km, "km", [1.0, 2000.0], Surface, "Shelf width that counts as wide (barrier islands, big tides).";
+    "coast.tide": coast.tide_m, "m", [0.0, 50.0], Surface, "Mean tidal range on a narrow shelf (the moon sets this).";
+    "coast.big_tide": coast.big_tide_m, "m", [0.1, 50.0], Surface, "Tidal range that counts as big (tidal flats).";
+    "coast.dune_dry": coast.dune_dry_m_yr, "m/yr", [0.0, 10.0], Surface, "Rain below which dunes form behind beaches.";
+    "coast.mangrove_min": coast.mangrove_min_c, "°C", [-50.0, 60.0], Surface, "Coldest water mangroves tolerate.";
+    "coast.reef_min": coast.reef_min_c, "°C", [-50.0, 60.0], Surface, "Coldest water reefs tolerate.";
+    "coast.ice": coast.ice_c, "°C", [-80.0, 20.0], Surface, "Air temperature below which coasts are ice.";
     "numerics.climate_iterations": climate.iterations_per_step, "", [1.0, 500.0], Numerics, "Moisture iterations per climate update.";
     "numerics.climate_spinup": climate.spinup_iterations, "", [0.0, 5000.0], Numerics, "Moisture iterations at planet creation.";
 }

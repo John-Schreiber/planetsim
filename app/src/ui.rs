@@ -457,7 +457,7 @@ pub fn update_ui(
                 let keys = [
                     ("space", "pause"),
                     ("[ ]", "speed"),
-                    ("1-6", "layers"),
+                    ("1-7", "layers"),
                     ("RCTSPWBVN", "knobs (Shift lowers)"),
                     ("I", "impact (Shift comet)"),
                     ("F", "wind/currents"),

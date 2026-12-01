@@ -24,6 +24,10 @@ pub enum Layer {
     /// Nutrients: soil fertility on land (brown → green), sea fertility in
     /// the ocean (deep blue → cyan).
     Fertility,
+    /// Coasts: each shoreline cell coloured by its coast type (sand, dunes,
+    /// barrier islands, cliffs, delta, tidal flats, marsh, mangroves, reef,
+    /// ice); land and sea dimmed.
+    Coast,
     /// Life: each region tinted by its most abundant lineage (land and sea
     /// separately), brighter where life is dense. Barren ground is grey.
     Life,
@@ -62,6 +66,38 @@ fn life_palette(world: &World) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
         mix(dark, hue, k)
     };
     ((0..n).map(|r| colour(r, 1)).collect(), (0..n).map(|r| colour(r, 0)).collect())
+}
+
+/// Coast layer colour: the coast type on the shore, dim land and sea away
+/// from it.
+fn coast_color(world: &World, i: usize, land: bool) -> [f64; 3] {
+    use crate::coast::CoastType as C;
+    let kind = world.coast.kind.get(i).copied().unwrap_or(0);
+    let c = |t: C| t as u8 == kind;
+    if kind == 0 {
+        return if land { [70.0, 66.0, 58.0] } else { [16.0, 24.0, 40.0] };
+    }
+    if c(C::Beach) {
+        [235.0, 215.0, 150.0]
+    } else if c(C::Dunes) {
+        [250.0, 235.0, 185.0]
+    } else if c(C::Barrier) {
+        [240.0, 190.0, 90.0]
+    } else if c(C::Cliff) {
+        [120.0, 105.0, 100.0]
+    } else if c(C::Delta) {
+        [150.0, 100.0, 50.0]
+    } else if c(C::TidalFlat) {
+        [150.0, 135.0, 110.0]
+    } else if c(C::Marsh) {
+        [130.0, 150.0, 70.0]
+    } else if c(C::Mangrove) {
+        [40.0, 110.0, 50.0]
+    } else if c(C::Reef) {
+        [240.0, 110.0, 150.0]
+    } else {
+        [225.0, 240.0, 250.0]
+    }
 }
 
 /// A stable, saturated colour per tree node.
@@ -213,6 +249,7 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
                     if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.3) }
                 }
                 Layer::Fertility => fertility_color(world, land, world.soil_fertility[i], world.sea_fertility[i]),
+                Layer::Coast => coast_color(world, i, land),
                 Layer::Life => {
                     let (on_land, at_sea) = palette.as_ref().expect("built for this layer");
                     let r = world.life.owner[i] as usize;
@@ -311,6 +348,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                     let c = ramp(&TEMP, s.of(&climate.temperature_c));
                     if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.3), 1.0) }
                 }
+                Layer::Coast => (coast_color(world, s.nearest(), land), if land { land_shade } else { 1.0 }),
                 Layer::Fertility => {
                     let c = fertility_color(world, land, s.of(&world.soil_fertility), s.of(&world.sea_fertility));
                     (c, if land { land_shade } else { 1.0 })

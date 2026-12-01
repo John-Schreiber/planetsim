@@ -52,7 +52,7 @@ Press **H** in the window to show or hide the key list.
 | O | auto-rotate on/off |
 | D | day/night lighting on/off |
 | − / = | less / more relief exaggeration |
-| 1–6 | layer: terrain, rain, temperature, plates, fertility, life |
+| 1–7 | layer: terrain, rain, temperature, plates, fertility, life, coasts |
 | F | flow particles: off → wind → ocean currents |
 | Tab | tree of life |
 | K | knobs panel |

@@ -333,6 +333,7 @@ fn controls(
         (KeyCode::Digit4, Layer::Plates),
         (KeyCode::Digit5, Layer::Fertility),
         (KeyCode::Digit6, Layer::Life),
+        (KeyCode::Digit7, Layer::Coast),
     ] {
         if keys.just_pressed(key) {
             send(Command::Layer(layer));

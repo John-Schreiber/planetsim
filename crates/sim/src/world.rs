@@ -76,6 +76,9 @@ pub struct Params {
     pub impacts: ImpactParams,
     pub geochem: GeochemParams,
     pub evolution: EvolutionParams,
+    /// Coast classification thresholds (older saves predate them).
+    #[serde(default)]
+    pub coast: crate::coast::CoastParams,
     /// Stream-power erodibility K in E = K q^m S (q in m³/yr).
     pub k_fluvial: f64,
     pub m_exp: f64,
@@ -131,6 +134,7 @@ impl Default for Params {
             impacts: ImpactParams::default(),
             geochem: GeochemParams::default(),
             evolution: EvolutionParams::default(),
+            coast: crate::coast::CoastParams::default(),
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
@@ -258,6 +262,10 @@ pub struct World {
     /// Stream-power erodibility relative to bare rock, per cell (roots
     /// protect, burrowers loosen).
     pub erodibility: Vec<f64>,
+    /// Coast type per shoreline cell, from the climate, rivers and relief.
+    /// Derived, so not saved: it is recomputed with the next climate update.
+    #[serde(skip)]
+    pub coast: crate::coast::Coast,
 }
 
 use crate::noise::smoothstep;
@@ -409,6 +417,7 @@ impl World {
             life,
             climate_region,
             erodibility: vec![1.0; n],
+            coast: crate::coast::Coast::default(),
         };
         world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
@@ -427,7 +436,26 @@ impl World {
         world.update_fertility();
         world.update_erodibility();
         world.route();
+        world.update_coast();
         world
+    }
+
+    /// Reclassify the shoreline from the current climate, rivers and relief.
+    pub fn update_coast(&mut self) {
+        let input = crate::coast::CoastInputs {
+            mesh: &self.mesh,
+            elevation: &self.elevation,
+            sea: self.params.sea_level_m,
+            radius_m: self.params.radius_m,
+            wind: &self.climate.wind,
+            temperature_c: &self.climate.temperature_c,
+            precip_m_yr: &self.climate.precip_m_yr,
+            discharge: &self.flow.discharge,
+            receiver: &self.flow.receiver,
+            vegetation: &self.climate.vegetation,
+            reef_life: None,
+        };
+        self.coast = crate::coast::classify(&self.params.coast, &input);
     }
 
     /// Hydrothermal activity per cell: spreading ridges and arcs.
@@ -727,6 +755,7 @@ impl World {
             self.update_fertility();
             lap(&mut timings.climate);
             self.evolve(interval_yr);
+            self.update_coast();
             lap(&mut timings.life);
         }
         lap(&mut timings.climate);
