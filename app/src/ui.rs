@@ -296,8 +296,9 @@ pub fn update_ui(
                 if f.paused {
                     sp.push(("  PAUSED".into(), err()));
                 }
-                sp.push((format!("   {:.1} Myr/s", f.steps_per_sec * 0.1), fg()));
-                sp.push((format!(" ({:.0} steps/s ×{})", f.steps_per_sec, f.batch), dim()));
+                let target = if f.target_myr_s.is_infinite() { "max".to_string() } else { sig(f.target_myr_s) };
+                sp.push((format!("   {:.2} Myr/s", f.steps_per_sec * 0.1), fg()));
+                sp.push((format!(" (target {target}, {:.0} steps/s)", f.steps_per_sec), dim()));
                 sp.push((format!("   {:?}", f.layer), bright()));
                 sp.push((format!("   seed {}", f.seed), dim()));
                 sp.push((if day.on { "   day/night".into() } else { "   lit".into() }, dim()));

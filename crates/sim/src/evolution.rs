@@ -153,6 +153,21 @@ pub struct EvolutionParams {
     pub erosion_protection: f64,
     /// Erodibility increase where burrowers are dense.
     pub burrow_erodibility: f64,
+    /// Capacity of woody (lignin) land plants relative to soft ones: they
+    /// grow tall and shade out the rest.
+    pub lignin_gain: f64,
+    /// Decomposers' food per unit of wood density, relative to living prey.
+    pub wood_food: f64,
+    /// How hard decomposers clear wood: undecayed share = exp(−this ×
+    /// decomposer density / wood density).
+    pub decay_strength: f64,
+    /// Extra carbon burial at full cover of undecayed wood (coal), relative
+    /// to weathering.
+    pub wood_burial: f64,
+    /// Steady oxygen per unit of global undecayed wood (burial frees O2), bar.
+    pub o2_per_coal: f64,
+    /// Capacity of tool users relative to others (niche construction).
+    pub tool_gain: f64,
 }
 
 impl Default for EvolutionParams {
@@ -214,13 +229,19 @@ impl Default for EvolutionParams {
             shell_burial: 0.5,
             erosion_protection: 0.6,
             burrow_erodibility: 0.5,
+            lignin_gain: 1.3,
+            wood_food: 1.0,
+            decay_strength: 20.0,
+            wood_burial: 0.6,
+            o2_per_coal: 0.3,
+            tool_gain: 1.4,
         }
     }
 }
 
 // ------------------------------------------------------------ innovations
 
-pub const INNOVATIONS: usize = 16;
+pub const INNOVATIONS: usize = 19;
 
 /// Indices into the hidden innovation tree.
 pub mod innov {
@@ -240,6 +261,9 @@ pub mod innov {
     pub const FLIGHT: usize = 13;
     pub const BURROWING: usize = 14;
     pub const SPORES: usize = 15;
+    pub const LIGNIN: usize = 16;
+    pub const LIGNIN_DECAY: usize = 17;
+    pub const TOOL_USE: usize = 18;
 }
 use innov::*;
 
@@ -274,6 +298,14 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
     InnovationSpec { name: "flight", requires: bit(MULTICELLULAR) | bit(DESICCATION), upkeep: 0.85, transferable: false },
     InnovationSpec { name: "burrowing", requires: bit(MULTICELLULAR), upkeep: 0.95, transferable: true },
     InnovationSpec { name: "spores and seeds", requires: bit(ROOTS), upkeep: 0.97, transferable: true },
+    InnovationSpec { name: "lignin (wood)", requires: bit(ROOTS), upkeep: 0.95, transferable: true },
+    InnovationSpec { name: "lignin decay", requires: 0, upkeep: 0.97, transferable: true },
+    InnovationSpec {
+        name: "tool use",
+        requires: bit(MULTICELLULAR) | bit(DESICCATION),
+        upkeep: 0.85,
+        transferable: false,
+    },
 ];
 
 // ---------------------------------------------------------------- lineage
@@ -351,6 +383,7 @@ impl Lineage {
             Energy::Chemo if self.has(METHANOGENESIS) => "methane-making",
             Energy::Chemo => "rock-eating",
             Energy::Photo => "sun-feeding",
+            Energy::Hetero if self.has(LIGNIN_DECAY) => "wood-rotting",
             Energy::Hetero if self.has(MULTICELLULAR) => "predatory",
             Energy::Hetero => "grazing",
         };
@@ -360,6 +393,10 @@ impl Lineage {
             ["film", "mat", "bloom", "lattice"][quadrant(self.form[0], self.form[1])].to_string()
         } else if self.has(FLIGHT) {
             "glider".into()
+        } else if self.has(TOOL_USE) {
+            "toolmaker".into()
+        } else if self.energy == Energy::Photo && self.has(LIGNIN) {
+            ["tree", "spire", "canopy", "thicket"][quadrant(self.form[0], self.form[2])].into()
         } else if self.energy == Energy::Photo && self.has(ROOTS) {
             ["frond", "tower", "creeper", "cushion"][quadrant(self.form[0], self.form[2])].into()
         } else if self.has(BURROWING) {
@@ -477,6 +514,11 @@ pub struct LifeTotals {
     pub oxygenic: f64,
     pub methanogens: f64,
     pub shells: f64,
+    /// Woody land plants, and the part of them left undecayed (coal).
+    pub wood: f64,
+    pub coal: f64,
+    /// Tool users.
+    pub tool_users: f64,
     pub alive: usize,
     pub discovered: u32,
 }
@@ -504,6 +546,9 @@ pub struct Evolution {
     pub rock: Vec<f64>,
     pub burrow: Vec<f64>,
     pub albedo: Vec<f64>,
+    /// Wood density and its undecayed share per region.
+    pub wood: Vec<f64>,
+    pub undecayed: Vec<f64>,
     consonants: Vec<&'static str>,
     vowels: Vec<&'static str>,
     rng: Rng,
@@ -551,6 +596,8 @@ impl Evolution {
             rock: vec![0.0; n],
             burrow: vec![0.0; n],
             albedo: vec![0.0; n],
+            wood: vec![0.0; n],
+            undecayed: vec![0.0; n],
             consonants,
             vowels,
             rng,
@@ -639,7 +686,7 @@ impl Evolution {
             // Start at capacity alone; competition settles the rest.
             let food = [1.0, 0.5];
             for r in 0..self.mesh.len() {
-                l.pop[r] = capacity(p, &l, &self.env[r], env.o2_bar, food, [0.0; 2]) as f32;
+                l.pop[r] = capacity(p, &l, &self.env[r], env.o2_bar, food, [0.0; 2], 0.0) as f32;
             }
             self.lineages.push(l);
         }
@@ -808,6 +855,7 @@ impl Evolution {
             let rate = p.jump_per_myr
                 * l.dispersal
                 * if l.has(FLIGHT) { p.flight_jump_factor } else { 1.0 }
+                * if l.has(TOOL_USE) { 3.0 } else { 1.0 }
                 * if l.has(SPORES) { 3.0 } else { 1.0 };
             if self.rng.f64() >= 1.0 - (-rate * dt).exp() {
                 continue;
@@ -861,6 +909,8 @@ impl Evolution {
         let phi = 1.0 - (-p.growth_per_myr * dt).exp();
         let lineages = &self.lineages;
         let envs = &self.env;
+        let wood = &self.wood;
+        let undecayed = &self.undecayed;
         let area = &self.area;
         // Per region: (lineage, new density, pressure sample).
         let results: Vec<Vec<(u16, f32, Sample)>> = present
@@ -877,7 +927,7 @@ impl Evolution {
                         _ => prod[l.habitat as usize] += x,
                     }
                 }
-                let k: Vec<f64> = list.iter().map(|&li| capacity(p, &lineages[li as usize], e, o2, prod, het)).collect();
+                let k: Vec<f64> = list.iter().map(|&li| capacity(p, &lineages[li as usize], e, o2, prod, het, wood[r])).collect();
                 list.iter()
                     .enumerate()
                     .map(|(a, &li)| {
@@ -901,6 +951,7 @@ impl Evolution {
                         let share = |h: usize| if prod[h] + het[h] > 0.0 { het[h] / (prod[h] + het[h]) } else { 0.0 };
                         let sample = Sample {
                             w,
+                            wood: undecayed[r],
                             temp: e.temp_c,
                             crowd,
                             cold: ((5.0 - e.temp_c) / 15.0).max(0.0),
@@ -972,6 +1023,14 @@ impl Evolution {
                     FLIGHT => if land && multi { s.crowd + s.predation } else { 0.0 },
                     BURROWING => if multi { s.predation + 0.3 * s.cold } else { 0.0 },
                     SPORES => if land && photo { s.arid * 2.0 } else { 0.0 },
+                    // Light is the contested resource once land is green.
+                    LIGNIN => if land && photo { s.crowd * 2.0 } else { 0.0 },
+                    // Dead wood piling up is food nobody can eat yet.
+                    LIGNIN_DECAY => if land && l.energy == Energy::Hetero { s.wood * 6.0 } else { 0.0 },
+                    TOOL_USE => {
+                        // Rare: big brains are a long shot even under pressure.
+                        if land && multi && l.energy == Energy::Hetero { 0.08 * (s.crowd + s.predation + 0.5 * s.cold) } else { 0.0 }
+                    }
                     _ => 0.0,
                 };
                 if pressure > 0.0 {
@@ -1025,6 +1084,7 @@ impl Evolution {
             REFLECTIVE => d.pigment = 0.8,
             ANTIFREEZE => d.t_tol *= 1.3,
             SPORES => d.water_need *= 0.5,
+            TOOL_USE => d.dispersal *= 2.0,
             FLIGHT => d.dispersal *= 3.0,
             METHANOGENESIS => d.energy = Energy::Chemo,
             _ => {}
@@ -1044,6 +1104,12 @@ impl Evolution {
         }
         if k == DESICCATION && first {
             self.event(EventKind::Milestone, Some(d.node), format!("first life on land: {}", d.name));
+        }
+        if k == LIGNIN && first {
+            self.event(EventKind::Milestone, Some(d.node), format!("first forests: {}", d.name));
+        }
+        if k == TOOL_USE && first {
+            self.event(EventKind::Milestone, Some(d.node), format!("first tool users: {}", d.name));
         }
         self.lineages.push(d);
     }
@@ -1296,6 +1362,7 @@ impl Evolution {
     fn feedbacks(&mut self, p: &EvolutionParams) {
         let n = self.mesh.len();
         let (mut cover, mut rock, mut burrow, mut albedo) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+        let (mut wood, mut decomposers) = (vec![0.0; n], vec![0.0; n]);
         let mut t = LifeTotals::default();
         let total_area = 4.0 * std::f64::consts::PI;
         for l in &self.lineages {
@@ -1315,6 +1382,15 @@ impl Evolution {
                     }
                     if l.has(ROCK_DISSOLVING) {
                         rock[r] += x;
+                    }
+                    if photo && l.has(LIGNIN) {
+                        wood[r] += x;
+                    }
+                    if l.has(LIGNIN_DECAY) {
+                        decomposers[r] += x;
+                    }
+                    if l.has(TOOL_USE) {
+                        t.tool_users += x * a;
                     }
                 }
                 if photo {
@@ -1341,6 +1417,19 @@ impl Evolution {
             burrow[r] = 1.0 - (-2.0 * burrow[r]).exp();
             albedo[r] = (p.pigment_albedo * albedo[r]).clamp(-0.2, 0.2);
         }
+        // Wood nobody can digest is buried: coal.
+        let mut undecayed = vec![0.0; n];
+        for r in 0..n {
+            if wood[r] > 0.0 {
+                let left = (-p.decay_strength * decomposers[r] / wood[r].max(1e-9)).exp();
+                undecayed[r] = left;
+                let a = self.area[r] / total_area;
+                t.wood += wood[r] * a;
+                t.coal += wood[r] * left * a;
+            }
+        }
+        self.wood = wood;
+        self.undecayed = undecayed;
         t.alive = self.lineages.len();
         t.discovered = self.discovered.count_ones();
         self.cover = cover;
@@ -1451,7 +1540,8 @@ impl Evolution {
 
 /// Carrying capacity of lineage `l` in a region with producer and consumer
 /// densities `prod`, `het` (by habitat).
-fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2]) -> f64 {
+#[allow(clippy::too_many_arguments)]
+fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
     let h = l.habitat as usize;
     let room = match l.habitat {
         Habitat::Sea => 1.0 - e.land,
@@ -1489,12 +1579,17 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
             if l.habitat == Habitat::Land && !l.has(ROOTS) {
                 y *= p.mat_yield;
             }
+            if l.habitat == Habitat::Land && l.has(LIGNIN) {
+                y *= p.lignin_gain;
+            }
             y
         }
         Energy::Hetero => {
             let breath = if l.has(RESPIRATION) { 1.0 + o2_ratio } else { 1.0 };
             let soil = if l.has(BURROWING) { 1.2 } else { 1.0 };
-            p.trophic_efficiency * prod[h] * breath * soil
+            // Decomposers that can break down lignin also eat wood.
+            let rot = if l.habitat == Habitat::Land && l.has(LIGNIN_DECAY) { p.wood_food * wood } else { 0.0 };
+            p.trophic_efficiency * (prod[h] + rot) * breath * soil
         }
     };
     let rock = if l.has(ROCK_DISSOLVING) { 1.0 + 0.5 * (1.0 - fert) } else { 1.0 };
@@ -1518,7 +1613,8 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
         }
     }
     let form = if l.converged.is_some() { 1.0 + p.attractor_bonus } else { 1.0 };
-    (resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
+    let tools = if l.has(TOOL_USE) { p.tool_gain } else { 1.0 };
+    (tools * resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
 }
 
 /// Niche overlap: thermal niches compared as Gaussians.
@@ -1533,6 +1629,7 @@ fn overlap(a: &Lineage, b: &Lineage) -> f64 {
 #[derive(Clone, Copy, Default)]
 struct Sample {
     w: f64,
+    wood: f64,
     temp: f64,
     crowd: f64,
     cold: f64,
@@ -1548,6 +1645,7 @@ struct Sample {
 #[derive(Clone, Copy, Default)]
 struct Pressures {
     w: f64,
+    wood: f64,
     temp: f64,
     crowd: f64,
     cold: f64,
@@ -1563,6 +1661,7 @@ impl Pressures {
     fn add(&mut self, s: &Sample) {
         let w = s.w;
         self.w += w;
+        self.wood += w * s.wood;
         self.temp += w * s.temp;
         self.crowd += w * s.crowd;
         self.cold += w * s.cold;
@@ -1581,6 +1680,7 @@ impl Pressures {
         let w = self.w;
         for x in [
             &mut self.temp,
+            &mut self.wood,
             &mut self.crowd,
             &mut self.cold,
             &mut self.heat,
@@ -1701,7 +1801,7 @@ mod tests {
         let anaerobe = lineage(&mut evo, Habitat::Sea, Energy::Chemo, 0);
         let aerobe = lineage(&mut evo, Habitat::Sea, Energy::Chemo, bit(RESPIRATION));
         let complex = lineage(&mut evo, Habitat::Sea, Energy::Chemo, bit(RESPIRATION) | bit(MULTICELLULAR));
-        let k = |l: &Lineage, o2| capacity(&p, l, &e, o2, [0.0; 2], [0.0; 2]);
+        let k = |l: &Lineage, o2| capacity(&p, l, &e, o2, [0.0; 2], [0.0; 2], 0.0);
         assert!(k(&anaerobe, 0.21) < 0.3 * k(&anaerobe, 0.0));
         assert!(k(&aerobe, 0.21) > 0.9 * k(&aerobe, 0.0));
         assert!(k(&complex, 0.0) == 0.0 && k(&complex, 0.21) > 0.0);

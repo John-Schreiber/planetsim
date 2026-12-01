@@ -353,7 +353,7 @@ Evolution is mostly logic, not per-cell maths:
   (ridges, arcs, plumes) and its plate.
 - **Lineages** (up to 240 alive) have a habitat (sea or land), an energy
   source (chemical, light or other life), a thermal niche, water need,
-  dispersal, pigment, a hidden 4-D body-plan vector, and 16 innovations.
+  dispersal, pigment, a hidden 4-D body-plan vector, and 19 innovations.
   Each has a density in every region.
 - **Ecology:** capacity comes from the energy source:
   - vents and rock for chemical life;
@@ -399,6 +399,16 @@ Evolution is mostly logic, not per-cell maths:
     continents are dusty, bright and erode faster.
   - Pigment changes albedo, rock-dissolving life speeds weathering, shelled
     sea life buries carbon, and burrowers raise erodibility.
+- **Wood and coal.** Lignin (wood) lets land plants grow tall and shade
+  out soft ones (crowding for light is the pressure). Wood that nothing
+  can digest is buried as coal: a carbon sink that cools the planet and
+  leaves oxygen behind. Lignin decay (the pressure is wood piling up in a
+  decomposer's range) lets decomposers eat wood and closes the sink. In
+  seed 2 at level 5, forests appeared at 2.5 Myr, coal burial drew CO2
+  from 280 to about 120 ppm and raised O2 to 0.27 bar, and burial
+  collapsed once decomposers spread (~35–110 Myr): a Carboniferous.
+- **Tool use** (land animals, rare): ×1.4 capacity (niche construction)
+  and wider founder jumps. A seed for later civilization play.
 - **Starting biosphere** (`life.start`): 0 lifeless, 1 primordial (one vent
   chemotroph in anoxic air), 2 modern (the default: plankton, land plants,
   grazers, vent microbes).

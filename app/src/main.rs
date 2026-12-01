@@ -9,7 +9,7 @@
 //!
 //! Controls
 //!   drag: rotate · scroll: zoom · Z/Home: reset view · O: auto-rotate · D: day/night · H: help · Tab: tree of life
-//!   space: pause · [ ]: slower / faster
+//!   space: pause · [ ]: halve / double game speed (starts at 1 Myr/s; past 64 = max)
 //!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility · 6 life
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
 //!   P plume rate · W ocean water · B bombardment rate · V mantle vigor ·
@@ -68,7 +68,8 @@ pub struct Frame {
     stats: sim::Stats,
     plates: usize,
     steps_per_sec: f64,
-    batch: u32,
+    /// Target game speed, Myr per second (infinite = as fast as it runs).
+    target_myr_s: f64,
     paused: bool,
     layer: Layer,
     knobs: Vec<(&'static str, f64)>,
@@ -169,10 +170,20 @@ const SHOWN_KNOBS: [&str; 7] = [
     "planet.impact_rate",
 ];
 
+/// Starting game speed, Myr per second.
+const DEFAULT_MYR_PER_S: f64 = 1.0;
+const MIN_TARGET_MYR_S: f64 = 0.05;
+/// Doubling past this runs unthrottled.
+const MAX_TARGET_MYR_S: f64 = 64.0;
+
 fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
     let mut world = World::new(level, seed, Params::default());
     let dt = 1e5;
-    let (mut paused, mut batch, mut layer) = (false, 1u32, Layer::Terrain);
+    let (mut paused, mut layer) = (false, Layer::Terrain);
+    // Game speed: simulated time per real second. The physics step stays
+    // `dt`; the loop runs steps as they fall due.
+    let mut target_myr_s = DEFAULT_MYR_PER_S;
+    let (mut due, mut clock) = (0.0f64, Instant::now());
     let mut show_tree = false;
     let (mut last_publish, mut rate_clock, mut rate_steps, mut steps_per_sec) =
         (Instant::now() - Duration::from_secs(1), Instant::now(), 0u32, 0.0);
@@ -184,7 +195,14 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                     dirty = true;
                     match cmd {
                         Command::TogglePause => paused = !paused,
-                        Command::Speed(f) => batch = ((batch as f64 * f).round() as u32).clamp(1, 64),
+                        Command::Speed(f) => {
+                            target_myr_s = if target_myr_s.is_infinite() {
+                                if f < 1.0 { MAX_TARGET_MYR_S } else { f64::INFINITY }
+                            } else {
+                                let t = (target_myr_s * f).max(MIN_TARGET_MYR_S);
+                                if t > MAX_TARGET_MYR_S { f64::INFINITY } else { t }
+                            };
+                        }
                         Command::Layer(l) => layer = l,
                         Command::Knob(key, op) => {
                             let Some(k) = sim::knobs::KNOBS.iter().find(|k| k.key == key) else { continue };
@@ -219,13 +237,26 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
+        let now = Instant::now();
+        let elapsed = (now - clock).as_secs_f64();
+        clock = now;
         if paused {
+            due = 0.0;
             thread::sleep(Duration::from_millis(15));
+        } else if target_myr_s.is_infinite() {
+            world.step(dt);
+            rate_steps += 1;
         } else {
-            for _ in 0..batch {
+            // Never bank more than a few steps, so a slow frame doesn't
+            // trigger a burst to catch up.
+            due = (due + target_myr_s * 1e6 / dt * elapsed).min(4.0);
+            if due >= 1.0 {
                 world.step(dt);
+                due -= 1.0;
+                rate_steps += 1;
+            } else {
+                thread::sleep(Duration::from_millis(2));
             }
-            rate_steps += batch;
         }
         if rate_clock.elapsed() >= Duration::from_secs(1) {
             steps_per_sec = rate_steps as f64 / rate_clock.elapsed().as_secs_f64();
@@ -242,7 +273,7 @@ fn run_sim(level: u32, mut seed: u32, rx: mpsc::Receiver<Command>, out: Arc<Mute
                 stats: world.stats(),
                 plates: world.plates.active_plates(),
                 steps_per_sec,
-                batch,
+                target_myr_s,
                 paused,
                 layer,
                 knobs: SHOWN_KNOBS.iter().map(|&k| (k, world.params.knob(k).unwrap_or(f64::NAN))).collect(),

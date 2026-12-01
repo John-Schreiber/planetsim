@@ -430,7 +430,8 @@ impl World {
         let t = self.life.totals;
         let c = ep.coupling.clamp(0.0, 1.0);
         let cp = &mut self.params.climate;
-        let o2_target = ep.o2_bar_per_biomass * t.oxygenic;
+        // Buried wood leaves its oxygen behind.
+        let o2_target = ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal;
         let frac = 1.0 - (-dt_yr / 1e6 / ep.o2_residence_myr.max(1e-6)).exp();
         cp.o2_bar = (cp.o2_bar + c * (o2_target - cp.o2_bar) * frac).max(0.0);
         let ch4_target = ep.ch4_abiotic_ppm + ep.ch4_ppm_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
@@ -769,7 +770,11 @@ impl World {
         let coupling = ep.coupling.clamp(0.0, 1.0);
         let life_weathering = coupling * ep.rock_weathering;
         // Shelled sea life buries carbonate: an extra sink.
-        let burial = 1.0 + coupling * ep.shell_burial * (1.0 - (-4.0 * self.life.totals.shells).exp());
+        // ... and undecayed wood is buried as coal.
+        let lt = self.life.totals;
+        let burial = 1.0
+            + coupling * ep.shell_burial * (1.0 - (-4.0 * lt.shells).exp())
+            + coupling * ep.wood_burial * (1.0 - (-4.0 * lt.coal).exp());
         let weathering: f64 = (0..self.mesh.len())
             .into_par_iter()
             .filter(|&i| self.elevation[i] > sea && c.temperature_c[i] > ice)

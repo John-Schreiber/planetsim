@@ -23,15 +23,15 @@ fn main() {
     let steps = (myr * 1e6 / dt) as usize;
     let report_every = (steps / 20).max(1);
     println!(
-        "{:>7} {:>5} {:>6} {:>6} {:>7} {:>7} {:>6} {:>6} {:>6} {:>5} {:>5}",
-        "Myr", "T C", "O2 bar", "CH4ppm", "CO2ppm", "biomass", "land", "oxy", "shell", "alive", "found"
+        "{:>7} {:>5} {:>6} {:>6} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5}",
+        "Myr", "T C", "O2 bar", "CH4ppm", "CO2ppm", "biomass", "land", "oxy", "shell", "wood", "coal", "tools", "alive", "found"
     );
     for s in 0..=steps {
         if s % report_every == 0 {
             let t = world.life.totals;
             let c = &world.params.climate;
             println!(
-                "{:7.1} {:5.1} {:6.3} {:6.1} {:7.0} {:7.4} {:6.4} {:6.4} {:6.4} {:5} {:5}",
+                "{:7.1} {:5.1} {:6.3} {:6.1} {:7.0} {:7.4} {:6.4} {:6.4} {:6.4} {:6.4} {:6.4} {:6.4} {:5} {:5}",
                 world.time_yr / 1e6,
                 world.climate.global_mean_c,
                 c.o2_bar,
@@ -41,6 +41,9 @@ fn main() {
                 t.land_biomass,
                 t.oxygenic,
                 t.shells,
+                t.wood,
+                t.coal,
+                t.tool_users,
                 t.alive,
                 t.discovered
             );

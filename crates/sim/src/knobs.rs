@@ -364,6 +364,12 @@ knobs! {
     "life.shell_burial": evolution.shell_burial, "×", [0.0, 100.0], Life, "Extra carbon burial at full shelled sea life.";
     "life.erosion_protection": evolution.erosion_protection, "", [0.0, 1.0], Life, "Erosion reduction under full vegetation.";
     "life.burrow_erodibility": evolution.burrow_erodibility, "×", [0.0, 10.0], Life, "Erodibility increase under dense burrowers.";
+    "life.lignin_gain": evolution.lignin_gain, "×", [0.0, 10.0], Life, "Capacity of woody land plants relative to soft ones.";
+    "life.wood_food": evolution.wood_food, "×", [0.0, 10.0], Life, "Decomposers' food per unit of wood, relative to living prey.";
+    "life.decay_strength": evolution.decay_strength, "", [0.0, 1000.0], Life, "How thoroughly decomposers clear wood.";
+    "life.wood_burial": evolution.wood_burial, "×", [0.0, 100.0], Life, "Extra carbon burial at full cover of undecayed wood (coal).";
+    "life.o2_per_coal": evolution.o2_per_coal, "bar", [0.0, 100.0], Life, "Steady oxygen per unit of undecayed wood.";
+    "life.tool_gain": evolution.tool_gain, "×", [0.0, 10.0], Life, "Capacity of tool users relative to others.";
     "numerics.climate_iterations": climate.iterations_per_step, "", [1.0, 500.0], Numerics, "Moisture iterations per climate update.";
     "numerics.climate_spinup": climate.spinup_iterations, "", [0.0, 5000.0], Numerics, "Moisture iterations at planet creation.";
 }
