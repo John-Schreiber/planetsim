@@ -90,6 +90,10 @@ pub struct EvolutionParams {
     pub attractor_pull: f64,
     /// Capacity bonus for a lineage that has reached an attractor.
     pub attractor_bonus: f64,
+    /// Daughters of a genus older than this found a new genus, Myr.
+    pub genus_span_myr: f64,
+    /// Daughters of a family older than this found a new family, Myr.
+    pub family_span_myr: f64,
     // --- Energy ---
     /// Chemical energy at hydrothermal vents (spreading ridges, arcs, plumes).
     pub vent_energy: f64,
@@ -200,6 +204,8 @@ impl Default for EvolutionParams {
             attractor_capture: 0.9,
             attractor_pull: 0.35,
             attractor_bonus: 0.25,
+            genus_span_myr: 15.0,
+            family_span_myr: 60.0,
             vent_energy: 1.0,
             rock_energy: 0.04,
             methanogen_energy: 0.15,
@@ -279,34 +285,60 @@ pub struct InnovationSpec {
     pub upkeep: f64,
     /// Can spread between lineages by transfer (body-plan shifts cannot).
     pub transferable: bool,
+    /// The taxon rank a lineage founded by this innovation starts: major
+    /// transitions found an order, the rest a family.
+    pub founds: Rank,
 }
 
+const fn spec(name: &'static str, requires: u32, upkeep: f64, transferable: bool, founds: Rank) -> InnovationSpec {
+    InnovationSpec { name, requires, upkeep, transferable, founds }
+}
+
+use Rank::{Family as FAM, Order as ORD};
+
 pub const TREE: [InnovationSpec; INNOVATIONS] = [
-    InnovationSpec { name: "photosynthesis", requires: 0, upkeep: 1.0, transferable: false },
-    InnovationSpec { name: "oxygenic photosynthesis", requires: bit(PHOTOSYNTHESIS), upkeep: 1.0, transferable: true },
-    InnovationSpec { name: "oxygen respiration", requires: 0, upkeep: 0.97, transferable: true },
-    InnovationSpec { name: "predation", requires: 0, upkeep: 1.0, transferable: false },
-    InnovationSpec { name: "multicellularity", requires: bit(RESPIRATION), upkeep: 0.9, transferable: true },
-    InnovationSpec { name: "hard parts", requires: bit(MULTICELLULAR), upkeep: 0.9, transferable: true },
-    InnovationSpec { name: "desiccation tolerance", requires: 0, upkeep: 0.95, transferable: false },
-    InnovationSpec { name: "roots", requires: bit(DESICCATION) | bit(PHOTOSYNTHESIS), upkeep: 0.95, transferable: true },
-    InnovationSpec { name: "rock-dissolving chemistry", requires: 0, upkeep: 0.95, transferable: true },
-    InnovationSpec { name: "antifreeze", requires: 0, upkeep: 0.95, transferable: true },
-    InnovationSpec { name: "dark pigment", requires: bit(PHOTOSYNTHESIS), upkeep: 0.98, transferable: true },
-    InnovationSpec { name: "reflective coat", requires: bit(PHOTOSYNTHESIS), upkeep: 0.97, transferable: true },
-    InnovationSpec { name: "methanogenesis", requires: 0, upkeep: 1.0, transferable: true },
-    InnovationSpec { name: "flight", requires: bit(MULTICELLULAR) | bit(DESICCATION), upkeep: 0.85, transferable: false },
-    InnovationSpec { name: "burrowing", requires: bit(MULTICELLULAR), upkeep: 0.95, transferable: true },
-    InnovationSpec { name: "spores and seeds", requires: bit(ROOTS), upkeep: 0.97, transferable: true },
-    InnovationSpec { name: "lignin (wood)", requires: bit(ROOTS), upkeep: 0.95, transferable: true },
-    InnovationSpec { name: "lignin decay", requires: 0, upkeep: 0.97, transferable: true },
-    InnovationSpec {
-        name: "tool use",
-        requires: bit(MULTICELLULAR) | bit(DESICCATION),
-        upkeep: 0.85,
-        transferable: false,
-    },
+    spec("photosynthesis", 0, 1.0, false, ORD),
+    spec("oxygenic photosynthesis", bit(PHOTOSYNTHESIS), 1.0, true, FAM),
+    spec("oxygen respiration", 0, 0.97, true, FAM),
+    spec("predation", 0, 1.0, false, ORD),
+    spec("multicellularity", bit(RESPIRATION), 0.9, true, ORD),
+    spec("hard parts", bit(MULTICELLULAR), 0.9, true, FAM),
+    spec("desiccation tolerance", 0, 0.95, false, ORD),
+    spec("roots", bit(DESICCATION) | bit(PHOTOSYNTHESIS), 0.95, true, FAM),
+    spec("rock-dissolving chemistry", 0, 0.95, true, FAM),
+    spec("antifreeze", 0, 0.95, true, FAM),
+    spec("dark pigment", bit(PHOTOSYNTHESIS), 0.98, true, FAM),
+    spec("reflective coat", bit(PHOTOSYNTHESIS), 0.97, true, FAM),
+    spec("methanogenesis", 0, 1.0, true, ORD),
+    spec("flight", bit(MULTICELLULAR) | bit(DESICCATION), 0.85, false, ORD),
+    spec("burrowing", bit(MULTICELLULAR), 0.95, true, FAM),
+    spec("spores and seeds", bit(ROOTS), 0.97, true, FAM),
+    spec("lignin (wood)", bit(ROOTS), 0.95, true, ORD),
+    spec("lignin decay", 0, 0.97, true, FAM),
+    spec("tool use", bit(MULTICELLULAR) | bit(DESICCATION), 0.85, false, ORD),
 ];
+
+// --------------------------------------------------------------- taxonomy
+
+/// Taxon ranks, broadest first. Species are the lineages themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rank {
+    Order,
+    Family,
+    Genus,
+}
+
+/// A named group in the tree of life. Each taxon is founded by one
+/// lineage and takes its name from its founding genus, so names trace
+/// ancestry: genus Vashal → family Vashalidae → order Vashalales.
+#[derive(Clone, Debug)]
+pub struct Taxon {
+    pub rank: Rank,
+    pub name: String,
+    /// The enclosing taxon (genus → family → order); None for orders.
+    pub parent: Option<u32>,
+    pub born_myr: f64,
+}
 
 // ---------------------------------------------------------------- lineage
 
@@ -350,6 +382,9 @@ pub struct Lineage {
     pub pop: Vec<f32>,
     /// Global biomass, fraction of the planet at unit density.
     pub biomass: f64,
+    /// Genus taxon (index into `Evolution::taxa`).
+    pub genus: u32,
+    /// Binomial name: genus and species epithet ("Vashal ornu").
     pub name: String,
 }
 
@@ -421,6 +456,8 @@ pub struct Node {
     pub born_myr: f64,
     pub died_myr: Option<f64>,
     pub name: String,
+    /// Genus taxon of this lineage.
+    pub genus: u32,
 }
 
 pub const ROOT: u32 = u32::MAX;
@@ -550,9 +587,14 @@ pub struct Evolution {
     /// Wood density and its undecayed share per region.
     pub wood: Vec<f64>,
     pub undecayed: Vec<f64>,
+    /// Orders, families and genera.
+    pub taxa: Vec<Taxon>,
     consonants: Vec<&'static str>,
     vowels: Vec<&'static str>,
     rng: Rng,
+    /// Names draw from their own stream, so naming never changes the
+    /// dynamics.
+    name_rng: Rng,
 }
 
 const CONSONANTS: [&str; 20] =
@@ -564,11 +606,12 @@ impl Evolution {
         let mesh = Mesh::icosphere(p.region_level.min(fine.level));
         let owner = fine.pos.par_iter().map(|&x| mesh.nearest_fast(x)).collect();
         let mut rng = Rng::new(seed ^ 0x11fe_5eed);
+        let mut name_rng = Rng::new(seed ^ 0x7a40_0a3e);
         // A phonology per world: names sound alike within a world.
         let mut consonants: Vec<&str> = CONSONANTS.to_vec();
         let mut vowels: Vec<&str> = VOWELS.to_vec();
-        shuffle(&mut consonants, &mut rng);
-        shuffle(&mut vowels, &mut rng);
+        shuffle(&mut consonants, &mut name_rng);
+        shuffle(&mut vowels, &mut name_rng);
         consonants.truncate(9);
         vowels.truncate(4);
         let mut weights = [1.0; INNOVATIONS];
@@ -599,9 +642,11 @@ impl Evolution {
             albedo: vec![0.0; n],
             wood: vec![0.0; n],
             undecayed: vec![0.0; n],
+            taxa: Vec::new(),
             consonants,
             vowels,
             rng,
+            name_rng,
             mesh,
         };
         for _ in 0..p.attractor_count {
@@ -611,8 +656,8 @@ impl Evolution {
                 1 => bit(HARD_PARTS),
                 _ => 0,
             };
-            let stem = evo.genus(2);
-            let name = format!("{}{}", stem.to_lowercase(), ["oid", "id", "ine", "ark"][evo.rng.below(4)]);
+            let stem = evo.word(2);
+            let name = format!("{}{}", stem.to_lowercase(), ["oid", "id", "ine", "ark"][evo.name_rng.below(4)]);
             evo.attractors.push(Attractor { form, requires, name, arrivals: 0 });
         }
         evo
@@ -657,9 +702,10 @@ impl Evolution {
             ],
         };
         for (habitat, energy, innov, t_opt) in founders {
-            let name = self.genus(3);
+            let genus = self.found_taxa(Rank::Order, None, energy);
+            let name = self.binomial(genus);
             let node = self.tree.len() as u32;
-            self.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: name.clone() });
+            self.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: name.clone(), genus });
             let form = [0; 4].map(|_| self.rng.range(-1.0, 1.0));
             let mut l = Lineage {
                 node,
@@ -676,6 +722,7 @@ impl Evolution {
                 radiation: 0.0,
                 pop: vec![0.0; self.mesh.len()],
                 biomass: 0.0,
+                genus,
                 name,
             };
             for k in 0..INNOVATIONS {
@@ -697,26 +744,110 @@ impl Evolution {
         self.feedbacks(p);
     }
 
-    /// Replace the random stream (forecast branches).
+    /// Replace the random streams (forecast branches).
     pub fn reseed(&mut self, seed: u64) {
         self.rng = Rng::new(seed ^ 0x11fe_5eed);
+        self.name_rng = Rng::new(seed ^ 0x7a40_0a3e);
     }
 
-    /// A generated name in this world's phonology.
-    fn genus(&mut self, syllables: usize) -> String {
+    /// A generated word in this world's phonology, capitalized.
+    fn word(&mut self, syllables: usize) -> String {
         let mut s = String::new();
         for _ in 0..syllables {
-            s += self.consonants[self.rng.below(self.consonants.len())];
-            s += self.vowels[self.rng.below(self.vowels.len())];
+            s += self.consonants[self.name_rng.below(self.consonants.len())];
+            s += self.vowels[self.name_rng.below(self.vowels.len())];
         }
-        if self.rng.f64() < 0.5 {
-            s += ["n", "r", "s", "x", "l"][self.rng.below(5)];
+        if self.name_rng.f64() < 0.5 {
+            s += ["n", "r", "s", "x", "l"][self.name_rng.below(5)];
         }
         let mut c = s.chars();
         match c.next() {
             Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
             None => s,
         }
+    }
+
+    /// "Genus epithet" for a new species in `genus`.
+    fn binomial(&mut self, genus: u32) -> String {
+        let syllables = 1 + self.name_rng.below(2);
+        let epithet = self.word(syllables).to_lowercase();
+        format!("{} {epithet}", self.taxa[genus as usize].name)
+    }
+
+    /// Found a new taxon at `rank` and every narrower rank down to a genus,
+    /// under `parent` (the taxon one rank up, None for an order). The new
+    /// family and order take their names from the new genus, with the
+    /// order's ending set by its energy source. Returns the new genus.
+    fn found_taxa(&mut self, rank: Rank, parent: Option<u32>, energy: Energy) -> u32 {
+        let syllables = 2 + self.name_rng.below(2);
+        let stem = self.word(syllables);
+        let born_myr = self.time_myr;
+        let mut parent = parent;
+        for r in [Rank::Order, Rank::Family, Rank::Genus] {
+            if r < rank {
+                continue;
+            }
+            let name = match r {
+                Rank::Order => {
+                    let ending = match energy {
+                        Energy::Photo => "ales",
+                        Energy::Hetero => "ida",
+                        Energy::Chemo => "ota",
+                    };
+                    format!("{stem}{ending}")
+                }
+                Rank::Family => format!("{stem}idae"),
+                Rank::Genus => stem.clone(),
+            };
+            self.taxa.push(Taxon { rank: r, name, parent, born_myr });
+            parent = Some(self.taxa.len() as u32 - 1);
+        }
+        parent.expect("at least a genus")
+    }
+
+    /// The taxon enclosing `genus` at `rank`.
+    pub fn taxon_at(&self, genus: u32, rank: Rank) -> u32 {
+        let mut t = genus;
+        while self.taxa[t as usize].rank > rank {
+            match self.taxa[t as usize].parent {
+                Some(p) => t = p,
+                None => break,
+            }
+        }
+        t
+    }
+
+    /// The genus a daughter of `genus` belongs to. Daughters stay in their
+    /// parent's genus until it is older than `genus_span_myr`; then they
+    /// found a new genus in the same family, or a new family in the same
+    /// order if the family is older than `family_span_myr`. Higher ranks
+    /// come from key innovations (see `InnovationSpec::founds`).
+    fn genus_for_daughter(&mut self, p: &EvolutionParams, genus: u32, energy: Energy) -> u32 {
+        let now = self.time_myr;
+        if now - self.taxa[genus as usize].born_myr <= p.genus_span_myr {
+            return genus;
+        }
+        let family = self.taxon_at(genus, Rank::Family);
+        if now - self.taxa[family as usize].born_myr <= p.family_span_myr {
+            return self.found_taxa(Rank::Genus, Some(family), energy);
+        }
+        let order = self.taxon_at(genus, Rank::Order);
+        self.found_taxa(Rank::Family, Some(order), energy)
+    }
+
+    /// A lineage's description with its place in the taxonomy:
+    /// "Vashal ornu (Vashalales › Vashalidae), a pale sea …".
+    pub fn describe(&self, l: &Lineage) -> String {
+        let d = l.describe(&self.attractors);
+        let rest = d.strip_prefix(l.name.as_str()).unwrap_or(&d);
+        format!("{} ({}){rest}", l.name, self.higher_taxa(l.genus))
+    }
+
+    /// "Order › Family", for descriptions.
+    pub fn higher_taxa(&self, genus: u32) -> String {
+        let f = self.taxon_at(genus, Rank::Family);
+        let o = self.taxon_at(genus, Rank::Order);
+        format!("{} › {}", self.taxa[o as usize].name, self.taxa[f as usize].name)
     }
 
     pub fn region_of(&self, p: V3) -> usize {
@@ -1076,7 +1207,23 @@ impl Evolution {
             self.random_occupied(li, p.occupancy)
         };
         let Some(region) = region else { return };
-        let mut d = self.daughter(p, li, region, 0.3);
+        // A key innovation founds a new order or family, named for the
+        // energy source the founder will have.
+        let energy = match k {
+            PHOTOSYNTHESIS => Energy::Photo,
+            PREDATION => Energy::Hetero,
+            METHANOGENESIS => Energy::Chemo,
+            _ => self.lineages[li].energy,
+        };
+        let founds = TREE[k].founds;
+        let parent = match founds {
+            Rank::Order => None,
+            Rank::Family => Some(self.taxon_at(self.lineages[li].genus, Rank::Order)),
+            Rank::Genus => Some(self.taxon_at(self.lineages[li].genus, Rank::Family)),
+        };
+        let genus = self.found_taxa(founds, parent, energy);
+        let founded = self.taxa[self.taxon_at(genus, founds) as usize].name.clone();
+        let mut d = self.daughter_in(p, li, region, 0.3, Some(genus));
         d.innov |= bit(k);
         d.radiation = 1.0;
         match k {
@@ -1099,11 +1246,12 @@ impl Evolution {
         self.discovered |= bit(k);
         self.origins[k] += 1;
         let what = TREE[k].name;
+        let rank = if founds == Rank::Order { "order" } else { "family" };
         let text = if first {
-            format!("{} evolved {what}: a new branch of life", d.name)
+            format!("{} evolved {what}: a new branch of life, the {rank} {founded}", d.name)
         } else {
             let n = self.origins[k];
-            format!("{} evolved {what} independently (origin {})", d.name, n)
+            format!("{} evolved {what} independently (origin {n}), founding the {rank} {founded}", d.name)
         };
         if first || self.origins[k] <= 5 {
             self.event(EventKind::Innovation, Some(d.node), text);
@@ -1123,11 +1271,21 @@ impl Evolution {
     /// A new lineage budded from `li` in `region`, taking `share` of the
     /// population there, with drifted traits.
     fn daughter(&mut self, p: &EvolutionParams, li: usize, region: usize, share: f32) -> Lineage {
-        let syllables = 2 + self.rng.below(2);
-        let name = self.genus(syllables);
+        self.daughter_in(p, li, region, share, None)
+    }
+
+    /// As `daughter`, placed in `genus` if given; otherwise in the parent's
+    /// genus or a new one by age (`genus_for_daughter`).
+    fn daughter_in(&mut self, p: &EvolutionParams, li: usize, region: usize, share: f32, genus: Option<u32>) -> Lineage {
+        let (parent_genus, energy) = (self.lineages[li].genus, self.lineages[li].energy);
+        let genus = match genus {
+            Some(g) => g,
+            None => self.genus_for_daughter(p, parent_genus, energy),
+        };
+        let name = self.binomial(genus);
         let parent_node = self.lineages[li].node;
         let node = self.tree.len() as u32;
-        self.tree.push(Node { parent: parent_node, born_myr: self.time_myr, died_myr: None, name: name.clone() });
+        self.tree.push(Node { parent: parent_node, born_myr: self.time_myr, died_myr: None, name: name.clone(), genus });
         let local_t = self.env[region].temp_c;
         let g = [0; 8].map(|_| gaussian(&mut self.rng));
         let mut d = self.lineages[li].clone();
@@ -1137,6 +1295,7 @@ impl Evolution {
         parent.pop[region] -= take;
         d.pop[region] = take;
         d.node = node;
+        d.genus = genus;
         d.name = name;
         d.radiation = 0.0;
         // Peripheral populations start adapted to where they split off.
@@ -1737,7 +1896,8 @@ mod tests {
 
     fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: u32) -> Lineage {
         let node = evo.tree.len() as u32;
-        evo.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: "Test".into() });
+        let genus = evo.found_taxa(Rank::Order, None, energy);
+        evo.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: "Test".into(), genus });
         Lineage {
             node,
             habitat,
@@ -1753,8 +1913,49 @@ mod tests {
             radiation: 0.0,
             pop: vec![0.0; evo.mesh.len()],
             biomass: 0.0,
+            genus,
             name: "Test".into(),
         }
+    }
+
+    /// Daughters stay in the genus while it is young; an old genus spawns a
+    /// new genus in the same family; an innovation founds a new order or
+    /// family; names carry the founding stem up the ranks.
+    #[test]
+    fn taxonomy_traces_lineages() {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams::default();
+        let mut l = lineage(&mut evo, Habitat::Sea, Energy::Chemo, 0);
+        let r = 5;
+        l.pop[r] = 1.0;
+        evo.lineages.push(l);
+        let g0 = evo.lineages[0].genus;
+        let fam0 = evo.taxon_at(g0, Rank::Family);
+
+        let young = evo.daughter(&p, 0, r, 0.5);
+        assert_eq!(young.genus, g0, "a young genus keeps its daughters");
+        assert!(young.name.starts_with(&evo.taxa[g0 as usize].name));
+
+        evo.time_myr = p.genus_span_myr + 1.0;
+        let old = evo.daughter(&p, 0, r, 0.5);
+        assert_ne!(old.genus, g0, "an old genus founds a new one");
+        assert_eq!(evo.taxon_at(old.genus, Rank::Family), fam0, "in the same family");
+
+        evo.time_myr = p.family_span_myr + 1.0;
+        let older = evo.daughter(&p, 0, r, 0.5);
+        assert_ne!(evo.taxon_at(older.genus, Rank::Family), fam0, "an old family founds a new one");
+        assert_eq!(evo.taxon_at(older.genus, Rank::Order), evo.taxon_at(g0, Rank::Order));
+
+        // Photosynthesis is a major transition: a new order, named from
+        // its founding genus with the producers' ending.
+        let before = evo.lineages.len();
+        evo.found_with(&p, 0, PHOTOSYNTHESIS);
+        let d = &evo.lineages[before];
+        let order = &evo.taxa[evo.taxon_at(d.genus, Rank::Order) as usize];
+        let genus = &evo.taxa[d.genus as usize];
+        assert_ne!(evo.taxon_at(d.genus, Rank::Order), evo.taxon_at(g0, Rank::Order));
+        assert_eq!(order.name, format!("{}ales", genus.name));
+        assert!(evo.describe(d).contains("idae"), "{}", evo.describe(d));
     }
 
     /// A range cut in two becomes two lineages, each keeping its own half.
@@ -1784,7 +1985,7 @@ mod tests {
     #[test]
     fn divergence_follows_the_tree() {
         let (_, mut evo) = world_like(3);
-        let root = Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: "R".into() };
+        let root = Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: "R".into(), genus: 0 };
         evo.tree = vec![
             root.clone(),
             Node { parent: 0, born_myr: 10.0, ..root.clone() },

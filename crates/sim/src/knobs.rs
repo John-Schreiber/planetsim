@@ -333,6 +333,8 @@ knobs! {
     "life.complex_transfer": evolution.complex_transfer, "×", [0.0, 1.0], Life, "Sharing by multicellular life, relative to microbes.";
     "life.attractors": evolution.attractor_count, "", [0.0, 20.0], Life, "Body-plan attractors per world (at creation).";
     "life.attractor_capture": evolution.attractor_capture, "", [0.0, 5.0], Life, "Body plans this close to an attractor fall toward it.";
+    "life.genus_span": evolution.genus_span_myr, "Myr", [0.0, 1.0e4], Life, "Daughters of a genus older than this found a new genus (naming only).";
+    "life.family_span": evolution.family_span_myr, "Myr", [0.0, 1.0e5], Life, "Daughters of a family older than this found a new family (naming only).";
     "life.attractor_pull": evolution.attractor_pull, "", [0.0, 1.0], Life, "Share of the gap to an attractor closed per speciation.";
     "life.attractor_bonus": evolution.attractor_bonus, "×", [0.0, 5.0], Life, "Capacity bonus for reaching an attractor.";
     "life.vent_energy": evolution.vent_energy, "", [0.0, 100.0], Life, "Chemical energy at hydrothermal vents.";
