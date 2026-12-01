@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::knobs::{KNOBS, KnobError};
+use crate::knobs::{KnobError, all_knobs};
 use crate::mesh::Mesh;
 use crate::raster::{Kind, Raster, RasterError};
 use crate::world::{InitialFields, Params, World};
@@ -291,8 +291,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, width: usize) ->
     write("uplift.tif", &world.uplift)?;
 
     let defaults = Params::default();
-    let knobs = KNOBS
-        .iter()
+    let knobs = all_knobs()
         .filter(|k| k.key != "planet.ocean_volume")
         .filter_map(|k| {
             let v = world.params.knob(k.key)?;
