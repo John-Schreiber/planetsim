@@ -184,6 +184,16 @@ pub struct Stats {
     pub sea_level_m: f64,
 }
 
+/// Per-cell starting fields for a new planet, from the noise generator or a
+/// scenario. Plates, crust age and thickness are derived from elevation.
+#[derive(Clone, Debug, Default)]
+pub struct InitialFields {
+    /// Meters relative to the sea-level datum.
+    pub elevation: Vec<f64>,
+    /// Crustal thickening rate, m/yr.
+    pub uplift: Vec<f64>,
+}
+
 #[derive(Clone)]
 pub struct World {
     pub mesh: Mesh,
@@ -274,6 +284,13 @@ impl World {
     /// A fresh planet: noise continents, ridged starting mountain belts, plates.
     pub fn new(level: u32, seed: u32, params: Params) -> Self {
         let mesh = Mesh::icosphere(level);
+        let fields = Self::noise_fields(&mesh, seed, &params);
+        Self::assemble(mesh, fields, seed, params)
+    }
+
+    /// The generator's starting fields: noise continents with ocean floor
+    /// aged by depth, and ridged mountain belts as uplift.
+    pub fn noise_fields(mesh: &Mesh, seed: u32, params: &Params) -> InitialFields {
         let n = mesh.len();
         let g = &params.generation;
         let continents = Noise::new(seed);
@@ -324,6 +341,19 @@ impl World {
                 g.background_uplift_m_yr + g.belt_uplift_m_yr * belt * belt * land
             })
             .collect();
+        InitialFields { elevation, uplift }
+    }
+
+    /// Build a planet from starting fields on `mesh`: plates, climate
+    /// spin-up, life. Every way of making a world (generator, scenario) ends
+    /// here.
+    pub fn assemble(mesh: Mesh, fields: InitialFields, seed: u32, params: Params) -> Self {
+        let n = mesh.len();
+        let level = mesh.level;
+        let InitialFields { elevation, uplift } = fields;
+        assert_eq!(elevation.len(), n, "elevation has {} cells, mesh has {n}", elevation.len());
+        assert_eq!(uplift.len(), n, "uplift has {} cells, mesh has {n}", uplift.len());
+        let sea = params.sea_level_m;
 
         let r2 = params.radius_m * params.radius_m;
         let area_m2: Vec<f64> = mesh.area.iter().map(|a| a * r2).collect();
