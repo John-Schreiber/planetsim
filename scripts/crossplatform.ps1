@@ -39,9 +39,9 @@ Push-Location $src
 try {
     cargo test --release -p sim 2>&1 | Select-String "test result|FAILED|panicked" | ForEach-Object { "windows: $_" }
     cargo build --release -p sim --example life 2>&1 | Select-Object -Last 1 | Out-Null
-    $lifeArgs = $LifeArgs.Split(" ")
-    $w1 = & .\target\release\examples\life.exe @lifeArgs | Where-Object { $_ -notmatch "wall|share" }
-    $w2 = & .\target\release\examples\life.exe @lifeArgs | Where-Object { $_ -notmatch "wall|share" }
+    $argList = $LifeArgs.Split(" ")
+    $w1 = & .\target\release\examples\life.exe @argList | Where-Object { $_ -notmatch "wall|share" }
+    $w2 = & .\target\release\examples\life.exe @argList | Where-Object { $_ -notmatch "wall|share" }
 } finally {
     Pop-Location
 }
