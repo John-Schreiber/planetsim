@@ -652,11 +652,21 @@ Today a lineage gets a fresh random name at every split (`genus()`), and
 pale vent rock-eating lattice"). Relatives share nothing, and nothing is
 remembered. The goal is life you can read like a bestiary and a history.
 
-- **Names that follow the tree.** Each lineage gets a two-part name in the
-  world's phonology: a clade stem plus its own epithet. Daughters keep the
-  stem; a key innovation, a merger or a long separation founds a new stem.
-  Relatedness becomes visible in the names ("Vashal ornu", "Vashal teki",
-  then "Kerumax" after it leaves the sea).
+- **Names that follow the tree (built, 2026-12-01).** Each lineage has a
+  binomial name, genus plus species epithet ("Vashal ornu"), inside a
+  family and an order (`Evolution::taxa`). Daughters keep their genus
+  until it is older than `life.genus_span` (15 Myr), then found a new
+  genus in the same family; families renew after `life.family_span`
+  (60 Myr). Key innovations found higher ranks: major transitions
+  (photosynthesis, predation, leaving the sea, multicellularity,
+  methanogenesis, flight, wood, tool use) a new order, the rest a new
+  family (`InnovationSpec::founds`). Family and order names come from the
+  founding genus, the order's ending set by its energy source: genus
+  Vashal → family Vashalidae → order Vashalales (producers), Vashalida
+  (consumers) or Vashalota (chemotrophs). Names draw from their own
+  random stream, so naming never changes the dynamics.
+  `Evolution::describe` adds "(order › family)". Mergers will found new
+  taxa the same way once built.
 - **Common names** built from traits in the DF manner: a few prominent
   traits become compounds, with a body word chosen by body plan and diet
   ("glasswing", "ashback strider", "mire lattice", "giant cave crawler",
