@@ -907,6 +907,15 @@ related species share descriptors and differ by the trait that split them:
 
 **3. Generated field-guide entries**
 
+*Status: built (2026-12-01), sim side.* `Evolution::field_guide` in
+`fieldguide.rs`: appearance from the lexicon's English forms, range by
+latitude band, ecology from shared ground (grazes on, hunts, hunted by,
+competes with, reef shelter), history (parent, own events, eras
+outlived), etymology and a Latin diagnosis (*Frons strigosa, tubulosa,
+viridis; margine circinato.*). Classes now sit above orders: many cells,
+land and wood found one (*Sarcozoa*, *Solopsida*). Named places will
+replace latitude bands once they exist.
+
 A small grammar (Tracery-style templates over traits, seeded per lineage)
 replaces the one-line `describe()` with a short entry. It extends the
 bestiary paragraphs above:
@@ -924,6 +933,20 @@ bodies) in the lineage's colour, using the existing raster code. How to
 draw it is in 3b.
 
 **3b. Specimen plates as procedural line art** (from `thoughts/line art.md`)
+
+*Status: first version built (2026-12-01).* `Evolution::plate` in
+`crates/sim/src/plate.rs` (in the sim crate rather than the app, so plates
+render headless; the app only uploads the RGBA): tapered, wobbling
+strokes; SDF shapes with shadow-weighted contours, hatching and
+cross-hatching; off-register wash pooling at edges; laid paper with
+foxing; a ruled double border. Microbes under a lens, L-system producers
+with leaves, roots and spores, and animals as radial stars, coiled shells
+or segmented bilateral bodies with legs, fins, wings, feelers, setae and
+hands. Genus-seeded proportions; converged lineages draw from their
+attractor's form. About 15–45 ms at 256 px; `cargo run --release -p sim
+--example plates` writes PNGs to `out/plates/`. Not yet: labels (the UI
+draws them), extra figure views, texture marks per adjective, plate
+numbering, vignettes.
 
 The plate is the text grammar's picture twin. It works the same way and
 reads the same inputs, so **a name, its description and its drawing
@@ -1067,7 +1090,11 @@ behind the tree and on the time axis.
   positions) with the image. The app hit-tests against it and sends the
   selection back as a `Command`.
 
-**7. Optional: an offline chronicle written by an LLM.** Never in the game
+**7. Optional: an offline chronicle written by an LLM.** *Status: built
+(2026-12-01):* `sim::chronicle::export` (JSON), the `chronicle` example,
+and `scripts/chronicle.py` for any OpenAI-compatible endpoint (llama.cpp
+server by default, `--dry-run` for prompts; about 8k tokens a chapter).
+Forecasts also give milestone odds (`Forecast::milestone_odds`). Never in the game
 loop: a local model needs too much GPU, and the game must stay
 deterministic. At the end of a run, or on demand, the game exports the
 event log, taxa, etymologies and field-guide entries as JSON. A separate
