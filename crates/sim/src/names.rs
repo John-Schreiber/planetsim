@@ -86,7 +86,7 @@ impl View {
         self
     }
 
-    fn has(&self, k: usize) -> bool {
+    pub fn has(&self, k: usize) -> bool {
         self.innov & bit(k) != 0
     }
 }
@@ -480,6 +480,10 @@ fn registers(v: &View) -> [f64; 3] {
 /// A new genus with its family and order names.
 #[derive(Clone, Debug)]
 pub struct GenusName {
+    /// Class from the roots alone ("Lycozoa", "Heliopsida"), and a longer
+    /// form from the genus stem for when the short one is taken.
+    pub class: String,
+    pub class_long: String,
     pub genus: String,
     pub family: String,
     pub order: String,
@@ -571,9 +575,16 @@ pub fn genus(v: &View, key: Option<usize>, style_seed: u64, coined: Option<Strin
         Zoo => "ida",
         _ => "ales",
     };
+    let class_end = match reg {
+        Zoo => "zoa",
+        Bot => "opsida",
+        Micro => "archaea",
+    };
+    let class = capitalize(&(join(class_end) + class_end));
+    let class_long = capitalize(&(base.clone() + class_end));
     let order = capitalize(&(base + order_end));
     etym.push(format!("{} {} '{}'", en.lang.name(), en.lemma, en.gloss));
-    GenusName { genus, family, order, gender: en.gender, etymology: etym.join(" + ") }
+    GenusName { class, class_long, genus, family, order, gender: en.gender, etymology: etym.join(" + ") }
 }
 
 /// A body-plan name from Greek ("spiromorph"), avoiding `taken`.
@@ -648,6 +659,7 @@ pub fn era(v: Option<&View>, taken: &[String], style_seed: u64) -> (String, Stri
 #[derive(Debug, serde::Deserialize)]
 pub struct Adj {
     pub group: String,
+    pub decl: String,
     pub m: String,
     pub f: String,
     pub n: String,
@@ -689,8 +701,9 @@ pub fn adjective(word: &str) -> Option<&'static Adj> {
     adjectives().iter().find(|a| a.m == word || a.f == word || a.n == word)
 }
 
+/// An adjective group of the lexicon, by the trait it describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Group {
+pub enum Group {
     Colour,
     Climate,
     Texture,
@@ -717,6 +730,46 @@ impl Group {
 }
 
 /// Candidate words of one group for `v`, as (lexicon index, weight).
+/// A word of `group` that fits `v`, weighted by register: the same choice
+/// an epithet makes, for descriptions.
+pub fn word(group: Group, v: &View, rng: &mut Rng) -> Option<&'static Adj> {
+    let reg = registers(v);
+    let (rb, rz) = (reg[0] + 0.5 * reg[2], reg[1] + 0.5 * reg[2]);
+    let lex = adjectives();
+    let words: Vec<(usize, f64)> = candidates(group, v, None, None)
+        .into_iter()
+        .map(|(i, w)| {
+            let a = &lex[i];
+            let (b, z) = (a.use_.iter().any(|u| u == "bot"), a.use_.iter().any(|u| u == "zoo"));
+            let fit = match (b, z) {
+                (true, true) => 1.0,
+                (true, false) => 0.3 + 0.7 * rb / (rb + rz),
+                (false, true) => 0.3 + 0.7 * rz / (rb + rz),
+                _ => 0.5,
+            };
+            (i, w * fit)
+        })
+        .collect();
+    pick(rng, &words).map(|i| &lex[i])
+}
+
+impl Adj {
+    /// The English form for prose: "rugose", or the gloss when there is none.
+    pub fn english(&self) -> &str {
+        self.english.as_deref().unwrap_or(&self.gloss)
+    }
+
+    /// Masculine ablative singular, for "margine rugoso"; None for words that
+    /// don't decline simply (one-ending, comparative, nouns).
+    pub fn ablative_m(&self) -> Option<String> {
+        match self.decl.as_str() {
+            "1-2" => self.f.strip_suffix('a').map(|s| format!("{s}o")),
+            "3-two" => self.m.strip_suffix("is").map(|s| format!("{s}i")),
+            _ => None,
+        }
+    }
+}
+
 fn candidates(group: Group, v: &View, key: Option<usize>, place: Option<Place>) -> Vec<(usize, f64)> {
     let lex = adjectives();
     let in_group = |i: &usize| lex[*i].group == group.key();

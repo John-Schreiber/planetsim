@@ -8,6 +8,7 @@ pub mod coast;
 pub mod dmath;
 pub mod erosion;
 pub mod evolution;
+pub mod fieldguide;
 pub mod forecast;
 pub mod geochem;
 pub mod gyre;

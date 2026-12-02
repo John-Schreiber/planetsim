@@ -349,6 +349,7 @@ use innov::*;
 /// Taxon ranks, broadest first. Species are the lineages themselves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Rank {
+    Class,
     Order,
     Family,
     Genus,
@@ -362,7 +363,8 @@ pub enum Rank {
 pub struct Taxon {
     pub rank: Rank,
     pub name: String,
-    /// The enclosing taxon (genus → family → order); None for orders.
+    /// The enclosing taxon (genus → family → order → class); None for
+    /// classes.
     pub parent: Option<u32>,
     pub born_myr: f64,
     /// Grammatical gender of the genus name, which epithets agree with
@@ -454,7 +456,13 @@ impl Lineage {
             Energy::Hetero if self.has(MULTICELLULAR) => "predatory",
             Energy::Hetero => "grazing",
         };
-        let body = if let Some(a) = self.converged.and_then(|k| attractors.get(k as usize)) {
+        let body = self.body(attractors);
+        format!("{}, a {colour} {place} {diet} {body}", self.name)
+    }
+
+    /// The body-plan noun: "frond", "shellback", or the attractor's name.
+    pub fn body(&self, attractors: &[Attractor]) -> String {
+        if let Some(a) = self.converged.and_then(|k| attractors.get(k as usize)) {
             a.name.clone()
         } else if !self.has(MULTICELLULAR) {
             ["film", "mat", "bloom", "lattice"][quadrant(self.form[0], self.form[1])].to_string()
@@ -472,13 +480,12 @@ impl Lineage {
             "shellback".into()
         } else {
             ["crawler", "drifter", "swimmer", "colony"][quadrant(self.form[1], self.form[2])].into()
-        };
-        format!("{}, a {colour} {place} {diet} {body}", self.name)
+        }
     }
 }
 
 /// "a" or "an" before `word`.
-fn article(word: &str) -> &'static str {
+pub fn article(word: &str) -> &'static str {
     if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
 }
 
@@ -660,7 +667,7 @@ pub struct Evolution {
     name_rng: Rng,
     /// Which synonyms this world prefers (`names::genus`); fixed per world,
     /// so forecast branches name in the same style.
-    name_style: u64,
+    pub(crate) name_style: u64,
     /// Milestones reached, in order (`milestones::MILESTONES`).
     pub reached: Vec<Reached>,
     /// Closed eras, oldest first; the present era is `current_era`.
@@ -801,7 +808,7 @@ impl Evolution {
                 name: String::new(),
             };
             let view = names::View::of(&l);
-            l.genus = self.found_taxa(p, Rank::Order, None, &view, None);
+            l.genus = self.found_taxa(p, Rank::Class, None, &view, None);
             l.name = self.binomial(l.genus, &view, None, None, None);
             self.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: l.name.clone(), genus: l.genus });
             for k in 0..INNOVATIONS {
@@ -927,17 +934,31 @@ impl Evolution {
             }
             n = names::genus(v, key, self.name_style, None, &mut self.name_rng);
         }
+        // Still taken: a prefix, as taxonomists do (Paraheliella,
+        // Pseudoheliella), and a coined syllable only as a last resort.
         if self.taxa.iter().any(|t| t.name == n.genus) {
-            let tag = self.word(1).to_lowercase();
-            n.genus = format!("{}{tag}", n.genus);
+            let base = n.genus.to_lowercase();
+            let free = ["Para", "Pseudo", "Neo", "Proto", "Eu", "Allo", "Meta"]
+                .iter()
+                .map(|p| format!("{p}{base}"))
+                .find(|g| !self.taxa.iter().any(|t| &t.name == g));
+            n.genus = match free {
+                Some(g) => g,
+                None => {
+                    let tag = self.word(1).to_lowercase();
+                    format!("{}{tag}", n.genus)
+                }
+            };
         }
         let born_myr = self.time_myr;
         let mut parent = parent;
-        for r in [Rank::Order, Rank::Family, Rank::Genus] {
+        for r in [Rank::Class, Rank::Order, Rank::Family, Rank::Genus] {
             if r < rank {
                 continue;
             }
             let name = match r {
+                Rank::Class if self.taxa.iter().any(|t| t.name == n.class) => n.class_long.clone(),
+                Rank::Class => n.class.clone(),
                 Rank::Order => n.order.clone(),
                 Rank::Family => n.family.clone(),
                 Rank::Genus => n.genus.clone(),
@@ -1536,7 +1557,8 @@ impl Evolution {
         let energy = gain.energy.unwrap_or(self.lineages[li].energy);
         let founds = spec.founds;
         let parent = match founds {
-            Rank::Order => None,
+            Rank::Class => None,
+            Rank::Order => Some(self.taxon_at(self.lineages[li].genus, Rank::Class)),
             Rank::Family => Some(self.taxon_at(self.lineages[li].genus, Rank::Order)),
             Rank::Genus => Some(self.taxon_at(self.lineages[li].genus, Rank::Family)),
         };
@@ -1568,7 +1590,11 @@ impl Evolution {
         self.discovered |= bit(k);
         self.origins[k] += 1;
         let what = spec.name;
-        let rank = if founds == Rank::Order { "order" } else { "family" };
+        let rank = match founds {
+            Rank::Class => "class",
+            Rank::Order => "order",
+            _ => "family",
+        };
         let text = if first {
             format!("{} evolved {what}: a new branch of life, the {rank} {founded}", d.name)
         } else {
@@ -2301,7 +2327,7 @@ mod tests {
             pigment: 0.0,
             form: [0.0; 4],
         };
-        let genus = evo.found_taxa(&EvolutionParams::default(), Rank::Order, None, &view, None);
+        let genus = evo.found_taxa(&EvolutionParams::default(), Rank::Class, None, &view, None);
         evo.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: "Test".into(), genus });
         Lineage {
             node,

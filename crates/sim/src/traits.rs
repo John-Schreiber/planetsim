@@ -200,8 +200,9 @@ pub struct InnovationSpec {
     pub rarity: f64,
     /// Can spread between lineages by transfer (body-plan shifts cannot).
     pub transferable: bool,
-    /// The taxon rank a lineage founded by this innovation starts: major
-    /// transitions found an order, the rest a family.
+    /// The taxon rank a lineage founded by this innovation starts: the
+    /// greatest transitions (many cells, land, wood) found a class, other
+    /// major ones an order, the rest a family.
     pub founds: Rank,
     pub pressure: Pressure,
     pub gain: OnGain,
@@ -276,7 +277,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
         slug: "multicellularity", effects: &[Complex],
         requires: bit(RESPIRATION),
         upkeep: 0.9,
-        founds: Rank::Order,
+        founds: Rank::Class,
         pressure: sum(Gate { complex_o2: true, ..ANYONE }, &[(Predation, 1.0), (Crowd, 1.0)]),
         rarity: 0.5,
         ..BASE
@@ -294,7 +295,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
         slug: "desiccation",
         upkeep: 0.95,
         transferable: false,
-        founds: Rank::Order,
+        founds: Rank::Class,
         // Coastal crowding pushes life out of the sea.
         pressure: Pressure {
             gate: Gate { habitat: Some(Habitat::Sea), ..ANYONE },
@@ -392,7 +393,7 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
         slug: "lignin", effects: &[Canopy],
         requires: bit(ROOTS),
         upkeep: 0.95,
-        founds: Rank::Order,
+        founds: Rank::Class,
         // Light is the contested resource once land is green.
         pressure: sum(LAND_PHOTO, &[(Crowd, 2.0)]),
         ..BASE

@@ -104,6 +104,13 @@ fn main() {
             None => println!("        ?      {}", m.title),
         }
     }
+    println!("\nfield guide:");
+    for l in ranked.iter().take(3) {
+        println!("\n{}", life.field_guide(l).text());
+    }
+    if let Some(l) = ranked.iter().skip(3).find(|l| l.energy == Energy::Hetero) {
+        println!("\n{}", life.field_guide(l).text());
+    }
     println!("\neras:");
     for e in life.eras.iter().chain(std::iter::once(&life.current_era())) {
         println!("  {:7.1}–{:7.1} Myr  {}  ({})", e.start_myr, e.end_myr, e.name, e.etymology);
