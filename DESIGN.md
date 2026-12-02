@@ -244,6 +244,68 @@ volume, sea level, biomass, diversity, credits per epoch.
   something changes, with a low-resolution mesh and a few branches. Fans
   sharpen as more branches finish.
 
+### Side thread: declarative play (exploratory, 2026-12-01)
+
+*Status: an idea to explore alongside the main plan, not a change to it.
+The current loop (credits, actions, forecast fans) stays the plan.*
+
+Borrowed from infrastructure-as-code (Terraform's HCL): the player
+**declares outcomes**, and a declarative layer works out which settings and
+actions get there. The player says *what*; the planner proposes *how*.
+
+```hcl
+goal "breathable" {
+  o2_bar   = between(0.18, 0.25)
+  by_myr   = 300
+  certainty = 0.7          # share of forecast branches that must agree
+}
+
+goal "keep_the_forests" {
+  milestone  = "forests"
+  keep_alive = clade("Dendrosomatales")
+}
+```
+
+- **Plan, then apply.** `plan` searches for the cheapest set of ordinary
+  actions (outgassing, solar output, impacts, actions on life) whose
+  forecast ensemble meets the goals at the stated certainty. It shows a
+  diff, as Terraform does: each action, its cost, the odds it buys, and its
+  side effects on other goals ("this also ends the Lycozoic"). `apply`
+  commits them as normal actions. The declarative layer gives the player no
+  new powers; it is another way into the same action model and cost ladder.
+- **Drift.** The planet is chaotic, so the real timeline drifts from the
+  plan. The layer watches the forecast against the declared goals. When the
+  odds fall below the certainty, it flags drift and offers a new plan, like
+  `terraform plan` after a manual change.
+- **It fits the pillars.** Wide tolerances and distant deadlines are
+  cheap; tight ones are expensive ("broad and vague is cheap"). The planner
+  looks for leverage points, not brute force ("leverage beats effort"). The
+  diff shows the echoes before you pay ("every action echoes").
+- **Modules and outputs.** Reusable bundles of goals ("a temperate garden
+  world", "an ice age by 400 Myr"), and outputs that read the world's
+  state back (O2, the dominant clade, the current era). These could be
+  shared between players like Terraform modules.
+- **Where it would live.** Goals are data, so Luau rules (`crates/rules`)
+  can host them. Plain Luau tables could serve instead of an HCL-like
+  syntax.
+
+**How the planner might work.** Every evaluation is a forecast ensemble, so
+the search must be thrifty. Options: short-horizon sensitivities (nudge each
+knob, see how the goal metrics move) to rank leverage points first; then a
+small derivative-free search (CMA-ES or Bayesian optimisation) over a few
+actions, run in the background on spare cores or the Linux box. Milestone
+odds (`Forecast::milestone_odds`) already give one kind of goal metric.
+
+**Open questions.**
+- Is it a power-user layer beside hands-on play, or a mode of its own?
+- Does planning cost credits, or only applying?
+- Should anything run on its own? A budgeted "reconcile" that re-applies
+  plans automatically is close to an autopilot, which could take the
+  player out of the game. Proposing plans without applying them keeps the
+  player in charge.
+- How do goals on life ("keep this clade alive") fit with life staying
+  unpredictable by design?
+
 ## Evolution: fast, weird, unpredictable
 
 Life is the game's main source of surprise, and its main tool for building
