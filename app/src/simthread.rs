@@ -42,6 +42,8 @@ pub(crate) enum Command {
     Carry([f64; 3], f64),
     /// Put down what is carried without planting it.
     Drop,
+    /// Describe a place in the inspect panel (None closes it).
+    Inspect(Option<[f64; 3]>),
     /// Cycle the starting biosphere and start a new planet.
     CycleLife,
     /// Draw the tree of life into each frame.
@@ -368,6 +370,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let mut show_tree = false;
     // A lineage the player has picked up: tree node and name.
     let mut carrying: Option<(u32, String)> = None;
+    // The place shown in the inspect panel.
+    let mut inspecting: Option<[f64; 3]> = None;
     // Forecasts run on their own thread and thread pool, so the live
     // planet keeps its pace. Each request carries a generation so results
     // from before a restart are dropped.
@@ -455,6 +459,12 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 None => notify(&mut notices, format!("{name} died out before it could be planted")),
                             },
                         },
+                        Command::Inspect(pos) => {
+                            inspecting = pos;
+                            if let (Some(p), Ok(mut t)) = (pos, crate::inspect::INSPECTED.lock()) {
+                                *t = Some(crate::inspect::describe_place(&world, p));
+                            }
+                        }
                         Command::Drop => {
                             if let Some((_, name)) = carrying.take() {
                                 notify(&mut notices, format!("put {name} down"));
@@ -636,6 +646,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             };
             if let Ok(mut c) = CARRYING.lock() {
                 *c = carrying.as_ref().map(|(_, name)| name.clone());
+            }
+            if let Some(p) = inspecting
+                && let Ok(mut t) = crate::inspect::INSPECTED.lock()
+            {
+                *t = Some(crate::inspect::describe_place(&world, p));
             }
             let mut frame = frame;
             (frame.fan, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);

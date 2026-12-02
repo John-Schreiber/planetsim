@@ -20,6 +20,7 @@
 //!   G: mantle plume (hotspot) under the cursor · X (hold): cull life
 //!   J: pick up the species under the cursor, J again to plant it (Shift: drop)
 //!   Q: choose the tool on the right mouse button (see interact.rs)
+//!   click (no drag): inspect the place and the life there · Esc closes
 //!   - =: relief exaggeration · Backspace: restart (keeps knobs) · Enter: new seed
 //!   L: new planet with the next starting biosphere (lifeless, primordial, modern)
 
@@ -36,6 +37,7 @@ mod fauna;
 mod fan;
 mod globe;
 mod mapview;
+mod inspect;
 mod interact;
 mod pick;
 mod simthread;
@@ -174,13 +176,14 @@ fn main() {
         .init_resource::<ui::Latest>()
         .init_resource::<pick::CursorHit>()
         .init_resource::<interact::Interact>()
+        .init_resource::<inspect::Inspecting>()
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
-        .add_systems(Startup, interact::spawn_tool_panel.after(ui::spawn_ui))
+        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel).after(ui::spawn_ui))
         .add_systems(
             Update,
             (
@@ -189,15 +192,19 @@ fn main() {
                 mapview::update_map,
                 orbit_camera,
                 pick::update_cursor,
-                interact::interact_controls,
-                interact::demo,
+                (interact::interact_controls, inspect::inspect_controls, interact::demo).chain(),
                 apply_frame,
                 reshape_globe,
                 effects::update_atmosphere,
                 effects::update_globe_material,
-                interact::update_shader,
-                interact::draw_bolides,
-                interact::update_tool_panel,
+                (
+                    interact::update_shader,
+                    interact::draw_bolides,
+                    interact::update_tool_panel,
+                    inspect::update_inspect_panel,
+                    inspect::draw_marker,
+                )
+                    .chain(),
                 moon::update_moon,
                 effects::update_flow,
                 fauna::update_fauna,
