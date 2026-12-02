@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::world::World;
 
 pub const MAGIC: &[u8; 8] = b"PLANSNAP";
-pub const FORMAT: u32 = 7;
+pub const FORMAT: u32 = 8;
 /// Conventional file extension.
 pub const EXTENSION: &str = "psnap";
 

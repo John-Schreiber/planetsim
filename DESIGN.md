@@ -1012,6 +1012,14 @@ anchors; extra figure views; inheritance along the tree; then vignettes.
 
 **4. Milestones**
 
+*Status: the table and checks are built (2026-12-01).* `milestones.rs`
+holds 23 milestones (firsts, the Great Oxidation at 0.02 bar O2, a coal
+age, 100 and 1,000 lineages, land over sea, recovery after an extinction).
+`Evolution::reached` records when and by whom; a starting biosphere marks
+its own milestones quietly at time 0. The innovation table's milestone
+strings moved here. Not yet built: the milestone track in the UI and
+forecast odds.
+
 - **Milestones as a data table** next to `TREE` in `traits.rs`, each with
   a condition on `LifeTotals` or on events. This replaces the four
   hard-coded milestone strings. Candidates:
@@ -1031,7 +1039,7 @@ anchors; extra figure views; inheritance along the tree; then vignettes.
 - **Moddable:** once the Luau host exists, the milestone table and the
   lexicons load from rules, so mods can add milestones, roots and endings.
 
-**5. Eras.** Mass extinctions mark era boundaries (as in "Named events and
+**5. Eras.** *Status: built (2026-12-01), sim side:* `Evolution::eras` and `current_era()`, named by `names::era` from the dominant lineage's strongest trait ("Lycozoic", "Solibiotic"; Neo-, Meta- … for repeats; "Azoic" with no life). Mass-extinction events name the era they end. Not yet shown in the UI. Mass extinctions mark era boundaries (as in "Named events and
 eras" above). Each era gets a formal name from its dominant order,
 *Palaeo-/Meso-/Neo-* + root + *-zoic/-phytic* (the *Melanophytic*), beside
 its common name ("the Age of Glasswings"). Eras show as coloured bands

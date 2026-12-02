@@ -6,7 +6,7 @@
 //!   their environment pushes them to (a formula over pressure signals).
 //! - **On gain**: what changes in the lineage that founds it (energy
 //!   source, habitat, pigment, niche width, water need, dispersal).
-//! - **Transfer, jumps, taxonomy and milestones.**
+//! - **Transfer, jumps and taxonomy.** (Milestones live in `milestones.rs`.)
 //!
 //! A new innovation that only uses these vocabularies needs no code in
 //! `evolution.rs`. Effects on capacity and on the planet are still keyed by
@@ -211,8 +211,6 @@ pub struct InnovationSpec {
     pub jumps: Jumps,
     /// What carrying it does (see `Effect`).
     pub effects: &'static [Effect],
-    /// Event text the first time it appears ("first life on land").
-    pub milestone: Option<&'static str>,
 }
 
 const BASE: InnovationSpec = InnovationSpec {
@@ -228,7 +226,6 @@ const BASE: InnovationSpec = InnovationSpec {
     transfer_pigment: None,
     jumps: Jumps::Normal,
     effects: &[],
-    milestone: None,
 };
 
 use Effect::*;
@@ -307,7 +304,6 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
             scale: 2.0,
         },
         gain: OnGain { habitat: Some((Habitat::Land, 10.0)), at_coast: true, ..NO_CHANGE },
-        milestone: Some("first life on land"),
         ..BASE
     },
     InnovationSpec {
@@ -399,7 +395,6 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
         founds: Rank::Order,
         // Light is the contested resource once land is green.
         pressure: sum(LAND_PHOTO, &[(Crowd, 2.0)]),
-        milestone: Some("first forests"),
         ..BASE
     },
     InnovationSpec {
@@ -422,7 +417,6 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
         rarity: 0.08,
         gain: OnGain { dispersal_mul: 2.0, ..NO_CHANGE },
         jumps: Jumps::Times(3.0),
-        milestone: Some("first tool users"),
         ..BASE
     },
 ];

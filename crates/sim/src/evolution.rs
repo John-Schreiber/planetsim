@@ -27,6 +27,7 @@ use crate::dmath::DetMath;
 use rayon::prelude::*;
 
 use crate::mesh::{Mesh, V3, cross, dot, normalize, sub};
+use crate::milestones::{self, MILESTONES, Reached, Test};
 use crate::names;
 use crate::rng::Rng;
 
@@ -517,6 +518,16 @@ pub struct Event {
     pub text: String,
 }
 
+/// A closed era of life's history: eras end at mass extinctions and are
+/// named after the lineage that dominated them (`names::era`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Era {
+    pub start_myr: f64,
+    pub end_myr: f64,
+    pub name: String,
+    pub etymology: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EventKind {
     /// A new innovation, first or independent.
@@ -650,6 +661,13 @@ pub struct Evolution {
     /// Which synonyms this world prefers (`names::genus`); fixed per world,
     /// so forecast branches name in the same style.
     name_style: u64,
+    /// Milestones reached, in order (`milestones::MILESTONES`).
+    pub reached: Vec<Reached>,
+    /// Closed eras, oldest first; the present era is `current_era`.
+    pub eras: Vec<Era>,
+    /// Lineages alive before the last mass extinction, until diversity
+    /// gets back there.
+    recovery_target: Option<usize>,
 }
 
 const CONSONANTS: [&str; 20] =
@@ -704,6 +722,9 @@ impl Evolution {
             rng,
             name_rng,
             name_style: seed ^ 0x57e1_e5ee,
+            reached: Vec::new(),
+            eras: Vec::new(),
+            recovery_target: None,
             mesh,
         };
         for _ in 0..p.attractor_count {
@@ -799,6 +820,20 @@ impl Evolution {
         for _ in 0..10 {
             self.ecology(p, 0.5, env.o2_bar);
         }
+        // A starting biosphere arrives with its milestones already behind it.
+        if let Some(first) = self.lineages.first() {
+            let node = first.node;
+            self.mark(milestones::index("first_life"), Some(node));
+        }
+        for k in 0..INNOVATIONS {
+            if let Some(mi) = milestones::for_innovation(k)
+                && let Some(l) = self.lineages.iter().find(|l| l.has(k))
+            {
+                let node = l.node;
+                self.mark(mi, Some(node));
+            }
+        }
+        self.check_milestones(env.o2_bar, false);
         self.feedbacks(p);
     }
 
@@ -1048,7 +1083,89 @@ impl Evolution {
         self.adapt(p, dt, &stats);
         self.extinguish(p);
         self.feedbacks(p);
+        self.check_milestones(env.o2_bar, true);
         self.time_myr
+    }
+
+    /// Reach milestone `mi` (once per world), with an event naming the
+    /// lineage `who` that reached it, if any.
+    pub fn reach(&mut self, mi: usize, node: Option<u32>, who: Option<&str>) {
+        if self.mark(mi, node) {
+            let title = MILESTONES[mi].title;
+            let text = match who {
+                Some(w) => format!("{title}: {w}"),
+                None => title.to_string(),
+            };
+            self.event(EventKind::Milestone, node, text);
+        }
+    }
+
+    /// Record milestone `mi` as reached now, without an event. False if it
+    /// already was.
+    fn mark(&mut self, mi: usize, node: Option<u32>) -> bool {
+        if self.reached.iter().any(|r| r.milestone as usize == mi) {
+            return false;
+        }
+        self.reached.push(Reached { milestone: mi as u16, time_myr: self.time_myr, node });
+        true
+    }
+
+    /// When milestone `key` was reached, if it has been.
+    pub fn reached_at(&self, key: &str) -> Option<&Reached> {
+        let mi = milestones::index(key);
+        self.reached.iter().find(|r| r.milestone as usize == mi)
+    }
+
+    /// Reach the threshold milestones that now hold (`emit` false: quietly,
+    /// for a starting biosphere).
+    fn check_milestones(&mut self, o2_bar: f64, emit: bool) {
+        let t = &self.totals;
+        let hits: Vec<usize> = MILESTONES
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.reached.iter().any(|r| r.milestone as usize == *i))
+            .filter(|(_, m)| match m.test {
+                Test::O2Above(bar) => o2_bar > bar,
+                Test::Alive(n) => self.lineages.len() >= n,
+                Test::Ever(n) => self.tree.len() >= n,
+                Test::LandOverSea => t.biomass > 0.0 && t.land_biomass > t.biomass - t.land_biomass,
+                Test::CoalAbove(c) => t.coal > c,
+                Test::First(_) | Test::Moment => false,
+            })
+            .map(|(i, _)| i)
+            .collect();
+        for mi in hits {
+            if emit {
+                self.reach(mi, None, None);
+            } else {
+                self.mark(mi, None);
+            }
+        }
+        if let Some(target) = self.recovery_target
+            && self.lineages.len() >= target
+        {
+            self.recovery_target = None;
+            self.reach(milestones::index("recovery"), None, None);
+        }
+    }
+
+    /// The present era: when it began, and a provisional name from the
+    /// lineage dominating now (fixed when a mass extinction closes it).
+    pub fn current_era(&self) -> Era {
+        let start_myr = self.eras.last().map_or(0.0, |e| e.end_myr);
+        let dominant = self.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)).map(names::View::of);
+        let taken: Vec<String> = self.eras.iter().map(|e| e.name.clone()).collect();
+        let (name, etymology) = names::era(dominant.as_ref(), &taken, self.name_style);
+        Era { start_myr, end_myr: self.time_myr, name, etymology }
+    }
+
+    /// Close the present era, named after `dominant`; returns its name.
+    fn close_era(&mut self, dominant: Option<&names::View>) -> String {
+        let start_myr = self.eras.last().map_or(0.0, |e| e.end_myr);
+        let taken: Vec<String> = self.eras.iter().map(|e| e.name.clone()).collect();
+        let (name, etymology) = names::era(dominant, &taken, self.name_style);
+        self.eras.push(Era { start_myr, end_myr: self.time_myr, name: name.clone(), etymology });
+        name
     }
 
     /// Populations ride the crust: each region passes density downstream to
@@ -1395,7 +1512,7 @@ impl Evolution {
             self.event(EventKind::Loss, Some(d.node), text);
         }
         if first && back {
-            self.event(EventKind::Milestone, Some(d.node), format!("first return to the sea: {}", d.name));
+            self.reach(milestones::index("return_to_sea"), Some(d.node), Some(&d.name));
         }
         self.lineages.push(d);
     }
@@ -1461,8 +1578,8 @@ impl Evolution {
         if first || self.origins[k] <= 5 {
             self.event(EventKind::Innovation, Some(d.node), text);
         }
-        if let (Some(milestone), true) = (spec.milestone, first) {
-            self.event(EventKind::Milestone, Some(d.node), format!("{milestone}: {}", d.name));
+        if first && let Some(mi) = milestones::for_innovation(k) {
+            self.reach(mi, Some(d.node), Some(&d.name));
         }
         self.lineages.push(d);
     }
@@ -1556,6 +1673,9 @@ impl Evolution {
             let a = &mut self.attractors[k];
             a.arrivals += 1;
             let (n, name) = (a.arrivals, a.name.clone());
+            if n == 2 {
+                self.reach(milestones::index("convergence"), Some(d.node), Some(&d.name));
+            }
             if n >= 2 && n <= 6 {
                 self.event(
                     EventKind::Convergence,
@@ -1725,6 +1845,7 @@ impl Evolution {
     fn extinguish(&mut self, p: &EvolutionParams) {
         let before = self.lineages.len();
         let now = self.time_myr;
+        let dominant = self.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)).map(names::View::of);
         let mut lost = Vec::new();
         self.lineages.retain(|l| {
             let alive = l.biomass >= p.extinction_biomass && l.pop.iter().any(|&x| x as f64 > p.occupancy);
@@ -1737,11 +1858,19 @@ impl Evolution {
             self.tree[node as usize].died_myr = Some(now);
         }
         let died = before - self.lineages.len();
-        if before >= 20 && died as f64 > 0.25 * before as f64 {
-            self.event(EventKind::MassExtinction, None, format!("mass extinction: {died} of {before} lineages lost"));
-        }
-        if before > 0 && self.lineages.is_empty() {
-            self.event(EventKind::MassExtinction, None, "life is extinct".into());
+        let mass = before >= 20 && died as f64 > 0.25 * before as f64;
+        let gone = before > 0 && self.lineages.is_empty();
+        if mass || gone {
+            let era = self.close_era(dominant.as_ref());
+            if mass {
+                self.recovery_target = Some(before);
+                let text = format!("mass extinction ends the {era}: {died} of {before} lineages lost");
+                self.event(EventKind::MassExtinction, None, text);
+            }
+            if gone {
+                self.recovery_target = None;
+                self.event(EventKind::MassExtinction, None, format!("life is extinct; the {era} is over"));
+            }
         }
     }
 
@@ -2235,11 +2364,48 @@ mod tests {
         assert!(["ales", "ida", "iformes"].iter().any(|e| order.name.ends_with(e)), "{}", order.name);
         assert!(!genus.etymology.is_empty());
         assert!(evo.describe(d).contains(&family.name), "{}", evo.describe(d));
+        assert!(evo.reached_at("photosynthesis").is_some_and(|r| r.node == Some(d.node)));
         // The epithet is a Latin adjective agreeing with the genus.
         let epithet = d.name.split_once(' ').unwrap().1;
         if let Some(a) = names::adjective(epithet) {
             assert_eq!(a.form(genus.gender), epithet, "{}", d.name);
         }
+    }
+
+    /// A mass extinction closes an era, named after the lineage that
+    /// dominated it; diversity regained reaches the recovery milestone.
+    #[test]
+    fn mass_extinction_closes_an_era() {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams::default();
+        for i in 0..28 {
+            let mut l = lineage(&mut evo, Habitat::Sea, Energy::Hetero, bit(MULTICELLULAR) | bit(PREDATION));
+            if i < 20 {
+                l.pop[i] = 1.0;
+                l.biomass = 0.01 + i as f64 * 0.001;
+            }
+            evo.lineages.push(l);
+        }
+        evo.time_myr = 50.0;
+        evo.extinguish(&p);
+        assert_eq!(evo.lineages.len(), 20);
+        assert_eq!(evo.eras.len(), 1);
+        let era = &evo.eras[0];
+        assert_eq!((era.start_myr, era.end_myr), (0.0, 50.0));
+        assert!(era.name.ends_with("zoic"), "a predator's era: {}", era.name);
+        let last = evo.events.last().unwrap();
+        assert!(last.text.contains(&era.name), "{}", last.text);
+        // The present era never reuses a closed era's name.
+        assert_ne!(evo.current_era().name, era.name);
+
+        evo.check_milestones(0.2, true);
+        assert!(evo.reached_at("recovery").is_none());
+        for _ in 0..8 {
+            let l = evo.lineages[0].clone();
+            evo.lineages.push(l);
+        }
+        evo.check_milestones(0.2, true);
+        assert!(evo.reached_at("recovery").is_some());
     }
 
     /// A range cut in two becomes two lineages, each keeping its own half.

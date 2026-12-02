@@ -14,6 +14,7 @@ pub mod gyre;
 pub mod impacts;
 pub mod knobs;
 pub mod mesh;
+pub mod milestones;
 pub mod names;
 pub mod noise;
 pub mod raster;

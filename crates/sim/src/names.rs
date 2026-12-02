@@ -591,6 +591,57 @@ pub fn form_name(form: [f64; 4], taken: &[String], rng: &mut Rng) -> String {
     format!("{}morph", FORM_ROOTS[i])
 }
 
+// ---------------------------------------------------------------- eras
+
+/// An era's formal name from its dominant lineage `v`: the Greek or Latin
+/// root of that lineage's strongest theme, with "-zoic", "-phytic" or
+/// "-biotic" for its register ("Lycozoic": age of wolves; "Heliophytic").
+/// A name already in `taken` gets Neo-, Meta-, Epi- … Deterministic, so the
+/// present era can be named on demand. Returns (name, etymology).
+pub fn era(v: Option<&View>, taken: &[String], style_seed: u64) -> (String, String) {
+    let Some(v) = v else {
+        return ("Azoic".into(), "Greek a- 'without' + zoe 'life'".into());
+    };
+    let th = themes(v, None);
+    let top = th.iter().fold(None::<(Theme, f64)>, |best, &x| match best {
+        Some(b) if b.1 >= x.1 => Some(b),
+        _ => Some(x),
+    });
+    let theme = top.map_or(Sea, |t| t.0);
+    let root = ROOT_TABLE
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.theme == theme)
+        .fold(None::<(usize, f64)>, |best, (i, _)| {
+            let w = style(style_seed, SALT_ROOT, i);
+            match best {
+                Some(b) if b.1 >= w => Some(b),
+                _ => Some((i, w)),
+            }
+        })
+        .map_or(0, |b| b.0);
+    let r = &ROOT_TABLE[root];
+    let reg = registers(v);
+    let (suffix, gloss) = if reg[2] >= reg[0].max(reg[1]) {
+        ("biotic", "Greek bios 'life'")
+    } else if reg[0] > reg[1] {
+        ("phytic", "Greek phyton 'plant'")
+    } else {
+        ("zoic", "Greek zoe 'life'")
+    };
+    let base = format!("{}{}{suffix}", r.stem, r.link);
+    let etym = format!("{} {} '{}' + {gloss}", r.lang.name(), r.lemma, r.gloss);
+    for prefix in ["", "neo", "meta", "epi", "hyper", "deutero", "trito"] {
+        let name = capitalize(&format!("{prefix}{base}"));
+        if !taken.contains(&name) {
+            let etym = if prefix.is_empty() { etym } else { format!("Greek {prefix}- + {etym}") };
+            return (name, etym);
+        }
+    }
+    let n = taken.iter().filter(|t| t.ends_with(&base)).count() + 1;
+    (format!("{} {n}", capitalize(&base)), etym)
+}
+
 // ------------------------------------------------------------ epithets
 
 /// One adjective of `data/adjectives.toml`.

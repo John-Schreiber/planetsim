@@ -95,4 +95,17 @@ fn main() {
     }
     let producers = ranked.iter().filter(|l| l.energy != Energy::Hetero).count();
     println!("  producers {producers}, consumers {}", ranked.len() - producers);
+
+    let life = &world.life;
+    println!("\nmilestones ({} of {}):", life.reached.len(), sim::milestones::MILESTONES.len());
+    for m in sim::milestones::MILESTONES {
+        match life.reached_at(m.key) {
+            Some(r) => println!("  {:7.1} Myr  {}", r.time_myr, m.title),
+            None => println!("        ?      {}", m.title),
+        }
+    }
+    println!("\neras:");
+    for e in life.eras.iter().chain(std::iter::once(&life.current_era())) {
+        println!("  {:7.1}–{:7.1} Myr  {}  ({})", e.start_myr, e.end_myr, e.name, e.etymology);
+    }
 }
