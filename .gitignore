@@ -4,3 +4,4 @@ data/
 saves/
 # Local cache of an editor/agent tool
 /.serena/
+/play/

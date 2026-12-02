@@ -1,0 +1,47 @@
+# Build the release viewer and keep a copy to play with.
+#
+#   pwsh scripts/play.ps1          build, copy, and print the path
+#   pwsh scripts/play.ps1 -Run     ... and start it
+#
+# Windows won't let cargo overwrite target/release/app.exe while it is
+# running, so play from the copy instead: play/planetsim-<commit>.exe (with
+# "-dirty" when there are uncommitted changes). Older copies stay until
+# there are more than -Keep of them, so a build you liked is still there
+# while newer ones are made. The binary carries its shaders and fonts, so
+# it runs from any folder.
+
+param(
+    [switch]$Run,
+    [int]$Keep = 8
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+cargo build --release -p app
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$sha = (git rev-parse --short HEAD).Trim()
+$dirty = if (git status --porcelain --untracked-files=no -- app crates) { '-dirty' } else { '' }
+$dir = Join-Path $root 'play'
+New-Item -ItemType Directory -Force $dir | Out-Null
+$name = "planetsim-$sha$dirty.exe"
+$dest = Join-Path $dir $name
+try {
+    Copy-Item 'target/release/app.exe' $dest -Force
+} catch {
+    # The copy with this name is running: keep it, write a timestamped one.
+    $name = "planetsim-$sha$dirty-$(Get-Date -Format 'HHmmss').exe"
+    $dest = Join-Path $dir $name
+    Copy-Item 'target/release/app.exe' $dest
+}
+
+# Keep the newest few; skip any that are running (locked).
+Get-ChildItem $dir -Filter 'planetsim-*.exe' |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -Skip $Keep |
+    ForEach-Object { try { Remove-Item $_.FullName -ErrorAction Stop } catch {} }
+
+Write-Host "play/$name"
+if ($Run) { Start-Process $dest }
