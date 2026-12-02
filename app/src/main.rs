@@ -40,6 +40,7 @@ mod notices;
 mod prep;
 mod raster;
 mod refine;
+mod sky;
 mod tree;
 mod ui;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
@@ -166,6 +167,7 @@ fn main() {
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
+        .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
         .add_systems(

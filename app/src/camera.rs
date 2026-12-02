@@ -24,7 +24,7 @@ pub(crate) struct Orbit {
 /// The starting view: tilted a little north, the whole globe in frame.
 pub(crate) const HOME_PITCH: f32 = 0.3;
 
-pub(crate) const HOME_ALTITUDE: f32 = 2.2;
+pub(crate) const HOME_ALTITUDE: f32 = 2.9;
 
 pub(crate) const MIN_ALTITUDE: f32 = 0.004;
 
@@ -34,6 +34,20 @@ pub(crate) const MAX_ALTITUDE: f32 = 7.0;
 pub(crate) const GLOBE_ALTITUDE: f32 = 2.0;
 
 pub(crate) const CLOSE_ALTITUDE: f32 = 0.03;
+
+/// Vertical field of view: a long lens far out, so the planet looks large
+/// and distant, widening near the ground for a sense of space.
+const FOV_FAR: f32 = 0.70;
+const FOV_NEAR: f32 = 1.0;
+
+/// How fast a flung globe slows after the drag ends, per second, and how
+/// quickly the fling follows the hand while dragging.
+const FLING_DECAY: f32 = 2.2;
+const FLING_FOLLOW: f32 = 18.0;
+/// Zoom and home-view easing rates, per second: unhurried, so the planet
+/// feels heavy rather than snappy.
+const ZOOM_EASE: f32 = 4.0;
+const HOME_EASE: f32 = 3.0;
 
 impl Orbit {
     /// 0 at globe view, 1 close to the surface.
@@ -61,6 +75,8 @@ pub(crate) fn orbit_camera(
     map: Res<crate::mapview::MapView>,
     mut camera: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Sun>)>,
     mut sun: Query<&mut Transform, (With<Sun>, Without<Camera3d>)>,
+    // The drag's velocity (yaw, pitch per second), carried on after release.
+    mut fling: Local<Vec2>,
 ) {
     let dt = time.delta_secs();
     // Pan speed follows altitude, so a drag moves the ground under the cursor
@@ -70,15 +86,26 @@ pub(crate) fn orbit_camera(
         orbit.resetting = false;
     }
     if orbit.resetting {
-        let ease = 1.0 - (-dt * 6.0).exp();
+        *fling = Vec2::ZERO;
+        let ease = 1.0 - (-dt * HOME_EASE).exp();
         orbit.pitch += (HOME_PITCH - orbit.pitch) * ease;
         if (orbit.pitch - HOME_PITCH).abs() < 1e-3 && (orbit.altitude / HOME_ALTITUDE - 1.0).abs() < 1e-3 {
             orbit.resetting = false;
         }
     }
     if buttons.pressed(MouseButton::Left) {
-        orbit.yaw -= motion.delta.x * pan;
-        orbit.pitch = (orbit.pitch + motion.delta.y * pan).clamp(-1.55, 1.55);
+        let step = Vec2::new(-motion.delta.x * pan, motion.delta.y * pan);
+        orbit.yaw += step.x;
+        orbit.pitch = (orbit.pitch + step.y).clamp(-1.55, 1.55);
+        if dt > 0.0 {
+            let follow = 1.0 - (-dt * FLING_FOLLOW).exp();
+            *fling = fling.lerp(step / dt, follow);
+        }
+    } else if fling.length() > 1e-3 {
+        // Let go mid-drag and the globe coasts to a stop.
+        orbit.yaw += fling.x * dt;
+        orbit.pitch = (orbit.pitch + fling.y * dt).clamp(-1.55, 1.55);
+        *fling *= (-dt * FLING_DECAY).exp();
     } else if orbit.spin && !map.on {
         orbit.yaw += dt * 0.05 * orbit.altitude.min(1.0);
     }
@@ -87,7 +114,7 @@ pub(crate) fn orbit_camera(
             (orbit.target_altitude * (-scroll.delta.y * 0.18).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
     }
     // Ease toward the target in log space.
-    let ease = 1.0 - (-dt * 8.0).exp();
+    let ease = 1.0 - (-dt * ZOOM_EASE).exp();
     orbit.altitude = (orbit.altitude.ln() + (orbit.target_altitude.ln() - orbit.altitude.ln()) * ease).exp();
     // Time slows as you zoom in (see `crate::simthread::view_time`).
     crate::simthread::VIEW_TIME.store(crate::simthread::view_time(orbit.altitude).to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -126,6 +153,9 @@ pub(crate) fn orbit_camera(
         };
         if let Projection::Perspective(p) = projection.as_mut() {
             p.near = (orbit.altitude * 0.02).clamp(1e-5, 0.1);
+            // The map keeps Bevy's default lens, which its framing assumes.
+            let globe_fov = FOV_FAR + (FOV_NEAR - FOV_FAR) * orbit.closeness();
+            p.fov = globe_fov + (std::f32::consts::FRAC_PI_4 - globe_fov) * map.t.clamp(0.0, 1.0);
         }
     }
     // Day/night: the sun stays put and the planet turns under it. Otherwise
@@ -160,7 +190,18 @@ pub(crate) struct DayNight {
 
 impl Default for DayNight {
     fn default() -> Self {
-        DayNight { on: true, hour_angle: 0.0, season: 0.0, day_seconds: 60.0, year_days: 8.0, obliquity_deg: 23.44, spin: 1.0 }
+        // The sun starts ahead and to the right of the home view, so the
+        // first look is a lit planet with its day–night line in sight; a
+        // four-minute day keeps it from spinning like a toy.
+        DayNight {
+            on: true,
+            hour_angle: 0.35,
+            season: 0.0,
+            day_seconds: 240.0,
+            year_days: 8.0,
+            obliquity_deg: 23.44,
+            spin: 1.0,
+        }
     }
 }
 
