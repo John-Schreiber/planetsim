@@ -33,7 +33,9 @@ pub struct GeochemParams {
     pub weathering_relief_per_km: f64,
     /// Extra weathering under full vegetation (roots, soil acids).
     pub weathering_vegetation: f64,
-    /// Time for atmospheric CO2 to approach balance.
+    /// Turnover time of the surface carbon stock: sets how fast outgassing
+    /// and weathering move CO2 (the stock changes by its reference size
+    /// over this time when the flows are out of balance by 100 %).
     pub carbon_timescale_kyr: f64,
     /// Smoothing of tectonic activity between plate steps (0–1 per step).
     pub activity_smoothing: f64,

@@ -273,6 +273,10 @@ pub struct World {
 
 use crate::noise::smoothstep;
 
+/// The most extra sunlight a dust veil can reflect, however thick: beyond
+/// this, more dust darkens the sky without brightening the planet further.
+const DUST_VEIL_MAX_ALBEDO: f64 = 0.5;
+
 /// Life's view of the physics, borrowing the world's fields individually so
 /// `world.life` stays free to mutate.
 macro_rules! environment {
@@ -749,10 +753,18 @@ impl World {
             let interval_yr = every as f64 * dt;
             self.carbon_cycle(interval_yr);
             self.update_sea_level();
-            // Impact dust: the average column over the interval.
+            // Impact dust: a veil that hangs for its residence time, then
+            // settles. While aloft its brightening saturates (a thick veil
+            // reflects at most `DUST_VEIL_MAX_ALBEDO`, however much more dust
+            // is piled in); the interval sees that effect for the share of
+            // time the veil was up. Passed on as the steady column that
+            // would brighten the planet as much on average.
             let total_area: f64 = self.area_m2.iter().sum();
-            self.climate_grid.climate.impact_dust_g_m2 =
-                self.impact_dust_kg * self.params.impacts.dust_residence_yr / interval_yr / total_area * 1000.0;
+            let k = self.params.climate.dust_albedo_per_g_m2.max(1e-12);
+            let column_g_m2 = self.impact_dust_kg * 1000.0 / total_area;
+            let veil = DUST_VEIL_MAX_ALBEDO * (1.0 - (-k * column_g_m2 / DUST_VEIL_MAX_ALBEDO).exp_d());
+            let aloft = (self.params.impacts.dust_residence_yr / interval_yr).min(1.0);
+            self.climate_grid.climate.impact_dust_g_m2 = veil * aloft / k;
             self.impact_dust_kg = 0.0;
             let iterations = self.params.climate.iterations_per_step;
             self.update_climate(iterations);
@@ -820,10 +832,11 @@ impl World {
         }
     }
 
-    /// Silicate-weathering thermostat: relax CO2 toward the level where
-    /// weathering balances volcanic outgassing. Weathering responds to
-    /// temperature, which responds to CO2, so the balance point is solved
-    /// with the climate's own CO2 sensitivity.
+    /// The slow carbon cycle as a stock and its fluxes: volcanic outgassing
+    /// in, silicate weathering and burial out. Weathering depends on
+    /// temperature, runoff, relief, plants and CO2, and temperature depends
+    /// on CO2, so the stock settles where the flows balance without being
+    /// told where that is (the silicate-weathering feedback).
     fn carbon_cycle(&mut self, dt_yr: f64) {
         let g = self.params.geochem.clone();
         let sea = self.params.sea_level_m;
@@ -877,12 +890,18 @@ impl World {
         let activity = (g.ridge_weight * ratio(0) + g.arc_weight * ratio(1) + g.plume_weight * ratio(2)) / weights;
         let outgassing = g.outgassing * activity;
 
-        // Warming per e-fold of CO2, from the energy balance (no ice feedback).
-        let sensitivity = cp.co2_forcing_w_m2 / cp.olr_b.max(1e-9);
-        let k = (g.weathering_co2_exponent + sensitivity / g.weathering_temp_efold_k.max(1e-6)).max(1e-6);
-        let target = co2 * (outgassing / w_now).max(1e-12).powf_d(1.0 / k);
-        let frac = 1.0 - (-dt_yr / (g.carbon_timescale_kyr * 1e3).max(1.0)).exp_d();
-        cp.co2_ppm = (co2.ln_d() + (target.ln_d() - co2.ln_d()) * frac).exp_d().clamp(1e-3, 1e8);
+        // Mass balance on the surface carbon stock (air and ocean, measured
+        // as CO2 in the air): volcanoes add, weathering and burial remove,
+        // each at the rate the planet supports right now. Nothing aims at a
+        // balance point; the feedback closes through the climate, which
+        // sets weathering from the CO2 it is given. The reference flux
+        // turns the stock over once per `carbon_timescale_kyr`. The sink is
+        // taken implicitly (per unit of stock), so a long step can't drive
+        // the stock negative, and a short cold spell only lets this
+        // interval's outgassing pile up.
+        let flux = st.co2_ref / (g.carbon_timescale_kyr * 1e3).max(1.0);
+        let sink_rate = flux * w_now / co2;
+        cp.co2_ppm = (co2 + dt_yr * flux * outgassing) / (1.0 + dt_yr * sink_rate);
         st.outgassing_now = outgassing;
         st.weathering_now = w_now;
     }

@@ -1934,6 +1934,19 @@ built* in their sections and are not repeated here.
    seed 2 still creeps upward at 1 Gyr. Check runs of 2–3 Gyr and several
    seeds, and margin churn (cells flipping between ocean and continent).
    ("Rule: continents stay predictable")
+7a. **Thermostats → endogenous feedbacks** (owner's direction,
+    2026-12-01). Regulating loops should be stocks and fluxes, never
+    "relax toward a computed target". Done: the carbon cycle is a mass
+    balance on the surface carbon stock (outgassing in; weathering and
+    burial out, taken implicitly), and impact dust saturates while aloft
+    before being averaged over the step (`tests/shocks.rs`). Still to
+    audit: other `target`-plus-relaxation rules (isostasy's
+    `mantle_relaxation_yr` is physical; check climate, sea level, O2/CH4,
+    fertility), and the `weathering_ref`/`co2_ref` calibration taken at
+    the first update. Also: an impact winter no longer moves the 100 kyr
+    climate, which is physically right at this step, so the bite of a big
+    strike on life needs its own short-term path (an extinction pulse in
+    `evolution.rs`), not a climate swing.
 8. **Earth today drifts cold** after relaxing (11.8 → 8.7 °C, CO2 climbing
    to ~500 ppm): a climate calibration job. Also seafloor ages for Earth,
    `epoch_ma`, past Earths, and craters rebounding too fast. ("Status and
@@ -1986,6 +1999,19 @@ built* in their sections and are not repeated here.
 16. **Hot paths.** Stream-power erosion's `powf_d` per cell (the bulk of the
     4 % libm cost) could be cached per routing; drainage routing (~1.7 ms)
     is still serial; the evolution competition loop is O(n²) per region.
+17a. **Units: a consistency pass, then units as types.** Names and units
+    drift. `ClimateParams::co2_ppm` holds a CO2 *partial pressure* in µbar
+    (it is added to surface pressure in bar), so "ppm" is the wrong unit.
+    First, a pass over `crates/sim`: every quantity gets a name and doc unit
+    that match what the code does (`co2_ppm` → `co2_ubar` or a pressure
+    type), and per-cell/per-step/per-Myr rates are made explicit. Then
+    adopt a real units library with dimensions in the type system (`uom`
+    is the usual Rust choice), so mixing a pressure with a mixing ratio, or
+    a rate per year with one per Myr, fails to compile. Watch two things:
+    determinism (DetMath `exp_d`/`powf_d` must take raw values, so unwrap
+    at the call site), and the snapshot format and knob table (store plain
+    SI values; bump `FORMAT` if field types change). Start with
+    climate/geochem, where the bug was found.
 17. **Cross-platform check as a habit.** `scripts/crossplatform.ps1` is
     manual. Hash `World::snapshot_bytes()` instead of comparing printed
     output, and run it before pushes (a git hook or a scheduled run on the
