@@ -130,6 +130,9 @@ pub(crate) struct Frame {
     /// Life's marks per cell: plant cover, canopy, sea bloom, lights (0–1;
     /// `sim::render::life_fields`).
     pub(crate) life_cells: Vec<[f32; 4]>,
+    /// Climate per cell for the weather and waves: wind east, wind north
+    /// (m/s), precipitation (m/yr), temperature (°C).
+    pub(crate) climate_cells: Vec<[f32; 4]>,
     /// Animals per life region, for the specks (`sim::render::fauna`).
     pub(crate) fauna: Vec<sim::render::FaunaSpot>,
     /// Tree-of-life pixels when the panel is open.
@@ -186,6 +189,21 @@ pub(crate) static VIEW_TIME: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 /// view or further out, about ¼ at 1,300 km up, 1/30 near the ground.
 pub(crate) fn view_time(altitude: f32) -> f32 {
     (altitude / crate::camera::HOME_ALTITUDE).powf(0.6).clamp(0.03, 1.0)
+}
+
+/// Per-cell climate for the globe's weather and waves (see `Frame::climate_cells`).
+fn climate_cells(world: &World) -> Vec<[f32; 4]> {
+    let c = &world.climate;
+    (0..c.wind.len())
+        .map(|i| {
+            [
+                c.wind[i][0] as f32,
+                c.wind[i][1] as f32,
+                c.precip_m_yr.get(i).copied().unwrap_or(0.0) as f32,
+                c.temperature_c.get(i).copied().unwrap_or(0.0) as f32,
+            ]
+        })
+        .collect()
 }
 
 /// Game speed (Myr per second) set by how far life has come: fast through
@@ -558,6 +576,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 glow: sim::render::volcanic_glow(&world),
                 coast: coast_weights(&world),
                 life_cells: sim::render::life_fields(&world),
+                climate_cells: climate_cells(&world),
                 fauna: sim::render::fauna(&world),
                 tree: None,
                 fan: Vec::new(),

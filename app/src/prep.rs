@@ -153,7 +153,7 @@ fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
 /// | 5    | linear colour blue, volcanic glow (unorm16 ×2) |
 /// | 6    | coast weights sand, rock, mud, ice (unorm8 ×4) |
 /// | 7    | life: plant cover, canopy, sea bloom, lights (unorm8 ×4) |
-/// | 8    | reserved (zero) |
+/// | 8    | climate: wind east, wind north (±25 m/s about 0.5), precipitation (log, 0.01–5 m/yr), temperature (−40…40 °C) (unorm8 ×4) |
 ///
 /// The layout is per cell, not per render vertex, so other consumers (a
 /// flat map, terrain tiles) can read the same buffer.
@@ -164,6 +164,7 @@ fn pack_cells(
     glow: &[f32],
     coast: &[[f32; 4]],
     life: &[[f32; 4]],
+    climate: &[[f32; 4]],
 ) -> Vec<u32> {
     let mut out = vec![0u32; e.len() * CELL_WORDS];
     for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
@@ -175,6 +176,10 @@ fn pack_cells(
         w[5] = unorm16x2(col[i][2], glow.get(i).copied().unwrap_or(0.0));
         w[6] = unorm8x4(coast.get(i).copied().unwrap_or([0.0; 4]));
         w[7] = unorm8x4(life.get(i).copied().unwrap_or([0.0; 4]));
+        if let Some(c) = climate.get(i) {
+            let rain = ((c[2].max(0.01).log10() + 2.0) / 2.7).clamp(0.0, 1.0);
+            w[8] = unorm8x4([0.5 + c[0] / 50.0, 0.5 + c[1] / 50.0, rain, (c[3] + 40.0) / 80.0]);
+        }
     }
     out
 }
@@ -228,6 +233,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
     let grad = land_gradient(topo, &land);
     let coast = std::mem::take(&mut frame.coast);
     let life = std::mem::take(&mut frame.life_cells);
-    let cells = pack_cells(&above, &grad, &linear, glow_env, &coast, &life);
+    let climate = std::mem::take(&mut frame.climate_cells);
+    let cells = pack_cells(&above, &grad, &linear, glow_env, &coast, &life, &climate);
     Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea }
 }

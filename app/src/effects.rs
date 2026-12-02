@@ -65,8 +65,9 @@ impl Material for AtmosphereMaterial {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Handle(ATMOSPHERE_SHADER)
     }
+    // Scattered light adds; alpha is the air's dimming of what lies behind.
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
+        AlphaMode::Premultiplied
     }
 }
 

@@ -9,7 +9,22 @@
 // - Land is bump-mapped by ridged fractal noise, rougher in mountains;
 //   steep slopes show rock, high ground takes patchy snow, vegetation is
 //   mottled.
-// - Water is smooth with a sun glint.
+// - Water carries waves driven by the simulation's wind: they move with
+//   it, grow with its speed and break into whitecaps in gales. Where the
+//   pixel can't show them they roughen the sun glint into a broad patch, as
+//   seen from orbit; calm seas keep a tight glint.
+// - Weather: clouds where the simulation's air is wet and rainy, drifting
+//   with its winds and shading the ground below. The shapes are decorative;
+//   where they gather is the climate's.
+
+// Bevy's per-frame globals (bevy_render::globals, view binding 11), for
+// animation.
+struct BevyGlobals {
+    time: f32,
+    delta_time: f32,
+    frame_count: u32,
+};
+@group(0) @binding(11) var<uniform> globals: BevyGlobals;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -26,6 +41,9 @@ struct VertexOutput {
     // Direction on the sphere: lighting and detail use it, so the flat map
     // looks like the globe.
     @location(7) sphere_up: vec3<f32>,
+    // Climate: wind east and north (0.5 = calm, ±25 m/s), rain (log), and
+    // temperature (−40…40 °C) (globe_vertex.wesl).
+    @location(8) climate: vec4<f32>,
 };
 
 struct Globe {
@@ -219,12 +237,62 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let ice = smoothstep(0.35, 0.6, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722))) * smoothstep(0.7, 0.85, white);
             base = mix(sea, in.color.rgb, ice);
         }
-        // Gentle swell, and a sun glint.
-        let w = fbm(up, 400.0, footprint, 0.0);
-        n = normalize(n0 + (normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001)) * w) * 0.02);
+        // Waves: a few octaves of drifting noise, each shown only where a
+        // wavelength spans several pixels. What the pixel can't resolve
+        // becomes roughness that widens the glint.
+        let tw1 = east;
+        let tw2 = north;
+        let time = globals.time;
+        // The simulation's prevailing wind here, m/s, along the surface.
+        let wind = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
+        let speed = length(wind);
+        let dir = select(east, wind / max(speed, 1e-3), speed > 0.3);
+        let side = cross(up, dir);
+        var slope = vec2<f32>(0.0);
+        var resolved = 0.0;
+        var freq = 700.0;
+        var amp = 1.0;
+        for (var k = 0; k < 5; k = k + 1) {
+            let fade = smoothstep(2.0, 7.0, 1.0 / max(freq * footprint, 1e-6));
+            if (fade > 0.0) {
+                // Each octave runs downwind, fanned a little either side,
+                // the longer waves faster.
+                let a = select(-0.35, 0.4, k % 2 == 1);
+                let drift = dir * cos(a) + side * sin(a);
+                let q = up * freq + drift * time * (0.3 + 0.05 * speed) * (1.0 - 0.12 * f32(k)) + vec3<f32>(f32(k) * 7.7);
+                let e = 0.2;
+                let w0 = vnoise(q);
+                let wx = vnoise(q + tw1 * e);
+                let wy = vnoise(q + tw2 * e);
+                slope += vec2<f32>(wx - w0, wy - w0) / e * amp * fade;
+            }
+            resolved += fade * amp;
+            freq *= 2.6;
+            amp *= 0.55;
+        }
+        let rough = 1.0 - clamp(resolved / 2.1, 0.0, 1.0);
+        // Calm air, gentle swell; gales, steep seas.
+        let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
+        n = normalize(n0 + (tw1 * slope.x + tw2 * slope.y) * 0.045 * sea_state);
         let hv = normalize(s + v);
         let fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        spec = pow(max(dot(n, hv), 0.0), 900.0) * 0.5 + pow(max(dot(n, hv), 0.0), 60.0) * 0.06 + fres * 0.12 * max(dot(up, s), 0.0);
+        let ndh = max(dot(n, hv), 0.0);
+        // Calm water: a tight bright glint; from afar: a broad, dimmer
+        // patch, like sunglint in photos from orbit.
+        let choppy = rough * clamp(speed / 10.0, 0.15, 1.0);
+        let tight = mix(900.0, 45.0, choppy);
+        spec = pow(ndh, tight) * mix(0.5, 0.09, choppy) + pow(ndh, 40.0) * 0.04 + fres * 0.12 * max(dot(up, s), 0.0);
+        // Whitecaps in strong wind: streaks of foam up close, a paler sea
+        // from afar.
+        let gale = smoothstep(9.0, 18.0, speed);
+        if (gale > 0.0) {
+            let fq = up * 2600.0 + dir * time * 1.2;
+            let foam = smoothstep(0.62, 0.9, vnoise(fq) * 0.6 + vnoise(fq * 2.3) * 0.4);
+            let near = smoothstep(2.0, 6.0, 1.0 / max(2600.0 * footprint, 1e-6));
+            base = mix(base, vec3<f32>(0.75, 0.78, 0.8), gale * mix(0.06, 0.5 * foam, near));
+        }
+        // The sky reflected at grazing angles, by day.
+        base += fres * vec3<f32>(0.06, 0.12, 0.22) * smoothstep(-0.05, 0.3, dot(up, s));
     }
 
     let lambert = max(dot(n, s), 0.0);
@@ -257,5 +325,91 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let lit = lights * smoothstep(0.85 - 0.35 * lights, 1.0 - 0.3 * lights, towns);
         rgb += vec3<f32>(1.0, 0.72, 0.38) * lit * 1.6 * night;
     }
+    rgb = weather(rgb, in.climate, up, east, north, s, footprint);
     return vec4<f32>(rgb, 1.0);
+}
+
+// Cloud field 0–1 at `q` on the sphere.
+fn cloud_field(q: vec3<f32>, footprint: f32) -> f32 {
+    // Domain warp curls the field into swirls and fronts.
+    let warp = vec3<f32>(fbm(q, 3.0, footprint, 0.0), fbm(q + vec3<f32>(5.1), 3.0, footprint, 0.0), 0.0) * 0.08;
+    let big = fbm(normalize(q + warp), 5.0, footprint, 0.0);
+    let fine = fbm(normalize(q + warp * 1.7), 40.0, footprint, 0.0);
+    let wisp = fbm(normalize(q - warp * 2.3), 160.0, footprint, 0.0);
+    return clamp(0.5 + 0.5 * big + 0.3 * fine + 0.12 * wisp, 0.0, 1.0);
+}
+
+// Clouds over the finished surface colour: cover from the climate's rain
+// (wet belts and storm tracks cloudy, deserts clear), shapes drifting with the wind (two phases crossfading, so
+// they never smear into streaks), sunlit by day and dark by night, with a
+// soft shadow on the ground. They thin out as the camera nears the ground.
+fn weather(rgb_in: vec3<f32>, climate: vec4<f32>, up: vec3<f32>, east: vec3<f32>, north: vec3<f32>, s: vec3<f32>, footprint: f32) -> vec3<f32> {
+    let altitude = length(g.camera.xyz) - 1.0;
+    let fade = smoothstep(0.01, 0.12, altitude);
+    let cover = clamp(1.05 * climate.z - 0.32, 0.0, 0.85) * fade;
+    if (cover <= 0.01) {
+        return rgb_in;
+    }
+    let wind = east * (climate.x - 0.5) * 50.0 + north * (climate.y - 0.5) * 50.0;
+    let period = 60.0;
+    let t = globals.time / period;
+    let ph1 = fract(t);
+    let ph2 = fract(t + 0.5);
+    let w1 = 1.0 - abs(2.0 * ph1 - 1.0);
+    // Drift: about 0.0005 radians per (m/s) per period.
+    let k = 0.0005;
+    let f1 = cloud_field(normalize(up - wind * k * ph1), footprint);
+    let f2 = cloud_field(normalize(up - wind * k * ph2 + vec3<f32>(0.37)), footprint);
+    let field = f1 * w1 + f2 * (1.0 - w1);
+    let edge = 1.0 - cover;
+    let dens = smoothstep(edge - 0.18, edge + 0.32, field) * 0.82;
+
+    // Shadow: the field a little toward the sun, by day.
+    let day = smoothstep(-0.12, 0.2, dot(up, s));
+    let toward = s - up * dot(s, up);
+    let fs = cloud_field(normalize(up - wind * k * ph1 + toward * 0.006), footprint);
+    let shade = smoothstep(edge - 0.18, edge + 0.32, fs) * 0.35 * day;
+    var rgb = rgb_in * (1.0 - shade);
+
+    // Sunlit tops, warm near the terminator; faint by night.
+    let warm = smoothstep(0.0, 0.25, dot(up, s));
+    // Cold clouds (ice crystals) a touch bluer and brighter.
+    let cold = 1.0 - smoothstep(0.35, 0.55, climate.w);
+    let tint = mix(vec3<f32>(1.0, 0.72, 0.5), mix(vec3<f32>(0.95, 0.95, 0.96), vec3<f32>(0.97, 0.99, 1.04), cold), warm);
+    let lit = g.camera.w * 0.5 + g.sun.w * day;
+    var cloud = tint * lit * mix(0.85, 1.0, dens);
+    cloud += lightning(climate, up, s) * smoothstep(0.25, 0.7, dens);
+    return mix(rgb, cloud, dens);
+}
+
+// Lightning in warm, very wet storm belts, seen at night: each storm cell
+// flashes at random moments (never on a beat), a quick double strike that
+// lights the cloud from inside.
+fn lightning(climate: vec4<f32>, up: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
+    let night = 1.0 - smoothstep(-0.15, 0.05, dot(up, s));
+    // Rain code 0.6 is about 0.4 m/yr, 0.85 about 2 m/yr; temperature code
+    // 0.72 is about 18 °C, 0.82 about 26 °C.
+    let storm = smoothstep(0.6, 0.85, climate.z) * smoothstep(0.72, 0.82, climate.w) * night;
+    if (storm <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    // Storm cells about 1/80 of a radian across; each has its own clock.
+    let q = up * 80.0;
+    let id = vec3<i32>(floor(q));
+    let offset = hash(id + vec3<i32>(11, 3, 7));
+    let rate = 0.35 + 0.5 * hash(id + vec3<i32>(2, 19, 5));
+    let clock = globals.time * rate + offset * 50.0;
+    let slot = i32(floor(clock));
+    // Only some slots strike, more often in the stormiest air.
+    let strikes = hash(id + vec3<i32>(slot, slot * 7, 1)) < 0.05 * storm;
+    if (!strikes) {
+        return vec3<f32>(0.0);
+    }
+    let f = fract(clock);
+    let flash = exp(-f * 14.0) + 0.6 * exp(-max(f - 0.09, 0.0) * 30.0) * step(0.09, f);
+    // Brightest at the cell's heart, where the strike sits.
+    // Kept well inside the cell, so its glow fades out before the edge.
+    let centre = vec3<f32>(id) + 0.3 + 0.4 * vec3<f32>(hash(id), hash(id + vec3<i32>(5, 0, 0)), hash(id + vec3<i32>(0, 5, 0)));
+    let near = exp(-dot(q - centre, q - centre) * 30.0);
+    return vec3<f32>(0.75, 0.8, 1.0) * flash * near * 3.0 * storm;
 }

@@ -55,6 +55,9 @@ struct VertexOutput {
     // Direction on the sphere (Bevy axes): lighting and detail stay in
     // sphere space on the flat map too.
     @location(7) sphere_up: vec3<f32>,
+    // Climate: wind east and north (0.5 = calm, ±25 m/s), rain (log), and
+    // temperature (−40…40 °C), for the weather and waves.
+    @location(8) climate: vec4<f32>,
 };
 
 @vertex
@@ -66,6 +69,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     var glow = 0.0;
     var coast = vec4<f32>(0.0);
     var life = vec4<f32>(0.0);
+    var climate = vec4<f32>(0.0);
     let n = g.cells.x;
     for (var c = 0u; c < 3u; c = c + 1u) {
         let cell = v.cells[c];
@@ -90,6 +94,7 @@ fn vertex(v: Vertex) -> VertexOutput {
             glow += w * b_glow.y;
             coast += w * unpack4x8unorm(cell_data[base + 6u]);
             life += w * unpack4x8unorm(cell_data[base + 7u]);
+            climate += w * unpack4x8unorm(cell_data[base + 8u]);
         }
     }
 
@@ -117,5 +122,6 @@ fn vertex(v: Vertex) -> VertexOutput {
     // positive as ice, negative as glow.
     out.coast_b = vec2<f32>(coast.z, max(coast.w, 0.0) - clamp(glow, 0.0, 1.0));
     out.life = clamp(life, vec4<f32>(0.0), vec4<f32>(1.0));
+    out.climate = climate;
     return out;
 }
