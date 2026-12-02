@@ -34,6 +34,14 @@ pub(crate) enum Command {
     Reshape([f64; 3], f64, f64),
     /// Start a mantle plume (hotspot) under a place, with a strength.
     Plume([f64; 3], f64),
+    /// Thin out life around a place: centre, radius (radians), share
+    /// removed at the centre.
+    Cull([f64; 3], f64, f64),
+    /// Pick up the lineage most abundant at a place or, when already
+    /// carrying one, plant it there: centre, radius (radians).
+    Carry([f64; 3], f64),
+    /// Put down what is carried without planting it.
+    Drop,
     /// Cycle the starting biosphere and start a new planet.
     CycleLife,
     /// Draw the tree of life into each frame.
@@ -159,6 +167,11 @@ pub(crate) struct Frame {
     /// Messages for the player (saves, loads, errors), newest last, with ids.
     pub(crate) notices: Vec<(u64, String)>,
 }
+
+/// The lineage the player is carrying, if any. Shared directly rather than
+/// in `Frame`: frames reach the panels a playback period late, and tool
+/// feedback should be immediate.
+pub(crate) static CARRYING: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Resource)]
 pub(crate) struct Link {
@@ -353,6 +366,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let mut target_myr_s;
     let (mut due, mut clock) = (0.0f64, Instant::now());
     let mut show_tree = false;
+    // A lineage the player has picked up: tree node and name.
+    let mut carrying: Option<(u32, String)> = None;
     // Forecasts run on their own thread and thread pool, so the live
     // planet keeps its pace. Each request carries a generation so results
     // from before a restart are dropped.
@@ -424,6 +439,27 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             world.reshape(pos, radius_m, dh);
                         }
                         Command::Plume(pos, strength) => world.add_plume(pos, strength),
+                        Command::Cull(pos, radius, share) => {
+                            world.life.cull(pos, radius, share);
+                        }
+                        Command::Carry(pos, radius) => match carrying.take() {
+                            None => match world.life.lineage_at(pos) {
+                                Some((node, name)) => {
+                                    notify(&mut notices, format!("picked up {name}: J again to plant it"));
+                                    carrying = Some((node, name));
+                                }
+                                None => notify(&mut notices, "nothing lives here to pick up".into()),
+                            },
+                            Some((node, name)) => match world.life.plant(node, pos, radius, 0.3) {
+                                Some(_) => notify(&mut notices, format!("planted {name}")),
+                                None => notify(&mut notices, format!("{name} died out before it could be planted")),
+                            },
+                        },
+                        Command::Drop => {
+                            if let Some((_, name)) = carrying.take() {
+                                notify(&mut notices, format!("put {name} down"));
+                            }
+                        }
                         Command::ShowTree(on) => show_tree = on,
                         Command::Save(named) => {
                             let dir = repo_dir("saves");
@@ -598,6 +634,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 level: world.mesh.level,
                 notices: notices.clone(),
             };
+            if let Ok(mut c) = CARRYING.lock() {
+                *c = carrying.as_ref().map(|(_, name)| name.clone());
+            }
             let mut frame = frame;
             (frame.fan, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);
             if show_tree {

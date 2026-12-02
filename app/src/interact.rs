@@ -1,19 +1,26 @@
-//! The player's hand on the planet: aimed events and brushes, each a proof
-//! of concept for interacting with the simulation.
+//! The player's hand on the planet: aimed events and brushes.
+//!
+//! Every tool has its own key, and one tool at a time is also on the right
+//! mouse button (Q / Shift+Q choose it; the panel bottom right shows it):
 //!
 //!   I          impact at the cursor (50 km asteroid; Shift: a comet)
 //!   Y          meteor shower: a scatter of small impacts around the cursor
 //!   U (hold)   raise the ground under the cursor (Shift: lower it)
 //!   G          start a mantle plume (hotspot) under the cursor
+//!   X (hold)   cull: thin out life under the cursor
+//!   J          carry life: pick up the species most abundant under the
+//!              cursor, then J again to plant it somewhere else (Shift+J
+//!              puts it down); the place decides whether it takes
 //!   , .        brush size smaller / larger
 //!
 //! With the cursor off the globe, I strikes a random place. The simulation
-//! does the physics (craters, ejecta, water, dust, isostasy); this module
-//! aims, sends the commands, and animates the moment on the globe: the
-//! bolide falls in for `FALL_S`, then a flash, a shockwave racing out, and
-//! melt glowing in the crater (drawn by the globe shader from
-//! `GlobeUniform::impacts`). The landform itself arrives through the
-//! viewer's smoothed playback (`smooth.rs`), about when the flash fades.
+//! does the physics (craters, ejecta, water, dust, isostasy, growth and
+//! starvation); this module aims, sends the commands, and animates the
+//! moment on the globe: the bolide falls in for `FALL_S`, then a flash, a
+//! shockwave racing out, and melt glowing in the crater (drawn by the globe
+//! shader from `GlobeUniform::impacts`). The landform itself arrives
+//! through the viewer's smoothed playback (`smooth.rs`), about when the
+//! flash fades.
 
 use bevy::prelude::*;
 
@@ -32,6 +39,53 @@ const RADIUS_KM: f32 = 6371.0;
 const CRATER_RATIO: f32 = 15.0;
 /// Height the brush adds per second at its centre, m.
 const BRUSH_RATE_M_S: f64 = 1500.0;
+/// Share of life the cull brush removes per second at its centre.
+const CULL_PER_S: f64 = 0.8;
+
+/// The tools, in the order Q steps through them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Tool {
+    Impact,
+    Comet,
+    Shower,
+    Raise,
+    Lower,
+    Plume,
+    Cull,
+    Carry,
+}
+
+impl Tool {
+    const ALL: [Tool; 8] = [Tool::Impact, Tool::Comet, Tool::Shower, Tool::Raise, Tool::Lower, Tool::Plume, Tool::Cull, Tool::Carry];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Tool::Impact => "impact",
+            Tool::Comet => "comet",
+            Tool::Shower => "meteor shower",
+            Tool::Raise => "raise ground",
+            Tool::Lower => "lower ground",
+            Tool::Plume => "mantle plume",
+            Tool::Cull => "cull life",
+            Tool::Carry => "carry life",
+        }
+    }
+
+    /// Tools whose reach is the brush: they show its ring while aimed.
+    fn is_brush(self) -> bool {
+        matches!(self, Tool::Raise | Tool::Lower | Tool::Cull | Tool::Shower | Tool::Carry)
+    }
+
+    fn step(self, by: i32) -> Tool {
+        let i = Tool::ALL.iter().position(|&t| t == self).unwrap_or(0) as i32;
+        Tool::ALL[(i + by).rem_euclid(Tool::ALL.len() as i32) as usize]
+    }
+}
+
+/// Ring colours the shader knows (`cursor_params.w`).
+const RING_PLAIN: f32 = 0.0;
+const RING_CULL: f32 = 1.0;
+const RING_CARRY: f32 = 2.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -62,18 +116,31 @@ struct Queued {
 pub(crate) struct Interact {
     /// Brush radius, km.
     pub(crate) brush_km: f32,
+    /// The tool on the right mouse button.
+    pub(crate) tool: Tool,
     effects: Vec<Effect>,
     queued: Vec<Queued>,
     /// Show the brush ring until this time (after resizing or brushing).
     ring_until: f32,
-    /// +1 raising, −1 lowering, 0 idle (ring colour).
+    /// +1 raising, −1 lowering, 0 idle (ring colour and pulse).
     brushing: f32,
+    /// Ring colour (`RING_*`).
+    ring_kind: f32,
     rng: u64,
 }
 
 impl Default for Interact {
     fn default() -> Self {
-        Interact { brush_km: 500.0, effects: Vec::new(), queued: Vec::new(), ring_until: 0.0, brushing: 0.0, rng: 0x2545_f491_4f6c_dd1d }
+        Interact {
+            brush_km: 500.0,
+            tool: Tool::Impact,
+            effects: Vec::new(),
+            queued: Vec::new(),
+            ring_until: 0.0,
+            brushing: 0.0,
+            ring_kind: RING_PLAIN,
+            rng: 0x2545_f491_4f6c_dd1d,
+        }
     }
 }
 
@@ -102,12 +169,34 @@ impl Interact {
         (around + (e * a.cos() + n * a.sin()) * r).normalize()
     }
 
+    fn brush_radians(&self) -> f64 {
+        (self.brush_km / RADIUS_KM) as f64
+    }
+
     fn strike(&mut self, link: &Link, now: f32, dir: Vec3, diameter_km: f64, comet: bool) {
         // The sim digs the crater next step; the viewer shows it a playback
         // period later, so the bolide's fall roughly covers the delay.
         let _ = link.tx.send(Command::Strike(Some(to_sim(dir)), diameter_km, comet));
         let radius = 0.5 * diameter_km as f32 * CRATER_RATIO / RADIUS_KM;
         self.push(Effect { dir, at: now + FALL_S, radius, comet, kind: Kind::Impact });
+    }
+
+    /// 7–10 small bodies within the brush around `center`, over about two
+    /// seconds.
+    fn shower(&mut self, now: f32, center: Vec3) {
+        let spread = (self.brush_km / RADIUS_KM).max(0.03);
+        let count = 7 + (self.random() * 4.0) as usize;
+        for k in 0..count {
+            let dir = self.scatter(center, spread);
+            let diameter_km = 4.0 + 14.0 * self.random().powi(2) as f64;
+            let fire_at = now + 0.25 * k as f32 + 0.2 * self.random();
+            self.queued.push(Queued { fire_at, dir: to_sim(dir), diameter_km });
+        }
+    }
+
+    fn plume(&mut self, link: &Link, now: f32, h: crate::pick::Hit) {
+        let _ = link.tx.send(Command::Plume(h.dir, 1.5));
+        self.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / RADIUS_KM, comet: false, kind: Kind::Plume });
     }
 
     fn push(&mut self, e: Effect) {
@@ -118,10 +207,57 @@ impl Interact {
         }
         self.effects.push(e);
     }
+
+    /// One frame of a tool: `start` on the frame it is pressed; brushes keep
+    /// working while it is held.
+    fn apply(&mut self, tool: Tool, start: bool, link: &Link, now: f32, dt: f32, at: Option<crate::pick::Hit>) {
+        let radius_m = self.brush_km as f64 * 1000.0;
+        match tool {
+            Tool::Impact | Tool::Comet if start => {
+                let dir = at.map(|h| h.bevy_dir).unwrap_or_else(|| self.random_dir());
+                self.strike(link, now, dir, 50.0, tool == Tool::Comet);
+            }
+            Tool::Shower if start => {
+                let center = at.map(|h| h.bevy_dir).unwrap_or_else(|| self.random_dir());
+                self.shower(now, center);
+            }
+            Tool::Raise | Tool::Lower => {
+                self.ring_until = now + 0.6;
+                if let Some(h) = at {
+                    let sign = if tool == Tool::Raise { 1.0 } else { -1.0 };
+                    self.brushing = sign as f32;
+                    let _ = link.tx.send(Command::Reshape(h.dir, radius_m, sign * BRUSH_RATE_M_S * dt as f64));
+                }
+            }
+            Tool::Plume if start => {
+                if let Some(h) = at {
+                    self.plume(link, now, h);
+                }
+            }
+            Tool::Cull => {
+                self.ring_until = now + 0.6;
+                self.ring_kind = RING_CULL;
+                if let Some(h) = at {
+                    self.brushing = 1.0;
+                    let share = 1.0 - (-CULL_PER_S * dt as f64).exp();
+                    let _ = link.tx.send(Command::Cull(h.dir, self.brush_radians(), share));
+                }
+            }
+            Tool::Carry if start => {
+                self.ring_until = now + 1.0;
+                self.ring_kind = RING_CARRY;
+                if let Some(h) = at {
+                    let _ = link.tx.send(Command::Carry(h.dir, self.brush_radians()));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn interact_controls(
     keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
     time: Res<Time>,
     link: Res<Link>,
     hit: Res<CursorHit>,
@@ -131,24 +267,59 @@ pub(crate) fn interact_controls(
     let dt = time.delta_secs().min(0.1);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let at = hit.0;
+    state.brushing = 0.0;
+    state.ring_kind = RING_PLAIN;
 
-    // I: one impact at the cursor (or anywhere, off the globe).
-    if keys.just_pressed(KeyCode::KeyI) {
-        let dir = at.map(|h| h.bevy_dir).unwrap_or_else(|| state.random_dir());
-        state.strike(&link, now, dir, 50.0, shift);
+    // Q / Shift+Q: the tool on the right mouse button.
+    if keys.just_pressed(KeyCode::KeyQ) {
+        state.tool = state.tool.step(if shift { -1 } else { 1 });
+        state.ring_until = now + 1.5;
     }
-    // Y: a shower of 7–10 small bodies around the cursor over ~2 s.
-    if keys.just_pressed(KeyCode::KeyY) {
-        let center = at.map(|h| h.bevy_dir).unwrap_or_else(|| state.random_dir());
-        let spread = (state.brush_km * 2.0 / RADIUS_KM).max(0.05);
-        let count = 7 + (state.random() * 4.0) as usize;
-        for k in 0..count {
-            let dir = state.scatter(center, spread);
-            let diameter_km = 4.0 + 14.0 * state.random().powi(2) as f64;
-            let fire_at = now + 0.25 * k as f32 + 0.2 * state.random();
-            state.queued.push(Queued { fire_at, dir: to_sim(dir), diameter_km });
+    // Each tool's own key.
+    let pressed = |k: KeyCode| keys.pressed(k);
+    let just = |k: KeyCode| keys.just_pressed(k);
+    let mut uses: Vec<(Tool, bool)> = Vec::new();
+    if just(KeyCode::KeyI) {
+        uses.push((if shift { Tool::Comet } else { Tool::Impact }, true));
+    }
+    if just(KeyCode::KeyY) {
+        uses.push((Tool::Shower, true));
+    }
+    if pressed(KeyCode::KeyU) {
+        uses.push((if shift { Tool::Lower } else { Tool::Raise }, just(KeyCode::KeyU)));
+    }
+    if just(KeyCode::KeyG) {
+        uses.push((Tool::Plume, true));
+    }
+    if pressed(KeyCode::KeyX) {
+        uses.push((Tool::Cull, just(KeyCode::KeyX)));
+    }
+    if just(KeyCode::KeyJ) {
+        if shift {
+            let _ = link.tx.send(Command::Drop);
+        } else {
+            uses.push((Tool::Carry, true));
         }
     }
+    // Right mouse: the selected tool.
+    if buttons.pressed(MouseButton::Right) {
+        uses.push((state.tool, buttons.just_pressed(MouseButton::Right)));
+    }
+    for (tool, start) in uses {
+        state.apply(tool, start, &link, now, dt, at);
+    }
+    // A brush tool on the mouse keeps its ring up while aiming.
+    if state.tool.is_brush() && at.is_some() {
+        state.ring_until = state.ring_until.max(now + 0.05);
+        if state.ring_kind == RING_PLAIN {
+            state.ring_kind = match state.tool {
+                Tool::Cull => RING_CULL,
+                Tool::Carry => RING_CARRY,
+                _ => RING_PLAIN,
+            };
+        }
+    }
+
     let due: Vec<Queued> = {
         let (due, wait) = std::mem::take(&mut state.queued).into_iter().partition(|q| q.fire_at <= now);
         state.queued = wait;
@@ -167,26 +338,6 @@ pub(crate) fn interact_controls(
     if keys.just_pressed(KeyCode::Period) {
         state.brush_km = (state.brush_km * 1.25).min(3000.0);
         state.ring_until = now + 1.5;
-    }
-
-    // U (held): raise the ground under the cursor; Shift lowers it. The sim
-    // takes a small reshape each frame, so a longer press builds higher.
-    state.brushing = 0.0;
-    if keys.pressed(KeyCode::KeyU) {
-        state.ring_until = now + 0.6;
-        if let Some(h) = at {
-            let sign = if shift { -1.0 } else { 1.0 };
-            state.brushing = sign as f32;
-            let _ = link.tx.send(Command::Reshape(h.dir, state.brush_km as f64 * 1000.0, sign * BRUSH_RATE_M_S * dt as f64));
-        }
-    }
-
-    // G: a mantle plume under the cursor.
-    if keys.just_pressed(KeyCode::KeyG)
-        && let Some(h) = at
-    {
-        let _ = link.tx.send(Command::Plume(h.dir, 1.5));
-        state.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / RADIUS_KM, comet: false, kind: Kind::Plume });
     }
 
     state.effects.retain(|e| now - e.at < AFTERGLOW_S);
@@ -243,7 +394,7 @@ pub(crate) fn update_shader(
         m.data.impacts = impacts;
         m.data.impact_info = info;
         m.data.cursor = cursor;
-        m.data.cursor_params = Vec4::new(ring, state.brushing, now, 0.0);
+        m.data.cursor_params = Vec4::new(ring, state.brushing, now, state.ring_kind);
     }
 }
 
@@ -264,6 +415,14 @@ const DEMO: &[(f32, &str)] = &[
     (28.0, "plume"),
     (30.0, "shot"),
     (36.0, "shot"),
+    (37.0, "life"),
+    (39.0, "shot"),
+    (39.5, "cull"),
+    (42.0, "shot"),
+    (43.0, "pick"),
+    (44.0, "plant"),
+    (45.0, "shot"),
+    (52.0, "shot"),
 ];
 
 pub(crate) fn demo(
@@ -298,15 +457,21 @@ pub(crate) fn demo(
                 state.brushing = 1.0;
                 let _ = link.tx.send(Command::Reshape(h.dir, state.brush_km as f64 * 1000.0, 3000.0));
             }
-            "shower" => {
-                for k in 0..8 {
-                    let dir = state.scatter(h.bevy_dir, 0.15);
-                    state.queued.push(Queued { fire_at: now + 0.2 * k as f32, dir: to_sim(dir), diameter_km: 10.0 });
-                }
+            "shower" => state.shower(now, h.bevy_dir),
+            "plume" => state.plume(&link, now, h),
+            "life" => {
+                let _ = link.tx.send(Command::Layer(sim::render::Layer::Life));
             }
-            "plume" => {
-                let _ = link.tx.send(Command::Plume(h.dir, 1.5));
-                state.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / RADIUS_KM, comet: false, kind: Kind::Plume });
+            "cull" => {
+                let _ = link.tx.send(Command::Cull(h.dir, state.brush_radians() * 2.0, 0.95));
+            }
+            "pick" => {
+                let _ = link.tx.send(Command::Carry(h.dir, state.brush_radians()));
+            }
+            "plant" => {
+                // Somewhere else: a stretch east of the centre.
+                let there = Quat::from_rotation_y(1.0) * h.bevy_dir;
+                let _ = link.tx.send(Command::Carry(to_sim(there), state.brush_radians() * 2.0));
             }
             _ => {
                 let path = crate::simthread::repo_dir("out").join(format!("demo-{:02}-{:.1}s.png", *shots, now));
@@ -319,5 +484,57 @@ pub(crate) fn demo(
     }
     if *step >= DEMO.len() && now > DEMO[DEMO.len() - 1].0 + 2.0 {
         std::process::exit(0);
+    }
+}
+
+// ------------------------------------------------------------- tool panel
+
+#[derive(Component)]
+pub(crate) struct ToolText;
+
+/// A small panel, bottom left: the tool on the right mouse button, the
+/// brush size, and the species being carried.
+pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
+    use crate::ui::{bright, fg, line, panel_bg};
+    commands
+        .spawn(Node { position_type: PositionType::Absolute, bottom: Val::Px(96.0), left: Val::Px(10.0), ..default() })
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
+                    row_gap: Val::Px(4.0),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
+                    ..default()
+                },
+                BackgroundColor(panel_bg()),
+                BorderColor::all(line()),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Text::new("TOOL"),
+                    TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                    TextColor(bright()),
+                ));
+                p.spawn((
+                    ToolText,
+                    Text::new(""),
+                    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                    TextColor(fg()),
+                ));
+            });
+        });
+}
+
+pub(crate) fn update_tool_panel(state: Res<Interact>, mut text: Query<&mut Text, With<ToolText>>) {
+    let Ok(mut text) = text.single_mut() else { return };
+    let carrying = crate::simthread::CARRYING.lock().ok().and_then(|c| c.clone());
+    let mut s = format!("{:<14} right-click · Q next\nbrush {:>5.0} km    , . size", state.tool.name(), state.brush_km);
+    if let Some(name) = carrying {
+        s += &format!("\ncarrying {name}\n  J plants it · Shift+J puts it down");
+    }
+    if text.0 != s {
+        text.0 = s;
     }
 }

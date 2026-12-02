@@ -17,7 +17,9 @@
 //!   N nitrogen (air pressure)
 //!   I: a 50 km impact at the cursor (Shift: a comet) · Y: meteor shower
 //!   U (hold): raise ground under the cursor (Shift: lower) · , .: brush size
-//!   G: mantle plume (hotspot) under the cursor
+//!   G: mantle plume (hotspot) under the cursor · X (hold): cull life
+//!   J: pick up the species under the cursor, J again to plant it (Shift: drop)
+//!   Q: choose the tool on the right mouse button (see interact.rs)
 //!   - =: relief exaggeration · Backspace: restart (keeps knobs) · Enter: new seed
 //!   L: new planet with the next starting biosphere (lifeless, primordial, modern)
 
@@ -178,6 +180,7 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
+        .add_systems(Startup, interact::spawn_tool_panel.after(ui::spawn_ui))
         .add_systems(
             Update,
             (
@@ -194,6 +197,7 @@ fn main() {
                 effects::update_globe_material,
                 interact::update_shader,
                 interact::draw_bolides,
+                interact::update_tool_panel,
                 moon::update_moon,
                 effects::update_flow,
                 fauna::update_fauna,

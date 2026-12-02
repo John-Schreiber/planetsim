@@ -18,19 +18,19 @@ use crate::simthread::Frame;
 fn hex(rgb: u32) -> Color {
     Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
-fn panel_bg() -> Color {
+pub(crate) fn panel_bg() -> Color {
     hex(0x20190f).with_alpha(0.86)
 }
-fn line() -> Color {
+pub(crate) fn line() -> Color {
     hex(0x33281a)
 }
-fn fg() -> Color {
+pub(crate) fn fg() -> Color {
     hex(0xc79a5b)
 }
-fn dim() -> Color {
+pub(crate) fn dim() -> Color {
     hex(0x80653f)
 }
-fn bright() -> Color {
+pub(crate) fn bright() -> Color {
     hex(0xe0b97c)
 }
 fn ok() -> Color {
@@ -48,8 +48,8 @@ pub const TREE_H: u32 = 300;
 
 #[derive(Resource)]
 pub struct UiFonts {
-    regular: Handle<Font>,
-    bold: Handle<Font>,
+    pub(crate) regular: Handle<Font>,
+    pub(crate) bold: Handle<Font>,
 }
 
 #[derive(Resource)]
@@ -479,6 +479,9 @@ pub fn update_ui(
                     ("U", "raise ground (Shift lowers)"),
                     (", .", "brush size"),
                     ("G", "hotspot plume at cursor"),
+                    ("X", "cull life"),
+                    ("J", "carry life (Shift drops)"),
+                    ("Q", "tool on right-click"),
                     ("F", "wind/currents"),
                     ("D", "day/night"),
                     ("M", "map"),

@@ -155,7 +155,8 @@ pub struct GlobeUniform {
     pub impact_info: [Vec4; IMPACT_SLOTS],
     /// Brush ring: xyz direction, w radius (planet radii; 0 hidden).
     pub cursor: Vec4,
-    /// x ring opacity, y +1 raising / −1 lowering / 0 idle, z app time (s).
+    /// x ring opacity, y +1 raising / −1 lowering / 0 idle, z app time (s),
+    /// w ring colour (0 plain, 1 cull, 2 carry).
     pub cursor_params: Vec4,
 }
 

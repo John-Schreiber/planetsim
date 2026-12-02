@@ -46,6 +46,47 @@ fn aimed_strike_digs_at_the_spot() {
     assert!(w.elevation[c] < before - 500.0, "crater at the aimed spot: {:.0} → {:.0}", before, w.elevation[c]);
 }
 
+/// A modern-start planet with life spread out.
+fn living_world() -> World {
+    let mut p = Params::default();
+    p.evolution.start = 2;
+    let mut w = World::new(4, 11, p);
+    for _ in 0..3 {
+        w.step(1.0e5);
+    }
+    w
+}
+
+#[test]
+fn cull_thins_life_where_aimed() {
+    let mut w = living_world();
+    // The most populated region.
+    let d = w.life.density();
+    let r = (0..d.len()).max_by(|&a, &b| d[a].total_cmp(&d[b])).unwrap();
+    let center = w.life.mesh.pos[r];
+    let before = d[r];
+    let removed = w.life.cull(center, 0.05, 0.9);
+    let after = w.life.density()[r];
+    assert!(removed > 0.0, "biomass removed");
+    assert!(after < 0.2 * before, "region thinned: {before:.3} → {after:.3}");
+}
+
+#[test]
+fn carried_life_is_planted_elsewhere() {
+    let mut w = living_world();
+    let d = w.life.density();
+    let from = (0..d.len()).max_by(|&a, &b| d[a].total_cmp(&d[b])).unwrap();
+    let (node, name) = w.life.lineage_at(w.life.mesh.pos[from]).expect("something lives there");
+    // Somewhere it doesn't live yet.
+    let li = w.life.lineages.iter().position(|l| l.node == node).unwrap();
+    let to = (0..d.len()).find(|&r| w.life.lineages[li].pop[r] == 0.0).expect("an empty region");
+    let planted = w.life.plant(node, w.life.mesh.pos[to], 0.01, 0.3).expect("still alive");
+    assert_eq!(planted, name);
+    let li = w.life.lineages.iter().position(|l| l.node == node).unwrap();
+    assert!(w.life.lineages[li].pop[to] > 0.25);
+    assert!(w.life.events.last().unwrap().text.contains("carried"));
+}
+
 #[test]
 fn plume_is_added_where_aimed() {
     let mut w = World::new(4, 7, Params::default());

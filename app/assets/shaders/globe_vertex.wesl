@@ -29,7 +29,8 @@ struct Globe {
     // Player effects and brush ring (interact.rs); impacts: xyz direction,
     // w seconds since landing; impact_info: x size (radii), y comet,
     // z plume; cursor: xyz direction, w radius; cursor_params: x ring
-    // opacity, y +1 raise / −1 lower, z time (s).
+    // opacity, y +1 raise / −1 lower, z time (s), w ring colour (0 plain,
+    // 1 cull, 2 carry).
     impacts: array<vec4<f32>, 8>,
     impact_info: array<vec4<f32>, 8>,
     cursor: vec4<f32>,

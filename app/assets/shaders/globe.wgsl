@@ -66,7 +66,8 @@ struct Globe {
     // Player effects and brush ring (interact.rs); impacts: xyz direction,
     // w seconds since landing; impact_info: x size (radii), y comet,
     // z plume; cursor: xyz direction, w radius; cursor_params: x ring
-    // opacity, y +1 raise / −1 lower, z time (s).
+    // opacity, y +1 raise / −1 lower, z time (s), w ring colour (0 plain,
+    // 1 cull, 2 carry).
     impacts: array<vec4<f32>, 8>,
     impact_info: array<vec4<f32>, 8>,
     cursor: vec4<f32>,
@@ -198,7 +199,14 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
         let w = max(footprint * 1.5, c.w * 0.015);
         let ring = exp(-pow((dist - c.w) / w, 2.0));
         let mode = g.cursor_params.y;
-        let tint = select(select(vec3<f32>(0.9, 0.95, 1.0), vec3<f32>(1.0, 0.75, 0.3), mode > 0.5), vec3<f32>(0.3, 0.6, 1.0), mode < -0.5);
+        var tint = select(select(vec3<f32>(0.9, 0.95, 1.0), vec3<f32>(1.0, 0.75, 0.3), mode > 0.5), vec3<f32>(0.3, 0.6, 1.0), mode < -0.5);
+        // Life tools: red to cull, green to carry (cursor_params.w).
+        let kind = g.cursor_params.w;
+        if (kind > 0.5 && kind < 1.5) {
+            tint = vec3<f32>(1.0, 0.25, 0.2);
+        } else if (kind > 1.5) {
+            tint = vec3<f32>(0.4, 1.0, 0.45);
+        }
         // A soft pulse fills the brush while it works.
         let inside = (1.0 - smoothstep(0.0, c.w, dist)) * abs(mode) * (0.08 + 0.05 * sin(g.cursor_params.z * 8.0));
         rgb = mix(rgb, tint, clamp((ring * 0.7 + inside) * g.cursor_params.x, 0.0, 1.0));
