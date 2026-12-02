@@ -2,15 +2,14 @@
 //!
 //!   sim thread ──Frame──▶ prep thread ──Prepared──▶ render thread
 //!
-//! The prep thread turns each simulation frame into render-ready arrays:
-//! linear colours with the height code, the coastal colour fix, the
-//! volcanic-glow envelope, everything expanded from cells to render vertices,
-//! and normals at the relief scale the renderer last used. Each hand-off is
-//! a one-slot mailbox that keeps only the newest item. The renderer only
-//! ever `try_lock`s its mailbox, so it never waits on the simulation or on
-//! this stage; if a frame is still being prepared, it draws the last one.
+//! The prep thread packs each simulation frame into one compact record per
+//! cell (see [`pack_cells`]): height, height gradient, linear colour with the
+//! coastal colour fix, the volcanic-glow envelope and coast weights. The GPU
+//! blends these between keyframes and spreads them over the render mesh, so
+//! nothing here is per render vertex. Each hand-off is a one-slot mailbox
+//! that keeps only the newest item. The renderer only ever `try_lock`s its
+//! mailbox, so it never waits on the simulation or on this stage.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,16 +23,8 @@ use crate::simthread::Frame;
 pub(crate) struct Prepared {
     /// The frame's small fields and its UI and flow data (cell arrays moved out).
     pub(crate) frame: Frame,
-    /// Per render vertex: height above sea (m), linear colour + height code, glow.
-    pub(crate) h: Vec<f32>,
-    pub(crate) col: Vec<[f32; 4]>,
-    pub(crate) glow: Vec<f32>,
-    /// Coast weights per render vertex: (sand, rock) and (mud, ice).
-    pub(crate) coast_a: Vec<[f32; 2]>,
-    pub(crate) coast_b: Vec<[f32; 2]>,
-    /// Smooth normals at relief scale `normals_k` (radii per metre).
-    pub(crate) normals: Vec<[f32; 3]>,
-    pub(crate) normals_k: f32,
+    /// Per cell, [`CELL_WORDS`] packed words (see [`pack_cells`]).
+    pub(crate) cells: Vec<u32>,
     /// A new simulation mesh and render refinement, when the planet's mesh
     /// level changed (a save or scenario at another level).
     pub(crate) new_mesh: Option<(sim::mesh::Mesh, Arc<Refined>)>,
@@ -46,24 +37,21 @@ pub(crate) struct Prepared {
 pub(crate) struct PrepLink {
     /// Each frame's cell and UI data (its vertex arrays go to the smoother).
     pub(crate) prepared: Arc<Mutex<Option<Prepared>>>,
-    /// Finished vertex arrays from the smoother.
+    /// Keyframe data and blend weights from the smoother.
     pub(crate) shown: Arc<Mutex<Option<crate::smooth::Upload>>>,
-    /// Relief scale the renderer is using, as f32 bits.
-    pub(crate) relief_k: Arc<AtomicU32>,
 }
 
 /// Glow envelope time constants, seconds.
 const GLOW_ATTACK_S: f32 = 0.5;
 const GLOW_RELEASE_S: f32 = 3.0;
 
-pub(crate) fn spawn(mut topology: sim::mesh::Mesh, mut refined: Arc<Refined>, input: Arc<Mutex<Option<Frame>>>) -> PrepLink {
+pub(crate) fn spawn(mut topology: sim::mesh::Mesh, input: Arc<Mutex<Option<Frame>>>) -> PrepLink {
     let prepared: Arc<Mutex<Option<Prepared>>> = Arc::new(Mutex::new(None));
     let shown = Arc::new(Mutex::new(None));
-    let relief_k = Arc::new(AtomicU32::new(0f32.to_bits()));
-    let link = PrepLink { prepared: prepared.clone(), shown: shown.clone(), relief_k: relief_k.clone() };
+    let link = PrepLink { prepared: prepared.clone(), shown: shown.clone() };
     // This stage hands frames to the smoother, which passes them on.
     let to_smoother: Arc<Mutex<Option<Prepared>>> = Arc::new(Mutex::new(None));
-    crate::smooth::spawn(refined.clone(), to_smoother.clone(), prepared, shown, relief_k.clone());
+    crate::smooth::spawn(to_smoother.clone(), prepared, shown);
     let prepared = to_smoother;
     thread::spawn(move || {
         // Its own small pool, so it doesn't compete with the render thread's
@@ -80,14 +68,14 @@ pub(crate) fn spawn(mut topology: sim::mesh::Mesh, mut refined: Arc<Refined>, in
             };
             let gap = last.elapsed().as_secs_f32().clamp(0.02, 1.0);
             last = Instant::now();
-            let k = f32::from_bits(relief_k.load(Ordering::Relaxed));
             let mut new_mesh = None;
             if frame.elevation.len() != topology.len() {
+                let refined;
                 (topology, refined) = crate::globe::render_mesh_for(frame.level);
                 glow_env.clear();
-                new_mesh = Some((topology.clone(), refined.clone()));
+                new_mesh = Some((topology.clone(), refined));
             }
-            let mut p = pool.install(|| prepare(frame, &topology, &refined, &mut glow_env, gap, k));
+            let mut p = pool.install(|| prepare(frame, &topology, &mut glow_env, gap));
             p.new_mesh = new_mesh;
             let mut slot = prepared.lock().expect("prepared slot");
             // Replacing a frame the renderer never took: keep its mesh swap,
@@ -108,30 +96,86 @@ fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-/// Height code for the globe shader: 0.5 at the coast, 1 at 6 km up, 0 at
-/// 6 km down.
-fn height_code(h: f32, sea: f32) -> f32 {
-    0.5 + 0.5 * ((h - sea) / 6000.0).clamp(-1.0, 1.0)
+/// Words per cell in the packed record (see [`pack_cells`]).
+pub(crate) const CELL_WORDS: usize = 9;
+
+/// 0–1 to 16 bits (the low half of a WGSL `unpack2x16unorm` pair first).
+fn unorm16x2(a: f32, b: f32) -> u32 {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 65535.0).round() as u32;
+    q(a) | (q(b) << 16)
 }
 
-fn prepare(
-    mut frame: Frame,
-    topo: &sim::mesh::Mesh,
-    refined: &Refined,
-    glow_env: &mut Vec<f32>,
-    gap: f32,
-    k: f32,
-) -> Prepared {
+/// Four 0–1 values to bytes (WGSL `unpack4x8unorm`, first in the low byte).
+fn unorm8x4(v: [f32; 4]) -> u32 {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+    q(v[0]) | (q(v[1]) << 8) | (q(v[2]) << 16) | (q(v[3]) << 24)
+}
+
+/// Gradient of land height (m per radian, metres above sea; zero at sea)
+/// at each cell, along the sphere and in Bevy coordinates (y up): a least-
+/// squares fit to the height differences with its neighbours in the cell's
+/// tangent plane. The shader tilts the surface normal by it at whatever
+/// relief scale is shown, so zooming never needs new data.
+fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
+    use rayon::prelude::*;
+    (0..topo.len())
+        .into_par_iter()
+        .map(|i| {
+            let p = topo.pos[i];
+            let (t1, t2) = sim::mesh::tangent_frame(p);
+            let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            for &j in topo.neighbors(i) {
+                let q = topo.pos[j as usize];
+                let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+                let (x, y) = (sim::mesh::dot(d, t1), sim::mesh::dot(d, t2));
+                let dh = (h[j as usize] - h[i]) as f64;
+                (a11, a12, a22, b1, b2) = (a11 + x * x, a12 + x * y, a22 + y * y, b1 + x * dh, b2 + y * dh);
+            }
+            let det = a11 * a22 - a12 * a12;
+            if det.abs() < 1e-30 {
+                return [0.0; 3];
+            }
+            let (g1, g2) = ((a22 * b1 - a12 * b2) / det, (a11 * b2 - a12 * b1) / det);
+            let g = [0, 1, 2].map(|k| g1 * t1[k] + g2 * t2[k]);
+            // Simulation (z up) to Bevy (y up), as the render mesh does.
+            [g[0] as f32, g[2] as f32, -g[1] as f32]
+        })
+        .collect()
+}
+
+/// One record of [`CELL_WORDS`] words per cell:
+///
+/// | word | contents |
+/// |------|----------|
+/// | 0    | elevation above sea level, m (f32; negative under water) |
+/// | 1–3  | gradient of land height, m per radian (f32 ×3, Bevy axes) |
+/// | 4    | linear colour red, green (unorm16 ×2) |
+/// | 5    | linear colour blue, volcanic glow (unorm16 ×2) |
+/// | 6    | coast weights sand, rock, mud, ice (unorm8 ×4) |
+/// | 7–8  | life channels (unorm8 ×4 ×2; reserved, zero for now) |
+///
+/// The layout is per cell, not per render vertex, so other consumers (a
+/// flat map, terrain tiles) can read the same buffer.
+fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], coast: &[[f32; 4]]) -> Vec<u32> {
+    let mut out = vec![0u32; e.len() * CELL_WORDS];
+    for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
+        w[0] = e[i].to_bits();
+        w[1] = grad[i][0].to_bits();
+        w[2] = grad[i][1].to_bits();
+        w[3] = grad[i][2].to_bits();
+        w[4] = unorm16x2(col[i][0], col[i][1]);
+        w[5] = unorm16x2(col[i][2], glow.get(i).copied().unwrap_or(0.0));
+        w[6] = unorm8x4(coast.get(i).copied().unwrap_or([0.0; 4]));
+    }
+    out
+}
+
+fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, gap: f32) -> Prepared {
     let elev = std::mem::take(&mut frame.elevation);
     let sea = frame.sea_level;
-    // Blend in linear light so in-between shades are right; alpha carries
-    // the height code for the terrain shader.
-    let mut linear: Vec<[f32; 4]> = frame
-        .colors
-        .iter()
-        .zip(&elev)
-        .map(|(c, &h)| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), height_code(h, sea)])
-        .collect();
+    // Linear light, so the GPU blends shades correctly.
+    let mut linear: Vec<[f32; 3]> =
+        frame.colors.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2])]).collect();
     frame.colors = Vec::new();
     if frame.layer == Layer::Terrain {
         // The terrain shader paints the sea itself; give coastal sea cells
@@ -155,7 +199,7 @@ fn prepare(
                 }
             }
             if n > 0.0 {
-                linear[i] = [sum[0] / n, sum[1] / n, sum[2] / n, c[3]];
+                linear[i] = [sum[0] / n, sum[1] / n, sum[2] / n];
             }
         }
     }
@@ -170,18 +214,10 @@ fn prepare(
             *e += (g - *e) * if g > *e { up } else { down };
         }
     }
-    let h: Vec<f32> = refined.blend(|i| [(elev[i] - sea).max(0.0)]).into_iter().map(|x| x[0]).collect();
-    let col = refined.blend(|i| linear[i]);
-    let env = &*glow_env;
-    let glow: Vec<f32> = refined.blend(|i| [env[i]]).into_iter().map(|x| x[0]).collect();
+    let above: Vec<f32> = elev.iter().map(|&h| h - sea).collect();
+    let land: Vec<f32> = above.iter().map(|&x| x.max(0.0)).collect();
+    let grad = land_gradient(topo, &land);
     let coast = std::mem::take(&mut frame.coast);
-    let (coast_a, coast_b) = if coast.len() == topo.len() {
-        let w = refined.blend(|i| coast[i]);
-        (w.iter().map(|c| [c[0], c[1]]).collect(), w.iter().map(|c| [c[2], c[3]]).collect())
-    } else {
-        (vec![[0.0; 2]; refined.dir.len()], vec![[0.0; 2]; refined.dir.len()])
-    };
-    let positions = refined.positions(&h, k);
-    let normals = refined.normals(&positions);
-    Prepared { frame, h, col, glow, coast_a, coast_b, normals, normals_k: k, new_mesh: None, elevation: elev, sea_level: sea }
+    let cells = pack_cells(&above, &grad, &linear, glow_env, &coast);
+    Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea }
 }

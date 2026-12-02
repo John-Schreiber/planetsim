@@ -1295,14 +1295,18 @@ built* in their sections and are not repeated here.
 
 ### Viewer, performance and tooling
 
-14. **Frame smoothing: built** (`app/src/smooth.rs`). The viewer plays
-    the simulation back one plate-step period behind it, through keyframes
-    one period apart on a minimum-jerk path, so landforms move evenly
-    instead of jumping at each plate step and settling after; the panels
-    are delayed to match. A smoother thread builds render-world-only meshes
-    each display frame. Still open: a slight "breathing" between the plate
-    step and isostatic settling; GPU-side blending (morph targets or a
-    custom vertex shader) would allow a denser render mesh.
+14. **Frame smoothing and GPU blending: built** (`app/src/smooth.rs`,
+    `app/assets/shaders/globe_vertex.wesl`). The viewer plays the
+    simulation back one plate-step period behind it, through keyframes one
+    period apart on a minimum-jerk path, so landforms move evenly instead
+    of jumping at each plate step; the panels are delayed to match. Each
+    keyframe is packed per cell (`prep::pack_cells`: elevation, land-height
+    gradient, colour, glow, coast weights, two reserved life words) into
+    slots of one GPU storage buffer, uploaded once per keyframe. The render
+    mesh is static (each vertex's three cells and weights), and the vertex
+    shader blends the keyframes and applies the relief scale, so the CPU
+    sends only blend weights per frame. Still open: a slight "breathing"
+    between the plate step and isostatic settling.
 15. **Forecast cost.** One ensemble (6 branches × 20 Myr at level 6) takes
     ~9 s on a quarter of the cores (started every 6 s, so in practice back
     to back). Options: fewer branches at

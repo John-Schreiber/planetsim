@@ -35,6 +35,12 @@ struct Globe {
     // x: simulation cell spacing (planet radii), y: glow brightness,
     // z: 1 with a real sun (glow shows on the night side).
     detail: vec4<f32>,
+    // Keyframe blending and relief, used by the vertex shader
+    // (globe_vertex.wesl).
+    slots: vec4<u32>,
+    weights: vec4<f32>,
+    relief: vec4<f32>,
+    cells: vec4<u32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;

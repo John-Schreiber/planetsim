@@ -13,6 +13,9 @@ use crate::{Globe, Sun, to_bevy};
 /// processing in Bevy 0.20, so the noise source is prepended here and the
 /// result registered under a fixed handle. (Built in: edit, then rebuild.)
 pub const GLOBE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("5b0c4f4e-6c3e-4a8e-9a57-2f1e0d6c9b11");
+/// The globe's vertex shader (WESL, so it can import Bevy's mesh and view
+/// functions).
+pub const GLOBE_VERTEX_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("2e7d4b61-93a0-4c55-8f1d-6b0a9e3c7f42");
 /// The atmosphere shader needs no noise; it is built in the same way so the
 /// binary has no files to find at run time.
 pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("c3e91f27-4b5d-4a08-8f6e-1d2b7a9c5e33");
@@ -25,6 +28,10 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
         let _ = shaders.insert(&handle, bevy::shader::Shader::from_wgsl(format!("{NOISE_WGSL}
 {body}"), path));
     }
+    let _ = shaders.insert(
+        &GLOBE_VERTEX_SHADER,
+        bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/globe_vertex.wesl"), "shaders/globe_vertex.wesl"),
+    );
     let _ = shaders.insert(
         &ATMOSPHERE_SHADER,
         bevy::shader::Shader::from_wgsl(include_str!("../assets/shaders/atmosphere.wgsl"), "shaders/atmosphere.wgsl"),
@@ -128,26 +135,73 @@ pub struct GlobeUniform {
     /// x simulation cell spacing (planet radii), y glow brightness, z 1 with
     /// a real sun (glow shows on the night side).
     pub detail: Vec4,
+    /// Keyframe slots j − 2 … j + 1 in the cell buffer, and their weights
+    /// (see `smooth.rs`).
+    pub slots: UVec4,
+    pub weights: Vec4,
+    /// x relief scale, radii per metre.
+    pub relief: Vec4,
+    /// x cells per keyframe slot.
+    pub cells: UVec4,
 }
 
 /// The planet surface: simulation colours plus per-pixel fractal detail.
+/// Vertices come from per-cell keyframe data in `cells` (see
+/// `globe_vertex.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct GlobeMaterial {
     #[uniform(0)]
     pub data: GlobeUniform,
+    #[storage(1, read_only)]
+    pub cells: Handle<bevy::render::storage::ShaderBuffer>,
 }
 
-impl Default for GlobeMaterial {
-    fn default() -> Self {
+impl GlobeMaterial {
+    pub fn new(cells: Handle<bevy::render::storage::ShaderBuffer>) -> Self {
         GlobeMaterial {
-            data: GlobeUniform { sun: Vec4::new(1.0, 0.0, 0.0, 3.0), camera: Vec4::ZERO, params: Vec4::new(1.0, 1.0, 1.0, 0.0), detail: Vec4::new(0.0175, 0.0, 0.0, 0.0) },
+            data: GlobeUniform {
+                sun: Vec4::new(1.0, 0.0, 0.0, 3.0),
+                camera: Vec4::ZERO,
+                params: Vec4::new(1.0, 1.0, 1.0, 0.0),
+                detail: Vec4::new(0.0175, 0.0, 0.0, 0.0),
+                slots: UVec4::ZERO,
+                weights: Vec4::ZERO,
+                relief: Vec4::ZERO,
+                cells: UVec4::ZERO,
+            },
+            cells,
         }
     }
 }
 
 impl Material for GlobeMaterial {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Handle(GLOBE_VERTEX_SHADER)
+    }
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Handle(GLOBE_SHADER)
+    }
+    // The depth prepass and shadow pass would draw the static mesh with
+    // Bevy's own vertex shader (a bare sphere); the globe needs neither.
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            crate::globe::ATTRIBUTE_CELLS.at_shader_location(1),
+            crate::globe::ATTRIBUTE_CELL_WEIGHTS.at_shader_location(2),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex];
+        Ok(())
     }
 }
 
@@ -160,7 +214,7 @@ pub fn update_globe_material(
     globe: Option<Res<Globe>>,
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
-    let spacing = globe.map(|g| g.topology.mean_spacing() as f32);
+    let spacing = globe.as_ref().map(|g| g.topology.mean_spacing() as f32);
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
     for (_, m) in materials.iter_mut() {
         m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
@@ -172,6 +226,13 @@ pub fn update_globe_material(
         m.data.detail.z = if day.on { 1.0 } else { 0.0 };
         if let Some(s) = spacing {
             m.data.detail.x = s;
+        }
+        if let Some(g) = &globe {
+            let b = &g.blend;
+            m.data.slots = UVec4::from_array(b.slots);
+            m.data.weights = Vec4::from_array(b.weights);
+            m.data.cells = UVec4::new(b.n_cells, 0, 0, 0);
+            m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, 0.0, 0.0, 0.0);
         }
     }
 }

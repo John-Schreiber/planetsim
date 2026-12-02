@@ -1,0 +1,101 @@
+// Globe vertices from per-cell data on the GPU.
+//
+// The render mesh is static: each vertex carries only its direction on the
+// unit sphere, the three simulation cells it lies among and their weights.
+// Everything that changes lives per cell in one storage buffer holding up
+// to five keyframes (see app/src/prep.rs, `pack_cells`, for the record
+// layout, and app/src/smooth.rs for the keyframes). Each vertex gathers its
+// three cells in the four keyframes being blended, mixes them with the
+// minimum-jerk weights, and places itself at the current relief scale, so
+// the CPU uploads data once per keyframe and a few numbers per frame.
+
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+
+// Must match the fragment shader's `Globe` and `effects::GlobeUniform`.
+struct Globe {
+    sun: vec4<f32>,
+    camera: vec4<f32>,
+    params: vec4<f32>,
+    detail: vec4<f32>,
+    // Keyframe slots j − 2 … j + 1 and their weights.
+    slots: vec4<u32>,
+    weights: vec4<f32>,
+    // x: relief scale, radii per metre.
+    relief: vec4<f32>,
+    // x: cells per slot.
+    cells: vec4<u32>,
+};
+
+@group(3) @binding(0) var<uniform> g: Globe;
+@group(3) @binding(1) var<storage, read> cell_data: array<u32>;
+
+const WORDS: u32 = 9u;
+
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) dir: vec3<f32>,
+    @location(1) cells: vec3<u32>,
+    @location(2) cell_weights: vec3<f32>,
+};
+
+// Must match the fragment shader's input.
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) coast_a: vec2<f32>,
+    @location(3) coast_b: vec2<f32>,
+    @location(5) color: vec4<f32>,
+};
+
+@vertex
+fn vertex(v: Vertex) -> VertexOutput {
+    var land = 0.0;       // height above sea, m (zero at sea)
+    var code = 0.0;       // height code: 0.5 at the coast, 0 / 1 at ∓6 km
+    var grad = vec3<f32>(0.0);
+    var rgb = vec3<f32>(0.0);
+    var glow = 0.0;
+    var coast = vec4<f32>(0.0);
+    let n = g.cells.x;
+    for (var c = 0u; c < 3u; c = c + 1u) {
+        let cell = v.cells[c];
+        let wc = v.cell_weights[c];
+        for (var s = 0u; s < 4u; s = s + 1u) {
+            let w = wc * g.weights[s];
+            if (w == 0.0) {
+                continue;
+            }
+            let base = (g.slots[s] * n + cell) * WORDS;
+            let e = bitcast<f32>(cell_data[base]);
+            land += w * max(e, 0.0);
+            code += w * (0.5 + 0.5 * clamp(e / 6000.0, -1.0, 1.0));
+            grad += w * vec3<f32>(
+                bitcast<f32>(cell_data[base + 1u]),
+                bitcast<f32>(cell_data[base + 2u]),
+                bitcast<f32>(cell_data[base + 3u]),
+            );
+            let rg = unpack2x16unorm(cell_data[base + 4u]);
+            let b_glow = unpack2x16unorm(cell_data[base + 5u]);
+            rgb += w * vec3<f32>(rg, b_glow.x);
+            glow += w * b_glow.y;
+            coast += w * unpack4x8unorm(cell_data[base + 6u]);
+        }
+    }
+
+    let k = g.relief.x;
+    let up = normalize(v.dir);
+    let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
+    var out: VertexOutput;
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(up * (1.0 + k * land), 1.0));
+    out.position = position_world_to_clip(out.world_position.xyz);
+    // Tilt the radial normal by the height gradient at this relief scale.
+    let along = grad - up * dot(grad, up);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(up - k * along), v.instance_index);
+    out.color = vec4<f32>(rgb, code);
+    out.coast_a = coast.xy;
+    // Ice-coast weight minus volcanic glow: the fragment shader reads
+    // positive as ice, negative as glow.
+    out.coast_b = vec2<f32>(coast.z, max(coast.w, 0.0) - clamp(glow, 0.0, 1.0));
+    return out;
+}

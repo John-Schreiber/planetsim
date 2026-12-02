@@ -4,7 +4,8 @@
 //! sphere (not on the flat triangle), so the silhouette is round, and their
 //! elevation and colour are blended from the triangle's three corners, so
 //! colours shade smoothly instead of in flat facets. Shared edges and
-//! corners are welded so normals are smooth across triangles.
+//! corners are welded. The GPU blends each vertex's three cells (`source`)
+//! from per-cell data; see `globe_vertex.wesl`.
 //!
 //! Each render vertex samples the simulation fields at a point displaced by
 //! fractal noise (a domain warp of about half a cell), so the edges of
@@ -24,9 +25,6 @@ pub struct Refined {
     /// Unit direction of each render vertex, simulation coordinates.
     pub dir: Vec<[f64; 3]>,
     pub tris: Vec<[u32; 3]>,
-    /// Triangles around each render vertex (CSR): `vertex_tris[tri_start[v]..tri_start[v + 1]]`.
-    tri_start: Vec<u32>,
-    vertex_tris: Vec<u32>,
 }
 
 /// Split factor that keeps the render mesh near `budget` vertices.
@@ -74,24 +72,7 @@ pub fn refine(mesh: &Mesh, m: u32) -> Refined {
         }
     }
     warp_sources(mesh, &dir, &mut source);
-    let mut count = vec![0u32; source.len() + 1];
-    for t in &tris {
-        for &v in t {
-            count[v as usize + 1] += 1;
-        }
-    }
-    for i in 1..count.len() {
-        count[i] += count[i - 1];
-    }
-    let mut fill = count.clone();
-    let mut vertex_tris = vec![0u32; tris.len() * 3];
-    for (k, t) in tris.iter().enumerate() {
-        for &v in t {
-            vertex_tris[fill[v as usize] as usize] = k as u32;
-            fill[v as usize] += 1;
-        }
-    }
-    Refined { source, dir, tris, tri_start: count, vertex_tris }
+    Refined { source, dir, tris }
 }
 
 /// Domain warp, in cell spacings: typical displacement of a sample point.
@@ -125,43 +106,6 @@ fn warp_sources(mesh: &Mesh, dir: &[[f64; 3]], source: &mut [([u32; 3], [f32; 3]
 }
 
 impl Refined {
-    /// Blend a per-cell field onto the render vertices.
-    pub fn blend<const N: usize>(&self, f: impl Fn(usize) -> [f32; N] + Sync) -> Vec<[f32; N]> {
-        self.source
-            .par_iter()
-            .map(|(t, w)| {
-                let (a, b, c) = (f(t[0] as usize), f(t[1] as usize), f(t[2] as usize));
-                std::array::from_fn(|k| w[0] * a[k] + w[1] * b[k] + w[2] * c[k])
-            })
-            .collect()
-    }
-
-    /// Smooth vertex normals for vertex positions `p` (area-weighted).
-    pub fn normals(&self, p: &[[f32; 3]]) -> Vec<[f32; 3]> {
-        let face: Vec<[f32; 3]> = self
-            .tris
-            .par_iter()
-            .map(|t| {
-                let [a, b, c] = t.map(|i| p[i as usize]);
-                let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-                let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-                [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-            })
-            .collect();
-        (0..p.len())
-            .into_par_iter()
-            .map(|v| {
-                let mut n = [0.0f32; 3];
-                for &t in &self.vertex_tris[self.tri_start[v] as usize..self.tri_start[v + 1] as usize] {
-                    let f = face[t as usize];
-                    n = [n[0] + f[0], n[1] + f[1], n[2] + f[2]];
-                }
-                let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-20);
-                [n[0] / l, n[1] / l, n[2] / l]
-            })
-            .collect()
-    }
-
     /// Vertex positions in Bevy coordinates (y up) for heights `h` above sea
     /// (m) at relief scale `k` (radii per metre); the sea is the unit sphere.
     pub fn positions(&self, h: &[f32], k: f32) -> Vec<[f32; 3]> {

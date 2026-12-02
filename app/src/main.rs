@@ -124,7 +124,7 @@ fn main() {
     let out = frame.clone();
     thread::spawn(move || run_sim(start, rx, out));
     let (topology, refined) = globe::render_mesh_for(level);
-    let prep_link = prep::spawn(topology.clone(), refined.clone(), frame.clone());
+    let prep_link = prep::spawn(topology.clone(), frame.clone());
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -194,18 +194,23 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<GlobeMaterial>>,
+    mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
     mut render_mesh: ResMut<RenderMesh>,
 ) {
     let (topology, refined) = render_mesh.0.take().expect("render mesh built in main");
-    let mesh = globe::blank_mesh(&refined);
-    let handle = meshes.add(mesh);
+    let handle = meshes.add(globe::static_mesh(&refined));
+    // Per-cell keyframes, filled in by the smoother (see smooth.rs).
+    let cells = buffers.add(bevy::render::storage::ShaderBuffer::new(
+        vec![0u32; crate::prep::CELL_WORDS],
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    ));
     // The globe's mesh is swapped for a render-world-only one on every
     // upload, so its bounds can't be recomputed; it's never off screen anyway.
     use bevy::camera::visibility::NoFrustumCulling;
 
     commands.spawn((
         Mesh3d(handle.clone()),
-        MeshMaterial3d(materials.add(GlobeMaterial::default())),
+        MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone()))),
         Transform::default(),
         NoFrustumCulling,
     ));
@@ -217,6 +222,8 @@ fn setup(
         sea_level: 0.0,
         shown_exaggeration: 0.0,
         refined,
+        cells,
+        blend: globe::Blend::default(),
     });
 
     // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).

@@ -1,12 +1,15 @@
-//! The globe mesh on the render thread: takes prepared frames and smoothed
-//! vertex arrays without ever blocking, and moves them into the meshes. The
-//! per-vertex work happens in `prep` and `smooth`.
+//! The globe on the render thread: a static render mesh (uploaded once per
+//! mesh level), a GPU buffer of per-cell keyframes, and the blend weights
+//! the vertex shader mixes them with (see `smooth.rs` and
+//! `globe_vertex.wesl`). Takes prepared frames and smoother output without
+//! ever blocking.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
+use bevy::mesh::{MeshVertexAttribute, VertexFormat};
 use bevy::prelude::*;
+use bevy::render::storage::ShaderBuffer;
 
 use crate::camera::{DayNight, Orbit, shown_exaggeration};
 use crate::effects::{AtmosphereShell, FlowField};
@@ -25,7 +28,25 @@ pub(crate) struct Globe {
     pub(crate) topology: sim::mesh::Mesh,
     /// The finer render mesh over `topology`.
     pub(crate) refined: Arc<refine::Refined>,
+    /// Per-cell keyframes on the GPU, and how to blend them this frame.
+    pub(crate) cells: Handle<ShaderBuffer>,
+    pub(crate) blend: Blend,
 }
+
+/// Which keyframe slots the vertex shader blends, and with what weights.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Blend {
+    pub(crate) slots: [u32; 4],
+    pub(crate) weights: [f32; 4],
+    pub(crate) n_cells: u32,
+}
+
+/// Per render vertex: the three simulation cells it lies among, and their
+/// weights (`refine::Refined::source`).
+pub(crate) const ATTRIBUTE_CELLS: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_Cells", 0x51a7_0c01, VertexFormat::Uint32x3);
+pub(crate) const ATTRIBUTE_CELL_WEIGHTS: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_CellWeights", 0x51a7_0c02, VertexFormat::Float32x3);
 
 /// The simulation mesh at `level` and its render refinement.
 pub(crate) fn render_mesh_for(level: u32) -> (sim::mesh::Mesh, Arc<refine::Refined>) {
@@ -34,54 +55,57 @@ pub(crate) fn render_mesh_for(level: u32) -> (sim::mesh::Mesh, Arc<refine::Refin
     (topology, refined)
 }
 
-/// A sphere-shaped placeholder mesh over `refined`, filled in by frames.
-pub(crate) fn blank_mesh(refined: &refine::Refined) -> Mesh {
+/// The static render mesh over `refined`: each vertex's direction on the
+/// unit sphere (Bevy axes) and the cells it blends. The shape comes from the
+/// cell data on the GPU, so this is uploaded once per mesh level.
+pub(crate) fn static_mesh(refined: &refine::Refined) -> Mesh {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology};
-    let positions = refined.positions(&vec![0.0; refined.dir.len()], 0.0);
-    let normals = positions.clone();
-    let colors = vec![[0.3f32, 0.3, 0.35, 1.0]; positions.len()];
+    let dirs = refined.positions(&vec![0.0; refined.dir.len()], 0.0);
+    let cells: Vec<[u32; 3]> = refined.source.iter().map(|(t, _)| *t).collect();
+    let weights: Vec<[f32; 3]> = refined.source.iter().map(|(_, w)| *w).collect();
     let indices: Vec<u32> = refined.tris.iter().flat_map(|t| t.iter().copied()).collect();
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    // Coast weights ride in the UV slots (the globe shader reads them).
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; refined.dir.len()]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32; 2]; refined.dir.len()]);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, dirs);
+    mesh.insert_attribute(ATTRIBUTE_CELLS, cells);
+    mesh.insert_attribute(ATTRIBUTE_CELL_WEIGHTS, weights);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
 
 /// Render vertices to aim for: enough to round the silhouette and blend
-/// colours smoothly; the terrain shader adds the fine detail. Each smoothing
-/// step re-uploads the mesh, so this is also the per-upload size.
+/// colours smoothly; the terrain shader adds the fine detail. The mesh is
+/// static (uploaded once per level), so this costs GPU vertex work, not
+/// uploads.
 pub(crate) const RENDER_VERTEX_BUDGET: usize = 170_000;
 
-/// Move the smoother's latest vertex arrays into the meshes. All the
-/// per-vertex work happens on the smoother thread; this only hands over.
+/// Take the smoother's latest blend, and its keyframe buffer when the
+/// keyframes changed; set the relief scale. The vertex shader does the rest.
 pub(crate) fn reshape_globe(
     mut globe: ResMut<Globe>,
     exaggeration: Res<Exaggeration>,
     orbit: Res<Orbit>,
     prep: Res<PrepLinkRes>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut telemetry: ResMut<crate::telemetry::Telemetry>,
 ) {
-    let x = shown_exaggeration(exaggeration.0, &orbit);
-    prep.0.relief_k.store((x / globe.radius_m).to_bits(), Ordering::Relaxed);
+    globe.shown_exaggeration = shown_exaggeration(exaggeration.0, &orbit);
     let Ok(mut slot) = prep.0.shown.try_lock() else { return };
     let Some(up) = slot.take() else { return };
     drop(slot);
     // Made for another mesh (a level change in flight): skip it.
-    if up.verts != globe.refined.dir.len() {
+    if up.n_cells as usize != globe.topology.len() {
         return;
     }
     let started = Instant::now();
-    globe.shown_exaggeration = up.k * globe.radius_m;
-    let _ = meshes.insert(&globe.mesh, up.globe);
-    telemetry.reshapes += 1;
-    telemetry.reshape_ms += started.elapsed().as_secs_f32() * 1000.0;
+    if let Some(cells) = up.cells {
+        use bevy::asset::RenderAssetUsages;
+        // Render-world only, so the data moves to the GPU side uncopied.
+        let _ = buffers.insert(&globe.cells, ShaderBuffer::new(cells, RenderAssetUsages::RENDER_WORLD));
+        telemetry.reshapes += 1;
+        telemetry.reshape_ms += started.elapsed().as_secs_f32() * 1000.0;
+    }
+    globe.blend = Blend { slots: up.slots, weights: up.weights, n_cells: up.n_cells };
 }
 
 /// The prep stage's mailbox, as a Bevy resource.
@@ -106,8 +130,7 @@ pub(crate) fn apply_frame(
     drop(slot);
     // A save or scenario at another mesh level: swap in its render mesh.
     if let Some((topology, refined)) = p.new_mesh.take() {
-        let mesh = blank_mesh(&refined);
-        let _ = meshes.insert(&globe.mesh, mesh);
+        let _ = meshes.insert(&globe.mesh, static_mesh(&refined));
         globe.topology = topology;
         globe.refined = refined;
         globe.shown_exaggeration = 0.0;
