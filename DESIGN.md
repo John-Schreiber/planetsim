@@ -822,6 +822,17 @@ much it draws on each. A sessile, shelled photosynthesiser can be
 
 **1. Latin and Greek names that mean something** (`crates/sim/src/names.rs`)
 
+*Status: built (2026-12-01), parts 1 and 2.* `names::genus` builds genus,
+family and order names from about 80 trait-keyed roots and 29 gendered
+endings, with registers weighted by traits; `names::epithet` picks the
+species adjective. Taxa store gender and etymology (`snapshot::FORMAT` 7).
+Coined roots are one syllable, and `life.name_coined` (0.15) sets their
+share. Genus names stay at or under about 14 letters, and epithets never
+echo the genus. Body-plan attractors have Greek names ("ctenomorph").
+Naming leaves the dynamics unchanged: the life example gives identical
+numbers before and after. Not yet built: class/phylum ranks, the Latin
+diagnosis line, and showing etymology in the UI.
+
 - **Roots keyed to traits.** A lexicon of Greek and Latin roots, each
   tagged with the trait it expresses:
   - habitat: *thalasso-, pelag-, bentho-, geo-, chthon-*
@@ -888,7 +899,7 @@ related species share descriptors and differ by the trait that split them:
 - **The lexicon is built:** `crates/sim/data/adjectives.toml`, 410
   adjectives from public-domain botanical and zoological glossaries, with
   sources and licences in `crates/sim/data/README.md` and checks in
-  `crates/sim/tests/adjectives.rs`. It is not yet wired into the namer.
+  `crates/sim/tests/adjectives.rs`. `names::epithet` uses it.
 - **The same lexicon in descriptions:** anglicised in the field guide ("a
   velutinous, lanceolate frond of the boreal coasts"), and optionally as a
   Latin diagnosis line, as real species descriptions have ("*Thallus
