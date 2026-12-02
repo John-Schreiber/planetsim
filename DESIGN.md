@@ -4,6 +4,23 @@ A planet-scale god game in the spirit of SimEarth, with a physically grounded
 simulation. The player is an all-knowing controller who spends credits to act on
 the planet.
 
+**Concept, in one line (owner, 2026-12-01): SimEarth + SimLife + the
+procedural parts of Dwarf Fortress.** Each one contributes a different layer,
+as a genre touchstone only: the game borrows no names, art or content.
+- **SimEarth:** the whole planet as a coupled system (crust, climate, ocean,
+  atmosphere, life) that the player nudges rather than drives.
+- **SimLife:** life as the thing to watch and shape: lineages, traits that
+  evolve under pressure, ecosystems, and actions on life itself.
+- **Dwarf Fortress (procedural side only):** a world that writes its own
+  history and lore: generated names with meanings, field-guide entries,
+  engraved plates, eras, named events and a chronicle, all derived from
+  what the simulation actually did. Not its fortress or colony play.
+
+When choosing what to build, a feature should strengthen at least one of
+these three layers, and ideally tie two together (for example a mass
+extinction that the physics causes, the life layer suffers and the history
+layer names).
+
 ## Design pillars
 
 1. **The planet simulates itself.** The player nudges the planet; the physics
