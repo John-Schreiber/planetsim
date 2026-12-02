@@ -77,7 +77,7 @@ pub(crate) fn static_mesh(refined: &refine::Refined) -> Mesh {
 /// colours smoothly; the terrain shader adds the fine detail. The mesh is
 /// static (uploaded once per level), so this costs GPU vertex work, not
 /// uploads.
-pub(crate) const RENDER_VERTEX_BUDGET: usize = 170_000;
+pub(crate) const RENDER_VERTEX_BUDGET: usize = 1_500_000;
 
 /// Take the smoother's latest blend, and its keyframe buffer when the
 /// keyframes changed; set the relief scale. The vertex shader does the rest.
