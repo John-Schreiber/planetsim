@@ -1769,6 +1769,69 @@ the interactive tree. Measure 3D cost and frame pacing (5, 6) on the
 owner's machine. The companion window (7, 9, 10) after the docks, and
 pop-out panels (8) only if still wanted.
 
+## Planned: sound design (a starting point, 2026-12-01)
+
+*Status: notes to iterate on. The owner rates sound as important and
+complicated, and will keep developing it. Nothing is built: the app has no
+audio code or assets yet; Bevy's default features include its basic audio
+plugin.*
+
+Sound is probably the cheapest strong cue for scale and mass, and it can
+carry all three layers of the concept (planet, life, history).
+
+**Scale and mass**
+- **Altitude sets the mix.** Orbit: near silence and a deep, slow drone
+  (the planet's hum). Descending: wind rising through the atmosphere. Near
+  the ground: a bed from the cell under the camera: surf or open wind for
+  sea or land, rainfall from precipitation, a thin cold texture over ice,
+  rustling from forest cover. The sound always says where you are and how
+  high.
+- **Distance as delay and muffling.** An impact flashes first and booms
+  later; the farther away, the more its highs are cut. Large things are
+  slow.
+- **No rhythmic loops.** The owner notices pulses: beds are continuous,
+  slowly evolving textures that crossfade smoothly ("lag over beats", as
+  for the camera).
+
+**Planet layer, through time**
+- Climate as an evolving pad: warmth brightens the tone, ice ages darken
+  it, a snowball thins it to almost nothing. Forecast uncertainty might
+  become slight detuning.
+- Low sounds for geology: rumbles for rifting and great eruptions, a deep
+  tone as a supercontinent assembles.
+
+**Life layer**
+- Each lineage gets a procedural voice from its traits, the same inputs as
+  its name and plate, so all three agree: microbes a fizzing grain,
+  producers slow tones and rustle, animals generated calls (pitch from
+  size, rhythm from body form, timbre from texture).
+- Biodiversity is audible: a radiation fills the soundscape, a mass
+  extinction drops it to silence.
+- In a future discovery loop, the first time a new species' call is heard
+  is the discovery cue; its field-guide card plays the call.
+
+**History layer**
+- Short motifs for milestones and era changes, perhaps generated from the
+  era's name root (a theme per era).
+- Paper-and-ink interface sounds matching the engraved plates: pen
+  scratch, page turn, press stamp.
+
+**Technical shape (open)**
+- Bevy's built-in audio plays files with simple spatial sound, but has no
+  synthesis or data-driven mixing.
+- For the procedural core, `fundsp` (pure-Rust synthesis, MIT/Apache) on
+  its own audio thread, fed a small per-frame state (altitude, the cell
+  below, biodiversity, recent events), the same pattern as the sim and prep
+  threads. `bevy_kira_audio` is the alternative for a sample-heavy approach
+  with mixing and effects. CC0 recordings can fill textures where synthesis
+  falls short (surf, wind).
+- The audio thread must never block the sim or the renderer: frame pacing
+  is already sensitive.
+- Master, ambience and event volume, and mute.
+
+**Order:** after the cheap camera and background cues; lineage voices go
+with the discovery loop, since they are the same feature heard.
+
 ## First milestones
 
 1. `sim`: geodesic mesh, elevation, Braun–Willett erosion under a static uplift
