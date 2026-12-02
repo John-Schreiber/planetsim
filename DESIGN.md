@@ -794,6 +794,275 @@ The thresholds for every provisional-to-full promotion are knobs.
 - **Later:** a tool-using species could name things in its own language,
   giving the same world a second set of names.
 
+### Planned: scientific names, milestones and an interactive tree (2026-12-01)
+
+Today taxon names are random syllables in the world's phonology ("Vashal
+ornu"). Only the rank endings are Latin, so a name tells the player
+nothing. Descriptions are one line, milestones are four events, and the
+tree of life (`app/src/tree.rs`) is an unlabelled raster with no hover or
+click. This plan makes life readable and explorable. It complements the
+section above: common names, bestiary paragraphs, biographies and sound
+laws stay. This section changes the *scientific* names and adds
+milestones, eras and the tree view.
+
+**Owner decisions:** names mix Latin and Greek roots with a minority of
+coined roots; epithets and descriptions use botanical-style descriptive
+adjectives; an LLM is at most an optional offline job, never in the game
+loop.
+
+**No kingdoms.** Nothing in the world's rules ties feeding to body plan:
+photosynthetic animals, sessile animals, mobile plants, plants with
+shells and heterotrophic plants are all allowed. So "plant" and "animal"
+are never categories in the sim or the namer. Every naming choice is made
+from a lineage's own traits (energy source, mobility, body plan, hard
+parts, habitat), one by one. Earth's botanical and zoological terms are
+two *registers* of vocabulary, and a lineage's mix of traits sets how
+much it draws on each. A sessile, shelled photosynthesiser can be
+*Ostracophyton operculatum*, and a mobile one *Heliodon cursorius*.
+
+**1. Latin and Greek names that mean something** (`crates/sim/src/names.rs`)
+
+- **Roots keyed to traits.** A lexicon of Greek and Latin roots, each
+  tagged with the trait it expresses:
+  - habitat: *thalasso-, pelag-, bentho-, geo-, chthon-*
+  - energy: *helio-/photo-, litho-/chemo-, phago-*
+  - body: *phyll-, dendr-, rhiz-, ostrac-, pter-, oryct-*
+  - colour: *melano-, leuco-, erythro-, argyro-, chloro-*
+  - climate: *cryo-, thermo-, xero-*
+- **Genus** = one or two roots chosen from the founder's most distinctive
+  traits, plus a gendered ending: *-phyton* (n.), *-ella* (f.), *-odon,
+  -ites, -opsis, -therium* (m.). For example, a dark rooted land
+  photosynthesiser is *Melanorhiza*, and a polar shelled grazer is
+  *Cryostracodon*.
+- **The mix.** About 15 % of roots (a knob) are coined in the world's
+  phonology. Each world also weights synonyms differently (*helio-* or
+  *photo-*, *-odon* or *-ites*), so two worlds don't read the same. Coined
+  roots descend by the sound laws above, and Latin roots stay fixed, as
+  real scientific names do.
+- **Rank endings borrow the real codes' styles, chosen by traits.** The
+  founder's traits pick the register: mostly sessile, photosynthetic
+  founders lean to the botanical endings (*-aceae, -ales*), mobile
+  consumers to the zoological ones (*-idae, -iformes*), and chemotrophs to
+  the bacterial ones. Mixed founders get a weighted pick, not a forced
+  category, and an ending is only a label: it never limits what the
+  clade's descendants can become. Major transitions
+  (multicellularity, leaving the sea, wood) also found a class or phylum
+  (*-phyta, -zoa*). Body-plan attractors get Greek form names
+  (*Radiomorpha, Spiromorpha*).
+- **Etymology is stored** on each `Taxon` (Greek *melas* "black" +
+  *rhiza* "root"), so the UI can explain every name.
+- **Constraints:** names stay on `name_rng`, so the dynamics are
+  unchanged; names are checked for duplicates; bump
+  `snapshot::FORMAT` for the new fields.
+
+**2. Descriptive adjectives** (epithets and descriptions)
+
+One lexicon of Latin adjectives, each stored as a stem plus its declension
+class, so it agrees with the genus's gender (*rugosus/-a/-um*,
+*vulgaris/-e*, *volans* for all genders). Each group maps to one trait, so
+related species share descriptors and differ by the trait that split them:
+
+| Group | Examples | Driven by |
+|---|---|---|
+| Texture | *squamosus, rugosus, velutinus, glaber, hirsutus, spinosus, striatus, reticulatus, lamellosus* | `form` vector, hard parts, reflective coat |
+| Shape | *lanceolatus, ovoideus, globosus, filiformis, flabellatus, radiatus, spiralis, ramosus, digitatus, discoideus* | the `form` quadrants `describe()` already uses |
+| Colour | *niger, albus, ruber, argenteus, viridis, pallidus, fuscus* | pigment |
+| Size | *pusillus, minor, major, giganteus* | biomass relative to the genus (body-size axis once built) |
+| Abundance | *vulgaris, communis, rarus* | range and biomass |
+| Place | *borealis, australis, littoralis, pelagicus, abyssalis, montanus, deserticola, cavernicola* | range, and where the split happened |
+| Habit | *vorax, volans, fossor, faber, sessilis, errans, gregarius* | innovations |
+
+- **Choosing the epithet:** score how far each group's trait differs
+  from the parent and siblings, take the adjective for the largest
+  difference, and skip epithets already used in the genus. For example:
+  *Melanorhiza velutina*, *Cryostracodon rugosus*, *Heliophyton vulgare*.
+- **Register is a soft weight, never a filter.** The lexicon's `use`
+  field (`bot`, `zoo` or both, from the glossaries that attest each word)
+  only shifts the odds. Each trait pushes on its own: mobility and
+  feeding on other life toward `zoo`, sessility and photosynthesis toward
+  `bot`, and shells, scales and limbs toward `zoo` whatever the energy
+  source. A photosynthetic burrower can be *fossorius*, and a shelled
+  sessile grazer *operculatus* and *ramosus* at once. The nouns in the
+  field guide and the Latin diagnosis (*thallus, corpus, testa, frons*)
+  are picked from body-plan traits the same way.
+- **The lexicon is built:** `crates/sim/data/adjectives.toml`, 410
+  adjectives from public-domain botanical and zoological glossaries, with
+  sources and licences in `crates/sim/data/README.md` and checks in
+  `crates/sim/tests/adjectives.rs`. It is not yet wired into the namer.
+- **The same lexicon in descriptions:** anglicised in the field guide ("a
+  velutinous, lanceolate frond of the boreal coasts"), and optionally as a
+  Latin diagnosis line, as real species descriptions have ("*Thallus
+  velutinus, lanceolatus; margine rugoso.*").
+
+**3. Generated field-guide entries**
+
+A small grammar (Tracery-style templates over traits, seeded per lineage)
+replaces the one-line `describe()` with a short entry. It extends the
+bestiary paragraphs above:
+- appearance (size, symmetry, appendages, texture, colour);
+- range, using named places;
+- ecology, from the sim's own relationships ("grazes on *Heliophyton*",
+  "shelters in reefs built by *Ostracella*");
+- history, from the lineage biography ("survived the end-*Melanophytic*
+  extinction");
+- the etymology line.
+
+Optionally, a **specimen plate**: a small drawing generated from the
+`form` vector and innovations (fronds, shell whorls, radial or bilateral
+bodies) in the lineage's colour, using the existing raster code. How to
+draw it is in 3b.
+
+**3b. Specimen plates as procedural line art** (from `thoughts/line art.md`)
+
+The plate is the text grammar's picture twin. It works the same way and
+reads the same inputs, so **a name, its description and its drawing
+agree**: *Melanorhiza ramosa* is drawn dark, rooted and branching.
+
+**Style: early scientific illustration** (natural-history plates of
+roughly the 1600s to 1800s, engraved and then hand-coloured):
+- **Engraved line:** lines swell and taper with pressure. Shading is
+  parallel hatching and cross-hatching that follows the form (along the
+  distance-field gradient or the L-system's branch direction), with
+  stipple for soft surfaces. No smooth gradients, no outlines of even
+  weight.
+- **Hand colouring:** a thin, flat watercolour wash in the lineage colour,
+  slightly off the line (small seeded misregistration), pooling darker at
+  the edges, and sometimes left unfilled in places. The ink does the
+  shading; the colour only tints.
+- **Plate layout:** the specimen centred, often with numbered extra views
+  (side view, cross-section, a magnified detail of texture or a part),
+  each marked "Fig. 1", "Fig. 2" in small serif type. A ruled border, a
+  plate number ("Tab. IV") at the top corner, and the binomial name in
+  italic serif below, with the Latin diagnosis line from 2.
+- **Paper:** warm off-white with faint laid lines and light foxing,
+  seeded per plate. Kept subtle, so it reads as old paper and not as a
+  filter.
+- **Plate order:** plates are numbered in the order lineages were first
+  described (opened) in that world, so a run builds up its own
+  bound-volume feel.
+
+- **Modular parts on attachment points** (the main technique; the picture
+  equivalent of the trait fragments). Each trait row carries a drawing
+  fragment as well as its text fragments: a part (shell, frond, fin, leg
+  pair, wing, holdfast, spines, eye spots) plus the anchors it attaches to
+  and how it scales. A body plan supplies the base and its anchors
+  (radial, bilateral, sessile stalk, colony). Assembly applies the
+  anchors' transforms and draws parts back to front. Authored traits get
+  hand-made parts. Generated traits combine parts from their recipe, as
+  their text does.
+- **L-systems for growth forms:** producers, colonies and reef builders
+  (fronds, trees, corals, stromatolite layers, root mats). The same `form`
+  quadrants and shape adjectives that pick the epithet set the grammar's
+  parameters: *ramosus* branches, *flabellatus* fans out, *filiformis*
+  grows long thin strands, *digitatus* splits into a few lobes,
+  *spiralis* coils.
+- **Signed-distance bodies for animals:** capsules, ellipses and polygons
+  combined with smooth union and subtraction give blobby, organic
+  silhouettes from a few numbers (length, girth, segments, symmetry). We
+  draw into a raster, so there is no need for marching squares: ink where
+  |d| < line width, and hatching from the distance gradient plus noise for
+  shading. Texture adjectives become marks: *squamosus* scales,
+  *striatus* stripes, *spinosus* spines along the contour, *velutinus*
+  stippling.
+- **Engraver's hand:** a small noise offset and line-weight variation on
+  every stroke, seeded per lineage, so plates look engraved and not
+  rendered.
+- **Relatives look related.** Plate parameters are inherited along the
+  tree like the names: a genus shares one silhouette seed, and a species
+  differs mainly in the trait that split it from its parent (the same
+  difference score that picks the epithet). A clade's plates read as a
+  family, and convergent body plans (Radiomorpha …) look alike while
+  coming from different parts.
+- **Event vignettes later** (the DF engraving idea): a biography line or
+  named event becomes a small scene graph (subject, action, setting),
+  e.g. (*Melanorhiza*, survives, Great Choking) is the plate in a dim,
+  ash-hatched setting. Second step, after plates work.
+- **Not used:** wave function collapse (no grid-like subject among the
+  life work; maybe later for plate borders or era-band ornaments) and 3D
+  blockouts with edge detection (too heavy for a card image).
+  Turtle-graphics contours suit an old-map style for the flat map view,
+  which is a separate job.
+
+**Constraints.** The plate is a pure function of (world seed, lineage id,
+traits, `form`, colour). It uses a hash, not a sim random stream, so it
+never affects the dynamics or the names. It is drawn on the app side into
+`app/src/raster.rs` (it needs antialiased lines, curves and fills added)
+when a card opens, and cached per lineage. About 256×256 for the card,
+and a thumbnail for tree hovers. Parts and L-system rules are data, so the
+Luau rules layer can load them later, with the lexicons. An optional SVG
+export of the same strokes would serve the offline chronicle (7) as
+illustrations. Later, the same silhouettes at a few pixels could replace
+the dots in `app/src/fauna.rs`.
+
+**Build order for plates:** raster primitives (tapered strokes,
+hatching, wash, paper) and the plate frame with its serif labels; SDF
+animal bodies with body plans; L-system producers; trait parts on
+anchors; extra figure views; inheritance along the tree; then vignettes.
+
+**4. Milestones**
+
+- **Milestones as a data table** next to `TREE` in `traits.rs`, each with
+  a condition on `LifeTotals` or on events. This replaces the four
+  hard-coded milestone strings. Candidates:
+  - first life; oxygenic photosynthesis; the Great Oxidation (O2 crosses a
+    level);
+  - first predators, multicellular life and skeletons;
+  - life on land; forests; a coal age (a peak in undecayed wood);
+  - first flight; first convergence on a body plan;
+  - 100 and 1,000 lineages; land biomass passing sea biomass;
+  - recovery after a mass extinction; tool users.
+- **Milestone track:** a strip above the tree and time bar. Reached
+  milestones show an icon and the lineage that reached them. Unreached ones
+  show as greyed "?" slots, which gives the player goals. Reaching one
+  posts a notice (`notices.rs`).
+- **Milestones in the forecast:** "Forests: 60 % of futures within 200
+  Myr". With actions on life, these become targets to play for.
+- **Moddable:** once the Luau host exists, the milestone table and the
+  lexicons load from rules, so mods can add milestones, roots and endings.
+
+**5. Eras.** Mass extinctions mark era boundaries (as in "Named events and
+eras" above). Each era gets a formal name from its dominant order,
+*Palaeo-/Meso-/Neo-* + root + *-zoic/-phytic* (the *Melanophytic*), beside
+its common name ("the Age of Glasswings"). Eras show as coloured bands
+behind the tree and on the time axis.
+
+**6. An interactive tree of life**
+
+- **Clade-width (spindle) diagram by default.** One band per order or
+  family, its width set by lineage count or biomass over time, as
+  palaeontologists draw clades. Clicking a band expands it into families,
+  then into lineages. This also fixes the "dense barcode" problem once
+  hundreds of lineages are alive.
+- **Labels:** clade names at the band ends, era names in the background,
+  milestone markers on the axis. They are drawn as Bevy UI text over the
+  image, because the raster has no text.
+- **Hover** shows a tooltip with name, etymology, dates and innovations.
+  **Click** on a lineage highlights its ancestry, opens its field-guide
+  card, and shows its range on the globe.
+- **From the globe:** clicking a region lists the lineages living there
+  and jumps to them in the tree. This needs the cursor picking in the
+  `interact` worktree (`app/src/pick.rs`).
+- **Navigation:** scroll to zoom the time axis, drag to pan; colour by
+  order, energy source or habitat.
+- **Plumbing:** the sim thread sends a layout (rows, bands, label
+  positions) with the image. The app hit-tests against it and sends the
+  selection back as a `Command`.
+
+**7. Optional: an offline chronicle written by an LLM.** Never in the game
+loop: a local model needs too much GPU, and the game must stay
+deterministic. At the end of a run, or on demand, the game exports the
+event log, taxa, etymologies and field-guide entries as JSON. A separate
+script sends that to a local model (llama.cpp as an overnight batch job)
+or an API, which writes a natural history of the world in era chapters.
+The generated text stays complete without it.
+
+**Order:** names and adjectives (1, 2) with eras (5) first, since they are
+sim-side and every view shows them. Then milestones (4) and the
+interactive tree (6), which needs picking landed. The field guide (3) can
+be built alongside 6, because it is what a click opens. Specimen plates
+(3b) follow the field-guide card they sit on. The chronicle (7)
+comes last, if at all.
+
 ### Planned: more feedback from life into geology
 
 The carbon cycle is one CO2 stock balanced between outgassing and
@@ -1179,6 +1448,140 @@ parallel and incrementally, and uses Bevy's `dynamic_linking` feature to keep
 rebuilds short. Headless `sim` work (PNG exports, tests) never compiles Bevy at
 all.
 
+## Planned: fullscreen 4K and a second screen (2026-12-01)
+
+The GUI is about to grow (milestone track, interactive tree, field-guide
+cards). The viewer was laid out for one windowed 1080p-class screen. The
+owner plays on two monitors, one of them 4K.
+
+**Today:** the window uses Bevy's default size, windowed, with vsync on
+(`app/src/main.rs`). There is no fullscreen option, and the window size
+is not remembered between runs. Every panel in `app/src/ui.rs` is placed
+with fixed logical-pixel sizes, and text is 12–13 px. The tree
+(`TREE_W` 760 × `TREE_H` 300, drawn on the sim thread) and the forecast
+fan (`FAN_W` 300) are fixed-size CPU images stretched to fit their
+panels. The 3D view runs 4× MSAA, HDR and bloom at full window size. On a
+4K screen at 150–200 % Windows scaling the UI stays readable but the
+images blur; at 100 % the UI is tiny and fills a small corner.
+
+**Nothing about the screen is hardcoded.** The owner's setup (a 4K
+monitor at 100 % Windows scaling, 60 Hz, plus a second monitor) is the
+first test case, not an assumption. Every screen-dependent value is
+detected at start and again when a window moves to another monitor or
+changes size: the scale factor (`Window::scale_factor`), each monitor's
+resolution and refresh rate (Bevy's `Monitor` entities), and how many
+monitors there are. Each value then has an automatic default and a
+setting the player can override, saved between runs. Thresholds such as
+"what counts as a high-resolution screen" are settings too, not
+constants in code.
+
+**Fullscreen and 4K**
+
+1. **Fullscreen.** F11 and Alt+Enter toggle borderless fullscreen on the
+   current monitor. Borderless, not exclusive: switching in and out is
+   smoother, and it behaves better beside a second screen. A start
+   option (`PLANETSIM_WINDOW=fullscreen` or `3840x2160`) also lets 4K be
+   tested in a window. The window mode and size are remembered between
+   runs.
+2. **One UI-scale setting.** Bevy's `UiScale` sits on top of the OS
+   scale factor. The automatic value comes from the window's monitor:
+   its pixel height relative to a reference height (a setting, 1080 by
+   default), divided by the OS scale factor so it never doubles up. At
+   100 % Windows scaling on a 4K screen that gives 2×; at 200 % it gives
+   1×, because Windows already scales. Ctrl +/- adjusts it, remembered
+   between runs, and it is recomputed when a window moves to a monitor
+   with a different resolution or scaling. All sizes, gaps and font sizes
+   move into one theme struct, so they scale together.
+3. **A layout that grows with the screen.** Fixed panel positions become
+   docked areas, sized by percentage with minimum and maximum widths:
+   - left: planet and knobs;
+   - right: life and events;
+   - top: time bar and milestone track;
+   - bottom: the tree, as a dock you can resize.
+
+   At 4K the tree can take the full width, with a field-guide card
+   beside it. Docks can be collapsed so the globe can be viewed alone.
+4. **Sharp images.** The tree and fan images are sized to their panel in
+   real pixels (logical size × scale factor) and redrawn when the window
+   is resized. At 4K the tree is about 3000 × 800 px, roughly 10× its
+   pixels today, so measure its cost on the sim thread. The interactive
+   clade tree ("Planned: scientific names, milestones and an interactive
+   tree") should draw its bands as a 2D mesh on the GPU and its labels as
+   Bevy UI text instead: sharp at any size and simpler to hit-test.
+5. **3D cost at 4K.** That's 8.3 million pixels, with 4× MSAA on an HDR
+   target plus bloom. Measure first, with `PLANETSIM_NOVSYNC` and the
+   telemetry. Fixes, if needed:
+   - a render-scale setting (0.5–1.0) that renders the 3D view smaller
+     and upscales it, while the UI stays at full resolution. Its
+     automatic value comes from measured frame time against the
+     monitor's refresh rate, not from the resolution: it lowers only
+     when frames miss their deadline, so a fast GPU keeps full
+     resolution at 4K;
+   - SMAA or TAA instead of MSAA (TAA suits a slowly turning globe, but
+     check it for smearing);
+   - check bloom's cost on its own.
+
+   The 1.5M-vertex globe mesh is fine at 4K. Close zoom still waits on
+   the focus patch ("Map: zoom from globe to close-up").
+6. **Frame pacing.** Higher resolution changes how smoothly frames
+   arrive. The smoothing (`app/src/smooth.rs`) must work at whatever
+   refresh rate the monitor reports (60 Hz on the owner's screens; 120 or
+   144 Hz elsewhere), with nothing tuned to one rate. Recheck it at 4K
+   before calling this done, since the owner notices judder.
+
+**A second screen: windows you can undock**
+
+Bevy supports several OS windows. Each extra window is a `Window` entity
+that can be dragged to the other monitor, or placed there directly
+(`MonitorSelection::Index(1)`). It needs only a cheap 2D UI camera
+pointed at it, with the panel's UI root tied to that camera; there is no
+second 3D render. The tree and fan images are ordinary textures, so any
+window can show them. Each window keeps its monitor's own display
+scaling, so images are sized per window (point 4 above).
+
+7. **Companion window first.** One "second screen" window (F12 or a menu
+   entry) holds the life panels. It opens on whichever monitor the
+   globe is not on, or where it was last placed; with one monitor it
+   opens as an ordinary window. It holds the milestone track, a large
+   interactive tree, events, the selected lineage's field-guide card, and
+   the forecast fan. The main screen then shows the globe in fullscreen
+   with just the time bar and a minimal panel. Closing the companion
+   returns its panels to the main window's docks.
+8. **Pop out any panel, later.** Each dock panel gets a pop-out button
+   that turns it into its own window ("planetsim: Tree of life").
+   Closing the window docks the panel again. With docks from point 3,
+   this is mostly a matter of moving a panel's UI root to another
+   window's camera. Build it only if the companion window isn't enough.
+9. **Remember the layout.** Which panels are popped out, and each
+   window's monitor, position and size, are saved in settings and
+   restored at the next start. If that monitor is gone, the panel docks.
+10. **Linked selection across windows.** Selection is one shared
+    resource. Clicking a lineage in the tree on screen 2 highlights its
+    range on the globe on screen 1, and clicking the globe jumps the
+    tree, however the panels are arranged.
+
+**Things to watch with several windows:**
+- **Frame pacing (the main risk).** Bevy renders every window in one
+  loop. With vsync on two monitors, especially at different refresh
+  rates, presenting to one can wait for the other and cause judder.
+  Keep vsync only on the globe window and turn it off on the UI windows.
+  UI windows redraw only when their content changes (panels update at a
+  few Hz). Measure frame-time steadiness with the companion open.
+- **Keyboard and mouse.** Keys go to the focused window, so global
+  shortcuts (pause, speed, Tab and so on) must work from every window.
+  Hover and click in the tree use that window's own cursor, not the
+  globe's picking (`app/src/pick.rs` in the `interact` worktree).
+- **Fullscreen beside a second screen.** Clicking a window on the second
+  monitor must not minimise the fullscreen globe; borderless fullscreen
+  avoids that.
+
+**Order:** fullscreen and UI scale (1, 2) first: small and an immediate
+win. The dock layout (3) together with the milestone track and the
+interactive tree, since they fill the space. Sharp images (4) as part of
+the interactive tree. Measure 3D cost and frame pacing (5, 6) on the
+owner's machine. The companion window (7, 9, 10) after the docks, and
+pop-out panels (8) only if still wanted.
+
 ## First milestones
 
 1. `sim`: geodesic mesh, elevation, Braun–Willett erosion under a static uplift
@@ -1247,7 +1650,11 @@ built* in their sections and are not repeated here.
    lineage biographies from per-lineage history, named places and
    continents (cratons, supercontinents, proto-names), named extinctions
    and eras, names that change by sound laws. Built: binomial taxonomy
-   (genus, family, order).
+   (genus, family, order). Next: Latin and Greek names with stored
+   etymology, descriptive-adjective epithets, generated field-guide
+   entries with line-art specimen plates, a milestone table and track, formal era names, the
+   interactive clade-width tree, and an optional offline LLM chronicle
+   ("Planned: scientific names, milestones and an interactive tree").
 5. **Life → geology feedbacks** ("Planned: more feedback from life into
    geology"): sediment tagged by composition (carbonate subduction returns
    CO2, uplifted organics consume O2, fossil-fuel basins), methane
@@ -1321,10 +1728,16 @@ built* in their sections and are not repeated here.
     output, and run it before pushes (a git hook or a scheduled run on the
     Linux box).
 18. **Small viewer debts**: the tree of life is a dense barcode once
-    hundreds of lineages are alive (group by family); continental-shelf
-    bands still trace cell outlines up close (data resolution: the focus
-    patch is the fix); the Monaspace OFL licence text should ship beside
-    the bundled fonts.
+    hundreds of lineages are alive (the clade-width view in "Planned:
+    scientific names, milestones and an interactive tree" fixes this);
+    continental-shelf bands still trace cell outlines up close (data
+    resolution: the focus patch is the fix); the Monaspace OFL licence
+    text should ship beside the bundled fonts.
+19. **Fullscreen 4K and a second screen** ("Planned: fullscreen 4K and a
+    second screen"): fullscreen toggle, one UI-scale setting, docked
+    layout, images sized in real pixels, 3D render scale if 4K is too
+    slow, then a companion window for the second monitor with linked
+    selection, and pop-out panels later.
 
 ### Open decisions (for the owner)
 
