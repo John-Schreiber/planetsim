@@ -100,13 +100,16 @@ impl World {
     }
 }
 
+/// One branch's samples and the milestones it reached.
+type BranchRun = (Vec<Probe>, Vec<(u16, f64)>);
+
 /// Run the ensemble from `world`. `seed` only picks the branches' seeds; it
 /// must not come from the world's own random stream.
 pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
     let steps_per_sample = ((p.sample_myr * 1e6 / p.dt_yr).round() as usize).max(1);
     let samples = (p.horizon_myr / p.sample_myr).ceil() as usize;
     let before = world.life.reached.len();
-    let runs: Vec<(Vec<Probe>, Vec<(u16, f64)>)> = (0..p.branches)
+    let runs: Vec<BranchRun> = (0..p.branches)
         .into_par_iter()
         .map(|b| {
             let mut w = world.clone();

@@ -2,6 +2,7 @@
 //! tectonics, and life. No rendering engine or scripting lives here.
 
 pub mod bench;
+pub mod chronicle;
 pub mod climate;
 pub mod climate_grid;
 pub mod coast;
