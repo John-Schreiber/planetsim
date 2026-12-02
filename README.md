@@ -133,6 +133,7 @@ arguments at the top of its file in [crates/sim/examples/](crates/sim/examples/)
 | `compare` | compares land hypsometry across seeds against Earth's |
 | `scenario` | exports or loads a scenario folder |
 | `earth_import` | builds the "Earth today" scenario from ETOPO 2022 |
+| `canyon` | prototype: a canyon cut into layered rock on a local 100 m grid; writes views and cross-sections to `out/` |
 
 ```sh
 cargo run --release -p sim --example life -- 6 1 500
