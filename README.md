@@ -116,7 +116,8 @@ the time bar.
   pace and planet vitals, plus life events. Useful for debugging; `tail` it.
   The path is fixed to this repo at build time.
 
-`PLANETSIM_NOVSYNC=1` renders without vsync, for profiling.
+`PLANETSIM_NOVSYNC=1` renders without vsync, for profiling. `PLANETSIM_FPS=N`
+caps the frame rate at N (default 60; `0` for no cap).
 
 ## Headless tools
 

@@ -42,9 +42,12 @@ pub(crate) struct Prepared {
     pub(crate) sea_level: f32,
 }
 
-/// Shared between the render thread and the prep thread.
+/// Shared between the render thread and the prep and smoother threads.
 pub(crate) struct PrepLink {
+    /// Each frame's cell and UI data (its vertex arrays go to the smoother).
     pub(crate) prepared: Arc<Mutex<Option<Prepared>>>,
+    /// Finished vertex arrays from the smoother.
+    pub(crate) shown: Arc<Mutex<Option<crate::smooth::Upload>>>,
     /// Relief scale the renderer is using, as f32 bits.
     pub(crate) relief_k: Arc<AtomicU32>,
 }
@@ -55,8 +58,13 @@ const GLOW_RELEASE_S: f32 = 3.0;
 
 pub(crate) fn spawn(mut topology: sim::mesh::Mesh, mut refined: Arc<Refined>, input: Arc<Mutex<Option<Frame>>>) -> PrepLink {
     let prepared: Arc<Mutex<Option<Prepared>>> = Arc::new(Mutex::new(None));
+    let shown = Arc::new(Mutex::new(None));
     let relief_k = Arc::new(AtomicU32::new(0f32.to_bits()));
-    let link = PrepLink { prepared: prepared.clone(), relief_k: relief_k.clone() };
+    let link = PrepLink { prepared: prepared.clone(), shown: shown.clone(), relief_k: relief_k.clone() };
+    // This stage hands frames to the smoother, which passes them on.
+    let to_smoother: Arc<Mutex<Option<Prepared>>> = Arc::new(Mutex::new(None));
+    crate::smooth::spawn(refined.clone(), to_smoother.clone(), prepared, shown, relief_k.clone());
+    let prepared = to_smoother;
     thread::spawn(move || {
         // Its own small pool, so it doesn't compete with the render thread's
         // parallel work in the global pool.

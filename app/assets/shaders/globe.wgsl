@@ -15,9 +15,12 @@ struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
-    // Coast weights from the simulation: (sand, rock) and (mud, ice).
+    // Coast weights from the simulation: (sand, rock) and (mud, ice − glow):
+    // the last is the ice-coast weight when positive, volcanic glow when
+    // negative.
     @location(2) coast_a: vec2<f32>,
     @location(3) coast_b: vec2<f32>,
+    // w: slope of the height code per simulation cell spacing (xyz unused).
     @location(5) color: vec4<f32>,
 };
 
@@ -29,6 +32,9 @@ struct Globe {
     // x: 1 = terrain colours (fractal coast and surface colouring),
     // y: bump strength, z: colour-detail strength, w: noise seed.
     params: vec4<f32>,
+    // x: simulation cell spacing (planet radii), y: glow brightness,
+    // z: 1 with a real sun (glow shows on the night side).
+    detail: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
@@ -58,6 +64,32 @@ fn fbm(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> f32 {
     return sum;
 }
 
+// Coastline noise: domain-warped (so it curls into bays and headlands
+// rather than wobbling) with a slow amplitude falloff (rough at every
+// scale). Roughly −1 … 1.
+fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
+    let fw = max(footprint, 0.004);
+    let q = p + 0.016 * vec3<f32>(
+        fbm(p, 14.0, fw, 0.0),
+        fbm(p + vec3<f32>(5.2, 1.3, 2.8), 14.0, fw, 0.0),
+        fbm(p + vec3<f32>(1.7, 9.2, 3.1), 14.0, fw, 0.0));
+    var sum = 0.0;
+    var amp = 0.45;
+    var freq = 22.0;
+    let limit = 0.35 / max(footprint, 1e-7);
+    for (var i = 0; i < 16; i = i + 1) {
+        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
+        if (fade <= 0.0) {
+            break;
+        }
+        let n = vnoise(q * freq + vec3<f32>(f32(i) * 23.17 + g.params.w + 3.0));
+        sum += amp * fade * (n * 2.0 - 1.0);
+        amp *= 0.6;
+        freq *= 2.07;
+    }
+    return sum;
+}
+
 // ------------------------------------------------------------ shading
 
 @fragment
@@ -70,11 +102,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let footprint = length(fwidth(p));
     let terrain = g.params.x > 0.5;
 
-    // Height code with fractal coastlines: big-scale wobble plus fine
-    // detail, both shrinking away from the coast so inland stays put.
+    // Height code with fractal coastlines. The noise is scaled by the local
+    // slope of the height code (per cell), so the shore moves about the same
+    // distance whether it is a cliff or a flat delta: steep coasts no longer
+    // trace the cells, and flat shelves don't break into specks.
     let hc0 = in.color.a;
-    let coast_noise = fbm(up, 24.0, footprint, 0.0);
-    let hc = hc0 + select(0.0, 0.035 * coast_noise, terrain);
+    let coast_noise = coast_fbm(up, footprint);
+    let slope = length(fwidth(hc0)) / max(length(fwidth(up)), 1e-7) * g.detail.x;
+    let coast_amp = clamp(slope * 2.4, 0.003, 0.6);
+    let hc = hc0 + select(0.0, coast_amp * coast_noise, terrain);
     let land = hc > 0.5;
     let height = clamp((hc - 0.5) * 2.0, 0.0, 1.0); // 0 coast … 1 at 6 km
 
@@ -85,7 +121,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let sand = in.coast_a.x;
     let rock = in.coast_a.y;
     let mud = in.coast_b.x;
-    let shore_ice = in.coast_b.y;
+    let shore_ice = max(in.coast_b.y, 0.0);
+    let glow_raw = clamp(-in.coast_b.y, 0.0, 1.0);
 
     if (land) {
         // Ridged relief, rougher with height; bump the normal by its
@@ -169,6 +206,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Soften the terminator a little: light wraps where the air scatters.
     let wrap = clamp((dot(up, s) + 0.08) / 1.08, 0.0, 1.0);
     let light = g.camera.w + g.sun.w * lambert * smoothstep(0.0, 0.15, wrap);
-    let rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * g.sun.w * step(0.0, dot(up, s));
+    var rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * g.sun.w * step(0.0, dot(up, s));
+
+    // Volcanic glow on the night side: arc volcanoes, hotspots, flood
+    // basalts and fresh impact melt. Noise breaks cell-shaped patches into
+    // lava fields and vents, thresholded harder where the glow is weak;
+    // values above 1 feed bloom. Lit mode has no night side: skip it.
+    if (glow_raw > 0.0 && g.detail.z > 0.5) {
+        let night = (1.0 - smoothstep(-0.12, 0.04, dot(up, s))) * g.detail.z;
+        let q = up * 180.0;
+        let field = 0.65 * vnoise(q) + 0.35 * vnoise(q * 2.7 + vec3<f32>(5.2));
+        let gl = glow_raw * smoothstep(0.75 - 0.4 * glow_raw, 0.95 - 0.3 * glow_raw, field);
+        let lava = vec3<f32>(1.0, 0.30, 0.05) * gl + vec3<f32>(1.0, 0.75, 0.4) * gl * gl * gl;
+        rgb += lava * g.detail.y * night;
+    }
     return vec4<f32>(rgb, 1.0);
 }

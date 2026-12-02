@@ -5,12 +5,18 @@
 //! elevation and colour are blended from the triangle's three corners, so
 //! colours shade smoothly instead of in flat facets. Shared edges and
 //! corners are welded so normals are smooth across triangles.
+//!
+//! Each render vertex samples the simulation fields at a point displaced by
+//! fractal noise (a domain warp of about half a cell), so the edges of
+//! cells — a lone land cell's hexagon, straight runs of coast, biome borders —
+//! come out ragged instead of tracing the simulation mesh.
 
 use std::collections::HashMap;
 
 use rayon::prelude::*;
 
 use sim::mesh::{Mesh, normalize};
+use sim::noise::Noise;
 
 pub struct Refined {
     /// Each render vertex: three simulation vertices and their weights.
@@ -67,6 +73,7 @@ pub fn refine(mesh: &Mesh, m: u32) -> Refined {
             }
         }
     }
+    warp_sources(mesh, &dir, &mut source);
     let mut count = vec![0u32; source.len() + 1];
     for t in &tris {
         for &v in t {
@@ -85,6 +92,36 @@ pub fn refine(mesh: &Mesh, m: u32) -> Refined {
         }
     }
     Refined { source, dir, tris, tri_start: count, vertex_tris }
+}
+
+/// Domain warp, in cell spacings: typical displacement of a sample point.
+const WARP_CELLS: f64 = 1.6;
+/// Wavelength of the warp's largest octave, in cell spacings.
+const WARP_WAVELENGTH_CELLS: f64 = 3.0;
+
+/// Move each render vertex's sample point by a fractal vector field and
+/// re-locate it on the simulation mesh.
+fn warp_sources(mesh: &Mesh, dir: &[[f64; 3]], source: &mut [([u32; 3], [f32; 3])]) {
+    let spacing = mesh.mean_spacing();
+    let freq = 1.0 / (WARP_WAVELENGTH_CELLS * spacing);
+    let amp = WARP_CELLS * spacing;
+    let noise = [Noise::new(0x51a7), Noise::new(0x9e37), Noise::new(0x2c6b)];
+    source.par_iter_mut().zip(dir).for_each(|(src, &d)| {
+        let q = d.map(|c| c * freq);
+        let v: [f64; 3] = std::array::from_fn(|k| noise[k].fbm(q, 4));
+        // Tangential part only, and never more than a cell.
+        let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+        let mut t = [0, 1, 2].map(|k| (v[k] - along * d[k]) * amp);
+        let len = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+        if len > spacing {
+            t = t.map(|c| c * spacing / len);
+        }
+        let p = normalize([d[0] + t[0], d[1] + t[1], d[2] + t[2]]);
+        let hint = src.0[(0..3).max_by(|&a, &b| src.1[a].total_cmp(&src.1[b])).unwrap_or(0)];
+        if let (_, Some((tri, w))) = mesh.locate(p, hint) {
+            *src = (tri, w.map(|x| x as f32));
+        }
+    });
 }
 
 impl Refined {

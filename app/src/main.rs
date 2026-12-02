@@ -20,6 +20,7 @@
 
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use sim::render::Layer;
@@ -29,6 +30,7 @@ mod effects;
 mod fan;
 mod globe;
 mod simthread;
+mod smooth;
 mod telemetry;
 mod moon;
 mod notices;
@@ -38,8 +40,8 @@ mod refine;
 mod tree;
 mod ui;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
-use effects::{AtmosphereMaterial, FlowField, FlowMode, GlobeMaterial, GlowMaterial, NightGlow};
-use globe::{Globe, PrepLinkRes, Smooth, apply_frame, reshape_globe};
+use effects::{AtmosphereMaterial, FlowField, FlowMode, GlobeMaterial};
+use globe::{Globe, PrepLinkRes, apply_frame, reshape_globe};
 use simthread::{Command, KnobOp, Link, Start, run_sim};
 
 /// Vertical exaggeration of relief on the globe (adjustable with - and =).
@@ -69,7 +71,8 @@ In the window: H shows the key list. F5 quick-saves (Shift+F5 a new named
 save in saves/), F9 loads the quick save, F3 opens the next scenario.
 
 Environment:
-  PLANETSIM_NOVSYNC=1   render without vsync (profiling)";
+  PLANETSIM_NOVSYNC=1   render without vsync (profiling)
+  PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)";
 
 /// Parse the command line into how the planet starts and the mesh level the
 /// view is built for (a save or scenario carries its own level).
@@ -150,11 +153,12 @@ fn main() {
         })
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
+        .insert_resource(FrameCap::from_env())
+        .add_systems(Last, cap_frame_rate)
         .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
         .init_resource::<ui::Latest>()
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
-        .add_plugins(MaterialPlugin::<GlowMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
@@ -167,7 +171,6 @@ fn main() {
                 apply_frame,
                 reshape_globe,
                 effects::update_atmosphere,
-                effects::update_glow,
                 effects::update_globe_material,
                 moon::update_moon,
                 effects::update_flow,
@@ -190,24 +193,20 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<GlobeMaterial>>,
-    mut glow_materials: ResMut<Assets<GlowMaterial>>,
     mut render_mesh: ResMut<RenderMesh>,
 ) {
     let (topology, refined) = render_mesh.0.take().expect("render mesh built in main");
     let mesh = globe::blank_mesh(&refined);
-    // The glow layer shares the shape; its colour carries the glow.
-    let glow_mesh = meshes.add(mesh.clone());
     let handle = meshes.add(mesh);
-    let glow_material = glow_materials.add(GlowMaterial {
-        data: effects::GlowUniform { sun: Vec4::X, params: Vec4::new(3.0, 1.0, 0.0, 0.0) },
-    });
-    commands.spawn((Mesh3d(glow_mesh.clone()), MeshMaterial3d(glow_material.clone()), Transform::default()));
-    commands.insert_resource(NightGlow { material: glow_material, day_night: true });
+    // The globe's mesh is swapped for a render-world-only one on every
+    // upload, so its bounds can't be recomputed; it's never off screen anyway.
+    use bevy::camera::visibility::NoFrustumCulling;
 
     commands.spawn((
         Mesh3d(handle.clone()),
         MeshMaterial3d(materials.add(GlobeMaterial::default())),
         Transform::default(),
+        NoFrustumCulling,
     ));
     commands.insert_resource(Globe {
         mesh: handle,
@@ -217,8 +216,6 @@ fn setup(
         sea_level: 0.0,
         shown_exaggeration: 0.0,
         refined,
-        glow_mesh,
-        smooth: Smooth::default(),
     });
 
     // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).
@@ -358,3 +355,34 @@ fn controls(
     }
 }
 
+
+/// Render frame-rate cap: `PLANETSIM_FPS` frames per second (default 60;
+/// 0 = no cap). Vsync still applies on top.
+#[derive(Resource)]
+struct FrameCap {
+    interval: Option<Duration>,
+    next: Instant,
+}
+
+impl FrameCap {
+    fn from_env() -> Self {
+        let fps = std::env::var("PLANETSIM_FPS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(60.0);
+        let interval = (fps > 0.0).then(|| Duration::from_secs_f64(1.0 / fps));
+        FrameCap { interval, next: Instant::now() }
+    }
+}
+
+/// End each frame no sooner than one interval after the last.
+fn cap_frame_rate(mut cap: ResMut<FrameCap>) {
+    let Some(interval) = cap.interval else { return };
+    let now = Instant::now();
+    if cap.next > now {
+        thread::sleep(cap.next - now);
+    }
+    // Keep a steady cadence, but don't sprint to make up a long stall.
+    cap.next += interval;
+    let now = Instant::now();
+    if cap.next + interval < now {
+        cap.next = now + interval;
+    }
+}

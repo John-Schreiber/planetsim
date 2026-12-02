@@ -25,6 +25,8 @@ pub struct Telemetry {
     pub reshapes: u32,
     pub reshape_ms: f32,
     pub ui_rebuilds: u32,
+    /// Frames over budget (> 20 ms): each one is a visible hitch.
+    slow_frames: u32,
     /// Events already written (index into the frame's event list).
     events_seen: usize,
     /// Newest notice id already written.
@@ -49,6 +51,7 @@ impl Default for Telemetry {
             reshapes: 0,
             reshape_ms: 0.0,
             ui_rebuilds: 0,
+            slow_frames: 0,
             events_seen: 0,
             notice_seen: 0,
             last_time_myr: -1.0,
@@ -62,7 +65,11 @@ fn esc(s: &str) -> String {
 
 pub fn write_telemetry(mut t: ResMut<Telemetry>, time: Res<Time>, latest: Res<crate::ui::Latest>) {
     t.frames += 1;
-    t.frame_ms_max = t.frame_ms_max.max(time.delta_secs() * 1000.0);
+    let dt_ms = time.delta_secs() * 1000.0;
+    t.frame_ms_max = t.frame_ms_max.max(dt_ms);
+    if dt_ms > 20.0 {
+        t.slow_frames += 1;
+    }
     let Some(f) = &latest.0 else { return };
 
     // Events as they happen (the frame carries the most recent few; restart
@@ -94,7 +101,7 @@ pub fn write_telemetry(mut t: ResMut<Telemetry>, time: Res<Time>, latest: Res<cr
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
         let p = &f.step_ms;
         lines.push(format!(
-            "{{\"t_myr\":{:.2},\"fps\":{:.1},\"frame_ms_avg\":{:.2},\"frame_ms_max\":{:.1},\"reshapes_s\":{:.1},\"reshape_ms_avg\":{:.2},\
+            "{{\"t_myr\":{:.2},\"fps\":{:.1},\"frame_ms_avg\":{:.2},\"frame_ms_max\":{:.1},\"slow_frames\":{},\"reshapes_s\":{:.1},\"reshape_ms_avg\":{:.2},\
              \"ui_rebuilds_s\":{:.1},\"steps_s\":{:.1},\"target_myr_s\":{},\"paused\":{},\
              \"step_ms\":{{\"crust\":{:.2},\"surface\":{:.2},\"isostasy\":{:.2},\"tectonics\":{:.2},\"climate\":{:.2},\"life\":{:.2},\"routing\":{:.2}}},\
              \"forecast_s\":{},\"forecasting\":{},\"temp_c\":{:.2},\"co2_ppm\":{:.1},\"o2_bar\":{:.4},\"sea_level_m\":{:.1},\
@@ -103,6 +110,7 @@ pub fn write_telemetry(mut t: ResMut<Telemetry>, time: Res<Time>, latest: Res<cr
             t.frames as f32 / elapsed,
             elapsed * 1000.0 / t.frames.max(1) as f32,
             t.frame_ms_max,
+            t.slow_frames,
             t.reshapes as f32 / elapsed,
             t.reshape_ms / t.reshapes.max(1) as f32,
             t.ui_rebuilds as f32 / elapsed,
@@ -130,6 +138,7 @@ pub fn write_telemetry(mut t: ResMut<Telemetry>, time: Res<Time>, latest: Res<cr
         t.window_start = Instant::now();
         t.frames = 0;
         t.frame_ms_max = 0.0;
+        t.slow_frames = 0;
         t.reshapes = 0;
         t.reshape_ms = 0.0;
         t.ui_rebuilds = 0;

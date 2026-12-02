@@ -90,6 +90,10 @@ fn scenario_dirs() -> Vec<PathBuf> {
 
 pub(crate) struct Frame {
     pub(crate) time_myr: f64,
+    /// The longest period at which the simulation changes the surface in
+    /// bursts (plate steps; climate, life and coasts every few steps), Myr.
+    /// The viewer averages over it so landforms change at an even rate.
+    pub(crate) burst_myr: f64,
     pub(crate) seed: u32,
     pub(crate) sea_level: f32,
     pub(crate) elevation: Vec<f32>,
@@ -457,6 +461,12 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             (last_timings, steps_since_frame) = (world.timings, 0);
             let frame = Frame {
                 time_myr: world.time_yr / 1e6,
+                burst_myr: world
+                    .params
+                    .tectonics
+                    .step_yr
+                    .max(world.params.climate_every_steps.max(1) as f64 * dt)
+                    / 1e6,
                 seed,
                 sea_level: world.params.sea_level_m as f32,
                 elevation: world.elevation.iter().map(|&h| h as f32).collect(),

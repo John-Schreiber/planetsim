@@ -13,7 +13,6 @@ use crate::{Globe, Sun, to_bevy};
 /// processing in Bevy 0.20, so the noise source is prepended here and the
 /// result registered under a fixed handle. (Built in: edit, then rebuild.)
 pub const GLOBE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("5b0c4f4e-6c3e-4a8e-9a57-2f1e0d6c9b11");
-pub const GLOW_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8d2a7b39-1f64-4c0e-b6a2-73e5c4d1a822");
 /// The atmosphere shader needs no noise; it is built in the same way so the
 /// binary has no files to find at run time.
 pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("c3e91f27-4b5d-4a08-8f6e-1d2b7a9c5e33");
@@ -22,7 +21,6 @@ const NOISE_WGSL: &str = include_str!("../assets/shaders/noise.wgsl");
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
     for (handle, body, path) in [
         (GLOBE_SHADER, include_str!("../assets/shaders/globe.wgsl"), "shaders/globe.wgsl"),
-        (GLOW_SHADER, include_str!("../assets/shaders/nightglow.wgsl"), "shaders/nightglow.wgsl"),
     ] {
         let _ = shaders.insert(&handle, bevy::shader::Shader::from_wgsl(format!("{NOISE_WGSL}
 {body}"), path));
@@ -127,6 +125,9 @@ pub struct GlobeUniform {
     pub camera: Vec4,
     /// x terrain layer, y bump strength, z colour detail, w noise seed.
     pub params: Vec4,
+    /// x simulation cell spacing (planet radii), y glow brightness, z 1 with
+    /// a real sun (glow shows on the night side).
+    pub detail: Vec4,
 }
 
 /// The planet surface: simulation colours plus per-pixel fractal detail.
@@ -139,7 +140,7 @@ pub struct GlobeMaterial {
 impl Default for GlobeMaterial {
     fn default() -> Self {
         GlobeMaterial {
-            data: GlobeUniform { sun: Vec4::new(1.0, 0.0, 0.0, 3.0), camera: Vec4::ZERO, params: Vec4::new(1.0, 1.0, 1.0, 0.0) },
+            data: GlobeUniform { sun: Vec4::new(1.0, 0.0, 0.0, 3.0), camera: Vec4::ZERO, params: Vec4::new(1.0, 1.0, 1.0, 0.0), detail: Vec4::new(0.0175, 0.0, 0.0, 0.0) },
         }
     }
 }
@@ -156,56 +157,22 @@ pub fn update_globe_material(
     sun: Query<&Transform, With<Sun>>,
     day: Res<crate::DayNight>,
     latest: Res<crate::ui::Latest>,
+    globe: Option<Res<Globe>>,
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
+    let spacing = globe.map(|g| g.topology.mean_spacing() as f32);
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
     for (_, m) in materials.iter_mut() {
         m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
         m.data.camera = cam.translation.extend(if day.on { 0.025 } else { 0.3 });
         m.data.params.x = if terrain { 1.0 } else { 0.0 };
-    }
-}
-
-// ------------------------------------------------------------ night glow
-
-#[derive(Clone, Debug, ShaderType)]
-pub struct GlowUniform {
-    pub sun: Vec4,
-    /// x brightness, y 1 with a real sun.
-    pub params: Vec4,
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-pub struct GlowMaterial {
-    #[uniform(0)]
-    pub data: GlowUniform,
-}
-
-impl Material for GlowMaterial {
-    fn fragment_shader() -> ShaderRef {
-        ShaderRef::Handle(GLOW_SHADER)
-    }
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Add
-    }
-}
-
-#[derive(Resource)]
-pub struct NightGlow {
-    pub material: Handle<GlowMaterial>,
-    pub day_night: bool,
-}
-
-pub fn update_glow(
-    glow: Res<NightGlow>,
-    mut materials: ResMut<Assets<GlowMaterial>>,
-    sun: Query<&Transform, With<Sun>>,
-) {
-    let Ok(sun) = sun.single() else { return };
-    if let Some(mut m) = materials.get_mut(&glow.material) {
-        m.data.sun = sun.translation.normalize_or_zero().extend(0.0);
-        // Above 1 so the hottest spots bloom.
-        m.data.params = Vec4::new(3.0, if glow.day_night { 1.0 } else { 0.0 }, 0.0, 0.0);
+        // Volcanic glow: brightness (above 1 so the hottest spots bloom),
+        // and whether there is a real night side to show it on.
+        m.data.detail.y = 3.0;
+        m.data.detail.z = if day.on { 1.0 } else { 0.0 };
+        if let Some(s) = spacing {
+            m.data.detail.x = s;
+        }
     }
 }
 
