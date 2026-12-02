@@ -273,8 +273,15 @@ impl Patch {
         let inflows: Vec<(usize, f64)> = donor.map(|d| (edge_toward(mesh.pos[d]), flow.discharge[d])).into_iter().collect();
         let mut outlets: Vec<usize> = (0..n * n).filter(|&i| h[i] <= 0.0).collect();
         let r = flow.receiver[c] as usize;
+        // Where the river leaves, and the level it leaves at: the land it
+        // flows on to (relative to sea level), never above the exit itself.
+        // Pinning an inland exit at sea level would let the patch erode down
+        // to the sea while the land around it stays high.
+        let mut exit: Option<(usize, f64)> = None;
         if r != c {
-            outlets.push(edge_toward(mesh.pos[r]));
+            let o = edge_toward(mesh.pos[r]);
+            outlets.push(o);
+            exit = Some((o, world.elevation[r] - sea));
         }
         if outlets.is_empty() {
             // A closed basin: drain at the lowest edge cell.
@@ -286,9 +293,15 @@ impl Patch {
         let geo = Geology::new(seed, l).with_setting(setting_at(world, c));
         let mut p = Patch::assemble(g, geo, params, h, outlets, inflows, uplift, runoff);
         p.cover = cover;
-        // The river's exit sits at its base level.
+        // Sea cells sit at sea level; the river's exit at the level of the
+        // land downstream; a closed basin's drain where it is.
         for &o in &p.outlets.clone() {
-            p.h[o] = p.h[o].min(0.0);
+            let level = match exit {
+                Some((e, downstream)) if e == o && p.h[o] > 0.0 => downstream.max(0.0),
+                _ if p.h[o] <= 0.0 => 0.0,
+                _ => p.h[o],
+            };
+            p.h[o] = p.h[o].min(level);
         }
         p
     }

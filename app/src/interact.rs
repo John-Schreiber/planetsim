@@ -43,6 +43,27 @@ const BRUSH_RATE_M_S: f64 = 1500.0;
 /// Impactor size for I and the impact/comet tools, km: Chicxulub-class, a
 /// mass extinction but not the end of complex life (50 km would be).
 const IMPACT_KM: f64 = 10.0;
+/// Strength of a player's mantle plume.
+const PLUME_STRENGTH: f64 = 1.5;
+
+thread_local! {
+    /// The rules, read on this thread to show prices before acting (the sim
+    /// thread has its own copy and charges).
+    static PRICES: std::cell::RefCell<Option<(rules::Rules, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What the rules charge for an action (None: forbidden).
+pub(crate) fn price(a: &rules::Action) -> Option<f64> {
+    PRICES.with(|p| {
+        let mut p = p.borrow_mut();
+        let (r, at) = p.get_or_insert_with(|| (rules::Rules::load(crate::simthread::repo_dir("rules")), std::time::Instant::now()));
+        if at.elapsed().as_secs_f32() > 1.0 {
+            *at = std::time::Instant::now();
+            r.reload_if_changed();
+        }
+        r.cost(a)
+    })
+}
 /// Share of life the cull brush removes per second at its centre.
 const CULL_PER_S: f64 = 0.8;
 
@@ -73,6 +94,27 @@ impl Tool {
             Tool::Cull => "cull life",
             Tool::Carry => "carry life",
         }
+    }
+
+    /// The action as the rules price it. Brushes are priced per second of
+    /// use at full strength.
+    fn action(self, state: &Interact) -> rules::Action {
+        let (kind, size_km, strength) = match self {
+            Tool::Impact => ("impact", IMPACT_KM, 0.0),
+            Tool::Comet => ("comet", IMPACT_KM, 0.0),
+            Tool::Shower => ("shower", state.brush_km as f64, 0.0),
+            Tool::Raise => ("raise", state.brush_km as f64, BRUSH_RATE_M_S),
+            Tool::Lower => ("lower", state.brush_km as f64, -BRUSH_RATE_M_S),
+            Tool::Plume => ("plume", 0.0, PLUME_STRENGTH),
+            Tool::Cull => ("cull", state.brush_km as f64, 1.0 - (-CULL_PER_S).exp()),
+            Tool::Carry => ("carry", 0.0, 0.0),
+        };
+        rules::Action { kind: kind.into(), size_km, strength, lead_myr: 0.0 }
+    }
+
+    /// One-shot tools: refused up front (no animation) when unaffordable.
+    fn one_shot(self) -> bool {
+        matches!(self, Tool::Impact | Tool::Comet | Tool::Shower | Tool::Plume)
     }
 
     /// Tools whose reach is the brush: they show its ring while aimed.
@@ -130,6 +172,8 @@ pub(crate) struct Interact {
     brushing: f32,
     /// Ring colour (`RING_*`).
     ring_kind: f32,
+    /// Why the last action was refused, and until when to say so.
+    refused: Option<(String, f32)>,
     rng: u64,
 }
 
@@ -140,6 +184,7 @@ impl Default for Interact {
             tool: Tool::Impact,
             effects: Vec::new(),
             queued: Vec::new(),
+            refused: None,
             ring_until: 0.0,
             brushing: 0.0,
             ring_kind: RING_PLAIN,
@@ -177,10 +222,10 @@ impl Interact {
         (self.brush_km / RADIUS_KM) as f64
     }
 
-    fn strike(&mut self, link: &Link, now: f32, dir: Vec3, diameter_km: f64, comet: bool) {
+    fn strike(&mut self, link: &Link, now: f32, dir: Vec3, diameter_km: f64, comet: bool, paid: bool) {
         // The sim digs the crater next step; the viewer shows it a playback
         // period later, so the bolide's fall roughly covers the delay.
-        let _ = link.tx.send(Command::Strike(Some(to_sim(dir)), diameter_km, comet));
+        let _ = link.tx.send(Command::Strike(Some(to_sim(dir)), diameter_km, comet, paid));
         let radius = 0.5 * diameter_km as f32 * CRATER_RATIO / RADIUS_KM;
         self.push(Effect { dir, at: now + FALL_S, radius, comet, kind: Kind::Impact });
     }
@@ -199,7 +244,7 @@ impl Interact {
     }
 
     fn plume(&mut self, link: &Link, now: f32, h: crate::pick::Hit) {
-        let _ = link.tx.send(Command::Plume(h.dir, 1.5));
+        let _ = link.tx.send(Command::Plume(h.dir, PLUME_STRENGTH));
         self.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / RADIUS_KM, comet: false, kind: Kind::Plume });
     }
 
@@ -219,10 +264,11 @@ impl Interact {
         match tool {
             Tool::Impact | Tool::Comet if start => {
                 let dir = at.map(|h| h.bevy_dir).unwrap_or_else(|| self.random_dir());
-                self.strike(link, now, dir, IMPACT_KM, tool == Tool::Comet);
+                self.strike(link, now, dir, IMPACT_KM, tool == Tool::Comet, false);
             }
             Tool::Shower if start => {
                 let center = at.map(|h| h.bevy_dir).unwrap_or_else(|| self.random_dir());
+                let _ = link.tx.send(Command::Charge(tool.action(self)));
                 self.shower(now, center);
             }
             Tool::Raise | Tool::Lower => {
@@ -265,9 +311,11 @@ pub(crate) fn interact_controls(
     time: Res<Time>,
     link: Res<Link>,
     hit: Res<CursorHit>,
+    latest: Res<crate::ui::Latest>,
     mut state: ResMut<Interact>,
 ) {
     let now = time.elapsed_secs();
+    let credits = latest.0.as_ref().map_or(f64::INFINITY, |f| f.credits);
     let dt = time.delta_secs().min(0.1);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let at = hit.0;
@@ -310,6 +358,20 @@ pub(crate) fn interact_controls(
         uses.push((state.tool, buttons.just_pressed(MouseButton::Right)));
     }
     for (tool, start) in uses {
+        // One-shot tools are refused here when the player can't pay, so no
+        // bolide falls for an impact that won't happen (the sim thread
+        // charges and has the last word).
+        if start && tool.one_shot() {
+            let refusal = match price(&tool.action(&state)) {
+                None => Some(format!("{}: not allowed by the rules", tool.name())),
+                Some(c) if c > credits => Some(format!("{} costs {c:.0}; you have {credits:.0}", tool.name())),
+                _ => None,
+            };
+            if let Some(m) = refusal {
+                state.refused = Some((m, now + 3.0));
+                continue;
+            }
+        }
         state.apply(tool, start, &link, now, dt, at);
     }
     // A brush tool on the mouse keeps its ring up while aiming.
@@ -331,7 +393,7 @@ pub(crate) fn interact_controls(
     };
     for q in due {
         let dir = crate::to_bevy(q.dir);
-        state.strike(&link, now, dir, q.diameter_km, false);
+        state.strike(&link, now, dir, q.diameter_km, false, true);
     }
 
     // , and .: brush size.
@@ -470,7 +532,7 @@ pub(crate) fn demo(
         }
         *step += 1;
         match what {
-            "impact" => state.strike(&link, now, h.bevy_dir, IMPACT_KM, false),
+            "impact" => state.strike(&link, now, h.bevy_dir, IMPACT_KM, false, false),
             "raise" => {
                 state.ring_until = now + 2.0;
                 state.brushing = 1.0;
@@ -592,10 +654,20 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
         });
 }
 
-pub(crate) fn update_tool_panel(state: Res<Interact>, mut text: Query<&mut Text, With<ToolText>>) {
+pub(crate) fn update_tool_panel(time: Res<Time>, state: Res<Interact>, mut text: Query<&mut Text, With<ToolText>>) {
     let Ok(mut text) = text.single_mut() else { return };
     let carrying = crate::simthread::CARRYING.lock().ok().and_then(|c| c.clone());
     let mut s = format!("{:<14} right-click · Q next\nbrush {:>5.0} km    , . size", state.tool.name(), state.brush_km);
+    let per = if matches!(state.tool, Tool::Raise | Tool::Lower | Tool::Cull) { "/s" } else { "" };
+    s += &match price(&state.tool.action(&state)) {
+        Some(c) => format!("\ncost  {c:>5.0}{per} credits"),
+        None => "\nnot allowed by the rules".into(),
+    };
+    if let Some((m, until)) = &state.refused
+        && time.elapsed_secs() < *until
+    {
+        s += &format!("\n{m}");
+    }
     if let Some(p) = crate::patchview::status() {
         s += &format!("\n{p}");
     }

@@ -27,8 +27,11 @@ pub(crate) enum Command {
     /// Rebuild the planet with the current knobs; `true` = new seed.
     Restart(bool),
     /// One impact next step: where (sim coordinates; None = a random
-    /// place), diameter in km, comet or not.
-    Strike(Option<[f64; 3]>, f64, bool),
+    /// place), diameter in km, comet or not, already paid for (one body of
+    /// a shower).
+    Strike(Option<[f64; 3]>, f64, bool, bool),
+    /// Pay for an action made of several commands (a meteor shower).
+    Charge(rules::Action),
     /// Raise (+) or lower (−) the ground around a place: centre, radius m,
     /// height change at the centre m (`World::reshape`).
     Reshape([f64; 3], f64, f64),
@@ -512,12 +515,19 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             world = fresh_world(world.mesh.level, seed, world.params.clone());
                             (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
-                        Command::Strike(pos, d, comet) => {
+                        Command::Strike(pos, d, comet, true) => world.strike(pos, d, comet),
+                        Command::Strike(pos, d, comet, false) => {
                             let kind = if comet { "comet" } else { "impact" };
                             let a = rules::Action { kind: kind.into(), size_km: d, ..Default::default() };
                             match charge(&mut world, &rules, &a, &format!("a {d:.0} km {kind}")) {
                                 Ok(()) => world.strike(pos, d, comet),
                                 Err(m) => refuse(&mut refusal, m),
+                            }
+                        }
+                        Command::Charge(a) => {
+                            let what = a.kind.clone();
+                            if let Err(m) = charge(&mut world, &rules, &a, &what) {
+                                refuse(&mut refusal, m);
                             }
                         }
                         Command::Reshape(pos, radius_m, dh) => {

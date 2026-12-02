@@ -22,9 +22,10 @@ rules.cost.shower = function(a)
 	return 300
 end
 
--- Brushes: per km of brush and m of height (a 50 km, 500 m stroke: 50).
+-- Brushes are charged as they work: strength is the height moved, m. The
+-- default 500 km brush moves 1500 m a second, about 50 credits a second.
 rules.cost.raise = function(a)
-	return 0.002 * a.size_km * math.abs(a.strength)
+	return 0.00007 * a.size_km * math.abs(a.strength)
 end
 rules.cost.lower = rules.cost.raise
 
@@ -34,8 +35,8 @@ end
 
 -- Acting on life directly.
 rules.cost.cull = function(a)
-	-- a.strength is the share killed: wiping out 100 km costs 100.
-	return 1.0 * a.size_km * a.strength
+	-- a.strength is the share killed: wiping out a 500 km brush costs 50.
+	return 0.1 * a.size_km * a.strength
 end
 rules.cost.carry = function(a)
 	return 80
