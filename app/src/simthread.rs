@@ -151,6 +151,8 @@ pub(crate) struct Frame {
     pub(crate) climate_cells: Vec<[f32; 4]>,
     /// Animals per life region, for the specks (`sim::render::fauna`).
     pub(crate) fauna: Vec<sim::render::FaunaSpot>,
+    /// River reaches: cell, downstream cell, strength (`sim::render::rivers`).
+    pub(crate) rivers: Vec<(u32, u32, f32)>,
     /// Tree-of-life pixels when the panel is open.
     pub(crate) tree: Option<Vec<u8>>,
     /// Forecast fan pixels and the numbers beside each row.
@@ -634,6 +636,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 life_cells: sim::render::life_fields(&world),
                 climate_cells: climate_cells(&world),
                 fauna: sim::render::fauna(&world),
+                rivers: sim::render::rivers(&world),
                 tree: None,
                 fan: Vec::new(),
                 fan_labels: Vec::new(),

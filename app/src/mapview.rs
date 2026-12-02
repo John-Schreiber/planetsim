@@ -1,4 +1,5 @@
 //! The flat map view (M): the globe unrolls into an equirectangular map.
+//! Shift+M turns its relief on and off.
 //!
 //! Nothing new is drawn. The globe's vertex shader blends each vertex from
 //! its place on the sphere to (longitude, latitude) on a plane, with relief
@@ -19,12 +20,16 @@ pub(crate) struct MapView {
     pub(crate) on: bool,
     /// 0 globe … 1 map, eased.
     pub(crate) t: f32,
+    /// Relief on the map (Shift+M): raised and shaded, or flat.
+    pub(crate) relief: bool,
+    /// 0 flat … 1 full relief, eased.
+    pub(crate) relief_t: f32,
 }
 
 impl Default for MapView {
     /// `PLANETSIM_MAP=1` starts on the map.
     fn default() -> Self {
-        MapView { on: std::env::var_os("PLANETSIM_MAP").is_some(), t: 0.0 }
+        MapView { on: std::env::var_os("PLANETSIM_MAP").is_some(), t: 0.0, relief: true, relief_t: 1.0 }
     }
 }
 
@@ -57,19 +62,48 @@ pub(crate) fn map_distance(altitude: f32) -> f32 {
     2.0 * altitude
 }
 
+/// Width of map in view, radians of longitude, for a camera `aspect`
+/// (Bevy's default 45° vertical field of view).
+pub(crate) fn visible_width(altitude: f32, aspect: f32) -> f32 {
+    2.0 * map_distance(altitude) * (std::f32::consts::FRAC_PI_8).tan() * aspect
+}
+
+/// Where the map camera looks: under the globe camera while zoomed in, but
+/// drawn to the map's centre as the view widens toward the whole map, so
+/// zoomed out there is one map, centred, not a strip of repeats.
+pub(crate) fn map_view_center(orbit: &Orbit, aspect: f32) -> (f32, f32) {
+    use std::f32::consts::{PI, TAU};
+    let (lon, lat) = map_center(orbit);
+    let w = visible_width(orbit.altitude, aspect);
+    let h = w / aspect.max(1e-3);
+    let fx = ((TAU - w) / (0.3 * TAU)).clamp(0.0, 1.0);
+    let fy = ((PI - h) / (0.3 * PI)).clamp(0.0, 1.0);
+    (lon * fx, lat * fy)
+}
+
 /// M toggles the map; `t` eases toward it on a smoothstep, and sphere-only
 /// things hide once the globe has mostly unrolled.
 pub(crate) fn update_map(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    orbit: Res<Orbit>,
     mut map: ResMut<MapView>,
     mut sphere_only: Query<&mut Visibility, (With<HideOnMap>, Without<MapCopy>)>,
     mut copies: Query<&mut Visibility, (With<MapCopy>, Without<HideOnMap>)>,
+    projection: Query<&Projection, With<Camera3d>>,
     mut progress: Local<f32>,
 ) {
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::KeyM) {
-        map.on = !map.on;
+        if shift {
+            map.relief = !map.relief;
+        } else {
+            map.on = !map.on;
+        }
     }
+    let ease = 1.0 - (-time.delta_secs() * 6.0).exp();
+    let goal = if map.relief { 1.0 } else { 0.0 };
+    map.relief_t += (goal - map.relief_t) * ease;
     let step = time.delta_secs() / UNROLL_S;
     *progress = if map.on { (*progress + step).min(1.0) } else { (*progress - step).max(0.0) };
     let p = *progress;
@@ -80,7 +114,14 @@ pub(crate) fn update_map(
             *v = shown;
         }
     }
-    let copies_shown = if map.t > 0.97 { Visibility::Inherited } else { Visibility::Hidden };
+    // The copies east and west only fill the edge while scrolling across the
+    // date line; once the view takes in the whole map they would repeat it.
+    let aspect = match projection.single() {
+        Ok(Projection::Perspective(p)) => p.aspect_ratio,
+        _ => 16.0 / 9.0,
+    };
+    let narrow = visible_width(orbit.altitude, aspect) < 0.7 * std::f32::consts::TAU;
+    let copies_shown = if map.t > 0.97 && narrow { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut copies {
         if *v != copies_shown {
             *v = copies_shown;

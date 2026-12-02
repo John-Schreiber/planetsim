@@ -258,7 +258,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Ridged relief, rougher with height; bump the normal by its
         // gradient along two tangents (finite differences at pixel scale
         // plus a floor so the large octaves still register).
-        let rough = (0.25 + 1.75 * height + 1.5 * rock) * g.params.y;
+        // Flat on the map with its relief off (relief.z, Shift+M).
+        let rough = (0.25 + 1.75 * height + 1.5 * rock) * g.params.y * mix(1.0, g.relief.z, g.relief.y);
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
         let e = max(footprint * 1.5, 1e-5);

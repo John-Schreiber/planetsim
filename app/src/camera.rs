@@ -140,7 +140,11 @@ pub(crate) fn orbit_camera(
         *t = if map.t > 0.0 {
             // Straight down on the map, over the longitude and latitude the
             // globe camera was looking at.
-            let (lon, lat) = crate::mapview::map_center(&orbit);
+            let aspect = match projection.as_ref() {
+                Projection::Perspective(p) => p.aspect_ratio,
+                _ => 16.0 / 9.0,
+            };
+            let (lon, lat) = crate::mapview::map_view_center(&orbit, aspect);
             let height = crate::mapview::map_distance(orbit.altitude) + ground;
             let map_view = Transform::from_xyz(lon, lat, height).looking_to(Vec3::NEG_Z, Vec3::Y);
             Transform {

@@ -109,6 +109,11 @@ pub struct TreePanel;
 #[derive(Component)]
 pub struct EventsPanel;
 
+/// The right-hand column of panels (life, events; the inspect panel joins
+/// it, see `inspect.rs`).
+#[derive(Component)]
+pub struct RightColumn;
+
 pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, mut images: ResMut<Assets<Image>>) {
     // Built into the binary, so the exe runs from anywhere.
     let mut font = |bytes: &[u8]| font_assets.add(Font::from_bytes(bytes.to_vec()));
@@ -213,14 +218,17 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
 
     // Right column.
     commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(64.0),
-            right: Val::Px(10.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(8.0),
-            ..default()
-        })
+        .spawn((
+            RightColumn,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(64.0),
+                right: Val::Px(10.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0),
+                ..default()
+            },
+        ))
         .with_children(|col| {
             col.spawn(panel(420.0)).with_children(|p| {
                 p.spawn(heading("LIFE"));
@@ -340,7 +348,9 @@ pub fn update_ui(
         n.display = if state.knobs { Display::Flex } else { Display::None };
     }
     if let Ok(mut n) = events.single_mut() {
-        n.display = if state.tree { Display::None } else { Display::Flex };
+        // The tree, or a place being inspected, takes the events' room.
+        let inspecting = crate::inspect::INSPECTED.lock().is_ok_and(|t| t.is_some());
+        n.display = if state.tree || inspecting { Display::None } else { Display::Flex };
     }
     if let Ok(mut n) = help.single_mut() {
         n.display = if state.help { Display::Flex } else { Display::None };
@@ -484,7 +494,7 @@ pub fn update_ui(
                     ("Q", "tool on right-click"),
                     ("F", "wind/currents"),
                     ("D", "day/night"),
-                    ("M", "map"),
+                    ("M", "map (Shift: relief)"),
                     ("A", "animals"),
                     ("Tab", "tree of life"),
                     ("L", "next biosphere"),

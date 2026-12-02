@@ -21,7 +21,8 @@ struct Globe {
     // Keyframe slots j − 2 … j + 1 and their weights.
     slots: vec4<u32>,
     weights: vec4<f32>,
-    // x: relief scale, radii per metre; y: 0 globe … 1 flat map; w: this
+    // x: relief scale, radii per metre; y: 0 globe … 1 flat map; z: map
+    // relief, 1 raised … 0 flat (Shift+M); w: this
     // copy's offset on the map, radians.
     relief: vec4<f32>,
     // x: cells per slot.
@@ -108,6 +109,8 @@ fn vertex(v: Vertex) -> VertexOutput {
     }
 
     let k = g.relief.x;
+    // On the map, relief can be switched off (relief.z: 1 raised … 0 flat).
+    let k_map = k * g.relief.z;
     let up = normalize(v.dir);
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
     var out: VertexOutput;
@@ -117,14 +120,15 @@ fn vertex(v: Vertex) -> VertexOutput {
     let lat = asin(clamp(up.y, -1.0, 1.0));
     let x = lon + v.lon_shift + g.relief.w;
     let on_sphere = up * (1.0 + k * land);
-    let on_map = vec3<f32>(x, lat, k * land);
+    let on_map = vec3<f32>(x, lat, k_map * land);
     let local = mix(on_sphere, on_map, g.relief.y);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(local, 1.0));
     out.sphere_up = up;
     out.position = position_world_to_clip(out.world_position.xyz);
     // Tilt the radial normal by the height gradient at this relief scale.
     let along = grad - up * dot(grad, up);
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(up - k * along), v.instance_index);
+    let k_n = mix(k, k_map, g.relief.y);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(up - k_n * along), v.instance_index);
     out.color = vec4<f32>(rgb, code);
     out.coast_a = coast.xy;
     // Ice-coast weight minus volcanic glow: the fragment shader reads

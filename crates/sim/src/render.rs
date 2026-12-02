@@ -686,6 +686,26 @@ fn line(rgb: &mut [u8], width: usize, height: usize, a: (f64, f64), b: (f64, f64
 }
 
 /// Segments from each well-fed land cell to its receiver.
+/// River reaches for the viewer: (cell, the cell downstream, strength 0–1
+/// by log discharge), for land cells carrying at least about 40 cells' worth
+/// of runoff at 0.3 m/yr (the same rule as the map's rivers).
+pub fn rivers(world: &World) -> Vec<(u32, u32, f32)> {
+    let mean_area = world.area_m2.iter().sum::<f64>() / world.area_m2.len().max(1) as f64;
+    let threshold = 40.0 * mean_area * 0.3;
+    let sea = world.params.sea_level_m;
+    (0..world.mesh.len())
+        .filter_map(|i| {
+            let q = world.flow.discharge[i];
+            let rcv = world.flow.receiver[i] as usize;
+            if rcv == i || q < threshold || world.elevation[i] <= sea {
+                return None;
+            }
+            let strength = ((q / threshold).ln_d() / 1000f64.ln_d()).clamp(0.0, 1.0);
+            Some((i as u32, rcv as u32, strength as f32))
+        })
+        .collect()
+}
+
 fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
     let mesh = &world.mesh;
     let mean_area = world.area_m2.iter().sum::<f64>() / world.area_m2.len() as f64;

@@ -40,6 +40,7 @@ mod mapview;
 mod inspect;
 mod interact;
 mod pick;
+mod rivers;
 mod simthread;
 mod smooth;
 mod telemetry;
@@ -203,6 +204,7 @@ fn main() {
                     interact::update_tool_panel,
                     inspect::update_inspect_panel,
                     inspect::draw_marker,
+                    rivers::draw_rivers,
                 )
                     .chain(),
                 moon::update_moon,

@@ -423,6 +423,8 @@ const DEMO: &[(f32, &str)] = &[
     (44.0, "plant"),
     (45.0, "shot"),
     (52.0, "shot"),
+    (53.0, "inspect"),
+    (54.5, "shot"),
 ];
 
 pub(crate) fn demo(
@@ -464,6 +466,9 @@ pub(crate) fn demo(
             }
             "cull" => {
                 let _ = link.tx.send(Command::Cull(h.dir, state.brush_radians() * 2.0, 0.95));
+            }
+            "inspect" => {
+                let _ = link.tx.send(Command::Inspect(Some(h.dir)));
             }
             "pick" => {
                 let _ = link.tx.send(Command::Carry(h.dir, state.brush_radians()));

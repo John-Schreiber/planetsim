@@ -141,7 +141,8 @@ pub struct GlobeUniform {
     /// (see `smooth.rs`).
     pub slots: UVec4,
     pub weights: Vec4,
-    /// x relief scale, radii per metre; y 0 globe … 1 flat map; w this
+    /// x relief scale, radii per metre; y 0 globe … 1 flat map; z map relief
+    /// (1 raised … 0 flat, Shift+M); w this
     /// copy's offset on the map, radians (0, or ±2π for the copies that let
     /// the map scroll endlessly; see `mapview.rs`).
     pub relief: Vec4,
@@ -258,7 +259,7 @@ pub fn update_globe_material(
             m.data.weights = Vec4::from_array(b.weights);
             m.data.cells = UVec4::new(b.n_cells, 0, 0, 0);
             // w is the map copy's offset, fixed per material (see main.rs).
-            m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, map.t, 0.0, m.data.relief.w);
+            m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, map.t, map.relief_t, m.data.relief.w);
         }
     }
 }

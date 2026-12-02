@@ -52,19 +52,21 @@ pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> String {
         s += "\nnothing lives here";
         return s;
     }
-    s += &format!("\n{} species here", here.len());
-    for &(k, pop) in here.iter().take(SHOWN) {
+    s += &format!("\n{} species here, {} era", here.len(), life.current_era().name);
+    for (n, &(k, pop)) in here.iter().take(SHOWN).enumerate() {
         let l = &life.lineages[k];
         let wh = match l.habitat {
             Habitat::Sea => "sea",
             Habitat::Land => "land",
         };
-        s += &format!(
-            "\n{:>3.0} %  {} ({wh})\n       {}",
-            100.0 * pop / total.max(1e-9),
-            life.describe(l),
-            life.higher_taxa(l.genus)
-        );
+        s += &format!("\n{:>3.0} %  {} ({wh})", 100.0 * pop / total.max(1e-9), life.describe(l));
+        // Where the leading species' genus name comes from.
+        if n == 0
+            && let Some(t) = life.taxa.get(l.genus as usize)
+            && !t.etymology.is_empty()
+        {
+            s += &format!("\n       {}: {}", t.name, t.etymology);
+        }
     }
     if here.len() > SHOWN {
         s += &format!("\n       … and {} more", here.len() - SHOWN);
@@ -84,23 +86,21 @@ pub(crate) struct InspectText;
 #[derive(Resource, Default)]
 pub(crate) struct Inspecting(pub(crate) Option<Vec3>);
 
-pub(crate) fn spawn_inspect_panel(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
+/// The panel sits in the right column under LIFE, in place of EVENTS
+/// while open (`ui::update_ui` hides those).
+pub(crate) fn spawn_inspect_panel(
+    mut commands: Commands,
+    fonts: Res<crate::ui::UiFonts>,
+    column: Query<Entity, With<crate::ui::RightColumn>>,
+) {
     use crate::ui::{bright, fg, line, panel_bg};
+    let Ok(column) = column.single() else { return };
     commands
-        .spawn((
-            InspectPanel,
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: Val::Px(96.0),
-                right: Val::Px(10.0),
-                max_width: Val::Px(470.0),
-                display: Display::None,
-                ..default()
-            },
-        ))
+        .spawn((InspectPanel, Node { width: Val::Px(420.0), display: Display::None, ..default() }, ChildOf(column)))
         .with_children(|root| {
             root.spawn((
                 Node {
+                    width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
                     row_gap: Val::Px(4.0),
