@@ -306,6 +306,68 @@ odds (`Forecast::milestone_odds`) already give one kind of goal metric.
 - How do goals on life ("keep this clade alive") fit with life staying
   unpredictable by design?
 
+**Kubernetes-style controllers (a second form of the same idea).**
+Terraform plans once and waits for approval. Kubernetes runs
+**controllers**: small loops that keep comparing the *spec* (desired) with
+the *status* (observed) and act to close the gap, forever. On a chaotic
+planet that suits long goals better than one-shot plans.
+
+```hcl
+controller "thermostat" {
+  spec {
+    watch    = global_mean_c
+    target   = between(12, 18)
+    actuator = outgassing            # the only knob it may turn
+    budget   = 40 credits per 10 Myr
+    interval = 2 Myr
+  }
+  # status, written by the game: observed 19.4 °C, Progressing,
+  # last action +3% outgassing at 412.0 Myr, budget left 22
+}
+```
+
+- **Spec and status, level-triggered.** A controller acts on the current
+  gap, not on events, so it recovers from surprises (an impact, a bloom)
+  without special cases. Its status shows conditions such as Ready,
+  Progressing, Degraded or OutOfBudget, plus an event log, like `kubectl
+  describe`.
+- **The planet already runs controllers.** The carbon–silicate thermostat,
+  plant weathering and ice–albedo feedback are natural reconcile loops.
+  Showing them in the same form as the player's ("weathering: pulling CO2
+  down, Progressing") teaches the player how the planet works, and the
+  player's controllers join in alongside them. This is close to the Gaia
+  hypothesis, played as a game.
+- **Tuning is the gameplay, and lag bites.** Actions take effect over
+  millions of years, so a naive controller overshoots and hunts: the
+  climate swings back and forth because the player tuned it badly. Gain,
+  interval and dead band are the player's settings. That puts "every action
+  echoes" into the controller itself, and makes precise, well-timed control
+  expensive and skilled, as the pillars want.
+- **Bounded by design.** Each controller owns one or a few actuators and a
+  budget (resource quotas and limits). Two controllers that want the same
+  knob conflict, as two field managers do in server-side apply: the game
+  shows the conflict instead of letting them fight silently. Every action a
+  controller takes is an ordinary, priced action.
+- **Operators for life.** Custom controller types defined in Luau, like
+  Kubernetes operators and custom resources: "keep *Dendrosomatales*
+  alive" might act by carrying populations to refuges or culling a
+  competitor (the cull and carry actions on the `interact` branch). Mods
+  could add new controller types the same way.
+- **Terraform and Kubernetes together.** A plan sets up controllers rather
+  than one-off actions; the controllers then hold the result against drift.
+  Hands-on play stays: the player can act directly at any time, and
+  controllers treat that as just another change to reconcile.
+
+**Open questions for controllers.**
+- Does a running controller cost upkeep (credits per Myr) on top of its
+  actions?
+- How much should the game help with tuning? Showing the controller's
+  forecast response (does it hunt?) in the fan before deploying may be
+  enough.
+- Where is the line between a well-designed controller set and an
+  autopilot that plays the game for you? Budgets, single-knob ownership
+  and visible failure modes are the current answer.
+
 ## Evolution: fast, weird, unpredictable
 
 Life is the game's main source of surprise, and its main tool for building
