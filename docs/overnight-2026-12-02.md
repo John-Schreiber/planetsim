@@ -7,10 +7,9 @@
 present). All sim tests pass, determinism included. The latest playable
 build is `play/planetsim-interact-day-18.exe` (before patches 19–21).
 
-**Next: merge to master.** Master still needs patch 18: as merged, item 1
-lets the default bombardment wipe out all many-celled life on some seeds
-(seed 1 by 130 Myr) for good, and 18 gives small bodies refuges. Ask a
-session in the main checkout for `git merge --ff-only interact`.
+**On master.** planetsim-37 fast-forwarded master to 3f5a43e, so master
+has patch 18's refuges (without them, item 1 let the default bombardment
+wipe out many-celled life on some seeds for good).
 
 **Performance at 084655b** (release, `examples/profile`, modern start;
 `examples/patch_bench`):
@@ -23,6 +22,20 @@ session in the main checkout for `git merge --ff-only interact`.
 
 Unchanged from this morning (level 6 was 24–27, the patch 4.2). Climate is
 still about 60 % of a step; `numerics.gyre_every=3` takes ~10 % off.
+
+**Next steps** (recommended order; DESIGN.md "Suggested order" has the
+full list):
+1. Your decisions below (gyre_every, patch defaults, primordial
+   greenhouse, the cold Earth today) and DESIGN.md's open decisions
+   (default-world cooling, coast mix).
+2. A fresh playable build in `play/` (day-18 predates patches 19–21).
+3. Rules in Luau with credits and first actions (DESIGN 11): the game
+   loop; the largest piece still missing.
+4. Earth-today calibration (8), then the Shore habitat (9) and nutrient
+   cycles (2).
+5. Units as types (17a step 2).
+6. LoD tiles and shelf edges, with planetsim-37 (13).
+7. Climate speed: it is ~60 % of a step.
 
 **Not committed on purpose:** `scenarios/earth-*` (10 MB of GeoTIFFs,
 rebuilt with `cargo run --release -p sim --example earth_import --

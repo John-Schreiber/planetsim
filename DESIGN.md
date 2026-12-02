@@ -2079,4 +2079,9 @@ built* in their sections and are not repeated here.
    the starting worlds are stable.
 3. The Shore habitat and coastal feedbacks (9), then nutrient cycles (2).
 4. GPU frame blending (14) and the focus patch (13) for close-up play.
+   The patch's first viewer is built (2026-12-02); next are LoD tiles
+   around it and the shelf-edge stair-steps, both in the shared render
+   path, so together with its owner.
+4a. Units as types (17a step 2: `uom` in the core, `iridium-units` at the
+   edges), and climate speed (about 60 % of a step at level 6).
 5. Mesh and tectonics research (10) only after the game loop exists.
