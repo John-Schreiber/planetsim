@@ -70,6 +70,7 @@ pub fn spawn_moon(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut 
     mesh.compute_smooth_normals();
     commands.spawn((
         Moon { phase: 0.8 },
+        crate::mapview::HideOnMap,
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(materials.add(StandardMaterial { perceptual_roughness: 1.0, reflectance: 0.05, ..default() })),
         Transform::from_scale(Vec3::splat(MOON_RADIUS)),

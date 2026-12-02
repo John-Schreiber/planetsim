@@ -47,6 +47,10 @@ pub(crate) const ATTRIBUTE_CELLS: MeshVertexAttribute =
     MeshVertexAttribute::new("Globe_Cells", 0x51a7_0c01, VertexFormat::Uint32x3);
 pub(crate) const ATTRIBUTE_CELL_WEIGHTS: MeshVertexAttribute =
     MeshVertexAttribute::new("Globe_CellWeights", 0x51a7_0c02, VertexFormat::Float32x3);
+/// Per render vertex: longitude shift on the flat map (0 or ±2π), for the
+/// copies of triangles that cross the date line (see [`static_mesh`]).
+pub(crate) const ATTRIBUTE_LON_SHIFT: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_LonShift", 0x51a7_0c03, VertexFormat::Float32);
 
 /// The simulation mesh at `level` and its render refinement.
 pub(crate) fn render_mesh_for(level: u32) -> (sim::mesh::Mesh, Arc<refine::Refined>) {
@@ -56,19 +60,61 @@ pub(crate) fn render_mesh_for(level: u32) -> (sim::mesh::Mesh, Arc<refine::Refin
 }
 
 /// The static render mesh over `refined`: each vertex's direction on the
-/// unit sphere (Bevy axes) and the cells it blends. The shape comes from the
-/// cell data on the GPU, so this is uploaded once per mesh level.
+/// unit sphere (Bevy axes), the cells it blends, and its longitude shift on
+/// the flat map. The shape comes from the cell data on the GPU, so this is
+/// uploaded once per mesh level.
+///
+/// On the flat map a triangle that crosses the date line would stretch
+/// across the whole map (and a fragment shader `discard` still pays for
+/// every pixel). So each such triangle is replaced by two copies, one with
+/// its western vertices shifted east by 2π (sitting at the map's east
+/// edge) and one with its eastern vertices shifted west (at the west edge).
+/// On the sphere the shifts don't apply and the copies coincide.
 pub(crate) fn static_mesh(refined: &refine::Refined) -> Mesh {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology};
-    let dirs = refined.positions(&vec![0.0; refined.dir.len()], 0.0);
-    let cells: Vec<[u32; 3]> = refined.source.iter().map(|(t, _)| *t).collect();
-    let weights: Vec<[f32; 3]> = refined.source.iter().map(|(_, w)| *w).collect();
-    let indices: Vec<u32> = refined.tris.iter().flat_map(|t| t.iter().copied()).collect();
+    use std::f32::consts::{PI, TAU};
+    let mut dirs = refined.positions(&vec![0.0; refined.dir.len()], 0.0);
+    let mut cells: Vec<[u32; 3]> = refined.source.iter().map(|(t, _)| *t).collect();
+    let mut weights: Vec<[f32; 3]> = refined.source.iter().map(|(_, w)| *w).collect();
+    let mut shift = vec![0.0f32; dirs.len()];
+    let lon = |d: [f32; 3]| (-d[2]).atan2(d[0]);
+    let mut indices: Vec<u32> = Vec::with_capacity(refined.tris.len() * 3 + 1024);
+    // Shifted duplicates, made once per (vertex, shift).
+    let mut dup: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
+    let mut dup_of = |v: u32, east: bool, dirs: &mut Vec<[f32; 3]>, cells: &mut Vec<[u32; 3]>, weights: &mut Vec<[f32; 3]>, shift: &mut Vec<f32>| {
+        *dup.entry((v, east)).or_insert_with(|| {
+            let i = v as usize;
+            dirs.push(dirs[i]);
+            cells.push(cells[i]);
+            weights.push(weights[i]);
+            shift.push(if east { TAU } else { -TAU });
+            (dirs.len() - 1) as u32
+        })
+    };
+    for t in &refined.tris {
+        let l = t.map(|v| lon(dirs[v as usize]));
+        let span = l.iter().cloned().fold(f32::MIN, f32::max) - l.iter().cloned().fold(f32::MAX, f32::min);
+        if span <= PI {
+            indices.extend_from_slice(t);
+            continue;
+        }
+        // East-edge copy: western (negative-longitude) vertices shift east.
+        for k in 0..3 {
+            let v = if l[k] < 0.0 { dup_of(t[k], true, &mut dirs, &mut cells, &mut weights, &mut shift) } else { t[k] };
+            indices.push(v);
+        }
+        // West-edge copy: eastern vertices shift west.
+        for k in 0..3 {
+            let v = if l[k] >= 0.0 { dup_of(t[k], false, &mut dirs, &mut cells, &mut weights, &mut shift) } else { t[k] };
+            indices.push(v);
+        }
+    }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, dirs);
     mesh.insert_attribute(ATTRIBUTE_CELLS, cells);
     mesh.insert_attribute(ATTRIBUTE_CELL_WEIGHTS, weights);
+    mesh.insert_attribute(ATTRIBUTE_LON_SHIFT, shift);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }

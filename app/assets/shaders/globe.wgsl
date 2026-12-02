@@ -23,6 +23,9 @@ struct VertexOutput {
     @location(5) color: vec4<f32>,
     // Life's marks: plant cover, canopy (woody share), sea bloom, lights.
     @location(6) life: vec4<f32>,
+    // Direction on the sphere: lighting and detail use it, so the flat map
+    // looks like the globe.
+    @location(7) sphere_up: vec3<f32>,
 };
 
 struct Globe {
@@ -102,11 +105,17 @@ fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = in.world_position.xyz;
-    let up = normalize(p);
+    let up = normalize(in.sphere_up);
     let n0 = normalize(in.world_normal);
     let v = normalize(g.camera.xyz - p);
-    let s = normalize(g.sun.xyz);
     let footprint = length(fwidth(p));
+    let map = g.relief.y;
+    // The sun, except on the flat map without day and night: there, light
+    // from the north-west at every point, like a shaded relief map.
+    let east = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up) + vec3<f32>(1e-5, 0.0, 0.0));
+    let north = cross(up, east);
+    let map_sun = normalize(up * 1.2 - east * 0.6 + north * 0.6);
+    let s = normalize(mix(normalize(g.sun.xyz), map_sun, map * (1.0 - g.detail.z)));
     let terrain = g.params.x > 0.5;
 
     // Height code with fractal coastlines. The noise is scaled by the local
@@ -222,7 +231,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Soften the terminator a little: light wraps where the air scatters.
     let wrap = clamp((dot(up, s) + 0.08) / 1.08, 0.0, 1.0);
     let light = g.camera.w + g.sun.w * lambert * smoothstep(0.0, 0.15, wrap);
-    var rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * g.sun.w * step(0.0, dot(up, s));
+    // No sun glint on the flat map: the view angle means nothing there.
+    var rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * (1.0 - map) * g.sun.w * step(0.0, dot(up, s));
 
     // Volcanic glow on the night side: arc volcanoes, hotspots, flood
     // basalts and fresh impact melt. Noise breaks cell-shaped patches into

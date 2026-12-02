@@ -58,6 +58,7 @@ pub(crate) fn orbit_camera(
     time: Res<Time>,
     globe: Res<Globe>,
     day: Res<DayNight>,
+    map: Res<crate::mapview::MapView>,
     mut camera: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Sun>)>,
     mut sun: Query<&mut Transform, (With<Sun>, Without<Camera3d>)>,
 ) {
@@ -78,7 +79,7 @@ pub(crate) fn orbit_camera(
     if buttons.pressed(MouseButton::Left) {
         orbit.yaw -= motion.delta.x * pan;
         orbit.pitch = (orbit.pitch + motion.delta.y * pan).clamp(-1.55, 1.55);
-    } else if orbit.spin {
+    } else if orbit.spin && !map.on {
         orbit.yaw += dt * 0.05 * orbit.altitude.min(1.0);
     }
     if scroll.delta.y != 0.0 {
@@ -108,7 +109,21 @@ pub(crate) fn orbit_camera(
     let look = -out * tilt.cos() + north * tilt.sin();
     let up = north * tilt.cos() + out * tilt.sin();
     if let Ok((mut t, mut projection)) = camera.single_mut() {
-        *t = Transform::from_translation(eye).looking_to(look, up);
+        let globe_view = Transform::from_translation(eye).looking_to(look, up);
+        *t = if map.t > 0.0 {
+            // Straight down on the map, over the longitude and latitude the
+            // globe camera was looking at.
+            let (lon, lat) = crate::mapview::map_center(&orbit);
+            let height = crate::mapview::map_distance(orbit.altitude) + ground;
+            let map_view = Transform::from_xyz(lon, lat, height).looking_to(Vec3::NEG_Z, Vec3::Y);
+            Transform {
+                translation: globe_view.translation.lerp(map_view.translation, map.t),
+                rotation: globe_view.rotation.slerp(map_view.rotation, map.t),
+                scale: Vec3::ONE,
+            }
+        } else {
+            globe_view
+        };
         if let Projection::Perspective(p) = projection.as_mut() {
             p.near = (orbit.altitude * 0.02).clamp(1e-5, 0.1);
         }

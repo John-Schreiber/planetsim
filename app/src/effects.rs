@@ -96,6 +96,7 @@ pub fn spawn_atmosphere(
         Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(5).expect("icosphere"))),
         MeshMaterial3d(material.clone()),
         Transform::from_scale(Vec3::splat(SHELL_RADIUS)),
+        crate::mapview::HideOnMap,
     ));
     commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true });
 }
@@ -139,7 +140,9 @@ pub struct GlobeUniform {
     /// (see `smooth.rs`).
     pub slots: UVec4,
     pub weights: Vec4,
-    /// x relief scale, radii per metre.
+    /// x relief scale, radii per metre; y 0 globe … 1 flat map; w this
+    /// copy's offset on the map, radians (0, or ±2π for the copies that let
+    /// the map scroll endlessly; see `mapview.rs`).
     pub relief: Vec4,
     /// x cells per keyframe slot.
     pub cells: UVec4,
@@ -157,7 +160,8 @@ pub struct GlobeMaterial {
 }
 
 impl GlobeMaterial {
-    pub fn new(cells: Handle<bevy::render::storage::ShaderBuffer>) -> Self {
+    /// `map_offset`: where this copy sits on the flat map, radians.
+    pub fn new(cells: Handle<bevy::render::storage::ShaderBuffer>, map_offset: f32) -> Self {
         GlobeMaterial {
             data: GlobeUniform {
                 sun: Vec4::new(1.0, 0.0, 0.0, 3.0),
@@ -166,7 +170,7 @@ impl GlobeMaterial {
                 detail: Vec4::new(0.0175, 0.0, 0.0, 0.0),
                 slots: UVec4::ZERO,
                 weights: Vec4::ZERO,
-                relief: Vec4::ZERO,
+                relief: Vec4::new(0.0, 0.0, 0.0, map_offset),
                 cells: UVec4::ZERO,
             },
             cells,
@@ -199,6 +203,7 @@ impl Material for GlobeMaterial {
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             crate::globe::ATTRIBUTE_CELLS.at_shader_location(1),
             crate::globe::ATTRIBUTE_CELL_WEIGHTS.at_shader_location(2),
+            crate::globe::ATTRIBUTE_LON_SHIFT.at_shader_location(3),
         ])?;
         descriptor.vertex.buffers = vec![vertex];
         Ok(())
@@ -212,6 +217,7 @@ pub fn update_globe_material(
     day: Res<crate::DayNight>,
     latest: Res<crate::ui::Latest>,
     globe: Option<Res<Globe>>,
+    map: Res<crate::mapview::MapView>,
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
     let spacing = globe.as_ref().map(|g| g.topology.mean_spacing() as f32);
@@ -232,7 +238,8 @@ pub fn update_globe_material(
             m.data.slots = UVec4::from_array(b.slots);
             m.data.weights = Vec4::from_array(b.weights);
             m.data.cells = UVec4::new(b.n_cells, 0, 0, 0);
-            m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, 0.0, 0.0, 0.0);
+            // w is the map copy's offset, fixed per material (see main.rs).
+            m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, map.t, 0.0, m.data.relief.w);
         }
     }
 }
@@ -295,8 +302,15 @@ impl FlowField {
 
 const PARTICLES: usize = 4000;
 
-pub fn update_flow(mut flow: ResMut<FlowField>, globe: Res<Globe>, time: Res<Time>, mut gizmos: Gizmos) {
-    if flow.mode == FlowMode::Off {
+pub fn update_flow(
+    mut flow: ResMut<FlowField>,
+    globe: Res<Globe>,
+    time: Res<Time>,
+    map: Res<crate::mapview::MapView>,
+    mut gizmos: Gizmos,
+) {
+    // Particles ride on the sphere; the flat map doesn't show them.
+    if flow.mode == FlowMode::Off || map.t > 0.0 {
         flow.particles.clear();
         return;
     }

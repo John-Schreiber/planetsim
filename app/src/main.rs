@@ -30,6 +30,7 @@ mod camera;
 mod effects;
 mod fan;
 mod globe;
+mod mapview;
 mod simthread;
 mod smooth;
 mod telemetry;
@@ -73,7 +74,8 @@ save in saves/), F9 loads the quick save, F3 opens the next scenario.
 
 Environment:
   PLANETSIM_NOVSYNC=1   render without vsync (profiling)
-  PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)";
+  PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)
+  PLANETSIM_MAP=1       start on the flat map (M toggles it)";
 
 /// Parse the command line into how the planet starts and the mesh level the
 /// view is built for (a save or scenario carries its own level).
@@ -154,6 +156,7 @@ fn main() {
         })
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
+        .init_resource::<mapview::MapView>()
         .insert_resource(FrameCap::from_env())
         .add_systems(Last, cap_frame_rate)
         .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
@@ -168,6 +171,7 @@ fn main() {
             (
                 controls,
                 advance_day,
+                mapview::update_map,
                 orbit_camera,
                 apply_frame,
                 reshape_globe,
@@ -210,10 +214,22 @@ fn setup(
 
     commands.spawn((
         Mesh3d(handle.clone()),
-        MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone()))),
+        MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), 0.0))),
         Transform::default(),
         NoFrustumCulling,
     ));
+    // Copies one map-width east and west, shown only on the flat map, so it
+    // scrolls without an edge (see mapview.rs).
+    for offset in [std::f32::consts::TAU, -std::f32::consts::TAU] {
+        commands.spawn((
+            Mesh3d(handle.clone()),
+            MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), offset))),
+            Transform::default(),
+            NoFrustumCulling,
+            Visibility::Hidden,
+            mapview::MapCopy,
+        ));
+    }
     commands.insert_resource(Globe {
         mesh: handle,
         topology,

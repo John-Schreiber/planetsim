@@ -477,6 +477,7 @@ pub fn update_ui(
                     ("I", "impact (Shift comet)"),
                     ("F", "wind/currents"),
                     ("D", "day/night"),
+                    ("M", "map"),
                     ("Tab", "tree of life"),
                     ("L", "next biosphere"),
                     ("Enter", "new seed"),
