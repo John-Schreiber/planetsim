@@ -67,7 +67,10 @@ Check that branch's state first, merge or rebase it, then build on it:
   `effects::GlobeUniform`, `struct Globe` in `globe.wgsl`, and `struct
   Globe` in `globe_vertex.wesl`. Append new fields at the end of all
   three. `relief` holds x = relief scale, y = map blend, w = map copy
-  offset; z is unused.
+  offset; z is unused. As of `084655b` the last field is `focus` (xyz
+  focus-patch centre, w half width in radians, 0 = none): the globe
+  fragment shader discards inside that square and `app/src/patchview.rs`
+  draws the close-up patch there. New fields go after `focus`.
 - Per-vertex attributes cost real frame time: one extra 16 B channel used
   to cost 20–30 slow frames a second. Put new data per cell in the buffer.
 
