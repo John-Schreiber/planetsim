@@ -44,10 +44,18 @@ pub(crate) enum Command {
     Drop,
     /// Describe a place in the inspect panel (None closes it).
     Inspect(Option<[f64; 3]>),
+    /// Open the field-guide card of the lineage at this tree node.
+    FieldGuide(u32),
+    /// Cut a focus patch at a place (None: drop it; `patchview.rs`).
+    FocusPatch(Option<[f64; 3]>),
     /// Cycle the starting biosphere and start a new planet.
     CycleLife,
     /// Draw the tree of life into each frame.
     ShowTree(bool),
+    /// The tree as clade bands (true) or lineage rows.
+    TreeClades(bool),
+    /// Open an order of the clade view into its families, or close it.
+    TreeExpand(u32),
     /// Save the planet: to `saves/quick.psnap` (false) or a new file named
     /// by seed and time (true).
     Save(bool),
@@ -153,8 +161,6 @@ pub(crate) struct Frame {
     pub(crate) fauna: Vec<sim::render::FaunaSpot>,
     /// River reaches: cell, downstream cell, strength (`sim::render::rivers`).
     pub(crate) rivers: Vec<(u32, u32, f32)>,
-    /// Tree-of-life pixels when the panel is open.
-    pub(crate) tree: Option<Vec<u8>>,
     /// Forecast fan pixels and the numbers beside each row.
     pub(crate) fan: Vec<u8>,
     pub(crate) fan_labels: Vec<fan::RowLabel>,
@@ -370,10 +376,16 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let mut target_myr_s;
     let (mut due, mut clock) = (0.0f64, Instant::now());
     let mut show_tree = false;
+    // Clade view, and the orders opened into families.
+    let mut tree_clades = false;
+    let mut tree_version: u64 = 0;
+    let mut expanded: Vec<u32> = Vec::new();
     // A lineage the player has picked up: tree node and name.
     let mut carrying: Option<(u32, String)> = None;
     // The place shown in the inspect panel.
     let mut inspecting: Option<[f64; 3]> = None;
+    // Field-guide cards built so far (the app uploads each plate once).
+    let mut guide_version: u64 = 0;
     // Forecasts run on their own thread and thread pool, so the live
     // planet keeps its pace. Each request carries a generation so results
     // from before a restart are dropped.
@@ -461,6 +473,18 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 None => notify(&mut notices, format!("{name} died out before it could be planted")),
                             },
                         },
+                        Command::FocusPatch(at) => crate::patchview::request(Some(&world), at),
+                        Command::FieldGuide(node) => {
+                            guide_version += 1;
+                            match crate::lore::build_guide(&world, node, guide_version) {
+                                Some(g) => {
+                                    if let Ok(mut slot) = crate::lore::GUIDE.lock() {
+                                        *slot = Some(g);
+                                    }
+                                }
+                                None => notify(&mut notices, "that lineage has died out".into()),
+                            }
+                        }
                         Command::Inspect(pos) => {
                             inspecting = pos;
                             if let (Some(p), Ok(mut t)) = (pos, crate::inspect::INSPECTED.lock()) {
@@ -473,6 +497,15 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             }
                         }
                         Command::ShowTree(on) => show_tree = on,
+                        Command::TreeClades(on) => tree_clades = on,
+                        Command::TreeExpand(order) => {
+                            match expanded.iter().position(|&o| o == order) {
+                                Some(k) => {
+                                    expanded.remove(k);
+                                }
+                                None => expanded.push(order),
+                            }
+                        }
                         Command::Save(named) => {
                             let dir = repo_dir("saves");
                             let name = if named {
@@ -626,7 +659,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 wind: world.climate.wind.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
                 current: world.climate.current.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
                 land: world.elevation.iter().map(|&h| h > world.params.sea_level_m).collect(),
-                co2: world.params.climate.co2_ppm,
+                co2: world.params.climate.co2_ppm(),
                 outgassing: world.geochem.outgassing_now,
                 weathering: world.geochem.weathering_now,
                 vigor: world.plates.vigor,
@@ -637,7 +670,6 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 climate_cells: climate_cells(&world),
                 fauna: sim::render::fauna(&world),
                 rivers: sim::render::rivers(&world),
-                tree: None,
                 fan: Vec::new(),
                 fan_labels: Vec::new(),
                 forecast_from: forecast.as_ref().map(|f| f.start_myr),
@@ -657,10 +689,26 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             }
             let mut frame = frame;
             (frame.fan, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);
+            if let Some(f) = forecast.as_ref() {
+                frame.life.milestone_odds =
+                    f.milestone_odds().into_iter().map(|o| (o.milestone, o.share, o.median_wait_myr)).collect();
+            }
             if show_tree {
-                let (px, rows) = tree::draw(&world, ui::TREE_W, ui::TREE_H);
-                frame.tree = Some(px);
-                frame.life.tree_rows = rows;
+                // Straight to the panel, not through the playback (which
+                // waits on game time, and that crawls when zoomed in).
+                tree_version += 1;
+                let shown = if tree_clades {
+                    let (px, bands) = tree::draw_clades(&world, ui::TREE_W, ui::TREE_H, &expanded);
+                    crate::lore::TreeShown { version: tree_version, px, rows: Vec::new(), bands, clades: true }
+                } else {
+                    let (px, rows) = tree::draw(&world, ui::TREE_W, ui::TREE_H);
+                    crate::lore::TreeShown { version: tree_version, px, rows, bands: Vec::new(), clades: false }
+                };
+                frame.life.tree_rows = if shown.clades { shown.bands.len() } else { shown.rows.len() };
+                frame.life.tree_clades = shown.clades;
+                if let Ok(mut slot) = crate::lore::TREE.lock() {
+                    *slot = Some(shown);
+                }
             }
             *out.lock().expect("frame lock") = Some(frame);
         }
@@ -678,7 +726,7 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
         land: t.land_biomass,
         discovered: t.discovered,
         o2_bar: world.params.climate.o2_bar,
-        ch4_ppm: world.params.climate.ch4_ppm,
+        ch4_ppm: world.params.climate.ch4_ppm(),
         top: life
             .lineages
             .iter()
@@ -686,5 +734,9 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
             .map(|l| life.describe(l)),
         events: life.events.iter().rev().take(9).rev().map(|e| (e.time_myr, e.kind, e.text.clone())).collect(),
         tree_rows: 0,
+        tree_clades: false,
+        era: life.current_era().name,
+        milestones: crate::lore::milestones(world),
+        milestone_odds: Vec::new(),
     }
 }

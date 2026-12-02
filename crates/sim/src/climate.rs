@@ -37,19 +37,19 @@ pub struct ClimateParams {
     pub obliquity_deg: f64,
     /// Day length in hours; negative = retrograde. Sets the circulation cells.
     pub rotation_hours: f64,
-    /// CO2 partial pressure in µbar (= ppm on an Earth-pressure planet).
-    /// Evolves with the carbon cycle.
-    pub co2_ppm: f64,
+    /// CO2 partial pressure, µbar (equal to ppm only at 1 bar of air; see
+    /// `co2_ppm` for the mixing ratio). Evolves with the carbon cycle.
+    pub co2_ubar: f64,
 
     // --- Atmosphere composition (partial pressures) ---
     pub n2_bar: f64,
     pub o2_bar: f64,
     pub argon_bar: f64,
     /// Methane partial pressure, µbar.
-    pub ch4_ppm: f64,
+    pub ch4_ubar: f64,
     /// Methane forcing, W/m² per √µbar (IPCC form ΔF = a(√M − √M₀)).
     pub ch4_forcing_w_m2: f64,
-    pub ch4_reference_ppm: f64,
+    pub ch4_reference_ubar: f64,
     /// Pressure at which the other greenhouse and transport knobs are given.
     pub reference_pressure_bar: f64,
     /// Extra greenhouse forcing per e-fold of surface pressure (pressure
@@ -67,7 +67,7 @@ pub struct ClimateParams {
     pub olr_b: f64,
     /// Radiative forcing per e-folding of CO2, W/m² (5.35 on Earth).
     pub co2_forcing_w_m2: f64,
-    pub co2_reference_ppm: f64,
+    pub co2_reference_ubar: f64,
     /// Meridional heat diffusion, W/m²/K.
     pub heat_diffusion: f64,
     pub albedo_ocean: f64,
@@ -186,6 +186,9 @@ pub struct ClimateParams {
     /// Gyre solver iterations per climate update (scaled up for spin-up).
     pub gyre_iterations: usize,
     pub gyre_relaxation: f64,
+    /// Solve the gyres every this many climate updates; between solves the
+    /// last currents stand (they change slowly). 1 = every update.
+    pub gyre_every: u32,
 
     // --- Dust (aeolian transport) ---
     /// Emission per (m/s above threshold)³ from bare, dry, ice-free land, m/yr.
@@ -212,13 +215,13 @@ impl Default for ClimateParams {
             solar_constant: 1361.0,
             obliquity_deg: 23.44,
             rotation_hours: 24.0,
-            co2_ppm: 280.0,
+            co2_ubar: 280.0,
             n2_bar: 0.78,
             o2_bar: 0.21,
             argon_bar: 0.0093,
-            ch4_ppm: 0.7,
+            ch4_ubar: 0.7,
             ch4_forcing_w_m2: 1.14,
-            ch4_reference_ppm: 0.7,
+            ch4_reference_ubar: 0.7,
             reference_pressure_bar: 1.013,
             pressure_greenhouse_w_m2: 8.0,
             pressure_heat_transport_exponent: 1.0,
@@ -228,7 +231,7 @@ impl Default for ClimateParams {
             olr_a: 203.3,
             olr_b: 2.09,
             co2_forcing_w_m2: 5.35,
-            co2_reference_ppm: 280.0,
+            co2_reference_ubar: 280.0,
             heat_diffusion: 0.44,
             albedo_ocean: 0.29,
             albedo_land: 0.36,
@@ -300,6 +303,7 @@ impl Default for ClimateParams {
             wind_drag_coefficient: 1.3e-3,
             gyre_level: 5,
             gyre_iterations: 50,
+            gyre_every: 1,
             gyre_relaxation: 0.8,
 
             dust_emission: 4e-7,
@@ -330,8 +334,19 @@ const M_AIR_EARTH: f64 = 0.028_96;
 
 impl ClimateParams {
     /// Surface pressure from the partial pressures, bar.
+    /// CO2 as a mixing ratio, ppm by volume: its partial pressure over the
+    /// whole air's.
+    pub fn co2_ppm(&self) -> f64 {
+        self.co2_ubar / self.surface_pressure_bar().max(1e-12)
+    }
+
+    /// Methane as a mixing ratio, ppm by volume.
+    pub fn ch4_ppm(&self) -> f64 {
+        self.ch4_ubar / self.surface_pressure_bar().max(1e-12)
+    }
+
     pub fn surface_pressure_bar(&self) -> f64 {
-        self.n2_bar + self.o2_bar + self.argon_bar + (self.co2_ppm + self.ch4_ppm) * 1e-6
+        self.n2_bar + self.o2_bar + self.argon_bar + (self.co2_ubar + self.ch4_ubar) * 1e-6
     }
 
     /// Mean molar mass of the air, kg/mol.
@@ -340,8 +355,8 @@ impl ClimateParams {
         (self.n2_bar * M_N2
             + self.o2_bar * M_O2
             + self.argon_bar * M_AR
-            + self.co2_ppm * 1e-6 * M_CO2
-            + self.ch4_ppm * 1e-6 * M_CH4)
+            + self.co2_ubar * 1e-6 * M_CO2
+            + self.ch4_ubar * 1e-6 * M_CH4)
             / p
     }
 
@@ -352,8 +367,8 @@ impl ClimateParams {
 
     /// Greenhouse forcing relative to the reference atmosphere, W/m².
     pub fn greenhouse_forcing(&self) -> f64 {
-        let co2 = self.co2_forcing_w_m2 * (self.co2_ppm.max(1e-6) / self.co2_reference_ppm).ln_d();
-        let ch4 = self.ch4_forcing_w_m2 * (self.ch4_ppm.max(0.0).sqrt() - self.ch4_reference_ppm.sqrt());
+        let co2 = self.co2_forcing_w_m2 * (self.co2_ubar.max(1e-6) / self.co2_reference_ubar).ln_d();
+        let ch4 = self.ch4_forcing_w_m2 * (self.ch4_ubar.max(0.0).sqrt() - self.ch4_reference_ubar.sqrt());
         let pressure =
             self.pressure_greenhouse_w_m2 * (self.surface_pressure_bar().max(1e-6) / self.reference_pressure_bar).ln_d();
         co2 + ch4 + pressure
@@ -545,6 +560,8 @@ pub struct Climate {
     /// Geostrophic gyre velocity [east, north], m/s (part of `current`).
     pub gyre_current: Vec<[f64; 2]>,
     gyres: Option<GyreSolver>,
+    /// Climate updates so far (for `gyre_every`).
+    updates: u64,
     wind_stencil: Vec<Stencil>,
     /// Time spent per phase: energy balance, terrain, circulation, gyres,
     /// ocean, moisture, vegetation + dust (+ one spare), accumulated.
@@ -606,6 +623,7 @@ impl Climate {
             air_density_kg_m3: 1.2,
             gyre_current: vec![[0.0; 2]; n],
             gyres: None,
+            updates: 0,
             wind_stencil: Vec::new(),
             timings: Default::default(),
             life_cover: Vec::new(),
@@ -642,7 +660,11 @@ impl Climate {
         self.wind_stencil = upstream_stencil(mesh, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
         lap(2, &mut t);
         let scale_iters = |k: usize| (iterations * k / p.iterations_per_step.max(1)).max(1);
-        self.gyres_step(p, mesh, h, sea, radius_m, scale_iters(p.gyre_iterations));
+        // Currents move slowly: optionally solve them every few updates.
+        if self.updates % p.gyre_every.max(1) as u64 == 0 || self.gyre_current.len() != mesh.len() {
+            self.gyres_step(p, mesh, h, sea, radius_m, scale_iters(p.gyre_iterations));
+        }
+        self.updates += 1;
         lap(3, &mut t);
         self.ocean(p, mesh, h, sea, radius_m, scale_iters(p.ocean_iterations));
         lap(4, &mut t);
@@ -1196,7 +1218,7 @@ mod tests {
         assert!((-40.0..-5.0).contains(&pole), "pole {pole}");
         let base = c.global_mean_c;
 
-        let warm = ClimateParams { co2_ppm: 560.0, ..p };
+        let warm = ClimateParams { co2_ubar: 560.0, ..p };
         c.update(&warm, &mesh, &h, 0.0, 6.371e6, 30, None);
         assert!(c.global_mean_c > base + 1.0, "doubling CO2: {base} -> {}", c.global_mean_c);
     }

@@ -36,6 +36,10 @@ struct Globe {
     impact_info: array<vec4<f32>, 8>,
     cursor: vec4<f32>,
     cursor_params: vec4<f32>,
+    // The focus patch's square (patchview.rs): xyz centre direction, w half
+    // its width in radians on the tangent plane (0 = no patch). The globe
+    // leaves that square to the patch's own mesh.
+    focus: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;

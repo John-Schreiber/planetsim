@@ -20,7 +20,7 @@
 use crate::evolution::innov::*;
 use crate::evolution::{Energy, Habitat, Rank};
 
-pub const INNOVATIONS: usize = 19;
+pub const INNOVATIONS: usize = 23;
 
 pub const fn bit(i: usize) -> u32 {
     1 << i
@@ -142,6 +142,16 @@ pub enum Effect {
     Armor,
     /// Shapes its surroundings (`life.tool_gain`). Counted as tool users.
     NicheConstruction,
+    /// Warm blood: a thermal niche wider on both sides
+    /// (`life.endotherm_tolerance`).
+    Endothermy,
+    /// Eyes: hunters catch more (`life.vision_hunt`), prey are caught less
+    /// (`life.vision_defense`).
+    Vision,
+    /// Living in societies (`life.social_gain`).
+    Cooperation,
+    /// Language and culture (`life.culture_gain`).
+    Culture,
 }
 
 impl Effect {
@@ -416,6 +426,58 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
         pressure: sum(Gate { energy: Some(Energy::Hetero), ..LAND_MULTI }, &[(Crowd, 1.0), (Predation, 1.0), (Cold, 0.5)]),
         // Rare: big brains are a long shot even under pressure.
         rarity: 0.08,
+        gain: OnGain { dispersal_mul: 2.0, ..NO_CHANGE },
+        jumps: Jumps::Times(3.0),
+        ..BASE
+    },
+    InnovationSpec {
+        name: "warm blood",
+        slug: "endothermy", effects: &[Endothermy],
+        requires: bit(MULTICELLULAR) | bit(RESPIRATION),
+        // Burning food to stay warm is dear.
+        upkeep: 0.88,
+        transferable: false,
+        founds: Rank::Order,
+        // Cold and ice push active consumers to make their own heat, and
+        // so does crowding: a warm body can work the cold night and winter
+        // others can't.
+        pressure: sum(Gate { energy: Some(Energy::Hetero), ..MULTI }, &[(Cold, 2.0), (Ice, 1.0), (Crowd, 1.0)]),
+        rarity: 0.6,
+        gain: OnGain { dispersal_mul: 1.5, ..NO_CHANGE },
+        ..BASE
+    },
+    InnovationSpec {
+        name: "eyes",
+        slug: "eyes", effects: &[Vision],
+        requires: bit(MULTICELLULAR),
+        upkeep: 0.97,
+        transferable: false,
+        // An arms race: hunters and hunted both gain from seeing.
+        pressure: sum(MULTI, &[(Predation, 2.0), (Crowd, 0.5)]),
+        rarity: 0.5,
+        ..BASE
+    },
+    InnovationSpec {
+        name: "societies",
+        slug: "sociality", effects: &[Cooperation],
+        requires: bit(MULTICELLULAR),
+        upkeep: 0.95,
+        transferable: false,
+        // Safety in numbers, and shared work when space is tight.
+        pressure: sum(MULTI, &[(Predation, 1.0), (Crowd, 1.0)]),
+        rarity: 0.3,
+        ..BASE
+    },
+    InnovationSpec {
+        name: "language",
+        slug: "language", effects: &[NicheConstruction, Culture],
+        requires: bit(TOOL_USE) | bit(SOCIALITY),
+        upkeep: 0.85,
+        transferable: false,
+        founds: Rank::Order,
+        pressure: sum(Gate { energy: Some(Energy::Hetero), ..LAND_MULTI }, &[(Crowd, 1.0), (Cold, 0.5)]),
+        // The rarest step of all.
+        rarity: 0.05,
         gain: OnGain { dispersal_mul: 2.0, ..NO_CHANGE },
         jumps: Jumps::Times(3.0),
         ..BASE

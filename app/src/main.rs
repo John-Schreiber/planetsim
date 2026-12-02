@@ -15,7 +15,7 @@
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
 //!   P plume rate · W ocean water · B bombardment rate · V mantle vigor ·
 //!   N nitrogen (air pressure)
-//!   I: a 50 km impact at the cursor (Shift: a comet) · Y: meteor shower
+//!   I: a 10 km impact at the cursor (Shift: a comet) · Y: meteor shower
 //!   U (hold): raise ground under the cursor (Shift: lower) · , .: brush size
 //!   G: mantle plume (hotspot) under the cursor · X (hold): cull life
 //!   J: pick up the species under the cursor, J again to plant it (Shift: drop)
@@ -39,7 +39,9 @@ mod globe;
 mod hud;
 mod mapview;
 mod inspect;
+mod lore;
 mod interact;
+mod patchview;
 mod pick;
 mod rivers;
 mod simthread;
@@ -141,6 +143,7 @@ fn main() {
     thread::spawn(move || run_sim(start, rx, out));
     let (topology, refined) = globe::render_mesh_for(level);
     let prep_link = prep::spawn(topology.clone(), frame.clone());
+    patchview::spawn_thread();
 
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -179,13 +182,14 @@ fn main() {
         .init_resource::<pick::CursorHit>()
         .init_resource::<interact::Interact>()
         .init_resource::<inspect::Inspecting>()
+        .init_resource::<lore::TreeLayout>()
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
-        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud).after(ui::spawn_ui))
+        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, lore::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
         .add_systems(
             Update,
             (
@@ -203,11 +207,18 @@ fn main() {
                     interact::update_shader,
                     interact::draw_bolides,
                     interact::update_tool_panel,
+                    lore::update_card,
                     inspect::update_inspect_panel,
                     inspect::draw_marker,
                     rivers::draw_rivers,
                     hud::update_legend,
+                    lore::update_track,
+                    lore::upload_tree,
+                    lore::tree_hover,
                     hud::update_scale,
+                    patchview::focus_trigger,
+                    patchview::update_mesh,
+                    patchview::update_hole,
                 )
                     .chain(),
                 moon::update_moon,
@@ -306,6 +317,7 @@ fn controls(
     mut flow: ResMut<FlowField>,
     mut day: ResMut<DayNight>,
     mut ui_state: ResMut<ui::UiState>,
+    mut tree_clades: Local<bool>,
 ) {
     // D: day/night with a real sun, or light from over the shoulder.
     if keys.just_pressed(KeyCode::KeyD) {
@@ -329,9 +341,17 @@ fn controls(
     if keys.just_pressed(KeyCode::KeyK) {
         ui_state.knobs = !ui_state.knobs;
     }
+    // Tab: tree of life off → lineage rows → clade bands → off.
     if keys.just_pressed(KeyCode::Tab) {
-        ui_state.tree = !ui_state.tree;
-        let _ = link.tx.send(Command::ShowTree(ui_state.tree));
+        let (tree, clades) = match (ui_state.tree, *tree_clades) {
+            (false, _) => (true, false),
+            (true, false) => (true, true),
+            (true, true) => (false, false),
+        };
+        ui_state.tree = tree;
+        *tree_clades = clades;
+        let _ = link.tx.send(Command::ShowTree(tree));
+        let _ = link.tx.send(Command::TreeClades(clades));
     }
     // F: flow particles off → wind → ocean currents.
     if keys.just_pressed(KeyCode::KeyF) {

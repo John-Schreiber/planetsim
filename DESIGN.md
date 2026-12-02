@@ -1868,6 +1868,25 @@ One list of what is planned or half-built, grouped by area. Each item
 points to the section with the detail. Done items are marked *Status:
 built* in their sections and are not repeated here.
 
+**Progress on 2026-12-02** (details and measurements in
+`docs/overnight-2026-12-02.md`):
+- *7a:* O2 is now a stock whose sinks follow volcanism and erosion,
+  calibrated to Earth today (`surface.erosion_reference`). Impacts kill
+  life directly, with size-dependent refuges; their dust veil saturates.
+- *8:* the Earth-today cold drift is mostly the missing plant cover (bare
+  land albedo); the settling sea-level drop is basin geometry, not ice.
+  Scenarios: `earth_import --preset bare|today|primordial`.
+- *13 and "Plan: bringing the canyon into the game":* phases 1–2 built
+  (`sim::patch`, `Patch::from_world`, rock setting per place), and a
+  first viewer (`app/src/patchview.rs`).
+- *17a:* step 1 started (`co2_ubar`/`ch4_ubar`, displays show true ppm).
+- *3 and the handover's phase 3:* warm blood, eyes, societies and
+  language in the trait table; a body-size axis (log10 kg) with an oxygen
+  cap, slower speciation for big bodies, size words in names.
+- *Names and lore (4), interactive tree (6):* field-guide cards with
+  plates, a milestone track with forecast odds, eras in the time bar,
+  and a clade-width tree view with hover and click.
+
 **Working rules for every change** (they hold for all of these):
 - Runs must stay deterministic, on one machine and across Windows and
   Linux. In `crates/sim`, use `crate::dmath::DetMath` (`.exp_d()`,

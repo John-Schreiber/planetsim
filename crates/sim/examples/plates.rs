@@ -21,7 +21,8 @@ fn main() {
     ranked.sort_by(|a, b| b.biomass.total_cmp(&a.biomass));
     // A spread of kinds first, then the most abundant.
     let mut chosen = Vec::new();
-    let kinds: [&dyn Fn(&&sim::evolution::Lineage) -> bool; 4] = [
+    let kinds: [&dyn Fn(&&sim::evolution::Lineage) -> bool; 5] = [
+        &|l| l.has(sim::evolution::innov::EYES) && l.has(sim::evolution::innov::MULTICELLULAR),
         &|l| !l.has(sim::evolution::innov::MULTICELLULAR),
         &|l| l.has(sim::evolution::innov::MULTICELLULAR) && l.energy == Energy::Photo,
         &|l| l.has(sim::evolution::innov::MULTICELLULAR) && l.energy != Energy::Photo && l.has(sim::evolution::innov::HARD_PARTS),

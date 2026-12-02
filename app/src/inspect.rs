@@ -2,23 +2,35 @@
 //! doesn't drag picks the place (dragging still turns the globe); Esc or a
 //! click off the planet closes the panel. The text is written on the sim
 //! thread from the live world (`describe_place`) and refreshed with every
-//! published frame, so the life listed changes as it lives and dies.
+//! published frame, so the life listed changes as it lives and dies. Each
+//! species listed is a button: clicking it opens its field-guide card
+//! (`lore.rs`).
 
 use std::sync::Mutex;
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use sim::World;
 use sim::evolution::Habitat;
 
-/// The panel's text for the place being inspected, written by the sim
-/// thread. Shared directly (not in `Frame`) so it shows at once.
-pub(crate) static INSPECTED: Mutex<Option<String>> = Mutex::new(None);
+/// What the panel shows: the place, then one line per species (with its
+/// tree node, for the field guide), then a closing line.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct Place {
+    pub(crate) head: String,
+    pub(crate) species: Vec<(u32, String)>,
+    pub(crate) tail: String,
+}
+
+/// The place being inspected, written by the sim thread. Shared directly
+/// (not in `Frame`) so it shows at once.
+pub(crate) static INSPECTED: Mutex<Option<Place>> = Mutex::new(None);
 
 /// Lineages listed for a place.
 const SHOWN: usize = 6;
 
 /// Describe the place in direction `pos` (simulation coordinates).
-pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> String {
+pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
     let i = world.mesh.nearest_fast(pos) as usize;
     let lat = pos[2].clamp(-1.0, 1.0).asin().to_degrees();
     let lon = pos[1].atan2(pos[0]).to_degrees();
@@ -50,28 +62,31 @@ pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> String {
     let total: f32 = here.iter().map(|x| x.1).sum();
     if here.is_empty() {
         s += "\nnothing lives here";
-        return s;
+        return Place { head: s, ..Default::default() };
     }
-    s += &format!("\n{} species here, {} era", here.len(), life.current_era().name);
-    for (n, &(k, pop)) in here.iter().take(SHOWN).enumerate() {
-        let l = &life.lineages[k];
-        let wh = match l.habitat {
-            Habitat::Sea => "sea",
-            Habitat::Land => "land",
-        };
-        s += &format!("\n{:>3.0} %  {} ({wh})", 100.0 * pop / total.max(1e-9), life.describe(l));
-        // Where the leading species' genus name comes from.
-        if n == 0
-            && let Some(t) = life.taxa.get(l.genus as usize)
-            && !t.etymology.is_empty()
-        {
-            s += &format!("\n       {}: {}", t.name, t.etymology);
-        }
-    }
+    s += &format!("\n{} species here, {} era (click one for its field guide)", here.len(), life.current_era().name);
+    let species = here
+        .iter()
+        .take(SHOWN)
+        .map(|&(k, pop)| {
+            let l = &life.lineages[k];
+            let wh = match l.habitat {
+                Habitat::Sea => "sea",
+                Habitat::Land => "land",
+            };
+            (l.node, format!("{:>3.0} %  {} ({wh})", 100.0 * pop / total.max(1e-9), life.describe(l)))
+        })
+        .collect();
+    // Where the leading species' genus name comes from.
+    let lead = &life.lineages[here[0].0];
+    let mut tail = match life.taxa.get(lead.genus as usize) {
+        Some(t) if !t.etymology.is_empty() => format!("{}: {}", t.name, t.etymology),
+        _ => String::new(),
+    };
     if here.len() > SHOWN {
-        s += &format!("\n       … and {} more", here.len() - SHOWN);
+        tail += &format!("\n… and {} more", here.len() - SHOWN);
     }
-    s
+    Place { head: s, species, tail }
 }
 
 // ------------------------------------------------------------------ panel
@@ -81,6 +96,17 @@ pub(crate) struct InspectPanel;
 
 #[derive(Component)]
 pub(crate) struct InspectText;
+
+#[derive(Component)]
+pub(crate) struct InspectTail;
+
+/// The column of species buttons.
+#[derive(Component)]
+pub(crate) struct SpeciesList;
+
+/// A species line (its click observer opens the field guide).
+#[derive(Component)]
+pub(crate) struct SpeciesButton;
 
 /// Where the inspected place is (Bevy direction), for the marker.
 #[derive(Resource, Default)]
@@ -96,7 +122,7 @@ pub(crate) fn spawn_inspect_panel(
     use crate::ui::{bright, fg, line, panel_bg};
     let Ok(column) = column.single() else { return };
     commands
-        .spawn((InspectPanel, Node { width: Val::Px(420.0), display: Display::None, ..default() }, ChildOf(column)))
+        .spawn((InspectPanel, Hovered::default(), Node { width: Val::Px(420.0), display: Display::None, ..default() }, ChildOf(column)))
         .with_children(|root| {
             root.spawn((
                 Node {
@@ -123,23 +149,34 @@ pub(crate) fn spawn_inspect_panel(
                     TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
                     TextColor(fg()),
                 ));
+                p.spawn((SpeciesList, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }));
+                p.spawn((
+                    InspectTail,
+                    Text::new(""),
+                    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                    TextColor(crate::ui::dim()),
+                ));
             });
         });
 }
 
-/// Left click without a drag inspects; Esc closes.
+/// Left click without a drag inspects (not when the click is on a panel);
+/// Esc closes (after any open field-guide card).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn inspect_controls(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     hit: Res<crate::pick::CursorHit>,
     link: Res<crate::simthread::Link>,
+    panels: Query<&Hovered>,
     mut inspecting: ResMut<Inspecting>,
     mut press: Local<Option<Vec2>>,
 ) {
     let cursor = window.single().ok().and_then(|w| w.cursor_position());
+    let over_ui = panels.iter().any(|h| h.get());
     if buttons.just_pressed(MouseButton::Left) {
-        *press = cursor;
+        *press = if over_ui { None } else { cursor };
     }
     let mut pick: Option<Option<crate::pick::Hit>> = None;
     if buttons.just_released(MouseButton::Left)
@@ -148,7 +185,7 @@ pub(crate) fn inspect_controls(
     {
         pick = Some(hit.0);
     }
-    if keys.just_pressed(KeyCode::Escape) {
+    if keys.just_pressed(KeyCode::Escape) && !crate::lore::card_open() {
         pick = Some(None);
     }
     if let Some(h) = pick {
@@ -162,9 +199,17 @@ pub(crate) fn inspect_controls(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn update_inspect_panel(
+    mut commands: Commands,
+    fonts: Res<crate::ui::UiFonts>,
     mut panel: Query<&mut Node, With<InspectPanel>>,
-    mut text: Query<&mut Text, With<InspectText>>,
+    mut text: Query<&mut Text, (With<InspectText>, Without<InspectTail>)>,
+    mut tail: Query<&mut Text, (With<InspectTail>, Without<InspectText>)>,
+    list: Query<Entity, With<SpeciesList>>,
+    hovered: Query<(&Hovered, &Children), (With<SpeciesButton>, Changed<Hovered>)>,
+    mut colours: Query<&mut TextColor>,
+    mut shown_species: Local<Vec<(u32, String)>>,
 ) {
     let shown = INSPECTED.lock().ok().and_then(|t| t.clone());
     if let Ok(mut node) = panel.single_mut() {
@@ -173,10 +218,47 @@ pub(crate) fn update_inspect_panel(
             node.display = display;
         }
     }
-    if let (Some(s), Ok(mut t)) = (shown, text.single_mut())
-        && t.0 != s
+    // Species lines brighten under the pointer (clicks: the observer below).
+    for (hover, children) in &hovered {
+        let colour = if hover.get() { crate::ui::bright() } else { crate::ui::fg() };
+        for c in children.iter() {
+            if let Ok(mut tc) = colours.get_mut(c) {
+                tc.0 = colour;
+            }
+        }
+    }
+    let Some(place) = shown else { return };
+    if let Ok(mut t) = text.single_mut()
+        && t.0 != place.head
     {
-        t.0 = s;
+        t.0 = place.head.clone();
+    }
+    if let Ok(mut t) = tail.single_mut()
+        && t.0 != place.tail
+    {
+        t.0 = place.tail.clone();
+    }
+    if *shown_species != place.species
+        && let Ok(list) = list.single()
+    {
+        *shown_species = place.species.clone();
+        commands.entity(list).despawn_related::<Children>();
+        commands.entity(list).with_children(|l| {
+            for (node, line) in &place.species {
+                let node = *node;
+                l.spawn((SpeciesButton, Hovered::default(), Node::default()))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(line.clone()),
+                            TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                            TextColor(crate::ui::fg()),
+                        ));
+                    })
+                    .observe(move |_: On<bevy::picking::events::PointerClick>, link: Res<crate::simthread::Link>| {
+                        let _ = link.tx.send(crate::simthread::Command::FieldGuide(node));
+                    });
+            }
+        });
     }
 }
 

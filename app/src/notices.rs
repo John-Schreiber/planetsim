@@ -22,7 +22,7 @@ pub(crate) fn spawn_notices(mut commands: Commands) {
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(52.0),
+            top: Val::Px(84.0),
             width: Val::Percent(100.0),
             justify_content: JustifyContent::Center,
             ..default()

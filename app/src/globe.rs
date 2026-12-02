@@ -195,9 +195,6 @@ pub(crate) fn apply_frame(
     flow.current = std::mem::take(&mut frame.current);
     flow.land = std::mem::take(&mut frame.land);
     shell.pressure_bar = frame.pressure_bar as f32;
-    if let Some(px) = frame.tree.take() {
-        ui::update_tree_image(&ui_state, &mut images, px);
-    }
     ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan));
     fauna.set_spots(std::mem::take(&mut frame.fauna));
     globe.elevation = std::mem::take(&mut p.elevation);

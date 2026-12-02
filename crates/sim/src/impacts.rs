@@ -47,6 +47,9 @@ pub struct ImpactParams {
     /// fed from below) and single-celled life (fast, numerous, dormant).
     pub vent_survival: f64,
     pub microbe_survival: f64,
+    /// Large bodies fare worse: survival is raised to the power 1 + this ×
+    /// (log10 body mass in kg, above 1 kg).
+    pub impact_size_exponent: f64,
 }
 
 impl Default for ImpactParams {
@@ -72,6 +75,7 @@ impl Default for ImpactParams {
             extinction_diameter_km: 12.0,
             vent_survival: 0.9,
             microbe_survival: 0.6,
+            impact_size_exponent: 0.3,
         }
     }
 }

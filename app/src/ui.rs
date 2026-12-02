@@ -80,6 +80,16 @@ pub struct LifeData {
     pub events: Vec<(f64, EventKind, String)>,
     /// Shown rows and living lineages in the tree image.
     pub tree_rows: usize,
+    /// Whether the tree panel shows clade bands (the image and its layout
+    /// come through `lore::TREE`).
+    pub tree_clades: bool,
+    /// The present era's name ("Solibiotic").
+    pub era: String,
+    /// Every milestone, reached or not (`lore::milestones`).
+    pub milestones: Vec<crate::lore::MilestoneShown>,
+    /// From the latest forecast: (milestone index, share of futures that
+    /// reach it, median wait in Myr), likeliest first.
+    pub milestone_odds: Vec<(u16, f64, f64)>,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +266,8 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
             root.spawn(panel(TREE_W as f32 + 22.0)).with_children(|p| {
                 p.spawn(heading("TREE OF LIFE"));
                 p.spawn((
+                    crate::lore::TreeImage,
+                    bevy::picking::hover::Hovered::default(),
                     ImageNode::new(tree_image.clone()),
                     Node { width: Val::Px(TREE_W as f32), height: Val::Px(TREE_H as f32), ..default() },
                 ));
@@ -377,6 +389,9 @@ pub fn update_ui(
         match b {
             Body::TimeBar => {
                 sp.push((format!("{:.1} Myr", f.time_myr), bright()));
+                if !f.life.era.is_empty() {
+                    sp.push((format!("  {} era", f.life.era), fg()));
+                }
                 sp.push((format!("   {:.0} fps", fps.0), dim()));
                 if f.paused {
                     sp.push(("  PAUSED".into(), err()));
@@ -513,7 +528,8 @@ pub fn update_ui(
             }
             Body::TreeAxis => {
                 sp.push(("0 Myr".into(), dim()));
-                sp.push((format!("{:>40}", format!("{} rows, {} alive", f.life.tree_rows, f.life.alive)), fg()));
+                let what = if f.life.tree_clades { "clades (click: families; Tab: off)" } else { "rows (Tab: clades)" };
+                sp.push((format!("{:>40}", format!("{} {what}, {} alive", f.life.tree_rows, f.life.alive)), fg()));
                 sp.push((format!("{:>37}", format!("now {:.1} Myr", f.time_myr)), dim()));
             }
         }

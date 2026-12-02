@@ -9,6 +9,7 @@
 //! Entries are made on demand (when a card opens), from a hash of the world
 //! and the lineage: they never touch the simulation's random streams.
 
+use crate::dmath::DetMath;
 use crate::evolution::innov::*;
 use crate::evolution::{Energy, Evolution, Habitat, Lineage, ROOT, Rank, article};
 use crate::names::{self, Gender, Group, View};
@@ -56,6 +57,23 @@ fn capitalize(s: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+/// A body mass, log10 kg, in words: "3 g", "40 kg", "2 t".
+fn mass_words(log_kg: f64) -> String {
+    let kg = 10f64.powf_d(log_kg);
+    let round = |x: f64| if x >= 10.0 { format!("{x:.0}") } else { format!("{x:.1}") };
+    if kg >= 1000.0 {
+        format!("{} t", round(kg / 1000.0))
+    } else if kg >= 1.0 {
+        format!("{} kg", round(kg))
+    } else if kg >= 1e-3 {
+        format!("{} g", round(kg * 1e3))
+    } else if kg >= 1e-6 {
+        format!("{} mg", round(kg * 1e6))
+    } else {
+        format!("{} µg", round(kg * 1e9))
     }
 }
 
@@ -147,6 +165,10 @@ impl Evolution {
             (DARK_PIGMENT, "a dark sunscreen pigment"),
             (ANTIFREEZE, "antifreeze in its tissues"),
             (TOOL_USE, "grasping hands"),
+            (EYES, "keen eyes"),
+            (ENDOTHERMY, "warm blood"),
+            (SOCIALITY, "a society of its own kind"),
+            (LANGUAGE, "speech"),
         ]
         .iter()
         .filter(|(k, _)| l.has(*k))
@@ -157,6 +179,8 @@ impl Evolution {
         }
         if !l.has(MULTICELLULAR) {
             s += " Each one is a single cell; only their numbers make them visible.";
+        } else {
+            s += &format!(" Adults weigh about {}.", mass_words(l.size));
         }
         s
     }

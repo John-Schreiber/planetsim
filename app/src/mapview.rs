@@ -83,6 +83,7 @@ pub(crate) fn map_view_center(orbit: &Orbit, aspect: f32) -> (f32, f32) {
 
 /// M toggles the map; `t` eases toward it on a smoothstep, and sphere-only
 /// things hide once the globe has mostly unrolled.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_map(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,

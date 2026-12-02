@@ -37,6 +37,10 @@ pub struct GeochemParams {
     /// and weathering move CO2 (the stock changes by its reference size
     /// over this time when the flows are out of balance by 100 %).
     pub carbon_timescale_kyr: f64,
+    /// Erosion index of Earth today: Σ area × runoff^weathering_runoff_exponent
+    /// × relief factor over ice-free land, per m² of planet surface. Oxygen's
+    /// weathering sink is scaled by a planet's index over this.
+    pub erosion_reference: f64,
     /// Smoothing of tectonic activity between plate steps (0–1 per step).
     pub activity_smoothing: f64,
     /// Plate steps to wait before measuring the reference activity: the
@@ -89,6 +93,7 @@ impl Default for GeochemParams {
             weathering_relief_per_km: 0.5,
             weathering_vegetation: 1.0,
             carbon_timescale_kyr: 300.0,
+            erosion_reference: EARTH_EROSION_INDEX,
             activity_smoothing: 0.2,
             calibration_plate_steps: 20,
 
@@ -111,6 +116,10 @@ impl Default for GeochemParams {
         }
     }
 }
+
+/// Erosion index of Earth today (see `GeochemParams::erosion_reference`),
+/// measured on the `earth-today` scenario after settling.
+pub const EARTH_EROSION_INDEX: f64 = 0.088;
 
 /// Running state of the cycles.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -135,4 +144,9 @@ pub struct GeochemState {
     /// Last values, relative to the start, for display.
     pub outgassing_now: f64,
     pub weathering_now: f64,
+    /// Fresh rock exposed to the air by erosion (runoff and relief on
+    /// ice-free land) per unit of planet area, relative to Earth today
+    /// (`GeochemParams::erosion_reference`); 0 until first measured. Drives
+    /// oxygen's weathering sink.
+    pub exposure_now: f64,
 }

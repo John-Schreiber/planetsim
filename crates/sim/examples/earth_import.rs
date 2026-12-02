@@ -15,7 +15,18 @@
 //!    curl -o data/pb2002/PB2002_plates.dig.txt http://peterbird.name/oldFTP/PB2002/PB2002_plates.dig.txt
 //!    curl -o data/pb2002/PB2002_poles.dat.txt  http://peterbird.name/oldFTP/PB2002/PB2002_poles.dat.txt
 //!
-//! 3. cargo run --release -p sim --example earth_import -- data/etopo/etopo2022_surface_s5.dods scenarios/earth-today [level] [factor] [--plates data/pb2002]
+//! 3. cargo run --release -p sim --example earth_import -- data/etopo/etopo2022_surface_s5.dods scenarios/earth-today [level] [factor] [--plates data/pb2002] [--preset bare|today|primordial]
+//!
+//! Presets (default `bare`):
+//! - `bare`: Earth-default knobs, no life (a geology and climate test bed).
+//! - `today`: the same with a modern biosphere, so land is green and the
+//!   climate starts near Earth's.
+//! - `primordial`: today's map under early-Earth conditions (about 3.8 Ga):
+//!   a faint young Sun (75 %), a 14-hour day, anoxic air with 0.3 bar CO2
+//!   and 10 mbar methane, and the primordial vent biosphere. With less
+//!   greenhouse it settles into a snowball (the faint young Sun paradox);
+//!   the carbon cycle then thaws it over a few Myr. The map is still today's; no
+//!   reconstruction of early continents exists to use instead.
 //!
 //! It block-averages elevation by `factor` (default 3: 1/4°) and writes
 //! elevation.tif and a scenario.toml (Earth-default knobs, no life, settle on
@@ -232,8 +243,18 @@ fn main() {
         args.drain(i..=i + 1);
         dir
     });
+    let preset = args.iter().position(|a| a == "--preset").map(|i| {
+        let v = args.get(i + 1).expect("--preset needs bare, today or primordial").clone();
+        args.drain(i..=i + 1);
+        v
+    });
+    let preset = preset.as_deref().unwrap_or("bare");
+    if !matches!(preset, "bare" | "today" | "primordial") {
+        eprintln!("unknown --preset {preset}: use bare, today or primordial");
+        std::process::exit(2);
+    }
     if args.len() < 2 {
-        eprintln!("usage: earth_import <etopo.dods|etopo.tif> <out dir> [level=7] [factor=3] [--plates <PB2002 dir>]");
+        eprintln!("usage: earth_import <etopo.dods|etopo.tif> <out dir> [level=7] [factor=3] [--plates <PB2002 dir>] [--preset bare|today|primordial]");
         std::process::exit(2);
     }
     let input = Path::new(&args[0]);
@@ -257,9 +278,26 @@ fn main() {
     std::fs::create_dir_all(out).unwrap();
     r.write_tiff(out.join("elevation.tif")).unwrap();
 
-    let mut description = "Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain), \
-        Earth-default knobs, no life."
-        .to_string();
+    let (name, epoch_ma, start, knobs, conditions) = match preset {
+        "today" => ("Earth today", 0.0, LifeStart::Modern, BTreeMap::new(), "Earth-default knobs, a modern biosphere."),
+        "primordial" => (
+            "Primordial Earth",
+            3800.0,
+            LifeStart::Primordial,
+            BTreeMap::from([
+                ("planet.solar_constant".to_string(), 0.75 * 1361.0),
+                ("planet.rotation".to_string(), 14.0),
+                ("planet.co2".to_string(), 300_000.0),
+                ("planet.ch4".to_string(), 10_000.0),
+                ("planet.o2".to_string(), 0.0),
+            ]),
+            "Early-Earth conditions on today's map: a faint young Sun (75 %), a 14-hour day, \
+             0.3 bar CO2 and 10 mbar methane (enough to keep the faint-Sun world from \n             starting as a snowball), no oxygen, vent microbes.",
+        ),
+        _ => ("Earth today (bare)", 0.0, LifeStart::None, BTreeMap::new(), "Earth-default knobs, no life."),
+    };
+    let mut description =
+        format!("Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain). {conditions}");
     let mut fields = FieldFiles {
         elevation: "elevation.tif".into(),
         uplift: None,
@@ -282,14 +320,14 @@ fn main() {
         description += " Plates are grown at random (no --plates given).";
     }
     let manifest = Manifest {
-        name: "Earth today".into(),
+        name: name.into(),
         description,
         level,
         seed: 1,
-        epoch_ma: 0.0,
+        epoch_ma,
         relax: Some(RelaxSpec::default()),
-        knobs: Default::default(),
-        life: LifeSpec { start: LifeStart::None },
+        knobs,
+        life: LifeSpec { start },
         fields,
         plates: poles,
     };

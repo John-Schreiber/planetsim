@@ -19,6 +19,7 @@ pub mod mesh;
 pub mod milestones;
 pub mod names;
 pub mod noise;
+pub mod patch;
 pub mod plate;
 pub mod raster;
 pub mod render;

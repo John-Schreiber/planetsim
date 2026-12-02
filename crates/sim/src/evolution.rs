@@ -144,6 +144,9 @@ pub struct EvolutionParams {
     pub o2_bar_per_biomass: f64,
     /// Oxygen residence time (sinks: volcanic gases, weathering), Myr.
     pub o2_residence_myr: f64,
+    /// Share of oxygen's sink from reduced volcanic gases on an Earth-like
+    /// planet (the rest is weathering of exposed reduced rock).
+    pub o2_volcanic_share: f64,
     /// Methane per unit of global methanogen biomass in anoxic air, ppm.
     pub ch4_ppm_per_biomass: f64,
     /// Abiotic methane (serpentinization, volcanoes), ppm.
@@ -222,6 +225,25 @@ pub struct EvolutionParams {
     /// defaulting to the innovation table.
     pub trait_upkeep: [f64; INNOVATIONS],
     pub trait_rarity: [f64; INNOVATIONS],
+    /// Warm blood widens the thermal niche on both sides by this factor.
+    pub endotherm_tolerance: f64,
+    /// Eyes: hunters catch this much more; prey are eaten this much less.
+    pub vision_hunt: f64,
+    pub vision_defense: f64,
+    /// Living in societies: capacity gain.
+    pub social_gain: f64,
+    /// Language and culture: capacity gain (on top of tool use).
+    pub culture_gain: f64,
+    /// Body size: drift per split (log10 kg, s.d.) and mean trend per split.
+    pub size_drift: f64,
+    pub size_trend: f64,
+    /// Largest body oxygen supports at today's 0.21 bar (log10 kg), and how
+    /// it scales with oxygen: + this × log10(O2 / 0.21).
+    pub size_cap_log_kg: f64,
+    pub size_o2_slope: f64,
+    /// Speciation of bodies over 1 kg slows by 10^(−this × log10 kg)
+    /// (generation time ∝ mass^¼).
+    pub size_speciation_exponent: f64,
 }
 
 impl Default for EvolutionParams {
@@ -275,8 +297,9 @@ impl Default for EvolutionParams {
             complex_o2_bar: 0.03,
             land_water_m_yr: 0.5,
             coupling: 1.0,
-            o2_bar_per_biomass: 0.5,
+            o2_bar_per_biomass: 0.6,
             o2_residence_myr: 4.0,
+            o2_volcanic_share: 0.5,
             ch4_ppm_per_biomass: 3000.0,
             ch4_abiotic_ppm: 0.1,
             ch4_o2_half_bar: 2e-4,
@@ -311,6 +334,16 @@ impl Default for EvolutionParams {
             reef_cover: 4.0,
             trait_upkeep: std::array::from_fn(|k| TREE[k].upkeep),
             trait_rarity: std::array::from_fn(|k| TREE[k].rarity),
+            endotherm_tolerance: 2.0,
+            vision_hunt: 1.25,
+            vision_defense: 0.8,
+            social_gain: 1.15,
+            culture_gain: 1.5,
+            size_drift: 0.35,
+            size_trend: 0.04,
+            size_cap_log_kg: 3.0,
+            size_o2_slope: 6.0,
+            size_speciation_exponent: 0.25,
         }
     }
 }
@@ -341,8 +374,19 @@ pub mod innov {
     pub const LIGNIN: usize = 16;
     pub const LIGNIN_DECAY: usize = 17;
     pub const TOOL_USE: usize = 18;
+    pub const ENDOTHERMY: usize = 19;
+    pub const EYES: usize = 20;
+    pub const SOCIALITY: usize = 21;
+    pub const LANGUAGE: usize = 22;
 }
 use innov::*;
+
+/// Body sizes, log10 kg: a typical single cell, the largest single cell,
+/// the smallest many-celled body, and the largest anything can be.
+pub const UNICELL_LOG_KG: f64 = -12.0;
+pub const UNICELL_MAX_LOG_KG: f64 = -9.0;
+pub const MULTICELL_MIN_LOG_KG: f64 = -8.0;
+pub const MAX_LOG_KG: f64 = 5.0;
 
 // --------------------------------------------------------------- taxonomy
 
@@ -416,6 +460,8 @@ pub struct Lineage {
     pub pop: Vec<f32>,
     /// Global biomass, fraction of the planet at unit density.
     pub biomass: f64,
+    /// Typical adult body mass, log10 kg (−12 ≈ a bacterium, 0 = 1 kg).
+    pub size: f64,
     /// Genus taxon (index into `Evolution::taxa`).
     pub genus: u32,
     /// Binomial name: genus and species epithet ("Vashal ornu").
@@ -804,6 +850,7 @@ impl Evolution {
                 radiation: 0.0,
                 pop: vec![0.0; self.mesh.len()],
                 biomass: 0.0,
+                size: if innov & bit(MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
                 genus: 0,
                 name: String::new(),
             };
@@ -1102,6 +1149,16 @@ impl Evolution {
         self.split_ranges(p);
         self.bud(p, dt);
         self.adapt(p, dt, &stats);
+        // Body size follows the body plan, however it was gained or lost
+        // (founding, transfer, loss): many cells are at least a speck, a
+        // single cell stays microscopic.
+        for l in &mut self.lineages {
+            l.size = if l.has(MULTICELLULAR) {
+                l.size.max(MULTICELL_MIN_LOG_KG)
+            } else {
+                l.size.min(UNICELL_MAX_LOG_KG)
+            };
+        }
         self.extinguish(p);
         self.feedbacks(p);
         self.check_milestones(env.o2_bar, true);
@@ -1567,6 +1624,9 @@ impl Evolution {
         let founded = self.taxa[self.taxon_at(genus, founds) as usize].name.clone();
         let mut d = self.daughter_in(p, li, region, 0.3, Some((genus, k)));
         d.innov |= bit(k);
+        if k == MULTICELLULAR {
+            d.size = d.size.max(MULTICELL_MIN_LOG_KG);
+        }
         d.radiation = 1.0;
         d.energy = energy;
         if let Some((habitat, founders)) = gain.habitat {
@@ -1650,6 +1710,12 @@ impl Evolution {
         for k in 0..4 {
             d.form[k] = (d.form[k] + p.mutation_trait * g[4 + k]).clamp(-1.5, 1.5);
         }
+        // Body size drifts at each split, a little upward on average (Cope's
+        // rule). Its noise comes from the node, so the evolution's random
+        // stream, and everything drawn from it, is unchanged.
+        let mut size_rng = Rng::new((node as u64 + 1).wrapping_mul(0x5851_f42d_4c95_7f2d) ^ 0x51ce);
+        let cap = if d.has(MULTICELLULAR) { MAX_LOG_KG } else { UNICELL_MAX_LOG_KG };
+        d.size = (d.size + p.size_drift * gaussian(&mut size_rng) + p.size_trend).clamp(UNICELL_LOG_KG - 3.0, cap);
         let parent_view = names::View::of(&self.lineages[li]);
         let key = founding.map(|f| f.1);
         let view = match key {
@@ -1847,7 +1913,10 @@ impl Evolution {
                 return;
             }
             let l = &self.lineages[li];
-            let rate = p.speciation_per_myr * (1.0 + p.radiation_boost * l.radiation) * room;
+            // Big bodies breed slowly (generation time grows about as
+            // mass^¼), so they split into new species more slowly too.
+            let generations = 10f64.powf_d(-p.size_speciation_exponent * l.size.max(0.0));
+            let rate = p.speciation_per_myr * (1.0 + p.radiation_boost * l.radiation) * room * generations;
             if self.rng.f64() >= 1.0 - (-rate * dt).exp_d() {
                 continue;
             }
@@ -2151,10 +2220,18 @@ impl Evolution {
                 p.vent_survival
             } else if !l.has(MULTICELLULAR) {
                 p.microbe_survival
+            } else if l.has(BURROWING) || l.has(SPORES) {
+                // Underground, or waiting it out as spores and seeds.
+                p.microbe_survival
             } else {
-                0.0
+                // Small bodies find refuges and need little food: from none
+                // at 1 kg to microbes' odds at the smallest many-celled size.
+                p.microbe_survival * (l.size / MULTICELL_MIN_LOG_KG).clamp(0.0, 1.0)
             };
-            let global = global_kill * (1.0 - spared.clamp(0.0, 1.0));
+            // Big bodies starve first when the light goes (bigger than 1 kg:
+            // the survival odds shrink by `impact_size_exponent` per order).
+            let exposure = 1.0 + p.impact_size_exponent * l.size.max(0.0);
+            let global = (1.0 - (1.0 - global_kill).powf_d(exposure)) * (1.0 - spared.clamp(0.0, 1.0));
             let l = &mut self.lineages[li];
             for (r, pop) in l.pop.iter_mut().enumerate() {
                 if *pop > 0.0 {
@@ -2271,19 +2348,27 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
             let soil = if has(Effect::Burrowing) { p.burrow_food } else { 1.0 };
             // Decomposers that can break down lignin also eat wood.
             let rot = if l.habitat == Habitat::Land && has(Effect::WoodEating) { p.wood_food * wood } else { 0.0 };
-            p.trophic_efficiency * (prod[h] + rot) * breath * soil
+            let sight = if has(Effect::Vision) { p.vision_hunt } else { 1.0 };
+            p.trophic_efficiency * (prod[h] + rot) * breath * soil * sight
         }
     };
     let rock = if has(Effect::RockMining) { 1.0 + p.rock_mining * (1.0 - fert) } else { 1.0 };
     // Thermal fit; antifreeze widens the cold side.
     let dt = temp - l.t_opt;
-    let tol = if dt < 0.0 && has(Effect::ColdTolerance) { l.t_tol * p.antifreeze_tolerance } else { l.t_tol };
+    let mut tol = if dt < 0.0 && has(Effect::ColdTolerance) { l.t_tol * p.antifreeze_tolerance } else { l.t_tol };
+    // Warm blood: the body holds its own temperature, on both sides.
+    if has(Effect::Endothermy) {
+        tol *= p.endotherm_tolerance;
+    }
     let thermal = (-0.5 * (dt / tol).powi(2)).exp_d()
         * (p.reference_tolerance_k / l.t_tol.max(1e-6)).powf_d(p.generalist_cost).min(1.5);
     let poison = if has(Effect::Respiration) { 1.0 } else { 1.0 / (1.0 + o2 / p.o2_poison_bar.max(1e-9)) };
     let complex = if has(Effect::Complex) { p.complex_gain * (o2 / p.complex_o2_bar.max(1e-9)).min(1.0) } else { 1.0 };
     let eaten = if l.energy != Energy::Hetero && prod[h] + het[h] > 0.0 {
-        let defense = if has(Effect::Armor) { p.shell_defense } else { 1.0 };
+        let mut defense = if has(Effect::Armor) { p.shell_defense } else { 1.0 };
+        if has(Effect::Vision) {
+            defense *= p.vision_defense;
+        }
         1.0 - p.predation * defense * het[h] / (prod[h] + het[h])
     } else {
         1.0
@@ -2296,7 +2381,18 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
     }
     let form = if l.converged.is_some() { 1.0 + p.attractor_bonus } else { 1.0 };
     let tools = if has(Effect::NicheConstruction) { p.tool_gain } else { 1.0 };
-    (tools * resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
+    let social = if has(Effect::Cooperation) { p.social_gain } else { 1.0 };
+    // Many-celled bodies bigger than the air can feed with oxygen struggle:
+    // each order of magnitude past the cap costs a factor e. (Single cells
+    // don't depend on oxygen reaching tissues.)
+    let oversize = if l.has(MULTICELLULAR) {
+        let size_cap = p.size_cap_log_kg + p.size_o2_slope * (o2 / 0.21).max(1e-6).log10_d();
+        (-(l.size - size_cap).max(0.0)).exp_d()
+    } else {
+        1.0
+    };
+    let culture = if has(Effect::Culture) { p.culture_gain } else { 1.0 };
+    (tools * social * culture * oversize * resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
 }
 
 /// Niche overlap: thermal niches compared as Gaussians.
@@ -2457,6 +2553,7 @@ mod tests {
             dispersal: 1.0,
             pigment: 0.0,
             form: [0.0; 4],
+            size: if innov & bit(MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
         };
         let genus = evo.found_taxa(&EvolutionParams::default(), Rank::Class, None, &view, None);
         evo.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: "Test".into(), genus });
@@ -2475,6 +2572,7 @@ mod tests {
             radiation: 0.0,
             pop: vec![0.0; evo.mesh.len()],
             biomass: 0.0,
+            size: if innov & bit(MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
             genus,
             name: "Test".into(),
         }
@@ -2643,8 +2741,12 @@ mod tests {
         evo.lose(&p, 1.0, 0.21, &stats);
         assert_eq!(evo.lineages.len(), 2, "a daughter dropped a trait");
         let d = &evo.lineages[1];
-        assert_eq!(innov & !d.innov, bit(ANTIFREEZE), "only antifreeze is free to go: {:b}", innov & !d.innov);
-        assert_eq!(evo.losses[ANTIFREEZE], 1);
+        // Roots (nothing here needs them) and antifreeze carry the same
+        // upkeep and, with no pressures, the same odds; photosynthesis and
+        // desiccation are needed by roots, so they stay.
+        let lost = innov & !d.innov;
+        assert!(lost == bit(ANTIFREEZE) || lost == bit(ROOTS), "only roots or antifreeze are free to go: {lost:b}");
+        assert_eq!(evo.losses[lost.trailing_zeros() as usize], 1);
     }
 
     /// No liquid water, no life: land beyond the window is dead, but sea

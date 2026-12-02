@@ -65,6 +65,10 @@ pub const MILESTONES: &[Milestone] = &[
     m("land_over_sea", "more life on land than in the sea", Test::LandOverSea),
     m("recovery", "diversity recovers after a mass extinction", Test::Moment),
     m("tool_users", "first tool users", Test::First(TOOL_USE)),
+    m("endothermy", "first warm-blooded life", Test::First(ENDOTHERMY)),
+    m("eyes", "first eyes", Test::First(EYES)),
+    m("societies", "first societies", Test::First(SOCIALITY)),
+    m("language", "first speech", Test::First(LANGUAGE)),
 ];
 
 /// Index of the milestone with `key`.

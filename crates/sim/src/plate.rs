@@ -384,6 +384,14 @@ fn draw_producer(c: &mut Canvas, l: &Lineage, b: &mut Build, s: f64, seed: u64) 
         let mut rr = Rng::new(seed ^ 0x2007);
         grow(c, base, std::f64::consts::FRAC_PI_2, len * 0.45, trunk * 0.6, 3, 0.7, 2, 0.0, false, &mut rr);
     }
+    if l.has(EYES) {
+        // Eye spots scattered through the crown.
+        let mut re = Rng::new(seed ^ 0xe7e5);
+        for _ in 0..5 {
+            let (x, y) = (re.range(n * 0.3, n * 0.7), re.range(n * 0.2, n * 0.45));
+            eye(c, x, y, 3.5 * s, s);
+        }
+    }
     if l.has(SPORES) {
         let mut rs = Rng::new(seed ^ 0x5ee0);
         for _ in 0..30 {
@@ -391,6 +399,18 @@ fn draw_producer(c: &mut Canvas, l: &Lineage, b: &mut Build, s: f64, seed: u64) 
             c.disc(x, y, 0.8 * s);
         }
     }
+}
+
+/// An eye: an inked ring round a large pupil.
+fn eye(c: &mut Canvas, x: f64, y: f64, r: f64, s: f64) {
+    let ring: Vec<(f64, f64)> = (0..=16)
+        .map(|k| {
+            let a = k as f64 / 16.0 * std::f64::consts::TAU;
+            (x + r * a.cos_d(), y + r * a.sin_d())
+        })
+        .collect();
+    c.stroke(&ring, 1.1 * s, 1.1 * s);
+    c.disc(x + 0.2 * r, y, 0.55 * r);
 }
 
 /// One branch and its children, L-system style; leaves at the tips.
@@ -571,7 +591,11 @@ fn draw_animal(c: &mut Canvas, l: &Lineage, b: &mut Build, s: f64, seed: u64) {
     // Head: an eye, feelers, and hands for tool users.
     let (hx, hy) = *pts.last().unwrap_or(&(cx, cy));
     let hr = *radii.last().unwrap_or(&girth);
-    c.disc(hx + hr * 0.35, hy - hr * 0.2, 1.8 * s);
+    if l.has(EYES) {
+        eye(c, hx + hr * 0.35, hy - hr * 0.2, (0.38 * hr).max(3.0 * s), s);
+    } else {
+        c.disc(hx + hr * 0.35, hy - hr * 0.2, 1.8 * s);
+    }
     if l.form[3] > 0.0 {
         for k in [-1.0, 1.0] {
             let tip = (hx + hr * 2.6, hy - hr * (1.6 + 0.5 * k));

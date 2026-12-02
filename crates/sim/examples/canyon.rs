@@ -1,11 +1,13 @@
 //! A canyon from first principles: a big river crossing a slowly rising
 //! plateau of layered rock, over a metamorphic basement.
 //!
-//! Prototype of the focus patch's local geomorphology
-//! (docs/rendering-and-lod.md). It runs on its own regular grid and nothing in
-//! the game depends on it.
+//! A driver for the focus patch's local geomorphology (`sim::patch`, see
+//! docs/rendering-and-lod.md): it runs the test plateau and draws it.
 //!
-//!   cargo run --release -p sim --example canyon -- [size] [myr] [seed]
+//!   cargo run --release -p sim --example canyon -- [world] [size] [myr] [seed]
+//!
+//! With `world`, the patch is cut from a generated planet at its biggest
+//! river on land (`Patch::from_world`).
 //!
 //! Defaults: a 512² grid at 100 m (51 km square), 6 Myr, seed 1.
 //!
@@ -31,403 +33,12 @@
 //! out/canyon_section_XX.png (a cross-section through the rocks) and
 //! out/canyon_map.png.
 
-use std::cmp::Ordering;
-use std::collections::BinaryHeap;
-use std::f64::consts::PI;
 use std::time::Instant;
 
 use rayon::prelude::*;
 use sim::dmath::DetMath;
-use sim::noise::{Noise, smoothstep};
-
-// ---------------------------------------------------------------- rocks ---
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Rock {
-    CapLimestone,
-    CrossSandstone,
-    RedShale,
-    Interbeds,
-    MassiveLimestone,
-    Mudstone,
-    GreenShale,
-    BasalSandstone,
-    TiltedSandstone,
-    TiltedBasalt,
-    Schist,
-    Granite,
-}
-
-struct Props {
-    /// Erodibility relative to the base K.
-    k: f64,
-    /// Steepest stable slope.
-    sc: f64,
-    /// Cliff retreat speed, m/yr.
-    retreat: f64,
-    /// Diffusivity, m²/yr.
-    d: f64,
-    col: [f64; 3],
-}
-
-impl Rock {
-    fn props(self) -> Props {
-        let p = |k, sc, retreat, d, col| Props { k, sc, retreat, d, col };
-        match self {
-            Rock::CapLimestone => p(0.5, 3.0, 1.5e-4, 0.002, [205.0, 196.0, 172.0]),
-            Rock::CrossSandstone => p(0.7, 2.5, 2.0e-4, 0.003, [228.0, 210.0, 168.0]),
-            Rock::RedShale => p(2.5, 0.45, 8.0e-4, 0.03, [168.0, 82.0, 58.0]),
-            Rock::Interbeds => p(1.2, 1.0, 4.0e-4, 0.01, [186.0, 98.0, 68.0]),
-            Rock::MassiveLimestone => p(0.4, 4.0, 1.0e-4, 0.002, [178.0, 142.0, 122.0]),
-            Rock::Mudstone => p(1.8, 0.6, 6.0e-4, 0.02, [160.0, 132.0, 112.0]),
-            Rock::GreenShale => p(3.0, 0.35, 1.0e-3, 0.04, [128.0, 136.0, 106.0]),
-            Rock::BasalSandstone => p(0.6, 2.0, 2.0e-4, 0.003, [142.0, 96.0, 72.0]),
-            Rock::TiltedSandstone => p(1.0, 1.2, 3.0e-4, 0.006, [150.0, 92.0, 72.0]),
-            Rock::TiltedBasalt => p(0.6, 1.8, 2.0e-4, 0.003, [68.0, 64.0, 60.0]),
-            Rock::Schist => p(0.3, 2.0, 1.0e-4, 0.002, [58.0, 52.0, 58.0]),
-            Rock::Granite => p(0.25, 2.5, 1.0e-4, 0.002, [212.0, 156.0, 150.0]),
-        }
-    }
-}
-
-/// Flat-lying strata, top down, with thicknesses (m).
-const STRATA: [(Rock, f64); 8] = [
-    (Rock::CapLimestone, 110.0),
-    (Rock::CrossSandstone, 100.0),
-    (Rock::RedShale, 90.0),
-    (Rock::Interbeds, 220.0),
-    (Rock::MassiveLimestone, 170.0),
-    (Rock::Mudstone, 90.0),
-    (Rock::GreenShale, 130.0),
-    (Rock::BasalSandstone, 60.0),
-];
-
-struct Geology {
-    noise: Noise,
-    l: f64,
-}
-
-impl Geology {
-    /// Rock at map position (x, y) and `depth` below the original top of the
-    /// strata (rock frame).
-    fn rock(&self, x: f64, y: f64, depth: f64) -> Rock {
-        // A slight regional dip: older layers come up downstream.
-        let depth = depth + 0.003 * (x - 0.5 * self.l);
-        let mut top = 0.0;
-        for &(r, t) in &STRATA {
-            if depth < top + t {
-                return r;
-            }
-            top += t;
-        }
-        // Angular unconformity: a wedge of tilted older beds, missing at the
-        // ends where they were eroded before the flat strata were laid down.
-        let u = x / self.l;
-        let wedge = if (0.15..0.85).contains(&u) { 380.0 * (PI * (u - 0.15) / 0.7).sin_d() } else { 0.0 };
-        let below = depth - top;
-        if below < wedge {
-            let (s, c) = (15.0f64.to_radians()).sin_cos_d();
-            // Dipping across the river's course, so cross-sections show the tilt.
-            let along = below * c + y * s;
-            return if (along / 70.0).floor() as i64 % 5 == 2 { Rock::TiltedBasalt } else { Rock::TiltedSandstone };
-        }
-        // Basement: schist, cut by granite bodies and dikes.
-        let n = &self.noise;
-        if n.sample([x / 2500.0, y / 2500.0, depth / 1200.0]) > 0.32 || n.sample([x / 6000.0, y / 6000.0, 7.3]).abs() < 0.025 {
-            Rock::Granite
-        } else {
-            Rock::Schist
-        }
-    }
-}
-
-// ----------------------------------------------------------------- grid ---
-
-const OFFS: [(i64, i64); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
-
-struct Grid {
-    n: usize,
-    dx: f64,
-}
-
-impl Grid {
-    fn xy(&self, i: usize) -> (f64, f64) {
-        ((i % self.n) as f64 * self.dx, (i / self.n) as f64 * self.dx)
-    }
-
-    fn nbrs(&self, i: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
-        let (x, y) = ((i % self.n) as i64, (i / self.n) as i64);
-        let n = self.n as i64;
-        OFFS.iter().filter_map(move |&(dx, dy)| {
-            let (a, b) = (x + dx, y + dy);
-            (a >= 0 && b >= 0 && a < n && b < n)
-                .then(|| ((b * n + a) as usize, if dx != 0 && dy != 0 { self.dx * 2f64.sqrt() } else { self.dx }))
-        })
-    }
-
-    /// Bilinear sample of a field at map position (m), clamped to the grid.
-    fn sample(&self, f: &[f64], x: f64, y: f64) -> f64 {
-        let m = (self.n - 1) as f64;
-        let (fx, fy) = ((x / self.dx).clamp(0.0, m - 1e-6), (y / self.dx).clamp(0.0, m - 1e-6));
-        let (x0, y0) = (fx as usize, fy as usize);
-        let (tx, ty) = (fx - x0 as f64, fy - y0 as f64);
-        let at = |a: usize, b: usize| f[b * self.n + a];
-        let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1, y0) * tx;
-        let bot = at(x0, y0 + 1) * (1.0 - tx) + at(x0 + 1, y0 + 1) * tx;
-        top * (1.0 - ty) + bot * ty
-    }
-}
-
-#[derive(PartialEq)]
-struct Item(f64, u32);
-impl Eq for Item {}
-impl Ord for Item {
-    fn cmp(&self, o: &Self) -> Ordering {
-        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
-    }
-}
-impl PartialOrd for Item {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
-}
-
-struct Flow {
-    filled: Vec<f64>,
-    rec: Vec<u32>,
-    dist: Vec<f64>,
-    /// Receivers before donors.
-    stack: Vec<u32>,
-    q: Vec<f64>,
-}
-
-/// Priority flood from the outlet (lakes fill), steepest descent on the
-/// filled surface, discharge accumulated downstream.
-fn route(g: &Grid, h: &[f64], outlet: usize, cell_runoff: f64, inlet: (usize, f64), f: &mut Flow) {
-    let n = h.len();
-    let mut closed = vec![false; n];
-    f.stack.clear();
-    let mut heap = BinaryHeap::with_capacity(n / 8);
-    f.filled[outlet] = h[outlet];
-    closed[outlet] = true;
-    heap.push(Item(h[outlet], outlet as u32));
-    while let Some(Item(lev, i)) = heap.pop() {
-        f.stack.push(i);
-        for (j, _) in g.nbrs(i as usize) {
-            if !closed[j] {
-                closed[j] = true;
-                f.filled[j] = h[j].max(lev + 1e-4);
-                heap.push(Item(f.filled[j], j as u32));
-            }
-        }
-    }
-    for i in 0..n {
-        f.rec[i] = i as u32;
-        f.dist[i] = g.dx;
-        if i == outlet {
-            continue;
-        }
-        let mut best = 0.0;
-        for (j, d) in g.nbrs(i) {
-            let s = (f.filled[i] - f.filled[j]) / d;
-            if s > best {
-                best = s;
-                f.rec[i] = j as u32;
-                f.dist[i] = d;
-            }
-        }
-    }
-    f.q.fill(cell_runoff);
-    f.q[inlet.0] += inlet.1;
-    for &i in f.stack.iter().rev() {
-        let r = f.rec[i as usize] as usize;
-        if r != i as usize {
-            f.q[r] += f.q[i as usize];
-        }
-    }
-}
-
-// ----------------------------------------------------------------- model ---
-
-struct Model {
-    g: Grid,
-    geo: Geology,
-    h: Vec<f64>,
-    outlet: usize,
-    inlet: usize,
-    t: f64,
-    flow: Flow,
-}
-
-// Knobs.
-const UPLIFT: f64 = 2.5e-4; // m/yr
-const K0: f64 = 2.0e-6; // stream power, Q in m³/yr
-const M: f64 = 0.5;
-const RIVER_Q: f64 = 1.5e10; // m³/yr (~475 m³/s)
-const RUNOFF: f64 = 0.08; // m/yr, arid
-const DATUM: f64 = 50.0; // original top of the strata, m
-const CLIFF_S: f64 = 0.25; // slopes above this retreat
-
-impl Model {
-    fn new(n: usize, seed: u32) -> Self {
-        let g = Grid { n, dx: 100.0 };
-        let l = n as f64 * g.dx;
-        let noise = Noise::new(seed);
-        let geo = Geology { noise: Noise::new(seed ^ 0x9e37_79b9), l };
-        // An old, low-relief river course meandering across the plateau: the
-        // canyon inherits its bends (entrenched meanders).
-        let yc = |x: f64| 0.5 * l + 3500.0 * (2.0 * PI * x / 14000.0).sin_d() + 1800.0 * (2.0 * PI * x / 5300.0 + 1.0).sin_d();
-        let h: Vec<f64> = (0..n * n)
-            .map(|i| {
-                let (x, y) = g.xy(i);
-                let off = (y - yc(x)).abs();
-                let valley = 25.0 * (-(off / 500.0) * (off / 500.0)).exp_d();
-                40.0 * (1.0 - x / l) + 0.002 * off - valley
-                    + 8.0 * noise.sample([x / 3000.0, y / 3000.0, 0.5])
-                    + 3.0 * noise.sample([x / 700.0, y / 700.0, 2.5])
-            })
-            .collect();
-        let row = |x: f64| ((yc(x) / g.dx).round() as usize).min(n - 1);
-        let outlet = row(l - g.dx) * n + (n - 1);
-        let inlet = row(0.0) * n;
-        let mut m = Model {
-            flow: Flow { filled: vec![0.0; n * n], rec: vec![0; n * n], dist: vec![0.0; n * n], stack: vec![], q: vec![0.0; n * n] },
-            g,
-            geo,
-            h,
-            outlet,
-            inlet,
-            t: 0.0,
-        };
-        m.h[outlet] = m.h[outlet].min(-25.0);
-        m
-    }
-
-    /// Depth below the original top of the strata of a point at elevation `z`.
-    fn depth(&self, z: f64) -> f64 {
-        DATUM + UPLIFT * self.t - z
-    }
-
-    fn rock_at(&self, i: usize, z: f64) -> Rock {
-        let (x, y) = self.g.xy(i);
-        self.geo.rock(x, y, self.depth(z))
-    }
-
-    /// Highest a cell may stand above a neighbour `d` away at `low`: the
-    /// slope between needs Σ dz / Sc of horizontal room, layer by layer.
-    fn max_rise(&self, i: usize, low: f64, d: f64, cur: f64) -> f64 {
-        let (mut z, mut run) = (low, 0.0);
-        const DZ: f64 = 5.0;
-        while z < cur {
-            let sc = self.rock_at(i, z + 0.5 * DZ).props().sc;
-            if run + DZ / sc >= d {
-                return z + (d - run) * sc;
-            }
-            run += DZ / sc;
-            z += DZ;
-        }
-        cur
-    }
-
-    fn step(&mut self, dt: f64) {
-        let n2 = self.h.len();
-        self.t += dt;
-        for (i, h) in self.h.iter_mut().enumerate() {
-            if i != self.outlet {
-                *h += UPLIFT * dt;
-            }
-        }
-        let area = self.g.dx * self.g.dx;
-        route(&self.g, &self.h, self.outlet, RUNOFF * area, (self.inlet, RIVER_Q), &mut self.flow);
-
-        // Rock at the surface of each cell.
-        let top: Vec<Rock> = (0..n2).into_par_iter().map(|i| self.rock_at(i, self.h[i] - 1.0)).collect();
-
-        // Incision, implicit, receivers first.
-        let f = &self.flow;
-        for &i in &f.stack {
-            let i = i as usize;
-            let r = f.rec[i] as usize;
-            if r == i || f.filled[i] > self.h[i] + 1e-3 {
-                continue;
-            }
-            let base = if f.filled[r] > self.h[r] + 1e-3 { f.filled[r] } else { self.h[r] };
-            if self.h[i] <= base {
-                continue;
-            }
-            let c = K0 * top[i].props().k * dt * f.q[i].powf_d(M) / f.dist[i];
-            self.h[i] = (self.h[i] + c * base) / (1.0 + c);
-        }
-
-        // Slope limits through the layers, low cells first.
-        let stack = std::mem::take(&mut self.flow.stack);
-        for &i in &stack {
-            let i = i as usize;
-            if i == self.outlet {
-                continue;
-            }
-            let (mut lo, mut ld) = (f64::INFINITY, 1.0);
-            for (j, d) in self.g.nbrs(i) {
-                if self.h[j] < lo {
-                    (lo, ld) = (self.h[j], d);
-                }
-            }
-            if self.h[i] - lo > 0.3 * ld {
-                self.h[i] = self.max_rise(i, lo, ld, self.h[i]);
-            }
-        }
-        self.flow.stack = stack;
-
-        // Cliff retreat and diffusion (explicit, from the same state).
-        let h = &self.h;
-        let g = &self.g;
-        let dh: Vec<f64> = (0..n2)
-            .into_par_iter()
-            .map(|i| {
-                if i == self.outlet {
-                    return 0.0;
-                }
-                let p = top[i].props();
-                let (mut s, mut lo) = (0.0f64, h[i]);
-                let mut diff = 0.0;
-                for (j, d) in g.nbrs(i) {
-                    s = s.max((h[i] - h[j]) / d);
-                    lo = lo.min(h[j]);
-                    if d == g.dx {
-                        diff += 0.5 * (p.d + top[j].props().d) * (h[j] - h[i]);
-                    }
-                }
-                let retreat = (p.retreat * (s - CLIFF_S).max(0.0) * dt).min(0.5 * (h[i] - lo));
-                diff * dt / (g.dx * g.dx) - retreat
-            })
-            .collect();
-        for (h, d) in self.h.iter_mut().zip(dh) {
-            *h += d;
-        }
-    }
-
-    /// Cross-section across the river at map x: (river, rim, width at half depth), m.
-    fn profile_stats(&self, x: f64) -> (f64, f64, f64) {
-        let n = self.g.n;
-        let col = ((x / self.g.dx) as usize).min(n - 1);
-        let hs: Vec<f64> = (0..n).map(|y| self.h[y * n + col]).collect();
-        let (ri, &river) = hs.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)).unwrap();
-        let span = (12000.0 / self.g.dx) as usize;
-        let lo = ri.saturating_sub(span);
-        let hi = (ri + span).min(n - 1);
-        let rim = hs[lo..=hi].iter().cloned().fold(f64::MIN, f64::max);
-        let half = river + 0.5 * (rim - river);
-        let mut a = ri;
-        while a > lo && hs[a] < half {
-            a -= 1;
-        }
-        let mut b = ri;
-        while b < hi && hs[b] < half {
-            b += 1;
-        }
-        (river, rim, (b - a) as f64 * self.g.dx)
-    }
-}
+use sim::noise::smoothstep;
+use sim::patch::{Patch, PatchParams, Rock};
 
 // --------------------------------------------------------------- render ---
 
@@ -451,7 +62,7 @@ struct Shading {
     slope: Vec<f64>,
 }
 
-fn shading(m: &Model) -> Shading {
+fn shading(m: &Patch) -> Shading {
     let n = m.g.n;
     let sun = {
         let v = [-0.55f64, -0.45, 0.70];
@@ -474,7 +85,7 @@ fn shading(m: &Model) -> Shading {
 }
 
 /// Colour of the ground surface at cell i (rock, sparse plateau scrub, river).
-fn surface_colour(m: &Model, sh: &Shading, i: usize) -> [f64; 3] {
+fn surface_colour(m: &Patch, sh: &Shading, i: usize) -> [f64; 3] {
     let z = m.h[i];
     let flat = 1.0 - smoothstep(0.05, 0.2, sh.slope[i]);
     // Bedding stripes only where slopes cut across the beds.
@@ -497,7 +108,7 @@ fn save(path: &str, img: &[u8], w: usize, h: usize) {
     image::save_buffer(path, img, w as u32, h as u32, image::ColorType::Rgb8).expect("write png");
 }
 
-fn map(m: &Model, path: &str) {
+fn map(m: &Patch, path: &str) {
     let n = m.g.n;
     let sh = shading(m);
     let mut img = vec![0u8; n * n * 3];
@@ -509,7 +120,7 @@ fn map(m: &Model, path: &str) {
 
 /// A cross-section through the rocks across the river at map x, 3×
 /// vertical exaggeration.
-fn section(m: &Model, x: f64, path: &str) {
+fn section(m: &Patch, x: f64, path: &str) {
     let n = m.g.n;
     let (w, hpx) = (1024usize, 360usize);
     let col = ((x / m.g.dx) as usize).min(n - 1);
@@ -544,7 +155,7 @@ fn section(m: &Model, x: f64, path: &str) {
 /// Perspective view: a column-by-column height-field ray march. Spans of
 /// cliff face are coloured by the rock at each pixel's own height, so walls
 /// show the real strata.
-fn view(m: &Model, path: &str) {
+fn view(m: &Patch, path: &str) {
     let (w, hpx) = (1280usize, 720usize);
     let l = m.g.n as f64 * m.g.dx;
     let sh = shading(m);
@@ -615,13 +226,40 @@ fn view(m: &Model, path: &str) {
 // ----------------------------------------------------------------- main ---
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `world`: cut the patch from a generated planet, at its biggest river
+    // on land, instead of the test plateau.
+    let from_world = args.first().is_some_and(|a| a == "world");
+    if from_world {
+        args.remove(0);
+    }
     let n: usize = args.first().and_then(|s| s.parse().ok()).unwrap_or(512);
     let myr: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(6.0);
     let seed: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     std::fs::create_dir_all("out").ok();
 
-    let mut m = Model::new(n, seed);
+    let mut m = if from_world {
+        let mut w = sim::World::new(5, seed, sim::Params::default());
+        for _ in 0..20 {
+            w.step(1.0e5);
+        }
+        let sea = w.params.sea_level_m;
+        let c = (0..w.mesh.len())
+            .filter(|&i| w.elevation[i] > sea + 100.0)
+            .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
+            .expect("land");
+        let (lon, lat) = sim::mesh::to_lon_lat(w.mesh.pos[c]);
+        println!(
+            "world seed {seed}: patch at {:.1}°, {:.1}° on a river of {:.0} m³/s, ground {:.0} m",
+            lat.to_degrees(),
+            lon.to_degrees(),
+            w.flow.discharge[c] / 3.156e7,
+            w.elevation[c] - sea
+        );
+        Patch::from_world(&w, w.mesh.pos[c], n, 100.0, seed, PatchParams::default())
+    } else {
+        Patch::plateau(n, seed, PatchParams::default())
+    };
     let dt = 2000.0;
     let steps = (myr * 1e6 / dt).round() as usize;
     let per_myr = (1e6 / dt) as usize;

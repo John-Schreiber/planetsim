@@ -159,6 +159,10 @@ pub struct GlobeUniform {
     /// x ring opacity, y +1 raising / −1 lowering / 0 idle, z app time (s),
     /// w ring colour (0 plain, 1 cull, 2 carry).
     pub cursor_params: Vec4,
+    /// The focus patch's square: xyz centre direction (Bevy), w half its
+    /// width in radians (0 = none; `patchview.rs`). The globe doesn't draw
+    /// there.
+    pub focus: Vec4,
 }
 
 /// Player effects the globe shader animates at once.
@@ -192,6 +196,7 @@ impl GlobeMaterial {
                 impact_info: [Vec4::ZERO; IMPACT_SLOTS],
                 cursor: Vec4::ZERO,
                 cursor_params: Vec4::ZERO,
+                focus: Vec4::ZERO,
             },
             cells,
         }

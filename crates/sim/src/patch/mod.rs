@@ -1,0 +1,20 @@
+//! The focus patch: a local landscape on its own fine regular grid, carved
+//! by rivers, cliffs and slopes through layered rock (phase 1 of "bringing
+//! the canyon into the game", docs/rendering-and-lod.md).
+//!
+//! - [`geology`]: rocks, their erosion properties, and the rock at any point.
+//! - [`grid`]: the regular grid, its neighbours, and drainage routing.
+//! - [`landscape`]: the patch and its time step.
+//!
+//! Nothing in the global simulation depends on it yet. `examples/canyon.rs`
+//! drives it and draws views, sections and maps. Like the rest of the sim, it
+//! is deterministic: platform-independent maths (`DetMath`), and no parallel
+//! float reductions.
+
+pub mod geology;
+pub mod grid;
+pub mod landscape;
+
+pub use geology::{Geology, Props, Rock, STRATA, Setting};
+pub use grid::{Flow, Grid};
+pub use landscape::{Patch, PatchParams, PatchTimings};

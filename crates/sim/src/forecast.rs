@@ -16,6 +16,7 @@ use crate::world::World;
 pub struct Probe {
     pub time_myr: f64,
     pub temp_c: f64,
+    /// CO2 mixing ratio, ppm.
     pub co2_ppm: f64,
     pub o2_bar: f64,
     pub sea_level_m: f64,
@@ -90,7 +91,7 @@ impl World {
         Probe {
             time_myr: self.time_yr / 1e6,
             temp_c: self.climate.global_mean_c,
-            co2_ppm: c.co2_ppm,
+            co2_ppm: c.co2_ppm(),
             o2_bar: c.o2_bar,
             sea_level_m: s.sea_level_m,
             land_fraction: s.land_fraction,
@@ -113,6 +114,8 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
         .into_par_iter()
         .map(|b| {
             let mut w = world.clone();
+            // Branches are only measured, never drawn.
+            w.skip_coast = true;
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));
             w.params.climate_every_steps = p.climate_every_steps;
             let mut out = Vec::with_capacity(samples + 1);

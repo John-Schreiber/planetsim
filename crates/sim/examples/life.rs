@@ -35,8 +35,8 @@ fn main() {
                 world.time_yr / 1e6,
                 world.climate.global_mean_c,
                 c.o2_bar,
-                c.ch4_ppm,
-                c.co2_ppm,
+                c.ch4_ppm(),
+                c.co2_ppm(),
                 t.biomass,
                 t.land_biomass,
                 t.oxygenic,
@@ -83,14 +83,25 @@ fn main() {
     for l in ranked.iter().take(15) {
         let regions = l.pop.iter().filter(|&&x| x > 1e-3).count();
         println!(
-            "  {:8.5}  {:>4} regions  T {:5.1}±{:4.1}  {:?}/{:?}  {}",
+            "  {:8.5}  {:>4} regions  T {:5.1}±{:4.1}  10^{:5.1} kg  {:?}/{:?}  {}",
             l.biomass,
             regions,
             l.t_opt,
             l.t_tol,
+            l.size,
             l.habitat,
             l.energy,
             world.life.describe(l)
+        );
+    }
+    let mut sizes: Vec<f64> =
+        ranked.iter().filter(|l| l.has(sim::evolution::innov::MULTICELLULAR)).map(|l| l.size).collect();
+    sizes.sort_by(f64::total_cmp);
+    if let (Some(lo), Some(hi)) = (sizes.first(), sizes.last()) {
+        println!(
+            "  {} many-celled lineages, body mass 10^{lo:.1} to 10^{hi:.1} kg (median 10^{:.1})",
+            sizes.len(),
+            sizes[sizes.len() / 2]
         );
     }
     let producers = ranked.iter().filter(|l| l.energy != Energy::Hetero).count();

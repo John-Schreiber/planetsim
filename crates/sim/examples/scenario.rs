@@ -15,14 +15,18 @@ const DT: f64 = 1e5;
 fn stats(w: &World) {
     let s = w.stats();
     println!(
-        "  t {:.2} Myr  land {:.3}  sea {:.1} m  T {:.2} °C  max {:.0} m  CO2 {:.0} ppm  plates {}",
+        "  t {:.2} Myr  land {:.3}  sea {:.1} m  T {:.2} °C  max {:.0} m  CO2 {:.0} ppm  O2 {:.3} bar  plates {}  erosion {:.4e} (x{:.2} Earth)  outgassing x{:.2}",
         w.time_yr / 1e6,
         s.land_fraction,
         s.sea_level_m,
         s.global_mean_temp_c,
         s.max_elevation_m,
-        w.params.climate.co2_ppm,
-        w.plates.active_plates()
+        w.params.climate.co2_ppm(),
+        w.params.climate.o2_bar,
+        w.plates.active_plates(),
+        w.geochem.exposure_now * w.params.geochem.erosion_reference,
+        w.geochem.exposure_now,
+        w.geochem.outgassing_now
     );
 }
 

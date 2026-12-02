@@ -243,15 +243,12 @@ impl Playback {
     }
 }
 
-/// `newer` replaces `older`, which is dropped: keep what it carried that
-/// `newer` lacks, a mesh swap (or the renderer would get new-level data on
-/// the old mesh) and a tree-of-life image.
+/// `newer` replaces `older`, which is dropped: keep a mesh swap it carried
+/// that `newer` lacks (or the renderer would get new-level data on the old
+/// mesh).
 fn carry(mut older: Prepared, newer: &mut Prepared) {
     if newer.new_mesh.is_none() {
         newer.new_mesh = older.new_mesh.take();
-    }
-    if newer.frame.tree.is_none() {
-        newer.frame.tree = older.frame.tree.take();
     }
 }
 

@@ -52,6 +52,8 @@ pub struct View {
     pub dispersal: f64,
     pub pigment: f64,
     pub form: [f64; 4],
+    /// Body mass, log10 kg.
+    pub size: f64,
 }
 
 impl View {
@@ -65,6 +67,7 @@ impl View {
             dispersal: l.dispersal,
             pigment: l.pigment,
             form: l.form,
+            size: l.size,
         }
     }
 
@@ -829,8 +832,9 @@ fn candidates(group: Group, v: &View, key: Option<usize>, place: Option<Place>) 
             c
         }
         Group::Size => {
-            let t = 0.5 + 0.3 * v.form[2];
-            near(if v.has(MULTICELLULAR) { t } else { 0.3 * t }, 0.1)
+            // Tiny to giant across 10⁻⁸ to 10⁵ kg; single cells are small.
+            let t = ((v.size - crate::evolution::MULTICELL_MIN_LOG_KG) / (crate::evolution::MAX_LOG_KG - crate::evolution::MULTICELL_MIN_LOG_KG)).clamp(0.0, 1.0);
+            near(if v.has(MULTICELLULAR) { t } else { 0.1 }, 0.1)
         }
         Group::Shape => {
             let idx: Vec<usize> = all.filter(in_group).collect();
@@ -985,7 +989,8 @@ pub fn epithet(
         ),
         (Group::Texture, 0.3 + 2.0 * d(v.form[1], pv.form[1]) + on(HARD_PARTS, 0.3)),
         (Group::Shape, 0.3 + 2.0 * d(v.form[0], pv.form[0])),
-        (Group::Size, 0.3 + 2.0 * d(v.form[2], pv.form[2])),
+        // Each order of magnitude of change in body mass counts.
+        (Group::Size, 0.3 + 0.6 * d(v.size, pv.size)),
         (
             Group::Substrate,
             0.2 + 2.0 * d(v.water_need.ln_d(), pv.water_need.ln_d())
@@ -1042,7 +1047,8 @@ mod tests {
     use super::*;
 
     fn view(habitat: Habitat, energy: Energy, innov: u32) -> View {
-        View { habitat, energy, innov, t_opt: 15.0, water_need: 1.0, dispersal: 1.0, pigment: 0.0, form: [0.0; 4] }
+        let size = if innov & bit(MULTICELLULAR) != 0 { -1.0 } else { crate::evolution::UNICELL_LOG_KG };
+        View { habitat, energy, innov, t_opt: 15.0, water_need: 1.0, dispersal: 1.0, pigment: 0.0, form: [0.0; 4], size }
     }
 
     #[test]

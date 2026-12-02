@@ -3,7 +3,8 @@
 //! Every tool has its own key, and one tool at a time is also on the right
 //! mouse button (Q / Shift+Q choose it; the panel bottom right shows it):
 //!
-//!   I          impact at the cursor (50 km asteroid; Shift: a comet)
+//!   I          impact at the cursor (10 km asteroid, Chicxulub-class; Shift:
+//!              a comet)
 //!   Y          meteor shower: a scatter of small impacts around the cursor
 //!   U (hold)   raise the ground under the cursor (Shift: lower it)
 //!   G          start a mantle plume (hotspot) under the cursor
@@ -39,6 +40,9 @@ const RADIUS_KM: f32 = 6371.0;
 const CRATER_RATIO: f32 = 15.0;
 /// Height the brush adds per second at its centre, m.
 const BRUSH_RATE_M_S: f64 = 1500.0;
+/// Impactor size for I and the impact/comet tools, km: Chicxulub-class, a
+/// mass extinction but not the end of complex life (50 km would be).
+const IMPACT_KM: f64 = 10.0;
 /// Share of life the cull brush removes per second at its centre.
 const CULL_PER_S: f64 = 0.8;
 
@@ -215,7 +219,7 @@ impl Interact {
         match tool {
             Tool::Impact | Tool::Comet if start => {
                 let dir = at.map(|h| h.bevy_dir).unwrap_or_else(|| self.random_dir());
-                self.strike(link, now, dir, 50.0, tool == Tool::Comet);
+                self.strike(link, now, dir, IMPACT_KM, tool == Tool::Comet);
             }
             Tool::Shower if start => {
                 let center = at.map(|h| h.bevy_dir).unwrap_or_else(|| self.random_dir());
@@ -425,8 +429,17 @@ const DEMO: &[(f32, &str)] = &[
     (52.0, "shot"),
     (53.0, "inspect"),
     (54.5, "shot"),
+    (55.0, "guide"),
+    (57.0, "shot"),
+    (58.0, "zoom"),
+    (62.0, "focus"),
+    (66.0, "shot"),
+    (78.0, "shot"),
+    (79.0, "clades"),
+    (92.0, "shot"),
 ];
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn demo(
     mut commands: Commands,
     time: Res<Time>,
@@ -435,9 +448,13 @@ pub(crate) fn demo(
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     globe: Res<crate::globe::Globe>,
     map: Res<crate::mapview::MapView>,
+    mut orbit: ResMut<crate::camera::Orbit>,
+    mut day: ResMut<crate::camera::DayNight>,
+    mut ui_state: ResMut<crate::ui::UiState>,
     mut state: ResMut<Interact>,
     mut step: Local<usize>,
     mut shots: Local<u32>,
+    mut inspected: Local<Option<Vec3>>,
 ) {
     if std::env::var_os("PLANETSIM_DEMO").is_none() {
         return;
@@ -453,7 +470,7 @@ pub(crate) fn demo(
         }
         *step += 1;
         match what {
-            "impact" => state.strike(&link, now, h.bevy_dir, 50.0, false),
+            "impact" => state.strike(&link, now, h.bevy_dir, IMPACT_KM, false),
             "raise" => {
                 state.ring_until = now + 2.0;
                 state.brushing = 1.0;
@@ -468,7 +485,39 @@ pub(crate) fn demo(
                 let _ = link.tx.send(Command::Cull(h.dir, state.brush_radians() * 2.0, 0.95));
             }
             "inspect" => {
+                *inspected = Some(h.bevy_dir);
                 let _ = link.tx.send(Command::Inspect(Some(h.dir)));
+            }
+            "clades" => {
+                ui_state.tree = true;
+                let _ = link.tx.send(Command::ShowTree(true));
+                let _ = link.tx.send(Command::TreeClades(std::env::var_os("PLANETSIM_DEMO_ROWS").is_none()));
+            }
+            "zoom" => {
+                // Down near the ground, so the focus patch is worth seeing.
+                orbit.spin = false;
+                orbit.target_altitude = 0.006;
+                // Over the place inspected earlier (land, with life).
+                if let Some(d) = *inspected {
+                    orbit.pitch = d.y.clamp(-1.0, 1.0).asin();
+                    orbit.yaw = d.x.atan2(d.z);
+                }
+                // Lit from over the shoulder, whatever the hour there.
+                day.on = false;
+                let _ = link.tx.send(Command::Layer(sim::render::Layer::Terrain));
+                if let Ok(mut g) = crate::lore::GUIDE.lock() {
+                    *g = None;
+                }
+            }
+            "focus" => {
+                // Where the camera looks, as the real trigger does.
+                let _ = link.tx.send(Command::FocusPatch(Some(h.dir)));
+            }
+            "guide" => {
+                let lead = crate::inspect::INSPECTED.lock().ok().and_then(|p| p.as_ref().and_then(|p| p.species.first().map(|s| s.0)));
+                if let Some(node) = lead {
+                    let _ = link.tx.send(Command::FieldGuide(node));
+                }
             }
             "pick" => {
                 let _ = link.tx.send(Command::Carry(h.dir, state.brush_radians()));
@@ -479,6 +528,17 @@ pub(crate) fn demo(
                 let _ = link.tx.send(Command::Carry(to_sim(there), state.brush_radians() * 2.0));
             }
             _ => {
+                if let Some(f) = crate::patchview::SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref()) {
+                    let c = crate::to_bevy(f.center).normalize();
+                    eprintln!(
+                        "demo: patch {:.1} Myr, {:.2}° from the screen centre, h {:.0}..{:.0} m, altitude {:.4}",
+                        f.myr,
+                        c.angle_between(h.bevy_dir).to_degrees(),
+                        f.h.iter().cloned().fold(f32::MAX, f32::min),
+                        f.h.iter().cloned().fold(f32::MIN, f32::max),
+                        orbit.altitude
+                    );
+                }
                 let path = crate::simthread::repo_dir("out").join(format!("demo-{:02}-{:.1}s.png", *shots, now));
                 *shots += 1;
                 commands
@@ -536,6 +596,9 @@ pub(crate) fn update_tool_panel(state: Res<Interact>, mut text: Query<&mut Text,
     let Ok(mut text) = text.single_mut() else { return };
     let carrying = crate::simthread::CARRYING.lock().ok().and_then(|c| c.clone());
     let mut s = format!("{:<14} right-click · Q next\nbrush {:>5.0} km    , . size", state.tool.name(), state.brush_km);
+    if let Some(p) = crate::patchview::status() {
+        s += &format!("\n{p}");
+    }
     if let Some(name) = carrying {
         s += &format!("\ncarrying {name}\n  J plants it · Shift+J puts it down");
     }

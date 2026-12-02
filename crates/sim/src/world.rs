@@ -269,9 +269,16 @@ pub struct World {
     /// Derived, so not saved: it is recomputed with the next climate update.
     #[serde(skip)]
     pub coast: crate::coast::Coast,
+    /// Don't classify coasts (forecast branches: nobody draws them).
+    #[serde(skip)]
+    pub skip_coast: bool,
 }
 
 use crate::noise::smoothstep;
+
+/// Coasts are reclassified every this many climate updates (they are only
+/// drawn, and change slowly).
+const COAST_EVERY_UPDATES: u64 = 5;
 
 /// The most extra sunlight a dust veil can reflect, however thick: beyond
 /// this, more dust darkens the sky without brightening the planet further.
@@ -425,6 +432,7 @@ impl World {
             climate_region,
             erodibility: vec![1.0; n],
             coast: crate::coast::Coast::default(),
+            skip_coast: false,
         };
         world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
@@ -493,18 +501,29 @@ impl World {
             let env = environment!(self, &vent, &plumes, &omega);
             self.life.step(&ep, &env, dt_yr);
         }
-        // Gases: oxygen relaxes toward what oxygenic life sustains against
-        // its sinks; methane's short lifetime puts it at balance at once,
-        // far higher in anoxic air.
+        // Gases. Oxygen is a stock: oxygenic life releases it, and so does
+        // buried wood (its carbon never takes the oxygen back). Reduced
+        // volcanic gases and the weathering of freshly exposed reduced rock
+        // (organic carbon, sulfides) use it up, so its sink follows the
+        // planet's volcanism and erosion, both relative to Earth today. On
+        // an Earth-like planet the sinks turn the stock over once per
+        // `o2_residence_myr`, and the steady level is `o2_bar_per_biomass ×
+        // oxygenic + o2_per_coal × coal`; more volcanism or more eroding
+        // mountains draw it down. The sink is taken implicitly. Methane's
+        // short lifetime puts it at balance at once, far higher in anoxic
+        // air.
         let t = self.life.totals;
         let c = ep.coupling.clamp(0.0, 1.0);
+        let g = &self.geochem;
+        let relative = |x: f64| if x > 0.0 { x } else { 1.0 };
+        let v = ep.o2_volcanic_share.clamp(0.0, 1.0);
+        let per_yr = 1.0 / (ep.o2_residence_myr.max(1e-6) * 1e6);
+        let sink = per_yr * (v * relative(g.outgassing_now) + (1.0 - v) * relative(g.exposure_now));
+        let source = per_yr * (ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal);
         let cp = &mut self.params.climate;
-        // Buried wood leaves its oxygen behind.
-        let o2_target = ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal;
-        let frac = 1.0 - (-dt_yr / 1e6 / ep.o2_residence_myr.max(1e-6)).exp_d();
-        cp.o2_bar = (cp.o2_bar + c * (o2_target - cp.o2_bar) * frac).max(0.0);
+        cp.o2_bar = (cp.o2_bar + c * dt_yr * source) / (1.0 + c * dt_yr * sink);
         let ch4_target = ep.ch4_abiotic_ppm + ep.ch4_ppm_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
-        cp.ch4_ppm += c * (ch4_target - cp.ch4_ppm);
+        cp.ch4_ubar += c * (ch4_target - cp.ch4_ubar);
         self.apply_life();
         self.update_erodibility();
     }
@@ -775,7 +794,12 @@ impl World {
             self.update_fertility();
             lap(&mut timings.climate);
             self.evolve(interval_yr);
-            self.update_coast();
+            // Coasts are only drawn, never fed back, so they are classified
+            // every few climate updates (they change slowly), and never in
+            // forecast branches.
+            if !self.skip_coast && (self.steps / every as u64) % COAST_EVERY_UPDATES == 0 {
+                self.update_coast();
+            }
             lap(&mut timings.life);
         }
         lap(&mut timings.climate);
@@ -860,22 +884,27 @@ impl World {
             + coupling * ep.wood_burial * (1.0 - (-4.0 * lt.coal).exp_d());
         // Per-cell terms in parallel, summed in a fixed order: a parallel
         // float sum depends on thread scheduling and breaks determinism.
-        let weathering: f64 = (0..self.mesh.len())
+        // Per cell: (silicate weathering, erosion). Erosion (runoff and
+        // relief only) is what exposes reduced rock to oxygen.
+        let per_cell: Vec<(f64, f64)> = (0..self.mesh.len())
             .into_par_iter()
             .map(|i| {
                 if !(self.elevation[i] > sea && c.temperature_c[i] > ice) {
-                    return 0.0;
+                    return (0.0, 0.0);
                 }
-                self.area_m2[i]
+                let erosion = self.area_m2[i]
                     * c.runoff_m_yr[i].max(0.0).powf_d(g.weathering_runoff_exponent)
+                    * (1.0 + g.weathering_relief_per_km * (self.elevation[i] - sea) / 1000.0);
+                let silicate = erosion
                     * (c.temperature_c[i] / g.weathering_temp_efold_k).exp_d()
-                    * (1.0 + g.weathering_relief_per_km * (self.elevation[i] - sea) / 1000.0)
                     * (1.0 + g.weathering_vegetation * c.vegetation[i])
-                    * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize])
+                    * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize]);
+                (silicate, erosion)
             })
-            .collect::<Vec<f64>>()
-            .iter()
-            .sum();
+            .collect();
+        let weathering: f64 = per_cell.iter().map(|x| x.0).sum();
+        let planet_area: f64 = self.area_m2.iter().sum();
+        let erosion_index = per_cell.iter().map(|x| x.1).sum::<f64>() / planet_area.max(1e-9);
         let cp = &mut self.params.climate;
         let st = &mut self.geochem;
         if st.weathering_ref <= 0.0 {
@@ -883,9 +912,9 @@ impl World {
                 return;
             }
             st.weathering_ref = weathering;
-            st.co2_ref = cp.co2_ppm.max(1e-6);
+            st.co2_ref = cp.co2_ubar.max(1e-6);
         }
-        let co2 = cp.co2_ppm.max(1e-6);
+        let co2 = cp.co2_ubar.max(1e-6);
         let w_now =
             (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf_d(g.weathering_co2_exponent) * burial;
 
@@ -905,9 +934,10 @@ impl World {
         // interval's outgassing pile up.
         let flux = st.co2_ref / (g.carbon_timescale_kyr * 1e3).max(1.0);
         let sink_rate = flux * w_now / co2;
-        cp.co2_ppm = (co2 + dt_yr * flux * outgassing) / (1.0 + dt_yr * sink_rate);
+        cp.co2_ubar = (co2 + dt_yr * flux * outgassing) / (1.0 + dt_yr * sink_rate);
         st.outgassing_now = outgassing;
         st.weathering_now = w_now;
+        st.exposure_now = erosion_index / g.erosion_reference.max(1e-12);
     }
 
     /// Rough nutrient indices. Soil: weathering, dust fall, volcanic ash and
@@ -1144,12 +1174,12 @@ mod tests {
         for _ in 0..300 {
             w.step(dt);
         }
-        let baseline = w.params.climate.co2_ppm;
-        w.params.climate.co2_ppm = baseline * 8.0;
+        let baseline = w.params.climate.co2_ubar;
+        w.params.climate.co2_ubar = baseline * 8.0;
         for _ in 0..50 {
             w.step(dt);
         }
-        let after = w.params.climate.co2_ppm;
+        let after = w.params.climate.co2_ubar;
         assert!(after < baseline * 2.0, "CO2 did not recover: baseline {baseline:.0}, after {after:.0}");
         assert!(after > baseline * 0.5, "CO2 overshot: baseline {baseline:.0}, after {after:.0}");
     }
