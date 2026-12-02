@@ -36,6 +36,7 @@ mod effects;
 mod fauna;
 mod fan;
 mod globe;
+mod hud;
 mod mapview;
 mod inspect;
 mod interact;
@@ -184,7 +185,7 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
-        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel).after(ui::spawn_ui))
+        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud).after(ui::spawn_ui))
         .add_systems(
             Update,
             (
@@ -205,6 +206,8 @@ fn main() {
                     inspect::update_inspect_panel,
                     inspect::draw_marker,
                     rivers::draw_rivers,
+                    hud::update_legend,
+                    hud::update_scale,
                 )
                     .chain(),
                 moon::update_moon,
