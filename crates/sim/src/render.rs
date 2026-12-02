@@ -342,71 +342,113 @@ fn coast_rgb(t: crate::coast::CoastType) -> [f64; 3] {
     COAST_TYPE_RGB[(t as usize).saturating_sub(1).min(COAST_TYPE_RGB.len() - 1)].1
 }
 
-/// What a layer's colours mean, for the viewer's legend: entries of label
-/// and linear 0–1 RGB, built from the same colour tables the layer paints
-/// with, plus a note when colours aren't a fixed key.
+/// What a layer's colours mean, for the viewer's legend, built from the
+/// same colour tables the layer paints with: continuous scales for
+/// quantities (a gradient with ticks at the ramp's stops), swatches for
+/// categories, and a note when colours aren't a fixed key.
 pub struct Legend {
     pub title: &'static str,
-    pub entries: Vec<(String, [f32; 3])>,
+    pub scales: Vec<Scale>,
+    pub swatches: Vec<(String, [f32; 3])>,
     pub note: &'static str,
+}
+
+/// A continuous colour scale: `colours` are evenly spaced slices from left
+/// to right (linear 0–1 RGB); `ticks` are (position 0–1, label) at the
+/// ramp's stops, which sit evenly along the bar.
+pub struct Scale {
+    pub label: &'static str,
+    pub colours: Vec<[f32; 3]>,
+    pub ticks: Vec<(f32, String)>,
+}
+
+/// Slices per scale.
+const SCALE_SLICES: usize = 48;
+
+fn scale(label: &'static str, stops: &[(f64, [f64; 3])], tick: &dyn Fn(f64) -> String) -> Scale {
+    let n = stops.len();
+    let span = (n - 1).max(1) as f64;
+    let colours = (0..SCALE_SLICES)
+        .map(|s| {
+            let u = s as f64 / (SCALE_SLICES - 1) as f64 * span;
+            let k = (u.floor() as usize).min(n.saturating_sub(2));
+            let c = if n < 2 { stops[0].1 } else { mix(stops[k].1, stops[k + 1].1, u - k as f64) };
+            c.map(|x| (x / 255.0) as f32)
+        })
+        .collect();
+    let ticks = stops.iter().enumerate().map(|(k, &(x, _))| ((k as f64 / span) as f32, tick(x))).collect();
+    Scale { label, colours, ticks }
 }
 
 pub fn legend(layer: Layer) -> Legend {
     let rgb = |c: [f64; 3]| c.map(|x| (x / 255.0) as f32);
-    let ramp_entries = |stops: &Ramp, label: &dyn Fn(f64) -> String| -> Vec<(String, [f32; 3])> {
-        stops.iter().map(|&(x, c)| (label(x), rgb(c))).collect()
-    };
+    let sw = |name: &str, c: [f64; 3]| (name.to_string(), rgb(c));
     match layer {
         Layer::Terrain => {
-            let mut e: Vec<(String, [f32; 3])> = OCEAN
-                .iter()
-                .rev()
-                .map(|&(d, c)| (if d > 0.0 { format!("−{d:.0} m") } else { "shallows".to_string() }, rgb(c)))
-                .collect();
-            e.extend(LAND.iter().map(|&(h, c)| (format!("{h:.0} m"), rgb(c))));
-            e.push(("desert".into(), rgb(DESERT[0].1)));
-            e.push(("ice".into(), rgb(ICE)));
-            e.push(("sea ice".into(), rgb(SEA_ICE)));
-            e.push(("lake".into(), rgb(LAKE)));
-            e.push(("salt flat".into(), rgb(SALT)));
-            e.push(("river".into(), rgb(RIVER)));
-            Legend { title: "TERRAIN", entries: e, note: "plants take the colour of the lineages living there" }
+            // Deepest on the left, up to the shore.
+            let ocean: Vec<(f64, [f64; 3])> = OCEAN.iter().rev().copied().collect();
+            Legend {
+                title: "TERRAIN",
+                scales: vec![
+                    scale("sea depth", &ocean, &|d| format!("{d:.0} m")),
+                    scale("land height", &LAND, &|h| format!("{h:.0} m")),
+                ],
+                swatches: vec![
+                    sw("desert", DESERT[0].1),
+                    sw("ice", ICE),
+                    sw("sea ice", SEA_ICE),
+                    sw("lake", LAKE),
+                    sw("salt flat", SALT),
+                    sw("river", RIVER),
+                ],
+                note: "plants take the colour of the lineages living there",
+            }
         }
         Layer::Precipitation => Legend {
-            title: "RAIN m/yr",
-            entries: ramp_entries(&PRECIP, &|x| {
+            title: "RAIN",
+            scales: vec![scale("m/yr", &PRECIP, &|x| {
                 let v = 10f64.powf_d(x);
                 if v < 1.0 { format!("{v:.2}") } else { format!("{v:.1}") }
-            }),
+            })],
+            swatches: Vec::new(),
             note: "sea dimmed",
         },
-        Layer::Temperature => {
-            Legend { title: "TEMPERATURE °C", entries: ramp_entries(&TEMP, &|x| format!("{x:.0}")), note: "sea dimmed" }
-        }
-        Layer::Fertility => {
-            let mut e = ramp_entries(&SOIL, &|x| format!("soil {:.0}%", x * 100.0));
-            e.extend(ramp_entries(&SEA, &|x| format!("sea {:.0}%", x * 100.0)));
-            Legend { title: "NUTRIENTS", entries: e, note: "" }
-        }
+        Layer::Temperature => Legend {
+            title: "TEMPERATURE",
+            scales: vec![scale("°C", &TEMP, &|x| format!("{x:.0}"))],
+            swatches: Vec::new(),
+            note: "annual mean; sea dimmed",
+        },
+        Layer::Fertility => Legend {
+            title: "NUTRIENTS",
+            scales: vec![
+                scale("soil", &SOIL, &|x| format!("{:.0}%", x * 100.0)),
+                scale("sea", &SEA, &|x| format!("{:.0}%", x * 100.0)),
+            ],
+            swatches: Vec::new(),
+            note: "",
+        },
         Layer::Coast => {
-            let mut e: Vec<(String, [f32; 3])> = COAST_TYPE_RGB.iter().map(|&(n, c)| (n.to_string(), rgb(c))).collect();
-            e.push(("inland".into(), rgb(COAST_LAND)));
-            e.push(("open sea".into(), rgb(COAST_SEA)));
-            Legend { title: "COAST", entries: e, note: "" }
+            let mut e: Vec<(String, [f32; 3])> = COAST_TYPE_RGB.iter().map(|&(n, c)| sw(n, c)).collect();
+            e.push(sw("inland", COAST_LAND));
+            e.push(sw("open sea", COAST_SEA));
+            Legend { title: "COAST", scales: Vec::new(), swatches: e, note: "" }
         }
         Layer::Plates => Legend {
             title: "PLATES",
-            entries: vec![
-                ("spreading".into(), rgb([250.0, 220.0, 60.0])),
-                ("subduction".into(), rgb([230.0, 50.0, 40.0])),
-                ("collision".into(), rgb([230.0, 60.0, 220.0])),
-                ("island arc".into(), rgb([250.0, 140.0, 40.0])),
+            scales: Vec::new(),
+            swatches: vec![
+                sw("spreading", [250.0, 220.0, 60.0]),
+                sw("subduction", [230.0, 50.0, 40.0]),
+                sw("collision", [230.0, 60.0, 220.0]),
+                sw("island arc", [250.0, 140.0, 40.0]),
             ],
             note: "one hue per plate; ocean floor darker",
         },
         Layer::Life => Legend {
             title: "LIFE",
-            entries: vec![("lifeless land".into(), rgb([95.0, 90.0, 85.0])), ("lifeless sea".into(), rgb([12.0, 16.0, 28.0]))],
+            scales: Vec::new(),
+            swatches: vec![sw("lifeless land", [95.0, 90.0, 85.0]), sw("lifeless sea", [12.0, 16.0, 28.0])],
             note: "one hue per lineage: the most abundant there, on land and at sea apart; brighter = denser",
         },
     }
