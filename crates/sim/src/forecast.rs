@@ -68,6 +68,19 @@ pub struct Forecast {
     pub start_myr: f64,
     /// Samples per branch, starting at `start_myr`.
     pub branches: Vec<Vec<Probe>>,
+    /// Per branch, the milestones it reached that the real world had not
+    /// yet: (index into `milestones::MILESTONES`, time in Myr).
+    pub milestones: Vec<Vec<(u16, f64)>>,
+}
+
+/// How likely a milestone is within the forecast: the share of branches
+/// that reach it, and the median time they take.
+#[derive(Clone, Copy, Debug)]
+pub struct MilestoneOdds {
+    pub milestone: u16,
+    pub share: f64,
+    /// Median over the branches that reach it, Myr from the forecast start.
+    pub median_wait_myr: f64,
 }
 
 impl World {
@@ -92,7 +105,8 @@ impl World {
 pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
     let steps_per_sample = ((p.sample_myr * 1e6 / p.dt_yr).round() as usize).max(1);
     let samples = (p.horizon_myr / p.sample_myr).ceil() as usize;
-    let branches = (0..p.branches)
+    let before = world.life.reached.len();
+    let runs: Vec<(Vec<Probe>, Vec<(u16, f64)>)> = (0..p.branches)
         .into_par_iter()
         .map(|b| {
             let mut w = world.clone();
@@ -106,13 +120,38 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
                 }
                 out.push(w.probe());
             }
-            out
+            let reached = w.life.reached[before..].iter().map(|r| (r.milestone, r.time_myr)).collect();
+            (out, reached)
         })
         .collect();
-    Forecast { start_myr: world.time_yr / 1e6, branches }
+    let (branches, milestones) = runs.into_iter().unzip();
+    Forecast { start_myr: world.time_yr / 1e6, branches, milestones }
 }
 
 impl Forecast {
+    /// Odds for each milestone some branch reached, likeliest first:
+    /// "forests: 4 of 6 futures, in about 12 Myr".
+    pub fn milestone_odds(&self) -> Vec<MilestoneOdds> {
+        let n = self.milestones.len().max(1) as f64;
+        let mut ids: Vec<u16> = self.milestones.iter().flatten().map(|m| m.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut odds: Vec<MilestoneOdds> = ids
+            .into_iter()
+            .map(|id| {
+                let mut waits: Vec<f64> = self
+                    .milestones
+                    .iter()
+                    .filter_map(|b| b.iter().find(|m| m.0 == id).map(|m| m.1 - self.start_myr))
+                    .collect();
+                waits.sort_by(f64::total_cmp);
+                MilestoneOdds { milestone: id, share: waits.len() as f64 / n, median_wait_myr: waits[waits.len() / 2] }
+            })
+            .collect();
+        odds.sort_by(|a, b| b.share.total_cmp(&a.share).then(a.median_wait_myr.total_cmp(&b.median_wait_myr)));
+        odds
+    }
+
     /// Quantiles across branches at each sample: min, 25 %, median, 75 %, max.
     pub fn bands(&self, get: fn(&Probe) -> f64) -> Vec<(f64, [f64; 5])> {
         let n = self.branches.iter().map(|b| b.len()).min().unwrap_or(0);
@@ -155,5 +194,10 @@ mod tests {
         let last = f.bands(|p| p.lineages);
         let (_, q) = last.last().unwrap();
         assert!(q[4] > q[0], "branches never diverged");
+        assert_eq!(f.milestones.len(), 4);
+        for o in f.milestone_odds() {
+            assert!(o.share > 0.0 && o.share <= 1.0 && o.median_wait_myr >= 0.0, "{o:?}");
+            assert!(w.life.reached.iter().all(|r| r.milestone != o.milestone), "already reached: {o:?}");
+        }
     }
 }

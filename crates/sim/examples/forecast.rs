@@ -27,5 +27,9 @@ fn main() {
             let (_, q) = b.last().expect("samples");
             println!("  {:<10} median {:>9.3}  range {:>9.3} … {:>9.3} {}", s.name, q[2], q[0], q[4], s.units);
         }
+        for o in f.milestone_odds() {
+            let m = &sim::milestones::MILESTONES[o.milestone as usize];
+            println!("  {:>3.0}% of futures, in ~{:.1} Myr: {}", 100.0 * o.share, o.median_wait_myr, m.title);
+        }
     }
 }
