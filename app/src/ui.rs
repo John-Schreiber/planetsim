@@ -371,9 +371,20 @@ pub fn update_ui(
                 if f.paused {
                     sp.push(("  PAUSED".into(), err()));
                 }
-                let target = if f.target_myr_s.is_infinite() { "max".to_string() } else { sig(f.target_myr_s) };
+                // The pace follows life; `[` / `]` bias it.
+                let target = if f.target_myr_s.is_infinite() {
+                    "max".to_string()
+                } else {
+                    let bias = match f.pace_bias {
+                        b if (b - 1.0).abs() < 1e-9 => String::new(),
+                        b if b > 1.0 => format!(" ×{b:.0}"),
+                        b => format!(" ÷{:.0}", 1.0 / b),
+                    };
+                    let zoom = if f.view_factor < 0.95 { format!(" zoom ÷{:.0}", 1.0 / f.view_factor) } else { String::new() };
+                    format!("auto{bias}{zoom}, {}", sig(f.target_myr_s))
+                };
                 sp.push((format!("   {:.2} Myr/s", f.steps_per_sec * 0.1), fg()));
-                sp.push((format!(" (target {target}, {:.0} steps/s)", f.steps_per_sec), dim()));
+                sp.push((format!(" ({target}, {:.0} steps/s)", f.steps_per_sec), dim()));
                 sp.push((format!("   {:?}", f.layer), bright()));
                 sp.push((format!("   seed {}", f.seed), dim()));
                 sp.push((if day.on { "   day/night".into() } else { "   lit".into() }, dim()));
@@ -417,9 +428,12 @@ pub fn update_ui(
             }
             Body::Knobs => {
                 for (k, v) in &f.knobs {
-                    let short = k.split('.').next_back().unwrap_or(k);
-                    sp.push((format!("{short:<15}"), dim()));
-                    sp.push((format!("{}\n", sig(*v)), fg()));
+                    let knob = sim::knobs::all_knobs().find(|x| x.key == *k);
+                    let name = knob.map_or_else(|| k.to_string(), |x| x.name());
+                    let units = knob.map_or("", |x| x.units);
+                    sp.push((format!("{name:<16}"), dim()));
+                    sp.push((sig(*v), fg()));
+                    sp.push((if units.is_empty() { "\n".into() } else { format!(" {units}\n") }, dim()));
                 }
             }
             Body::Life => {

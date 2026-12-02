@@ -114,6 +114,7 @@ pub struct Params {
     pub fill_epsilon_m: f64,
     /// Height resolution of the drainage flood's bucket queue, m.
     pub flood_bucket_m: f64,
+    /// Steps between climate, carbon-cycle and life updates.
     pub climate_every_steps: u32,
     /// Ocean water volume relative to the planet's starting ocean. Sea level
     /// is solved so the oceans hold exactly this much water.
@@ -157,7 +158,9 @@ impl Default for Params {
             kappa_scale_exp: 1.0,
             fill_epsilon_m: 1e-3,
             flood_bucket_m: 1.0,
-            climate_every_steps: 5,
+            // Every step: life and climate change on the same 0.1 Myr clock
+            // as the surface, so slower game speeds show evolution finely.
+            climate_every_steps: 1,
             ocean_volume_factor: 1.0,
             climate_level_offset: 1,
         }

@@ -9,7 +9,8 @@
 //!
 //! Controls
 //!   drag: rotate · scroll: zoom · Z/Home: reset view · O: auto-rotate · D: day/night · H: help · Tab: tree of life
-//!   space: pause · [ ]: halve / double game speed (starts at 1 Myr/s; past 64 = max)
+//!   space: pause · [ ]: halve / double game speed (the pace follows life:
+//!   fast while the planet is barren, slowing as life spreads; past ×64 = max)
 //!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility · 6 life
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
 //!   P plume rate · W ocean water · B bombardment rate · V mantle vigor ·

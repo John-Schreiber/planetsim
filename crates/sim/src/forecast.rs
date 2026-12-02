@@ -50,11 +50,15 @@ pub struct ForecastParams {
     pub sample_myr: f64,
     /// Simulation step, years.
     pub dt_yr: f64,
+    /// Steps between climate and life updates in the branches. Coarser than
+    /// the live planet's: a forecast is an ensemble of guesses, and updating
+    /// life every step would make each one several times slower.
+    pub climate_every_steps: u32,
 }
 
 impl Default for ForecastParams {
     fn default() -> Self {
-        ForecastParams { branches: 6, horizon_myr: 20.0, sample_myr: 0.5, dt_yr: 1e5 }
+        ForecastParams { branches: 6, horizon_myr: 20.0, sample_myr: 0.5, dt_yr: 1e5, climate_every_steps: 5 }
     }
 }
 
@@ -93,6 +97,7 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
         .map(|b| {
             let mut w = world.clone();
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));
+            w.params.climate_every_steps = p.climate_every_steps;
             let mut out = Vec::with_capacity(samples + 1);
             out.push(w.probe());
             for _ in 0..samples {

@@ -432,6 +432,89 @@ pub fn trait_knobs() -> &'static [Knob] {
     })
 }
 
+/// Display names for knobs whose key doesn't read well on its own: the
+/// player-facing ones and a few cryptic ones. Every other knob's name is
+/// derived from its key (see [`Knob::name`]).
+const NAMES: &[(&str, &str)] = &[
+    ("planet.radius", "Planet radius"),
+    ("planet.ocean_volume", "Ocean volume"),
+    ("planet.impact_rate", "Impact rate"),
+    ("planet.impact_min_size", "Smallest impactor"),
+    ("planet.impact_max_size", "Largest impactor"),
+    ("planet.impact_size_exponent", "Impactor size spread"),
+    ("planet.comet_fraction", "Share of comets"),
+    ("planet.comet_water", "Comet water"),
+    ("planet.solar_constant", "Sunlight"),
+    ("planet.obliquity", "Axial tilt"),
+    ("planet.rotation", "Day length"),
+    ("planet.co2", "Carbon dioxide"),
+    ("planet.n2", "Nitrogen"),
+    ("planet.o2", "Oxygen"),
+    ("planet.argon", "Argon"),
+    ("planet.ch4", "Methane"),
+    ("planet.impact_shielding", "Air shield vs impacts"),
+    ("planet.impact_dust", "Impact dust"),
+    ("atmosphere.olr_a", "Outgoing heat at 0 °C"),
+    ("atmosphere.olr_b", "Outgoing heat per K"),
+    ("interior.plume_rate", "Mantle plumes"),
+    ("interior.mantle_vigor", "Mantle vigour"),
+    ("interior.volcanic_outgassing", "Volcanic outgassing"),
+    ("interior.plate_count", "Plates"),
+    ("life.start", "Starting biosphere"),
+    ("life.t_min", "Coldest life"),
+    ("life.t_max", "Hottest life"),
+    ("life.coupling", "Life's grip on the planet"),
+    ("numerics.climate_every_steps", "Climate update interval"),
+];
+
+/// Abbreviations kept upper-case in derived names.
+const ACRONYMS: &[&str] = &["co2", "ch4", "o2", "n2", "sst", "olr", "itcz", "pet", "ebm"];
+
+impl Knob {
+    /// Name to show a player: hand-written for the player-facing knobs,
+    /// otherwise the last part of the key in words ("impact_rate" → "Impact
+    /// rate"), and "Innovation: field" for the per-innovation knobs.
+    pub fn name(&self) -> String {
+        name_for(self.key)
+    }
+}
+
+/// Display name for a knob key (see [`Knob::name`]).
+pub fn name_for(key: &str) -> String {
+    if let Some((_, n)) = NAMES.iter().find(|(k, _)| *k == key) {
+        return (*n).to_string();
+    }
+    if let Some(rest) = key.strip_prefix("life.trait.")
+        && let Some((slug, field)) = rest.rsplit_once('.')
+        && let Some(spec) = crate::traits::TREE.iter().find(|s| s.slug == slug)
+    {
+        let mut n = spec.name.to_string();
+        if let Some(c) = n.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        return format!("{n}: {field}");
+    }
+    let last = key.rsplit('.').next().unwrap_or(key);
+    let words: Vec<String> = last
+        .split('_')
+        .enumerate()
+        .map(|(i, w)| {
+            if ACRONYMS.contains(&w) {
+                w.to_ascii_uppercase()
+            } else if i == 0 {
+                let mut w = w.to_string();
+                if let Some(c) = w.get_mut(0..1) {
+                    c.make_ascii_uppercase();
+                }
+                w
+            } else {
+                w.to_string()
+            }
+        })
+        .collect();
+    words.join(" ")
+}
+
 /// Every knob: the fixed list, then the per-innovation ones.
 pub fn all_knobs() -> impl Iterator<Item = &'static Knob> {
     KNOBS.iter().chain(trait_knobs())
@@ -499,5 +582,22 @@ mod tests {
         assert_eq!(p.knob("life.trait.tool_use.rarity"), Some(0.5));
         assert!(matches!(p.set_knob("life.trait.tool_use.upkeep", 9.0), Err(KnobError::OutOfRange { .. })));
         assert!(matches!(p.set_knob("life.trait.nope.upkeep", 1.0), Err(KnobError::Unknown(_))));
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn names_read_as_words() {
+        assert_eq!(name_for("planet.rotation"), "Day length");
+        assert_eq!(name_for("surface.hillslope_diffusivity"), "Hillslope diffusivity");
+        assert_eq!(name_for("atmosphere.co2_forcing"), "CO2 forcing");
+        assert_eq!(name_for("life.trait.photosynthesis.upkeep"), "Photosynthesis: upkeep");
+        // Every hand-written name is for a real knob.
+        for (k, _) in NAMES {
+            assert!(KNOBS.iter().any(|x| x.key == *k), "{k} is not a knob");
+        }
     }
 }

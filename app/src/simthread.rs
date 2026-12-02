@@ -3,6 +3,7 @@
 //! viewer about ten times a second.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -103,6 +104,10 @@ pub(crate) struct Frame {
     pub(crate) steps_per_sec: f64,
     /// Target game speed, Myr per second (infinite = as fast as it runs).
     pub(crate) target_myr_s: f64,
+    /// The player's factor on the automatic pace (1 = as set by life).
+    pub(crate) pace_bias: f64,
+    /// The camera's factor on it (1 at the home view, less zoomed in).
+    pub(crate) view_factor: f64,
     pub(crate) paused: bool,
     pub(crate) layer: Layer,
     pub(crate) knobs: Vec<(&'static str, f64)>,
@@ -159,13 +164,51 @@ pub(crate) const SHOWN_KNOBS: [&str; 7] = [
 /// How often a new forecast is started (one runs at a time).
 pub(crate) const FORECAST_EVERY: Duration = Duration::from_secs(6);
 
-/// Starting game speed, Myr per second.
-pub(crate) const DEFAULT_MYR_PER_S: f64 = 1.0;
+/// The player's factor on the automatic pace: `[` and `]` halve and double
+/// it within these bounds; doubling past the top runs unthrottled.
+const MIN_PACE_BIAS: f64 = 1.0 / 64.0;
+const MAX_PACE_BIAS: f64 = 64.0;
+/// Time for the pace to settle on a new target, seconds.
+const PACE_EASE_S: f64 = 3.0;
+/// Time for the zoom factor to settle, seconds.
+const VIEW_EASE_S: f64 = 1.0;
 
-pub(crate) const MIN_TARGET_MYR_S: f64 = 0.05;
+/// The camera's time factor (f32 bits), written by the camera every frame.
+pub(crate) static VIEW_TIME: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 
-/// Doubling past this runs unthrottled.
-pub(crate) const MAX_TARGET_MYR_S: f64 = 64.0;
+/// Time slows as the camera zooms in: up close you see a small patch of
+/// ground, and it shouldn't heave under the camera. Full pace at the home
+/// view or further out, about ¼ at 1,300 km up, 1/30 near the ground.
+pub(crate) fn view_time(altitude: f32) -> f32 {
+    (altitude / crate::camera::HOME_ALTITUDE).powf(0.6).clamp(0.03, 1.0)
+}
+
+/// Game speed (Myr per second) set by how far life has come: fast through
+/// deep time while the planet is barren or microbial, slowing as life
+/// spreads and grows more complex, so there is time to watch it. Each
+/// milestone slows the clock by its factor in proportion to how much of the
+/// biomass has reached it (fully at the given share).
+pub(crate) fn life_pace(world: &World) -> f64 {
+    use sim::evolution::innov::{FLIGHT, MULTICELLULAR};
+    use sim::traits::bit;
+    let life = &world.life;
+    let t = life.totals;
+    if t.alive == 0 || t.biomass <= 0.0 {
+        return 4.0;
+    }
+    let share_with = |b: u32| life.lineages.iter().filter(|l| l.innov & b != 0).map(|l| l.biomass).sum::<f64>() / t.biomass;
+    // (share of biomass, share at which the milestone counts fully, factor)
+    let milestones = [
+        (t.oxygenic / t.biomass, 0.2, 0.5),
+        (share_with(bit(MULTICELLULAR)), 0.1, 0.5),
+        (t.land_biomass / t.biomass, 0.2, 0.5),
+        (share_with(bit(FLIGHT)), 0.02, 0.7),
+        (t.tool_users / t.biomass, 0.01, 0.3),
+    ];
+    milestones.iter().fold(2.0, |pace, &(share, full, factor): &(f64, f64, f64)| {
+        pace * factor.powf((share / full).clamp(0.0, 1.0))
+    })
+}
 
 /// Average cost per step between two snapshots of the world's timings.
 fn per_step(now: &sim::world::Timings, before: &sim::world::Timings, steps: u32) -> sim::world::Timings {
@@ -274,8 +317,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let dt = 1e5;
     let (mut paused, mut layer) = (false, Layer::Terrain);
     // Game speed: simulated time per real second. The physics step stays
-    // `dt`; the loop runs steps as they fall due.
-    let mut target_myr_s = DEFAULT_MYR_PER_S;
+    // `dt`; the loop runs steps as they fall due. It follows life's pace
+    // (eased), times the player's bias.
+    let (mut pace, mut pace_bias, mut unthrottled) = (life_pace(&world), 1.0f64, false);
+    let mut view_factor = 1.0f64;
+    let mut target_myr_s;
     let (mut due, mut clock) = (0.0f64, Instant::now());
     let mut show_tree = false;
     // Forecasts run on their own thread and thread pool, so the live
@@ -305,6 +351,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let mut forecast_secs: Option<f64> = None;
     // Per-step cost between frames, from the world's accumulated timings.
     let (mut last_timings, mut steps_since_frame) = (world.timings, 0u32);
+    let mut step_ms = sim::world::Timings::default();
     let mut last_request = Instant::now() - Duration::from_secs(60);
     let mut history: Vec<sim::forecast::Probe> = vec![world.probe()];
     let (mut last_publish, mut rate_clock, mut rate_steps, mut steps_per_sec) =
@@ -318,12 +365,13 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                     match cmd {
                         Command::TogglePause => paused = !paused,
                         Command::Speed(f) => {
-                            target_myr_s = if target_myr_s.is_infinite() {
-                                if f < 1.0 { MAX_TARGET_MYR_S } else { f64::INFINITY }
+                            if unthrottled {
+                                unthrottled = f >= 1.0;
+                            } else if pace_bias * f > MAX_PACE_BIAS {
+                                unthrottled = true;
                             } else {
-                                let t = (target_myr_s * f).max(MIN_TARGET_MYR_S);
-                                if t > MAX_TARGET_MYR_S { f64::INFINITY } else { t }
-                            };
+                                pace_bias = (pace_bias * f).max(MIN_PACE_BIAS);
+                            }
                         }
                         Command::Layer(l) => layer = l,
                         Command::Knob(key, op) => {
@@ -404,6 +452,13 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         let now = Instant::now();
         let elapsed = (now - clock).as_secs_f64();
         clock = now;
+        // Ease the pace toward life's (in log space, so halving and
+        // doubling take equally long).
+        let ease = 1.0 - (-elapsed / PACE_EASE_S).exp();
+        pace = (pace.ln() + (life_pace(&world).ln() - pace.ln()) * ease).exp();
+        let view = f32::from_bits(VIEW_TIME.load(Ordering::Relaxed)) as f64;
+        view_factor += (view - view_factor) * (1.0 - (-elapsed / VIEW_EASE_S).exp());
+        target_myr_s = if unthrottled { f64::INFINITY } else { pace * pace_bias * view_factor };
         if paused {
             due = 0.0;
             thread::sleep(Duration::from_millis(15));
@@ -457,8 +512,12 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         }
         if dirty || last_publish.elapsed() >= Duration::from_millis(100) {
             last_publish = Instant::now();
-            let per_step = per_step(&world.timings, &last_timings, steps_since_frame);
-            (last_timings, steps_since_frame) = (world.timings, 0);
+            // At slow speeds most frames hold no step: keep the last costs.
+            if steps_since_frame > 0 {
+                step_ms = per_step(&world.timings, &last_timings, steps_since_frame);
+                (last_timings, steps_since_frame) = (world.timings, 0);
+            }
+            let per_step = step_ms;
             let frame = Frame {
                 time_myr: world.time_yr / 1e6,
                 burst_myr: world
@@ -475,6 +534,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 plates: world.plates.active_plates(),
                 steps_per_sec,
                 target_myr_s,
+                pace_bias,
+                view_factor,
                 paused,
                 layer,
                 knobs: SHOWN_KNOBS.iter().map(|&k| (k, world.params.knob(k).unwrap_or(f64::NAN))).collect(),

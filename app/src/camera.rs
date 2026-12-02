@@ -88,6 +88,8 @@ pub(crate) fn orbit_camera(
     // Ease toward the target in log space.
     let ease = 1.0 - (-dt * 8.0).exp();
     orbit.altitude = (orbit.altitude.ln() + (orbit.target_altitude.ln() - orbit.altitude.ln()) * ease).exp();
+    // Time slows as you zoom in (see `crate::simthread::view_time`).
+    crate::simthread::VIEW_TIME.store(crate::simthread::view_time(orbit.altitude).to_bits(), std::sync::atomic::Ordering::Relaxed);
 
     let rot = Quat::from_rotation_y(orbit.yaw) * Quat::from_rotation_x(-orbit.pitch);
     let out = rot * Vec3::Z;

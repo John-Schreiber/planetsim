@@ -421,8 +421,15 @@ Evolution is mostly logic, not per-cell maths:
      collapsed, the planet cooled from 18 to 7 °C, and 2/3 of lineages died
      out (a Great Oxidation glaciation).
   3. Respiration, multicellularity and land life followed.
-- **Cost:** about 1–1.5 ms per world step at level 6. Life updates with the
-  climate (every 5 steps).
+- **Cost:** life and climate update every step (0.1 Myr) since
+  2026-12-01, about 13 and 18 ms per step at level 6; forecast branches
+  keep a 5-step cadence to stay cheap.
+- **Game speed follows life** (viewer, `life_pace` in `app/src/simthread.rs`):
+  4 Myr/s on a barren planet, 2 with microbes, slowing as oxygenic
+  photosynthesis, multicellularity, land life, flight and tool use spread
+  through the biomass, to about 0.2 Myr/s for a modern biosphere and 0.05
+  with tool users. `[` / `]` bias it; zooming in slows it further (to 1/30
+  near the ground), so the ground doesn't heave under a close camera.
 
 Still to do (see also "Unfinished work" at the end): nutrient cycles (see the next section,
 which also covers eutrophication and shelf anoxia), salinity niches,
@@ -1288,12 +1295,17 @@ built* in their sections and are not repeated here.
 
 ### Viewer, performance and tooling
 
-14. **GPU-side frame blending.** Each blend step re-uploads the whole
-    render mesh (~170k vertices). Morph targets (or a custom vertex shader)
-    would upload once per sim frame and blend on the GPU, so the render
-    mesh could be denser again.
+14. **Frame smoothing: built** (`app/src/smooth.rs`). The viewer plays
+    the simulation back one plate-step period behind it, through keyframes
+    one period apart on a minimum-jerk path, so landforms move evenly
+    instead of jumping at each plate step and settling after; the panels
+    are delayed to match. A smoother thread builds render-world-only meshes
+    each display frame. Still open: a slight "breathing" between the plate
+    step and isostatic settling; GPU-side blending (morph targets or a
+    custom vertex shader) would allow a denser render mesh.
 15. **Forecast cost.** One ensemble (6 branches × 20 Myr at level 6) takes
-    ~3–5 s on a quarter of the cores, every 6 s. Options: fewer branches at
+    ~9 s on a quarter of the cores (started every 6 s, so in practice back
+    to back). Options: fewer branches at
     high game speed, a coarser forecast mesh once a world can be resampled
     between levels (snapshots make this feasible), or running branches on
     the Linux box.
