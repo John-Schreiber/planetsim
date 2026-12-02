@@ -104,6 +104,54 @@ fn open(start: &Start) -> Result<(World, String), String> {
     }
 }
 
+/// Pay for a player action from the ledger, at the rules' price.
+fn charge(world: &mut World, rules: &rules::Rules, a: &rules::Action, what: &str) -> Result<(), String> {
+    let myr = world.time_yr / 1e6;
+    match rules.cost(a) {
+        None => Err(format!("the rules don't allow {what}")),
+        Some(c) if world.ledger.spend(myr, c, what) => Ok(()),
+        Some(c) => Err(format!("{what} costs {c:.0} credits; you have {:.0}", world.ledger.credits)),
+    }
+}
+
+/// Note a refused action (shown once per message every few seconds, so a
+/// held brush doesn't flood the notices).
+fn refuse(refusal: &mut Option<String>, m: String) {
+    *refusal = Some(m);
+}
+
+/// Income for the steps just run, and bonuses for milestones newly reached.
+/// Returns the income rate (credits per Myr) and notes for the bonuses paid.
+fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<String>) {
+    let mut notes = Vec::new();
+    use sim::evolution::innov::MULTICELLULAR;
+    let life = &world.life;
+    let t = life.totals;
+    let complex = life.lineages.iter().filter(|l| l.biomass > 0.0 && l.innov & sim::traits::bit(MULTICELLULAR) != 0).count();
+    let w = rules::World {
+        myr: world.time_yr / 1e6,
+        biomass: t.biomass,
+        alive: t.alive as f64,
+        complex: complex as f64,
+        temperature_c: world.climate.global_mean_c,
+    };
+    let rate = rules.income(&w);
+    world.ledger.earn(rate * dt_myr);
+    let reached = world.life.reached.len() as u32;
+    while world.ledger.milestones_paid < reached {
+        let r = &world.life.reached[world.ledger.milestones_paid as usize];
+        let m = &sim::milestones::MILESTONES[r.milestone as usize];
+        let bonus = rules.bonus(&rules::Milestone { slug: m.key.into(), myr: r.time_myr });
+        let myr = r.time_myr;
+        if bonus > 0.0 {
+            world.ledger.reward(myr, bonus, m.title);
+            notes.push(format!("{}: +{bonus:.0} credits", m.title));
+        }
+        world.ledger.milestones_paid += 1;
+    }
+    (rate, notes)
+}
+
 /// Scenario folders (those with a manifest), sorted by name.
 fn scenario_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(repo_dir("scenarios"))
@@ -115,6 +163,9 @@ fn scenario_dirs() -> Vec<PathBuf> {
 
 pub(crate) struct Frame {
     pub(crate) time_myr: f64,
+    /// The player's credits, and what the planet pays now, per Myr.
+    pub(crate) credits: f64,
+    pub(crate) income_myr: f64,
     /// The longest period at which the simulation changes the surface in
     /// bursts (plate steps; climate, life and coasts every few steps), Myr.
     /// The viewer averages over it so landforms change at an even rate.
@@ -366,6 +417,15 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     }
     let mut seed = world.seed;
     let mut scenario_index = 0usize;
+    // The game's rules (rules/*.luau), reloaded when a file changes.
+    let mut rules = rules::Rules::load(repo_dir("rules"));
+    let mut rules_clock = Instant::now();
+    let mut refusal: Option<String> = None;
+    let mut income_myr = 0.0f64;
+    let mut last_refusal = (Instant::now() - Duration::from_secs(60), String::new());
+    if let Some(e) = &rules.error {
+        notify(&mut notices, format!("rules: {e}"));
+    }
     let dt = 1e5;
     let (mut paused, mut layer) = (false, Layer::Terrain);
     // Game speed: simulated time per real second. The physics step stays
@@ -452,13 +512,40 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             world = fresh_world(world.mesh.level, seed, world.params.clone());
                             (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
-                        Command::Strike(pos, d, comet) => world.strike(pos, d, comet),
-                        Command::Reshape(pos, radius_m, dh) => {
-                            world.reshape(pos, radius_m, dh);
+                        Command::Strike(pos, d, comet) => {
+                            let kind = if comet { "comet" } else { "impact" };
+                            let a = rules::Action { kind: kind.into(), size_km: d, ..Default::default() };
+                            match charge(&mut world, &rules, &a, &format!("a {d:.0} km {kind}")) {
+                                Ok(()) => world.strike(pos, d, comet),
+                                Err(m) => refuse(&mut refusal, m),
+                            }
                         }
-                        Command::Plume(pos, strength) => world.add_plume(pos, strength),
+                        Command::Reshape(pos, radius_m, dh) => {
+                            let kind = if dh >= 0.0 { "raise" } else { "lower" };
+                            let a = rules::Action { kind: kind.into(), size_km: radius_m / 1000.0, strength: dh, ..Default::default() };
+                            match charge(&mut world, &rules, &a, &format!("{kind} ground")) {
+                                Ok(()) => {
+                                    world.reshape(pos, radius_m, dh);
+                                }
+                                Err(m) => refuse(&mut refusal, m),
+                            }
+                        }
+                        Command::Plume(pos, strength) => {
+                            let a = rules::Action { kind: "plume".into(), strength, ..Default::default() };
+                            match charge(&mut world, &rules, &a, "a mantle plume") {
+                                Ok(()) => world.add_plume(pos, strength),
+                                Err(m) => refuse(&mut refusal, m),
+                            }
+                        }
                         Command::Cull(pos, radius, share) => {
-                            world.life.cull(pos, radius, share);
+                            let km = radius * world.params.radius_m / 1000.0;
+                            let a = rules::Action { kind: "cull".into(), size_km: km, strength: share, ..Default::default() };
+                            match charge(&mut world, &rules, &a, "a cull") {
+                                Ok(()) => {
+                                    world.life.cull(pos, radius, share);
+                                }
+                                Err(m) => refuse(&mut refusal, m),
+                            }
                         }
                         Command::Carry(pos, radius) => match carrying.take() {
                             None => match world.life.lineage_at(pos) {
@@ -468,10 +555,19 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 }
                                 None => notify(&mut notices, "nothing lives here to pick up".into()),
                             },
-                            Some((node, name)) => match world.life.plant(node, pos, radius, 0.3) {
-                                Some(_) => notify(&mut notices, format!("planted {name}")),
-                                None => notify(&mut notices, format!("{name} died out before it could be planted")),
-                            },
+                            Some((node, name)) => {
+                                let a = rules::Action { kind: "carry".into(), ..Default::default() };
+                                match charge(&mut world, &rules, &a, &format!("planting {name}")) {
+                                    Err(m) => {
+                                        refuse(&mut refusal, m);
+                                        carrying = Some((node, name));
+                                    }
+                                    Ok(()) => match world.life.plant(node, pos, radius, 0.3) {
+                                        Some(_) => notify(&mut notices, format!("planted {name}")),
+                                        None => notify(&mut notices, format!("{name} died out before it could be planted")),
+                                    },
+                                }
+                            }
                         },
                         Command::FocusPatch(at) => crate::patchview::request(Some(&world), at),
                         Command::FieldGuide(node) => {
@@ -563,6 +659,24 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
+        if let Some(m) = refusal.take()
+            && (m != last_refusal.1 || last_refusal.0.elapsed() > Duration::from_secs(3))
+        {
+            notify(&mut notices, m.clone());
+            last_refusal = (Instant::now(), m);
+        }
+        if rules_clock.elapsed() > Duration::from_secs(1) {
+            rules_clock = Instant::now();
+            if rules.reload_if_changed() {
+                let m = match &rules.error {
+                    Some(e) => format!("rules: {e} (keeping the last good rules)"),
+                    None => "rules reloaded".into(),
+                };
+                notify(&mut notices, m);
+                dirty = true;
+            }
+        }
+        let time_before = world.time_yr;
         let now = Instant::now();
         let elapsed = (now - clock).as_secs_f64();
         clock = now;
@@ -591,6 +705,14 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 steps_since_frame += 1;
             } else {
                 thread::sleep(Duration::from_millis(2));
+            }
+        }
+        if world.time_yr > time_before {
+            let notes;
+            let dt_myr = (world.time_yr - time_before) / 1e6;
+            (income_myr, notes) = credit(&mut world, &rules, dt_myr);
+            for n in notes {
+                notify(&mut notices, n);
             }
         }
         // History for the fans, every quarter Myr, the last 200 Myr.
@@ -634,6 +756,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             let per_step = step_ms;
             let frame = Frame {
                 time_myr: world.time_yr / 1e6,
+                credits: world.ledger.credits,
+                income_myr,
                 burst_myr: world
                     .params
                     .tectonics

@@ -2063,12 +2063,17 @@ built* in their sections and are not repeated here.
 
 ### Open decisions (for the owner)
 
-- **Default-world cooling.** Land life keeps drawing CO2 down (to ~100–130
-  ppm by 200–300 Myr), leaving the default world near the snowball
-  threshold; an impact can tip it (seen once at 285 Myr). Realistic and a
-  challenge, or should plant weathering saturate harder?
-- **Coast mix.** About 60 % of shore cells are beaches; Earth has fewer.
-  Calibrate against Earth today once its coasts can be checked?
+- **Default-world cooling** (started 2026-12-02). Plants now weather less
+  as CO2 nears their growth floor (`surface.plant_co2_floor` 50 µbar,
+  `surface.plant_co2_half` 200 µbar). Re-measured with today's model
+  (level 5, seed 1, 300 Myr) the slide to ~100–130 ppm no longer happens
+  with or without it: CO2 stays at 370–470 ppm, 13.5–14 °C.
+- **Coast mix** (start chosen 2026-12-02). About 60 % of shore cells are
+  beaches; aim near a third sandy, measured on Earth today.
+- **Gyres** (decided 2026-12-02): solved every 3rd climate update.
+- **Kept as they are** (2026-12-02): focus-patch defaults, the primordial
+  greenhouse (0.3 bar CO2, 10 mbar CH4). Earth today's 5 °C cold: start
+  it with plant cover in place (next).
 - **Pushing.** Sessions commit locally; the owner decides when to push.
 
 ### Suggested order

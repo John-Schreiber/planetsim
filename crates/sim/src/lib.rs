@@ -11,6 +11,7 @@ pub mod erosion;
 pub mod evolution;
 pub mod fieldguide;
 pub mod forecast;
+pub mod game;
 pub mod geochem;
 pub mod gyre;
 pub mod impacts;

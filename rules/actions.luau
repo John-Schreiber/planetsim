@@ -1,0 +1,42 @@
+--!strict
+-- What each tool costs. a = { size_km, strength, lead_myr }.
+-- Return nil to forbid an action outright.
+--
+-- Broad, violent actions cost the most up front; the planet's own response
+-- (dead life, lost income) is the rest of the bill, and the rules don't add
+-- to it (DESIGN.md, "Why meddling costs you: natural penalties only").
+
+-- An impact's energy grows with the cube of its size; ordering it ahead
+-- needs only a small nudge (lead time is leverage).
+rules.cost.impact = function(a)
+	local lead = math.max(a.lead_myr, 0.1)
+	return 2 * a.size_km ^ 3 / math.sqrt(lead / 0.1)
+end
+
+rules.cost.comet = function(a)
+	return rules.cost.impact(a) * 0.8
+end
+
+-- A meteor shower: many small bodies.
+rules.cost.shower = function(a)
+	return 300
+end
+
+-- Brushes: per km of brush and m of height (a 50 km, 500 m stroke: 50).
+rules.cost.raise = function(a)
+	return 0.002 * a.size_km * math.abs(a.strength)
+end
+rules.cost.lower = rules.cost.raise
+
+rules.cost.plume = function(a)
+	return 150 * a.strength
+end
+
+-- Acting on life directly.
+rules.cost.cull = function(a)
+	-- a.strength is the share killed: wiping out 100 km costs 100.
+	return 1.0 * a.size_km * a.strength
+end
+rules.cost.carry = function(a)
+	return 80
+end

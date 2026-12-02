@@ -392,6 +392,8 @@ pub fn update_ui(
                 if !f.life.era.is_empty() {
                     sp.push((format!("  {} era", f.life.era), fg()));
                 }
+                sp.push((format!("   {:.0} credits", f.credits), bright()));
+                sp.push((format!(" +{:.0}/Myr", f.income_myr), dim()));
                 sp.push((format!("   {:.0} fps", fps.0), dim()));
                 if f.paused {
                     sp.push(("  PAUSED".into(), err()));

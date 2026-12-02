@@ -265,6 +265,8 @@ pub struct World {
     /// Stream-power erodibility relative to bare rock, per cell (roots
     /// protect, burrowers loosen).
     pub erodibility: Vec<f64>,
+    /// The player's credits (the game layer prices; the sim only keeps them).
+    pub ledger: crate::game::Ledger,
     /// Coast type per shoreline cell, from the climate, rivers and relief.
     /// Derived, so not saved: it is recomputed with the next climate update.
     #[serde(skip)]
@@ -431,6 +433,7 @@ impl World {
             life,
             climate_region,
             erodibility: vec![1.0; n],
+            ledger: crate::game::Ledger::default(),
             coast: crate::coast::Coast::default(),
             skip_coast: false,
         };
@@ -875,7 +878,16 @@ impl World {
         let ice = self.params.climate.ice_temp_c;
         let ep = &self.params.evolution;
         let coupling = ep.coupling.clamp(0.0, 1.0);
-        let life_weathering = coupling * ep.rock_weathering;
+        // Plants (and rock-eating life) weather less as CO2 nears the level
+        // they can't grow at: the drawdown slows itself instead of running
+        // the planet into a snowball.
+        let growth = |co2: f64| {
+            let x = (co2 - g.plant_co2_floor_ubar).max(0.0);
+            x / (x + g.plant_co2_half_ubar.max(1e-9))
+        };
+        let starve = growth(self.params.climate.co2_ubar) / growth(280.0).max(1e-9);
+        let life_weathering = coupling * ep.rock_weathering * starve;
+        let plant_weathering = g.weathering_vegetation * starve;
         // Shelled sea life buries carbonate: an extra sink.
         // ... and undecayed wood is buried as coal.
         let lt = self.life.totals;
@@ -897,7 +909,7 @@ impl World {
                     * (1.0 + g.weathering_relief_per_km * (self.elevation[i] - sea) / 1000.0);
                 let silicate = erosion
                     * (c.temperature_c[i] / g.weathering_temp_efold_k).exp_d()
-                    * (1.0 + g.weathering_vegetation * c.vegetation[i])
+                    * (1.0 + plant_weathering * c.vegetation[i])
                     * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize]);
                 (silicate, erosion)
             })

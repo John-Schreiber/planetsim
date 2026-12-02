@@ -221,6 +221,8 @@ knobs! {
     "surface.weathering_runoff": geochem.weathering_runoff_exponent, "", [0.0, 2.0], Surface, "Weathering ∝ runoff^this.";
     "surface.weathering_relief": geochem.weathering_relief_per_km, "1/km", [0.0, 10.0], Surface, "Extra weathering per km of elevation (fresh rock).";
     "surface.weathering_vegetation": geochem.weathering_vegetation, "", [0.0, 10.0], Surface, "Extra weathering under full vegetation (roots).";
+    "surface.plant_co2_floor": geochem.plant_co2_floor_ubar, "µbar", [0.0, 400.0], Surface, "CO2 at which plants stop growing (compensation point); their weathering fades toward it.";
+    "surface.plant_co2_half": geochem.plant_co2_half_ubar, "µbar", [1.0, 5000.0], Surface, "CO2 above the floor at which plant growth is half its maximum.";
     "atmosphere.carbon_timescale": geochem.carbon_timescale_kyr, "kyr", [1.0, 100000.0], Atmosphere, "Time for CO2 to approach weathering balance.";
     "atmosphere.escape": geochem.escape_m_per_myr, "m/Myr", [0.0, 1.0e6], Atmosphere, "Hydrogen escape at the reference temperature (global water layer).";
     "atmosphere.escape_reference_temperature": geochem.escape_reference_c, "°C", [-100.0, 200.0], Atmosphere, "Temperature at which escape is the base rate.";

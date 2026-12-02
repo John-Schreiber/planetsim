@@ -303,7 +303,9 @@ impl Default for ClimateParams {
             wind_drag_coefficient: 1.3e-3,
             gyre_level: 5,
             gyre_iterations: 50,
-            gyre_every: 1,
+            // Currents change slowly; 3 cuts the gyres from 3.9 to 1.4 ms
+            // per level-6 step (owner's call, 2026-12-02).
+            gyre_every: 3,
             gyre_relaxation: 0.8,
 
             dust_emission: 4e-7,

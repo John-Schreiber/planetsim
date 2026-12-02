@@ -33,6 +33,11 @@ pub struct GeochemParams {
     pub weathering_relief_per_km: f64,
     /// Extra weathering under full vegetation (roots, soil acids).
     pub weathering_vegetation: f64,
+    /// Plants starve of CO2 as it falls toward their compensation point
+    /// (µbar), so the weathering they add fades: growth ∝ (CO2 − floor) /
+    /// (CO2 − floor + half), scaled to 1 at 280 µbar.
+    pub plant_co2_floor_ubar: f64,
+    pub plant_co2_half_ubar: f64,
     /// Turnover time of the surface carbon stock: sets how fast outgassing
     /// and weathering move CO2 (the stock changes by its reference size
     /// over this time when the flows are out of balance by 100 %).
@@ -92,6 +97,8 @@ impl Default for GeochemParams {
             weathering_runoff_exponent: 0.65,
             weathering_relief_per_km: 0.5,
             weathering_vegetation: 1.0,
+            plant_co2_floor_ubar: 50.0,
+            plant_co2_half_ubar: 200.0,
             carbon_timescale_kyr: 300.0,
             erosion_reference: EARTH_EROSION_INDEX,
             activity_smoothing: 0.2,
