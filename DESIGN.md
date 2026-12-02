@@ -16,6 +16,19 @@ as a genre touchstone only: the game borrows no names, art or content.
   engraved plates, eras, named events and a chronicle, all derived from
   what the simulation actually did. Not its fortress or colony play.
 
+**Feel and look (owner, 2026-12-01).**
+- **Tools and interaction: CAD meets real-time strategy.** Precise,
+  deliberate tools (snapping, measuring, construction lines, numeric entry,
+  undo, selections and groups) with the immediacy of an RTS (select, then
+  act on the map; hotkeys; queued orders; units of action you can see
+  working). Fits the cost ladder: precision is a tool you pay for.
+- **Data and presentation: Grafana/Datadog meets vintage natural science
+  and retrofuture computing.** Dense, live, honest dashboards (time series,
+  panels, alerts, drill-down), dressed as a naturalist's notebook and an
+  old research terminal: engraved plates, ink and paper, serif and
+  monospace, phosphor and amber. The field guide and plates are the
+  natural-science side; the forecast fan is the dashboard side.
+
 When choosing what to build, a feature should strengthen at least one of
 these three layers, and ideally tie two together (for example a mass
 extinction that the physics causes, the life layer suffers and the history
