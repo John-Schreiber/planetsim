@@ -14,10 +14,15 @@ Another session (`planetsim-24`) is building interactivity on branch
 - uplift and subsidence brushes (new `World` methods);
 - `Command` enum additions.
 
-It will append uniform fields (`impacts`, `impact_size`, `cursor`) after
-`cells` in all three copies of the globe uniform (see "GPU path" below).
-It has been told about the flat map: picking must handle `MapView::t >
-0.5` by intersecting the plane z = 0 (x = longitude, y = latitude).
+Status as of its last message: picking is done on `interact` (commit
+`c3caad4`, rebased on `74a6c70`, not yet merged).
+`pick::surface_under(cursor, camera, cam_tf, globe, map_t) ->
+Option<Hit { dir, bevy_dir, cell }>` handles both the globe and the flat
+map, and `pick::CursorHit` updates every frame. The globe uniform gains
+`impacts[8]`, `impact_info[8]`, `cursor` and `cursor_params` after
+`cells`, in all three copies (see "GPU path" below). The fragment shader
+calls `player_effects()` just before its return, after the night lights.
+The meteor shower is on Y; M stays the map.
 
 Check that branch's state first, merge or rebase it, then build on it:
 
