@@ -47,6 +47,8 @@ struct VertexOutput {
     @location(2) coast_a: vec2<f32>,
     @location(3) coast_b: vec2<f32>,
     @location(5) color: vec4<f32>,
+    // Plant cover, canopy, sea bloom, lights.
+    @location(6) life: vec4<f32>,
 };
 
 @vertex
@@ -57,6 +59,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     var rgb = vec3<f32>(0.0);
     var glow = 0.0;
     var coast = vec4<f32>(0.0);
+    var life = vec4<f32>(0.0);
     let n = g.cells.x;
     for (var c = 0u; c < 3u; c = c + 1u) {
         let cell = v.cells[c];
@@ -80,6 +83,7 @@ fn vertex(v: Vertex) -> VertexOutput {
             rgb += w * vec3<f32>(rg, b_glow.x);
             glow += w * b_glow.y;
             coast += w * unpack4x8unorm(cell_data[base + 6u]);
+            life += w * unpack4x8unorm(cell_data[base + 7u]);
         }
     }
 
@@ -97,5 +101,6 @@ fn vertex(v: Vertex) -> VertexOutput {
     // Ice-coast weight minus volcanic glow: the fragment shader reads
     // positive as ice, negative as glow.
     out.coast_b = vec2<f32>(coast.z, max(coast.w, 0.0) - clamp(glow, 0.0, 1.0));
+    out.life = clamp(life, vec4<f32>(0.0), vec4<f32>(1.0));
     return out;
 }

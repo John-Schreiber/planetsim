@@ -152,11 +152,19 @@ fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
 /// | 4    | linear colour red, green (unorm16 ×2) |
 /// | 5    | linear colour blue, volcanic glow (unorm16 ×2) |
 /// | 6    | coast weights sand, rock, mud, ice (unorm8 ×4) |
-/// | 7–8  | life channels (unorm8 ×4 ×2; reserved, zero for now) |
+/// | 7    | life: plant cover, canopy, sea bloom, lights (unorm8 ×4) |
+/// | 8    | reserved (zero) |
 ///
 /// The layout is per cell, not per render vertex, so other consumers (a
 /// flat map, terrain tiles) can read the same buffer.
-fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], coast: &[[f32; 4]]) -> Vec<u32> {
+fn pack_cells(
+    e: &[f32],
+    grad: &[[f32; 3]],
+    col: &[[f32; 3]],
+    glow: &[f32],
+    coast: &[[f32; 4]],
+    life: &[[f32; 4]],
+) -> Vec<u32> {
     let mut out = vec![0u32; e.len() * CELL_WORDS];
     for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
         w[0] = e[i].to_bits();
@@ -166,6 +174,7 @@ fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], coas
         w[4] = unorm16x2(col[i][0], col[i][1]);
         w[5] = unorm16x2(col[i][2], glow.get(i).copied().unwrap_or(0.0));
         w[6] = unorm8x4(coast.get(i).copied().unwrap_or([0.0; 4]));
+        w[7] = unorm8x4(life.get(i).copied().unwrap_or([0.0; 4]));
     }
     out
 }
@@ -218,6 +227,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
     let land: Vec<f32> = above.iter().map(|&x| x.max(0.0)).collect();
     let grad = land_gradient(topo, &land);
     let coast = std::mem::take(&mut frame.coast);
-    let cells = pack_cells(&above, &grad, &linear, glow_env, &coast);
+    let life = std::mem::take(&mut frame.life_cells);
+    let cells = pack_cells(&above, &grad, &linear, glow_env, &coast, &life);
     Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea }
 }

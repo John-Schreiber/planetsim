@@ -175,6 +175,79 @@ fn region_samples(world: &World) -> std::sync::Arc<Vec<Sample>> {
     v
 }
 
+/// Life's marks on the surface per cell, each 0–1, for the globe shader:
+///
+/// 0. land plant cover;
+/// 1. canopy: the share of land plant biomass that is woody (forest);
+/// 2. sea bloom: how far the sea's photosynthesisers exceed their open-ocean
+///    density (green water off coasts and over upwelling);
+/// 3. lights: how dense tool users are (seen on the night side).
+///
+/// Computed per life region and blended to cells like the plant colours.
+pub fn life_fields(world: &World) -> Vec<[f32; 4]> {
+    use crate::evolution::innov::{LIGNIN, TOOL_USE};
+    use crate::evolution::{Energy, Habitat};
+    use crate::traits::bit;
+    let life = &world.life;
+    let n = life.mesh.len();
+    // Per region: land producers, woody land producers, sea producers, tool users.
+    let mut sums = vec![[0.0f64; 4]; n];
+    for l in &life.lineages {
+        let photo = l.energy == Energy::Photo;
+        let (land, wood, sea, tools) = (
+            photo && l.habitat == Habitat::Land,
+            photo && l.habitat == Habitat::Land && l.innov & bit(LIGNIN) != 0,
+            photo && l.habitat == Habitat::Sea,
+            l.innov & bit(TOOL_USE) != 0,
+        );
+        if !(land || sea || tools) {
+            continue;
+        }
+        for (r, &x) in l.pop.iter().enumerate() {
+            if x > 0.0 {
+                let x = x as f64;
+                let s = &mut sums[r];
+                s[0] += if land { x } else { 0.0 };
+                s[1] += if wood { x } else { 0.0 };
+                s[2] += if sea { x } else { 0.0 };
+                s[3] += if tools { x } else { 0.0 };
+            }
+        }
+    }
+    let region: Vec<[f64; 4]> = (0..n)
+        .map(|r| {
+            let s = sums[r];
+            let env = &life.env[r];
+            // Densities per unit of the habitat's area in the region.
+            let sea_room = (1.0 - env.land).max(0.05);
+            let land_room = env.land.max(0.05);
+            [
+                life.cover.get(r).copied().unwrap_or(0.0).clamp(0.0, 1.0),
+                if s[0] > 0.0 { s[1] / s[0] } else { 0.0 },
+                // Plankton is everywhere; only water well above the open
+                // ocean's density reads as green (coasts, upwelling).
+                smoothstep(0.3, 1.0, s[2] / sea_room),
+                1.0 - (-3.0 * s[3] / land_room).exp_d(),
+            ]
+        })
+        .collect();
+    let samples = region_samples(world);
+    (0..world.mesh.len())
+        .into_par_iter()
+        .map(|i| {
+            let s = &samples[i];
+            let mut out = [0.0f32; 4];
+            for k in 0..3 {
+                let v = region[s.tri[k] as usize];
+                for d in 0..4 {
+                    out[d] += s.w[k] * v[d] as f32;
+                }
+            }
+            out
+        })
+        .collect()
+}
+
 /// Coast layer colour: the coast type on the shore, dim land and sea away
 /// from it.
 fn coast_color(world: &World, i: usize, land: bool) -> [f64; 3] {

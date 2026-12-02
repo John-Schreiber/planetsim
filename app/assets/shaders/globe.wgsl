@@ -20,8 +20,9 @@ struct VertexOutput {
     // negative.
     @location(2) coast_a: vec2<f32>,
     @location(3) coast_b: vec2<f32>,
-    // w: slope of the height code per simulation cell spacing (xyz unused).
     @location(5) color: vec4<f32>,
+    // Life's marks: plant cover, canopy (woody share), sea bloom, lights.
+    @location(6) life: vec4<f32>,
 };
 
 struct Globe {
@@ -162,9 +163,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             } else if (hc0 <= 0.5) {
                 base = vec3<f32>(0.24, 0.22, 0.14);
             }
-            // Mottled vegetation and soil.
+            // Mottled vegetation and soil. Forest canopy is a finer, deeper
+            // texture: crowns and the shade between them.
             let mottle = fbm(up, 180.0, footprint, 0.0);
             base *= 1.0 + g.params.z * 0.35 * mottle;
+            let canopy = in.life.y * in.life.x;
+            let crowns = fbm(up, 1400.0, footprint, 0.6);
+            base *= 1.0 + g.params.z * canopy * (0.45 * crowns - 0.12);
             // Rock on steep ground.
             base = mix(base, vec3<f32>(0.22, 0.20, 0.18), smoothstep(0.25, 0.75, steep) * 0.8);
             // Patchy snow on high ground, more on gentle slopes.
@@ -193,6 +198,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let plume = (1.0 - smoothstep(0.0, 300.0, depth_m)) * mud;
             sea = mix(sea, vec3<f32>(0.10, 0.08, 0.04), plume * 0.6);
             sea = mix(sea, vec3<f32>(0.55, 0.62, 0.70), hug * shore_ice * 0.7);
+            // Plankton blooms turn productive water green-teal, in swirls
+            // that follow the currents' eddies rather than cell outlines.
+            let swirl = 0.6 + 0.4 * fbm(up + 0.02 * vec3<f32>(fbm(up, 40.0, footprint, 0.0)), 70.0, footprint, 0.0);
+            let bloom = in.life.z * swirl * (1.0 - 0.5 * smoothstep(1000.0, 5000.0, depth_m));
+            sea = mix(sea, vec3<f32>(0.05, 0.22, 0.20), clamp(bloom, 0.0, 1.0) * 0.55);
             // Ice is bright *and* white; desert sand dilated from the coast
             // is bright but warm, so test both.
             let c = in.color.rgb;
@@ -225,6 +235,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let gl = glow_raw * smoothstep(0.75 - 0.4 * glow_raw, 0.95 - 0.3 * glow_raw, field);
         let lava = vec3<f32>(1.0, 0.30, 0.05) * gl + vec3<f32>(1.0, 0.75, 0.4) * gl * gl * gl;
         rgb += lava * g.detail.y * night;
+    }
+
+    // Lights of tool users on the night side: warm points clustered into
+    // settlements, densest where they are most numerous.
+    let lights = in.life.w;
+    if (land && lights > 0.01 && g.detail.z > 0.5) {
+        let night = (1.0 - smoothstep(-0.15, 0.02, dot(up, s))) * g.detail.z;
+        let q = up * 900.0;
+        let towns = 0.6 * vnoise(q) + 0.4 * vnoise(q * 3.1 + vec3<f32>(9.7));
+        let lit = lights * smoothstep(0.85 - 0.35 * lights, 1.0 - 0.3 * lights, towns);
+        rgb += vec3<f32>(1.0, 0.72, 0.38) * lit * 1.6 * night;
     }
     return vec4<f32>(rgb, 1.0);
 }
