@@ -28,6 +28,7 @@ use sim::render::Layer;
 
 mod camera;
 mod effects;
+mod fauna;
 mod fan;
 mod globe;
 mod mapview;
@@ -157,6 +158,7 @@ fn main() {
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
         .init_resource::<mapview::MapView>()
+        .init_resource::<fauna::Fauna>()
         .insert_resource(FrameCap::from_env())
         .add_systems(Last, cap_frame_rate)
         .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
@@ -179,6 +181,7 @@ fn main() {
                 effects::update_globe_material,
                 moon::update_moon,
                 effects::update_flow,
+                fauna::update_fauna,
                 ui::update_ui,
                 notices::update_notices,
                 telemetry::write_telemetry,

@@ -478,6 +478,7 @@ pub fn update_ui(
                     ("F", "wind/currents"),
                     ("D", "day/night"),
                     ("M", "map"),
+                    ("A", "animals"),
                     ("Tab", "tree of life"),
                     ("L", "next biosphere"),
                     ("Enter", "new seed"),

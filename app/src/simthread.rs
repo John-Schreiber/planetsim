@@ -130,6 +130,8 @@ pub(crate) struct Frame {
     /// Life's marks per cell: plant cover, canopy, sea bloom, lights (0–1;
     /// `sim::render::life_fields`).
     pub(crate) life_cells: Vec<[f32; 4]>,
+    /// Animals per life region, for the specks (`sim::render::fauna`).
+    pub(crate) fauna: Vec<sim::render::FaunaSpot>,
     /// Tree-of-life pixels when the panel is open.
     pub(crate) tree: Option<Vec<u8>>,
     /// Forecast fan pixels and the numbers beside each row.
@@ -556,6 +558,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 glow: sim::render::volcanic_glow(&world),
                 coast: coast_weights(&world),
                 life_cells: sim::render::life_fields(&world),
+                fauna: sim::render::fauna(&world),
                 tree: None,
                 fan: Vec::new(),
                 fan_labels: Vec::new(),

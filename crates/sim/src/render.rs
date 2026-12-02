@@ -248,6 +248,68 @@ pub fn life_fields(world: &World) -> Vec<[f32; 4]> {
         .collect()
 }
 
+/// Animals in one life region, for drawing them: the commonest animal
+/// (consumer) lineage on land and at sea, how dense animals are there (per
+/// unit of that habitat's area), its colour (0–1 sRGB) and whether it flies.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FaunaSpot {
+    /// Region centre, unit vector (simulation axes).
+    pub dir: [f64; 3],
+    pub land_density: f32,
+    pub land_colour: [f32; 3],
+    pub land_flies: bool,
+    pub sea_density: f32,
+    pub sea_colour: [f32; 3],
+}
+
+/// Animals per life region (see [`FaunaSpot`]).
+pub fn fauna(world: &World) -> Vec<FaunaSpot> {
+    use crate::evolution::innov::FLIGHT;
+    use crate::evolution::{Energy, Habitat};
+    use crate::traits::bit;
+    let life = &world.life;
+    let n = life.mesh.len();
+    // Per region and habitat: total density, and the densest lineage.
+    let mut total = vec![[0.0f64; 2]; n];
+    let mut best = vec![[(usize::MAX, 0.0f32); 2]; n];
+    for (li, l) in life.lineages.iter().enumerate() {
+        if l.energy != Energy::Hetero {
+            continue;
+        }
+        let h = (l.habitat == Habitat::Land) as usize;
+        for (r, &x) in l.pop.iter().enumerate() {
+            if x > 0.0 {
+                total[r][h] += x as f64;
+                if x > best[r][h].1 {
+                    best[r][h] = (li, x);
+                }
+            }
+        }
+    }
+    let colour = |li: usize| -> [f32; 3] {
+        if li == usize::MAX {
+            return [0.0; 3];
+        }
+        lineage_hue(life.lineages[li].node).map(|c| (c / 255.0) as f32)
+    };
+    (0..n)
+        .map(|r| {
+            let env = &life.env[r];
+            let land_room = env.land.max(0.05);
+            let sea_room = (1.0 - env.land).max(0.05);
+            let (land_li, sea_li) = (best[r][1].0, best[r][0].0);
+            FaunaSpot {
+                dir: life.mesh.pos[r],
+                land_density: (total[r][1] / land_room) as f32,
+                land_colour: colour(land_li),
+                land_flies: land_li != usize::MAX && life.lineages[land_li].innov & bit(FLIGHT) != 0,
+                sea_density: (total[r][0] / sea_room) as f32,
+                sea_colour: colour(sea_li),
+            }
+        })
+        .collect()
+}
+
 /// Coast layer colour: the coast type on the shore, dim land and sea away
 /// from it.
 fn coast_color(world: &World, i: usize, land: bool) -> [f64; 3] {

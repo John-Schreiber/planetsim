@@ -170,6 +170,7 @@ pub(crate) fn apply_frame(
     ui_state: Res<ui::UiState>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut fauna: ResMut<crate::fauna::Fauna>,
 ) {
     let Ok(mut slot) = prep.0.prepared.try_lock() else { return };
     let Some(mut p) = slot.take() else { return };
@@ -198,6 +199,7 @@ pub(crate) fn apply_frame(
         ui::update_tree_image(&ui_state, &mut images, px);
     }
     ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan));
+    fauna.set_spots(std::mem::take(&mut frame.fauna));
     globe.elevation = std::mem::take(&mut p.elevation);
     globe.sea_level = p.sea_level;
     latest.0 = Some(p.frame);
