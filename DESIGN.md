@@ -1878,11 +1878,13 @@ built* in their sections and are not repeated here.
   Scenarios: `earth_import --preset bare|today|primordial`.
 - *13 and "Plan: bringing the canyon into the game":* phases 1–2 built
   (`sim::patch`, `Patch::from_world`, rock setting per place), and a
-  first viewer (`app/src/patchview.rs`).
+  first viewer (`app/src/patchview.rs`), which keeps the last few
+  patches and resumes one when the camera comes back to it.
 - *17a:* step 1 started (`co2_ubar`/`ch4_ubar`, displays show true ppm).
 - *3 and the handover's phase 3:* warm blood, eyes, societies and
   language in the trait table; a body-size axis (log10 kg) with an oxygen
-  cap, slower speciation for big bodies, size words in names.
+  cap, slower speciation for big bodies, size words in names, and eyes
+  drawn on the plates of animals and eyed producers.
 - *Names and lore (4), interactive tree (6):* field-guide cards with
   plates, a milestone track with forecast odds, eras in the time bar,
   and a clade-width tree view with hover and click.

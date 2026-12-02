@@ -2,23 +2,32 @@
 
 ## Start here
 
-**State.** Item 1 (impacts kill life) is committed and on master
-(1168d3d). Everything after it is uncommitted in the `interact` worktree,
-because signed commits need you. All sim tests pass, determinism included.
-The latest playable build is `play/planetsim-interact-day-18.exe`.
+**State.** Item 1 (impacts kill life) is on master (1168d3d). Patches
+01–21 are committed together on `interact` as 084655b (signed, with you
+present). All sim tests pass, determinism included. The latest playable
+build is `play/planetsim-interact-day-18.exe` (before patches 19–21).
 
-**Master needs patch 18 soon:** as merged, item 1 lets the default
-bombardment wipe out all many-celled life on some seeds (seed 1 by
-130 Myr) for good. Patch 18 gives small bodies refuges and fixes it.
+**Next: merge to master.** Master still needs patch 18: as merged, item 1
+lets the default bombardment wipe out all many-celled life on some seeds
+(seed 1 by 130 Myr) for good, and 18 gives small bodies refuges. Ask a
+session in the main checkout for `git merge --ff-only interact`.
 
-**To commit.** In `.claude/worktrees/interact`, `git status` shows one
-working tree holding patches 01–17 in order. Either commit it all at once
-(`git add -A` with the new folders `app/src/{lore,patchview,...}.rs`,
-`crates/sim/src/patch/`, tests and examples; leave `scenarios/`, `data/`
-and `docs/patches/` out), or replay `docs/patches/NN-*.patch` (each is
-cumulative against 1168d3d) to make one commit per item using the messages
-below. Then ask a session in the main checkout for
-`git merge --ff-only interact`.
+**Performance at 084655b** (release, `examples/profile`, modern start;
+`examples/patch_bench`):
+
+| | ms/step | biggest parts |
+|---|---|---|
+| level 6 (41k cells) | 25.7 | climate 15.9 (gyres 4.0, energy 2.5), life 4.8 |
+| level 7 (164k cells) | 64.2 | climate 35.5, life 8.7, surface 7.6, routing 7.1 |
+| focus patch 256² | 4.4 | route 1.6 (fill 1.2), slopes 1.2, incise 0.8 |
+
+Unchanged from this morning (level 6 was 24–27, the patch 4.2). Climate is
+still about 60 % of a step; `numerics.gyre_every=3` takes ~10 % off.
+
+**Not committed on purpose:** `scenarios/earth-*` (10 MB of GeoTIFFs,
+rebuilt with `cargo run --release -p sim --example earth_import --
+--preset bare|today|primordial`) and `docs/patches/` (the same work as
+cumulative diffs, kept only as a backup; safe to delete).
 
 **Decisions waiting for you:**
 1. O2 is calibrated to Earth today (done as you asked); Earth today still
@@ -492,12 +501,11 @@ fix is smoothing in the shared vertex path, planetsim-37's, or LoD tiles)
 and CDLOD tiles themselves (a rewrite of the render path; better done with
 the path's owner around).
 
-## Commits are waiting on 1Password
+## Commits (resolved)
 
-Commits are signed through 1Password's SSH agent (`op-ssh-sign`), and it
-refused while you were away ("failed to fill whole buffer"). I didn't bypass
-signing. Item 1 is staged in the `interact` worktree; once 1Password is
-unlocked, commit it with the message in this doc's item 1.
+Signing goes through 1Password's SSH agent (`op-ssh-sign`), which refused
+while you were away; nothing bypassed it. With you back, item 1 went in as
+1168d3d and patches 01–21 as 084655b.
 
 ## 3. Units pass: not started
 
