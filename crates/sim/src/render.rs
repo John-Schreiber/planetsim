@@ -68,6 +68,113 @@ fn life_palette(world: &World) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
     ((0..n).map(|r| colour(r, 1)).collect(), (0..n).map(|r| colour(r, 0)).collect())
 }
 
+/// Colours of land plants by kind: forests (wood), rooted plants without
+/// wood (herbs, grass, scrub), and rootless mats and crusts.
+const FOREST: [f64; 3] = [38.0, 74.0, 34.0];
+const HERBS: [f64; 3] = [98.0, 140.0, 58.0];
+const MATS: [f64; 3] = [128.0, 116.0, 66.0];
+/// Where plant pigment pulls the colour: dark pigment toward purple-black,
+/// reflective coats toward pale silver-sage.
+const DARK_PLANTS: [f64; 3] = [44.0, 28.0, 50.0];
+const PALE_PLANTS: [f64; 3] = [178.0, 186.0, 160.0];
+
+/// Colour of each land plant lineage: its kind, shifted by its pigment, with
+/// a touch of its own hue so neighbouring species show as patches.
+fn plant_colour(l: &crate::evolution::Lineage) -> [f64; 3] {
+    use crate::evolution::innov::{LIGNIN, ROOTS};
+    use crate::traits::bit;
+    let base = if l.innov & bit(LIGNIN) != 0 {
+        FOREST
+    } else if l.innov & bit(ROOTS) != 0 {
+        HERBS
+    } else {
+        MATS
+    };
+    let pigmented = if l.pigment < 0.0 { mix(base, DARK_PLANTS, -l.pigment * 0.8) } else { mix(base, PALE_PLANTS, l.pigment * 0.7) };
+    mix(pigmented, lineage_hue(l.node), 0.12)
+}
+
+/// Land plant colour per cell from the plant lineages living there, or
+/// `None` where there are none. Each life region takes the biomass-weighted
+/// mix of its plant lineages' colours, and cells blend between the regions
+/// around them, so colours change smoothly instead of in region-sized
+/// patches.
+fn plant_colours(world: &World) -> Vec<Option<[f64; 3]>> {
+    use crate::evolution::{Energy, Habitat};
+    let life = &world.life;
+    let n = life.mesh.len();
+    let mut sum = vec![[0.0f64; 4]; n];
+    for l in life.lineages.iter().filter(|l| l.habitat == Habitat::Land && l.energy == Energy::Photo) {
+        let c = plant_colour(l);
+        for (r, &x) in l.pop.iter().enumerate() {
+            if x > 0.0 {
+                let x = x as f64;
+                sum[r] = [sum[r][0] + c[0] * x, sum[r][1] + c[1] * x, sum[r][2] + c[2] * x, sum[r][3] + x];
+            }
+        }
+    }
+    let samples = region_samples(world);
+    (0..world.mesh.len())
+        .into_par_iter()
+        .map(|i| {
+            let s = &samples[i];
+            let mut acc = [0.0f64; 4];
+            for k in 0..3 {
+                let r = s.tri[k] as usize;
+                let w = s.w[k] as f64;
+                // Each region's colour weighted by presence, so a region with
+                // no plants doesn't pull its neighbours toward black.
+                if sum[r][3] > 0.0 {
+                    for d in 0..3 {
+                        acc[d] += w * sum[r][d] / sum[r][3];
+                    }
+                    acc[3] += w;
+                }
+            }
+            (acc[3] > 0.0).then(|| [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]])
+        })
+        .collect()
+}
+
+/// Where each cell lies among the life regions (a triangle of the region
+/// mesh and weights), cached per pair of mesh sizes: both meshes are fixed
+/// for a given level.
+fn region_samples(world: &World) -> std::sync::Arc<Vec<Sample>> {
+    use std::sync::{Arc, Mutex};
+    type Cache = Option<((usize, usize), Arc<Vec<Sample>>)>;
+    static CACHE: Mutex<Cache> = Mutex::new(None);
+    let key = (world.mesh.len(), world.life.mesh.len());
+    let mut cache = CACHE.lock().expect("region sample cache");
+    if let Some((k, v)) = cache.as_ref()
+        && *k == key
+    {
+        return v.clone();
+    }
+    let regions = &world.life.mesh;
+    let v: Vec<Sample> = world
+        .mesh
+        .pos
+        .par_chunks(1024)
+        .flat_map_iter(|chunk| {
+            let mut hint = regions.nearest_fast(chunk[0]);
+            chunk
+                .iter()
+                .map(move |&p| {
+                    let (v, tri) = regions.locate(p, hint);
+                    hint = v;
+                    match tri {
+                        Some((t, w)) => Sample { tri: t, w: w.map(|x| x as f32) },
+                        None => Sample { tri: [v; 3], w: [1.0, 0.0, 0.0] },
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let v = Arc::new(v);
+    *cache = Some((key, v.clone()));
+    v
+}
+
 /// Coast layer colour: the coast type on the shore, dim land and sea away
 /// from it.
 fn coast_color(world: &World, i: usize, land: bool) -> [f64; 3] {
@@ -218,6 +325,7 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
     let ice_t = world.params.climate.ice_temp_c;
     let c = &world.climate;
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
+    let plants = if layer == Layer::Terrain { Some(plant_colours(world)) } else { None };
     (0..world.mesh.len())
         .into_par_iter()
         .map(|i| {
@@ -234,7 +342,13 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
                     } else if basin > world.params.lake_min_depth_m {
                         mix(SALT, LAKE, world.flow.lake_fraction[i].clamp(0.0, 1.0))
                     } else {
-                        let green = ramp(&LAND, e - sea);
+                        // Plants take the colour of the lineages living
+                        // there; high ground keeps its alpine tones.
+                        let alpine = ramp(&LAND, e - sea);
+                        let green = match plants.as_ref().expect("built for this layer")[i] {
+                            Some(p) => mix(p, alpine, smoothstep(1500.0, 3500.0, e - sea)),
+                            None => alpine,
+                        };
                         let dry = ramp(&DESERT, e - sea);
                         let t = c.vegetation[i].max(smoothstep(2800.0, 4000.0, e - sea));
                         mix(dry, green, t)
