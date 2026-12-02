@@ -50,3 +50,37 @@ fn shocks_stay_physical() {
         }
     }
 }
+
+/// Biomass of lineages with and without multicellularity.
+fn complex_and_simple(w: &World) -> (f64, f64) {
+    use sim::evolution::innov::MULTICELLULAR;
+    let of = |complex: bool| w.life.lineages.iter().filter(|l| l.has(MULTICELLULAR) == complex).map(|l| l.biomass).sum::<f64>();
+    (of(true), of(false))
+}
+
+#[test]
+fn big_strikes_hit_life_small_ones_barely() {
+    // Applied directly, so nothing else in a step muddies the numbers.
+    let p = Params::default().impacts;
+    let w0 = base();
+    let at = w0.mesh.pos[(0..w0.mesh.len()).find(|&i| w0.elevation[i] > 300.0).expect("land")];
+
+    let mut big = w0.clone();
+    let (c0, s0) = complex_and_simple(&big);
+    let lost = big.life.impact(at, 50.0, false, 0.3, &p);
+    let (c1, s1) = complex_and_simple(&big);
+    assert!(lost > 0.5, "a 50 km strike takes most life: lost {:.0} %", lost * 100.0);
+    assert!(c0 == 0.0 || c1 < 0.05 * c0, "complex life is nearly gone: {c0:.4} → {c1:.4}");
+    assert!(s1 > 0.3 * s0, "microbes ride it out: {s0:.4} → {s1:.4}");
+    assert!(big.life.events.last().is_some_and(|e| e.text.contains("50 km")), "the strike is logged");
+
+    let mut small = w0.clone();
+    let lost = small.life.impact(at, 5.0, false, 0.02, &p);
+    assert!(lost < 0.15, "a 5 km strike is a local disaster, not a global one: lost {:.0} %", lost * 100.0);
+
+    // Ground zero is emptied.
+    let r = small.life.region_of(at);
+    let left: f32 = small.life.lineages.iter().map(|l| l.pop[r]).sum();
+    let had: f32 = w0.life.lineages.iter().map(|l| l.pop[r]).sum();
+    assert!(left < 0.1 * had.max(1e-9), "ground zero: {had:.3} → {left:.3}");
+}

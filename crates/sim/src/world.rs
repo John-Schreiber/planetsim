@@ -647,6 +647,10 @@ impl World {
         for imp in &arrived {
             if !imp.airburst {
                 impacts::apply_crater(&self.mesh, &mut self.elevation, &self.params.impacts, imp, self.params.radius_m);
+                // Life near the strike and, by its size, worldwide.
+                let ip = &self.params.impacts;
+                let rim = 0.5 * ip.crater_ratio * imp.diameter_km * 1000.0 / self.params.radius_m;
+                self.life.impact(imp.pos, imp.diameter_km, imp.comet, rim * ip.local_kill_radii, ip);
             }
             self.delivered_water_m3 += imp.water_m3;
             self.impact_dust_kg += imp.mass_kg * self.params.impacts.dust_mass_ratio;

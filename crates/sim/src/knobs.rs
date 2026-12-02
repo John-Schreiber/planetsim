@@ -238,6 +238,11 @@ knobs! {
     "planet.impact_dust": impacts.dust_mass_ratio, "", [0.0, 1000.0], Planet, "Dust lofted per kg of impactor.";
     "atmosphere.impact_dust_residence": impacts.dust_residence_yr, "yr", [0.0, 1000.0], Atmosphere, "Time impact dust stays aloft.";
     "surface.asteroid_density": impacts.asteroid_density_kg_m3, "kg/m³", [500.0, 10000.0], Surface, "Bulk density of asteroids.";
+    "life.impact_local_kill": impacts.local_kill, "", [0.0, 1.0], Life, "Share of life killed at ground zero of a strike.";
+    "life.impact_local_radii": impacts.local_kill_radii, "", [0.0, 20.0], Life, "Reach of a strike's local kill, in crater radii.";
+    "life.impact_extinction_size": impacts.extinction_diameter_km, "km", [0.1, 1000.0], Life, "Impactor size that kills 63 % of exposed life worldwide.";
+    "life.impact_vent_survival": impacts.vent_survival, "", [0.0, 1.0], Life, "Share of vent chemotrophs spared a strike's global die-off.";
+    "life.impact_microbe_survival": impacts.microbe_survival, "", [0.0, 1.0], Life, "Share of single-celled life spared a strike's global die-off.";
     "interior.keel_drag": tectonics.keel_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a fully continental plate.";
     "interior.collision_drag": tectonics.collision_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a plate whose whole edge is in continental collision.";
     "interior.plate_relaxation": tectonics.plate_relaxation_myr, "Myr", [0.01, 1000.0], Interior, "Time for plate speed to follow its forces.";

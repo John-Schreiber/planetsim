@@ -36,6 +36,17 @@ pub struct ImpactParams {
     pub dust_mass_ratio: f64,
     /// Time impact dust stays aloft.
     pub dust_residence_yr: f64,
+    /// Life killed near a strike: share lost at ground zero, out to this
+    /// many crater radii (fireball, ejecta blanket), tapering to the edge.
+    pub local_kill: f64,
+    pub local_kill_radii: f64,
+    /// Impactor size whose global die-off is 1 − 1/e (63 %) of exposed
+    /// life; the share scales with energy, 1 − exp(−(D / this)³).
+    pub extinction_diameter_km: f64,
+    /// Shares spared of the global die-off: vent chemotrophs (sheltered,
+    /// fed from below) and single-celled life (fast, numerous, dormant).
+    pub vent_survival: f64,
+    pub microbe_survival: f64,
 }
 
 impl Default for ImpactParams {
@@ -56,7 +67,21 @@ impl Default for ImpactParams {
             shielding_km_per_bar: 0.05,
             dust_mass_ratio: 5.0,
             dust_residence_yr: 2.0,
+            local_kill: 0.98,
+            local_kill_radii: 4.0,
+            extinction_diameter_km: 12.0,
+            vent_survival: 0.9,
+            microbe_survival: 0.6,
         }
+    }
+}
+
+impl ImpactParams {
+    /// Share of exposed life an impact of `diameter_km` kills worldwide
+    /// (before each lineage's survival), by impact energy ∝ D³.
+    pub fn global_kill(&self, diameter_km: f64) -> f64 {
+        let x = diameter_km / self.extinction_diameter_km.max(1e-6);
+        1.0 - (-x * x * x).exp_d()
     }
 }
 
