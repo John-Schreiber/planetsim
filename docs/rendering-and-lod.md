@@ -409,6 +409,10 @@ Target: 2–3× faster than 217 s per 6 Myr at 512².
 size, spacing)`. It projects a local tangent-plane grid and fills each node
 by interpolating the global cells:
 - elevation, plus uplift (`World::uplift`, `dynamic_topo`);
+- one-shot player edits: `World::reshape` (branch `interact`) changes
+  elevation and crust thickness at once, with no rate. A running patch
+  must notice the jump and add the same offset, blended out over its own
+  grid, so the player's edit shows up locally too;
 - runoff from the climate's precipitation and evaporation;
 - sea level;
 - **river inflows**: global cells on the patch edge whose drainage goes
@@ -448,10 +452,14 @@ patch ships without a snapshot format change.
   thickness, colour, dip, fold) in a small storage buffer. The shader
   colours walls by height exactly as the example's 3D view does, so cliffs
   show the real strata.
-- **Shared code:** this touches `globe.wgsl` and the GPU field path
-  (item 14), which another session is building. Agree on the buffer layout
-  first, then add the patch as a separate material, not a change to the
-  globe mesh.
+- **Shared code:** the GPU field path (item 14) landed in 45d3eb6. The
+  per-cell record is 9 u32 words, documented on `prep::pack_cells`
+  (`app/src/prep.rs`). Keyframes sit in 5 slots of one `ShaderBuffer`
+  (`Globe::cells`), and the blend slots and weights are in `GlobeUniform`.
+  The vertex shader is `app/assets/shaders/globe_vertex.wesl`. The patch
+  tile can bind the same buffer and uniform for its edge blend, and adds
+  its own material and layer-table buffer. Check with the owner of that
+  path before changing it.
 
 **5. Play and UI.**
 - A "Geology" map layer.
@@ -466,6 +474,34 @@ patch ships without a snapshot format change.
 - tier 1's real layer stacks and metamorphism, replacing the derived
   columns;
 - GPU routing and erosion if CPU speed stays the limit.
+
+**What the rock-layer design (tier 1) must provide for the patch.** Settle
+these while designing the layer stack, so the patch can drop its derived
+columns without rework:
+- **A point query.** Rock at (position in the rest frame, depth below the
+  current surface), interpolated between neighbouring cells, and
+  deterministic. The patch, the cross-section tool and the wall shader all
+  call it.
+- **A per-layer geometry, not just per column.** Thickness plus dip and
+  strike, or fold parameters, for each layer, recorded when it was
+  deformed. Layers laid down afterwards stay flat, which gives angular
+  unconformities.
+- **A material table of erosion properties.** For each material: K
+  multiplier, steepest stable slope Sc, cliff retreat speed, diffusivity,
+  weathering rate and colour. These are the patch's `Props`, kept as knobs
+  (`rock.<material>.*`). The global sim uses K and weathering; the patch
+  uses all of them.
+- **Metamorphic grade per layer** (peak pressure and temperature), with the
+  material changing once a threshold is passed (shale → slate → schist …).
+  Strength follows the new material.
+- **Intrusions as compact descriptors** (granite body seed, size and age;
+  dike direction), so the patch and shader can generate them below cell
+  size rather than storing them.
+- **A small size.** About 8–16 layers per cell, merging similar neighbours,
+  so it fits in snapshots and in a GPU layer-table buffer for the patch's
+  wall shading.
+- **One-shot edits** (impacts, `World::reshape`) remove or add layers at
+  the top, so craters expose deeper rock.
 
 **Order and size:**
 - 1 and 2 are sim-only, testable headless, and low risk.
