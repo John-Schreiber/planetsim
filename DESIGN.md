@@ -2002,16 +2002,28 @@ built* in their sections and are not repeated here.
 17a. **Units: a consistency pass, then units as types.** Names and units
     drift. `ClimateParams::co2_ppm` holds a CO2 *partial pressure* in µbar
     (it is added to surface pressure in bar), so "ppm" is the wrong unit.
-    First, a pass over `crates/sim`: every quantity gets a name and doc unit
-    that match what the code does (`co2_ppm` → `co2_ubar` or a pressure
-    type), and per-cell/per-step/per-Myr rates are made explicit. Then
-    adopt a real units library with dimensions in the type system (`uom`
-    is the usual Rust choice), so mixing a pressure with a mixing ratio, or
-    a rate per year with one per Myr, fails to compile. Watch two things:
-    determinism (DetMath `exp_d`/`powf_d` must take raw values, so unwrap
-    at the call site), and the snapshot format and knob table (store plain
-    SI values; bump `FORMAT` if field types change). Start with
-    climate/geochem, where the bug was found.
+    Three layers, decided 2026-12-01:
+    1. **Consistency pass** over `crates/sim`: every quantity gets a name
+       and doc unit that match what the code does (`co2_ppm` → µbar), and
+       per-cell/per-step/per-Myr rates are made explicit. Start with
+       climate/geochem, where the bug was found.
+    2. **`uom` in the core** (compile-time dimensions): typed quantities in
+       `Params`, `World` fields and the climate/geochem code, so mixing a
+       pressure with a mixing ratio, or a rate per year with one per Myr,
+       fails to compile. Unwrap to raw values at DetMath call sites
+       (`exp_d`/`powf_d`). Snapshots store plain SI values; bump `FORMAT`
+       if field types change.
+    3. **`iridium-units` at the edges** (runtime units, parsing): knob
+       units become checked units instead of label strings; scenario files
+       and knob overrides may give values with units (`co2 = "400 µbar"`,
+       `plume_rate = "0.05 /Myr"`), checked and converted to SI once at
+       load; the UI auto-scales for display (`3.2e7 yr` → `32 Myr`). Not in
+       hot loops or the sim's arithmetic: it checks dimensions at run time,
+       carries a unit per value, and scales composite units with platform
+       `powf`. Guard: convert to plain SI `f64` at load, and test that a
+       scenario loads to identical bits on Windows and Linux. A test checks
+       each knob's runtime unit against its `uom` type. (Reviewed v0.2.1:
+       MIT, depends only on `thiserror`, Rust ≥ 1.94.)
 17. **Cross-platform check as a habit.** `scripts/crossplatform.ps1` is
     manual. Hash `World::snapshot_bytes()` instead of comparing printed
     output, and run it before pushes (a git hook or a scheduled run on the
