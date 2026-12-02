@@ -63,6 +63,14 @@ struct Globe {
     weights: vec4<f32>,
     relief: vec4<f32>,
     cells: vec4<u32>,
+    // Player effects and brush ring (interact.rs); impacts: xyz direction,
+    // w seconds since landing; impact_info: x size (radii), y comet,
+    // z plume; cursor: xyz direction, w radius; cursor_params: x ring
+    // opacity, y +1 raise / −1 lower, z time (s).
+    impacts: array<vec4<f32>, 8>,
+    impact_info: array<vec4<f32>, 8>,
+    cursor: vec4<f32>,
+    cursor_params: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
@@ -116,6 +124,86 @@ fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
         freq *= 2.07;
     }
     return sum;
+}
+
+// ------------------------------------------------------- player effects
+
+// Strikes, plumes and the brush ring (app/src/interact.rs), drawn as light
+// on top of the shaded surface, day or night; the brightest parts exceed 1
+// and bloom. Distances are chords on the unit sphere (≈ angles here).
+//
+// A strike: a glow under the falling bolide, then a flash, a shockwave
+// ring racing out over the ejecta blanket, a dust pall that fades, and melt
+// cooling in the crater, cracked by noise into crust and lava.
+// A plume: rings of heat welling outward from the spot, fading over ~14 s.
+fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32> {
+    var rgb = rgb_in;
+    for (var i = 0; i < 8; i = i + 1) {
+        let e = g.impacts[i];
+        let age = e.w;
+        if (age < -1.0 || age > 14.0) {
+            continue;
+        }
+        let info = g.impact_info[i];
+        let r = max(info.x, 1e-4);
+        let dist = length(up - normalize(e.xyz));
+        let x = dist / r;
+        if (x > 12.0) {
+            continue;
+        }
+        if (info.z > 0.5) {
+            // Plume: heat welling up in outward-moving rings.
+            let on = smoothstep(0.0, 1.5, age) * (1.0 - smoothstep(6.0, 14.0, age));
+            let reach = 0.4 + 0.6 * smoothstep(0.0, 4.0, age);
+            let body = exp(-x * x / (reach * reach) * 2.0);
+            let rings = 0.55 + 0.45 * sin(age * 3.0 - x * 9.0);
+            let heat = body * rings * on;
+            rgb += (vec3<f32>(1.0, 0.25, 0.04) * heat + vec3<f32>(1.0, 0.7, 0.3) * heat * heat * heat) * 2.2;
+            continue;
+        }
+        let hot = select(vec3<f32>(1.0, 0.85, 0.6), vec3<f32>(0.7, 0.85, 1.0), info.y > 0.5);
+        if (age < 0.0) {
+            // The bolide's light on the ground as it comes in.
+            let near = 1.0 + age; // 0 → 1 over the fall
+            rgb += hot * near * near * 0.8 * exp(-x * x * 0.3);
+            continue;
+        }
+        // Flash: blinding, then gone in about a second.
+        let flash = exp(-age * 3.0) * exp(-x * x * 0.4);
+        rgb += hot * flash * 8.0;
+        // Shockwave: a bright front racing out, widening and fading.
+        let front = 1.0 + 5.0 * sqrt(age);
+        let width = 0.25 + 0.35 * age;
+        let ring = exp(-pow((x - front) / width, 2.0)) * exp(-age * 0.9);
+        rgb += vec3<f32>(1.0, 0.9, 0.75) * ring * 1.6;
+        // Dust pall behind the front, settling over ~10 s; the ejecta
+        // blanket (out to three radii) darkest.
+        let pall = (1.0 - smoothstep(front - width, front, x)) * exp(-age / 6.0);
+        let blanket = (1.0 - smoothstep(1.0, 3.0, x)) * exp(-age / 9.0);
+        rgb *= 1.0 - 0.45 * max(pall * 0.6, blanket);
+        // Melt sheet in the crater: crusting over as it cools.
+        if (x < 1.1) {
+            let q = up * 900.0;
+            let cracks = 0.6 * vnoise(q) + 0.4 * vnoise(q * 2.3 + vec3<f32>(3.1));
+            let cool = exp(-age / 4.0);
+            let fill = 1.0 - smoothstep(0.85, 1.1, x);
+            let melt = fill * smoothstep(0.85 - 0.6 * cool, 1.0 - 0.3 * cool, cracks + 0.25 * cool);
+            rgb += (vec3<f32>(1.0, 0.28, 0.04) * melt + vec3<f32>(1.0, 0.75, 0.4) * melt * cool) * 3.0 * (0.3 + 0.7 * cool);
+        }
+    }
+    // Brush ring: white idle, warm when raising, blue when lowering.
+    let c = g.cursor;
+    if (c.w > 0.0 && g.cursor_params.x > 0.0) {
+        let dist = length(up - c.xyz);
+        let w = max(footprint * 1.5, c.w * 0.015);
+        let ring = exp(-pow((dist - c.w) / w, 2.0));
+        let mode = g.cursor_params.y;
+        let tint = select(select(vec3<f32>(0.9, 0.95, 1.0), vec3<f32>(1.0, 0.75, 0.3), mode > 0.5), vec3<f32>(0.3, 0.6, 1.0), mode < -0.5);
+        // A soft pulse fills the brush while it works.
+        let inside = (1.0 - smoothstep(0.0, c.w, dist)) * abs(mode) * (0.08 + 0.05 * sin(g.cursor_params.z * 8.0));
+        rgb = mix(rgb, tint, clamp((ring * 0.7 + inside) * g.cursor_params.x, 0.0, 1.0));
+    }
+    return rgb;
 }
 
 // ------------------------------------------------------------ shading
@@ -326,6 +414,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         rgb += vec3<f32>(1.0, 0.72, 0.38) * lit * 1.6 * night;
     }
     rgb = weather(rgb, in.climate, up, east, north, s, footprint);
+    rgb = player_effects(rgb, up, footprint);
     return vec4<f32>(rgb, 1.0);
 }
 

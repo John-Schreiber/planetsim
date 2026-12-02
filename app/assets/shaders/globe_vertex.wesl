@@ -26,6 +26,14 @@ struct Globe {
     relief: vec4<f32>,
     // x: cells per slot.
     cells: vec4<u32>,
+    // Player effects and brush ring (interact.rs); impacts: xyz direction,
+    // w seconds since landing; impact_info: x size (radii), y comet,
+    // z plume; cursor: xyz direction, w radius; cursor_params: x ring
+    // opacity, y +1 raise / −1 lower, z time (s).
+    impacts: array<vec4<f32>, 8>,
+    impact_info: array<vec4<f32>, 8>,
+    cursor: vec4<f32>,
+    cursor_params: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;

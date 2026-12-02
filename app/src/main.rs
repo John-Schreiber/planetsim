@@ -15,7 +15,9 @@
 //!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
 //!   P plume rate · W ocean water · B bombardment rate · V mantle vigor ·
 //!   N nitrogen (air pressure)
-//!   I: a 50 km impact somewhere (Shift: a comet)
+//!   I: a 50 km impact at the cursor (Shift: a comet) · Y: meteor shower
+//!   U (hold): raise ground under the cursor (Shift: lower) · , .: brush size
+//!   G: mantle plume (hotspot) under the cursor
 //!   - =: relief exaggeration · Backspace: restart (keeps knobs) · Enter: new seed
 //!   L: new planet with the next starting biosphere (lifeless, primordial, modern)
 
@@ -32,6 +34,8 @@ mod fauna;
 mod fan;
 mod globe;
 mod mapview;
+mod interact;
+mod pick;
 mod simthread;
 mod smooth;
 mod telemetry;
@@ -77,7 +81,9 @@ save in saves/), F9 loads the quick save, F3 opens the next scenario.
 Environment:
   PLANETSIM_NOVSYNC=1   render without vsync (profiling)
   PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)
-  PLANETSIM_MAP=1       start on the flat map (M toggles it)";
+  PLANETSIM_MAP=1       start on the flat map (M toggles it)
+  PLANETSIM_DEMO=1      try the player's tools at the screen centre, save
+                        screenshots to out/demo-*.png, then quit";
 
 /// Parse the command line into how the planet starts and the mesh level the
 /// view is built for (a save or scenario carries its own level).
@@ -164,6 +170,8 @@ fn main() {
         .add_systems(Last, cap_frame_rate)
         .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
         .init_resource::<ui::Latest>()
+        .init_resource::<pick::CursorHit>()
+        .init_resource::<interact::Interact>()
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
@@ -177,10 +185,15 @@ fn main() {
                 advance_day,
                 mapview::update_map,
                 orbit_camera,
+                pick::update_cursor,
+                interact::interact_controls,
+                interact::demo,
                 apply_frame,
                 reshape_globe,
                 effects::update_atmosphere,
                 effects::update_globe_material,
+                interact::update_shader,
+                interact::draw_bolides,
                 moon::update_moon,
                 effects::update_flow,
                 fauna::update_fauna,
@@ -348,10 +361,7 @@ fn controls(
     if keys.just_pressed(KeyCode::KeyL) {
         send(Command::CycleLife);
     }
-    // I: a 50 km asteroid somewhere; Shift+I: a 50 km comet.
-    if keys.just_pressed(KeyCode::KeyI) {
-        send(Command::Strike(50.0, lower));
-    }
+    // I, M, U, G and the brush keys: see interact.rs.
     for (key, layer) in [
         (KeyCode::Digit1, Layer::Terrain),
         (KeyCode::Digit2, Layer::Precipitation),

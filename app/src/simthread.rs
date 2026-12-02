@@ -26,8 +26,14 @@ pub(crate) enum Command {
     Knob(&'static str, KnobOp),
     /// Rebuild the planet with the current knobs; `true` = new seed.
     Restart(bool),
-    /// One impact now at a random place: diameter in km, comet or not.
-    Strike(f64, bool),
+    /// One impact next step: where (sim coordinates; None = a random
+    /// place), diameter in km, comet or not.
+    Strike(Option<[f64; 3]>, f64, bool),
+    /// Raise (+) or lower (−) the ground around a place: centre, radius m,
+    /// height change at the centre m (`World::reshape`).
+    Reshape([f64; 3], f64, f64),
+    /// Start a mantle plume (hotspot) under a place, with a strength.
+    Plume([f64; 3], f64),
     /// Cycle the starting biosphere and start a new planet.
     CycleLife,
     /// Draw the tree of life into each frame.
@@ -413,7 +419,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             world = fresh_world(world.mesh.level, seed, world.params.clone());
                             (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
-                        Command::Strike(d, comet) => world.strike(None, d, comet),
+                        Command::Strike(pos, d, comet) => world.strike(pos, d, comet),
+                        Command::Reshape(pos, radius_m, dh) => {
+                            world.reshape(pos, radius_m, dh);
+                        }
+                        Command::Plume(pos, strength) => world.add_plume(pos, strength),
                         Command::ShowTree(on) => show_tree = on,
                         Command::Save(named) => {
                             let dir = repo_dir("saves");

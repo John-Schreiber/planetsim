@@ -147,7 +147,20 @@ pub struct GlobeUniform {
     pub relief: Vec4,
     /// x cells per keyframe slot.
     pub cells: UVec4,
+    /// Player effects (see `interact.rs`): xyz direction (Bevy), w seconds
+    /// since it landed (negative while the bolide falls; far negative =
+    /// unused slot).
+    pub impacts: [Vec4; IMPACT_SLOTS],
+    /// Per effect: x size (planet radii), y 1 for a comet, z 1 for a plume.
+    pub impact_info: [Vec4; IMPACT_SLOTS],
+    /// Brush ring: xyz direction, w radius (planet radii; 0 hidden).
+    pub cursor: Vec4,
+    /// x ring opacity, y +1 raising / −1 lowering / 0 idle, z app time (s).
+    pub cursor_params: Vec4,
 }
+
+/// Player effects the globe shader animates at once.
+pub const IMPACT_SLOTS: usize = 8;
 
 /// The planet surface: simulation colours plus per-pixel fractal detail.
 /// Vertices come from per-cell keyframe data in `cells` (see
@@ -173,6 +186,10 @@ impl GlobeMaterial {
                 weights: Vec4::ZERO,
                 relief: Vec4::new(0.0, 0.0, 0.0, map_offset),
                 cells: UVec4::ZERO,
+                impacts: [Vec4::new(0.0, 1.0, 0.0, -1.0e4); IMPACT_SLOTS],
+                impact_info: [Vec4::ZERO; IMPACT_SLOTS],
+                cursor: Vec4::ZERO,
+                cursor_params: Vec4::ZERO,
             },
             cells,
         }

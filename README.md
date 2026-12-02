@@ -83,7 +83,11 @@ Press **H** in the window to show or hide the key list.
 
 | Key | Action |
 |-----|--------|
-| I | a 50 km asteroid impact somewhere (Shift+I: a comet) |
+| I | a 50 km asteroid impact at the cursor, or anywhere if the cursor is off the planet (Shift+I: a comet) |
+| Y | a meteor shower around the cursor |
+| U (hold) | raise the ground under the cursor (Shift+U: lower it); the crust thickens to match, so it stays |
+| , . | brush size smaller / larger (100–3000 km) |
+| G | start a mantle plume (hotspot) under the cursor |
 | Backspace | restart this seed, keeping the knobs |
 | Enter | new planet with a new seed |
 | L | new planet with the next starting biosphere: lifeless, primordial, modern |

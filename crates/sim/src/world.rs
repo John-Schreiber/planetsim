@@ -939,6 +939,52 @@ impl World {
         self.pending_impacts.push(impacts::impact(&self.params.impacts, pos, diameter_km, comet, self.time_yr, pressure));
     }
 
+    /// The player's hand on the crust: raise (`dh_m` > 0) or lower the ground
+    /// around `center` by up to `dh_m`, tapering smoothly to nothing at
+    /// `radius_m`. The crust thickens or thins by the amount that floats at
+    /// the new height, so isostasy holds the change instead of undoing it;
+    /// erosion and the plates take it from there. Returns the cells touched.
+    pub fn reshape(&mut self, center: crate::mesh::V3, radius_m: f64, dh_m: f64) -> usize {
+        let tp = &self.params.tectonics;
+        let sea = self.params.sea_level_m;
+        let reach = (radius_m / self.params.radius_m).min(std::f64::consts::PI);
+        let cos_reach = reach.cos_d();
+        let mut touched = 0;
+        for (i, &q) in self.mesh.pos.iter().enumerate() {
+            let c = crate::mesh::dot(q, center);
+            if c <= cos_reach {
+                continue;
+            }
+            let x = c.clamp(-1.0, 1.0).acos_d() / reach;
+            // Smooth bump: 1 at the centre, flat-topped, 0 with zero slope at the edge.
+            let w = 0.5 * (1.0 + (std::f64::consts::PI * x).cos_d());
+            let cont = self.plates.continental[i];
+            let h = self.elevation[i];
+            let dh = dh_m * w;
+            let dt = tp.thickness_for(h + dh, cont, sea) - tp.thickness_for(h, cont, sea);
+            self.plates.thickness_m[i] = (self.plates.thickness_m[i] + dt).max(0.0);
+            self.elevation[i] = h + dh;
+            touched += 1;
+        }
+        touched
+    }
+
+    /// Start a mantle plume (a hotspot) under `pos`: a swell, a burst of
+    /// flood basalt from its head, then a long-lived volcanic track as the
+    /// plate slides over it. Takes effect at the next plate step.
+    pub fn add_plume(&mut self, pos: crate::mesh::V3, strength: f64) {
+        let tp = &self.params.tectonics;
+        let side = if pos[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+        let drift_axis = crate::mesh::normalize(crate::mesh::cross(pos, side));
+        self.plates.plumes.push(crate::tectonics::Plume {
+            pos: crate::mesh::normalize(pos),
+            age_myr: 0.0,
+            lifetime_myr: tp.plume_lifetime_myr,
+            strength,
+            drift_axis,
+        });
+    }
+
     /// Water in the oceans now, m³.
     pub fn ocean_water_m3(&self) -> f64 {
         let g = &self.geochem;
