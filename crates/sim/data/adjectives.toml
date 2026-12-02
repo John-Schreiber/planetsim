@@ -1,0 +1,4669 @@
+# Latin descriptive adjectives for species epithets and field-guide prose.
+#
+# See DESIGN.md, "Planned: scientific names, milestones and an interactive
+# tree", part 2. Provenance and licence notes: data/README.md.
+# Checked by crates/sim/tests/adjectives.rs.
+#
+# Schema
+# ------
+# [sources.<id>]   one table per source cited in `src`:
+#   citation, url, licence           (all strings)
+#
+# [[adj]]          one per adjective:
+#   group    texture | shape | colour | size | abundance | place |
+#            substrate | climate | habit     (the sim trait it expresses)
+#   m, f, n  nominative singular, masculine / feminine / neuter, written out
+#            in full so the namer never inflects at runtime. Pick the form
+#            matching the genus gender (-ella f., -phyton n., -odon m., ...).
+#   decl     inflection class, used only to check the forms:
+#              "1-2"       -us/-a/-um, or -er/-(e)ra/-(e)rum (ruber, asper)
+#              "3-two"     -is/-is/-e                  (vulgaris, borealis)
+#              "3-three"   -er/-ris/-re                (celer, volucer)
+#              "3-comp"    comparative -or/-or/-us     (minor, major)
+#              "3-one"     one ending for all genders  (vorax, volans)
+#              "invariant" noun in apposition, never agrees
+#                          (fossor, faber, saxicola, cavernicola)
+#   english  optional: anglicised descriptive form for prose ("rugose")
+#   gloss    short plain-English meaning (written for this file)
+#   scale    optional, 0..1: position on the group's axis, so a trait value
+#            can pick a word:
+#              texture   0 smooth/naked/soft  -> 1 rough/spiny/armoured
+#              colour    0 dark               -> 1 light   (lightness)
+#              size      0 tiny               -> 1 giant
+#              abundance 0 rare               -> 1 everywhere
+#              climate   0 cold               -> 1 hot  (moisture words unscaled)
+#   hue      optional, degrees 0..360, for chromatic colours
+#   use      ["bot"], ["zoo"] or both: the register (Earth's botanical or
+#            zoological usage) the word belongs to. It is a soft weight, never
+#            a filter: the world has no kingdoms (photosynthetic animals,
+#            mobile plants, shelled plants are all possible), so the namer
+#            weights registers by each lineage's own traits (see DESIGN.md,
+#            "No kingdoms").
+#            Derived from which glossaries attest it (bot: lindley1849,
+#            jackson1900, jackson1928; zoo: kirbyspence1826, woodward1868,
+#            coues1884). Lines marked "# use: editorial" are attested only in
+#            the Latin dictionary (or not at all), and `use` was assigned
+#            by meaning.
+#   src      source ids (keys of [sources]) whose text contains the word in
+#            any of its Latin forms or its anglicised form. "formed" means a
+#            regular compound not found in the sources (see its entry).
+#
+# Extending: the same schema (sources table + an array of tables with forms,
+# gloss, scale, use, src) is meant for sibling lexicons, e.g. geology.toml
+# for rocks, landforms and strata, with its own `group` names.
+
+[sources.lindley1849]
+citation = "John Lindley, The Elements of Botany, structural, physiological, systematical, and medical ... with a glossary of technical terms. 6th ed. London: Bradbury & Evans, 1849. (Part II: Glossary of the principal English, Latin and Latinized technical terms employed in botany.)"
+url = "https://archive.org/details/b29337975"
+licence = "public domain (published 1849; author died 1865)"
+
+[sources.jackson1900]
+citation = "Benjamin Daydon Jackson, A Glossary of Botanic Terms with their Derivation and Accent. London: Duckworth & Co.; Philadelphia: J. B. Lippincott, 1900."
+url = "https://archive.org/details/glossaryofbotani00jack"
+licence = "public domain (published 1900; author died 1927)"
+
+[sources.jackson1928]
+citation = "Benjamin Daydon Jackson, A Glossary of Botanic Terms with their Derivation and Accent. 4th ed., revised and enlarged. London: Duckworth; Philadelphia: J. B. Lippincott, 1928."
+url = "https://archive.org/details/glossaryofbotani1928jack"
+licence = "public domain (author died 1927, so life+70 expired 1998; US publication 1928, public domain since 2024)"
+
+[sources.kirbyspence1826]
+citation = "William Kirby and William Spence, An Introduction to Entomology: or Elements of the Natural History of Insects. Vol. IV. London: Longman, Rees, Orme, Brown, and Green, 1826. (Includes 'Orismology, or Explanation of Terms', pp. 257-354.)"
+url = "https://archive.org/details/b33487339_0004"
+licence = "public domain (published 1826; authors died 1850 and 1860)"
+
+[sources.woodward1868]
+citation = "S. P. Woodward, A Manual of the Mollusca: a treatise of recent and fossil shells. 2nd ed., with an appendix by Ralph Tate. London: Virtue & Co., 1868."
+url = "https://archive.org/details/manualofmolluscawood"
+licence = "public domain (published 1868; Woodward died 1865, Tate died 1901)"
+
+[sources.coues1884]
+citation = "Elliott Coues, Key to North American Birds. 2nd ed. Boston: Estes and Lauriat, 1884."
+url = "https://archive.org/details/keytonorthameric00coue_1"
+licence = "public domain (published 1884; author died 1899)"
+
+[sources.lewisshort1879]
+citation = "Charlton T. Lewis and Charles Short, A Latin Dictionary, founded on Andrews' edition of Freund's Latin dictionary. Oxford: Clarendon Press, 1879. (Used for classical Latin forms and genders; read from the page-scan OCR, not from any modern digitised edition.)"
+url = "https://archive.org/details/latindictionaryf00andr"
+licence = "public domain (published 1879; authors died 1904 and 1886)"
+
+[sources.formed]
+citation = "Not attested in the sources above: a regular Neo-Latin compound on the classical -cola pattern ('dweller in ...'), as in terricola, limicola, amnicola (lewisshort1879). Kept because DESIGN.md names it."
+url = ""
+licence = "n/a"
+
+# ======================================================================
+# texture
+# ======================================================================
+
+[[adj]]
+group = "texture"
+m = "glaber"
+f = "glabra"
+n = "glabrum"
+decl = "1-2"
+english = "glabrous"
+gloss = "smooth, hairless"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "laevis"
+f = "laevis"
+n = "laeve"
+decl = "3-two"
+gloss = "smooth"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "vitreus"
+f = "vitrea"
+n = "vitreum"
+decl = "1-2"
+english = "vitreous"
+gloss = "glassy"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["jackson1900", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "nitidus"
+f = "nitida"
+n = "nitidum"
+decl = "1-2"
+gloss = "glossy"
+scale = 0.05
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "lucidus"
+f = "lucida"
+n = "lucidum"
+decl = "1-2"
+gloss = "shining"
+scale = 0.05
+use = ["bot", "zoo"]
+src = ["jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "lubricus"
+f = "lubrica"
+n = "lubricum"
+decl = "1-2"
+gloss = "slippery"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["jackson1900", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "glutinosus"
+f = "glutinosa"
+n = "glutinosum"
+decl = "1-2"
+english = "glutinous"
+gloss = "gluey"
+scale = 0.08
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "membranaceus"
+f = "membranacea"
+n = "membranaceum"
+decl = "1-2"
+english = "membranous"
+gloss = "thin and skin-like"
+scale = 0.1
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "carnosus"
+f = "carnosa"
+n = "carnosum"
+decl = "1-2"
+english = "carnose"
+gloss = "fleshy"
+scale = 0.15
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "pruinosus"
+f = "pruinosa"
+n = "pruinosum"
+decl = "1-2"
+english = "pruinose"
+gloss = "frosted with bloom"
+scale = 0.15
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "farinosus"
+f = "farinosa"
+n = "farinosum"
+decl = "1-2"
+english = "farinose"
+gloss = "mealy"
+scale = 0.25
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "sericeus"
+f = "sericea"
+n = "sericeum"
+decl = "1-2"
+english = "sericeous"
+gloss = "silky"
+scale = 0.2
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "pubescens"
+f = "pubescens"
+n = "pubescens"
+decl = "3-one"
+english = "pubescent"
+gloss = "downy"
+scale = 0.25
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "velutinus"
+f = "velutina"
+n = "velutinum"
+decl = "1-2"
+english = "velutinous"
+gloss = "velvety"
+scale = 0.3
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "texture"
+m = "ciliatus"
+f = "ciliata"
+n = "ciliatum"
+decl = "1-2"
+english = "ciliate"
+gloss = "fringed with hairs"
+scale = 0.3
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "texture"
+m = "tomentosus"
+f = "tomentosa"
+n = "tomentosum"
+decl = "1-2"
+english = "tomentose"
+gloss = "felted"
+scale = 0.35
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826"]
+
+[[adj]]
+group = "texture"
+m = "lanatus"
+f = "lanata"
+n = "lanatum"
+decl = "1-2"
+english = "lanate"
+gloss = "woolly"
+scale = 0.35
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "coriaceus"
+f = "coriacea"
+n = "coriaceum"
+decl = "1-2"
+english = "coriaceous"
+gloss = "leathery"
+scale = 0.4
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "pilosus"
+f = "pilosa"
+n = "pilosum"
+decl = "1-2"
+english = "pilose"
+gloss = "hairy"
+scale = 0.4
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "striatus"
+f = "striata"
+n = "striatum"
+decl = "1-2"
+english = "striate"
+gloss = "finely lined"
+scale = 0.4
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "undulatus"
+f = "undulata"
+n = "undulatum"
+decl = "1-2"
+english = "undulate"
+gloss = "wavy"
+scale = 0.4
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "villosus"
+f = "villosa"
+n = "villosum"
+decl = "1-2"
+english = "villous"
+gloss = "shaggy"
+scale = 0.45
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "barbatus"
+f = "barbata"
+n = "barbatum"
+decl = "1-2"
+english = "barbate"
+gloss = "bearded"
+scale = 0.45
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "reticulatus"
+f = "reticulata"
+n = "reticulatum"
+decl = "1-2"
+english = "reticulate"
+gloss = "net-patterned"
+scale = 0.45
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "hirsutus"
+f = "hirsuta"
+n = "hirsutum"
+decl = "1-2"
+english = "hirsute"
+gloss = "hairy"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "granulatus"
+f = "granulata"
+n = "granulatum"
+decl = "1-2"
+english = "granulate"
+gloss = "granular"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "texture"
+m = "plicatus"
+f = "plicata"
+n = "plicatum"
+decl = "1-2"
+english = "plicate"
+gloss = "pleated"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "crispus"
+f = "crispa"
+n = "crispum"
+decl = "1-2"
+gloss = "crisped, curled"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "lepidotus"
+f = "lepidota"
+n = "lepidotum"
+decl = "1-2"
+english = "lepidote"
+gloss = "scurfy-scaled"
+scale = 0.55
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928"]
+
+[[adj]]
+group = "texture"
+m = "strigosus"
+f = "strigosa"
+n = "strigosum"
+decl = "1-2"
+english = "strigose"
+gloss = "with stiff flat bristles"
+scale = 0.55
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "sulcatus"
+f = "sulcata"
+n = "sulcatum"
+decl = "1-2"
+english = "sulcate"
+gloss = "furrowed"
+scale = 0.55
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "costatus"
+f = "costata"
+n = "costatum"
+decl = "1-2"
+english = "costate"
+gloss = "ribbed"
+scale = 0.55
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "rugosus"
+f = "rugosa"
+n = "rugosum"
+decl = "1-2"
+english = "rugose"
+gloss = "wrinkled"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "hispidus"
+f = "hispida"
+n = "hispidum"
+decl = "1-2"
+english = "hispid"
+gloss = "bristly"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "setosus"
+f = "setosa"
+n = "setosum"
+decl = "1-2"
+english = "setose"
+gloss = "bristly"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "squamulosus"
+f = "squamulosa"
+n = "squamulosum"
+decl = "1-2"
+english = "squamulose"
+gloss = "finely scaly"
+scale = 0.6
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "texture"
+m = "lamellosus"
+f = "lamellosa"
+n = "lamellosum"
+decl = "1-2"
+english = "lamellose"
+gloss = "plated in layers"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868"]
+
+[[adj]]
+group = "texture"
+m = "lignosus"
+f = "lignosa"
+n = "lignosum"
+decl = "1-2"
+english = "ligneous"
+gloss = "woody"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "squamosus"
+f = "squamosa"
+n = "squamosum"
+decl = "1-2"
+english = "squamose"
+gloss = "scaly"
+scale = 0.7
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "scaber"
+f = "scabra"
+n = "scabrum"
+decl = "1-2"
+english = "scabrous"
+gloss = "rough to the touch"
+scale = 0.7
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "corneus"
+f = "cornea"
+n = "corneum"
+decl = "1-2"
+english = "corneous"
+gloss = "horny"
+scale = 0.7
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "asper"
+f = "aspera"
+n = "asperum"
+decl = "1-2"
+gloss = "rough"
+scale = 0.75
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "verrucosus"
+f = "verrucosa"
+n = "verrucosum"
+decl = "1-2"
+english = "verrucose"
+gloss = "warty"
+scale = 0.75
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "tuberculatus"
+f = "tuberculata"
+n = "tuberculatum"
+decl = "1-2"
+english = "tuberculate"
+gloss = "knobbly"
+scale = 0.75
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "texture"
+m = "spinulosus"
+f = "spinulosa"
+n = "spinulosum"
+decl = "1-2"
+english = "spinulose"
+gloss = "finely spiny"
+scale = 0.8
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868"]
+
+[[adj]]
+group = "texture"
+m = "muricatus"
+f = "muricata"
+n = "muricatum"
+decl = "1-2"
+english = "muricate"
+gloss = "rough with sharp points"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "aculeatus"
+f = "aculeata"
+n = "aculeatum"
+decl = "1-2"
+english = "aculeate"
+gloss = "prickly"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "echinatus"
+f = "echinata"
+n = "echinatum"
+decl = "1-2"
+english = "echinate"
+gloss = "hedgehog-spined"
+scale = 0.9
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "spinosus"
+f = "spinosa"
+n = "spinosum"
+decl = "1-2"
+english = "spinose"
+gloss = "spiny"
+scale = 0.9
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "armatus"
+f = "armata"
+n = "armatum"
+decl = "1-2"
+gloss = "armed"
+scale = 0.95
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "loricatus"
+f = "loricata"
+n = "loricatum"
+decl = "1-2"
+english = "loricate"
+gloss = "plated, armoured"
+scale = 0.95
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "cataphractus"
+f = "cataphracta"
+n = "cataphractum"
+decl = "1-2"
+gloss = "clad in mail"
+scale = 1.0
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "horridus"
+f = "horrida"
+n = "horridum"
+decl = "1-2"
+gloss = "bristling"
+scale = 1.0
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "nudus"
+f = "nuda"
+n = "nudum"
+decl = "1-2"
+gloss = "naked"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "inermis"
+f = "inermis"
+n = "inerme"
+decl = "3-two"
+gloss = "unarmed"
+scale = 0.05
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "pennatus"
+f = "pennata"
+n = "pennatum"
+decl = "1-2"
+english = "pennate"
+gloss = "feathered"
+scale = 0.3
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "squamatus"
+f = "squamata"
+n = "squamatum"
+decl = "1-2"
+english = "squamate"
+gloss = "covered in scales"
+scale = 0.65
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "imbricatus"
+f = "imbricata"
+n = "imbricatum"
+decl = "1-2"
+english = "imbricate"
+gloss = "tiled, overlapping"
+scale = 0.65
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "texture"
+m = "setiger"
+f = "setigera"
+n = "setigerum"
+decl = "1-2"
+english = "setigerous"
+gloss = "bristle-bearing"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "pustulatus"
+f = "pustulata"
+n = "pustulatum"
+decl = "1-2"
+english = "pustulate"
+gloss = "blistered"
+scale = 0.6
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "callosus"
+f = "callosa"
+n = "callosum"
+decl = "1-2"
+english = "callous"
+gloss = "hardened, callused"
+scale = 0.65
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "cartilagineus"
+f = "cartilaginea"
+n = "cartilagineum"
+decl = "1-2"
+english = "cartilaginous"
+gloss = "gristly"
+scale = 0.3
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "osseus"
+f = "ossea"
+n = "osseum"
+decl = "1-2"
+english = "osseous"
+gloss = "bony"
+scale = 0.8
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "texture"
+m = "testaceus"
+f = "testacea"
+n = "testaceum"
+decl = "1-2"
+english = "testaceous"
+gloss = "shelled"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+# ======================================================================
+# shape
+# ======================================================================
+
+[[adj]]
+group = "shape"
+m = "lanceolatus"
+f = "lanceolata"
+n = "lanceolatum"
+decl = "1-2"
+english = "lanceolate"
+gloss = "lance-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "linearis"
+f = "linearis"
+n = "lineare"
+decl = "3-two"
+english = "linear"
+gloss = "narrow, parallel-sided"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "ovatus"
+f = "ovata"
+n = "ovatum"
+decl = "1-2"
+english = "ovate"
+gloss = "egg-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "ovoideus"
+f = "ovoidea"
+n = "ovoideum"
+decl = "1-2"
+english = "ovoid"
+gloss = "egg-shaped, solid"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "ellipticus"
+f = "elliptica"
+n = "ellipticum"
+decl = "1-2"
+english = "elliptic"
+gloss = "elliptical"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "orbicularis"
+f = "orbicularis"
+n = "orbiculare"
+decl = "3-two"
+english = "orbicular"
+gloss = "disc-round"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "globosus"
+f = "globosa"
+n = "globosum"
+decl = "1-2"
+english = "globose"
+gloss = "spherical"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "cylindricus"
+f = "cylindrica"
+n = "cylindricum"
+decl = "1-2"
+english = "cylindrical"
+gloss = "cylindrical"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "conicus"
+f = "conica"
+n = "conicum"
+decl = "1-2"
+english = "conical"
+gloss = "cone-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "fusiformis"
+f = "fusiformis"
+n = "fusiforme"
+decl = "3-two"
+english = "fusiform"
+gloss = "spindle-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "filiformis"
+f = "filiformis"
+n = "filiforme"
+decl = "3-two"
+english = "filiform"
+gloss = "thread-like"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "cordatus"
+f = "cordata"
+n = "cordatum"
+decl = "1-2"
+english = "cordate"
+gloss = "heart-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "scutatus"
+f = "scutata"
+n = "scutatum"
+decl = "1-2"
+english = "scutate"
+gloss = "buckler-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "deltoideus"
+f = "deltoidea"
+n = "deltoideum"
+decl = "1-2"
+english = "deltoid"
+gloss = "triangular"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "shape"
+m = "falcatus"
+f = "falcata"
+n = "falcatum"
+decl = "1-2"
+english = "falcate"
+gloss = "sickle-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "lunatus"
+f = "lunata"
+n = "lunatum"
+decl = "1-2"
+english = "lunate"
+gloss = "crescent-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "clavatus"
+f = "clavata"
+n = "clavatum"
+decl = "1-2"
+english = "clavate"
+gloss = "club-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "capitatus"
+f = "capitata"
+n = "capitatum"
+decl = "1-2"
+english = "capitate"
+gloss = "knob-headed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "discoideus"
+f = "discoidea"
+n = "discoideum"
+decl = "1-2"
+english = "discoid"
+gloss = "disc-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868"]
+
+[[adj]]
+group = "shape"
+m = "tubulosus"
+f = "tubulosa"
+n = "tubulosum"
+decl = "1-2"
+english = "tubulose"
+gloss = "tubular"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826"]
+
+[[adj]]
+group = "shape"
+m = "flabellatus"
+f = "flabellata"
+n = "flabellatum"
+decl = "1-2"
+english = "flabellate"
+gloss = "fan-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826"]
+
+[[adj]]
+group = "shape"
+m = "radiatus"
+f = "radiata"
+n = "radiatum"
+decl = "1-2"
+english = "radiate"
+gloss = "rayed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "stellatus"
+f = "stellata"
+n = "stellatum"
+decl = "1-2"
+english = "stellate"
+gloss = "star-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "spiralis"
+f = "spiralis"
+n = "spirale"
+decl = "3-two"
+english = "spiral"
+gloss = "spiral"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "cochleatus"
+f = "cochleata"
+n = "cochleatum"
+decl = "1-2"
+english = "cochleate"
+gloss = "snail-coiled"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "tortuosus"
+f = "tortuosa"
+n = "tortuosum"
+decl = "1-2"
+english = "tortuous"
+gloss = "twisting"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "contortus"
+f = "contorta"
+n = "contortum"
+decl = "1-2"
+english = "contorted"
+gloss = "twisted"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "circinatus"
+f = "circinata"
+n = "circinatum"
+decl = "1-2"
+english = "circinate"
+gloss = "coiled like a crozier"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "ramosus"
+f = "ramosa"
+n = "ramosum"
+decl = "1-2"
+english = "ramose"
+gloss = "branching"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "digitatus"
+f = "digitata"
+n = "digitatum"
+decl = "1-2"
+english = "digitate"
+gloss = "finger-lobed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "palmatus"
+f = "palmata"
+n = "palmatum"
+decl = "1-2"
+english = "palmate"
+gloss = "hand-lobed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "pinnatus"
+f = "pinnata"
+n = "pinnatum"
+decl = "1-2"
+english = "pinnate"
+gloss = "feather-divided"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "pectinatus"
+f = "pectinata"
+n = "pectinatum"
+decl = "1-2"
+english = "pectinate"
+gloss = "comb-toothed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "plumosus"
+f = "plumosa"
+n = "plumosum"
+decl = "1-2"
+english = "plumose"
+gloss = "feathery"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "lobatus"
+f = "lobata"
+n = "lobatum"
+decl = "1-2"
+english = "lobate"
+gloss = "lobed"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "fimbriatus"
+f = "fimbriata"
+n = "fimbriatum"
+decl = "1-2"
+english = "fimbriate"
+gloss = "fringed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "dentatus"
+f = "dentata"
+n = "dentatum"
+decl = "1-2"
+english = "dentate"
+gloss = "toothed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "serratus"
+f = "serrata"
+n = "serratum"
+decl = "1-2"
+english = "serrate"
+gloss = "saw-toothed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "compressus"
+f = "compressa"
+n = "compressum"
+decl = "1-2"
+english = "compressed"
+gloss = "flattened sideways"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "inflatus"
+f = "inflata"
+n = "inflatum"
+decl = "1-2"
+english = "inflated"
+gloss = "bladder-swollen"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "ventricosus"
+f = "ventricosa"
+n = "ventricosum"
+decl = "1-2"
+english = "ventricose"
+gloss = "pot-bellied"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "shape"
+m = "gibbosus"
+f = "gibbosa"
+n = "gibbosum"
+decl = "1-2"
+english = "gibbous"
+gloss = "humped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "elongatus"
+f = "elongata"
+n = "elongatum"
+decl = "1-2"
+english = "elongate"
+gloss = "drawn out"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "gracilis"
+f = "gracilis"
+n = "gracile"
+decl = "3-two"
+gloss = "slender"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "tenuis"
+f = "tenuis"
+n = "tenue"
+decl = "3-two"
+gloss = "thin"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "crassus"
+f = "crassa"
+n = "crassum"
+decl = "1-2"
+gloss = "thick"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "brevis"
+f = "brevis"
+n = "breve"
+decl = "3-two"
+gloss = "short"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "longus"
+f = "longa"
+n = "longum"
+decl = "1-2"
+gloss = "long"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "caudatus"
+f = "caudata"
+n = "caudatum"
+decl = "1-2"
+english = "caudate"
+gloss = "tailed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "cornutus"
+f = "cornuta"
+n = "cornutum"
+decl = "1-2"
+english = "cornute"
+gloss = "horned"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "alatus"
+f = "alata"
+n = "alatum"
+decl = "1-2"
+english = "alate"
+gloss = "winged"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "annulatus"
+f = "annulata"
+n = "annulatum"
+decl = "1-2"
+english = "annulate"
+gloss = "ringed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "simplex"
+f = "simplex"
+n = "simplex"
+decl = "3-one"
+gloss = "undivided"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "polymorphus"
+f = "polymorpha"
+n = "polymorphum"
+decl = "1-2"
+english = "polymorphous"
+gloss = "many-formed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868"]
+
+[[adj]]
+group = "shape"
+m = "cristatus"
+f = "cristata"
+n = "cristatum"
+decl = "1-2"
+english = "cristate"
+gloss = "crested"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "rostratus"
+f = "rostrata"
+n = "rostratum"
+decl = "1-2"
+english = "rostrate"
+gloss = "beaked"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "galeatus"
+f = "galeata"
+n = "galeatum"
+decl = "1-2"
+english = "galeate"
+gloss = "helmeted"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "cucullatus"
+f = "cucullata"
+n = "cucullatum"
+decl = "1-2"
+english = "cucullate"
+gloss = "hooded"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "marginatus"
+f = "marginata"
+n = "marginatum"
+decl = "1-2"
+english = "marginate"
+gloss = "rimmed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "cinctus"
+f = "cincta"
+n = "cinctum"
+decl = "1-2"
+gloss = "girdled"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "carinatus"
+f = "carinata"
+n = "carinatum"
+decl = "1-2"
+english = "carinate"
+gloss = "keeled"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "cuspidatus"
+f = "cuspidata"
+n = "cuspidatum"
+decl = "1-2"
+english = "cuspidate"
+gloss = "sharp-pointed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "shape"
+m = "turritus"
+f = "turrita"
+n = "turritum"
+decl = "1-2"
+english = "turreted"
+gloss = "turreted"
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "turbinatus"
+f = "turbinata"
+n = "turbinatum"
+decl = "1-2"
+english = "turbinate"
+gloss = "top-shaped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "umbilicatus"
+f = "umbilicata"
+n = "umbilicatum"
+decl = "1-2"
+english = "umbilicate"
+gloss = "navelled"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "operculatus"
+f = "operculata"
+n = "operculatum"
+decl = "1-2"
+english = "operculate"
+gloss = "lidded"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "involutus"
+f = "involuta"
+n = "involutum"
+decl = "1-2"
+english = "involute"
+gloss = "rolled inward"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "bivalvis"
+f = "bivalvis"
+n = "bivalve"
+decl = "3-two"
+english = "bivalve"
+gloss = "two-valved"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "univalvis"
+f = "univalvis"
+n = "univalve"
+decl = "3-two"
+english = "univalve"
+gloss = "single-shelled"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868"]
+
+[[adj]]
+group = "shape"
+m = "pedunculatus"
+f = "pedunculata"
+n = "pedunculatum"
+decl = "1-2"
+english = "pedunculate"
+gloss = "stalked"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826"]
+
+[[adj]]
+group = "shape"
+m = "unguiculatus"
+f = "unguiculata"
+n = "unguiculatum"
+decl = "1-2"
+english = "unguiculate"
+gloss = "clawed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "longipes"
+f = "longipes"
+n = "longipes"
+decl = "3-one"
+gloss = "long-footed"
+use = ["bot"]
+src = ["jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "shape"
+m = "longicornis"
+f = "longicornis"
+n = "longicorne"
+decl = "3-two"
+gloss = "long-horned"
+use = ["zoo"]
+src = ["kirbyspence1826"]
+
+[[adj]]
+group = "shape"
+m = "apterus"
+f = "aptera"
+n = "apterum"
+decl = "1-2"
+english = "apterous"
+gloss = "wingless"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826"]
+
+[[adj]]
+group = "shape"
+m = "macrurus"
+f = "macrura"
+n = "macrurum"
+decl = "1-2"
+english = "macrurous"
+gloss = "long-tailed"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "brachyurus"
+f = "brachyura"
+n = "brachyurum"
+decl = "1-2"
+english = "brachyurous"
+gloss = "short-tailed"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "tridactylus"
+f = "tridactyla"
+n = "tridactylum"
+decl = "1-2"
+english = "tridactyle"
+gloss = "three-toed"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884"]
+
+[[adj]]
+group = "shape"
+m = "oculatus"
+f = "oculata"
+n = "oculatum"
+decl = "1-2"
+gloss = "eyed"
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+# ======================================================================
+# colour
+# ======================================================================
+
+[[adj]]
+group = "colour"
+m = "niger"
+f = "nigra"
+n = "nigrum"
+decl = "1-2"
+gloss = "black"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "ater"
+f = "atra"
+n = "atrum"
+decl = "1-2"
+gloss = "dead black"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "obscurus"
+f = "obscura"
+n = "obscurum"
+decl = "1-2"
+gloss = "dark, dusky"
+scale = 0.15
+use = ["bot", "zoo"]
+src = ["jackson1900", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "fuscus"
+f = "fusca"
+n = "fuscum"
+decl = "1-2"
+english = "fuscous"
+gloss = "dusky brown"
+scale = 0.25
+hue = 30
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "brunneus"
+f = "brunnea"
+n = "brunneum"
+decl = "1-2"
+gloss = "brown"
+scale = 0.3
+hue = 30
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "colour"
+m = "castaneus"
+f = "castanea"
+n = "castaneum"
+decl = "1-2"
+english = "castaneous"
+gloss = "chestnut"
+scale = 0.3
+hue = 20
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "purpureus"
+f = "purpurea"
+n = "purpureum"
+decl = "1-2"
+english = "purpureous"
+gloss = "purple"
+scale = 0.35
+hue = 290
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "sanguineus"
+f = "sanguinea"
+n = "sanguineum"
+decl = "1-2"
+english = "sanguineous"
+gloss = "blood-red"
+scale = 0.35
+hue = 355
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "ferrugineus"
+f = "ferruginea"
+n = "ferrugineum"
+decl = "1-2"
+english = "ferruginous"
+gloss = "rust-coloured"
+scale = 0.4
+hue = 20
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "rubiginosus"
+f = "rubiginosa"
+n = "rubiginosum"
+decl = "1-2"
+english = "rubiginous"
+gloss = "rusty red"
+scale = 0.4
+hue = 15
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928"]
+
+[[adj]]
+group = "colour"
+m = "cyaneus"
+f = "cyanea"
+n = "cyaneum"
+decl = "1-2"
+english = "cyaneous"
+gloss = "deep blue"
+scale = 0.4
+hue = 220
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "olivaceus"
+f = "olivacea"
+n = "olivaceum"
+decl = "1-2"
+english = "olivaceous"
+gloss = "olive"
+scale = 0.4
+hue = 75
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "colour"
+m = "plumbeus"
+f = "plumbea"
+n = "plumbeum"
+decl = "1-2"
+english = "plumbeous"
+gloss = "lead-grey"
+scale = 0.4
+hue = 220
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "aeneus"
+f = "aenea"
+n = "aeneum"
+decl = "1-2"
+english = "aeneous"
+gloss = "bronze"
+scale = 0.45
+hue = 35
+use = ["bot"]
+src = ["jackson1900", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "cinnamomeus"
+f = "cinnamomea"
+n = "cinnamomeum"
+decl = "1-2"
+english = "cinnamomeous"
+gloss = "cinnamon"
+scale = 0.45
+hue = 25
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826"]
+
+[[adj]]
+group = "colour"
+m = "ruber"
+f = "rubra"
+n = "rubrum"
+decl = "1-2"
+gloss = "red"
+scale = 0.45
+hue = 0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "violaceus"
+f = "violacea"
+n = "violaceum"
+decl = "1-2"
+english = "violaceous"
+gloss = "violet"
+scale = 0.45
+hue = 270
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "coccineus"
+f = "coccinea"
+n = "coccineum"
+decl = "1-2"
+english = "coccineous"
+gloss = "scarlet"
+scale = 0.5
+hue = 5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "cupreus"
+f = "cuprea"
+n = "cupreum"
+decl = "1-2"
+english = "cupreous"
+gloss = "coppery"
+scale = 0.5
+hue = 20
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "fulvus"
+f = "fulva"
+n = "fulvum"
+decl = "1-2"
+english = "fulvous"
+gloss = "tawny"
+scale = 0.5
+hue = 35
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "viridis"
+f = "viridis"
+n = "viride"
+decl = "3-two"
+gloss = "green"
+scale = 0.5
+hue = 120
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "aeruginosus"
+f = "aeruginosa"
+n = "aeruginosum"
+decl = "1-2"
+english = "aeruginous"
+gloss = "verdigris"
+scale = 0.5
+hue = 160
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "griseus"
+f = "grisea"
+n = "griseum"
+decl = "1-2"
+gloss = "grey"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "colour"
+m = "ochraceus"
+f = "ochracea"
+n = "ochraceum"
+decl = "1-2"
+english = "ochraceous"
+gloss = "ochre"
+scale = 0.55
+hue = 40
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "coues1884"]
+
+[[adj]]
+group = "colour"
+m = "aurantiacus"
+f = "aurantiaca"
+n = "aurantiacum"
+decl = "1-2"
+english = "aurantiaceous"
+gloss = "orange"
+scale = 0.6
+hue = 30
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868"]
+
+[[adj]]
+group = "colour"
+m = "aureus"
+f = "aurea"
+n = "aureum"
+decl = "1-2"
+english = "aureous"
+gloss = "golden"
+scale = 0.6
+hue = 45
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "caeruleus"
+f = "caerulea"
+n = "caeruleum"
+decl = "1-2"
+english = "caerulean"
+gloss = "sky-blue"
+scale = 0.6
+hue = 210
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "glaucus"
+f = "glauca"
+n = "glaucum"
+decl = "1-2"
+english = "glaucous"
+gloss = "blue-grey bloom"
+scale = 0.6
+hue = 190
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "cinereus"
+f = "cinerea"
+n = "cinereum"
+decl = "1-2"
+english = "cinereous"
+gloss = "ash-grey"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "luteus"
+f = "lutea"
+n = "luteum"
+decl = "1-2"
+gloss = "yellow"
+scale = 0.65
+hue = 50
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "flavus"
+f = "flava"
+n = "flavum"
+decl = "1-2"
+gloss = "yellow"
+scale = 0.7
+hue = 55
+use = ["bot", "zoo"]
+src = ["jackson1900", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "lilacinus"
+f = "lilacina"
+n = "lilacinum"
+decl = "1-2"
+english = "lilacinous"
+gloss = "lilac"
+scale = 0.7
+hue = 280
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826"]
+
+[[adj]]
+group = "colour"
+m = "roseus"
+f = "rosea"
+n = "roseum"
+decl = "1-2"
+english = "roseate"
+gloss = "rose-pink"
+scale = 0.75
+hue = 340
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "incanus"
+f = "incana"
+n = "incanum"
+decl = "1-2"
+gloss = "hoary"
+scale = 0.8
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "sulphureus"
+f = "sulphurea"
+n = "sulphureum"
+decl = "1-2"
+english = "sulphureous"
+gloss = "sulphur-yellow"
+scale = 0.8
+hue = 58
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826"]
+
+[[adj]]
+group = "colour"
+m = "canus"
+f = "cana"
+n = "canum"
+decl = "1-2"
+gloss = "hoary white"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "argenteus"
+f = "argentea"
+n = "argenteum"
+decl = "1-2"
+gloss = "silvery"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "pallidus"
+f = "pallida"
+n = "pallidum"
+decl = "1-2"
+gloss = "pale"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "eburneus"
+f = "eburnea"
+n = "eburneum"
+decl = "1-2"
+english = "eburneous"
+gloss = "ivory"
+scale = 0.9
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "lacteus"
+f = "lactea"
+n = "lacteum"
+decl = "1-2"
+english = "lacteous"
+gloss = "milk-white"
+scale = 0.95
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "albus"
+f = "alba"
+n = "album"
+decl = "1-2"
+gloss = "white"
+scale = 1.0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "candidus"
+f = "candida"
+n = "candidum"
+decl = "1-2"
+gloss = "brilliant white"
+scale = 1.0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "niveus"
+f = "nivea"
+n = "niveum"
+decl = "1-2"
+english = "niveous"
+gloss = "snow-white"
+scale = 1.0
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "hyalinus"
+f = "hyalina"
+n = "hyalinum"
+decl = "1-2"
+english = "hyaline"
+gloss = "glass-clear"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "metallicus"
+f = "metallica"
+n = "metallicum"
+decl = "1-2"
+english = "metallic"
+gloss = "metallic"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "fulgens"
+f = "fulgens"
+n = "fulgens"
+decl = "3-one"
+english = "fulgent"
+gloss = "glowing"
+use = ["zoo"]
+src = ["woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "versicolor"
+f = "versicolor"
+n = "versicolor"
+decl = "3-one"
+gloss = "changing colour"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "concolor"
+f = "concolor"
+n = "concolor"
+decl = "3-one"
+gloss = "uniformly coloured"
+use = ["bot", "zoo"]
+src = ["lindley1849", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "bicolor"
+f = "bicolor"
+n = "bicolor"
+decl = "3-one"
+gloss = "two-coloured"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "variegatus"
+f = "variegata"
+n = "variegatum"
+decl = "1-2"
+english = "variegated"
+gloss = "variegated"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "maculatus"
+f = "maculata"
+n = "maculatum"
+decl = "1-2"
+english = "maculate"
+gloss = "spotted"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "pictus"
+f = "picta"
+n = "pictum"
+decl = "1-2"
+gloss = "painted"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "marmoratus"
+f = "marmorata"
+n = "marmoratum"
+decl = "1-2"
+english = "marmorate"
+gloss = "marbled"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "fasciatus"
+f = "fasciata"
+n = "fasciatum"
+decl = "1-2"
+english = "fasciate"
+gloss = "banded"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "colour"
+m = "vittatus"
+f = "vittata"
+n = "vittatum"
+decl = "1-2"
+english = "vittate"
+gloss = "striped"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "ocellatus"
+f = "ocellata"
+n = "ocellatum"
+decl = "1-2"
+english = "ocellate"
+gloss = "eye-spotted"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "colour"
+m = "tigrinus"
+f = "tigrina"
+n = "tigrinum"
+decl = "1-2"
+gloss = "tiger-striped"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+# ======================================================================
+# size
+# ======================================================================
+
+[[adj]]
+group = "size"
+m = "minutissimus"
+f = "minutissima"
+n = "minutissimum"
+decl = "1-2"
+gloss = "smallest of all"
+scale = 0.0
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "minutus"
+f = "minuta"
+n = "minutum"
+decl = "1-2"
+gloss = "minute"
+scale = 0.05
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "pygmaeus"
+f = "pygmaea"
+n = "pygmaeum"
+decl = "1-2"
+gloss = "pygmy"
+scale = 0.08
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "pusillus"
+f = "pusilla"
+n = "pusillum"
+decl = "1-2"
+gloss = "very small"
+scale = 0.1
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "nanus"
+f = "nana"
+n = "nanum"
+decl = "1-2"
+gloss = "dwarf"
+scale = 0.1
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "pumilus"
+f = "pumila"
+n = "pumilum"
+decl = "1-2"
+gloss = "dwarfish"
+scale = 0.1
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "exiguus"
+f = "exigua"
+n = "exiguum"
+decl = "1-2"
+gloss = "scanty, little"
+scale = 0.15
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "parvulus"
+f = "parvula"
+n = "parvulum"
+decl = "1-2"
+gloss = "smallish"
+scale = 0.15
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "humilis"
+f = "humilis"
+n = "humile"
+decl = "3-two"
+gloss = "low-growing"
+scale = 0.2
+use = ["bot"]
+src = ["lindley1849", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "parvus"
+f = "parva"
+n = "parvum"
+decl = "1-2"
+gloss = "small"
+scale = 0.2
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "minor"
+f = "minor"
+n = "minus"
+decl = "3-comp"
+gloss = "lesser"
+scale = 0.35
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "modicus"
+f = "modica"
+n = "modicum"
+decl = "1-2"
+gloss = "moderate"
+scale = 0.45
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "medius"
+f = "media"
+n = "medium"
+decl = "1-2"
+gloss = "middling"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "mediocris"
+f = "mediocris"
+n = "mediocre"
+decl = "3-two"
+gloss = "of middle size"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "major"
+f = "major"
+n = "majus"
+decl = "3-comp"
+gloss = "greater"
+scale = 0.65
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "magnus"
+f = "magna"
+n = "magnum"
+decl = "1-2"
+gloss = "large"
+scale = 0.7
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "amplus"
+f = "ampla"
+n = "amplum"
+decl = "1-2"
+gloss = "ample"
+scale = 0.7
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "robustus"
+f = "robusta"
+n = "robustum"
+decl = "1-2"
+english = "robust"
+gloss = "sturdy"
+scale = 0.7
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "grandis"
+f = "grandis"
+n = "grande"
+decl = "3-two"
+gloss = "great"
+scale = 0.75
+use = ["bot", "zoo"]
+src = ["jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "elatus"
+f = "elata"
+n = "elatum"
+decl = "1-2"
+gloss = "tall"
+scale = 0.75
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "procerus"
+f = "procera"
+n = "procerum"
+decl = "1-2"
+gloss = "lofty"
+scale = 0.8
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "excelsus"
+f = "excelsa"
+n = "excelsum"
+decl = "1-2"
+gloss = "towering"
+scale = 0.85
+use = ["bot"]
+src = ["jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "vastus"
+f = "vasta"
+n = "vastum"
+decl = "1-2"
+gloss = "vast"
+scale = 0.9
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "giganteus"
+f = "gigantea"
+n = "giganteum"
+decl = "1-2"
+gloss = "gigantic"
+scale = 0.95
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "ingens"
+f = "ingens"
+n = "ingens"
+decl = "3-one"
+gloss = "huge"
+scale = 0.95
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "enormis"
+f = "enormis"
+n = "enorme"
+decl = "3-two"
+gloss = "enormous"
+scale = 0.95
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "maximus"
+f = "maxima"
+n = "maximum"
+decl = "1-2"
+gloss = "greatest"
+scale = 0.95
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "colosseus"
+f = "colossea"
+n = "colosseum"
+decl = "1-2"
+gloss = "colossal"
+scale = 1.0
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "size"
+m = "immanis"
+f = "immanis"
+n = "immane"
+decl = "3-two"
+gloss = "monstrous"
+scale = 1.0
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+# ======================================================================
+# abundance
+# ======================================================================
+
+[[adj]]
+group = "abundance"
+m = "rarissimus"
+f = "rarissima"
+n = "rarissimum"
+decl = "1-2"
+gloss = "rarest"
+scale = 0.0
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "relictus"
+f = "relicta"
+n = "relictum"
+decl = "1-2"
+gloss = "left behind, relict"
+scale = 0.05
+use = ["bot"]
+src = ["jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "singularis"
+f = "singularis"
+n = "singulare"
+decl = "3-two"
+gloss = "one of a kind"
+scale = 0.05
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "rarus"
+f = "rara"
+n = "rarum"
+decl = "1-2"
+gloss = "rare"
+scale = 0.1
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "occultus"
+f = "occulta"
+n = "occultum"
+decl = "1-2"
+gloss = "hidden"
+scale = 0.12
+use = ["bot"]
+src = ["jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "infrequens"
+f = "infrequens"
+n = "infrequens"
+decl = "3-one"
+gloss = "infrequent"
+scale = 0.15
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "sparsus"
+f = "sparsa"
+n = "sparsum"
+decl = "1-2"
+gloss = "scattered"
+scale = 0.25
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "dispersus"
+f = "dispersa"
+n = "dispersum"
+decl = "1-2"
+gloss = "dispersed"
+scale = 0.3
+use = ["bot"]
+src = ["jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "disjunctus"
+f = "disjuncta"
+n = "disjunctum"
+decl = "1-2"
+english = "disjunct"
+gloss = "sundered"
+scale = 0.3
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "frequens"
+f = "frequens"
+n = "frequens"
+decl = "3-one"
+gloss = "frequent"
+scale = 0.75
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "densus"
+f = "densa"
+n = "densum"
+decl = "1-2"
+gloss = "dense"
+scale = 0.75
+use = ["bot", "zoo"]
+src = ["jackson1900", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "creber"
+f = "crebra"
+n = "crebrum"
+decl = "1-2"
+gloss = "thickly set"
+scale = 0.8
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "numerosus"
+f = "numerosa"
+n = "numerosum"
+decl = "1-2"
+gloss = "numerous"
+scale = 0.8
+use = ["bot", "zoo"]
+src = ["jackson1900", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "confertus"
+f = "conferta"
+n = "confertum"
+decl = "1-2"
+gloss = "crowded"
+scale = 0.8
+use = ["bot"]
+src = ["lindley1849", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "vulgaris"
+f = "vulgaris"
+n = "vulgare"
+decl = "3-two"
+gloss = "common"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "communis"
+f = "communis"
+n = "commune"
+decl = "3-two"
+gloss = "common, shared"
+scale = 0.85
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "copiosus"
+f = "copiosa"
+n = "copiosum"
+decl = "1-2"
+gloss = "plentiful"
+scale = 0.85
+use = ["bot"]
+src = ["jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "abundans"
+f = "abundans"
+n = "abundans"
+decl = "3-one"
+gloss = "abundant"
+scale = 0.9
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "abundance"
+m = "dominans"
+f = "dominans"
+n = "dominans"
+decl = "3-one"
+gloss = "dominant"
+scale = 0.95
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+# ======================================================================
+# place
+# ======================================================================
+
+[[adj]]
+group = "place"
+m = "borealis"
+f = "borealis"
+n = "boreale"
+decl = "3-two"
+english = "boreal"
+gloss = "northern"
+use = ["bot", "zoo"]
+src = ["jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "australis"
+f = "australis"
+n = "australe"
+decl = "3-two"
+english = "austral"
+gloss = "southern"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "septentrionalis"
+f = "septentrionalis"
+n = "septentrionale"
+decl = "3-two"
+gloss = "of the north"
+use = ["zoo"]
+src = ["woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "meridionalis"
+f = "meridionalis"
+n = "meridionale"
+decl = "3-two"
+gloss = "of the south"
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "orientalis"
+f = "orientalis"
+n = "orientale"
+decl = "3-two"
+gloss = "eastern"
+use = ["bot", "zoo"]
+src = ["jackson1900", "woodward1868"]
+
+[[adj]]
+group = "place"
+m = "occidentalis"
+f = "occidentalis"
+n = "occidentale"
+decl = "3-two"
+gloss = "western"
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "arcticus"
+f = "arctica"
+n = "arcticum"
+decl = "1-2"
+english = "arctic"
+gloss = "arctic"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "antarcticus"
+f = "antarctica"
+n = "antarcticum"
+decl = "1-2"
+english = "antarctic"
+gloss = "antarctic"
+use = ["bot", "zoo"]
+src = ["jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "tropicus"
+f = "tropica"
+n = "tropicum"
+decl = "1-2"
+english = "tropical"
+gloss = "tropical"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "littoralis"
+f = "littoralis"
+n = "littorale"
+decl = "3-two"
+english = "littoral"
+gloss = "of the shore"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "place"
+m = "maritimus"
+f = "maritima"
+n = "maritimum"
+decl = "1-2"
+english = "maritime"
+gloss = "by the sea"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "marinus"
+f = "marina"
+n = "marinum"
+decl = "1-2"
+english = "marine"
+gloss = "of the sea"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "pelagicus"
+f = "pelagica"
+n = "pelagicum"
+decl = "1-2"
+english = "pelagic"
+gloss = "of the open sea"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "oceanicus"
+f = "oceanica"
+n = "oceanicum"
+decl = "1-2"
+english = "oceanic"
+gloss = "of the ocean"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "place"
+m = "abyssalis"
+f = "abyssalis"
+n = "abyssale"
+decl = "3-two"
+english = "abyssal"
+gloss = "of the abyss"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "place"
+m = "profundus"
+f = "profunda"
+n = "profundum"
+decl = "1-2"
+gloss = "of the depths"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "fluviatilis"
+f = "fluviatilis"
+n = "fluviatile"
+decl = "3-two"
+gloss = "of rivers"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "rivularis"
+f = "rivularis"
+n = "rivulare"
+decl = "3-two"
+gloss = "of brooks"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "place"
+m = "fontinalis"
+f = "fontinalis"
+n = "fontinale"
+decl = "3-two"
+gloss = "of springs"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "lacustris"
+f = "lacustris"
+n = "lacustre"
+decl = "3-two"
+english = "lacustrine"
+gloss = "of lakes"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "place"
+m = "palustris"
+f = "palustris"
+n = "palustre"
+decl = "3-two"
+english = "paludose"
+gloss = "of marshes"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "uliginosus"
+f = "uliginosa"
+n = "uliginosum"
+decl = "1-2"
+english = "uliginose"
+gloss = "of wet places"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "riparius"
+f = "riparia"
+n = "riparium"
+decl = "1-2"
+english = "riparian"
+gloss = "of riverbanks"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "aquaticus"
+f = "aquatica"
+n = "aquaticum"
+decl = "1-2"
+english = "aquatic"
+gloss = "aquatic"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "aquatilis"
+f = "aquatilis"
+n = "aquatile"
+decl = "3-two"
+gloss = "living in water"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "terrestris"
+f = "terrestris"
+n = "terrestre"
+decl = "3-two"
+english = "terrestrial"
+gloss = "of the land"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "insularis"
+f = "insularis"
+n = "insulare"
+decl = "3-two"
+gloss = "of islands"
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "mediterraneus"
+f = "mediterranea"
+n = "mediterraneum"
+decl = "1-2"
+gloss = "inland"
+use = ["bot", "zoo"]
+src = ["jackson1900", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "montanus"
+f = "montana"
+n = "montanum"
+decl = "1-2"
+english = "montane"
+gloss = "of mountains"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "alpinus"
+f = "alpina"
+n = "alpinum"
+decl = "1-2"
+english = "alpine"
+gloss = "of high mountains"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "alpestris"
+f = "alpestris"
+n = "alpestre"
+decl = "3-two"
+gloss = "of the uplands"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884"]
+
+[[adj]]
+group = "place"
+m = "collinus"
+f = "collina"
+n = "collinum"
+decl = "1-2"
+gloss = "of hills"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "campestris"
+f = "campestris"
+n = "campestre"
+decl = "3-two"
+gloss = "of the plains"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "pratensis"
+f = "pratensis"
+n = "pratense"
+decl = "3-two"
+gloss = "of meadows"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "arvensis"
+f = "arvensis"
+n = "arvense"
+decl = "3-two"
+gloss = "of fields"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "silvestris"
+f = "silvestris"
+n = "silvestre"
+decl = "3-two"
+gloss = "wild, of forests"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "nemoralis"
+f = "nemoralis"
+n = "nemorale"
+decl = "3-two"
+gloss = "of groves"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "subterraneus"
+f = "subterranea"
+n = "subterraneum"
+decl = "1-2"
+english = "subterranean"
+gloss = "underground"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "hypogaeus"
+f = "hypogaea"
+n = "hypogaeum"
+decl = "1-2"
+english = "hypogaeous"
+gloss = "below ground"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "place"
+m = "cavernicola"
+f = "cavernicola"
+n = "cavernicola"
+decl = "invariant"
+english = "cavernicolous"
+gloss = "cave-dweller"
+use = ["zoo"]  # use: editorial
+src = ["formed"]
+
+[[adj]]
+group = "place"
+m = "deserticola"
+f = "deserticola"
+n = "deserticola"
+decl = "invariant"
+gloss = "desert-dweller"
+use = ["bot", "zoo"]  # use: editorial
+src = ["formed"]
+
+[[adj]]
+group = "place"
+m = "peregrinus"
+f = "peregrina"
+n = "peregrinum"
+decl = "1-2"
+gloss = "foreign, roaming"
+use = ["zoo"]
+src = ["woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "exoticus"
+f = "exotica"
+n = "exoticum"
+decl = "1-2"
+english = "exotic"
+gloss = "from abroad"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "advena"
+f = "advena"
+n = "advena"
+decl = "invariant"
+gloss = "newcomer"
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "place"
+m = "indigena"
+f = "indigena"
+n = "indigena"
+decl = "invariant"
+gloss = "native"
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+# ======================================================================
+# substrate
+# ======================================================================
+
+[[adj]]
+group = "substrate"
+m = "saxicola"
+f = "saxicola"
+n = "saxicola"
+decl = "invariant"
+english = "saxicolous"
+gloss = "rock-dweller"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884"]
+
+[[adj]]
+group = "substrate"
+m = "rupicola"
+f = "rupicola"
+n = "rupicola"
+decl = "invariant"
+english = "rupicolous"
+gloss = "cliff-dweller"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928"]
+
+[[adj]]
+group = "substrate"
+m = "rupestris"
+f = "rupestris"
+n = "rupestre"
+decl = "3-two"
+gloss = "of rocks"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "substrate"
+m = "saxatilis"
+f = "saxatilis"
+n = "saxatile"
+decl = "3-two"
+gloss = "among stones"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "petraeus"
+f = "petraea"
+n = "petraeum"
+decl = "1-2"
+gloss = "of crags"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "lapidosus"
+f = "lapidosa"
+n = "lapidosum"
+decl = "1-2"
+gloss = "stony"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "arenarius"
+f = "arenaria"
+n = "arenarium"
+decl = "1-2"
+english = "arenarious"
+gloss = "of sand"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "arenosus"
+f = "arenosa"
+n = "arenosum"
+decl = "1-2"
+gloss = "sandy"
+use = ["bot", "zoo"]
+src = ["jackson1900", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "arenicola"
+f = "arenicola"
+n = "arenicola"
+decl = "invariant"
+english = "arenicolous"
+gloss = "sand-dweller"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "substrate"
+m = "sabulosus"
+f = "sabulosa"
+n = "sabulosum"
+decl = "1-2"
+gloss = "of gravelly sand"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "glareosus"
+f = "glareosa"
+n = "glareosum"
+decl = "1-2"
+gloss = "of gravel"
+use = ["bot"]
+src = ["lindley1849", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "limosus"
+f = "limosa"
+n = "limosum"
+decl = "1-2"
+gloss = "of mud"
+use = ["bot", "zoo"]
+src = ["jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "lutosus"
+f = "lutosa"
+n = "lutosum"
+decl = "1-2"
+gloss = "miry"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "limicola"
+f = "limicola"
+n = "limicola"
+decl = "invariant"
+english = "limicolous"
+gloss = "mud-dweller"
+use = ["bot", "zoo"]
+src = ["jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "paludicola"
+f = "paludicola"
+n = "paludicola"
+decl = "invariant"
+gloss = "marsh-dweller"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "terricola"
+f = "terricola"
+n = "terricola"
+decl = "invariant"
+english = "terricolous"
+gloss = "soil-dweller"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "muralis"
+f = "muralis"
+n = "murale"
+decl = "3-two"
+gloss = "of walls"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "cretaceus"
+f = "cretacea"
+n = "cretaceum"
+decl = "1-2"
+english = "cretaceous"
+gloss = "of chalk"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "argillaceus"
+f = "argillacea"
+n = "argillaceum"
+decl = "1-2"
+english = "argillaceous"
+gloss = "of clay"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "calcareus"
+f = "calcarea"
+n = "calcareum"
+decl = "1-2"
+english = "calcareous"
+gloss = "of limestone"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884"]
+
+[[adj]]
+group = "substrate"
+m = "salinus"
+f = "salina"
+n = "salinum"
+decl = "1-2"
+gloss = "of salt"
+use = ["bot"]
+src = ["lindley1849", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "salsus"
+f = "salsa"
+n = "salsum"
+decl = "1-2"
+gloss = "salty"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "fonticola"
+f = "fonticola"
+n = "fonticola"
+decl = "invariant"
+gloss = "spring-dweller"
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "amnicola"
+f = "amnicola"
+n = "amnicola"
+decl = "invariant"
+gloss = "river-dweller"
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "ruricola"
+f = "ruricola"
+n = "ruricola"
+decl = "invariant"
+gloss = "country-dweller"
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "substrate"
+m = "lignicola"
+f = "lignicola"
+n = "lignicola"
+decl = "invariant"
+english = "lignicolous"
+gloss = "wood-dweller"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "substrate"
+m = "corticola"
+f = "corticola"
+n = "corticola"
+decl = "invariant"
+english = "corticolous"
+gloss = "bark-dweller"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "substrate"
+m = "muscicola"
+f = "muscicola"
+n = "muscicola"
+decl = "invariant"
+english = "muscicolous"
+gloss = "moss-dweller"
+use = ["bot"]
+src = ["jackson1900"]
+
+# ======================================================================
+# climate
+# ======================================================================
+
+[[adj]]
+group = "climate"
+m = "glacialis"
+f = "glacialis"
+n = "glaciale"
+decl = "3-two"
+english = "glacial"
+gloss = "of ice"
+scale = 0.0
+use = ["bot", "zoo"]
+src = ["jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "gelidus"
+f = "gelida"
+n = "gelidum"
+decl = "1-2"
+gloss = "icy"
+scale = 0.03
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "nivalis"
+f = "nivalis"
+n = "nivale"
+decl = "3-two"
+gloss = "of snow"
+scale = 0.05
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "frigidus"
+f = "frigida"
+n = "frigidum"
+decl = "1-2"
+gloss = "cold"
+scale = 0.1
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "algidus"
+f = "algida"
+n = "algidum"
+decl = "1-2"
+gloss = "chilly"
+scale = 0.12
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "hiemalis"
+f = "hiemalis"
+n = "hiemale"
+decl = "3-two"
+gloss = "of winter"
+scale = 0.15
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "hibernus"
+f = "hiberna"
+n = "hibernum"
+decl = "1-2"
+gloss = "wintry"
+scale = 0.15
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "temperatus"
+f = "temperata"
+n = "temperatum"
+decl = "1-2"
+english = "temperate"
+gloss = "mild"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "vernalis"
+f = "vernalis"
+n = "vernale"
+decl = "3-two"
+english = "vernal"
+gloss = "of spring"
+scale = 0.5
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "autumnalis"
+f = "autumnalis"
+n = "autumnale"
+decl = "3-two"
+english = "autumnal"
+gloss = "of autumn"
+scale = 0.45
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "tepidus"
+f = "tepida"
+n = "tepidum"
+decl = "1-2"
+english = "tepid"
+gloss = "lukewarm"
+scale = 0.6
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "aestivalis"
+f = "aestivalis"
+n = "aestivale"
+decl = "3-two"
+english = "aestival"
+gloss = "of summer"
+scale = 0.7
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "aestivus"
+f = "aestiva"
+n = "aestivum"
+decl = "1-2"
+gloss = "summery"
+scale = 0.7
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "calidus"
+f = "calida"
+n = "calidum"
+decl = "1-2"
+gloss = "warm"
+scale = 0.85
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "fervidus"
+f = "fervida"
+n = "fervidum"
+decl = "1-2"
+english = "fervid"
+gloss = "glowing hot"
+scale = 0.9
+use = ["bot"]
+src = ["jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "torridus"
+f = "torrida"
+n = "torridum"
+decl = "1-2"
+english = "torrid"
+gloss = "scorched"
+scale = 0.95
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "thermalis"
+f = "thermalis"
+n = "thermale"
+decl = "3-two"
+english = "thermal"
+gloss = "of hot springs"
+scale = 0.95
+use = ["bot"]
+src = ["jackson1928"]
+
+[[adj]]
+group = "climate"
+m = "thermophilus"
+f = "thermophila"
+n = "thermophilum"
+decl = "1-2"
+english = "thermophilic"
+gloss = "heat-loving"
+scale = 0.95
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "climate"
+m = "aridus"
+f = "arida"
+n = "aridum"
+decl = "1-2"
+gloss = "arid"
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "siccus"
+f = "sicca"
+n = "siccum"
+decl = "1-2"
+gloss = "dry"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "xerophilus"
+f = "xerophila"
+n = "xerophilum"
+decl = "1-2"
+english = "xerophilous"
+gloss = "drought-loving"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "climate"
+m = "humidus"
+f = "humida"
+n = "humidum"
+decl = "1-2"
+gloss = "moist"
+use = ["bot", "zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "udus"
+f = "uda"
+n = "udum"
+decl = "1-2"
+gloss = "wet"
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "pluvialis"
+f = "pluvialis"
+n = "pluviale"
+decl = "3-two"
+gloss = "of rain"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "climate"
+m = "nebulosus"
+f = "nebulosa"
+n = "nebulosum"
+decl = "1-2"
+gloss = "misty"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+# ======================================================================
+# habit
+# ======================================================================
+
+[[adj]]
+group = "habit"
+m = "vorax"
+f = "vorax"
+n = "vorax"
+decl = "3-one"
+english = "voracious"
+gloss = "greedy-feeding"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "rapax"
+f = "rapax"
+n = "rapax"
+decl = "3-one"
+english = "rapacious"
+gloss = "grasping"
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "ferox"
+f = "ferox"
+n = "ferox"
+decl = "3-one"
+gloss = "fierce"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "carnivorus"
+f = "carnivora"
+n = "carnivorum"
+decl = "1-2"
+english = "carnivorous"
+gloss = "flesh-eating"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "insectivorus"
+f = "insectivora"
+n = "insectivorum"
+decl = "1-2"
+english = "insectivorous"
+gloss = "insect-eating"
+use = ["bot", "zoo"]
+src = ["jackson1900", "coues1884"]
+
+[[adj]]
+group = "habit"
+m = "omnivorus"
+f = "omnivora"
+n = "omnivorum"
+decl = "1-2"
+english = "omnivorous"
+gloss = "all-eating"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "parasiticus"
+f = "parasitica"
+n = "parasiticum"
+decl = "1-2"
+english = "parasitic"
+gloss = "parasitic"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "venator"
+f = "venator"
+n = "venator"
+decl = "invariant"
+gloss = "hunter"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "praedator"
+f = "praedator"
+n = "praedator"
+decl = "invariant"
+gloss = "plunderer"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "volans"
+f = "volans"
+n = "volans"
+decl = "3-one"
+gloss = "flying"
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "volucer"
+f = "volucris"
+n = "volucre"
+decl = "3-three"
+gloss = "winged, flying"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "natans"
+f = "natans"
+n = "natans"
+decl = "3-one"
+gloss = "swimming, floating"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "natator"
+f = "natator"
+n = "natator"
+decl = "invariant"
+gloss = "swimmer"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "cursor"
+f = "cursor"
+n = "cursor"
+decl = "invariant"
+gloss = "runner"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "scandens"
+f = "scandens"
+n = "scandens"
+decl = "3-one"
+gloss = "climbing"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928"]
+
+[[adj]]
+group = "habit"
+m = "repens"
+f = "repens"
+n = "repens"
+decl = "3-one"
+gloss = "creeping"
+use = ["bot"]
+src = ["lindley1849", "jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "serpens"
+f = "serpens"
+n = "serpens"
+decl = "3-one"
+gloss = "snaking"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "errans"
+f = "errans"
+n = "errans"
+decl = "3-one"
+gloss = "wandering"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "vagans"
+f = "vagans"
+n = "vagans"
+decl = "3-one"
+gloss = "roving"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "migrans"
+f = "migrans"
+n = "migrans"
+decl = "3-one"
+gloss = "migrating"
+use = ["bot"]
+src = ["jackson1928"]
+
+[[adj]]
+group = "habit"
+m = "fossor"
+f = "fossor"
+n = "fossor"
+decl = "invariant"
+gloss = "digger"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "faber"
+f = "faber"
+n = "faber"
+decl = "invariant"
+gloss = "craftsman"
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "textor"
+f = "textor"
+n = "textor"
+decl = "invariant"
+gloss = "weaver"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "sessilis"
+f = "sessilis"
+n = "sessile"
+decl = "3-two"
+english = "sessile"
+gloss = "stalkless, fixed"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "erectus"
+f = "erecta"
+n = "erectum"
+decl = "1-2"
+english = "erect"
+gloss = "upright"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "prostratus"
+f = "prostrata"
+n = "prostratum"
+decl = "1-2"
+english = "prostrate"
+gloss = "lying flat"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "pendulus"
+f = "pendula"
+n = "pendulum"
+decl = "1-2"
+english = "pendulous"
+gloss = "hanging"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "gregarius"
+f = "gregaria"
+n = "gregarium"
+decl = "1-2"
+english = "gregarious"
+gloss = "flocking"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "socialis"
+f = "socialis"
+n = "sociale"
+decl = "3-two"
+english = "social"
+gloss = "living together"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "solitarius"
+f = "solitaria"
+n = "solitarium"
+decl = "1-2"
+english = "solitary"
+gloss = "solitary"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "nocturnus"
+f = "nocturna"
+n = "nocturnum"
+decl = "1-2"
+english = "nocturnal"
+gloss = "of the night"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "diurnus"
+f = "diurna"
+n = "diurnum"
+decl = "1-2"
+english = "diurnal"
+gloss = "of the day"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "vespertinus"
+f = "vespertina"
+n = "vespertinum"
+decl = "1-2"
+english = "vespertine"
+gloss = "of the evening"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "lucifugus"
+f = "lucifuga"
+n = "lucifugum"
+decl = "1-2"
+english = "lucifugous"
+gloss = "shunning light"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "latebricola"
+f = "latebricola"
+n = "latebricola"
+decl = "invariant"
+gloss = "lurker in hiding"
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "tardus"
+f = "tarda"
+n = "tardum"
+decl = "1-2"
+gloss = "slow"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "piger"
+f = "pigra"
+n = "pigrum"
+decl = "1-2"
+gloss = "sluggish"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "velox"
+f = "velox"
+n = "velox"
+decl = "3-one"
+gloss = "swift"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "celer"
+f = "celeris"
+n = "celere"
+decl = "3-three"
+gloss = "quick"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "agilis"
+f = "agilis"
+n = "agile"
+decl = "3-two"
+gloss = "nimble"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "pernix"
+f = "pernix"
+n = "pernix"
+decl = "3-one"
+gloss = "fleet"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "mobilis"
+f = "mobilis"
+n = "mobile"
+decl = "3-two"
+gloss = "mobile"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "woodward1868", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "canorus"
+f = "canora"
+n = "canorum"
+decl = "1-2"
+english = "canorous"
+gloss = "singing"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "stridulus"
+f = "stridula"
+n = "stridulum"
+decl = "1-2"
+gloss = "shrill, chirring"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "luminosus"
+f = "luminosa"
+n = "luminosum"
+decl = "1-2"
+english = "luminous"
+gloss = "light-giving"
+use = ["bot", "zoo"]
+src = ["lindley1849", "jackson1900", "jackson1928", "kirbyspence1826", "woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "lucens"
+f = "lucens"
+n = "lucens"
+decl = "3-one"
+english = "lucent"
+gloss = "shining"
+use = ["bot"]
+src = ["jackson1900", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "venenatus"
+f = "venenata"
+n = "venenatum"
+decl = "1-2"
+gloss = "venomous"
+use = ["bot"]
+src = ["jackson1900", "jackson1928", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "sagax"
+f = "sagax"
+n = "sagax"
+decl = "3-one"
+english = "sagacious"
+gloss = "keen-sensed"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "ingeniosus"
+f = "ingeniosa"
+n = "ingeniosum"
+decl = "1-2"
+gloss = "clever"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "sapiens"
+f = "sapiens"
+n = "sapiens"
+decl = "3-one"
+gloss = "wise"
+use = ["zoo"]
+src = ["woodward1868", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "caecus"
+f = "caeca"
+n = "caecum"
+decl = "1-2"
+gloss = "blind"
+use = ["bot", "zoo"]
+src = ["jackson1900", "jackson1928", "kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "fossorius"
+f = "fossoria"
+n = "fossorium"
+decl = "1-2"
+english = "fossorial"
+gloss = "built for digging"
+use = ["zoo"]
+src = ["kirbyspence1826", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "raptorius"
+f = "raptoria"
+n = "raptorium"
+decl = "1-2"
+english = "raptorial"
+gloss = "seizing prey"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884"]
+
+[[adj]]
+group = "habit"
+m = "saltatorius"
+f = "saltatoria"
+n = "saltatorium"
+decl = "1-2"
+english = "saltatorial"
+gloss = "leaping"
+use = ["bot", "zoo"]
+src = ["jackson1928", "kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "cursorius"
+f = "cursoria"
+n = "cursorium"
+decl = "1-2"
+english = "cursorial"
+gloss = "running"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "scansorius"
+f = "scansoria"
+n = "scansorium"
+decl = "1-2"
+english = "scansorial"
+gloss = "climbing"
+use = ["zoo"]
+src = ["coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "natatorius"
+f = "natatoria"
+n = "natatorium"
+decl = "1-2"
+english = "natatorial"
+gloss = "swimming"
+use = ["zoo"]
+src = ["kirbyspence1826", "coues1884", "lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "insidiosus"
+f = "insidiosa"
+n = "insidiosum"
+decl = "1-2"
+gloss = "lurking"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "phytophagus"
+f = "phytophaga"
+n = "phytophagum"
+decl = "1-2"
+english = "phytophagous"
+gloss = "plant-eating"
+use = ["zoo"]
+src = ["woodward1868"]
+
+[[adj]]
+group = "habit"
+m = "zoophagus"
+f = "zoophaga"
+n = "zoophagum"
+decl = "1-2"
+english = "zoophagous"
+gloss = "animal-eating"
+use = ["zoo"]
+src = ["woodward1868"]
+
+[[adj]]
+group = "habit"
+m = "xylophagus"
+f = "xylophaga"
+n = "xylophagum"
+decl = "1-2"
+english = "xylophagous"
+gloss = "wood-eating"
+use = ["zoo"]
+src = ["kirbyspence1826", "woodward1868"]
+
+[[adj]]
+group = "habit"
+m = "necrophagus"
+f = "necrophaga"
+n = "necrophagum"
+decl = "1-2"
+english = "necrophagous"
+gloss = "carrion-eating"
+use = ["bot"]
+src = ["jackson1900", "jackson1928"]
+
+[[adj]]
+group = "habit"
+m = "sanguisuga"
+f = "sanguisuga"
+n = "sanguisuga"
+decl = "invariant"
+gloss = "bloodsucker"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "mellifer"
+f = "mellifera"
+n = "melliferum"
+decl = "1-2"
+english = "melliferous"
+gloss = "honey-making"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]
+
+[[adj]]
+group = "habit"
+m = "armiger"
+f = "armigera"
+n = "armigerum"
+decl = "1-2"
+gloss = "weapon-bearing"
+use = ["zoo"]  # use: editorial
+src = ["lewisshort1879"]

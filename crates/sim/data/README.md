@@ -1,0 +1,70 @@
+# Lexicon data
+
+`adjectives.toml` holds the Latin descriptive adjectives used for species
+epithets and field-guide prose (DESIGN.md, "Planned: scientific names,
+milestones and an interactive tree", part 2). The schema is documented in
+the file's header comment. `tests/adjectives.rs` checks it.
+
+## Provenance and licence
+
+Single words and their meanings are facts. Compiled lists and their
+definition text are not, so this lexicon was built only from public-domain
+works, and every gloss was written for this file rather than copied.
+
+- Words were chosen by hand. Each one was then checked by a word match
+  against the archive.org OCR text of the sources below, looking for any of
+  its three Latin forms or its anglicised form (the anglicised form only in
+  the English glossaries). `src` lists every source where it was found.
+  A match in Lewis & Short may come from a quotation rather than a
+  headword, and a match in Coues, Woodward or Kirby & Spence may come from a
+  species name. Both still show real Latin and real zoological usage.
+- `use` (bot/zoo) comes from which glossaries attest a word. Words found only
+  in Lewis & Short were given a `use` by meaning, and are marked
+  `# use: editorial` in the file.
+- Two words, *cavernicola* and *deserticola*, were not found in any source.
+  They are regular Neo-Latin compounds on the classical *-cola* pattern, and
+  are cited as `formed`.
+- Sources deliberately **not** used as text sources: Stearn's *Botanical
+  Latin* (in copyright), and Wikipedia, Wiktionary and the Perseus
+  Lewis & Short (CC BY-SA, share-alike).
+
+| id | work | status |
+|---|---|---|
+| lindley1849 | J. Lindley, *The Elements of Botany*, 6th ed., London: Bradbury & Evans, 1849 (glossary of technical terms). <https://archive.org/details/b29337975> | PD: 1849; author d. 1865 |
+| jackson1900 | B. D. Jackson, *A Glossary of Botanic Terms*, London: Duckworth, 1900. <https://archive.org/details/glossaryofbotani00jack> | PD: 1900; author d. 1927 |
+| jackson1928 | B. D. Jackson, *A Glossary of Botanic Terms*, 4th ed., London: Duckworth, 1928. <https://archive.org/details/glossaryofbotani1928jack> | PD: author d. 1927 (life+70 expired); US PD since 2024 |
+| kirbyspence1826 | W. Kirby & W. Spence, *An Introduction to Entomology*, vol. IV ("Orismology, or Explanation of Terms"), London: Longman, 1826. <https://archive.org/details/b33487339_0004> | PD: 1826; authors d. 1850, 1860 |
+| woodward1868 | S. P. Woodward, *A Manual of the Mollusca*, 2nd ed. with appendix by R. Tate, London: Virtue, 1868. <https://archive.org/details/manualofmolluscawood> | PD: 1868; authors d. 1865, 1901 |
+| coues1884 | E. Coues, *Key to North American Birds*, 2nd ed., Boston: Estes & Lauriat, 1884. <https://archive.org/details/keytonorthameric00coue_1> | PD: 1884; author d. 1899 |
+| lewisshort1879 | C. T. Lewis & C. Short, *A Latin Dictionary*, Oxford: Clarendon Press, 1879 (page-scan OCR). <https://archive.org/details/latindictionaryf00andr> | PD: 1879; authors d. 1904, 1886 |
+
+## Later: geological vocabulary
+
+A sibling `geology.toml` (rocks, landforms, strata, minerals, for names of
+places, eras and rock layers) can reuse the same schema: a `[sources]` table
+plus an array of entries with forms, gloss, optional `scale`, and `src`, with
+its own `group` names. Public-domain sources found while building this
+lexicon (located on archive.org, contents not yet checked):
+
+- David Page, *Handbook of Geological Terms and Geology*, Edinburgh and
+  London: Blackwood, 1859; 2nd ed. *Handbook of Geological Terms, Geology and
+  Physical Geography*, 1865.
+  <https://archive.org/details/handbookofgeolog00pageuoft>,
+  <https://archive.org/details/handbookofgeolog00pagerich>.
+  PD: author d. 1879.
+- William Humble, *Dictionary of Geology and Mineralogy*, London, 1840
+  (also 1843 and 1860 eds.).
+  <https://archive.org/details/ofgeoldictionary00humbrich>,
+  <https://archive.org/details/dictionaryofgeologymineralogy>.
+  PD: 19th-century publication; author's death date not checked.
+- George Roberts, *An Etymological and Explanatory Dictionary of the Terms
+  and Language of Geology*, London, 1839.
+  <https://archive.org/details/anetymologicala00robegoog>.
+  PD: 1839 publication.
+- Charles Lyell, *Elements of Geology*, London: Murray, 1838 (6th ed. 1865),
+  and *The Student's Elements of Geology*, 1871. Both have glossaries.
+  <https://archive.org/details/elementsgeology03lyelgoog>,
+  <https://archive.org/details/studentselements00lyel>.
+  PD: author d. 1875.
+- Lewis & Short (above) covers the classical Latin rock and landform words
+  (*saxum, lapis, rupes, mons, vallis, stratum*).
