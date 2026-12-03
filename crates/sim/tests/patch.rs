@@ -249,3 +249,30 @@ fn dry_lakes_leave_salt_and_wet_ones_carry_it_away() {
     println!("humid: dissolved {:.3e} m³, crust {:.3e}, out {:.3e}", w.dissolved, w.salt, w.salt_out);
     assert!(w.salt / w.dissolved < 0.5 * d.salt / d.dissolved, "a lake that overflows sends its salts on");
 }
+
+#[test]
+fn reset_sea_follows_the_heights() {
+    let n = 32;
+    let mut p = shaped(n, PatchParams::default(), |x, _| 50.0 - x as f64);
+    let exit = p.outlet();
+    p.reset_sea();
+    assert_eq!(p.outlets, vec![exit], "only the river's exit drains a dry patch");
+    // Sink the left columns below sea level: they become sea.
+    for i in 0..n * n {
+        if i % n < 3 {
+            p.h[i] = -10.0;
+        }
+    }
+    p.reset_sea();
+    assert_eq!(p.outlets.len(), 3 * n + 1, "the sea and the exit");
+    p.step(DT);
+    assert!((0..n * n).filter(|i| i % n < 3).all(|i| p.h[i] == -10.0), "sea cells are base: nothing lifts or erodes them");
+    // Raise them again: the sea is gone, the exit stays.
+    for i in 0..n * n {
+        if i % n < 3 {
+            p.h[i] = 5.0;
+        }
+    }
+    p.reset_sea();
+    assert_eq!(p.outlets, vec![exit]);
+}
