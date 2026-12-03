@@ -5,13 +5,16 @@
 # diagnostics go to stderr.
 set -u
 export PATH="$HOME/.cargo/bin:$PATH"
+# Kept between runs so only the workspace crates rebuild.
+export CARGO_TARGET_DIR=~/planetsim-check-target
 dir=~/planetsim-check
-rm -rf "$dir" && mkdir -p "$dir" && tar -xf /tmp/planetsim-check.tar -C "$dir"
+# -m: current mtimes, so cargo never takes an older ref's files as built.
+rm -rf "$dir" && mkdir -p "$dir" && tar -m -xf /tmp/planetsim-check.tar -C "$dir"
 cd "$dir"
 cargo test --release -p sim 2>&1 | grep -E "test result|FAILED|panicked|^error" >&2
 cargo build --release -p sim --example life 2>&1 | tail -1 >&2
 args=${LIFE_ARGS:-"5 2 150"}
-./target/release/examples/life $args | grep -v -E "wall|share" > /tmp/check_a.txt
-./target/release/examples/life $args | grep -v -E "wall|share" > /tmp/check_b.txt
+"$CARGO_TARGET_DIR"/release/examples/life $args | grep -v -E "wall|share" > /tmp/check_a.txt
+"$CARGO_TARGET_DIR"/release/examples/life $args | grep -v -E "wall|share" > /tmp/check_b.txt
 echo "linux run-to-run differing lines: $(diff /tmp/check_a.txt /tmp/check_b.txt | grep -c '^[<>]')" >&2
 cat /tmp/check_a.txt

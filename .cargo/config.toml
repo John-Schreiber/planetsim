@@ -1,0 +1,20 @@
+# LLVM's linker ships with rustup and links far faster than MSVC link.exe.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+# Iteration shortcuts: optimised, incremental, Bevy linked dynamically.
+#   cargo fast -- 7 42          run the app
+#   cargo fast-build            build it only
+# Always build with the alias so the `dev` feature stays the same; switching
+# it on and off rebuilds Bevy.
+#   cargo ex life -- 6 1 500    run a sim example
+#   cargo ftest                 sim tests
+#   cargo lint                  clippy over sim and app
+# A sim edit rebuilds in seconds with these; with --release it takes minutes
+# (one codegen unit, LTO). See .claude/skills/build for when to use release.
+[alias]
+fast = "run --profile fast -p app --features dev"
+fast-build = "build --profile fast -p app --features dev"
+ex = "run --profile fast -p sim --example"
+ftest = "test --profile fast -p sim"
+lint = "clippy --profile fast -p sim -p app --all-targets --features app/dev"

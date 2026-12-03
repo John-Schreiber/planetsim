@@ -15,3 +15,13 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Day-to-day optimised builds: release speed without the slow parts (one
+# codegen unit, LTO). Rebuilds after an edit are much shorter. Results are
+# the same maths, but replays are only promised on the same build, so use
+# `release` for determinism checks and anything shared.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

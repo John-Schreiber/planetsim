@@ -1,0 +1,277 @@
+# Procedural forests and grasslands from the lineages' adjectives
+
+Status: plan only, no code (2026-12-02). The owner's decisions are at the
+end. It builds on "Life as things, not tints" (option 5 in
+`docs/rendering-and-lod.md`), the specimen plates (`crates/sim/src/plate.rs`)
+and the adjective lexicon (`crates/sim/data/adjectives.toml`). It does not
+change the order of the work queue.
+
+## The idea in one line
+
+The words that name and describe a producer lineage also say how its
+stands look. *Conicus* makes spires, *flabellatus* fans out, *repens* hugs the
+ground, *gregarius* grows in groves, and *ruber* is red. A forest of
+*Melanorhiza conica rubra* is then a red, spiry forest. The name, the field
+guide, the plate and the landscape all come from one choice of words.
+
+## What exists today
+
+- **Globe:** `render::life_fields` gives each cell four values: plant cover,
+  canopy (the woody share), sea bloom and lights. `render::plant_colours`
+  mixes a colour per cell from base colours (forest, herbs, mats), pigment
+  and 12 % of a hash hue. `globe.wgsl` darkens the ground with two fbm
+  textures: a mottle, and finer "crowns" scaled by canopy. Every forest on
+  the planet has the same texture; only the colour differs.
+- **Focus patch:** `Patch::cover` is the world's vegetation field resampled
+  (256², 200 m). `patchview::publish` blends one ground colour over rock,
+  less on steep ground. There are no stands, no riparian strips and no tree
+  line.
+- **Words:** `names::word(group, view, rng)` picks a register-weighted
+  adjective per group (size, texture, shape, colour, habit, climate,
+  substrate, place, abundance). `Evolution::field_guide` draws size,
+  texture, shape and colour from a per-lineage hash RNG
+  (`name_style ^ node`), so the choice is deterministic but not stored.
+- **Shapes:** `plate.rs::grow` is a small branching L-system driven by
+  `form`, `LIGNIN`, `ROOTS`. `Lineage::body` gives a body noun (tree,
+  spire, canopy, thicket; frond, tower, creeper, cushion; mat, film ...).
+- **Cell buffer:** `prep::pack_cells` writes 9 words per cell; all are in use
+  (word 8 holds wind, rain and temperature), so stands need a 10th word.
+
+### Scale check (this decides the approach)
+
+At the camera floor (`MIN_ALTITUDE` 0.004 ≈ 25 km, `FOV_NEAR` 1.0 rad,
+2160 px high), one pixel covers ~12 m straight down and 20–50 m toward the
+tilted horizon. A 20 m crown is one pixel or less. **At every zoom we have
+today, a forest is a texture, not a set of objects.** Individual crowns need
+a lower camera over the focus patch (question 2). So the plan does textures
+first, and instances only once the camera can get close enough to see them.
+
+## Part A: a lineage's look (sim crate, no rendering)
+
+### A1. Store the chosen words: `Look`
+
+Factor the word choices out of `guide_appearance` into
+`Evolution::look(&Lineage) -> Look`: the size, texture, shape, colour and
+habit adjectives (lexicon indices), drawn in the same order from the same
+hash RNG. `guide_appearance` then reads from the `Look`, so field-guide
+text stays byte-identical (golden test on a fixed world). Cache it per
+lineage node. Traits change only at speciation, so it is computed once per
+lineage, not every frame.
+
+Habit is new to the guide's draw order. Draw it last, so the earlier
+words don't change.
+
+### A2. Words to visual parameters: `data/habitus.toml`
+
+A data table (like `adjectives.toml`, loadable by the Luau layer later)
+maps each adjective to changes in a small parameter set, the **habitus**:
+
+| Parameter | Meaning | Set mostly by |
+|---|---|---|
+| `height` | stand height, m (also shadow length) | size (log mass), `LIGNIN` |
+| `crown` | crown shape: 0 spire … 0.5 round … 1 flat-topped/umbrella | shape |
+| `crown_size` | crown diameter / height | shape, size |
+| `openness` | gaps inside crowns (feathery vs solid) | shape (ramosus, plumosus, pinnatus) |
+| `spacing` | mean distance between crowns, in crown widths | climate (aridus → wide), abundance, water need |
+| `clumping` | 0 even … 1 groves and clearings | habit (gregarius, solitarius), abundance |
+| `blade` | ground layer grain: 0 cushion … 1 long thin blades | shape (filiformis, linearis, tenuis), habit |
+| `twist` | swirl or spiral in the ground texture | shape (spiralis, tortuosus, contortus, circinatus) |
+| `gloss` | specular sheen, sun glints | texture (nitidus, lucidus, vitreus; `REFLECTIVE`) |
+| `rough` | high-frequency contrast in the canopy | texture scale (smooth → spiny) |
+| `colour`, `colour2` | crown colour and underside/stem colour | colour (hue, lightness), pigment, form[3] |
+| `layer` | canopy, ground, climber or crust | habit (erectus, repens/prostratus, scandens, pendulus), body |
+
+Rules:
+
+- Each entry is a small nudge (`crown += 0.3`), applied on top of a base
+  from the lineage's raw traits (`form`, `size`, `water_need`, `pigment`,
+  innovations). Two lineages with the same words still differ slightly.
+- **The colour word wins.** If the colour adjective has a `hue`, the crown
+  colour takes it (*ruber* forests are red, *caeruleus* blue-green). Pigment
+  sets lightness. This replaces `plant_colour`'s base colours plus hash hue
+  (question 1).
+- A test checks that every shape, texture, habit and colour adjective in
+  the lexicon has a habitus entry or an explicit `none`, the way
+  `tests/adjectives.rs` checks the lexicon.
+
+### A3. Who forms stands (no kingdoms)
+
+Stands are made by **sessile land life**, not by "plants":
+- land lineages with `Photo` (or `Chemo` on land) energy, weighted up by
+  multicellularity and roots;
+- `FLIGHT` or a motile habit word (errans, vagans, cursor) sends a lineage
+  to the fauna specks instead, even if it photosynthesises;
+- sessile heterotrophs (wood-eaters, `LIGNIN_DECAY`) don't make stands, but
+  they open **gaps** in the canopy where they are dense.
+
+Body and innovations pick the default `layer`:
+`LIGNIN` → canopy (tree, spire, canopy, thicket); `ROOTS` without `LIGNIN` →
+ground layer (frond, tower, creeper, cushion); not multicellular → crust
+(mats with a cracked-polygon texture). Habit words move it: *scandens*
+makes a climber that drapes over the canopy layer, *repens* puts a rooted
+lineage on the ground layer.
+
+### A4. Stands per region: forest, savanna, grassland
+
+Each life region gets a **stand**: its top canopy lineage, its top ground
+lineage (by biomass), and how much of each. Structure follows from
+quantities the sim already has:
+
+- **woody share** (`life_fields[1]`) and **cover** (`life_fields[0]`):
+  high woody share → closed forest; middle → savanna (crown clumps over a
+  ground layer); low → grassland; low cover → sparse ground over bare soil
+  or crust;
+- the canopy lineage's `spacing`/`clumping` sets how open the forest is,
+  so an *aridus solitarius* tree makes savanna even at a fairly high
+  woody share.
+
+A gap in the canopy shows the ground layer, not bare soil. That is what
+makes a forest read as a forest.
+
+Output per cell (10th packed word, blended from regions like
+`plant_colours`): canopy stand id (12 bits), ground stand id (12 bits),
+climber/gap weight (8 bits). Ids index a **habitus table**: one record per
+living land lineage (a few hundred at most, 32–48 bytes each), uploaded only
+when it changes.
+
+## Part B: the globe (shader)
+
+### B1. Stand texture, two layers
+
+Replace the generic mottle and crowns in `globe.wgsl` with:
+
+1. **Ground layer:** anisotropic noise along the cell's wind direction
+   (word 8), stretched by `blade`, swirled by `twist`, coloured by the
+   ground lineage. At low `blade` it is cushions (cellular blobs); at
+   high `blade` it is a fine combed grain. Crusts are a Voronoi crack
+   network.
+2. **Canopy layer:** one cellular (Worley) evaluation at the crown
+   spacing, giving each feature point a crown. The distance to the point,
+   shaped by `crown` (spire = sharp cone, round = dome, umbrella = flat
+   disc with a rim), gives a height for the crown's shading and a cast
+   shadow toward the anti-sun side. `openness` cuts holes, `clumping`
+   thins points with a low-frequency mask (groves and clearings), and
+   `rough`/`gloss` set the lighting response. Under the canopy, the
+   ground layer shows through the gaps.
+
+Ecotones: the three cells around a fragment may have different ids,
+which can't be interpolated. Pick one per fragment, weighted by the
+barycentric weights plus a noise offset (stochastic blending). Borders
+then look like interfingering stands, not lines.
+
+### B2. LOD and cost
+
+- Far from the ground (pixel footprint > crown spacing ×4), skip the
+  Worley pass and use each stand's mean colour and mean shading. This is
+  what the globe already pays for today.
+- Close up, one Worley pass (3×3 neighbourhood) plus one or two noise
+  octaves for the ground layer, gated by footprint like the existing
+  octaves.
+- Budget: under 0.5 ms of GPU at 4K over full-screen land; measure it with
+  the existing telemetry before and after. The habitus table is tiny, and
+  per-cell packing adds one pass beside `plant_colours` on the prep thread.
+
+### B3. One look, many uses
+
+The same habitus drives a CPU **stand swatch**: a 128² top-down
+rendering of a lineage's stand, drawn with `raster.rs` in the plate style.
+It goes on the field-guide card next to the plate ("its forests from
+above"), and an example (`cargo ex stands`) writes a contact sheet of all
+stands in a seeded world, to review the word → look mapping without
+launching the app.
+
+## Part C: the focus patch
+
+The patch (51 km, 200 m cells) is where a landscape can make sense
+locally. Per node, on the patch thread at publish time:
+
+- **cover** from the world field, as now, then modified by local terrain:
+  - **wetness** from flow accumulation (`p.flow.q`): riparian strips and
+    gallery forests along rivers through grassland; marsh on flats near
+    the water;
+  - **slope**: cliffs bare (as now), talus with scattered crowns;
+  - **elevation lapse**: a tree line where the lapse-rate temperature falls
+    below the canopy lineage's tolerance, leaving the ground layer above it
+    (alpine meadow), then crust, then rock;
+  - **fertility** from the regolith stock when the rock-to-ground plan's
+    phase 4 lands (thin soil → open stands);
+- **stand choice**: canopy and ground ids from the region's stand. Where the
+  region has a second canopy lineage with a different water need or cold
+  tolerance, the wet or cold side of the patch gets that one, so valleys
+  and ridges carry different forests.
+
+The patch is drawn with vertex colours today. To use the same canopy and
+ground functions as the globe, it needs a small material (or it could
+reuse the globe's shader module). The functions should live in one WGSL
+file shared by both, the way `noise.wgsl` is.
+
+## Part D: individual crowns (only if the camera goes lower)
+
+Only worth it if question 2 is yes. Over a focus patch, the camera could
+go to a few km, where a 20 m crown is 5–20 px.
+
+- **Sprites from the plate code:** per canopy lineage, rasterise 4–8
+  coloured (not inked) variants of `plate::grow`, driven by the same
+  habitus (fork count from `openness`, spread from `crown`, height from
+  `height`), into a small atlas: 64² per variant, made once per lineage,
+  on the patch thread.
+- **Instanced billboards:** placed by a hash of the patch node and a
+  jitter, density = cover × canopy, only within a radius of the camera.
+  Beyond that radius, the B1 texture stands in, and the two cross-fade over
+  a band. Target: ≤ 200k instances, one draw call.
+- Fauna specks could use the same mechanism later (DESIGN.md already
+  suggests plate silhouettes for `fauna.rs`).
+
+## Part E: later, motion and change
+
+- Ground layer sway along the wind, slow, with no beat or pulse (see the
+  owner's notes on motion: lag rather than pulsing). Off by default until
+  it has been seen on screen.
+- Disturbance: burn and impact scars as a recovering cover field (cull and
+  impact already reduce populations; the patch would show the scar
+  regrowing over Myr); wood-eaters opening gaps; coal-age swamps as dark,
+  wet, low-canopy stands.
+- Succession on fresh ground (lava, a dried lake): crust → ground layer →
+  canopy, from the stand's layers in that order.
+
+## Constraints
+
+- **Visual only.** Everything here is a pure function of (world seed,
+  lineage traits, `Look`, sim fields). It uses hashes, never a sim RNG
+  stream. A test like `plates_draw_and_change_nothing` checks that a run
+  with stands drawn is bit-identical to one without.
+- **No new sim state** except the cached `Look` (derivable, so skipped in
+  snapshots or rebuilt on load).
+- **Deterministic across machines** where it touches the sim crate (use
+  `DetMath` as the rest of the crate does). The shader parts don't need to
+  be.
+
+## Build order
+
+| Phase | What | Where | Test / check |
+|---|---|---|---|
+| 1 | `Look` factored out of the field guide; cached per lineage | `fieldguide.rs`, `names.rs` | field-guide text unchanged (golden) |
+| 2 | `habitus.toml`, `stand.rs`: habitus per lineage, stand per region, 10th packed word | sim crate, `prep.rs` | coverage test over the lexicon; `cargo ex stands` contact sheet |
+| 3 | Globe shader: two-layer stand texture, stochastic ecotones, LOD | `globe.wgsl` (+ shared WGSL), uniform/buffer in all copies | GPU time before/after; screenshots at 3 altitudes |
+| 4 | Patch: wetness, tree line, slope, stand choice; shared shader functions | `patch/`, `patchview.rs` | patch screenshot: gallery forest along a river in grassland |
+| 5 | Field-guide stand swatch | `plate.rs`/`raster.rs`, `lore.rs` | card shows plate + swatch |
+| 6 | Instanced crowns (if the camera floor drops) | new `app/src/flora.rs` | instance count, frame time at 4K |
+| 7 | Motion, disturbance, succession | shader, patch | seen on screen by the owner |
+
+Phases 1–2 are sim-side and collide with nothing. Phases 3–4 touch the
+globe shader and `patchview.rs`. Those belong to the planetsim-24 session,
+and the rock-to-ground plan's phases 3–4 also want them (`Patch::cover`,
+patch colours), so coordinate before starting.
+
+## Owner decisions (2026-12-02)
+
+1. **Colour follows the colour word: yes.** A lineage named *ruber* has red
+   stands, so the planet's forests take the hues their names promise. This
+   replaces today's fixed forest/herb/mat greens.
+2. **Lower the camera over a focus patch: yes,** to ~3–5 km, so single
+   crowns can show (Part D). It comes after phases 1–4.
+3. **Naturalistic close up: yes.** Lit colour on the globe and patch; the
+   engraved style stays on plates and swatches. An optional "plate" view of
+   the landscape (stipple crowns, hatched slopes) may come later.
+4. **Plan only for now.** Nothing is built until the owner says go. It is
+   not in the work queue.

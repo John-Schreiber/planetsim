@@ -11,8 +11,53 @@ fn branch(hidden: u64) -> World {
     w
 }
 
+/// Files whose changes can move the plates. The test is slow (about a
+/// minute), so outside release builds it runs only when one of these differs
+/// from HEAD.
+const PLATE_FILES: &[&str] = &[
+    "src/tectonics.rs",
+    "src/world.rs",
+    "src/mesh.rs",
+    "src/dmath.rs",
+    "src/rng.rs",
+    "src/erosion.rs",
+    "src/knobs.rs",
+    "tests/predictable_plates.rs",
+];
+
+/// Release builds always run it (cross-machine checks, pre-ship). Otherwise
+/// run it when plate code has uncommitted changes, or when
+/// PLANETSIM_PLATES=1. If git can't answer, run it.
+fn should_run() -> bool {
+    if std::env::var("PLANETSIM_PLATES").is_ok_and(|v| v == "1") {
+        return true;
+    }
+    // Test binaries live in <target>/<profile>/deps/.
+    let exe = std::env::current_exe().unwrap_or_default();
+    let profile = exe.parent().and_then(|d| d.parent()).and_then(|d| d.file_name());
+    if profile.is_some_and(|p| p == "release") {
+        return true;
+    }
+    let status = std::process::Command::new("git")
+        .args(["diff", "--quiet", "HEAD", "--"])
+        .args(PLATE_FILES)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .status();
+    match status {
+        Ok(s) => s.code() != Some(0),
+        Err(_) => true,
+    }
+}
+
 #[test]
 fn plates_ignore_the_hidden_seed() {
+    if !should_run() {
+        eprintln!(
+            "skipped: plate code unchanged and not a release build \
+             (PLANETSIM_PLATES=1 forces it)"
+        );
+        return;
+    }
     let (mut a, mut b) = (branch(1), branch(2));
     let dt = 2e5;
     let myr = 300.0;
