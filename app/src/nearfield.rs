@@ -1,0 +1,586 @@
+//! Near-field terrain: a level-of-detail mesh around the camera that adds
+//! fractal relief below the simulation's cells (docs/rendering-and-lod.md,
+//! options 3 and 4, a first version on the CPU).
+//!
+//! - **Rings:** nested square grids centred under the camera, each twice as
+//!   coarse as the one inside it, cut out where the finer one lies. The
+//!   finest spacing follows the camera's height, so descending subdivides
+//!   the ground further and further.
+//! - **Shape:** each vertex blends its three simulation cells as the globe's
+//!   vertices do (barycentric in the cell triangle, so the surface rolls
+//!   smoothly across the hex cells), on the GPU, from the same keyframes.
+//! - **Detail:** fractal noise fixed to the planet, whose amplitude is the
+//!   local roughness (relief between neighbouring cells, blended the same
+//!   way), with octaves down to the vertex spacing, so each ring carries as
+//!   much detail as it can show. The finest octave fades out toward each
+//!   ring's edge and all detail toward the outermost edge, so rings and the
+//!   globe beyond meet without steps.
+//! - **Drawing:** the globe's own shaders (a `NEAR_FIELD` variant that adds
+//!   the detail's height and slope), so colours, coasts, sea, weather and
+//!   player effects match the globe exactly; the globe leaves the square to
+//!   it (`GlobeUniform::near`), and the focus patch, inside, takes its own
+//!   square from both.
+//!
+//! Visual only: nothing here touches the simulation.
+
+use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, VertexFormat};
+use rayon::prelude::*;
+use sim::noise::{Noise, smoothstep};
+
+use crate::effects::{GLOBE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
+
+/// Detail per vertex: x height m, yz slope east and north, m per radian.
+pub(crate) const ATTRIBUTE_NEAR_DETAIL: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_NearDetail", 0x51a7_0c04, VertexFormat::Float32x3);
+
+/// Camera altitude (planet radii) below which the near field is drawn.
+const NEAR_ALTITUDE: f32 = 0.06;
+/// Rings, and vertices per side of each.
+const LEVELS: usize = 5;
+const SIDE: i32 = 128;
+/// Finest vertex spacing as a share of the camera's altitude.
+const SPACING_PER_ALTITUDE: f64 = 0.02;
+/// The near field never reaches further than this from its centre, radians.
+const MAX_HALF: f64 = 0.45;
+/// Detail amplitude at half a cell, as a share of the local roughness.
+const DETAIL_PER_ROUGHNESS: f64 = 0.5;
+/// Amplitude ratio between octaves (persistence): 0.75 is a Hurst exponent
+/// of about 0.4, so slopes keep growing toward small scales as on real
+/// mountains, before erosion carves anything.
+const PERSISTENCE: f64 = 0.75;
+/// Extra roughness per metre of height above sea: mountains carry local
+/// relief that grows with their height, beyond what neighbouring cells show.
+const MOUNTAIN_RELIEF: f64 = 0.35;
+
+/// The near field's copy of the globe material: the same bindings, drawn
+/// with the `NEAR_FIELD` vertex shader variant.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub(crate) struct NearMaterial {
+    #[uniform(0)]
+    pub(crate) data: GlobeUniform,
+    #[storage(1, read_only)]
+    pub(crate) cells: Handle<bevy::render::storage::ShaderBuffer>,
+}
+
+impl Material for NearMaterial {
+    fn vertex_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Handle(GLOBE_VERTEX_SHADER)
+    }
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Handle(GLOBE_SHADER)
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            crate::globe::ATTRIBUTE_CELLS.at_shader_location(1),
+            crate::globe::ATTRIBUTE_CELL_WEIGHTS.at_shader_location(2),
+            crate::globe::ATTRIBUTE_LON_SHIFT.at_shader_location(3),
+            ATTRIBUTE_NEAR_DETAIL.at_shader_location(4),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex];
+        descriptor.vertex.shader_defs.push("NEAR_FIELD".into());
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct NearMesh;
+
+/// What the current mesh was built for.
+#[derive(Clone, Copy)]
+struct Built {
+    center: Vec3,
+    spacing: f64,
+    elevation_stamp: u64,
+    /// The focus patch's centre then, if there was one.
+    patch: Option<Vec3>,
+}
+
+/// The focus patch's square, as the near field sees it. Under the patch's
+/// rim, where the patch fades out over the near field, the near field sinks
+/// by as much as the octaves it can't show (finer than its vertices, which
+/// the patch has) could lift the patch's ground, so the fading patch is
+/// always drawn over it rather than cut by it.
+#[derive(Clone, Copy)]
+struct PatchSquare {
+    /// Centre, east and north, Bevy axes.
+    c: Vec3,
+    e: Vec3,
+    n: Vec3,
+    /// Half width, radians on the tangent plane.
+    half: f64,
+    /// The patch's shortest detail wavelength, radians.
+    min_wavelength: f64,
+}
+
+impl PatchSquare {
+    fn from_shown(radius_m: f64) -> Option<Self> {
+        let s = crate::patchview::SHOWN.lock().ok()?;
+        let f = s.as_ref()?;
+        Some(PatchSquare {
+            c: crate::to_bevy(f.center).normalize(),
+            e: crate::to_bevy(f.east).normalize(),
+            n: crate::to_bevy(f.north).normalize(),
+            half: 0.5 * f.n as f64 * f.dx / radius_m,
+            min_wavelength: crate::patchview::detail_min_wavelength(f.dx, radius_m),
+        })
+    }
+
+    /// How far to sink at direction `d`, as a share of the most: all of it
+    /// inside the patch's hole, easing to none at the patch's edge.
+    fn sink(&self, d: Vec3) -> f64 {
+        let along = d.dot(self.c);
+        if along <= 0.0 {
+            return 0.0;
+        }
+        let (u, v) = (d.dot(self.e) / along, d.dot(self.n) / along);
+        let e = u.abs().max(v.abs()) as f64 / self.half;
+        1.0 - smoothstep(crate::patchview::HOLE, 1.0, e)
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct NearField {
+    /// What the mesh on screen was built for.
+    built: Option<Built>,
+    /// A build running on a worker thread (5-15 ms: too long for a frame),
+    /// what it is for, and where its mesh will arrive.
+    pending: Option<(Built, std::sync::Arc<std::sync::Mutex<Option<Mesh>>>)>,
+    /// The simulation mesh, and per vertex the triangles around it, shared
+    /// with the worker.
+    topology: Option<std::sync::Arc<sim::mesh::Mesh>>,
+    tris_of: std::sync::Arc<Vec<Vec<u32>>>,
+    topology_len: usize,
+    /// Roughness per cell, m, and the elevation it was made from.
+    rough: std::sync::Arc<Vec<f64>>,
+    elevation_stamp: u64,
+    last_elevation_ptr: usize,
+    last_build: Option<std::time::Instant>,
+}
+
+/// Seed of the near field's detail noise (the focus patch starts from the
+/// same detail, so it matches what was seen from above).
+pub(crate) const DETAIL_SEED: u32 = 0x5ea7_0e1d;
+
+/// Relief between neighbouring cells, m (zero at sea): how rough the
+/// ground below the cell scale is likely to be.
+pub(crate) fn roughness(topology: &sim::mesh::Mesh, elevation: &[f32], sea: f32) -> Vec<f64> {
+    (0..topology.len())
+        .map(|i| {
+            let e = elevation.get(i).copied().unwrap_or(0.0);
+            if e <= sea {
+                return 0.0;
+            }
+            let nb = topology.neighbors(i);
+            let ms: f64 = nb.iter().map(|&j| {
+                let d = (elevation.get(j as usize).copied().unwrap_or(e).max(sea) - e) as f64;
+                d * d
+            }).sum::<f64>()
+                / nb.len().max(1) as f64;
+            ms.sqrt() + MOUNTAIN_RELIEF * (e - sea) as f64
+        })
+        .collect()
+}
+
+/// Per simulation vertex: the triangles around it.
+pub(crate) fn tris_of(topology: &sim::mesh::Mesh) -> Vec<Vec<u32>> {
+    let mut tris_of = vec![Vec::new(); topology.len()];
+    for (t, tri) in topology.tris.iter().enumerate() {
+        for &v in tri {
+            tris_of[v as usize].push(t as u32);
+        }
+    }
+    tris_of
+}
+
+/// The simulation triangle containing `p` (simulation axes) and its
+/// barycentric weights.
+pub(crate) fn locate(topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>], p: [f64; 3]) -> ([u32; 3], [f32; 3]) {
+    let v = topology.nearest_fast(p) as usize;
+    let mut best = (topology.tris[tris_of[v][0] as usize], [1.0f32, 0.0, 0.0], f64::MIN);
+    for &t in &tris_of[v] {
+        let tri = topology.tris[t as usize];
+        let [a, b, c] = tri.map(|k| topology.pos[k as usize]);
+        // Solve p = wa a + wb b + wc c (then normalise the weights).
+        let det = |x: [f64; 3], y: [f64; 3], z: [f64; 3]| {
+            x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0])
+        };
+        let d = det(a, b, c);
+        if d.abs() < 1e-18 {
+            continue;
+        }
+        let w = [det(p, b, c) / d, det(a, p, c) / d, det(a, b, p) / d];
+        let s = w[0] + w[1] + w[2];
+        if s <= 0.0 {
+            continue;
+        }
+        let w = w.map(|x| x / s);
+        let worst = w[0].min(w[1]).min(w[2]);
+        if worst > best.2 {
+            best = (tri, w.map(|x| x.max(0.0) as f32), worst);
+        }
+    }
+    let (tri, w, _) = best;
+    let sum = (w[0] + w[1] + w[2]).max(1e-9);
+    (tri, w.map(|x| x / sum))
+}
+
+/// The detail height at a direction (Bevy axes), m: what the cells can't
+/// carry, from half a cell down to `min_wavelength` (radians; the finest
+/// octave scaled by `last`). Amplitude follows a power law in wavelength
+/// (`PERSISTENCE` per halving), starting at `DETAIL_PER_ROUGHNESS` of the
+/// local roughness `rough` at half a cell. The larger octaves are ridged
+/// (crests and valleys), centred so the detail doesn't lift the ground.
+pub(crate) fn detail(noise: &Noise, d: Vec3, rough: f64, cell: f64, min_wavelength: f64, last: f64) -> f64 {
+    if rough <= 0.0 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    let mut amp = 1.0;
+    let mut wavelength = 0.5 * cell;
+    let mut k = 0;
+    while wavelength >= min_wavelength && k < 18 {
+        let f = 1.0 / wavelength;
+        let a = if wavelength * 0.5 < min_wavelength { amp * last } else { amp };
+        let off = k as f64 * 19.7;
+        let n = noise.sample([d.x as f64 * f + off, d.y as f64 * f - off, d.z as f64 * f + 0.5 * off]);
+        // Ridged (mean about zero) in the larger octaves, plain below.
+        let v = if k < 3 { 0.6 - 2.0 * n.abs() } else { n };
+        sum += a * v;
+        amp *= PERSISTENCE;
+        wavelength *= 0.5;
+        k += 1;
+    }
+    rough * DETAIL_PER_ROUGHNESS * sum
+}
+
+/// The most the detail's octaves with wavelengths from `finest` up to (not
+/// including) `coarsest` can add, m (`detail`'s sum at its extremes).
+fn detail_bound(rough: f64, cell: f64, finest: f64, coarsest: f64) -> f64 {
+    if rough <= 0.0 {
+        return 0.0;
+    }
+    let (mut sum, mut amp, mut wavelength, mut k) = (0.0, 1.0, 0.5 * cell, 0);
+    while wavelength >= finest && k < 18 {
+        if wavelength < coarsest {
+            // Ridged octaves reach 1.4 below their mean, plain ones 1.
+            sum += amp * if k < 3 { 1.4 } else { 1.0 };
+        }
+        amp *= PERSISTENCE;
+        wavelength *= 0.5;
+        k += 1;
+    }
+    rough * DETAIL_PER_ROUGHNESS * sum
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_near(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut near_materials: ResMut<Assets<NearMaterial>>,
+    mut globe_materials: ResMut<Assets<GlobeMaterial>>,
+    globe: Option<Res<crate::globe::Globe>>,
+    orbit: Res<crate::camera::Orbit>,
+    map: Res<crate::mapview::MapView>,
+    camera: Query<&Transform, With<Camera3d>>,
+    mut state: ResMut<NearField>,
+    mut shown: Query<(Entity, &Mesh3d, &MeshMaterial3d<NearMaterial>, &mut Visibility), With<NearMesh>>,
+) {
+    let Some(globe) = globe else { return };
+    let Ok(cam) = camera.single() else { return };
+    let active = orbit.altitude < NEAR_ALTITUDE && map.t < 0.05 && std::env::var_os("PLANETSIM_NO_NEAR").is_none();
+    let mut square = Vec4::ZERO;
+    if active {
+        let topology = &globe.topology;
+        if state.topology_len != topology.len() {
+            state.tris_of = std::sync::Arc::new(tris_of(topology));
+            state.topology = Some(std::sync::Arc::new(topology.clone()));
+            state.topology_len = topology.len();
+            state.built = None;
+            state.pending = None;
+        }
+        // New elevation: new roughness (the vector is replaced per frame).
+        let ptr = globe.elevation.as_ptr() as usize;
+        if ptr != state.last_elevation_ptr && globe.elevation.len() == topology.len() {
+            state.last_elevation_ptr = ptr;
+            state.rough = std::sync::Arc::new(roughness(topology, &globe.elevation, globe.sea_level));
+            state.elevation_stamp += 1;
+        }
+        // A finished build goes on screen.
+        let arrived = match &state.pending {
+            Some((b, slot)) => match slot.lock().ok().and_then(|mut m| m.take()) {
+                Some(mesh) => Some(Some((*b, mesh))),
+                // The worker is gone without a mesh (it panicked): try again.
+                None if std::sync::Arc::strong_count(slot) == 1 => Some(None),
+                None => None,
+            },
+            None => None,
+        };
+        if let Some(done) = arrived {
+            state.pending = None;
+            if let Some((b, mesh)) = done {
+                state.built = Some(b);
+                match shown.iter().next() {
+                    Some((_, handle, _, _)) => {
+                        let _ = meshes.insert(&handle.0, mesh);
+                    }
+                    None => {
+                        let material = near_materials.add(NearMaterial {
+                            data: globe_materials.iter().next().map(|(_, g)| g.data.clone()).unwrap_or_else(|| GlobeMaterial::new(globe.cells.clone(), 0.0).data),
+                            cells: globe.cells.clone(),
+                        });
+                        commands.spawn((NearMesh, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default(), Visibility::Inherited));
+                    }
+                }
+            }
+        }
+        let center = cam.translation.normalize();
+        let spacing = (orbit.altitude as f64 * SPACING_PER_ALTITUDE).max(2e-6);
+        let patch = PatchSquare::from_shown(globe.radius_m as f64);
+        // Compared with what is on its way, if anything, else what is shown;
+        // one build at a time.
+        let rebuild = state.pending.is_none()
+            && match state.pending.as_ref().map(|p| p.0).or(state.built) {
+            None => true,
+            Some(b) => {
+                let moved = b.center.angle_between(center) as f64 > 6.0 * b.spacing;
+                let zoomed = (spacing / b.spacing).ln().abs() > 0.25;
+                // New data: rebuild, but not more than twice a second.
+                let data = b.elevation_stamp != state.elevation_stamp && state.last_build.is_none_or(|t| t.elapsed().as_secs_f32() > 0.5);
+                let new_patch = b.patch != patch.map(|p| p.c);
+                moved || zoomed || data || new_patch
+            }
+        };
+        if rebuild
+            && !state.rough.is_empty()
+            && let Some(topology) = state.topology.clone()
+        {
+            let (tris, rough) = (state.tris_of.clone(), state.rough.clone());
+            let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let out = slot.clone();
+            let timing = std::env::var_os("PLANETSIM_DEMO").is_some();
+            std::thread::spawn(move || {
+                let t0 = std::time::Instant::now();
+                let mesh = build(&topology, &tris, &rough, center, spacing, patch);
+                if timing {
+                    eprintln!("near: rebuilt in {:.1} ms (worker)", t0.elapsed().as_secs_f64() * 1e3);
+                }
+                if let Ok(mut m) = out.lock() {
+                    *m = Some(mesh);
+                }
+            });
+            state.pending = Some((Built { center, spacing, elevation_stamp: state.elevation_stamp, patch: patch.map(|p| p.c) }, slot));
+            state.last_build = Some(std::time::Instant::now());
+        }
+        if let Some(b) = state.built {
+            let half = outer_half(b.spacing);
+            square = b.center.extend((0.985 * half.tan()) as f32);
+        }
+    }
+    let vis = if active { Visibility::Inherited } else { Visibility::Hidden };
+    for (_, _, _, mut v) in &mut shown {
+        if *v != vis {
+            *v = vis;
+        }
+    }
+    // The globe leaves the square to the near field; the near field's copy
+    // draws everything the globe's does there.
+    let mut data = None;
+    for (_, m) in globe_materials.iter_mut() {
+        if m.data.near != square {
+            m.data.near = square;
+        }
+        if data.is_none() && m.data.relief.w == 0.0 {
+            data = Some(m.data.clone());
+        }
+    }
+    if let Some(mut d) = data {
+        // Negative marks the near field's own copy: no hole, softer bump.
+        d.near = Vec4::new(0.0, 0.0, 0.0, -1.0);
+        for (_, m) in near_materials.iter_mut() {
+            m.data = d.clone();
+        }
+    }
+}
+
+/// Half the width of the whole near field, radians (on the tangent plane,
+/// gnomonic).
+fn outer_half(spacing: f64) -> f64 {
+    (0.5 * SIDE as f64 * spacing * (1 << (LEVELS - 1)) as f64).min(MAX_HALF)
+}
+
+fn build(
+    topology: &sim::mesh::Mesh,
+    tris_of: &[Vec<u32>],
+    rough: &[f64],
+    center: Vec3,
+    spacing: f64,
+    patch: Option<PatchSquare>,
+) -> Mesh {
+    let east = Vec3::Y.cross(center).normalize_or(Vec3::X);
+    let north = center.cross(east);
+    let cell = topology.mean_spacing();
+    let noise = Noise::new(DETAIL_SEED);
+    let outer = outer_half(spacing);
+    let half_of = |l: usize| (0.5 * SIDE as f64 * spacing * (1 << l) as f64).min(outer);
+    // Half width and grid spacing actually used per level (the grid is
+    // stretched to fit its half width exactly).
+    let grid_of = |l: usize| {
+        let half = half_of(l);
+        let n = (2.0 * half / (spacing * (1 << l) as f64)).round().max(2.0);
+        (half, 2.0 * half / n)
+    };
+    // If (x, y) lies on level l's outer edge but not on a vertex of the next
+    // coarser level: the two coarser vertices it lies between, and the
+    // fraction along.
+    #[allow(clippy::type_complexity)]
+    let t_junction = |x: f64, y: f64, l: usize| -> Option<((f64, f64), (f64, f64), f64)> {
+        if l + 1 >= LEVELS {
+            return None;
+        }
+        let (half, _) = grid_of(l);
+        let (big, s) = grid_of(l + 1);
+        if big <= half + 1e-12 {
+            return None;
+        }
+        let eps = 1e-6 * s;
+        // The coarser grid's lines must run along this level's edge.
+        let k = (half + big) / s;
+        if (k - k.round()).abs() > 1e-6 {
+            return None;
+        }
+        let on_x = (x.abs() - half).abs() < eps;
+        let on_y = (y.abs() - half).abs() < eps;
+        // Coordinate along the edge.
+        let t = match (on_x, on_y) {
+            (true, false) => y,
+            (false, true) => x,
+            _ => return None,
+        };
+        let g = (t + big) / s;
+        let (lo, frac) = (g.floor(), g - g.floor());
+        if !(1e-6..=1.0 - 1e-6).contains(&frac) {
+            return None;
+        }
+        let (ta, tb) = (-big + lo * s, -big + (lo + 1.0) * s);
+        Some(if on_x { ((x, ta), (x, tb), frac) } else { ((ta, y), (tb, y), frac) })
+    };
+
+    // Vertices per level: grid (i, j) on the tangent plane, keeping those
+    // in a quad that is not wholly inside the next finer level.
+    struct V {
+        x: f64,
+        y: f64,
+        level: usize,
+    }
+    let mut verts: Vec<V> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for l in 0..LEVELS {
+        let s = spacing * (1 << l) as f64;
+        let half = half_of(l);
+        let n = (2.0 * half / s).round().max(2.0) as i32;
+        let s = 2.0 * half / n as f64;
+        let inner = if l == 0 { 0.0 } else { half_of(l - 1) };
+        if l > 0 && inner >= half - 1e-12 {
+            continue;
+        }
+        let mut id = vec![u32::MAX; ((n + 1) * (n + 1)) as usize];
+        let at = |i: i32, j: i32| -> (f64, f64) { (-half + i as f64 * s, -half + j as f64 * s) };
+        let inside_inner = |x: f64, y: f64| l > 0 && x.abs() < inner - 1e-9 && y.abs() < inner - 1e-9;
+        for j in 0..n {
+            for i in 0..n {
+                let (x0, y0) = at(i, j);
+                let (x1, y1) = at(i + 1, j + 1);
+                // Skip quads wholly inside the finer level.
+                if inside_inner(x0, y0) && inside_inner(x1, y1) && inside_inner(x0, y1) && inside_inner(x1, y0) {
+                    continue;
+                }
+                let mut q = [0u32; 4];
+                for (k, (a, b)) in [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].into_iter().enumerate() {
+                    let slot = (b * (n + 1) + a) as usize;
+                    if id[slot] == u32::MAX {
+                        let (x, y) = at(a, b);
+                        id[slot] = verts.len() as u32;
+                        verts.push(V { x, y, level: l });
+                    }
+                    q[k] = id[slot];
+                }
+                // Counter-clockwise seen from outside (east × north is up).
+                indices.extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
+            }
+        }
+    }
+
+    // Per vertex: direction, cells, and detail.
+    let eval = |x: f64, y: f64, level: usize| -> ([f32; 3], [u32; 3], [f32; 3], [f32; 3]) {
+        let d = (center + east * x as f32 + north * y as f32).normalize();
+        let (tri, w) = locate(topology, tris_of, crate::pick::to_sim(d));
+        let r = tri.iter().zip(w).map(|(&c, w)| rough[c as usize] * w as f64).sum::<f64>();
+        // Octaves down to twice this level's spacing; the finest one fades
+        // out over the level's outer quarter, so the coarser ring outside
+        // meets it; and all detail fades over the outermost level's outer
+        // quarter, to meet the globe.
+        let s = spacing * (1 << level) as f64;
+        let half = half_of(level);
+        let edge = x.abs().max(y.abs()) / half;
+        let last = 1.0 - smoothstep(0.75, 1.0, edge);
+        let fade = 1.0 - smoothstep(0.75, 1.0, x.abs().max(y.abs()) / outer);
+        let r = r * fade;
+        let deepest = patch.map_or(0.0, |p| detail_bound(r, cell, p.min_wavelength, 2.0 * s * if last < 0.999 { 2.0 } else { 1.0 }));
+        let h = |dd: Vec3| {
+            let own = detail(&noise, dd, r, cell, 2.0 * s, last);
+            match patch {
+                Some(p) if deepest > 0.0 => own - deepest * p.sink(dd),
+                _ => own,
+            }
+        };
+        let h0 = h(d);
+        // Slope by central differences over half a spacing, m per radian.
+        let e = (0.5 * s) as f32;
+        let de = (h((d + east * e).normalize()) - h((d - east * e).normalize())) / (2.0 * e as f64);
+        let dn = (h((d + north * e).normalize()) - h((d - north * e).normalize())) / (2.0 * e as f64);
+        (d.to_array(), tri, w, [h0 as f32, de as f32, dn as f32])
+    };
+    #[allow(clippy::type_complexity)]
+    let data: Vec<([f32; 3], [u32; 3], [f32; 3], [f32; 3])> = verts
+        .par_iter()
+        .map(|v| match t_junction(v.x, v.y, v.level) {
+            // A vertex on a level's outer edge between two of the coarser
+            // level's vertices takes the value on that coarser edge, so no
+            // crack opens between the rings.
+            Some(((xa, ya), (xb, yb), f)) => {
+                let (a, b) = (eval(xa, ya, v.level + 1), eval(xb, yb, v.level + 1));
+                let lerp = |p: [f32; 3], q: [f32; 3]| [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * f as f32);
+                let d = Vec3::from_array(lerp(a.0, b.0)).normalize().to_array();
+                if a.1 == b.1 {
+                    (d, a.1, lerp(a.2, b.2), lerp(a.3, b.3))
+                } else {
+                    let own = eval(v.x, v.y, v.level);
+                    (d, own.1, own.2, lerp(a.3, b.3))
+                }
+            }
+            None => eval(v.x, v.y, v.level),
+        })
+        .collect();
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, data.iter().map(|x| x.0).collect::<Vec<_>>());
+    mesh.insert_attribute(crate::globe::ATTRIBUTE_CELLS, data.iter().map(|x| x.1).collect::<Vec<_>>());
+    mesh.insert_attribute(crate::globe::ATTRIBUTE_CELL_WEIGHTS, data.iter().map(|x| x.2).collect::<Vec<_>>());
+    mesh.insert_attribute(crate::globe::ATTRIBUTE_LON_SHIFT, vec![0.0f32; data.len()]);
+    mesh.insert_attribute(ATTRIBUTE_NEAR_DETAIL, data.iter().map(|x| x.3).collect::<Vec<_>>());
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}

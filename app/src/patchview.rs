@@ -11,7 +11,7 @@
 //! it; the last few patches are kept, and coming back to one resumes it.
 //! The globe's own shaders are untouched.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevy::asset::RenderAssetUsages;
@@ -33,8 +33,14 @@ const SPIN_UP_MYR: f64 = 6.0;
 const STEP_YR: f64 = 2000.0;
 /// After spin-up: simulated Myr per real second.
 const AFTER_MYR_S: f64 = 0.05;
-/// Publish at most this often.
+/// Publish at most this often while spinning up (the landscape grows while
+/// you watch), and after it, when it changes slowly: each publish uploads
+/// a new mesh and textures, which costs the viewer a frame or two.
 const PUBLISH_EVERY: Duration = Duration::from_millis(400);
+const PUBLISH_EVERY_AFTER: Duration = Duration::from_secs(3);
+/// Texture size (texels per side) while spinning up, and after.
+const TEX_SPIN_UP: usize = 512;
+const TEX_FULL: usize = 1024;
 /// Patches kept after you leave a place, so coming back resumes the one
 /// you watched grow instead of spinning up a new one.
 const CACHE_PATCHES: usize = 4;
@@ -42,8 +48,9 @@ const CACHE_PATCHES: usize = 4;
 /// patch's half-width) resumes that patch.
 const RESUME_WITHIN: f64 = 0.6;
 
-/// A patch's surface as published: heights above sea level (m) and linear
-/// RGB per node, with its frame on the globe (simulation coordinates).
+/// A patch's surface as published: the amplified heights and texture
+/// (`patchtex::Surface`), with its frame on the globe (simulation
+/// coordinates).
 pub(crate) struct PatchFrame {
     pub(crate) version: u64,
     pub(crate) n: usize,
@@ -51,8 +58,7 @@ pub(crate) struct PatchFrame {
     pub(crate) center: [f64; 3],
     pub(crate) east: [f64; 3],
     pub(crate) north: [f64; 3],
-    pub(crate) h: Vec<f32>,
-    pub(crate) rgb: Vec<[f32; 3]>,
+    pub(crate) surface: crate::patchtex::Surface,
     pub(crate) myr: f64,
     pub(crate) spinning_up: bool,
     /// The kind of ground ("platform", "mountain belt", "volcanic").
@@ -67,7 +73,7 @@ static PENDING: Mutex<Option<Option<Request>>> = Mutex::new(None);
 struct Request {
     patch: Patch,
     center: [f64; 3],
-    ground: [f32; 3],
+    ground: Vec<[f32; 3]>,
     half: f64,
 }
 
@@ -77,19 +83,20 @@ struct Live {
     patch: Patch,
     center: [f64; 3],
     edge0: f64,
-    ground: [f32; 3],
+    /// Heights as cut from the world (the globe's own surface there).
+    h0: Vec<f64>,
+    ground: Vec<[f32; 3]>,
     half: f64,
 }
 /// The latest published surface.
-pub(crate) static SHOWN: Mutex<Option<PatchFrame>> = Mutex::new(None);
+pub(crate) static SHOWN: Mutex<Option<Arc<PatchFrame>>> = Mutex::new(None);
 
 /// On the sim thread: cut a patch at `center` (or stop with None).
 pub(crate) fn request(world: Option<&sim::World>, center: Option<[f64; 3]>) {
     let next = match (world, center) {
         (Some(w), Some(c)) => {
-            let patch = Patch::from_world(w, c, PATCH_N, PATCH_DX, w.seed, PatchParams::default());
-            let cell = w.mesh.nearest_fast(c) as usize;
-            let ground = sim::render::cell_colors(w, sim::render::Layer::Terrain)[cell];
+            let mut patch = Patch::from_world(w, c, PATCH_N, PATCH_DX, w.seed, PatchParams::default());
+            let ground = add_near_detail(w, c, &mut patch);
             let half = 0.5 * PATCH_N as f64 * PATCH_DX / w.params.radius_m;
             Some(Request { patch, center: c, ground, half })
         }
@@ -100,6 +107,58 @@ pub(crate) fn request(world: Option<&sim::World>, center: Option<[f64; 3]>) {
     }
 }
 
+/// Give a freshly cut patch the near field's fractal detail (nearfield.rs),
+/// down to the patch's own spacing, so it starts as the ground looked from
+/// above and erosion carves that, rather than the smooth cell surface.
+/// Returns the globe's ground colour per patch cell (linear RGB, blended
+/// across the cells as the globe blends them), so the patch's rim meets
+/// the globe's colours around it and its plants take the local colour.
+fn add_near_detail(w: &sim::World, center: [f64; 3], p: &mut Patch) -> Vec<[f32; 3]> {
+    use rayon::prelude::*;
+    let topology = &w.mesh;
+    let elevation: Vec<f32> = w.elevation.iter().map(|&e| e as f32).collect();
+    let rough = crate::nearfield::roughness(topology, &elevation, w.params.sea_level_m as f32);
+    let tris_of = crate::nearfield::tris_of(topology);
+    let noise = sim::noise::Noise::new(crate::nearfield::DETAIL_SEED);
+    let cell = topology.mean_spacing();
+    let radius = w.params.radius_m;
+    let (east, north) = sim::mesh::tangent_frame(center);
+    let n = p.g.n;
+    let half = 0.5 * n as f64 * p.g.dx;
+    let min_wavelength = detail_min_wavelength(p.g.dx, radius);
+    let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let colours: Vec<[f32; 3]> = sim::render::cell_colors(w, sim::render::Layer::Terrain).into_iter().map(|c| c.map(lin)).collect();
+    let (add, ground): (Vec<f64>, Vec<[f32; 3]>) = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % n) as f64 * p.g.dx - half, (i / n) as f64 * p.g.dx - half);
+            let d = sim::mesh::normalize([0, 1, 2].map(|k| center[k] + (x * east[k] + y * north[k]) / radius));
+            let (tri, wts) = crate::nearfield::locate(topology, &tris_of, d);
+            let r = tri.iter().zip(wts).map(|(&c, w)| rough[c as usize] * w as f64).sum::<f64>();
+            let g = [0, 1, 2].map(|k| tri.iter().zip(wts).map(|(&c, w)| colours[c as usize][k] * w).sum::<f32>());
+            (crate::nearfield::detail(&noise, crate::to_bevy(d).normalize(), r, cell, min_wavelength, 1.0), g)
+        })
+        .unzip();
+    if std::env::var_os("PLANETSIM_DEMO").is_some() {
+        let c = topology.nearest_fast(center) as usize;
+        let (lo, hi) = add.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+        eprintln!("demo: patch detail {lo:.0}..{hi:.0} m, roughness here {:.0} m, cell spacing {cell:.5}, shortest wavelength {min_wavelength:.6}", rough[c]);
+    }
+    for (h, a) in p.h.iter_mut().zip(add) {
+        if *h > 0.0 {
+            // Eased in from the coast, as on the near field.
+            *h = (*h + a * sim::noise::smoothstep(0.0, 40.0, *h)).max(0.5);
+        }
+    }
+    ground
+}
+
+/// The shortest wavelength of the patch's starting detail, radians: two
+/// cells (the near field uses the same over the patch, so the two meet).
+pub(crate) fn detail_min_wavelength(dx: f64, radius_m: f64) -> f64 {
+    2.0 * dx / radius_m
+}
+
 /// Status for the tool panel: "local landscape 3.2 Myr (spinning up)".
 pub(crate) fn status() -> Option<String> {
     let s = SHOWN.lock().ok()?;
@@ -107,79 +166,86 @@ pub(crate) fn status() -> Option<String> {
     Some(format!("local landscape ({}) {:.1} Myr{}", f.setting, f.myr, if f.spinning_up { " (spinning up)" } else { "" }))
 }
 
-/// The patch thread: steps whatever patch it was last given.
+/// The patch thread: steps whatever patch it was last given. It and its
+/// parallel work (stepping, and baking each publish) run in their own pool
+/// at the simulation's background priority: on rayon's global pool at
+/// normal priority they starved the viewer for 20-40 ms before every
+/// publish while the patch spun up.
 pub(crate) fn spawn_thread() {
+    use crate::simthread::{Background, background_pool, cores, lower_priority};
     std::thread::Builder::new()
         .name("patch".into())
         .spawn(|| {
-            let mut current: Option<Live> = None;
-            // Patches left behind, most recent last.
-            let mut kept: Vec<Live> = Vec::new();
-            let mut version = 0u64;
-            let mut last_publish = Instant::now();
-            let mut last_step = Instant::now();
-            loop {
-                if let Some(next) = PENDING.lock().ok().and_then(|mut p| p.take()) {
-                    if let Some(old) = current.take() {
-                        kept.push(old);
-                        if kept.len() > CACHE_PATCHES {
-                            kept.remove(0);
-                        }
-                    }
-                    current = next.map(|r| {
-                        match kept.iter().position(|k| angle(k.center, r.center) < RESUME_WITHIN * k.half) {
-                            // Back where a patch already grew: resume it,
-                            // with today's plant colour.
-                            Some(i) => Live { ground: r.ground, ..kept.remove(i) },
-                            None => {
-                                let edge0 = edge_mean(&r.patch);
-                                Live { patch: r.patch, center: r.center, edge0, ground: r.ground, half: r.half }
-                            }
-                        }
-                    });
-                    if current.is_none()
-                        && let Ok(mut s) = SHOWN.lock()
-                    {
-                        *s = None;
-                    }
-                    last_step = Instant::now();
-                }
-                let Some(Live { patch, center, edge0, ground, .. }) = current.as_mut() else {
-                    std::thread::sleep(Duration::from_millis(50));
-                    continue;
-                };
-                let myr = patch.t / 1e6;
-                if myr < SPIN_UP_MYR {
-                    // As fast as it goes, so the landscape grows while you watch.
-                    patch.step(STEP_YR);
-                } else {
-                    let due = last_step.elapsed().as_secs_f64() * AFTER_MYR_S * 1e6;
-                    if due >= STEP_YR {
-                        patch.step(STEP_YR);
-                        last_step = Instant::now();
-                    } else {
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                }
-                if last_publish.elapsed() >= PUBLISH_EVERY {
-                    version += 1;
-                    let frame = publish(patch, *center, *edge0, *ground, version);
-                    if let Ok(mut s) = SHOWN.lock() {
-                        *s = Some(frame);
-                    }
-                    last_publish = Instant::now();
-                }
-            }
+            lower_priority(Background::Simulation);
+            background_pool((cores() / 4).max(2), Background::Simulation).install(run_thread);
         })
         .expect("spawn patch thread");
 }
 
-/// sRGB 0–255 to linear 0–1.
-fn linear(c: [f64; 3]) -> [f32; 3] {
-    c.map(|x| {
-        let v = (x / 255.0) as f32;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    })
+fn run_thread() {
+    let mut current: Option<Live> = None;
+    // Patches left behind, most recent last.
+    let mut kept: Vec<Live> = Vec::new();
+    let mut version = 0u64;
+    let mut last_publish = Instant::now();
+    let mut last_step = Instant::now();
+    loop {
+        if let Some(next) = PENDING.lock().ok().and_then(|mut p| p.take()) {
+            if let Some(old) = current.take() {
+                kept.push(old);
+                if kept.len() > CACHE_PATCHES {
+                    kept.remove(0);
+                }
+            }
+            current = next.map(|r| {
+                match kept.iter().position(|k| angle(k.center, r.center) < RESUME_WITHIN * k.half) {
+                    // Back where a patch already grew: resume it,
+                    // with today's plant colour.
+                    Some(i) => Live { ground: r.ground, ..kept.remove(i) },
+                    None => {
+                        let edge0 = edge_mean(&r.patch);
+                        let h0 = r.patch.h.clone();
+                        Live { patch: r.patch, center: r.center, edge0, h0, ground: r.ground, half: r.half }
+                    }
+                }
+            });
+            if current.is_none()
+                && let Ok(mut s) = SHOWN.lock()
+            {
+                *s = None;
+            }
+            last_step = Instant::now();
+        }
+        let Some(Live { patch, center, edge0, h0, ground, .. }) = current.as_mut() else {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        let myr = patch.t / 1e6;
+        if myr < SPIN_UP_MYR {
+            // As fast as it goes, so the landscape grows while you watch.
+            patch.step(STEP_YR);
+        } else {
+            let due = last_step.elapsed().as_secs_f64() * AFTER_MYR_S * 1e6;
+            if due >= STEP_YR {
+                patch.step(STEP_YR);
+                last_step = Instant::now();
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let every = if patch.t / 1e6 < SPIN_UP_MYR { PUBLISH_EVERY } else { PUBLISH_EVERY_AFTER };
+        // The first publish after spin-up comes at once (full-size
+        // textures replace the spin-up ones).
+        let just_spun_up = myr < SPIN_UP_MYR && patch.t / 1e6 >= SPIN_UP_MYR;
+        if last_publish.elapsed() >= every || just_spun_up {
+            version += 1;
+            let frame = publish(patch, h0, *center, *edge0, ground, version);
+            if let Ok(mut s) = SHOWN.lock() {
+                *s = Some(Arc::new(frame));
+            }
+            last_publish = Instant::now();
+        }
+    }
 }
 
 /// Angle between two directions, radians.
@@ -197,49 +263,17 @@ fn edge_mean(p: &Patch) -> f64 {
 
 /// The surface to show: heights shifted so the edges keep their starting
 /// level (spin-up packs millions of years of uplift into seconds, and the
-/// globe around already has its own), and colours shaded by a relief
-/// hillshade from the north-west, as a relief map is.
-fn publish(p: &Patch, center: [f64; 3], edge0: f64, ground: [f32; 3], version: u64) -> PatchFrame {
-    let n = p.g.n;
+/// globe around already has its own), amplified below cell size and baked
+/// into a texture (`patchtex`).
+fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 3]], version: u64) -> PatchFrame {
     let shift = edge_mean(p) - edge0;
-    // Slope per cell (unexaggerated), for where plants can hold on.
-    let slope = |i: usize| -> f64 {
-        let (x, y) = (i % n, i / n);
-        let at = |a: usize, b: usize| p.h[b * n + a];
-        let gx = (at((x + 1).min(n - 1), y) - at(x.saturating_sub(1), y)) / (2.0 * p.g.dx);
-        let gy = (at(x, (y + 1).min(n - 1)) - at(x, y.saturating_sub(1))) / (2.0 * p.g.dx);
-        (gx * gx + gy * gy).sqrt()
-    };
-    let shade = |i: usize| -> f32 {
-        let (x, y) = (i % n, i / n);
-        let at = |a: usize, b: usize| p.h[b * n + a];
-        let gx = (at((x + 1).min(n - 1), y) - at(x.saturating_sub(1), y)) / (2.0 * p.g.dx);
-        let gy = (at(x, (y + 1).min(n - 1)) - at(x, y.saturating_sub(1))) / (2.0 * p.g.dx);
-        // Light from the north-west, 45° up; slopes exaggerated ×3 to read.
-        let (gx, gy) = (3.0 * gx, 3.0 * gy);
-        let l = (gx * gx + gy * gy + 1.0).sqrt();
-        let lam = ((gx * 0.5 - gy * 0.5 + 0.707) / l).max(0.0);
-        (0.35 + 0.85 * lam) as f32
-    };
+    let spinning_up = p.t / 1e6 < SPIN_UP_MYR;
+    // Coarser while it grows (publishes come often then), full detail after.
+    let tex_n = if spinning_up { TEX_SPIN_UP } else { TEX_FULL };
+    // The detail is fixed to the place, so it doesn't shimmer between publishes.
+    let seed = (center[0] * 7.3e6) as i64 as u32 ^ (center[1] * 3.1e6) as i64 as u32 ^ (center[2] * 1.7e6) as i64 as u32;
+    let surface = crate::patchtex::amplify(p, h0, shift, ground, tex_n, seed);
     let (east, north) = sim::mesh::tangent_frame(center);
-    let max_in = p.inflows.iter().map(|x| x.1).fold(0.0, f64::max);
-    let river_q = (0.02 * max_in).max(2.0e9);
-    let rgb = (0..p.h.len())
-        .map(|i| {
-            if p.h[i] <= 0.0 {
-                return [0.02, 0.07, 0.16];
-            }
-            if p.flow.q.get(i).is_some_and(|&q| q > river_q) {
-                return [0.05, 0.14, 0.22];
-            }
-            // Plants cover gentle ground as the globe shows them; cliffs
-            // stay bare rock.
-            let rock = linear(p.rock_at(i, p.h[i] - 1.0).props().col);
-            let green = (p.cover[i] * (1.0 - (slope(i) / 0.35).min(1.0))) as f32;
-            let c = [0, 1, 2].map(|k| rock[k] + (ground[k] - rock[k]) * green);
-            c.map(|c| c * shade(i))
-        })
-        .collect();
     PatchFrame {
         version,
         n: p.g.n,
@@ -247,10 +281,9 @@ fn publish(p: &Patch, center: [f64; 3], edge0: f64, ground: [f32; 3], version: u
         center,
         east,
         north,
-        h: p.h.iter().map(|&x| (x - shift) as f32).collect(),
-        rgb,
+        surface,
         myr: p.t / 1e6,
-        spinning_up: p.t / 1e6 < SPIN_UP_MYR,
+        spinning_up,
         setting: match p.geo.setting {
             sim::patch::Setting::Platform => "platform",
             sim::patch::Setting::Orogen => "mountain belt",
@@ -312,140 +345,394 @@ pub(crate) fn focus_trigger(
     }
 }
 
-/// Rebuild the patch mesh when a new surface is published (or the relief
-/// scale changes).
+/// Where a patch's grid lies on the globe: its mesh changes only with this.
+type Placement = ([u64; 3], usize, u64, usize);
+
+fn placement(f: &PatchFrame) -> Placement {
+    (f.center.map(f64::to_bits), f.n, f.dx.to_bits(), f.surface.mesh_n)
+}
+
+/// A patch surface being prepared on a worker thread: its height map and
+/// two mip-mapped textures, and the grid mesh when the patch has moved.
+/// The relief itself is placed on the GPU (patch.wesl) from the height map
+/// at the shown relief scale, so a publish uploads about a megabyte of
+/// heights instead of a 12 MB mesh, and zooming rebuilds nothing.
+#[derive(Default)]
+pub(crate) struct PatchBuild {
+    /// Placement and surface version on screen.
+    shown: Option<(Placement, u64)>,
+    /// What is being built, and where it will arrive.
+    #[allow(clippy::type_complexity)]
+    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<Mesh>, [Image; 3])>>>)>,
+}
+
+/// Bring a newly published surface on screen, prepared off the main thread.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_mesh(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<PatchMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     globe: Res<crate::globe::Globe>,
     map: Res<crate::mapview::MapView>,
     latest: Res<crate::ui::Latest>,
-    mut shown: Query<(Entity, &Mesh3d, &mut Visibility), With<PatchMesh>>,
-    mut last: Local<(u64, f32)>,
+    mut shown: Query<(Entity, &Mesh3d, &MeshMaterial3d<PatchMaterial>, &mut Visibility), With<PatchMesh>>,
+    mut state: Local<PatchBuild>,
 ) {
-    let guard = SHOWN.lock();
-    let Ok(guard) = guard else { return };
-    let Some(f) = guard.as_ref() else {
-        for (e, _, _) in &shown {
+    // Hold the lock only to take a handle: the patch thread publishes into it.
+    let frame = SHOWN.lock().ok().and_then(|s| s.clone());
+    let Some(f) = frame else {
+        for (e, _, _, _) in &shown {
             commands.entity(e).despawn();
         }
-        *last = (0, 0.0);
+        *state = PatchBuild::default();
         return;
     };
     // Only on the globe's terrain view: other layers colour the ground by
     // data the patch doesn't carry.
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
     let vis = if map.t < 0.1 && terrain { Visibility::Inherited } else { Visibility::Hidden };
-    for (_, _, mut v) in &mut shown {
+    for (_, _, _, mut v) in &mut shown {
         if *v != vis {
             *v = vis;
         }
     }
-    let k = globe.shown_exaggeration / globe.radius_m;
-    if last.0 == f.version && (last.1 - k).abs() <= 0.01 * k.max(1e-12) {
+    // A finished build goes on screen.
+    let done = state.pending.as_ref().and_then(|(_, slot)| slot.lock().ok().and_then(|mut m| m.take()));
+    if let Some((mesh, [albedo, surface, height])) = done
+        && let Some((key, _)) = state.pending.take()
+    {
+        state.shown = Some(key);
+        match shown.iter().next() {
+            Some((_, handle, material, _)) => {
+                if let Some(mesh) = mesh {
+                    let _ = meshes.insert(&handle.0, mesh);
+                }
+                if let Some(m) = materials.get(&material.0) {
+                    let _ = images.insert(&m.albedo, albedo);
+                    let _ = images.insert(&m.surface, surface);
+                    let _ = images.insert(&m.height, height);
+                }
+            }
+            None => {
+                if let Some(mesh) = mesh {
+                    // Lit like the globe (patch.wesl); double-sided: from
+                    // inside the square the far skirt is seen from behind.
+                    let material = materials.add(PatchMaterial {
+                        light: PatchLight::default(),
+                        albedo: images.add(albedo),
+                        surface: images.add(surface),
+                        height: images.add(height),
+                    });
+                    // The mesh lies on the bare sphere and the relief is
+                    // raised on the GPU, so its bounds don't hold it.
+                    commands.spawn((
+                        PatchMesh,
+                        Mesh3d(meshes.add(mesh)),
+                        MeshMaterial3d(material),
+                        Transform::default(),
+                        bevy::camera::visibility::NoFrustumCulling,
+                        vis,
+                    ));
+                }
+            }
+        }
+    }
+    // A worker that ended without a result (it panicked): build again.
+    if let Some((_, slot)) = &state.pending
+        && Arc::strong_count(slot) == 1
+        && slot.lock().map(|m| m.is_none()).unwrap_or(true)
+    {
+        state.pending = None;
+    }
+    if state.pending.is_some() {
         return;
     }
-    *last = (f.version, k);
-    let mesh = build_mesh(f, k as f64, globe.radius_m as f64);
-    match shown.iter().next() {
-        Some((_, handle, _)) => {
-            let _ = meshes.insert(&handle.0, mesh);
+    let key = (placement(&f), f.version);
+    if state.shown == Some(key) {
+        return;
+    }
+    let with_mesh = state.shown.is_none_or(|(p, _)| p != key.0) || shown.is_empty();
+    let slot = Arc::new(Mutex::new(None));
+    let out = slot.clone();
+    let radius_m = globe.radius_m as f64;
+    std::thread::spawn(move || {
+        let mesh = with_mesh.then(|| build_mesh(&f, radius_m));
+        let images = [texture(&f.surface, false), texture(&f.surface, true), height_map(&f.surface)];
+        if let Ok(mut m) = out.lock() {
+            *m = Some((mesh, images));
         }
-        None => {
-            // Unlit: the hillshade is baked into the colours (publish).
-            // Double-sided: from inside the square the far skirt is seen
-            // from behind, and it must still hide the hole in the globe.
-            let material = materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                unlit: true,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            });
-            commands.spawn((PatchMesh, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default(), vis));
+    });
+    state.pending = Some((key, slot));
+}
+
+/// The mesh nodes' heights above sea (m), read by patch.wesl's vertex stage.
+fn height_map(s: &crate::patchtex::Surface) -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let m = s.mesh_n as u32;
+    let data: Vec<u8> = s.mesh_h.iter().flat_map(|h| h.max(0.0).to_le_bytes()).collect();
+    Image::new(
+        Extent3d { width: m, height: m, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::R32Float,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// The albedo texture (sRGB), or with `surface` the lighting inputs (linear).
+fn texture(s: &crate::patchtex::Surface, surface: bool) -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let n = s.tex_n as u32;
+    // PLANETSIM_PATCH_TINT=1: draw the patch magenta, to find it on screen.
+    let data = if surface {
+        s.surf.clone()
+    } else if std::env::var_os("PLANETSIM_PATCH_TINT").is_some() {
+        [255u8, 0, 255, 255].repeat(s.tex_n * s.tex_n)
+    } else {
+        s.tex.clone()
+    };
+    // A full mip chain, sampled with anisotropic filtering: from afar the
+    // fine slopes average out (as the near field's do) instead of
+    // aliasing into speckle, and grazing views stay sharp along the view.
+    let (data, levels) = mip_chain(data, s.tex_n, !surface);
+    let mut image = Image::new(
+        Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        if surface { TextureFormat::Rgba8Unorm } else { TextureFormat::Rgba8UnormSrgb },
+        RenderAssetUsages::default(),
+    );
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+        mag_filter: bevy::image::ImageFilterMode::Linear,
+        min_filter: bevy::image::ImageFilterMode::Linear,
+        mipmap_filter: bevy::image::ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+    // PLANETSIM_PATCH_DUMP=1: save the textures as out/patch-albedo.png and
+    // out/patch-surface.png (alpha dropped), to check what was baked.
+    if std::env::var_os("PLANETSIM_PATCH_DUMP").is_some() {
+        let rgba: Vec<u8> = s.tex.chunks(4).zip(s.surf.chunks(4)).flat_map(|(a, b)| if surface { [b[0], b[1], b[2], 255] } else { [a[0], a[1], a[2], 255] }).collect();
+        let dump = Image::new(
+            Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        if let Ok(img) = dump.try_into_dynamic() {
+            let name = if surface { "patch-surface.png" } else { "patch-albedo.png" };
+            let _ = img.save(crate::simthread::repo_dir("out").join(name));
         }
+    }
+    image
+}
+
+/// Level 0 followed by each half-size level down to 1x1, box-filtered (in
+/// linear light for sRGB colour; the alpha, a material id there, is taken
+/// from one texel, not averaged). Returns the data and the level count.
+fn mip_chain(base: Vec<u8>, n: usize, srgb: bool) -> (Vec<u8>, u32) {
+    let to_lin: Vec<f32> = (0..256)
+        .map(|v| {
+            let c = v as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        })
+        .collect();
+    let to_byte = |c: f32| -> u8 {
+        let c = c.clamp(0.0, 1.0);
+        let s = if srgb { if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 } } else { c };
+        (s * 255.0 + 0.5) as u8
+    };
+    let mut out = base;
+    let (mut start, mut size, mut levels) = (0usize, n, 1u32);
+    while size > 1 && size.is_power_of_two() {
+        let half = size / 2;
+        let mut next = Vec::with_capacity(half * half * 4);
+        for y in 0..half {
+            for x in 0..half {
+                let texel = |dx: usize, dy: usize| start + ((2 * y + dy) * size + 2 * x + dx) * 4;
+                let quad = [texel(0, 0), texel(1, 0), texel(0, 1), texel(1, 1)];
+                for k in 0..4 {
+                    if srgb && k == 3 {
+                        next.push(out[quad[0] + 3]);
+                    } else if srgb {
+                        next.push(to_byte(quad.iter().map(|&q| to_lin[out[q + k] as usize]).sum::<f32>() * 0.25));
+                    } else {
+                        next.push(((quad.iter().map(|&q| out[q + k] as u32).sum::<u32>() + 2) / 4) as u8);
+                    }
+                }
+            }
+        }
+        start = out.len();
+        out.extend_from_slice(&next);
+        size = half;
+        levels += 1;
+    }
+    (out, levels)
+}
+
+/// The patch's lighting inputs, copied from the globe's each frame.
+#[derive(Clone, Debug, Default, bevy::render::render_resource::ShaderType)]
+pub(crate) struct PatchLight {
+    /// Toward the sun; w = intensity.
+    pub(crate) sun: Vec4,
+    /// Camera position; w = ambient light.
+    pub(crate) camera: Vec4,
+    /// The patch's east (Bevy axes); w = relief exaggeration shown.
+    pub(crate) east: Vec4,
+    pub(crate) flags: Vec4,
+}
+
+#[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Clone, Debug)]
+pub(crate) struct PatchMaterial {
+    #[uniform(0)]
+    pub(crate) light: PatchLight,
+    #[texture(1)]
+    #[sampler(2)]
+    pub(crate) albedo: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub(crate) surface: Handle<Image>,
+    /// Heights above sea (m) at the mesh nodes, R32Float.
+    #[texture(5, sample_type = "float", filterable = false, visibility(vertex))]
+    pub(crate) height: Handle<Image>,
+}
+
+impl Material for PatchMaterial {
+    fn vertex_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Handle(crate::effects::PATCH_SHADER)
+    }
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Handle(crate::effects::PATCH_SHADER)
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    // The rim fades out over the near field and globe drawn under it
+    // (patch.wesl), so the two renderers' textures cross-fade, not cut.
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+            Mesh::ATTRIBUTE_COLOR.at_shader_location(2),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex];
+        descriptor.primitive.cull_mode = None;
+        Ok(())
     }
 }
 
-fn build_mesh(f: &PatchFrame, k: f64, radius_m: f64) -> Mesh {
-    let n = f.n;
-    let half = 0.5 * n as f64 * f.dx;
-    // A hair above the globe so the patch wins where both meet.
-    let lift = 0.00002;
-    let positions: Vec<[f32; 3]> = (0..n * n)
+/// The patch's grid on the bare unit sphere (patch.wesl raises it by the
+/// height map), with skirts: walls from the edge down to sea level, so no
+/// gap opens where the patch's edge stands above the globe (which leaves
+/// the square to the patch); outside the square the globe hides them. Skirt
+/// vertices carry alpha 0 (left at sea level) and the edge's texels, a
+/// little darker.
+fn build_mesh(f: &PatchFrame, radius_m: f64) -> Mesh {
+    let m = f.surface.mesh_n;
+    let half = 0.5 * f.n as f64 * f.dx;
+    // Mesh nodes span the patch's cells; node spacing in cells.
+    let per = (f.n - 1) as f64 / (m - 1) as f64;
+    let mut positions: Vec<[f32; 3]> = (0..m * m)
         .map(|i| {
-            let (x, y) = ((i % n) as f64 * f.dx - half, (i / n) as f64 * f.dx - half);
+            let (x, y) = ((i % m) as f64 * per * f.dx - half, (i / m) as f64 * per * f.dx - half);
             let d = sim::mesh::normalize([0, 1, 2].map(|c| f.center[c] + (x * f.east[c] + y * f.north[c]) / radius_m));
-            let r = 1.0 + k * (f.h[i] as f64).max(0.0) + lift;
-            crate::to_bevy(d.map(|c| c * r)).to_array()
+            crate::to_bevy(d).to_array()
         })
         .collect();
-    // PLANETSIM_PATCH_TINT=1: draw the patch magenta, to find it on screen.
-    let tint = std::env::var_os("PLANETSIM_PATCH_TINT").is_some();
-    let colours: Vec<[f32; 4]> = f.rgb.iter().map(|c| if tint { [1.0, 0.0, 1.0, 1.0] } else { [c[0], c[1], c[2], 1.0] }).collect();
-    let mut indices = Vec::with_capacity((n - 1) * (n - 1) * 6);
-    for y in 0..n - 1 {
-        for x in 0..n - 1 {
-            let i = (y * n + x) as u32;
-            let (r, d, rd) = (i + 1, i + n as u32, i + n as u32 + 1);
+    let mut uvs: Vec<[f32; 2]> = (0..m * m).map(|i| [(i % m) as f32 / (m - 1) as f32, (i / m) as f32 / (m - 1) as f32]).collect();
+    let mut colours: Vec<[f32; 4]> = vec![[1.0; 4]; m * m];
+    let mut indices = Vec::with_capacity((m - 1) * (m - 1) * 6 + 24 * m);
+    for y in 0..m - 1 {
+        for x in 0..m - 1 {
+            let i = (y * m + x) as u32;
+            let (r, d, rd) = (i + 1, i + m as u32, i + m as u32 + 1);
             // Counter-clockwise seen from outside: east × north points out.
             indices.extend_from_slice(&[i, r, rd, i, rd, d]);
         }
     }
-    // Skirts: walls from the edge down to sea level, so no gap opens where
-    // the patch's edge stands above the globe (which leaves the square to
-    // the patch); outside the square the globe hides them.
-    let mut positions = positions;
-    let mut colours = colours;
-    let edge: Vec<usize> = (0..n - 1)
-        .chain((0..n - 1).map(|y| y * n + n - 1))
-        .chain((1..n).rev().map(|x| (n - 1) * n + x))
-        .chain((1..n).rev().map(|y| y * n))
+    let edge: Vec<usize> = (0..m - 1)
+        .chain((0..m - 1).map(|y| y * m + m - 1))
+        .chain((1..m).rev().map(|x| (m - 1) * m + x))
+        .chain((1..m).rev().map(|y| y * m))
         .collect();
     let base = positions.len() as u32;
     for &i in &edge {
-        let p = Vec3::from_array(positions[i]);
-        positions.push((p.normalize() * (1.0 - lift as f32)).to_array());
-        let c = colours[i];
-        colours.push([c[0] * 0.8, c[1] * 0.8, c[2] * 0.8, 1.0]);
+        positions.push(positions[i]);
+        uvs.push(uvs[i]);
+        colours.push([0.92, 0.92, 0.92, 0.0]);
     }
-    let m = edge.len();
-    for k in 0..m {
-        let (a, b) = (edge[k] as u32, edge[(k + 1) % m] as u32);
-        let (a2, b2) = (base + k as u32, base + ((k + 1) % m) as u32);
+    let e = edge.len();
+    for k in 0..e {
+        let (a, b) = (edge[k] as u32, edge[(k + 1) % e] as u32);
+        let (a2, b2) = (base + k as u32, base + ((k + 1) % e) as u32);
         // The edge loop runs counter-clockwise seen from outside: the wall
         // faces outward with this order.
         indices.extend_from_slice(&[a, a2, b2, a, b2, b]);
     }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
     mesh.insert_indices(Indices::U32(indices));
-    mesh.compute_smooth_normals();
     mesh
 }
 
+/// Share of the patch's half width the globe leaves to it. Outside this the
+/// globe still draws and the patch's rim fades out over it (patch.wesl
+/// fades from 0.87 to 0.99; patchtex.rs RIM_FLAT is where the heights
+/// have eased to the starting ones; keep the three in step).
+pub(crate) const HOLE: f64 = 0.86;
+
 /// Tell the globe shader where the patch is, so it leaves that square to
-/// the patch (slightly inset, so the two overlap rather than gap).
+/// the patch, all but the rim where the two cross-fade.
 pub(crate) fn update_hole(
     map: Res<crate::mapview::MapView>,
     globe: Res<crate::globe::Globe>,
     latest: Res<crate::ui::Latest>,
     mut materials: ResMut<Assets<crate::effects::GlobeMaterial>>,
+    mut patch_materials: ResMut<Assets<PatchMaterial>>,
 ) {
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
     let hole = match SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref()) {
         Some(f) if map.t < 0.1 && terrain => {
             let half = 0.5 * (f.n - 1) as f64 * f.dx / globe.radius_m as f64;
-            crate::to_bevy(f.center).normalize().extend((0.97 * half) as f32)
+            crate::to_bevy(f.center).normalize().extend((HOLE * half) as f32)
         }
         _ => Vec4::ZERO,
     };
     for (_, m) in materials.iter_mut() {
         if m.data.focus != hole {
             m.data.focus = hole;
+        }
+    }
+    // The patch is lit as the globe is.
+    if hole != Vec4::ZERO
+        && let Some((_, g)) = materials.iter().next()
+        && let Some(f) = SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref())
+    {
+        let light = PatchLight {
+            sun: g.data.sun,
+            camera: g.data.camera,
+            east: crate::to_bevy(f.east).normalize().extend(globe.shown_exaggeration),
+            // The relief scale in radii per metre, for the vertex stage.
+            flags: Vec4::new(g.data.detail.z, globe.shown_exaggeration / globe.radius_m, 0.0, 0.0),
+        };
+        for (_, m) in patch_materials.iter_mut() {
+            m.light = light.clone();
         }
     }
 }

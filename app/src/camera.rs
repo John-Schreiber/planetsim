@@ -35,6 +35,9 @@ pub(crate) const GLOBE_ALTITUDE: f32 = 2.0;
 
 pub(crate) const CLOSE_ALTITUDE: f32 = 0.03;
 
+/// Sun height above the local horizon close up, without day and night.
+const LOW_SUN_DEG: f32 = 25.0;
+
 /// Vertical field of view: a long lens far out, so the planet looks large
 /// and distant, widening near the ground for a sense of space.
 const FOV_FAR: f32 = 0.70;
@@ -58,10 +61,16 @@ impl Orbit {
 }
 
 /// Relief exaggeration shown at this zoom: the globe view is nearly true to
-/// scale (a round planet); close up, relief is exaggerated by the full knob.
+/// scale (a round planet); at regional zoom relief is exaggerated by the
+/// full knob, so continents read; then, descending toward the ground, it
+/// decays (geometrically) to true scale at the lowest camera height, where
+/// the eye judges heights by the surroundings.
 pub(crate) fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
     let t = orbit.closeness();
-    base * (0.15 + 0.85 * t * t)
+    let regional = base * (0.15 + 0.85 * t * t);
+    let g = ((CLOSE_ALTITUDE / orbit.altitude).ln() / (CLOSE_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
+    let s = g * g * (3.0 - 2.0 * g);
+    (regional.max(1.0).ln() * (1.0 - s)).exp()
 }
 
 pub(crate) fn orbit_camera(
@@ -164,10 +173,19 @@ pub(crate) fn orbit_camera(
     }
     // Day/night: the sun stays put and the planet turns under it. Otherwise
     // light comes from over the viewer's shoulder so the visible side is lit.
+    // Near the ground the light swings down to a low sun from the upper left
+    // of the view (about 25° above the local horizon), so relief casts
+    // light and shade instead of the flat look of light from overhead.
     let from = if day.on {
         day.sun_dir()
     } else {
-        rot * Vec3::new(0.6, 0.5, 1.0)
+        let shoulder = (rot * Vec3::new(0.6, 0.5, 1.0)).normalize();
+        let up = (rot * Vec3::Z).normalize();
+        let side = (rot * Vec3::new(-0.6, 0.8, 0.0)).normalize();
+        let el = LOW_SUN_DEG.to_radians();
+        let low = (up * el.sin() + side * el.cos()).normalize();
+        let t = orbit.closeness();
+        shoulder.lerp(low, t * t).normalize()
     };
     if let Ok(mut t) = sun.single_mut() {
         *t = Transform::from_translation(from).looking_at(Vec3::ZERO, if from.cross(Vec3::Y).length() > 1e-3 { Vec3::Y } else { Vec3::X });

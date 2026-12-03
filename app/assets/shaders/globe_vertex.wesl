@@ -40,6 +40,10 @@ struct Globe {
     // its width in radians on the tangent plane (0 = no patch). The globe
     // leaves that square to the patch's own mesh.
     focus: vec4<f32>,
+    // The near-field terrain's square (nearfield.rs): xyz centre direction,
+    // w half its width in radians (0 = none). The globe leaves it to the
+    // near-field mesh, which draws with this zeroed.
+    near: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
@@ -54,6 +58,10 @@ struct Vertex {
     @location(2) cell_weights: vec3<f32>,
     // Longitude shift on the flat map for triangles split at the date line.
     @location(3) lon_shift: f32,
+    // Near-field terrain only (nearfield.rs): fractal detail below the
+    // cells, x height m, yz slope east and north in metres per radian.
+    @if(NEAR_FIELD)
+    @location(4) detail: vec3<f32>,
 };
 
 // Must match the fragment shader's input.
@@ -110,6 +118,17 @@ fn vertex(v: Vertex) -> VertexOutput {
             life += w * unpack4x8unorm(cell_data[base + 7u]);
             climate += w * unpack4x8unorm(cell_data[base + 8u]);
         }
+    }
+
+    // Near-field terrain: the fractal detail on land, eased in from the
+    // coast so the shore stays where the cells put it.
+    @if(NEAR_FIELD) {
+        let up0 = normalize(v.dir);
+        let e0 = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up0) + vec3<f32>(1e-5, 0.0, 0.0));
+        let n0 = cross(up0, e0);
+        let on_land = smoothstep(0.0, 40.0, land);
+        land += v.detail.x * on_land;
+        grad += (e0 * v.detail.y + n0 * v.detail.z) * on_land;
     }
 
     let k = g.relief.x;

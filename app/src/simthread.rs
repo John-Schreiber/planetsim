@@ -384,7 +384,7 @@ pub(crate) fn background_pool(threads: usize, kind: Background) -> rayon::Thread
         .expect("background pool")
 }
 
-fn cores() -> usize {
+pub(crate) fn cores() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
 }
 
@@ -417,6 +417,10 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     };
     if !note.is_empty() {
         notify(&mut notices, note);
+    }
+    // PLANETSIM_CREDITS=n: start with n credits (testing, the demo script).
+    if let Some(c) = std::env::var("PLANETSIM_CREDITS").ok().and_then(|v| v.parse::<f64>().ok()) {
+        world.ledger.credits = c;
     }
     let mut seed = world.seed;
     let mut scenario_index = 0usize;

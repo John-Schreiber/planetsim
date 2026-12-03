@@ -19,6 +19,8 @@ pub const GLOBE_VERTEX_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_
 /// The atmosphere shader needs no noise; it is built in the same way so the
 /// binary has no files to find at run time.
 pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("c3e91f27-4b5d-4a08-8f6e-1d2b7a9c5e33");
+/// The focus patch's fragment shader (WESL, for Bevy's vertex output).
+pub const PATCH_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8f3a2c61-5d4e-4b7a-9e21-0c6d3f8a1b57");
 const NOISE_WGSL: &str = include_str!("../assets/shaders/noise.wgsl");
 
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
@@ -32,6 +34,7 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
         &GLOBE_VERTEX_SHADER,
         bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/globe_vertex.wesl"), "shaders/globe_vertex.wesl"),
     );
+    let _ = shaders.insert(&PATCH_SHADER, bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/patch.wesl"), "shaders/patch.wesl"));
     let _ = shaders.insert(
         &ATMOSPHERE_SHADER,
         bevy::shader::Shader::from_wgsl(include_str!("../assets/shaders/atmosphere.wgsl"), "shaders/atmosphere.wgsl"),
@@ -163,6 +166,9 @@ pub struct GlobeUniform {
     /// width in radians (0 = none; `patchview.rs`). The globe doesn't draw
     /// there.
     pub focus: Vec4,
+    /// The near-field terrain's square, as `focus` (`nearfield.rs`); zero
+    /// in the near-field's own copy, which draws there.
+    pub near: Vec4,
 }
 
 /// Player effects the globe shader animates at once.
@@ -197,6 +203,7 @@ impl GlobeMaterial {
                 cursor: Vec4::ZERO,
                 cursor_params: Vec4::ZERO,
                 focus: Vec4::ZERO,
+                near: Vec4::ZERO,
             },
             cells,
         }

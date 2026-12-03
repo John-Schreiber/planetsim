@@ -41,6 +41,8 @@ mod mapview;
 mod inspect;
 mod lore;
 mod interact;
+mod nearfield;
+mod patchtex;
 mod patchview;
 mod pick;
 mod rivers;
@@ -186,6 +188,9 @@ fn main() {
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
+        .add_plugins(MaterialPlugin::<patchview::PatchMaterial>::default())
+        .add_plugins(MaterialPlugin::<nearfield::NearMaterial>::default())
+        .init_resource::<nearfield::NearField>()
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
@@ -219,6 +224,7 @@ fn main() {
                     patchview::focus_trigger,
                     patchview::update_mesh,
                     patchview::update_hole,
+                    nearfield::update_near,
                 )
                     .chain(),
                 moon::update_moon,

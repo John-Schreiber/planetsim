@@ -1,0 +1,329 @@
+//! Terrain amplification for the focus patch (docs/rendering-and-lod.md,
+//! option 4): detail below the patch's 200 m cells, shaped by what the patch
+//! simulated rather than plain noise, baked into a texture and a finer mesh.
+//!
+//! - **Relief:** the patch's heights, bilinear, plus detail whose size
+//!   follows the local slope, with gullies drawn out along the flow
+//!   direction (ridged noise stretched downslope), so steep ground gets
+//!   furrowed walls and flats stay calm. Rivers sink into their channels.
+//! - **Colour, in layers** (kept separate so regolith and mineral colours
+//!   can slot in later, docs/rock-to-ground.md): the rock at that texel's
+//!   height (so cliffs show their bedding), weathering mottle, scree on
+//!   steep slopes, soil on gentle ones, wet ground by rivers, clumped plant
+//!   cover from the world's vegetation, then river and sea water.
+//! - **Surface for lighting:** slopes at true scale, roughness and a water
+//!   mask, so `patch.wesl` lights it with the globe's sun and model (and
+//!   water glints) rather than a baked hillshade.
+//!
+//! Visual only: nothing here feeds back into the patch or the world.
+
+use rayon::prelude::*;
+use sim::noise::{Noise, smoothstep};
+use sim::patch::Patch;
+
+/// The baked surface: heights for the mesh (m above sea level, already
+/// shifted for display) on a `mesh_n`² grid spanning the patch, and an
+/// sRGB RGBA texture on a `tex_n`² grid spanning the same square.
+pub(crate) struct Surface {
+    pub(crate) mesh_n: usize,
+    pub(crate) mesh_h: Vec<f32>,
+    pub(crate) tex_n: usize,
+    /// Albedo, sRGB; alpha is the material id (`Rock` discriminant, 255
+    /// water).
+    pub(crate) tex: Vec<u8>,
+    /// Surface, linear: slope east and north at true scale (0.5 + slope / 4),
+    /// roughness, water.
+    pub(crate) surf: Vec<u8>,
+}
+
+/// Per-cell fields the samplers interpolate.
+struct Fields {
+    n: usize,
+    dx: f64,
+    h: Vec<f64>,
+    slope: Vec<f64>,
+    dir: Vec<[f64; 2]>,
+    logq: Vec<f64>,
+    cover: Vec<f64>,
+    lifted: Vec<f64>,
+}
+
+impl Fields {
+    fn new(p: &Patch) -> Fields {
+        let n = p.g.n;
+        let dx = p.g.dx;
+        let at = |x: usize, y: usize| p.h[y * n + x];
+        let grad = |i: usize| {
+            let (x, y) = (i % n, i / n);
+            let gx = (at((x + 1).min(n - 1), y) - at(x.saturating_sub(1), y)) / (2.0 * dx);
+            let gy = (at(x, (y + 1).min(n - 1)) - at(x, y.saturating_sub(1))) / (2.0 * dx);
+            [gx, gy]
+        };
+        let slope = (0..n * n).map(|i| {
+            let g = grad(i);
+            (g[0] * g[0] + g[1] * g[1]).sqrt()
+        });
+        // Downslope direction, smoothed over the neighbours so gullies bend
+        // rather than snap at cell edges.
+        let raw: Vec<[f64; 2]> = (0..n * n)
+            .map(|i| {
+                let g = grad(i);
+                let l = (g[0] * g[0] + g[1] * g[1]).sqrt();
+                if l > 1e-6 { [-g[0] / l, -g[1] / l] } else { [1.0, 0.0] }
+            })
+            .collect();
+        let dir = (0..n * n)
+            .map(|i| {
+                let (x, y) = ((i % n) as i64, (i / n) as i64);
+                let mut s = [0.0, 0.0];
+                for (ox, oy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (a, b) = ((x + ox).clamp(0, n as i64 - 1) as usize, (y + oy).clamp(0, n as i64 - 1) as usize);
+                    let d = raw[b * n + a];
+                    s[0] += d[0];
+                    s[1] += d[1];
+                }
+                let l = (s[0] * s[0] + s[1] * s[1]).sqrt().max(1e-9);
+                [s[0] / l, s[1] / l]
+            })
+            .collect();
+        let q = &p.flow.q;
+        Fields {
+            n,
+            dx,
+            h: p.h.clone(),
+            slope: slope.collect(),
+            dir,
+            logq: (0..n * n).map(|i| q.get(i).map_or(0.0, |&v| (v.max(1.0)).ln())).collect(),
+            cover: if p.cover.len() == n * n { p.cover.clone() } else { vec![0.0; n * n] },
+            lifted: p.lifted.clone(),
+        }
+    }
+
+    /// Bilinear sample of a per-cell field at cell coordinates.
+    fn bil(&self, f: &[f64], fx: f64, fy: f64) -> f64 {
+        let n = self.n;
+        let (x0, y0) = (fx.floor().clamp(0.0, (n - 1) as f64), fy.floor().clamp(0.0, (n - 1) as f64));
+        let (x0, y0) = (x0 as usize, y0 as usize);
+        let (x1, y1) = ((x0 + 1).min(n - 1), (y0 + 1).min(n - 1));
+        let (u, v) = ((fx - x0 as f64).clamp(0.0, 1.0), (fy - y0 as f64).clamp(0.0, 1.0));
+        let a = f[y0 * n + x0] * (1.0 - u) + f[y0 * n + x1] * u;
+        let b = f[y1 * n + x0] * (1.0 - u) + f[y1 * n + x1] * u;
+        a * (1.0 - v) + b * v
+    }
+
+    /// Bilinear sample of a per-cell colour field (a flat grey if the field
+    /// is missing).
+    fn bil3(&self, f: &[[f32; 3]], fx: f64, fy: f64) -> [f32; 3] {
+        let n = self.n;
+        if f.len() != n * n {
+            return [0.3; 3];
+        }
+        let (x0, y0) = (fx.floor().clamp(0.0, (n - 1) as f64) as usize, fy.floor().clamp(0.0, (n - 1) as f64) as usize);
+        let (x1, y1) = ((x0 + 1).min(n - 1), (y0 + 1).min(n - 1));
+        let (u, v) = ((fx - x0 as f64).clamp(0.0, 1.0) as f32, (fy - y0 as f64).clamp(0.0, 1.0) as f32);
+        [0, 1, 2].map(|k| {
+            let a = f[y0 * n + x0][k] * (1.0 - u) + f[y0 * n + x1][k] * u;
+            let b = f[y1 * n + x0][k] * (1.0 - u) + f[y1 * n + x1][k] * u;
+            a * (1.0 - v) + b * v
+        })
+    }
+
+    fn dir_at(&self, fx: f64, fy: f64) -> [f64; 2] {
+        let i = (fy.round().clamp(0.0, (self.n - 1) as f64) as usize) * self.n + fx.round().clamp(0.0, (self.n - 1) as f64) as usize;
+        self.dir[i]
+    }
+}
+
+/// Material id for water, in the albedo's alpha (rocks use their
+/// `sim::patch::Rock` discriminant), for per-material detail in the shader
+/// later (docs/rock-to-ground.md, 4a).
+const MATERIAL_WATER: u8 = 255;
+
+/// Ground colour brighter than this (linear luminance) is snow or ice.
+const SNOW_LUMA: f32 = 0.55;
+
+/// Typical luminance of the rocks' linear colours: rock brighter than this
+/// brightens the globe's colour where it tints it, darker darkens it.
+const ROCK_MEAN_LUMA: f32 = 0.3;
+
+/// Roughness of all land, and of water (a soft glint, as the globe's sea).
+const LAND_ROUGHNESS: f32 = 0.95;
+const WATER_ROUGHNESS: f32 = 0.3;
+
+/// Share of the patch's width over which its rim eases into the globe.
+const FEATHER: f64 = 0.12;
+/// Share of the patch's width, from each edge, where the heights are the
+/// starting ones (the near field's): the globe's hole ends there
+/// (patchview.rs HOLE = 1 - 2 x this), so the two meet at one height.
+const RIM_FLAT: f64 = 0.07;
+
+/// Discharge (m³/yr) above which a cell is drawn as river, from the patch.
+fn river_threshold(p: &Patch) -> f64 {
+    let max_in = p.inflows.iter().map(|x| x.1).fold(0.0, f64::max);
+    (0.02 * max_in).max(2.0e9)
+}
+
+/// The amplified height at cell coordinates (m above sea level).
+fn height(f: &Fields, noise: &Noise, river_lnq: f64, fx: f64, fy: f64) -> f64 {
+    let base = f.bil(&f.h, fx, fy);
+    let (x, y) = (fx * f.dx, fy * f.dx);
+    let slope = f.bil(&f.slope, fx, fy);
+    // Detail grows with the relief across a cell, a few m on flats to tens
+    // of m on walls; none under the sea.
+    let relief = (slope * f.dx).min(200.0);
+    let amp = (3.0 + 0.35 * relief) * smoothstep(-5.0, 15.0, base);
+    let iso = noise.fbm([x / 900.0, y / 900.0, 1.7], 4);
+    // Gullies: crests and furrows running downslope.
+    let d = f.dir_at(fx, fy);
+    let along = x * d[0] + y * d[1];
+    let across = -x * d[1] + y * d[0];
+    let gully = noise.ridged([across / 260.0, along / 1400.0, 7.3], 3) - 0.45;
+    let steep = smoothstep(0.04, 0.25, slope);
+    let mut h = base + amp * (0.6 * iso + 0.9 * steep * gully);
+    // Rivers sit a little into their channels.
+    let lnq = f.bil(&f.logq, fx, fy);
+    if lnq > river_lnq && base > 0.0 {
+        h -= 3.0 * smoothstep(river_lnq, river_lnq + 1.0, lnq);
+    }
+    h
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+/// sRGB 0–255 to linear 0–1.
+fn linear(c: [f64; 3]) -> [f32; 3] {
+    c.map(|x| {
+        let v = (x / 255.0) as f32;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    })
+}
+
+fn to_srgb8(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5) as u8
+}
+
+/// Bake the amplified surface. `shift` is subtracted from heights for
+/// display (the edges keep their starting level); `ground` is the globe's
+/// plant colour there (linear RGB).
+pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3]], tex_n: usize, seed: u32) -> Surface {
+    let f = Fields::new(p);
+    let noise = Noise::new(seed ^ 0x007e_55a1);
+    let n = f.n;
+    let span = (n - 1) as f64;
+    let river_lnq = river_threshold(p).ln();
+
+    // Mesh: twice as fine as the cells. Its outer rim eases back to the
+    // heights the patch was cut from (the globe's own surface), so the patch
+    // meets the land around it however its interior has grown; at the
+    // globe's relief exaggeration a few hundred metres would stand as a wall.
+    let mesh_n = 2 * n - 1;
+    let mesh_h: Vec<f32> = (0..mesh_n * mesh_n)
+        .into_par_iter()
+        .map(|k| {
+            let (fx, fy) = ((k % mesh_n) as f64 * 0.5, (k / mesh_n) as f64 * 0.5);
+            let inner = height(&f, &noise, river_lnq, fx, fy) - shift;
+            let rim = fx.min(fy).min(span - fx).min(span - fy) / span;
+            let w = smoothstep(RIM_FLAT, RIM_FLAT + FEATHER, rim);
+            let outer = if h0.len() == n * n { f.bil(h0, fx, fy) } else { inner };
+            (outer + (inner - outer) * w) as f32
+        })
+        .collect();
+
+    // Texture: heights first (for slopes and shading), then colour.
+    let step = span / (tex_n - 1) as f64;
+    let th: Vec<f64> = (0..tex_n * tex_n)
+        .into_par_iter()
+        .map(|k| height(&f, &noise, river_lnq, (k % tex_n) as f64 * step, (k / tex_n) as f64 * step))
+        .collect();
+    let spacing = step * f.dx;
+    let sea_deep = [0.02, 0.07, 0.16];
+    let sea_shallow = [0.06, 0.20, 0.26];
+    let river = [0.05, 0.14, 0.22];
+    let texels: Vec<([u8; 4], [u8; 4])> = (0..tex_n * tex_n)
+        .into_par_iter()
+        .map(|k| {
+            let (tx, ty) = (k % tex_n, k / tex_n);
+            let (fx, fy) = (tx as f64 * step, ty as f64 * step);
+            let at = |a: usize, b: usize| th[b * tex_n + a];
+            let gx = (at((tx + 1).min(tex_n - 1), ty) - at(tx.saturating_sub(1), ty)) / (2.0 * spacing);
+            let gy = (at(tx, (ty + 1).min(tex_n - 1)) - at(tx, ty.saturating_sub(1))) / (2.0 * spacing);
+            let slope = (gx * gx + gy * gy).sqrt();
+            let z = th[k];
+            let (x, y) = (fx * f.dx, fy * f.dx);
+            let ground = f.bil3(ground_field, fx, fy);
+            let fine = noise.fbm([x / 120.0, y / 120.0, 4.2], 3) as f32;
+            let patchy = noise.fbm([x / 450.0, y / 450.0, 9.1], 3) as f32;
+
+            // (albedo, roughness, water, material id)
+            let (rgb, rough, water, id) = if z <= 0.0 {
+                // Sea: deeper is darker; a little texture on the shallows.
+                (mix3(sea_shallow, sea_deep, smoothstep(0.0, 60.0, -z) as f32 * (1.0 + 0.1 * fine)), WATER_ROUGHNESS, 1.0, MATERIAL_WATER)
+            } else {
+                // 1. Rock at this height (bedding shows on walls).
+                let depth = p.params.datum + f.bil(&f.lifted, fx, fy) - z;
+                let kind = p.geo.rock(x, y, depth);
+                let rock = linear(kind.props().col);
+                // 2. Weathering mottle.
+                let mut c = rock.map(|v| v * (0.88 + 0.18 * fine));
+                // The globe's colour stays the truth at large scale: gentle
+                // ground takes it, brightened or darkened by the rock beneath
+                // (so bedding still shows as bands); the rock's own colour
+                // comes through where the ground is steep and bare.
+                let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                let rel = (luma(c) / ROCK_MEAN_LUMA).clamp(0.55, 1.5);
+                let tinted = ground.map(|g| g * rel);
+                let exposed = smoothstep(0.25, 0.7, slope) as f32;
+                c = mix3(tinted, c, exposed);
+                // Matte for now (owner: little sheen); per-rock roughness
+                // comes with the rock table (docs/rock-to-ground.md, 4a).
+                let rough = LAND_ROUGHNESS;
+                // 3. Scree on steep slopes, soil on gentle ones.
+                let scree = (smoothstep(0.35, 0.6, slope) * (1.0 - smoothstep(0.9, 1.4, slope))) as f32 * (0.6 + 0.4 * patchy);
+                let grey = (c[0] + c[1] + c[2]) / 3.0;
+                c = mix3(c, [grey * 1.08, grey * 1.05, grey], 0.5 * scree);
+                let soil = (1.0 - smoothstep(0.08, 0.3, slope)) as f32;
+                c = mix3(c, [c[0] * 0.8, c[1] * 0.72, c[2] * 0.6], 0.35 * soil);
+
+                // 4. Wet ground beside rivers: darker (no shine).
+                let lnq = f.bil(&f.logq, fx, fy);
+                let wet = smoothstep(river_lnq - 1.5, river_lnq, lnq) as f32;
+                c = c.map(|v| v * (1.0 - 0.3 * wet));
+                // 5. Plants on gentle ground, in fine soft clumps, taking
+                // the globe's plant colour; or, where the globe shows snow,
+                // snow lying on gentle ground with rock on the steep.
+                if luma(ground) > SNOW_LUMA {
+                    let lying = (1.0 - smoothstep(0.35, 0.8, slope)) as f32 * (0.85 + 0.15 * fine);
+                    c = mix3(c, ground, lying);
+                } else {
+                    let cover = (f.bil(&f.cover, fx, fy) * (1.0 - smoothstep(0.2, 0.5, slope))) as f32;
+                    let clumps = 0.75 + 0.25 * (0.6 * patchy + 0.8 * fine);
+                    let green = ground.map(|v| v * (0.85 + 0.3 * fine));
+                    c = mix3(c, green, (cover * clumps).clamp(0.0, 1.0));
+                }
+
+                // 6. River water.
+                let r = smoothstep(river_lnq, river_lnq + 0.4, lnq) as f32;
+                let id = if r > 0.5 { MATERIAL_WATER } else { kind as u8 };
+                (mix3(c, river, r), rough + (WATER_ROUGHNESS - rough) * r, r, id)
+            };
+            // No colour or slope fade at the rim: the patch's rim fades out
+            // over the near field drawn under it (patch.wesl), so each keeps
+            // its own texture and the two cross-fade (fading to the cell's
+            // flat colour here showed as a pale, smooth band).
+            let c = rgb.map(to_srgb8);
+            // Slopes at true scale (the shader scales them by the relief
+            // shown): ±2 maps to 0–1.
+            let enc = |g: f64| ((0.5 + 0.25 * g).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let sur = [enc(gx), enc(gy), (rough.clamp(0.0, 1.0) * 255.0 + 0.5) as u8, (water * 255.0 + 0.5) as u8];
+            ([c[0], c[1], c[2], id], sur)
+        })
+        .collect();
+    let tex = texels.iter().flat_map(|t| t.0).collect();
+    let surf = texels.iter().flat_map(|t| t.1).collect();
+    Surface { mesh_n, mesh_h, tex_n, tex, surf }
+}

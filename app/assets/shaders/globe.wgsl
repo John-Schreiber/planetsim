@@ -76,6 +76,10 @@ struct Globe {
     // its width in radians on the tangent plane (0 = no patch). The globe
     // leaves that square to the patch's own mesh.
     focus: vec4<f32>,
+    // The near-field terrain's square (nearfield.rs): xyz centre direction,
+    // w half its width in radians (0 = none). The globe leaves it to the
+    // near-field mesh, which draws with this zeroed.
+    near: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
@@ -236,6 +240,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
     }
+    // The near-field terrain draws its own ground here (nearfield.rs), in
+    // a square on the same frame.
+    if (g.near.w > 0.0) {
+        let c = normalize(g.near.xyz);
+        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
+        let pn = cross(c, pe);
+        let along = dot(up, c);
+        if (along > 0.0 && abs(dot(up, pe)) / along < g.near.w && abs(dot(up, pn)) / along < g.near.w) {
+            discard;
+        }
+    }
     let n0 = normalize(in.world_normal);
     let v = normalize(g.camera.xyz - p);
     let footprint = length(fwidth(p));
@@ -275,7 +290,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // gradient along two tangents (finite differences at pixel scale
         // plus a floor so the large octaves still register).
         // Flat on the map with its relief off (relief.z, Shift+M).
-        let rough = (0.25 + 1.75 * height + 1.5 * rock) * g.params.y * mix(1.0, g.relief.z, g.relief.y);
+        // On the near field (near.w < 0) real geometry carries the relief,
+        // so the pixel bump keeps only a share of its strength there.
+        let rough = (0.25 + 1.75 * height + 1.5 * rock) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.4, g.near.w < 0.0);
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
         let e = max(footprint * 1.5, 1e-5);

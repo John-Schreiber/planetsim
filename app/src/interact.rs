@@ -501,6 +501,20 @@ const DEMO: &[(f32, &str)] = &[
     (92.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.
+const FOCUS_DEMO: &[(f32, &str)] = &[
+    (5.0, "rugged"),
+    (6.0, "zoom"),
+    (7.5, "uninspect"),
+    (8.6, "shot"),
+    (9.0, "focus"),
+    (14.0, "shot"),
+    (24.0, "shot"),
+    (25.0, "low"),
+    (30.0, "shot"),
+    (36.0, "shot"),
+];
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn demo(
     mut commands: Commands,
@@ -526,7 +540,8 @@ pub(crate) fn demo(
     let centre = Vec2::new(window.width(), window.height()) * 0.5;
     let Some(h) = crate::pick::surface_under(centre, cam, tf, &globe, map.t) else { return };
     // Keep the brush ring up through the raise step.
-    while let Some(&(at, what)) = DEMO.get(*step) {
+    let script = if std::env::var("PLANETSIM_DEMO").is_ok_and(|v| v == "focus") { FOCUS_DEMO } else { DEMO };
+    while let Some(&(at, what)) = script.get(*step) {
         if now < at {
             break;
         }
@@ -571,6 +586,22 @@ pub(crate) fn demo(
                     *g = None;
                 }
             }
+            "rugged" => {
+                // The highest land: mountains, where detail shows best.
+                let t = &globe.topology;
+                let sea = globe.sea_level;
+                let best = (0..t.len().min(globe.elevation.len())).filter(|&i| globe.elevation[i] > sea).max_by(|&a, &b| globe.elevation[a].total_cmp(&globe.elevation[b]));
+                if let Some(i) = best {
+                    *inspected = Some(crate::to_bevy(t.pos[i]).normalize());
+                }
+            }
+            "uninspect" => {
+                let _ = link.tx.send(Command::Inspect(None));
+            }
+            "low" => {
+                // As low as the camera goes, to see the patch's detail.
+                orbit.target_altitude = crate::camera::MIN_ALTITUDE;
+            }
             "focus" => {
                 // Where the camera looks, as the real trigger does.
                 let _ = link.tx.send(Command::FocusPatch(Some(h.dir)));
@@ -596,8 +627,8 @@ pub(crate) fn demo(
                         "demo: patch {:.1} Myr, {:.2}° from the screen centre, h {:.0}..{:.0} m, altitude {:.4}",
                         f.myr,
                         c.angle_between(h.bevy_dir).to_degrees(),
-                        f.h.iter().cloned().fold(f32::MAX, f32::min),
-                        f.h.iter().cloned().fold(f32::MIN, f32::max),
+                        f.surface.mesh_h.iter().cloned().fold(f32::MAX, f32::min),
+                        f.surface.mesh_h.iter().cloned().fold(f32::MIN, f32::max),
                         orbit.altitude
                     );
                 }
@@ -609,7 +640,7 @@ pub(crate) fn demo(
             }
         }
     }
-    if *step >= DEMO.len() && now > DEMO[DEMO.len() - 1].0 + 2.0 {
+    if *step >= script.len() && now > script[script.len() - 1].0 + 2.0 {
         std::process::exit(0);
     }
 }
