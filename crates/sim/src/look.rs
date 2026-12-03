@@ -1,0 +1,206 @@
+//! A lineage's look: the descriptive words chosen for it, stored, so the
+//! field guide, the plates and the stands on the globe all use the same
+//! words (`docs/procedural-vegetation.md`, part A1).
+//!
+//! The words are drawn from the lexicon by `names::word`, from a hash of the
+//! world and the lineage, never from a simulation stream. The size, texture,
+//! shape and colour words come first, in the order the field guide has always
+//! drawn them, so the guide's text did not change when it began reading them
+//! from here. The habit word is new and is drawn from its own hashed stream,
+//! so the words drawn after the look (the guide's Latin diagnosis) are
+//! unchanged too.
+//!
+//! A look is a pure function of the lineage's traits, so it needs no saving.
+//! Traits change only at speciation and, rarely, when a trait is gained by
+//! transfer or lost; [`Looks`] caches looks by lineage and notices those
+//! changes.
+
+use std::collections::BTreeMap;
+
+use crate::evolution::{Evolution, Lineage};
+use crate::names::{self, Adj, Group, View};
+use crate::rng::Rng;
+
+/// The words that describe a lineage, as indices into
+/// [`names::adjectives`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Look {
+    pub size: Option<u16>,
+    pub texture: Option<u16>,
+    pub shape: Option<u16>,
+    pub colour: Option<u16>,
+    pub habit: Option<u16>,
+}
+
+/// The groups a look holds, in draw order (habit last, from its own stream).
+pub const LOOK_GROUPS: [Group; 5] = [Group::Size, Group::Texture, Group::Shape, Group::Colour, Group::Habit];
+
+impl Look {
+    /// The word for group `g`, if the look has one.
+    pub fn word(&self, g: Group) -> Option<&'static Adj> {
+        self.index(g).map(|i| &names::adjectives()[i as usize])
+    }
+
+    /// The lexicon index for group `g`.
+    pub fn index(&self, g: Group) -> Option<u16> {
+        match g {
+            Group::Size => self.size,
+            Group::Texture => self.texture,
+            Group::Shape => self.shape,
+            Group::Colour => self.colour,
+            Group::Habit => self.habit,
+            _ => None,
+        }
+    }
+
+    /// The look's words, in draw order.
+    pub fn words(&self) -> impl Iterator<Item = &'static Adj> + '_ {
+        LOOK_GROUPS.iter().filter_map(|&g| self.word(g))
+    }
+}
+
+/// The field guide's per-lineage stream (kept as it was before looks).
+fn guide_rng(name_style: u64, node: u32) -> Rng {
+    Rng::new(name_style ^ (node as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+}
+
+/// The habit word's own stream.
+fn habit_rng(name_style: u64, node: u32) -> Rng {
+    Rng::new(name_style ^ 0x4ab1_7a75 ^ (node as u64 + 1).wrapping_mul(0xd1b5_4a32_d192_ed03))
+}
+
+impl Evolution {
+    /// The look of lineage `l`.
+    pub fn look(&self, l: &Lineage) -> Look {
+        self.look_and_rng(l).0
+    }
+
+    /// The look, and the guide's stream positioned after the look's words,
+    /// for the words the guide draws next.
+    pub(crate) fn look_and_rng(&self, l: &Lineage) -> (Look, Rng) {
+        let v = View::of(l);
+        let mut rng = guide_rng(self.name_style, l.node);
+        let draw = |g: Group, rng: &mut Rng| names::word_index(g, &v, rng).map(|i| i as u16);
+        let size = draw(Group::Size, &mut rng);
+        let texture = draw(Group::Texture, &mut rng);
+        let shape = draw(Group::Shape, &mut rng);
+        let colour = draw(Group::Colour, &mut rng);
+        let habit = draw(Group::Habit, &mut habit_rng(self.name_style, l.node));
+        (Look { size, texture, shape, colour, habit }, rng)
+    }
+}
+
+/// What a look depends on: the traits `names::word` reads for the look's
+/// groups (not the thermal optimum, which drifts every step but only picks
+/// climate words).
+fn fingerprint(l: &Lineage) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut eat = |x: u64| {
+        h ^= x;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    eat(l.habitat as u64);
+    eat(l.energy as u64);
+    eat(l.innov as u64);
+    eat(l.pigment.to_bits());
+    eat(l.size.to_bits());
+    for f in l.form {
+        eat(f.to_bits());
+    }
+    h
+}
+
+/// Looks by lineage node, recomputed when the traits they depend on change.
+/// Owned by whoever needs looks often (the stand builder); the simulation
+/// keeps none.
+#[derive(Clone, Debug, Default)]
+pub struct Looks {
+    by_node: BTreeMap<u32, (u64, Look)>,
+}
+
+impl Looks {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The look of `l`, from the cache when its traits haven't changed.
+    pub fn get(&mut self, evo: &Evolution, l: &Lineage) -> Look {
+        let f = fingerprint(l);
+        match self.by_node.get(&l.node) {
+            Some(&(g, look)) if g == f => look,
+            _ => {
+                let look = evo.look(l);
+                self.by_node.insert(l.node, (f, look));
+                look
+            }
+        }
+    }
+
+    /// Forget lineages that are no longer alive.
+    pub fn retain_living(&mut self, evo: &Evolution) {
+        let alive: std::collections::BTreeSet<u32> = evo.lineages.iter().map(|l| l.node).collect();
+        self.by_node.retain(|n, _| alive.contains(n));
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_node.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_node.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::names::Group;
+    use crate::{Params, World};
+
+    /// A lineage keeps its look while its traits stand still, the cache
+    /// agrees with a fresh draw, looks change nothing in the world, and the
+    /// field guide uses the look's words.
+    #[test]
+    fn look_is_stable_and_harmless() {
+        let mut w = World::new(4, 5, Params::default());
+        for _ in 0..40 {
+            w.step(1e5);
+        }
+        let before = w.snapshot_bytes().unwrap();
+        let mut looks = Looks::new();
+        let first: Vec<(u32, u64, Look)> =
+            w.life.lineages.iter().map(|l| (l.node, fingerprint(l), looks.get(&w.life, l))).collect();
+        assert!(!first.is_empty());
+        for (l, &(_, _, look)) in w.life.lineages.iter().zip(&first) {
+            assert_eq!(w.life.look(l), look, "a fresh draw matches the cache");
+            assert_eq!(looks.get(&w.life, l), look);
+            if l.energy == crate::evolution::Energy::Photo && l.has(crate::evolution::innov::MULTICELLULAR) {
+                assert!(look.habit.is_some(), "many-celled producers always have a habit word");
+            }
+            let guide = w.life.field_guide(l).appearance;
+            for g in [Group::Texture, Group::Shape, Group::Colour] {
+                if let Some(a) = look.word(g) {
+                    assert!(guide.contains(a.english()), "{guide:?} lacks {}", a.english());
+                }
+            }
+        }
+        assert!(w.snapshot_bytes().unwrap() == before, "looks must not change the world");
+        // Later, survivors whose traits didn't change keep their looks.
+        for _ in 0..10 {
+            w.step(1e5);
+        }
+        let mut kept = 0;
+        for l in &w.life.lineages {
+            if let Some(&(_, f, look)) = first.iter().find(|x| x.0 == l.node)
+                && f == fingerprint(l)
+            {
+                assert_eq!(looks.get(&w.life, l), look);
+                assert_eq!(w.life.look(l), look);
+                kept += 1;
+            }
+        }
+        assert!(kept > 0, "some lineages survive unchanged");
+        looks.retain_living(&w.life);
+        assert!(looks.len() <= w.life.lineages.len());
+    }
+}
