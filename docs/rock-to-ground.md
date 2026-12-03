@@ -15,6 +15,43 @@ It builds on the canyon work
 (`docs/rendering-and-lod.md`, "A simulated grand canyon" and "Plan: bringing
 the canyon into the game") and comes before that doc's tier 1 layer stacks.
 
+## Built so far (branch `rock`, 2026-12-02)
+
+Sim side only. The viewer (`app/src/patchview.rs`, `patchtex.rs`) is
+planetsim-24's and isn't touched.
+
+- **Phase 1, material table:** `crates/sim/data/rocks.toml`, with
+  composition, erosion, weathering rate, yield, grain and roughness per rock.
+  `Composition::colour` derives each colour from the minerals. Every rock
+  lands within ΔE 7.2 of its old hand-picked colour (`tests/rocks.rs`, bound
+  8). `Rock::props()` now returns `&'static Props`.
+- **Phase 2, regolith in the patch** (`Patch::reg`, `Patch::mix`,
+  `PatchParams::regolith` and the `soil_*` knobs):
+  - soil production, faster on bare rock and slower under cover, with
+    limestone dissolving;
+  - creep that moves regolith first;
+  - slope failures and cliff retreat dropping talus on the lowest neighbour;
+  - scree aprons armouring weak slopes against retreat;
+  - erodibility blended from rock to regolith by cover thickness.
+
+  Material that falls into a river carrying more than `channel_q`
+  (1e7 m³/yr) is taken away; without that, talus choked the main river and
+  the test canyon came out 290 m deep instead of ~425 m. The canyon is now
+  404 m deep and 2.8 km wide (3.3 km without regolith), because scree slows
+  the widening.
+- **Read-only API for the viewer:** `Patch::surface(i)` returns base colour
+  (sRGB), roughness (≥ 0.5) and a material id: the `Rock` discriminant 0–11,
+  or `REGOLITH_ID` (16) + grain (clay 16, sand 17, grit 18, scree 19).
+  `Patch::fertility(i)` returns 0–1. The canyon example draws with them and
+  writes regolith and fertility maps.
+- **Not yet:** plants redistributed by fertility (phase 4, because it changes
+  `Patch::cover`, which the viewer reads); river sediment (phase 5); the
+  globe (phase 6); wind and salt (phase 7).
+- **Performance** is still to be measured on a quiet machine. Under load,
+  the bench gave ~7.0 ms per step at 256² with regolith on. Regolith
+  production costs ~0.6 ms of that, and creep and talus add to the
+  hillslope phase.
+
 ## The idea in one paragraph
 
 The canyon already knows which rock is at any point

@@ -20,10 +20,10 @@ use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-use super::geology::{Geology, Rock};
+use super::geology::{Geology, Grain, Rock, to_linear, to_srgb};
 use super::grid::{Flow, Grid, route};
 use crate::dmath::DetMath;
-use crate::noise::Noise;
+use crate::noise::{Noise, smoothstep};
 
 /// The patch's erosion constants, and the forcing of the test plateau
 /// (`uplift`, `river_q`, `runoff`; patches cut from a world take theirs from
@@ -49,19 +49,156 @@ pub struct PatchParams {
     /// drainage changes slowly, so 4 runs about twice as fast with a canyon
     /// a little different in detail (1 = every step).
     pub reroute_every: u32,
+    /// Keep a regolith stock (docs/rock-to-ground.md §2). Off: bare rock
+    /// only, as before.
+    pub regolith: bool,
+    /// Soil production on bare rock of weathering rate 1 at runoff
+    /// `soil_runoff`, m/yr (Heimsath et al. 1997: ~0.05–0.3 mm/yr).
+    pub soil_p0: f64,
+    /// Soil production falls e-fold per this much cover, m.
+    pub soil_h0: f64,
+    /// Runoff at which production runs at `soil_p0`, m/yr.
+    pub soil_runoff: f64,
+    /// Erodibility of fine regolith (clay and sand) relative to the base K;
+    /// coarse scree uses `scree_k`.
+    pub soil_k: f64,
+    pub scree_k: f64,
+    /// Cover thickness over which regolith takes over from the rock below
+    /// for erodibility and armour, m (e-fold).
+    pub armour_h: f64,
+    /// Steepest slope loose regolith holds (angle of repose).
+    pub repose: f64,
+    /// Rivers carrying more than this (m³/yr) take away whatever falls or
+    /// creeps into them (until the patch has sediment transport).
+    pub channel_q: f64,
 }
 
 impl Default for PatchParams {
     fn default() -> Self {
-        PatchParams { uplift: 2.5e-4, k0: 2.0e-6, m: 0.5, river_q: 1.5e10, runoff: 0.08, datum: 50.0, cliff_s: 0.25, reroute_every: 4 }
+        PatchParams {
+            uplift: 2.5e-4,
+            k0: 2.0e-6,
+            m: 0.5,
+            river_q: 1.5e10,
+            runoff: 0.08,
+            datum: 50.0,
+            cliff_s: 0.25,
+            reroute_every: 4,
+            regolith: true,
+            soil_p0: 2.0e-4,
+            soil_h0: 0.5,
+            soil_runoff: 0.3,
+            soil_k: 3.0,
+            scree_k: 0.3,
+            armour_h: 0.5,
+            repose: 0.7,
+            channel_q: 1.0e7,
+        }
     }
 }
+
+/// What a cell's regolith is made of: a mass-weighted mix of everything
+/// that weathered into it or fell or crept onto it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RegMix {
+    /// Colour, linear RGB 0–1.
+    pub col: [f64; 3],
+    /// Fractions of clay, sand and coarse (scree, gravel); they sum to 1.
+    pub clay: f64,
+    pub sand: f64,
+    pub coarse: f64,
+    /// Phosphorus of the parent rocks, 0–1.
+    pub p: f64,
+}
+
+impl RegMix {
+    /// What weathering of `rock` in place makes: its grain, its colour
+    /// (sand paler, as sorting and bleaching leave it; clay a little darker).
+    pub fn weathered(rock: Rock) -> Self {
+        Self::table()[rock as usize].0
+    }
+
+    /// What falls off a face of `rock`: blocks for strong rock, its own
+    /// regolith for weak rock that falls apart.
+    pub fn talus(rock: Rock) -> Self {
+        Self::table()[rock as usize].1
+    }
+
+    /// (weathered, talus) per rock, worked out once.
+    fn table() -> &'static [(RegMix, RegMix); 12] {
+        static TABLE: std::sync::OnceLock<[(RegMix, RegMix); 12]> = std::sync::OnceLock::new();
+        TABLE.get_or_init(|| {
+            Rock::ALL.map(|rock| {
+                let pr = rock.props();
+                let [clay, sand, coarse] = pr.grain.fractions();
+                let lin = to_linear(pr.col);
+                let col = lin.map(|c| (c + (1.0 - c) * 0.12 * sand) * (1.0 - 0.08 * clay));
+                let weathered = RegMix { col, clay, sand, coarse, p: pr.comp.p };
+                let mut talus = weathered;
+                if pr.sc >= 1.5 {
+                    talus.col = lin;
+                    (talus.clay, talus.sand, talus.coarse) = (0.1, 0.15, 0.75);
+                }
+                (weathered, talus)
+            })
+        })
+    }
+
+    /// `self` (`a` m of it) with `b` m of `other` added.
+    fn blend(&mut self, a: f64, other: &RegMix, b: f64) {
+        if b <= 0.0 {
+            return;
+        }
+        let t = b / (a.max(0.0) + b);
+        let l = |x: f64, y: f64| x + (y - x) * t;
+        for k in 0..3 {
+            self.col[k] = l(self.col[k], other.col[k]);
+        }
+        self.clay = l(self.clay, other.clay);
+        self.sand = l(self.sand, other.sand);
+        self.coarse = l(self.coarse, other.coarse);
+        self.p = l(self.p, other.p);
+    }
+
+    /// The grain class that dominates, for the material id.
+    pub fn grain(&self) -> Grain {
+        if self.coarse > 0.5 {
+            Grain::Scree
+        } else if self.coarse > 0.2 {
+            Grain::Grit
+        } else if self.sand > self.clay {
+            Grain::Sand
+        } else {
+            Grain::Clay
+        }
+    }
+}
+
+/// How a cell's ground looks (docs/rock-to-ground.md §4 and §4a), baked
+/// per publish, never per frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Surface {
+    /// Base colour, sRGB 0–255: weathered rock under regolith by its cover.
+    pub col: [f64; 3],
+    /// PBR roughness, ≥ 0.5 (the owner wants little sheen).
+    pub roughness: f64,
+    /// Material id: the `Rock` discriminant (0–11) where rock shows, or
+    /// `REGOLITH_ID + Grain` (16 clay, 17 sand, 18 grit, 19 scree) where
+    /// regolith covers it.
+    pub material: u8,
+    /// Regolith thickness, m.
+    pub regolith: f64,
+}
+
+/// First material id of regolith (see `Surface::material`).
+pub const REGOLITH_ID: u8 = 16;
 
 /// Wall time spent in each phase of `Patch::step`, summed over steps.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PatchTimings {
     pub route: Duration,
     pub rock: Duration,
+    pub regolith: Duration,
     pub incise: Duration,
     pub slopes: Duration,
     pub hillslope: Duration,
@@ -72,9 +209,10 @@ impl PatchTimings {
     pub fn report(&self, steps: usize) -> String {
         let ms = |d: Duration| 1000.0 * d.as_secs_f64() / steps.max(1) as f64;
         format!(
-            "route {:.2}  rock {:.2}  incise {:.2}  slopes {:.2}  hillslope {:.2}",
+            "route {:.2}  rock {:.2}  regolith {:.2}  incise {:.2}  slopes {:.2}  hillslope {:.2}",
             ms(self.route),
             ms(self.rock),
+            ms(self.regolith),
             ms(self.incise),
             ms(self.slopes),
             ms(self.hillslope)
@@ -122,6 +260,11 @@ pub struct Patch {
     pub lifted: Vec<f64>,
     /// Plant cover per cell, 0–1 (from the world; none on the test plateau).
     pub cover: Vec<f64>,
+    /// Regolith (soil, sand, scree, alluvium) per cell, m. It is part of
+    /// `h`: the rock surface is at `h − reg`.
+    pub reg: Vec<f64>,
+    /// What each cell's regolith is made of.
+    pub mix: Vec<RegMix>,
     /// Time simulated, yr.
     pub t: f64,
     pub flow: Flow,
@@ -190,6 +333,8 @@ impl Patch {
             runoff,
             lifted: vec![0.0; cells],
             cover: vec![0.0; cells],
+            reg: vec![0.0; cells],
+            mix: vec![RegMix::default(); cells],
             t: 0.0,
             timings: PatchTimings::default(),
             since_route: u32::MAX,
@@ -327,13 +472,41 @@ impl Patch {
         self.geo.rock(x, y, self.depth_at(i, z))
     }
 
+    /// Height of the rock surface at cell `i`, under its regolith.
+    pub fn rock_top(&self, i: usize) -> f64 {
+        self.h[i] - self.reg[i]
+    }
+
+    /// The rock at the top of cell `i`'s rock (showing, or under its
+    /// regolith).
+    pub fn top_rock(&self, i: usize) -> Rock {
+        self.rock_at(i, self.rock_top(i) - 1.0)
+    }
+
+    /// Erodibility (relative to the base K) of cell `i` with `rock` on top:
+    /// the rock's, or the regolith's where it covers it. Fine regolith is
+    /// easy to move; a coarse scree apron armours the weak rock under it.
+    fn erodibility(&self, i: usize, rock: Rock) -> f64 {
+        let kr = rock.props().k;
+        if !self.params.regolith || self.reg[i] <= 0.0 {
+            return kr;
+        }
+        let f = 1.0 - (-self.reg[i] / self.params.armour_h).exp_d();
+        let m = &self.mix[i];
+        let kreg = self.params.soil_k * (m.clay + m.sand) + self.params.scree_k * m.coarse;
+        kr + (kreg - kr) * f
+    }
+
     /// Highest a cell may stand above a neighbour `d` away at `low`: the
-    /// slope between needs Σ dz / Sc of horizontal room, layer by layer.
+    /// slope between needs Σ dz / Sc of horizontal room, layer by layer;
+    /// its regolith holds only up to the angle of repose.
     fn max_rise(&self, i: usize, low: f64, d: f64, cur: f64) -> f64 {
+        let rock_top = self.rock_top(i);
         let (mut z, mut run) = (low, 0.0);
         const DZ: f64 = 5.0;
         while z < cur {
-            let sc = self.rock_at(i, z + 0.5 * DZ).props().sc;
+            let mid = z + 0.5 * DZ;
+            let sc = if mid > rock_top { self.params.repose } else { self.rock_at(i, mid).props().sc };
             if run + DZ / sc >= d {
                 return z + (d - run) * sc;
             }
@@ -341,6 +514,96 @@ impl Patch {
             z += DZ;
         }
         cur
+    }
+
+    /// Lower cell `i` by `cut` m, regolith first, then rock (`rock` on top).
+    /// Returns what came off: (m of regolith, m of rock).
+    fn take(&mut self, i: usize, cut: f64) -> (f64, f64) {
+        let from_reg = cut.min(self.reg[i]).max(0.0);
+        self.reg[i] -= from_reg;
+        self.h[i] -= cut;
+        (from_reg, cut - from_reg)
+    }
+
+    /// Drop `amount` m of loose material of kind `m` on cell `j` (lost if
+    /// `j` is the sea or an outlet).
+    fn drop_on(&mut self, j: usize, amount: f64, m: &RegMix) {
+        if amount <= 0.0 || self.is_base[j] || self.flow.q.get(j).is_some_and(|&q| q > self.params.channel_q) {
+            return;
+        }
+        self.mix[j].blend(self.reg[j], m, amount);
+        self.reg[j] += amount;
+        self.h[j] += amount;
+    }
+
+    /// What a cell sheds when `reg_part` m of its regolith and `rock_part`
+    /// m of its rock (`rock` on top) come off together.
+    fn shed_mix(&self, i: usize, reg_part: f64, rock_part: f64, rock: Rock) -> RegMix {
+        let mut m = RegMix::talus(rock);
+        m.blend(rock_part, &self.mix[i], reg_part);
+        m
+    }
+
+    /// Soil production: bare rock turns into regolith fastest, and slower
+    /// under cover (Heimsath et al. 1997). Limestone and salt mostly
+    /// dissolve, so the ground lowers as they weather.
+    fn produce(&mut self, top: &[Rock], dt: f64) {
+        let Patch { h, reg, mix, is_base, runoff, params: p, .. } = self;
+        h.par_iter_mut().zip(reg.par_iter_mut()).zip(mix.par_iter_mut()).enumerate().for_each(|(i, ((h, reg), mix))| {
+            if is_base[i] {
+                return;
+            }
+            let pr = top[i].props();
+            let clim = (runoff[i] / p.soil_runoff).clamp(0.25, 2.0);
+            let lost = p.soil_p0 * pr.weathering * clim * (-*reg / p.soil_h0).exp_d() * dt;
+            let gained = lost * pr.yield_;
+            mix.blend(*reg, &RegMix::weathered(top[i]), gained);
+            *reg += gained;
+            *h += gained - lost;
+        });
+    }
+
+    /// How cell `i`'s ground looks: weathered rock (darkened by varnish on
+    /// steep dry faces) under its regolith, by how thickly it covers.
+    pub fn surface(&self, i: usize) -> Surface {
+        let rock = self.top_rock(i);
+        let pr = rock.props();
+        let n = self.g.n;
+        let (x, y) = (i % n, i / n);
+        let at = |a: usize, b: usize| self.h[b * n + a];
+        let gx = (at((x + 1).min(n - 1), y) - at(x.saturating_sub(1), y)) / (2.0 * self.g.dx);
+        let gy = (at(x, (y + 1).min(n - 1)) - at(x, y.saturating_sub(1))) / (2.0 * self.g.dx);
+        let steep = smoothstep(0.3, 1.0, (gx * gx + gy * gy).sqrt());
+        let arid = (1.0 - self.runoff[i] / self.params.soil_runoff).clamp(0.0, 1.0);
+        let face = to_linear(pr.col).map(|c| c * (1.0 - 0.2 * arid * steep));
+        let reg = self.reg[i];
+        let o = 1.0 - (-reg / 0.1).exp_d();
+        let m = &self.mix[i];
+        let grain = m.grain();
+        let grain_rough = match grain {
+            Grain::Clay => 0.85,
+            Grain::Sand => 0.9,
+            Grain::Grit => 0.85,
+            Grain::Scree => 0.75,
+        };
+        Surface {
+            col: to_srgb([0, 1, 2].map(|k| face[k] + (m.col[k] - face[k]) * o)),
+            roughness: (pr.roughness + (grain_rough - pr.roughness) * o).max(0.5),
+            material: if o >= 0.5 { REGOLITH_ID + grain as u8 } else { rock as u8 },
+            regolith: reg,
+        }
+    }
+
+    /// Soil fertility at cell `i`, 0–1: phosphorus from the parent rocks,
+    /// held by deep, clay-rich regolith, lost to leaching where runoff is
+    /// high; bare rock gives a little (lichens, cracks).
+    pub fn fertility(&self, i: usize) -> f64 {
+        let m = &self.mix[i];
+        let depth = 1.0 - (-self.reg[i] / 0.3).exp_d();
+        let retain = 0.4 + 0.6 * m.clay;
+        let leach = (-(self.runoff[i] - 0.8).max(0.0)).exp_d();
+        let bare = 0.1 * self.top_rock(i).props().comp.p;
+        ((1.0 - (-3.0 * m.p * depth * retain).exp_d()) * leach + bare).clamp(0.0, 1.0)
     }
 
     /// Advance by `dt` years.
@@ -372,14 +635,23 @@ impl Patch {
         }
 
         lap(&mut tm.route);
-        // Rock at the surface of each cell.
-        let top: Vec<Rock> = (0..n2).into_par_iter().map(|i| self.rock_at(i, self.h[i] - 1.0)).collect();
+        // Rock at the top of each cell's rock.
+        let top: Vec<Rock> = (0..n2).into_par_iter().map(|i| self.top_rock(i)).collect();
         lap(&mut tm.rock);
+        if p.regolith {
+            // Weathering lowers the rock surface by millimetres a step, so
+            // `top` stays as it is until the next step.
+            self.produce(&top, dt);
+        }
+        let kf: Vec<f64> = (0..n2).into_par_iter().map(|i| self.erodibility(i, top[i])).collect();
+        lap(&mut tm.regolith);
 
-        // Incision, implicit, receivers first.
-        let f = &self.flow;
-        for &i in &f.stack {
+        // Incision, implicit, receivers first. Rivers carry what they cut
+        // out of the patch.
+        let stack = std::mem::take(&mut self.flow.stack);
+        for &i in &stack {
             let i = i as usize;
+            let f = &self.flow;
             let r = f.rec[i] as usize;
             if r == i || f.filled[i] > self.h[i] + 1e-3 {
                 continue;
@@ -388,57 +660,95 @@ impl Patch {
             if self.h[i] <= base {
                 continue;
             }
-            let c = p.k0 * top[i].props().k * dt * f.q[i].powf_d(p.m) / f.dist[i];
-            self.h[i] = (self.h[i] + c * base) / (1.0 + c);
+            let c = p.k0 * kf[i] * dt * f.q[i].powf_d(p.m) / f.dist[i];
+            let new = (self.h[i] + c * base) / (1.0 + c);
+            self.take(i, self.h[i] - new);
         }
 
         lap(&mut tm.incise);
-        // Slope limits through the layers, low cells first.
-        let stack = std::mem::take(&mut self.flow.stack);
+        // Slope limits through the layers, low cells first. What fails
+        // falls to the lowest neighbour as talus.
         for &i in &stack {
             let i = i as usize;
             if self.is_base[i] {
                 continue;
             }
-            let (mut lo, mut ld) = (f64::INFINITY, 1.0);
+            let (mut lo, mut ld, mut jlo) = (f64::INFINITY, 1.0, i);
             for (j, d) in self.g.nbrs(i) {
                 if self.h[j] < lo {
-                    (lo, ld) = (self.h[j], d);
+                    (lo, ld, jlo) = (self.h[j], d, j);
                 }
             }
             if self.h[i] - lo > 0.3 * ld {
-                self.h[i] = self.max_rise(i, lo, ld, self.h[i]);
+                let new = self.max_rise(i, lo, ld, self.h[i]);
+                if new < self.h[i] {
+                    let (a, b) = self.take(i, self.h[i] - new);
+                    if p.regolith {
+                        // At most half the drop, so the pile can't stand
+                        // above the cell it fell from.
+                        let m = self.shed_mix(i, a, b, top[i]);
+                        let amount = (a + b).min(0.5 * (self.h[i] - self.h[jlo]).max(0.0));
+                        self.drop_on(jlo, amount, &m);
+                    }
+                }
             }
         }
         self.flow.stack = stack;
         lap(&mut tm.slopes);
 
-        // Cliff retreat and diffusion (explicit, from the same state).
-        let h = &self.h;
-        let g = &self.g;
-        let is_base = &self.is_base;
-        let dh: Vec<f64> = (0..n2)
+        // Cliff retreat and creep (explicit, from the same state). Creep
+        // moves regolith first; where a cell gains, its regolith takes on
+        // the mix its uphill neighbours supply.
+        let (h, g, is_base, reg, mix) = (&self.h, &self.g, &self.is_base, &self.reg, &self.mix);
+        let supply = |j: usize| if reg[j] > 0.05 { mix[j] } else { RegMix::weathered(top[j]) };
+        let moves: Vec<(f64, f64, usize, RegMix)> = (0..n2)
             .into_par_iter()
             .map(|i| {
                 if is_base[i] {
-                    return 0.0;
+                    return (0.0, 0.0, i, RegMix::default());
                 }
                 let pr = top[i].props();
-                let (mut s, mut lo) = (0.0f64, h[i]);
+                let (mut s, mut lo, mut jlo) = (0.0f64, h[i], i);
                 let mut diff = 0.0;
+                let mut inflow = RegMix::default();
+                let mut inw = 0.0;
                 for (j, d) in g.nbrs(i) {
                     s = s.max((h[i] - h[j]) / d);
-                    lo = lo.min(h[j]);
+                    if h[j] < lo {
+                        (lo, jlo) = (h[j], j);
+                    }
                     if d == g.dx {
-                        diff += 0.5 * (pr.d + top[j].props().d) * (h[j] - h[i]);
+                        let q = 0.5 * (pr.d + top[j].props().d) * (h[j] - h[i]);
+                        diff += q;
+                        if q > 0.0 && p.regolith {
+                            inflow.blend(inw, &supply(j), q);
+                            inw += q;
+                        }
                     }
                 }
-                let retreat = (pr.retreat * (s - p.cliff_s).max(0.0) * dt).min(0.5 * (h[i] - lo));
-                diff * dt / (g.dx * g.dx) - retreat
+                // A scree apron on a weak slope shields it from retreat.
+                let armour = if p.regolith { 1.0 - 0.8 * mix[i].coarse * (1.0 - (-reg[i] / p.armour_h).exp_d()) } else { 1.0 };
+                let retreat = (pr.retreat * armour * (s - p.cliff_s).max(0.0) * dt).min(0.5 * (h[i] - lo));
+                (diff * dt / (g.dx * g.dx), retreat, jlo, inflow)
             })
             .collect();
-        for (h, d) in self.h.iter_mut().zip(dh) {
-            *h += d;
+        for (i, &(creep, retreat, jlo, ref inflow)) in moves.iter().enumerate() {
+            if creep > 0.0 {
+                if p.regolith {
+                    self.mix[i].blend(self.reg[i], inflow, creep);
+                    self.reg[i] += creep;
+                }
+                self.h[i] += creep;
+            } else if creep < 0.0 {
+                self.take(i, -creep);
+            }
+            if retreat > 0.0 {
+                let (a, b) = self.take(i, retreat);
+                if p.regolith && jlo != i {
+                    let m = self.shed_mix(i, a, b, top[i]);
+                    self.drop_on(jlo, a + b, &m);
+                }
+            }
         }
         lap(&mut tm.hillslope);
         self.timings = tm;

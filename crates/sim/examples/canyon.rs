@@ -30,8 +30,8 @@
 //! sequence, then schist cut by granite.
 //!
 //! Writes out/canyon_view_XX.png (a perspective view every Myr),
-//! out/canyon_section_XX.png (a cross-section through the rocks) and
-//! out/canyon_map.png.
+//! out/canyon_section_XX.png (a cross-section through the rocks),
+//! out/canyon_map.png, and maps of regolith thickness and soil fertility.
 
 use std::time::Instant;
 
@@ -84,17 +84,33 @@ fn shading(m: &Patch) -> Shading {
     Shading { light, slope }
 }
 
-/// Colour of the ground surface at cell i (rock, sparse plateau scrub, river).
+/// Colour of the ground surface at cell i: the patch's own surface
+/// (weathered rock under regolith, `Patch::surface`), with bedding stripes
+/// where slopes cut across bare beds, sparse plants by soil fertility, and
+/// the river.
 fn surface_colour(m: &Patch, sh: &Shading, i: usize) -> [f64; 3] {
-    let z = m.h[i];
+    let s = m.surface(i);
     let flat = 1.0 - smoothstep(0.05, 0.2, sh.slope[i]);
-    // Bedding stripes only where slopes cut across the beds.
-    let mut c = mix(rock_colour(m.rock_at(i, z - 1.0), m.depth(z)), m.rock_at(i, z - 1.0).props().col, flat);
-    c = mix(c, [104.0, 112.0, 78.0], 0.4 * flat);
+    let bare = (-m.reg[i] / 0.1).exp_d();
+    let depth = m.depth_at(i, m.rock_top(i));
+    let bed = 0.93 + 0.07 * (depth / 6.0).sin_d() + 0.04 * (depth / 2.3).sin_d();
+    let mut c = scale(s.col, 1.0 + (bed - 1.0) * (1.0 - flat) * bare);
+    c = mix(c, [104.0, 112.0, 78.0], 0.6 * flat * m.fertility(i));
     if m.flow.q[i] > 2.0e9 {
         c = [62.0, 98.0, 104.0];
     }
     c
+}
+
+/// A grey map of one field per cell, scaled 0..`top`.
+fn field_map(m: &Patch, f: impl Fn(usize) -> f64, top: f64, path: &str) {
+    let n = m.g.n;
+    let mut img = vec![0u8; n * n * 3];
+    for i in 0..n * n {
+        let v = 255.0 * (f(i) / top).clamp(0.0, 1.0);
+        put(&mut img, n, i % n, i / n, [v, v, v]);
+    }
+    save(path, &img, n, n);
 }
 
 fn put(img: &mut [u8], w: usize, x: usize, y: usize, c: [f64; 3]) {
@@ -285,5 +301,9 @@ fn main() {
         }
     }
     map(&m, "out/canyon_map.png");
-    println!("wrote out/canyon_view_*.png, out/canyon_section_*.png, out/canyon_map.png");
+    field_map(&m, |i| m.reg[i], 3.0, "out/canyon_regolith.png");
+    field_map(&m, |i| m.fertility(i), 1.0, "out/canyon_fertility.png");
+    let total: f64 = m.reg.iter().sum();
+    println!("regolith: mean {:.2} m, max {:.1} m", total / m.reg.len() as f64, m.reg.iter().cloned().fold(0.0, f64::max));
+    println!("wrote out/canyon_view_*.png, out/canyon_section_*.png, out/canyon_map.png, out/canyon_regolith.png (0–3 m), out/canyon_fertility.png");
 }

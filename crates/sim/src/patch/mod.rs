@@ -2,9 +2,11 @@
 //! by rivers, cliffs and slopes through layered rock (phase 1 of "bringing
 //! the canyon into the game", docs/rendering-and-lod.md).
 //!
-//! - [`geology`]: rocks, their erosion properties, and the rock at any point.
+//! - [`geology`]: rocks (`data/rocks.toml`): what they are made of, how they
+//!   erode and weather, their colour, and the rock at any point.
 //! - [`grid`]: the regular grid, its neighbours, and drainage routing.
-//! - [`landscape`]: the patch and its time step.
+//! - [`landscape`]: the patch and its time step, with a regolith stock (soil,
+//!   sand, scree) made from the rock below (docs/rock-to-ground.md).
 //!
 //! Nothing in the global simulation depends on it yet. `examples/canyon.rs`
 //! drives it and draws views, sections and maps. Like the rest of the sim, it
@@ -15,6 +17,6 @@ pub mod geology;
 pub mod grid;
 pub mod landscape;
 
-pub use geology::{Geology, Props, Rock, STRATA, Setting};
+pub use geology::{Composition, Geology, Grain, Props, Rock, STRATA, Setting};
 pub use grid::{Flow, Grid};
-pub use landscape::{Patch, PatchParams, PatchTimings};
+pub use landscape::{Patch, PatchParams, PatchTimings, REGOLITH_ID, RegMix, Surface};
