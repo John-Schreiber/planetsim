@@ -68,9 +68,31 @@ pub struct PatchParams {
     pub armour_h: f64,
     /// Steepest slope loose regolith holds (angle of repose).
     pub repose: f64,
-    /// Rivers carrying more than this (m³/yr) take away whatever falls or
-    /// creeps into them (until the patch has sediment transport).
+    /// Talus falling into a river carrying more than this (m³/yr) joins
+    /// the river's load instead of piling up in its bed.
     pub channel_q: f64,
+    /// Rivers carry what they erode and drop it where they slow down
+    /// (fans, bars, filled hollows); needs `regolith`. Off: what rivers cut
+    /// leaves the patch at once.
+    pub sediment: bool,
+    /// Transport capacity per unit of discharge × slope (volume of sediment
+    /// per volume of water at slope 1).
+    pub sed_kc: f64,
+    /// Share of a cell's load above capacity that settles there each step.
+    pub sed_settle: f64,
+}
+
+/// The patch's sediment budget since it started, m³.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SedStats {
+    /// Cut by rivers from their beds.
+    pub eroded: f64,
+    /// Fallen or crept into rivers, or straight into the sea.
+    pub side_in: f64,
+    /// Settled in the patch as alluvium.
+    pub deposited: f64,
+    /// Carried out at the outlets and into the sea.
+    pub exported: f64,
 }
 
 impl Default for PatchParams {
@@ -93,6 +115,9 @@ impl Default for PatchParams {
             armour_h: 0.5,
             repose: 0.7,
             channel_q: 1.0e7,
+            sediment: true,
+            sed_kc: 0.001,
+            sed_settle: 0.5,
         }
     }
 }
@@ -200,6 +225,7 @@ pub struct PatchTimings {
     pub rock: Duration,
     pub regolith: Duration,
     pub incise: Duration,
+    pub sediment: Duration,
     pub slopes: Duration,
     pub hillslope: Duration,
 }
@@ -209,11 +235,12 @@ impl PatchTimings {
     pub fn report(&self, steps: usize) -> String {
         let ms = |d: Duration| 1000.0 * d.as_secs_f64() / steps.max(1) as f64;
         format!(
-            "route {:.2}  rock {:.2}  regolith {:.2}  incise {:.2}  slopes {:.2}  hillslope {:.2}",
+            "route {:.2}  rock {:.2}  regolith {:.2}  incise {:.2}  sediment {:.2}  slopes {:.2}  hillslope {:.2}",
             ms(self.route),
             ms(self.rock),
             ms(self.regolith),
             ms(self.incise),
+            ms(self.sediment),
             ms(self.slopes),
             ms(self.hillslope)
         )
@@ -265,6 +292,18 @@ pub struct Patch {
     pub reg: Vec<f64>,
     /// What each cell's regolith is made of.
     pub mix: Vec<RegMix>,
+    /// Sediment each cell passed downstream in the last step, m³.
+    pub qs: Vec<f64>,
+    /// Talus fallen into rivers, joining their load next step, m³.
+    load: Vec<f64>,
+    load_mix: Vec<RegMix>,
+    /// Scratch for `transport`, kept between steps: what rivers cut from
+    /// each cell's regolith and rock this step (m³), and the moving load.
+    cut_reg: Vec<f64>,
+    cut_rock: Vec<f64>,
+    qmix: Vec<RegMix>,
+    /// The sediment budget so far.
+    pub sed: SedStats,
     /// Time simulated, yr.
     pub t: f64,
     pub flow: Flow,
@@ -335,6 +374,13 @@ impl Patch {
             cover: vec![0.0; cells],
             reg: vec![0.0; cells],
             mix: vec![RegMix::default(); cells],
+            qs: vec![0.0; cells],
+            load: vec![0.0; cells],
+            load_mix: vec![RegMix::default(); cells],
+            cut_reg: Vec::new(),
+            cut_rock: Vec::new(),
+            qmix: Vec::new(),
+            sed: SedStats::default(),
             t: 0.0,
             timings: PatchTimings::default(),
             since_route: u32::MAX,
@@ -525,10 +571,24 @@ impl Patch {
         (from_reg, cut - from_reg)
     }
 
-    /// Drop `amount` m of loose material of kind `m` on cell `j` (lost if
-    /// `j` is the sea or an outlet).
+    /// Drop `amount` m of loose material of kind `m` on cell `j`. Into the
+    /// sea or an outlet it is gone; into a big river it joins the load.
     fn drop_on(&mut self, j: usize, amount: f64, m: &RegMix) {
-        if amount <= 0.0 || self.is_base[j] || self.flow.q.get(j).is_some_and(|&q| q > self.params.channel_q) {
+        if amount <= 0.0 {
+            return;
+        }
+        let vol = amount * self.g.dx * self.g.dx;
+        if self.is_base[j] {
+            self.sed.side_in += vol;
+            self.sed.exported += vol;
+            return;
+        }
+        if self.flow.q.get(j).is_some_and(|&q| q > self.params.channel_q) {
+            if self.params.sediment {
+                self.load_mix[j].blend(self.load[j], m, vol);
+                self.load[j] += vol;
+                self.sed.side_in += vol;
+            }
             return;
         }
         self.mix[j].blend(self.reg[j], m, amount);
@@ -606,6 +666,79 @@ impl Patch {
         ((1.0 - (-3.0 * m.p * depth * retain).exp_d()) * leach + bare).clamp(0.0, 1.0)
     }
 
+    /// Carry sediment down the drainage, donors first: each cell adds what
+    /// it eroded to what came in, drops the excess over its capacity
+    /// (`sed_kc` × discharge × slope), never higher
+    /// than the lowest cell draining into it, and passes the rest on.
+    fn transport(&mut self, stack: &[u32], top: &[Rock], dt: f64) {
+        let area = self.g.dx * self.g.dx;
+        let (kc, settle) = (self.params.sed_kc, self.params.sed_settle);
+        // The load starts as the talus that fell in last step; `load` is
+        // emptied for this step's falls.
+        let mut qs = std::mem::take(&mut self.load);
+        let mut qmix = std::mem::take(&mut self.qmix);
+        std::mem::swap(&mut qmix, &mut self.load_mix);
+        self.load.resize(qs.len(), 0.0);
+        self.load_mix.clear();
+        self.load_mix.resize(qs.len(), RegMix::default());
+        for &i in stack.iter().rev() {
+            let i = i as usize;
+            let (cr, ck) = (self.cut_reg[i], self.cut_rock[i]);
+            if cr > 0.0 {
+                qmix[i].blend(qs[i], &self.mix[i], cr);
+            }
+            qs[i] += cr;
+            if ck > 0.0 {
+                qmix[i].blend(qs[i], &RegMix::weathered(top[i]), ck);
+            }
+            qs[i] += ck;
+            self.sed.eroded += cr + ck;
+            let total = qs[i];
+            if total <= 0.0 {
+                continue;
+            }
+            let f = &self.flow;
+            let r = f.rec[i] as usize;
+            if self.is_base[i] || r == i {
+                self.sed.exported += total;
+                continue;
+            }
+            // Capacity falls with slope, so load settles where rivers slow:
+            // fans at the foot of side canyons, bars on gentle reaches, and
+            // in pits (no slope, no capacity). Filling pits to the brim in
+            // one go was tried and stalls incision: a big river's bed turns
+            // into ε-tilted flats it can barely cut.
+            let s = (self.h[i] - self.h[r]).max(0.0) / f.dist[i];
+            let cap = kc * f.q[i] * s * dt;
+            let dep = settle * (total - cap).max(0.0);
+            let mut dep_h = dep / area;
+            if dep_h > 0.0 {
+                let lowest_donor = self.g.nbrs(i).filter(|&(j, _)| f.rec[j] as usize == i && j != i).map(|(j, _)| self.h[j]).fold(f64::INFINITY, f64::min);
+                dep_h = dep_h.min((lowest_donor - self.h[i]).max(0.0));
+                if lowest_donor.is_infinite() {
+                    dep_h = 0.0;
+                }
+            }
+            if dep_h > 0.0 {
+                self.mix[i].blend(self.reg[i], &qmix[i], dep_h);
+                self.reg[i] += dep_h;
+                self.h[i] += dep_h;
+                self.sed.deposited += dep_h * area;
+            }
+            let rest = total - dep_h * area;
+            let m = qmix[i];
+            qmix[r].blend(qs[r], &m, rest);
+            qs[r] += rest;
+        }
+        self.qs = qs;
+        self.qmix = qmix;
+    }
+
+    /// Sediment waiting to join the rivers next step, m³.
+    pub fn pending_load(&self) -> f64 {
+        self.load.iter().sum()
+    }
+
     /// Advance by `dt` years.
     pub fn step(&mut self, dt: f64) {
         let n2 = self.h.len();
@@ -646,9 +779,16 @@ impl Patch {
         let kf: Vec<f64> = (0..n2).into_par_iter().map(|i| self.erodibility(i, top[i])).collect();
         lap(&mut tm.regolith);
 
-        // Incision, implicit, receivers first. Rivers carry what they cut
-        // out of the patch.
+        // Incision, implicit, receivers first. What the rivers cut becomes
+        // their load (`eroded`, m³, of kind `emix`).
         let stack = std::mem::take(&mut self.flow.stack);
+        let transport = p.sediment && p.regolith;
+        if transport {
+            self.cut_reg.clear();
+            self.cut_reg.resize(n2, 0.0);
+            self.cut_rock.clear();
+            self.cut_rock.resize(n2, 0.0);
+        }
         for &i in &stack {
             let i = i as usize;
             let f = &self.flow;
@@ -662,10 +802,16 @@ impl Patch {
             }
             let c = p.k0 * kf[i] * dt * f.q[i].powf_d(p.m) / f.dist[i];
             let new = (self.h[i] + c * base) / (1.0 + c);
-            self.take(i, self.h[i] - new);
+            let (a, b) = self.take(i, self.h[i] - new);
+            if transport {
+                (self.cut_reg[i], self.cut_rock[i]) = (a * area, b * area);
+            }
         }
-
         lap(&mut tm.incise);
+        if transport {
+            self.transport(&stack, &top, dt);
+        }
+        lap(&mut tm.sediment);
         // Slope limits through the layers, low cells first. What fails
         // falls to the lowest neighbour as talus.
         for &i in &stack {

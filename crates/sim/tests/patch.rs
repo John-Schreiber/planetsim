@@ -131,3 +131,25 @@ fn surface_and_fertility_are_sane() {
         assert!((0.0..=1.0).contains(&f));
     }
 }
+
+#[test]
+fn sediment_is_conserved_and_some_settles() {
+    // docs/rock-to-ground.md phase 5: what rivers cut (plus talus fallen
+    // into them) either settles in the patch or leaves it.
+    let p = run(128, 1.0, 1);
+    let s = p.sed;
+    let came = s.eroded + s.side_in;
+    let went = s.deposited + s.exported + p.pending_load();
+    println!(
+        "sediment, 10⁶ m³: eroded {:.1}, side {:.1}, deposited {:.1}, exported {:.1}, pending {:.3}",
+        s.eroded / 1e6,
+        s.side_in / 1e6,
+        s.deposited / 1e6,
+        s.exported / 1e6,
+        p.pending_load() / 1e6
+    );
+    assert!(came > 0.0);
+    assert!(((came - went) / came).abs() < 1e-9, "in {came:.6e} vs out {went:.6e}");
+    assert!(s.deposited > 0.01 * came, "some sediment settles: {:.2e} of {came:.2e}", s.deposited);
+    assert!(s.exported > 0.5 * came, "most leaves through the canyon: {:.2e} of {came:.2e}", s.exported);
+}

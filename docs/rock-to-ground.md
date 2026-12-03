@@ -44,13 +44,37 @@ planetsim-24's and isn't touched.
   or `REGOLITH_ID` (16) + grain (clay 16, sand 17, grit 18, scree 19).
   `Patch::fertility(i)` returns 0–1. The canyon example draws with them and
   writes regolith and fertility maps.
-- **Not yet:** plants redistributed by fertility (phase 4, because it changes
-  `Patch::cover`, which the viewer reads); river sediment (phase 5); the
-  globe (phase 6); wind and salt (phase 7).
-- **Performance** is still to be measured on a quiet machine. Under load,
-  the bench gave ~7.0 ms per step at 256² with regolith on. Regolith
-  production costs ~0.6 ms of that, and creep and talus add to the
-  hillslope phase.
+- **Phase 5, river sediment** (`PatchParams::sediment`, `sed_kc`,
+  `sed_settle`; `Patch::qs`, `Patch::sed`):
+  - each step, rivers pass their load down the drainage, donors first;
+  - each cell adds what it cut (regolith and rock, each with its own mix)
+    and talus that fell in the step before;
+  - each cell drops half of what exceeds `sed_kc` × discharge × slope as
+    alluvium, never above the lowest cell draining into it, and passes the
+    rest on.
+
+  The budget balances exactly (eroded + fallen in = settled + exported +
+  waiting; `tests/patch.rs`). With `sed_kc` = 0.001, about 3% settles on the
+  test plateau: strings of alluvium on the canyon floor and at tributary
+  mouths. The canyon's depth is unchanged. Two things were tried and
+  dropped:
+  - filling pits to the brim with the river's load: this turns a big
+    river's bed into the drainage fill's ε-tilted flats, which it can barely
+    cut, so the bed rose with the uplift;
+  - skipping the mix bookkeeping for small loads: it saved nothing.
+- **Not yet:** plants redistributed by fertility (phase 4, because it
+  changes `Patch::cover`, which the viewer reads); the globe (phase 6); wind
+  and salt (phase 7).
+- **Performance at 256²** (fast profile, quiet machine, `patch_bench`),
+  about 8.4 ms per step in all, against ~4.4 ms before this work:
+  - route 1.7, rock 0.2, regolith 0.55, incise 0.9, sediment 2.1, slopes
+    1.4, hillslope 1.5;
+  - the sediment pass is serial along the drainage tree, and its cost is
+    memory access rather than arithmetic.
+
+  `sediment: false` and `regolith: false` switch each part off. If the patch
+  needs to be faster, the next things to try are storing the load mix in
+  f32 and a structure-of-arrays layout.
 
 ## The idea in one paragraph
 

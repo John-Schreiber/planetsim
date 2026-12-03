@@ -303,7 +303,16 @@ fn main() {
     map(&m, "out/canyon_map.png");
     field_map(&m, |i| m.reg[i], 3.0, "out/canyon_regolith.png");
     field_map(&m, |i| m.fertility(i), 1.0, "out/canyon_fertility.png");
+    field_map(&m, |i| m.qs[i].max(1.0).log10_d(), 9.0, "out/canyon_sediment.png");
+    let s = m.sed;
+    println!(
+        "sediment, 10⁶ m³: eroded {:.0}, fallen in {:.0}, settled {:.0}, carried out {:.0}",
+        s.eroded / 1e6,
+        s.side_in / 1e6,
+        s.deposited / 1e6,
+        s.exported / 1e6
+    );
     let total: f64 = m.reg.iter().sum();
     println!("regolith: mean {:.2} m, max {:.1} m", total / m.reg.len() as f64, m.reg.iter().cloned().fold(0.0, f64::max));
-    println!("wrote out/canyon_view_*.png, out/canyon_section_*.png, out/canyon_map.png, out/canyon_regolith.png (0–3 m), out/canyon_fertility.png");
+    println!("wrote out/canyon_view_*.png, out/canyon_section_*.png, out/canyon_map.png, out/canyon_regolith.png (0–3 m), out/canyon_fertility.png, out/canyon_sediment.png (log10 m³ per step)");
 }

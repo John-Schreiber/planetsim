@@ -19,4 +19,4 @@ pub mod landscape;
 
 pub use geology::{Composition, Geology, Grain, Props, Rock, STRATA, Setting};
 pub use grid::{Flow, Grid};
-pub use landscape::{Patch, PatchParams, PatchTimings, REGOLITH_ID, RegMix, Surface};
+pub use landscape::{Patch, PatchParams, PatchTimings, REGOLITH_ID, RegMix, SedStats, Surface};
