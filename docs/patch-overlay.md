@@ -79,6 +79,32 @@ patch changes that surface, fading to nothing at the edge.
   `globe_vertex.wesl`, `prep.rs` and `patch.wesl`. The patch's multipliers
   should feed their composition inputs rather than add a second
   vocabulary. Agree those inputs before building.
+  4f agreed on 2026-12-03 (channels from §2 of
+  `docs/globe-surface-texture.md`, a draft that isn't built). The patch
+  bakes the same channels the globe packs as unorm8x4 words:
+
+  | Word | Channels |
+  |---|---|
+  | A, minerals (fractions, sum ≈ 1) | quartz, feldspar, clay, carbonate |
+  | B | mafic, evaporite, fe (iron), ox (oxidation) |
+  | C | corg (organic carbon), regolith cover `1 − exp(−reg/0.1 m)`, wetness, grain coarseness (clay 0, sand ~0.35, grit ~0.65, scree 1) |
+  | D, terrain controls | the patch bakes ridge and rockiness, and age 0. Its real heights carry the rest, so D only drives the sub-texel bands |
+
+  The patch's current outputs map onto them like this:
+  - A rock id maps to its `comp` in rocks.toml.
+  - Regolith maps to its parent mix plus grain.
+  - Salt maps to evaporite 1.
+  - River and wet ground map to wetness. Open water stays the water
+    mask.
+  - Plant cover stays separate, like the globe's life channels, and draws
+    over the layers.
+  - The colour multiplier is replaced by an albedo anchor: the globe's
+    mean colour stays the anchor, and the layers add zero-mean detail
+    around it.
+
+  So A–C come straight from `Patch::surface` and the regolith mix, with no
+  new sim fields. Composition blends linearly: bake fractions where they
+  are known, not top-1 ids.
 - **planetsim-dd:** no change to the sim side. `Patch` stays as it is,
   and only its drawing moves.
 
