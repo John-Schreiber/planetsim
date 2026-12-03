@@ -45,7 +45,7 @@ pub(crate) struct MilestoneRow;
 pub(crate) fn spawn_track(mut commands: Commands) {
     let mut row = commands.spawn((
         MilestoneRow,
-        crate::windows::Win::new(crate::windows::Dock::Top, 1),
+        crate::windows::Win::new("milestones", crate::windows::Dock::Top, 1),
         Node {
             max_width: Val::Px(980.0),
             flex_direction: FlexDirection::Row,

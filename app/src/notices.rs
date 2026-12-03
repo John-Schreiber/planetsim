@@ -27,7 +27,7 @@ pub(crate) fn spawn_notices(mut commands: Commands) {
     // A window docked under the milestone strip, so notices never cover
     // anything (`windows.rs`).
     commands
-        .spawn((NoticeRoot, crate::windows::Win::new(crate::windows::Dock::Top, 2), Node { display: Display::None, ..default() }))
+        .spawn((NoticeRoot, crate::windows::Win::new("notices", crate::windows::Dock::Top, 2), Node { display: Display::None, ..default() }))
         .with_children(|root| {
             root.spawn((
                 NoticeText,

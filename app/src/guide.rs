@@ -242,7 +242,7 @@ pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>,
     commands
         .spawn((
             CardPanel,
-            Win::new(Dock::Centre, 0),
+            Win::new("guide", Dock::Centre, 0),
             Node {
                 width: Val::Px(CARD_W),
                 flex_direction: FlexDirection::Column,

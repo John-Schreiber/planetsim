@@ -29,6 +29,12 @@
 //! the drag that follows (`UiGrab`), and the wheel over a window scrolls
 //! it, not the globe.
 //!
+//! Where the player puts windows is kept between runs in
+//! `saves/windows.txt` (`Places`): each window by its key, measured from
+//! the nearer screen edge in each axis, so a window parked in a corner
+//! stays there when the screen size changes. Double-clicking a title
+//! sends the window home and forgets its place.
+//!
 //! `Tip` puts a hover tip on any node (the field guide's words and links).
 
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerDragStart};
@@ -89,6 +95,8 @@ impl Dock {
 #[derive(Component)]
 #[require(Hovered)]
 pub(crate) struct Win {
+    /// Stable name, for remembering where the player put it.
+    pub(crate) key: &'static str,
     pub(crate) dock: Dock,
     /// Order within its dock.
     pub(crate) order: u8,
@@ -107,6 +115,8 @@ pub(crate) struct Win {
     full: Vec2,
     /// Its own width while rolled up (a rolled window shrinks to its title).
     width: Option<Val>,
+    /// `placed` as last written to `Places`.
+    remembered: Option<Vec2>,
 }
 
 impl Win {
@@ -115,8 +125,8 @@ impl Win {
         self.rolled
     }
 
-    pub(crate) fn new(dock: Dock, order: u8) -> Self {
-        Win { dock, order, placed: None, focus: 0, at: None, seen: false, rolled: false, full: Vec2::ZERO, width: None }
+    pub(crate) fn new(key: &'static str, dock: Dock, order: u8) -> Self {
+        Win { key, dock, order, placed: None, focus: 0, at: None, seen: false, rolled: false, full: Vec2::ZERO, width: None, remembered: None }
     }
 }
 
@@ -151,6 +161,109 @@ pub(crate) struct UiGrab {
     pub(crate) hovering: bool,
 }
 
+// ------------------------------------------------------- remembered places
+
+/// Where the player put a window: its distance from the left or right
+/// screen edge, and from the top or bottom, whichever was nearer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Place {
+    right: bool,
+    x: f32,
+    bottom: bool,
+    y: f32,
+}
+
+impl Place {
+    fn of(top_left: Vec2, size: Vec2, screen: Vec2) -> Self {
+        let centre = top_left + 0.5 * size;
+        let right = centre.x > 0.5 * screen.x;
+        let bottom = centre.y > 0.5 * screen.y;
+        Place {
+            right,
+            x: if right { screen.x - (top_left.x + size.x) } else { top_left.x },
+            bottom,
+            y: if bottom { screen.y - (top_left.y + size.y) } else { top_left.y },
+        }
+    }
+
+    fn top_left(self, size: Vec2, screen: Vec2) -> Vec2 {
+        Vec2::new(
+            if self.right { screen.x - self.x - size.x } else { self.x },
+            if self.bottom { screen.y - self.y - size.y } else { self.y },
+        )
+    }
+
+    fn line(self, key: &str) -> String {
+        format!("{key} {} {:.0} {} {:.0}", if self.right { "R" } else { "L" }, self.x, if self.bottom { "B" } else { "T" }, self.y)
+    }
+
+    fn parse(line: &str) -> Option<(String, Self)> {
+        let mut w = line.split_whitespace();
+        let key = w.next()?.to_string();
+        let right = match w.next()? {
+            "L" => false,
+            "R" => true,
+            _ => return None,
+        };
+        let x = w.next()?.parse().ok()?;
+        let bottom = match w.next()? {
+            "T" => false,
+            "B" => true,
+            _ => return None,
+        };
+        let y = w.next()?.parse().ok()?;
+        Some((key, Place { right, x, bottom, y }))
+    }
+}
+
+/// The places the player chose, by window key, and whether the file is
+/// behind.
+#[derive(Resource, Default)]
+pub(crate) struct Places {
+    by_key: Vec<(String, Place)>,
+    dirty: bool,
+}
+
+const PLACES_FILE: &str = "saves/windows.txt";
+
+impl Places {
+    fn load() -> Self {
+        let by_key = std::fs::read_to_string(PLACES_FILE)
+            .map(|s| s.lines().filter(|l| !l.starts_with('#')).filter_map(Place::parse).collect())
+            .unwrap_or_default();
+        Places { by_key, dirty: false }
+    }
+
+    fn get(&self, key: &str) -> Option<Place> {
+        self.by_key.iter().find(|(k, _)| k == key).map(|x| x.1)
+    }
+
+    fn set(&mut self, key: &str, place: Option<Place>) {
+        self.by_key.retain(|(k, _)| k != key);
+        if let Some(p) = place {
+            self.by_key.push((key.to_string(), p));
+        }
+        self.dirty = true;
+    }
+}
+
+/// Write the places when they change (after a drop or a double-click).
+fn save_places(mut places: ResMut<Places>) {
+    if !places.dirty {
+        return;
+    }
+    places.dirty = false;
+    let mut text = String::from("# Window places (planetsim). Double-click a title in the game to forget one.\n");
+    for (k, p) in &places.by_key {
+        text += &p.line(k);
+        text.push('\n');
+    }
+    let written = std::fs::create_dir_all("saves").and_then(|_| std::fs::write(PLACES_FILE, text));
+    if let Err(e) = written {
+        warn!("can't save window places to {PLACES_FILE}: {e}");
+    }
+}
+
 /// Plugin: resources, the arranging system and tips.
 pub(crate) struct WindowsPlugin;
 
@@ -158,8 +271,9 @@ impl Plugin for WindowsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WinDrag>()
             .init_resource::<UiGrab>()
+            .insert_resource(Places::load())
             .add_systems(Startup, spawn_tip.after(crate::ui::spawn_ui))
-            .add_systems(Update, (track_grab.before(crate::camera::orbit_camera), arrange, show_tip, title_cursor));
+            .add_systems(Update, (track_grab.before(crate::camera::orbit_camera), arrange, save_places.after(arrange), show_tip, title_cursor));
     }
 }
 
@@ -440,6 +554,7 @@ fn arrange(
     children: Query<&Children>,
     mut nodes: Query<&mut Node, Without<Win>>,
     mut drag: ResMut<WinDrag>,
+    mut places: ResMut<Places>,
     time: Res<Time>,
 ) {
     let Ok(window) = window.single() else { return };
@@ -498,9 +613,23 @@ fn arrange(
             // window just opened wins the room.
             win.focus = drag.tick();
         }
+        if !win.seen
+            && let Some(p) = places.get(win.key)
+        {
+            // Back where the player left it last time.
+            let at = p.top_left(size, screen);
+            win.placed = Some(at);
+            win.remembered = Some(at);
+        }
         win.seen = true;
         if !win.rolled {
             win.full = size;
+        }
+        // Remember a drop or a trip home (not every step of a drag).
+        if drag.win != Some(e) && win.placed != win.remembered {
+            win.remembered = win.placed;
+            let place = win.placed.map(|p| Place::of(p, win.full, screen));
+            places.set(win.key, place);
         }
         // Rolled up, it keeps only its title and the padding around it.
         let rolled = title_of.iter().find(|x| x.0 == e).map(|&(_, _, r, content)| {
@@ -681,6 +810,22 @@ mod tests {
         assert!(free_spot(Vec2::ZERO, big, &taken, screen).is_none());
         let l = least_overlap(Vec2::ZERO, big, &taken, screen);
         assert!(l.x >= EDGE && l.y >= EDGE);
+    }
+
+    #[test]
+    fn places_follow_the_nearer_edge() {
+        let size = Vec2::new(300.0, 200.0);
+        let small = Vec2::new(1280.0, 720.0);
+        let big = Vec2::new(2560.0, 1440.0);
+        // Parked near the bottom right: it stays that far from that corner.
+        let p = Place::of(Vec2::new(950.0, 480.0), size, small);
+        assert!(p.right && p.bottom);
+        assert_eq!(p.top_left(size, small), Vec2::new(950.0, 480.0));
+        assert_eq!(p.top_left(size, big), Vec2::new(2560.0 - 30.0 - 300.0, 1440.0 - 40.0 - 200.0));
+        // Written and read back.
+        let (k, q) = Place::parse(&p.line("tree")).unwrap();
+        assert_eq!((k.as_str(), q), ("tree", p));
+        assert!(Place::parse("tree X 1 T 2").is_none());
     }
 
     #[test]

@@ -161,8 +161,8 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     use crate::windows::{Dock, Win, handle, title_bar};
     let title_font = TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() };
     // A window with a draggable title.
-    let mut window = |dock: Dock, order: u8, width: f32, title: &str, fill: &dyn Fn(&mut ChildSpawnerCommands)| -> Entity {
-        let mut e = commands.spawn((Win::new(dock, order), panel(width)));
+    let mut window = |key: &'static str, dock: Dock, order: u8, width: f32, title: &str, fill: &dyn Fn(&mut ChildSpawnerCommands)| -> Entity {
+        let mut e = commands.spawn((Win::new(key, dock, order), panel(width)));
         e.with_children(|p| {
             if !title.is_empty() {
                 title_bar(p, title, title_font.clone(), bright());
@@ -177,15 +177,15 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     };
 
     // Time bar, top centre.
-    window(Dock::Top, 0, 700.0, "", &|p| {
+    window("time", Dock::Top, 0, 700.0, "", &|p| {
         p.spawn(body(Body::TimeBar));
     });
 
     // Left column.
-    window(Dock::Left, 0, 350.0, "PLANET", &|p| {
+    window("planet", Dock::Left, 0, 350.0, "PLANET", &|p| {
         p.spawn(body(Body::Planet));
     });
-    window(Dock::Left, 1, 350.0 + 120.0, "FORECAST", &|p| {
+    window("forecast", Dock::Left, 1, 350.0 + 120.0, "FORECAST", &|p| {
         p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
             row.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(150.0), ..default() }).with_children(|labels| {
                 for k in 0..crate::fan::ROWS.len() {
@@ -207,20 +207,20 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         });
         p.spawn(body(Body::FanStatus));
     });
-    let knobs = window(Dock::Left, 2, 350.0, "KNOBS", &|p| {
+    let knobs = window("knobs", Dock::Left, 2, 350.0, "KNOBS", &|p| {
         p.spawn(body(Body::Knobs));
     });
 
     // Right column (the inspect panel joins it, see `inspect.rs`).
-    window(Dock::Right, 0, 420.0, "LIFE", &|p| {
+    window("life", Dock::Right, 0, 420.0, "LIFE", &|p| {
         p.spawn(body(Body::Life));
     });
-    let events = window(Dock::Right, 1, 420.0, "EVENTS", &|p| {
+    let events = window("events", Dock::Right, 1, 420.0, "EVENTS", &|p| {
         p.spawn((crate::guide::EventList, Node { flex_direction: FlexDirection::Column, ..default() }));
     });
 
     // Tree of life, bottom right (Tab).
-    let tree = window(Dock::BottomRight, 0, TREE_W as f32 + 22.0, "TREE OF LIFE", &|p| {
+    let tree = window("tree", Dock::BottomRight, 0, TREE_W as f32 + 22.0, "TREE OF LIFE", &|p| {
         p.spawn((
             crate::lore::TreeImage,
             bevy::picking::hover::Hovered::default(),
@@ -231,7 +231,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     });
 
     // Key help, bottom (H).
-    let help = window(Dock::Bottom, 0, 1180.0, "", &|p| {
+    let help = window("help", Dock::Bottom, 0, 1180.0, "", &|p| {
         p.spawn(body(Body::Help));
     });
     commands.entity(knobs).insert(KnobsPanel);
