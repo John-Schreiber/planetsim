@@ -45,7 +45,7 @@ use rayon::prelude::*;
 use sim::dmath::DetMath;
 use sim::mesh::{V3, cross, dot, from_lon_lat, normalize, scale, sub};
 use sim::raster::Raster;
-use sim::scenario::{FieldFiles, LifeSpec, LifeStart, MANIFEST, Manifest, PlatePole, RelaxSpec};
+use sim::scenario::{FieldFiles, KnobSetting, LifeSpec, LifeStart, MANIFEST, Manifest, PlatePole, RelaxSpec};
 
 /// The float32 array from a DAP2 `.dods` response holding one 2-D grid
 /// (`z[lat][lon]`), latitude ascending. Returns a north-up raster.
@@ -326,7 +326,7 @@ fn main() {
         seed: 1,
         epoch_ma,
         relax: Some(RelaxSpec::default()),
-        knobs,
+        knobs: knobs.into_iter().map(|(k, v)| (k, KnobSetting::Number(v))).collect(),
         life: LifeSpec { start },
         fields,
         plates: poles,

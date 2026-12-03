@@ -46,8 +46,10 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relax: Option<RelaxSpec>,
     /// Knob overrides by registry key; everything else keeps its default.
+    /// A number is in the knob's unit; text may carry a unit
+    /// (`"planet.co2" = "400 µbar"`), converted once at load.
     #[serde(default)]
-    pub knobs: BTreeMap<String, f64>,
+    pub knobs: BTreeMap<String, KnobSetting>,
     #[serde(default)]
     pub life: LifeSpec,
     pub fields: FieldFiles,
@@ -55,6 +57,25 @@ pub struct Manifest {
     /// Required for every id when `plate_id` is given; not allowed without it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plates: BTreeMap<String, PlatePole>,
+}
+
+/// A knob override in a manifest: a plain number in the knob's unit, or a
+/// value with a unit as text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum KnobSetting {
+    Number(f64),
+    Text(String),
+}
+
+impl KnobSetting {
+    /// The number, if given as one.
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            KnobSetting::Number(v) => Some(*v),
+            KnobSetting::Text(_) => None,
+        }
+    }
 }
 
 /// A plate's rotation: counterclockwise about the pole, in the mantle frame.
@@ -208,10 +229,7 @@ impl std::fmt::Display for ScenarioError {
             ScenarioError::Parse(p, e) => write!(f, "{}: {e}", p.display()),
             ScenarioError::Write(e) => write!(f, "writing manifest: {e}"),
             ScenarioError::Raster(p, e) => write!(f, "{}: {e}", p.display()),
-            ScenarioError::Knob(KnobError::Unknown(k)) => write!(f, "unknown knob {k:?}"),
-            ScenarioError::Knob(KnobError::OutOfRange { key, value, min, max }) => {
-                write!(f, "knob {key} = {value} is outside [{min}, {max}]")
-            }
+            ScenarioError::Knob(e) => write!(f, "{e}"),
             ScenarioError::Invalid(why) => write!(f, "{why}"),
         }
     }
@@ -238,8 +256,12 @@ impl Scenario {
     /// Defaults, then the manifest's knobs and starting biosphere.
     pub fn params(&self) -> Result<Params, ScenarioError> {
         let mut p = Params::default();
-        for (k, &v) in &self.manifest.knobs {
-            p.set_knob(k, v).map_err(ScenarioError::Knob)?;
+        for (k, v) in &self.manifest.knobs {
+            match v {
+                KnobSetting::Number(v) => p.set_knob(k, *v),
+                KnobSetting::Text(t) => p.set_knob_text(k, t),
+            }
+            .map_err(ScenarioError::Knob)?;
         }
         p.evolution.start = self.manifest.life.start.code();
         // Scenario elevations are relative to their own sea level.
@@ -404,7 +426,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, width: usize) ->
         .filter(|k| k.key != "planet.ocean_volume")
         .filter_map(|k| {
             let v = world.params.knob(k.key)?;
-            (Some(v) != defaults.knob(k.key)).then(|| (k.key.to_string(), v))
+            (Some(v) != defaults.knob(k.key)).then(|| (k.key.to_string(), KnobSetting::Number(v)))
         })
         .collect();
     let manifest = Manifest {
@@ -455,7 +477,7 @@ mod tests {
             elevation = "e.tif"
         "#;
         let m: Manifest = toml::from_str(ok).unwrap();
-        assert_eq!(m.knobs["planet.obliquity"], 30.0);
+        assert_eq!(m.knobs["planet.obliquity"], KnobSetting::Number(30.0));
         assert_eq!(m.life.start, LifeStart::Primordial);
         let misspelt = format!("{ok}plate_ids = \"p.tif\"\n");
         assert!(toml::from_str::<Manifest>(&misspelt).is_err());
@@ -486,7 +508,7 @@ mod tests {
         }
         let dir = tmp("roundtrip");
         let m = export(&w, &dir, "round trip", default_width(level)).unwrap();
-        assert_eq!(m.knobs.get("planet.obliquity"), Some(&31.0));
+        assert_eq!(m.knobs.get("planet.obliquity").and_then(KnobSetting::number), Some(31.0));
         assert!(!m.knobs.contains_key("planet.ocean_volume"));
 
         let s = Scenario::read(&dir).unwrap();

@@ -12,7 +12,7 @@ fn main() {
     let mut params = Params::default();
     for kv in args.iter().skip(3) {
         let (k, v) = kv.split_once('=').expect("key=value");
-        params.set_knob(k, v.parse().expect("number")).unwrap_or_else(|e| panic!("{k}: {e:?}"));
+        params.set_knob_text(k, v).unwrap_or_else(|e| panic!("{e}"));
     }
     let mut world = World::new(level, seed, params);
     for _ in 0..50 {

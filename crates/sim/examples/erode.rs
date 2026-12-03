@@ -110,8 +110,7 @@ fn main() {
     let mut params = Params::default();
     for kv in args.iter().skip(4) {
         let (k, v) = kv.split_once('=').expect("knob overrides look like key=value");
-        let v: f64 = v.parse().expect("knob value must be a number");
-        params.set_knob(k, v).unwrap_or_else(|e| panic!("{k}: {e:?}"));
+        params.set_knob_text(k, v).unwrap_or_else(|e| panic!("{e}"));
         println!("knob {k} = {v}");
     }
     let mut world = World::new(level, seed, params);

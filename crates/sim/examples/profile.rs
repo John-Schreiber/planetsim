@@ -17,7 +17,7 @@ fn main() {
     p.evolution.start = start;
     for kv in args.iter().skip(3) {
         let (k, v) = kv.split_once('=').expect("key=value");
-        p.set_knob(k, v.parse().expect("number")).unwrap_or_else(|e| panic!("{k}: {e:?}"));
+        p.set_knob_text(k, v).unwrap_or_else(|e| panic!("{e}"));
     }
     let mut w = World::new(level, 1, p);
     for _ in 0..20 {

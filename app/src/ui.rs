@@ -403,9 +403,10 @@ pub fn update_ui(
                 for (k, v) in &f.knobs {
                     let knob = sim::knobs::all_knobs().find(|x| x.key == *k);
                     let name = knob.map_or_else(|| k.to_string(), |x| x.name());
-                    let units = knob.map_or("", |x| x.units);
+                    // Shown in the unit of its family that reads best (3.2e7 yr → 32 Myr).
+                    let (v, units) = sim::units::edge::display_scaled(*v, knob.map_or("", |x| x.units));
                     sp.push((format!("{name:<16}"), dim()));
-                    sp.push((sig(*v), fg()));
+                    sp.push((sig(v), fg()));
                     sp.push((if units.is_empty() { "\n".into() } else { format!(" {units}\n") }, dim()));
                 }
             }
