@@ -391,6 +391,9 @@ pub struct Patch {
     pub timings: PatchTimings,
     /// Steps since drainage was last routed.
     since_route: u32,
+    /// Outlets that aren't sea: where the river leaves (kept by
+    /// `reset_sea`).
+    land_outlets: Vec<usize>,
 }
 
 impl Patch {
@@ -421,6 +424,7 @@ impl Patch {
         let inflows = vec![(inlet, params.river_q)];
         let mut p = Patch::assemble(g, geo, params, h, vec![outlet], inflows, uplift, runoff);
         p.h[outlet] = p.h[outlet].min(-25.0);
+        p.land_outlets = vec![outlet];
         p
     }
 
@@ -470,6 +474,7 @@ impl Patch {
             t: 0.0,
             timings: PatchTimings::default(),
             since_route: u32::MAX,
+            land_outlets: Vec::new(),
         }
     }
 
@@ -548,27 +553,16 @@ impl Patch {
             .filter(|&j| flow.receiver[j] as usize == c && j != c)
             .max_by(|&a, &b| flow.discharge[a].total_cmp(&flow.discharge[b]));
         let inflows: Vec<(usize, f64)> = donor.map(|d| (edge_toward(mesh.pos[d]), flow.discharge[d])).into_iter().collect();
-        let mut outlets: Vec<usize> = (0..n * n).filter(|&i| h[i] <= 0.0).collect();
         let r = flow.receiver[c] as usize;
         // Where the river leaves, and the level it leaves at: the land it
         // flows on to (relative to sea level), never above the exit itself.
         // Pinning an inland exit at sea level would let the patch erode down
         // to the sea while the land around it stays high.
-        let mut exit: Option<(usize, f64)> = None;
-        if r != c {
-            let o = edge_toward(mesh.pos[r]);
-            outlets.push(o);
-            exit = Some((o, world.elevation[r] - sea));
-        }
-        if outlets.is_empty() {
-            // A closed basin: drain at the lowest edge cell.
-            let edge = (0..n * n).filter(|&i| i % n == 0 || i % n == n - 1 || i / n == 0 || i / n == n - 1);
-            outlets.push(edge.min_by(|&a, &b| h[a].total_cmp(&h[b])).expect("a grid has edges"));
-        }
-        outlets.sort_unstable();
-        outlets.dedup();
+        let exit: Option<(usize, f64)> = (r != c).then(|| (edge_toward(mesh.pos[r]), world.elevation[r] - sea));
         let geo = Geology::new(seed, l).with_setting(setting_at(world, c));
-        let mut p = Patch::assemble(g, geo, params, h, outlets, inflows, uplift, runoff);
+        let mut p = Patch::assemble(g, geo, params, h, Vec::new(), inflows, uplift, runoff);
+        p.land_outlets = exit.map(|e| e.0).into_iter().collect();
+        p.reset_sea();
         p.cover = cover;
         // The climate's wind is [east, north], the patch's axes.
         p.wind = world.climate.wind[c];
@@ -583,6 +577,29 @@ impl Patch {
             p.h[o] = p.h[o].min(level);
         }
         p
+    }
+
+    /// Rebuild the sea from the current heights: every cell at or below sea
+    /// level (0) becomes a base cell and outlet, any other cell stops being
+    /// one, and the river's exit stays an outlet. With no sea and no exit
+    /// (a closed basin), the patch drains at its lowest edge cell. Call it
+    /// after changing `h` by hand; drainage is rerouted on the next step.
+    pub fn reset_sea(&mut self) {
+        let n = self.g.n;
+        let mut outlets: Vec<usize> = (0..n * n).filter(|&i| self.h[i] <= 0.0).collect();
+        outlets.extend_from_slice(&self.land_outlets);
+        if outlets.is_empty() {
+            let edge = (0..n * n).filter(|&i| i % n == 0 || i % n == n - 1 || i / n == 0 || i / n == n - 1);
+            outlets.push(edge.min_by(|&a, &b| self.h[a].total_cmp(&self.h[b]).then(a.cmp(&b))).expect("a grid has edges"));
+        }
+        outlets.sort_unstable();
+        outlets.dedup();
+        self.is_base.fill(false);
+        for &o in &outlets {
+            self.is_base[o] = true;
+        }
+        self.outlets = outlets;
+        self.since_route = u32::MAX;
     }
 
     /// The first outlet (the test plateau has one).
