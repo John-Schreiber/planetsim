@@ -1,0 +1,128 @@
+# Changelog
+
+What changed for someone playing or working on planetsim, newest first.
+Commit messages carry the detail; design and plans are in `docs/`.
+
+## 2026-12-01 to 2026-12-03 (since 0f6f98b, the last push)
+
+### Close-up terrain
+
+- **Near field:** zoomed in, rings of finer ground follow the camera.
+  - Heights blend smoothly across the simulation's hex cells.
+  - Fractal detail is scaled by how rugged each place is, with more
+    octaves as you descend.
+  - Near the ground, relief exaggeration eases to 1× and the sun sits low.
+- **Focus patch:** hold still below about 95 km and a 51 km square at the
+  screen centre is simulated at 200 m.
+  - Rivers carve it, carry sediment and drop it where they slow.
+  - Rock is made from minerals and weathers into regolith. Wind drifts
+    sand into lees, and dry lakes leave salt pans.
+  - Plants follow water, soil and slope, and hold the soil in turn.
+  - Inland river exits keep their level.
+  - Patches you leave are kept, and resume when you come back.
+- **The patch starts from what's on screen.** The viewer plays the
+  simulation back behind the live world, sometimes by a Myr or more. The
+  patch is now cut from the ground, coastline and colours on screen, not
+  the live world. This fixed a sunken "sea slab" in the desert, and a
+  dark, sea-tinted square at the coast.
+- **The patch is drawn as part of the ground around it** (overlay, step 1;
+  `docs/patch-overlay.md`).
+  - It uses the globe's own shaders, so light, colour, coast, snow and
+    rock follow one set of rules on both sides of its edge.
+  - Its relief is smoothed to the near field's level of detail, so its
+    square no longer shows.
+  - The patch's own colours (rivers, rock, soil, plant cover) come back in
+    step 2. `PLANETSIM_PATCH_OLD=1` shows the old look until then.
+
+### Globe look
+
+- **Ground colour from composition** (globe texture phase 2; 4f): each
+  cell has a mix of minerals and soil, and bare ground takes its colour
+  from that, replacing the single desert ramp. The legend shows sand, red
+  soil, basalt and granite. The surface noise on the planet now has no
+  grid-aligned streaks (gradient noise with rotated octaves).
+- **Life you can see:** plankton blooms, forest canopy and night lights.
+  Land plants take the colour of the lineages living there.
+- **Scattering atmosphere,** wind-driven waves, weather from the climate,
+  lightning, and a starry sky.
+- **Rivers** on the globe and the map.
+- **Flat map (M):** the globe unrolls into a map, with optional relief
+  (Shift+M) and no repeats.
+- **Smoother motion:** keyframes are blended on the GPU, the render mesh
+  is 9× denser, and landforms move evenly at a steady 60 fps.
+
+### The player's hand
+
+- **Tools aimed at the cursor:** animated impacts and comets, meteor
+  showers, hotspot plumes, a brush that raises or lowers the ground, and
+  culling or carrying life.
+- **Right-click uses the chosen tool** (Q cycles through them). The tool
+  panel shows its price.
+- **Credits:** the planet pays as it lives, plus milestone bonuses. The
+  rules are in `rules/*.luau` and reload when saved (game loop step 1).
+- **Impacts hit life directly:** a local wipe-out, and a global die-off
+  scaled by size.
+
+### Life and the field guide
+
+- **Species names:** Latin and Greek, chosen by traits, from a lexicon of
+  descriptive adjectives. Lineages get a class rank.
+- **Milestones and eras:** a milestones table, named eras, and forecast
+  odds for each milestone across branches.
+- **Field guide:** a linked encyclopedia.
+  - Pages for species, taxa, traits and words, with hover definitions.
+  - Search (/), back and forward, and section links.
+  - Each page records when it was written; ↻ refreshes it.
+  - A species' range shows on the globe.
+  - The event log and milestone chips link to pages.
+- **Specimen plates** as engraved, hand-coloured line art.
+- **Click to inspect** a place: its ground, climate and the life living
+  there.
+- **Animals** as moving specks up close (A).
+- **Chronicle export:** a world's history, for an offline LLM write-up.
+
+### Screen
+
+- **Movable windows:** every panel can be dragged by its title, snaps to
+  the others and never overlaps them. Windows roll up when space runs
+  short and remember where you put them (`saves/windows.txt`).
+- **Layer legend** with gradient bars and swatches, and a scale bar.
+- **Time follows life and the camera.** Knobs have names and units.
+
+### Simulation
+
+- **Carbon cycle as a stock;** the dust veil from impacts saturates.
+- **Endogenous oxygen;** plant growth limited by CO₂.
+- **Ocean gyres** update every third step, for speed.
+- **Earth scenarios,** built from ETOPO 2022 (`earth_import`).
+
+### Build and tools
+
+- **`fast` profile** for day-to-day work: `cargo fast`, `fast-build`, `ex`,
+  `ftest`, `lint`. It is release speed without LTO, and rebuilds in
+  seconds. See `.claude/skills/build`.
+- **`scripts/play.ps1`** builds release and keeps playable copies in
+  `play/`.
+- **`scripts/new-worktree.ps1`** seeds a new worktree's build folder: its
+  first build takes about 62 s instead of 8.5 min.
+- **`predictable_plates`** (about a minute) runs only in release, when
+  plate code changed, or with `PLANETSIM_PLATES=1`.
+- **The cross-platform check** keeps its build folder between runs.
+- **New examples:** `canyon` (a canyon prototype) and `ground` (a
+  composition map).
+- **Demo switches** for checking the close-up: `PLANETSIM_DEMO=focus`,
+  `PLANETSIM_DEMO_SITE=tropics`, `PLANETSIM_PATCH_DUMP=1`.
+
+### Plans written (docs/)
+
+- **Rock-driven ground** (`rock-to-ground.md`): regolith, colour, PBR and
+  fertility.
+- **Globe surface textured by composition** (`globe-surface-texture.md`).
+- **The patch as a near-field overlay** (`patch-overlay.md`).
+- **Fractal LOD and landforms from rock and tectonics**
+  (`fractal-lod-and-landforms.md`).
+- **Tectonic landforms** (`tectonic-landforms.md`): faults, rifts, basin
+  and range, karst.
+- **Procedural forests and grasslands** (`procedural-vegetation.md`).
+- **Design notes:** the concept line, feel and look, sound, declarative
+  play, and a units plan.
