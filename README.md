@@ -56,6 +56,7 @@ Press **H** in the window to show or hide the key list.
 | F | flow particles: off → wind → ocean currents |
 | Tab | tree of life |
 | K | knobs panel |
+| / | field guide search |
 | H | key help |
 
 **Time**
@@ -100,23 +101,59 @@ Press **H** in the window to show or hide the key list.
 Notices (saved, loaded, a scenario's settling report, errors) appear under
 the time bar.
 
+**Field guide**
+
+Click a place on the globe (without dragging) to see what lives there, then
+click a species to open its field-guide page. It's a linked encyclopedia:
+
+- names of other species, taxa, traits and descriptive words are coloured
+  links; hover for a definition, click to open its page;
+- the header opens the indexes (contents, species with plate thumbnails,
+  taxa, traits, glossary, fossils); ‹ back and forward › also work with the
+  mouse's side buttons;
+- § links under the title jump to each section of a page;
+- a page is a snapshot: it says when it was written, and ↻ refresh rewrites
+  it from the world now;
+- "show range" rings where a living species lives on the globe;
+- `/` searches by name or meaning; Enter opens the top hit, Esc cancels;
+- species named in the event log and on milestone chips open their pages.
+
+Esc or × closes it.
+
+**Windows**
+
+Every panel is a window. Drag one by its title (it snaps to the edges of
+others) and it stays there, also after a restart; double-click the title
+to send it home. Windows never overlap: the one you opened or touched last
+gets its place, the rest move aside, and when the screen is too small for
+everything a window rolls up to its title (click the title to unroll it).
+
 ## The screen
 
-- **Top:** time, speed, layer and seed; notices below it.
+Where windows sit until you move them:
+
+- **Top:** time, speed, layer and seed; the milestone strip; notices below it.
 - **Left:** planet vitals (climate, sea, air, carbon), forecast fans, and the
   knobs panel (K).
-- **Right:** life (lineages, biomass, gases, most abundant) and the event log.
-- **Bottom right:** the tree of life (Tab).
+- **Right:** life (lineages, biomass, gases, most abundant), the event log,
+  and the place you clicked.
+- **Centre:** the field guide.
+- **Bottom:** key help and the layer legend; the tool panel at the left, the
+  tree of life (Tab) at the right.
 
 ## Files it writes
 
 - `saves/*.psnap`: saves (F5). They load and continue identically on any
   platform.
+- `saves/windows.txt`: where you moved windows to, one line per window
+  (`planet R 30 B 200`: 30 px from the right edge, 200 px from the bottom).
+  Delete it to restore the default layout.
 - `out/viewer.jsonl`: one JSON line per second of frame times, simulation
   pace and planet vitals, plus life events. Useful for debugging; `tail` it.
   The path is fixed to this repo at build time.
 
-`PLANETSIM_NOVSYNC=1` renders without vsync, for profiling. `PLANETSIM_FPS=N`
+`PLANETSIM_WINDOW=2560x1440` opens the window at that size (default
+1280×720). `PLANETSIM_NOVSYNC=1` renders without vsync, for profiling. `PLANETSIM_FPS=N`
 caps the frame rate at N (default 60; `0` for no cap).
 
 ## Headless tools

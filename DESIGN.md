@@ -1070,6 +1070,22 @@ viridis; margine circinato.*). Classes now sit above orders: many cells,
 land and wood found one (*Sarcozoa*, *Solopsida*). Named places will
 replace latitude bands once they exist.
 
+*Status: viewer built (2026-12-03) as a linked encyclopedia.*
+`sim::encyclopedia` writes pages as linked text (`Rich` spans carrying a
+`Topic` to open and a hover tip) for living species (the entry above plus
+traits and relatives), extinct species (fossil record), taxa, traits
+(definition, prerequisites, first origin, carriers) and lexicon words
+(forms, gloss, species named with them), and indexes: Contents, Species
+(with plate thumbnails), Taxa, Traits, Glossary, Fossils.
+`Evolution::search` finds names and meanings; `range_of` gives a species'
+regions. The entry's plain text is unchanged (`field_guide` is built from
+`field_guide_rich`, and a test checks they agree), and pages never touch
+the sim's random streams. In the app (`guide.rs`, `search.rs`): a window
+with history (back/forward), § section jumps, a "written at" stamp with
+refresh (pages are snapshots), "show range" rings on the globe, `/`
+search, and links from the event log and milestone chips. Open: search
+over page text, range on the flat map, named places.
+
 A small grammar (Tracery-style templates over traits, seeded per lineage)
 replaces the one-line `describe()` with a short entry. It extends the
 bestiary paragraphs above:
@@ -1692,7 +1708,18 @@ constants in code.
    between runs, and it is recomputed when a window moves to a monitor
    with a different resolution or scaling. All sizes, gaps and font sizes
    move into one theme struct, so they scale together.
-3. **A layout that grows with the screen.** Fixed panel positions become
+3. *Partly built (2026-12-03, `app/src/windows.rs`):* every panel is a
+   window with a dock home (top, bottom, left, right, bottom corners,
+   centre); columns start clear of the bars they share width with, so
+   homes follow the screen size. Drag a title to move a window (it snaps
+   to edges), double-click to send it home; places are kept in
+   `saves/windows.txt`, measured from the nearer screen edges. Windows
+   never overlap: the latest-touched wins its place, others glide aside,
+   and with no room a window rolls up to its title. Still to do from the
+   plan below: percentage sizing and resizable docks, and scrolling
+   (instead of rolling up) for tall windows on small screens.
+
+   **A layout that grows with the screen.** Fixed panel positions become
    docked areas, sized by percentage with minimum and maximum widths:
    - left: planet and knobs;
    - right: life and events;
@@ -2059,7 +2086,14 @@ built* in their sections and are not repeated here.
     second screen"): fullscreen toggle, one UI-scale setting, docked
     layout, images sized in real pixels, 3D render scale if 4K is too
     slow, then a companion window for the second monitor with linked
-    selection, and pop-out panels later.
+    selection, and pop-out panels later. Movable, non-overlapping windows
+    with remembered places are built (`windows.rs`, 2026-12-03);
+    `PLANETSIM_WINDOW=WxH` sets the window size for testing.
+20. **Field guide, next** (built 2026-12-03, see "3. Generated field-guide
+    entries"): not yet tried by hand beyond screenshots (drag, hover,
+    search typing); search over page text; range rings on the flat map;
+    event lines link the first two words as the species name, which a
+    differently worded event would get wrong.
 
 ### Open decisions (for the owner)
 
