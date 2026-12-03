@@ -56,7 +56,7 @@ pub(crate) enum Command {
     /// Draw a living species' range on the globe, or stop (`guide.rs`).
     ShowRange(Option<u32>),
     /// Cut a focus patch at a place (None: drop it; `patchview.rs`).
-    FocusPatch(Option<[f64; 3]>),
+    FocusPatch(Option<crate::patchview::Focus>),
     /// Cycle the starting biosphere and start a new planet.
     CycleLife,
     /// Draw the tree of life into each frame.

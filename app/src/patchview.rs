@@ -92,11 +92,32 @@ struct Live {
 pub(crate) static SHOWN: Mutex<Option<Arc<PatchFrame>>> = Mutex::new(None);
 
 /// On the sim thread: cut a patch at `center` (or stop with None).
-pub(crate) fn request(world: Option<&sim::World>, center: Option<[f64; 3]>) {
-    let next = match (world, center) {
-        (Some(w), Some(c)) => {
+/// Where to cut a focus patch, and the ground the viewer shows there.
+pub(crate) struct Focus {
+    pub(crate) at: [f64; 3],
+    /// Cell elevations and sea level on screen (m). The viewer plays the
+    /// simulation back behind the live world, by up to a Myr or more when
+    /// zoomed in (time crawls there while the playback catches up), so the
+    /// live world's ground can differ from what was looked at by kilometres
+    /// on an active margin; the patch starts from what was on screen.
+    pub(crate) elevation: Vec<f32>,
+    pub(crate) sea_level: f32,
+}
+
+impl Focus {
+    pub(crate) fn at(at: [f64; 3], globe: &crate::globe::Globe) -> Focus {
+        Focus { at, elevation: globe.elevation.clone(), sea_level: globe.sea_level }
+    }
+}
+
+pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
+    let next = match (world, focus) {
+        (Some(w), Some(f)) => {
+            let c = f.at;
             let mut patch = Patch::from_world(w, c, PATCH_N, PATCH_DX, w.seed, PatchParams::default());
-            let ground = add_near_detail(w, c, &mut patch);
+            let ground = add_near_detail(w, &f, &mut patch);
+            // The sea follows the heights as now shaped.
+            patch.reset_sea();
             let half = 0.5 * PATCH_N as f64 * PATCH_DX / w.params.radius_m;
             Some(Request { patch, center: c, ground, half })
         }
@@ -107,17 +128,135 @@ pub(crate) fn request(world: Option<&sim::World>, center: Option<[f64; 3]>) {
     }
 }
 
-/// Give a freshly cut patch the near field's fractal detail (nearfield.rs),
-/// down to the patch's own spacing, so it starts as the ground looked from
-/// above and erosion carves that, rather than the smooth cell surface.
+/// Blended height (m) over which land eases to sea level at the coast;
+/// must match globe_vertex.wesl COAST_EASE_M.
+const COAST_EASE_M: f64 = 300.0;
+
+/// The globe shader's noise (noise.wgsl, globe.wgsl), in the same f32
+/// arithmetic, so the patch can draw its coast where the globe does.
+mod shader_noise {
+    fn pcg3(v: [u32; 3]) -> [u32; 3] {
+        let mut v = v.map(|x| x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223));
+        v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
+        v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
+        v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
+        v = v.map(|x| x ^ (x >> 16));
+        v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
+        v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
+        v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
+        v
+    }
+
+    fn hash(c: [i32; 3]) -> f32 {
+        (pcg3(c.map(|x| x as u32))[0] & 0xff_ffff) as f32 / 16_777_215.0
+    }
+
+    fn mix(a: f32, b: f32, t: f32) -> f32 {
+        a * (1.0 - t) + b * t
+    }
+
+    pub(super) fn vnoise(p: [f32; 3]) -> f32 {
+        let i = p.map(|x| x.floor() as i32);
+        let f = [0, 1, 2].map(|k| p[k] - p[k].floor());
+        let u = f.map(|f| f * f * f * (f * (f * 6.0 - 15.0) + 10.0));
+        let h = |dx: i32, dy: i32, dz: i32| hash([i[0] + dx, i[1] + dy, i[2] + dz]);
+        let a = mix(mix(h(0, 0, 0), h(1, 0, 0), u[0]), mix(h(0, 1, 0), h(1, 1, 0), u[0]), u[1]);
+        let b = mix(mix(h(0, 0, 1), h(1, 0, 1), u[0]), mix(h(0, 1, 1), h(1, 1, 1), u[0]), u[1]);
+        mix(a, b, u[2])
+    }
+
+    fn add(p: [f32; 3], q: [f32; 3]) -> [f32; 3] {
+        [p[0] + q[0], p[1] + q[1], p[2] + q[2]]
+    }
+
+    /// `fbm` with `ridged` = 0 and `g.params.w` = 0 (the globe's).
+    fn fbm(p: [f32; 3], base: f32, footprint: f32) -> f32 {
+        let (mut sum, mut amp, mut freq) = (0.0f32, 0.5f32, base);
+        let limit = 0.35 / footprint.max(1e-7);
+        for i in 0..16 {
+            let fade = (2.0 - freq / limit).clamp(0.0, 1.0);
+            if fade <= 0.0 {
+                break;
+            }
+            let o = i as f32 * 17.31;
+            let n = vnoise(add(p.map(|x| x * freq), [o; 3]));
+            sum += amp * fade * (n * 2.0 - 1.0);
+            amp *= 0.5;
+            freq *= 2.03;
+        }
+        sum
+    }
+
+    /// `coast_fbm`: the globe's coastline noise at Bevy direction `p`.
+    pub(super) fn coast_fbm(p: [f32; 3], footprint: f32) -> f32 {
+        let fw = footprint.max(0.004);
+        let w = [
+            fbm(p, 14.0, fw),
+            fbm(add(p, [5.2, 1.3, 2.8]), 14.0, fw),
+            fbm(add(p, [1.7, 9.2, 3.1]), 14.0, fw),
+        ];
+        let q = [0, 1, 2].map(|k| p[k] + 0.016 * w[k]);
+        let (mut sum, mut amp, mut freq) = (0.0f32, 0.45f32, 22.0f32);
+        let limit = 0.35 / footprint.max(1e-7);
+        for i in 0..16 {
+            let fade = (2.0 - freq / limit).clamp(0.0, 1.0);
+            if fade <= 0.0 {
+                break;
+            }
+            let o = i as f32 * 23.17 + 3.0;
+            let n = vnoise(add(q.map(|x| x * freq), [o; 3]));
+            sum += amp * fade * (n * 2.0 - 1.0);
+            amp *= 0.6;
+            freq *= 2.07;
+        }
+        sum
+    }
+}
+
+/// The globe's height code at a point among cells with heights above sea
+/// `above` (m) and barycentric weights `w`: 0.5 at sea level, 0 / 1 at
+/// ∓6 km (prep.rs, globe_vertex.wesl).
+fn height_code(above: [f64; 3], w: [f32; 3]) -> f64 {
+    (0..3).map(|k| w[k] as f64 * (0.5 + 0.5 * (above[k] / 6000.0).clamp(-1.0, 1.0))).sum()
+}
+
+/// The starting height (m above sea) of a patch cell, as the globe draws
+/// that place: land or sea by the globe's fractal coastline (`hc`, its
+/// height code with the coast noise, globe.wgsl), land at the globe's
+/// height (its cells floored at sea level and blended, eased to sea level
+/// at the coast; at least a low plain where the noise draws land over
+/// shallow sea), sea at the depth the globe paints. Blending the raw
+/// heights, as `Patch::from_world` does, put the patch's coast tens of km
+/// from the globe's beside it, with deep sea where the globe showed land.
+fn globe_start_height(above: [f64; 3], w: [f32; 3], hc: f64) -> f64 {
+    if hc > 0.5 {
+        let code = height_code(above, w);
+        let floored: f64 = (0..3).map(|k| w[k] as f64 * above[k].max(0.0)).sum();
+        let geometry = floored * sim::noise::smoothstep(0.5, 0.5 + 0.5 * COAST_EASE_M / 6000.0, code);
+        geometry.max(((hc - 0.5) * 12000.0).clamp(1.0, 30.0))
+    } else {
+        -((0.5 - hc) * 12000.0).clamp(1.0, 6000.0)
+    }
+}
+
+/// Give a freshly cut patch the globe's own surface (`globe_start_height`)
+/// and the near field's fractal detail (nearfield.rs) down to the patch's
+/// own spacing, so it starts as the ground looked from above and erosion
+/// carves that, rather than the smooth cell surface.
 /// Returns the globe's ground colour per patch cell (linear RGB, blended
 /// across the cells as the globe blends them), so the patch's rim meets
 /// the globe's colours around it and its plants take the local colour.
-fn add_near_detail(w: &sim::World, center: [f64; 3], p: &mut Patch) -> Vec<[f32; 3]> {
+fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<[f32; 3]> {
     use rayon::prelude::*;
+    let center = focus.at;
     let topology = &w.mesh;
-    let elevation: Vec<f32> = w.elevation.iter().map(|&e| e as f32).collect();
-    let rough = crate::nearfield::roughness(topology, &elevation, w.params.sea_level_m as f32);
+    // The ground as shown (see `Focus`), else the live world's.
+    let (elevation, sea) = if focus.elevation.len() == w.elevation.len() {
+        (focus.elevation.clone(), focus.sea_level as f64)
+    } else {
+        (w.elevation.iter().map(|&e| e as f32).collect(), w.params.sea_level_m)
+    };
+    let rough = crate::nearfield::roughness(topology, &elevation, sea as f32);
     let tris_of = crate::nearfield::tris_of(topology);
     let noise = sim::noise::Noise::new(crate::nearfield::DETAIL_SEED);
     let cell = topology.mean_spacing();
@@ -128,7 +267,8 @@ fn add_near_detail(w: &sim::World, center: [f64; 3], p: &mut Patch) -> Vec<[f32;
     let min_wavelength = detail_min_wavelength(p.g.dx, radius);
     let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     let colours: Vec<[f32; 3]> = sim::render::cell_colors(w, sim::render::Layer::Terrain).into_iter().map(|c| c.map(lin)).collect();
-    let (add, ground): (Vec<f64>, Vec<[f32; 3]>) = (0..n * n)
+    #[allow(clippy::type_complexity)]
+    let (add, (ground, start)): (Vec<f64>, (Vec<[f32; 3]>, Vec<f64>)) = (0..n * n)
         .into_par_iter()
         .map(|i| {
             let (x, y) = ((i % n) as f64 * p.g.dx - half, (i / n) as f64 * p.g.dx - half);
@@ -136,13 +276,39 @@ fn add_near_detail(w: &sim::World, center: [f64; 3], p: &mut Patch) -> Vec<[f32;
             let (tri, wts) = crate::nearfield::locate(topology, &tris_of, d);
             let r = tri.iter().zip(wts).map(|(&c, w)| rough[c as usize] * w as f64).sum::<f64>();
             let g = [0, 1, 2].map(|k| tri.iter().zip(wts).map(|(&c, w)| colours[c as usize][k] * w).sum::<f32>());
-            (crate::nearfield::detail(&noise, crate::to_bevy(d).normalize(), r, cell, min_wavelength, 1.0), g)
+            let above = tri.map(|c| elevation[c as usize] as f64 - sea);
+            // The globe's coastline here: its height code plus the coast
+            // noise, scaled by the code's change across a cell (globe.wgsl).
+            let up = crate::to_bevy(d).normalize();
+            let code = height_code(above, wts);
+            let step = |dx: f64, dy: f64| {
+                let q = sim::mesh::normalize([0, 1, 2].map(|k| d[k] + (dx * east[k] + dy * north[k]) / radius));
+                let (t, wq) = crate::nearfield::locate(topology, &tris_of, q);
+                height_code(t.map(|c| elevation[c as usize] as f64 - sea), wq)
+            };
+            let e = p.g.dx;
+            let grad = ((step(e, 0.0) - step(-e, 0.0)).powi(2) + (step(0.0, e) - step(0.0, -e)).powi(2)).sqrt() / (2.0 * e / radius);
+            let amp = (grad * cell * 2.4).clamp(0.003, 0.6);
+            let footprint = (p.g.dx / radius) as f32;
+            let hc = code + amp * shader_noise::coast_fbm(up.to_array(), footprint) as f64;
+            // From the cut's raw blend to the globe's surface, keeping the
+            // cut's own fine relief away from the shore.
+            // (`Patch::from_world` blended the live world's heights.)
+            let raw: f64 = (0..3).map(|k| wts[k] as f64 * (w.elevation[tri[k] as usize] - w.params.sea_level_m)).sum();
+            let target = globe_start_height(above, wts, hc);
+            let fine = (p.h[i] - raw) * sim::noise::smoothstep(0.0, 20.0, target.abs());
+            let start = target + fine - p.h[i];
+            (crate::nearfield::detail(&noise, crate::to_bevy(d).normalize(), r, cell, min_wavelength, 1.0), (g, start))
         })
         .unzip();
     if std::env::var_os("PLANETSIM_DEMO").is_some() {
         let c = topology.nearest_fast(center) as usize;
         let (lo, hi) = add.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         eprintln!("demo: patch detail {lo:.0}..{hi:.0} m, roughness here {:.0} m, cell spacing {cell:.5}, shortest wavelength {min_wavelength:.6}", rough[c]);
+        eprintln!("demo: cut at cell {c}: shown {:.0} m, live world {:.0} m (at {:.2} Myr)", elevation[c] as f64 - sea, w.elevation[c] - w.params.sea_level_m, w.time_yr / 1e6);
+    }
+    for (h, s) in p.h.iter_mut().zip(start) {
+        *h += s;
     }
     for (h, a) in p.h.iter_mut().zip(add) {
         if *h > 0.0 {
@@ -338,7 +504,7 @@ pub(crate) fn focus_trigger(
             if since.elapsed().as_secs_f32() >= DWELL_S {
                 dwell.active = Some(here);
                 dwell.at = None;
-                let _ = link.tx.send(crate::simthread::Command::FocusPatch(Some(hit.dir)));
+                let _ = link.tx.send(crate::simthread::Command::FocusPatch(Some(Focus::at(hit.dir, &globe))));
             }
         }
         _ => dwell.at = Some((here, Instant::now())),

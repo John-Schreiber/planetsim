@@ -613,7 +613,7 @@ pub(crate) fn demo(
             }
             "focus" => {
                 // Where the camera looks, as the real trigger does.
-                let _ = link.tx.send(Command::FocusPatch(Some(h.dir)));
+                let _ = link.tx.send(Command::FocusPatch(Some(crate::patchview::Focus::at(h.dir, &globe))));
             }
             "species" => {
                 let _ = link.tx.send(Command::Page(sim::encyclopedia::Topic::Species));

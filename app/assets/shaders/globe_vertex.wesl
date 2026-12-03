@@ -50,6 +50,9 @@ struct Globe {
 @group(3) @binding(1) var<storage, read> cell_data: array<u32>;
 
 const WORDS: u32 = 9u;
+// Blended height (m) over which land eases to sea level at the coast; must
+// match patchview.rs COAST_EASE_M.
+const COAST_EASE_M: f32 = 300.0;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -119,6 +122,15 @@ fn vertex(v: Vertex) -> VertexOutput {
             climate += w * unpack4x8unorm(cell_data[base + 8u]);
         }
     }
+
+    // Down to sea level at the coast: `land` blends the cells' heights
+    // floored at sea level, so between a highland cell and a deep-sea cell
+    // it stayed hundreds of metres up right to the shore and over the sea
+    // beside it. Ease it to 0 as the blended height (the height code, as
+    // the fragment shader's coastline uses) falls to sea level over its
+    // last 300 m. The focus patch starts from the same surface
+    // (patchview.rs, `globe_start_height`).
+    land *= smoothstep(0.5, 0.5 + 0.5 * COAST_EASE_M / 6000.0, code);
 
     // Near-field terrain: the fractal detail on land, eased in from the
     // coast so the shore stays where the cells put it.

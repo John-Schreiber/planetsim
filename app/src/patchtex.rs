@@ -10,7 +10,8 @@
 //!   texel's height (so cliffs show their bedding), weathering mottle, the
 //!   patch's regolith over it by its thickness and in its own colour (sand,
 //!   clay, scree, alluvium), wet ground by rivers, clumped plant cover from
-//!   the world's vegetation spread by soil fertility, then river and sea
+//!   the patch's own plant cover (spread by water, soil and slope in the
+//!   patch), then river and sea
 //!   water. Roughness and material id follow the same layers.
 //! - **Surface for lighting:** slopes at true scale, roughness and a water
 //!   mask, so `patch.wesl` lights it with the globe's sun and model (and
@@ -55,8 +56,6 @@ struct Fields {
     reg_id: Vec<u8>,
     /// PBR roughness of the ground (`Patch::surface`), >= 0.5.
     rough: Vec<f64>,
-    /// Soil fertility 0-1, divided by its mean over land (1 = average).
-    fert: Vec<f64>,
     /// Mean ground colour over the patch's land (`Patch::surface`), linear.
     mean_col: [f32; 3],
 }
@@ -100,15 +99,14 @@ impl Fields {
             })
             .collect();
         let q = &p.flow.q;
-        let looks: Vec<(sim::patch::Surface, f64)> = (0..n * n).into_par_iter().map(|i| (p.surface(i), p.fertility(i))).collect();
-        let land: Vec<f64> = (0..n * n).filter(|&i| p.h[i] > 0.0).map(|i| looks[i].1).collect();
-        let mean_fert = (land.iter().sum::<f64>() / land.len().max(1) as f64).max(1e-3);
+        let looks: Vec<sim::patch::Surface> = (0..n * n).into_par_iter().map(|i| p.surface(i)).collect();
+        let land = (0..n * n).filter(|&i| p.h[i] > 0.0).count().max(1);
         let has_reg = p.reg.len() == n * n && p.mix.len() == n * n;
         let mut mean_col = [0.0f32; 3];
         for i in (0..n * n).filter(|&i| p.h[i] > 0.0) {
-            let c = linear(looks[i].0.col);
+            let c = linear(looks[i].col);
             for k in 0..3 {
-                mean_col[k] += c[k] / land.len() as f32;
+                mean_col[k] += c[k] / land as f32;
             }
         }
         let mean_col = mean_col.map(|c| c.max(0.01));
@@ -141,8 +139,7 @@ impl Fields {
                     None => 0,
                 })
                 .collect(),
-            rough: looks.iter().map(|l| l.0.roughness).collect(),
-            fert: looks.iter().map(|l| l.1 / mean_fert).collect(),
+            rough: looks.iter().map(|l| l.roughness).collect(),
             mean_col,
         }
     }
@@ -366,11 +363,9 @@ pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3
                     let lying = (1.0 - smoothstep(0.35, 0.8, s)) as f32 * (0.85 + 0.15 * fine);
                     c = mix3(c, ground, lying);
                 } else {
-                    // Richer soil holds more of the place's plants; the
-                    // fertility is relative to the patch's mean, so the
-                    // cover still averages to the world's.
-                    let fert = f.bil(&f.fert, fx, fy).clamp(0.3, 2.0);
-                    let cover = (f.bil(&f.cover, fx, fy) * fert * (1.0 - smoothstep(0.2, 0.5, slope))) as f32;
+                    // The patch's own cover (it spreads the world's by
+                    // water, soil and slope); thinner on steep texels.
+                    let cover = (f.bil(&f.cover, fx, fy) * (1.0 - smoothstep(0.2, 0.5, slope))) as f32;
                     let clumps = 0.75 + 0.25 * (0.6 * patchy + 0.8 * fine);
                     let green = ground.map(|v| v * (0.85 + 0.3 * fine));
                     c = mix3(c, green, (cover * clumps).clamp(0.0, 1.0));
