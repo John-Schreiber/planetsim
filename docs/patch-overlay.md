@@ -62,9 +62,26 @@ patch changes that surface, fading to nothing at the edge.
    - in the fragment stage, it applies the multipliers after the globe's
      own colour.
 
-   The weight fades over the outer part of the square. The near field's
-   finest ring must be at least as fine as the patch's texels where the
-   square lies, or the height change can't show.
+   The weight fades over the outer part of the square.
+
+   **Resolution.** The near field's finest ring isn't fine enough to carry
+   the patch's relief. Its spacing is 2% of the camera's altitude
+   (`SPACING_PER_ALTITUDE`), about 760 m at 38 km and 510 m at the lowest
+   camera (25 km). The patch's mesh is at 100 m, so on the existing rings
+   its valleys would blur away. Two consequences:
+
+   - **One extra near-field level, limited to the patch square,** at the
+     patch's spacing (511² vertices, the same count as today's patch
+     mesh), drawn with the near-field material. Its outer band blends
+     the patch height change out to zero, so it meets the ring around it
+     without a step.
+   - **Normals inside the square from the patch's slope texture** (as
+     `patch.wesl` does now), mixed with the globe's bump by the same
+     weight, so the lighting carries detail finer than the vertices.
+
+   The square's mesh is what today's patch mesh already is. What changes
+   is its material and what it adds to: the near field's surface rather
+   than a surface of its own.
 3. **Retire the separate patch mesh and material.** Remove `patch.wesl`,
    the hole the near field leaves for the patch, the skirt, and the
    matching code that only existed to hide the seam:
