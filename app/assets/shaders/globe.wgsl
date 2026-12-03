@@ -87,11 +87,16 @@ struct Globe {
 // noise.wgsl is prepended when the app starts (effects::register_shaders).
 
 // Fractal sum from `base` frequency up to what the pixel can show. `ridged`
-// turns valleys into sharp crests (mountains). Returns roughly −1 … 1.
-fn fbm(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> f32 {
+// turns valleys into sharp crests (mountains). x: value, roughly −1 … 1;
+// yzw: its gradient with respect to p (analytic, for bump normals).
+// Gradient noise with each octave rotated, so nothing lines up on the
+// lattice axes (docs/globe-surface-texture.md, phase 1).
+fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
     var sum = 0.0;
+    var grad = vec3<f32>(0.0);
     var amp = 0.5;
     var freq = base;
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     let limit = 0.35 / max(footprint, 1e-7);
     for (var i = 0; i < 16; i = i + 1) {
         // Fade octaves out as they approach the pixel size.
@@ -99,25 +104,56 @@ fn fbm(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> f32 {
         if (fade <= 0.0) {
             break;
         }
+        let k = freq * GN_FREQ;
+        let nd = gnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
+        // Back to p's frame: the chain rule through the rotation and scale.
+        let dn = transpose(m) * nd.yzw * k;
+        let s = select(1.0, -1.0, nd.x < 0.0);
+        let v = mix(nd.x, 1.0 - abs(nd.x) * 2.0, ridged);
+        let dv = mix(dn, -2.0 * s * dn, ridged);
+        sum += amp * fade * v;
+        grad += amp * fade * dv;
+        amp *= 0.5;
+        freq *= 2.03;
+        m = OCTAVE_ROT * m;
+    }
+    return vec4<f32>(sum, grad);
+}
+
+fn fbm(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> f32 {
+    return fbm_d(p, base, footprint, ridged).x;
+}
+
+// The old value-noise fractal sum (smooth only), kept for the coastline:
+// patchview.rs has a Rust copy of it and coast_fbm, so the focus patch's
+// coast lands where the globe draws it. Move both together or neither.
+fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
+    var sum = 0.0;
+    var amp = 0.5;
+    var freq = base;
+    let limit = 0.35 / max(footprint, 1e-7);
+    for (var i = 0; i < 16; i = i + 1) {
+        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
+        if (fade <= 0.0) {
+            break;
+        }
         let n = vnoise(p * freq + vec3<f32>(f32(i) * 17.31 + g.params.w));
-        let smooth_n = n * 2.0 - 1.0;
-        let ridge_n = 1.0 - abs(smooth_n) * 2.0;
-        sum += amp * fade * mix(smooth_n, ridge_n, ridged);
+        sum += amp * fade * (n * 2.0 - 1.0);
         amp *= 0.5;
         freq *= 2.03;
     }
     return sum;
 }
 
-// Coastline noise: domain-warped (so it curls into bays and headlands
+// Coastline noise (value noise; see fbm_v): domain-warped (so it curls into bays and headlands
 // rather than wobbling) with a slow amplitude falloff (rough at every
 // scale). Roughly −1 … 1.
 fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
     let fw = max(footprint, 0.004);
     let q = p + 0.016 * vec3<f32>(
-        fbm(p, 14.0, fw, 0.0),
-        fbm(p + vec3<f32>(5.2, 1.3, 2.8), 14.0, fw, 0.0),
-        fbm(p + vec3<f32>(1.7, 9.2, 3.1), 14.0, fw, 0.0));
+        fbm_v(p, 14.0, fw),
+        fbm_v(p + vec3<f32>(5.2, 1.3, 2.8), 14.0, fw),
+        fbm_v(p + vec3<f32>(1.7, 9.2, 3.1), 14.0, fw));
     var sum = 0.0;
     var amp = 0.45;
     var freq = 22.0;
@@ -287,20 +323,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     if (land) {
         // Ridged relief, rougher with height; bump the normal by its
-        // gradient along two tangents (finite differences at pixel scale
-        // plus a floor so the large octaves still register).
+        // gradient along two tangents (analytic, from the same fbm call).
         // Flat on the map with its relief off (relief.z, Shift+M).
         // On the near field (near.w < 0) real geometry carries the relief,
         // so the pixel bump keeps only a share of its strength there.
         let rough = (0.25 + 1.75 * height + 1.5 * rock) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.4, g.near.w < 0.0);
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
-        let e = max(footprint * 1.5, 1e-5);
         let r = mix(0.35, 0.85, height);
-        let h0 = fbm(up, 60.0, footprint, r);
-        let hx = fbm(normalize(up + t1 * e), 60.0, footprint, r);
-        let hy = fbm(normalize(up + t2 * e), 60.0, footprint, r);
-        let grad = vec2<f32>(hx - h0, hy - h0) / e;
+        let hd = fbm_d(up, 60.0, footprint, r);
+        let h0 = hd.x;
+        let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
         // Gradient in units of the planet radius; scale to a visible bump.
         let slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
         n = normalize(n0 - slope_vec);
