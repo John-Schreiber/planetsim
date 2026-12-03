@@ -1996,6 +1996,28 @@ built* in their sections and are not repeated here.
     because plates are predictable).
 13. **Map**: the focus patch for close zoom ("Map: zoom from globe to
     close-up").
+13a. **Real rock columns for the focus patch** (phase 8 of
+    `docs/rock-to-ground.md`). The patch still invents its rock column: the
+    test plateau's strata, or one of three settings (platform, orogen,
+    volcanic) picked by `landscape::setting_at`. Phase 8 swaps that for the
+    layer stack of the global cell it is cut from. Each layer has a
+    material, a thickness and an age, built from what the cell lived
+    through: shelf seas laying limestone and shale, rivers and deserts laying
+    sandstone, volcanoes laying basalt, burial turning rock to schist,
+    granite intruding at arcs and collisions. It needs:
+    - the tier 1 geology record per cell, which doesn't exist yet
+      (`docs/rendering-and-lod.md`, "Tier 1 (sim state): a geology record
+      per cell"), riding with `Crust`, saved and deterministic;
+    - a mapping from the record's materials to entries in
+      `crates/sim/data/rocks.toml` (composition, erosion, weathering), adding
+      rocks the table lacks.
+
+    Everything downstream carries over unchanged: the composition table and
+    derived colours, regolith, sediment, wind and salt, fertility, plant
+    cover, and `Patch::surface` for the viewer. Patches cut from the world
+    then show the rock their history laid down, instead of a canyon
+    template. Order: after the tier 1 record; this is what that record is
+    for in the patch.
 
 ### Viewer, performance and tooling
 
