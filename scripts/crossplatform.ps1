@@ -7,6 +7,8 @@
 #
 # The Linux host needs a Rust toolchain in ~/.cargo (rustup, user-local).
 # Only committed files are tested (git archive), so commit first.
+# Each side keeps its build folder between runs (planetsim-check-target), so
+# only the workspace crates rebuild; delete it to force a clean build.
 param(
     [string]$Ref = "HEAD",
     [string]$LinuxHost = "debian.schreiberia.org",
@@ -17,6 +19,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $work = Join-Path ([IO.Path]::GetTempPath()) "planetsim-check"
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $work | Out-Null
+$target = Join-Path ([IO.Path]::GetTempPath()) "planetsim-check-target"
 $tar = Join-Path $work "src.tar"
 git -C $repo archive --format=tar $Ref -o $tar
 Write-Host "ref: $(git -C $repo rev-parse --short $Ref)"
@@ -36,15 +39,21 @@ $job = Start-Job -ArgumentList $LinuxHost, $LifeArgs {
 
 $src = Join-Path $work "src"
 New-Item -ItemType Directory $src | Out-Null
-tar -xf $tar -C $src
+# -m: stamp files with the current time, not the commit time. Cargo rebuilds
+# when a source is newer than its last build, and commit times are older than
+# any earlier build in the kept target folder.
+tar -m -xf $tar -C $src
+$env:CARGO_TARGET_DIR = $target
 Push-Location $src
 try {
     cargo test --release -p sim 2>&1 | Select-String "test result|FAILED|panicked" | ForEach-Object { "windows: $_" }
     cargo build --release -p sim --example life 2>&1 | Select-Object -Last 1 | Out-Null
     $argList = $LifeArgs.Split(" ")
-    $w1 = & .\target\release\examples\life.exe @argList | Where-Object { $_ -notmatch "wall|share" }
-    $w2 = & .\target\release\examples\life.exe @argList | Where-Object { $_ -notmatch "wall|share" }
+    $life = Join-Path $target "release\examples\life.exe"
+    $w1 = & $life @argList | Where-Object { $_ -notmatch "wall|share" }
+    $w2 = & $life @argList | Where-Object { $_ -notmatch "wall|share" }
 } finally {
+    Remove-Item Env:CARGO_TARGET_DIR
     Pop-Location
 }
 "windows run-to-run differing lines: $(@(Compare-Object $w1 $w2).Count)"

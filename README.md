@@ -26,6 +26,20 @@ target/release/app --help                        # usage
 
 Shaders and fonts are compiled into the binary, so it runs from any folder.
 
+While working on the code, use the `fast` build instead. It is optimised
+like release but rebuilds in a fraction of the time (no LTO, parallel
+codegen, incremental, Bevy linked as a DLL):
+
+```sh
+cargo fast                 # = cargo run --profile fast -p app --features dev
+cargo fast -- 7 42
+cargo fast-build           # build only
+```
+
+Start it through cargo: `target/fast/app.exe` needs Bevy's DLLs, which
+`cargo run` puts on the path. Use `--release` for anything you share or
+compare across machines; replays are only exact on the same build.
+
 | Argument | Default | Meaning |
 |----------|---------|---------|
 | `LEVEL`  | 6       | Mesh subdivision level. Cells = 10·4^LEVEL + 2 (level 6 is about 41k cells). Each step up costs roughly 4× as much. |
