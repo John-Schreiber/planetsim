@@ -1,4 +1,5 @@
-//! Time the focus patch's step by phase: `cargo run --release -p sim --example patch_bench -- [n] [myr]`.
+//! Time the focus patch's step by phase:
+//! `cargo run --release -p sim --example patch_bench -- [n] [myr] [nowind] [nosalt]`.
 
 use std::time::Instant;
 
@@ -8,7 +9,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let n: usize = args.first().and_then(|s| s.parse().ok()).unwrap_or(256);
     let myr: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1.0);
-    let mut p = Patch::plateau(n, 1, PatchParams::default());
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let params = PatchParams { wind: !has("nowind"), salt: !has("nosalt"), ..PatchParams::default() };
+    let mut p = Patch::plateau(n, 1, params);
     let dt = 2000.0;
     let steps = (myr * 1e6 / dt).round() as usize;
     let start = Instant::now();

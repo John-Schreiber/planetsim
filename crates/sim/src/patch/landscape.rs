@@ -13,7 +13,9 @@
 //! - cliff retreat, E = v(rock)·S (a step moving sideways at v), so weak
 //!   layers retreat faster than the strong ones above them and leave
 //!   platforms;
-//! - diffusion, faster on shales.
+//! - diffusion, faster on shales;
+//! - every few steps, wind (sand to lees and hollows) and evaporation (salt
+//!   crusts in closed lakes) on dry ground.
 
 use std::f64::consts::PI;
 use std::time::{Duration, Instant};
@@ -80,6 +82,28 @@ pub struct PatchParams {
     pub sed_kc: f64,
     /// Share of a cell's load above capacity that settles there each step.
     pub sed_settle: f64,
+    /// Wind lifts sand off dry, bare ground and drops it downwind: sand
+    /// sheets, drifts in the lee of scarps and in hollows, a coarse lag
+    /// left behind (docs/rock-to-ground.md §2.6). Needs `regolith`.
+    pub wind: bool,
+    /// Prevailing wind on the test plateau, [x, y] m/s (patches cut from a
+    /// world take the climate's wind at their centre).
+    pub wind_ms: [f64; 2],
+    /// Runoff above which the ground is too wet for wind to move sand, m/yr.
+    pub wind_runoff: f64,
+    /// Sand lifted from dry, bare, sandy ground in a 6 m/s wind, m/yr
+    /// (as the cube of the wind speed).
+    pub wind_rate: f64,
+    /// Length of one hop of blown sand, m.
+    pub wind_hop: f64,
+    /// Closed lakes evaporate and leave the salts their rivers carried as a
+    /// white crust (§2.7). Needs `regolith`.
+    pub salt: bool,
+    /// Evaporation from open water, m/yr.
+    pub lake_evap: f64,
+    /// Run wind and evaporation every this many steps, over the time since
+    /// (both are slow; 1 = every step).
+    pub dry_every: u32,
 }
 
 /// The patch's sediment budget since it started, m³.
@@ -93,6 +117,21 @@ pub struct SedStats {
     pub deposited: f64,
     /// Carried out at the outlets and into the sea.
     pub exported: f64,
+}
+
+/// What wind and evaporation did since the patch started, m³.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DryStats {
+    /// Sand lifted by wind.
+    pub lifted: f64,
+    /// Sand blown out across the patch's edge.
+    pub blown_out: f64,
+    /// Rock dissolved by weathering, carried by water as salts.
+    pub dissolved: f64,
+    /// Salt left as crust where lakes dried.
+    pub salt: f64,
+    /// Salts carried out at the outlets and into the sea.
+    pub salt_out: f64,
 }
 
 impl Default for PatchParams {
@@ -118,6 +157,14 @@ impl Default for PatchParams {
             sediment: true,
             sed_kc: 0.001,
             sed_settle: 0.5,
+            wind: true,
+            wind_ms: [6.0, 1.5],
+            wind_runoff: 0.25,
+            wind_rate: 5.0e-4,
+            wind_hop: 150.0,
+            salt: true,
+            lake_evap: 1.5,
+            dry_every: 4,
         }
     }
 }
@@ -128,15 +175,34 @@ impl Default for PatchParams {
 pub struct RegMix {
     /// Colour, linear RGB 0–1.
     pub col: [f64; 3],
-    /// Fractions of clay, sand and coarse (scree, gravel); they sum to 1.
+    /// Fractions of clay, sand, coarse (scree, gravel) and salt (evaporite
+    /// crust); they sum to 1.
     pub clay: f64,
     pub sand: f64,
     pub coarse: f64,
+    pub salt: f64,
     /// Phosphorus of the parent rocks, 0–1.
     pub p: f64,
 }
 
 impl RegMix {
+    /// The crust a drying lake leaves: white salts.
+    pub const SALT: RegMix = RegMix { col: [0.84, 0.83, 0.80], clay: 0.0, sand: 0.0, coarse: 0.0, salt: 1.0, p: 0.0 };
+
+    /// Take `e` m of sand out of `r` m of regolith of this mix: what stays
+    /// is coarser (a lag, then a desert pavement).
+    fn lose_sand(&mut self, r: f64, e: f64) {
+        let left = r - e;
+        if left <= 1e-9 {
+            return;
+        }
+        let k = r / left;
+        self.sand = ((self.sand * r - e) / left).max(0.0);
+        self.clay *= k;
+        self.coarse *= k;
+        self.salt *= k;
+    }
+
     /// What weathering of `rock` in place makes: its grain, its colour
     /// (sand paler, as sorting and bleaching leave it; clay a little darker).
     pub fn weathered(rock: Rock) -> Self {
@@ -158,7 +224,7 @@ impl RegMix {
                 let [clay, sand, coarse] = pr.grain.fractions();
                 let lin = to_linear(pr.col);
                 let col = lin.map(|c| (c + (1.0 - c) * 0.12 * sand) * (1.0 - 0.08 * clay));
-                let weathered = RegMix { col, clay, sand, coarse, p: pr.comp.p };
+                let weathered = RegMix { col, clay, sand, coarse, salt: 0.0, p: pr.comp.p };
                 let mut talus = weathered;
                 if pr.sc >= 1.5 {
                     talus.col = lin;
@@ -182,6 +248,7 @@ impl RegMix {
         self.clay = l(self.clay, other.clay);
         self.sand = l(self.sand, other.sand);
         self.coarse = l(self.coarse, other.coarse);
+        self.salt = l(self.salt, other.salt);
         self.p = l(self.p, other.p);
     }
 
@@ -209,7 +276,7 @@ pub struct Surface {
     pub roughness: f64,
     /// Material id: the `Rock` discriminant (0–11) where rock shows, or
     /// `REGOLITH_ID + Grain` (16 clay, 17 sand, 18 grit, 19 scree) where
-    /// regolith covers it.
+    /// regolith covers it, or `SALT_ID` (20) on a salt crust.
     pub material: u8,
     /// Regolith thickness, m.
     pub regolith: f64,
@@ -217,6 +284,8 @@ pub struct Surface {
 
 /// First material id of regolith (see `Surface::material`).
 pub const REGOLITH_ID: u8 = 16;
+/// Material id of a salt crust.
+pub const SALT_ID: u8 = REGOLITH_ID + 4;
 
 /// Wall time spent in each phase of `Patch::step`, summed over steps.
 #[derive(Clone, Copy, Debug, Default)]
@@ -228,6 +297,8 @@ pub struct PatchTimings {
     pub sediment: Duration,
     pub slopes: Duration,
     pub hillslope: Duration,
+    /// Wind and evaporation.
+    pub dry: Duration,
 }
 
 impl PatchTimings {
@@ -235,14 +306,15 @@ impl PatchTimings {
     pub fn report(&self, steps: usize) -> String {
         let ms = |d: Duration| 1000.0 * d.as_secs_f64() / steps.max(1) as f64;
         format!(
-            "route {:.2}  rock {:.2}  regolith {:.2}  incise {:.2}  sediment {:.2}  slopes {:.2}  hillslope {:.2}",
+            "route {:.2}  rock {:.2}  regolith {:.2}  incise {:.2}  sediment {:.2}  slopes {:.2}  hillslope {:.2}  dry {:.2}",
             ms(self.route),
             ms(self.rock),
             ms(self.regolith),
             ms(self.incise),
             ms(self.sediment),
             ms(self.slopes),
-            ms(self.hillslope)
+            ms(self.hillslope),
+            ms(self.dry)
         )
     }
 }
@@ -304,6 +376,15 @@ pub struct Patch {
     qmix: Vec<RegMix>,
     /// The sediment budget so far.
     pub sed: SedStats,
+    /// Prevailing wind, [x, y] m/s (x east, y north on a world patch).
+    pub wind: [f64; 2],
+    /// Rock dissolved since evaporation last ran, carried by water as
+    /// salts, m³ per cell.
+    dissolved: Vec<f64>,
+    /// Steps and years since wind and evaporation last ran.
+    since_dry: (u32, f64),
+    /// What wind and evaporation did so far.
+    pub dry: DryStats,
     /// Time simulated, yr.
     pub t: f64,
     pub flow: Flow,
@@ -359,6 +440,7 @@ impl Patch {
         for &o in &outlets {
             is_base[o] = true;
         }
+        let wind = params.wind_ms;
         Patch {
             flow: Flow::new(cells),
             g,
@@ -381,6 +463,10 @@ impl Patch {
             cut_rock: Vec::new(),
             qmix: Vec::new(),
             sed: SedStats::default(),
+            wind,
+            dissolved: vec![0.0; cells],
+            dry: DryStats::default(),
+            since_dry: (0, 0.0),
             t: 0.0,
             timings: PatchTimings::default(),
             since_route: u32::MAX,
@@ -484,6 +570,8 @@ impl Patch {
         let geo = Geology::new(seed, l).with_setting(setting_at(world, c));
         let mut p = Patch::assemble(g, geo, params, h, outlets, inflows, uplift, runoff);
         p.cover = cover;
+        // The climate's wind is [east, north], the patch's axes.
+        p.wind = world.climate.wind[c];
         // Sea cells sit at sea level; the river's exit at the level of the
         // land downstream; a closed basin's drain where it is.
         for &o in &p.outlets.clone() {
@@ -539,7 +627,7 @@ impl Patch {
         }
         let f = 1.0 - (-self.reg[i] / self.params.armour_h).exp_d();
         let m = &self.mix[i];
-        let kreg = self.params.soil_k * (m.clay + m.sand) + self.params.scree_k * m.coarse;
+        let kreg = self.params.soil_k * (m.clay + m.sand + m.salt) + self.params.scree_k * m.coarse;
         kr + (kreg - kr) * f
     }
 
@@ -608,8 +696,9 @@ impl Patch {
     /// under cover (Heimsath et al. 1997). Limestone and salt mostly
     /// dissolve, so the ground lowers as they weather.
     fn produce(&mut self, top: &[Rock], dt: f64) {
-        let Patch { h, reg, mix, is_base, runoff, params: p, .. } = self;
-        h.par_iter_mut().zip(reg.par_iter_mut()).zip(mix.par_iter_mut()).enumerate().for_each(|(i, ((h, reg), mix))| {
+        let area = self.g.dx * self.g.dx;
+        let Patch { h, reg, mix, is_base, runoff, dissolved, params: p, .. } = self;
+        h.par_iter_mut().zip(reg.par_iter_mut()).zip(mix.par_iter_mut()).zip(dissolved.par_iter_mut()).enumerate().for_each(|(i, (((h, reg), mix), sol))| {
             if is_base[i] {
                 return;
             }
@@ -620,6 +709,8 @@ impl Patch {
             mix.blend(*reg, &RegMix::weathered(top[i]), gained);
             *reg += gained;
             *h += gained - lost;
+            // What doesn't stay as regolith leaves in solution.
+            *sol += (lost - gained) * area;
         });
     }
 
@@ -646,24 +737,35 @@ impl Patch {
             Grain::Grit => 0.85,
             Grain::Scree => 0.75,
         };
+        let grain_rough = grain_rough + (0.7 - grain_rough) * m.salt;
+        // A coarse lag on dry ground darkens to a varnished pavement.
+        let ground = m.col.map(|c| c * (1.0 - 0.25 * arid * m.coarse));
+        let material = if o < 0.5 {
+            rock as u8
+        } else if m.salt > 0.5 {
+            SALT_ID
+        } else {
+            REGOLITH_ID + grain as u8
+        };
         Surface {
-            col: to_srgb([0, 1, 2].map(|k| face[k] + (m.col[k] - face[k]) * o)),
+            col: to_srgb([0, 1, 2].map(|k| face[k] + (ground[k] - face[k]) * o)),
             roughness: (pr.roughness + (grain_rough - pr.roughness) * o).max(0.5),
-            material: if o >= 0.5 { REGOLITH_ID + grain as u8 } else { rock as u8 },
+            material,
             regolith: reg,
         }
     }
 
     /// Soil fertility at cell `i`, 0–1: phosphorus from the parent rocks,
     /// held by deep, clay-rich regolith, lost to leaching where runoff is
-    /// high; bare rock gives a little (lichens, cracks).
+    /// high, poisoned by salt; bare rock gives a little (lichens, cracks).
     pub fn fertility(&self, i: usize) -> f64 {
         let m = &self.mix[i];
         let depth = 1.0 - (-self.reg[i] / 0.3).exp_d();
         let retain = 0.4 + 0.6 * m.clay;
         let leach = (-(self.runoff[i] - 0.8).max(0.0)).exp_d();
         let bare = 0.1 * self.top_rock(i).props().comp.p;
-        ((1.0 - (-3.0 * m.p * depth * retain).exp_d()) * leach + bare).clamp(0.0, 1.0)
+        let fresh = (1.0 - m.salt) * (1.0 - m.salt);
+        (((1.0 - (-3.0 * m.p * depth * retain).exp_d()) * leach + bare) * fresh).clamp(0.0, 1.0)
     }
 
     /// Carry sediment down the drainage, donors first: each cell adds what
@@ -732,6 +834,236 @@ impl Patch {
         }
         self.qs = qs;
         self.qmix = qmix;
+    }
+
+    /// Wind (docs/rock-to-ground.md §2.6): a deterministic, continuous take
+    /// on Werner's (1995) slab model. Dry, bare, sandy ground outside a lee
+    /// gives up sand (as the cube of the wind speed, never more than it
+    /// has). Moving sand hops `wind_hop` downwind: one or more cells along
+    /// the wind's major axis, split between the two cells nearest where it
+    /// lands across it. At each landing a share settles: all of it in a lee
+    /// (behind a 15° shadow line), in a river or the sea, or before a steep
+    /// rise; most on sand or plants; less on bare ground and pavement, so
+    /// sand gathers where sand is. What crosses the edge is gone. One sweep
+    /// along the major axis, downwind, from the state before.
+    fn blow(&mut self, dt: f64) {
+        let [ux, uy] = self.wind;
+        let speed = (ux * ux + uy * uy).sqrt();
+        if speed < 0.1 {
+            return;
+        }
+        let (wx, wy) = (ux / speed, uy / speed);
+        let p = &self.params;
+        let (n, dx) = (self.g.n, self.g.dx);
+        let (ni, n2) = (n as i64, n * n);
+        let force = (speed / 6.0) * (speed / 6.0) * (speed / 6.0);
+        let at = |i: usize, (da, db): (i64, i64)| -> Option<usize> {
+            let (a, b) = ((i % n) as i64 + da, (i / n) as i64 + db);
+            (a >= 0 && b >= 0 && a < ni && b < ni).then(|| (b * ni + a) as usize)
+        };
+        // A hop's two landing cells (offsets) and their shares.
+        let x_major = wx.abs() >= wy.abs();
+        let (hx, hy) = (wx * p.wind_hop / dx, wy * p.wind_hop / dx);
+        let land: [((i64, i64), f64); 2] = if x_major {
+            let (s, f) = (hx.round() as i64, hy.floor());
+            [((s, f as i64), 1.0 - (hy - f)), ((s, f as i64 + 1), hy - f)]
+        } else {
+            let (s, f) = (hy.round() as i64, hx.floor());
+            [((f as i64, s), 1.0 - (hx - f)), ((f as i64 + 1, s), hx - f)]
+        };
+        // Upwind ground within 1 km casting the lee: a 15° shadow line.
+        const SHADOW: f64 = 0.27;
+        let upwind: Vec<((i64, i64), f64)> =
+            (1..=10).map(|k| ((-(wx * k as f64).round() as i64, -(wy * k as f64).round() as i64), SHADOW * k as f64 * dx)).collect();
+        let (h, reg, mix, cover, runoff, is_base, q) = (&self.h, &self.reg, &self.mix, &self.cover, &self.runoff, &self.is_base, &self.flow.q);
+        // What each cell gives up, and the share of arriving sand it keeps.
+        let (lift, keep): (Vec<f64>, Vec<f64>) = (0..n2)
+            .into_par_iter()
+            .map(|i| {
+                let lee = upwind.iter().any(|&(o, rise)| at(i, o).is_some_and(|u| h[u] - h[i] > rise));
+                if lee || is_base[i] || q.get(i).is_some_and(|&q| q > p.channel_q) {
+                    return (0.0, 1.0);
+                }
+                let steep_ahead = land.iter().any(|&(o, _)| at(i, o).is_some_and(|t| h[t] - h[i] > 0.35 * p.wind_hop));
+                let s = if steep_ahead {
+                    1.0
+                } else {
+                    let s = if reg[i] * mix[i].sand > 0.05 { 0.6 } else { 0.2 };
+                    s + (1.0 - s) * 0.6 * cover[i]
+                };
+                if reg[i] <= 0.0 {
+                    return (0.0, s);
+                }
+                let arid = (1.0 - runoff[i] / p.wind_runoff).clamp(0.0, 1.0);
+                let bare = (1.0 - cover[i]) * (1.0 - cover[i]);
+                ((p.wind_rate * force * arid * bare * dt).min(reg[i] * mix[i].sand), s)
+            })
+            .collect();
+        // Moving sand per cell: volume (m) and volume × [colour, phosphorus].
+        // Blown sand keeps its ground's colour and half its phosphorus (the
+        // fines that carry most of it blow away).
+        let mut fv = vec![0.0; n2];
+        let mut fc = vec![[0.0f64; 4]; n2];
+        let mut out = 0.0;
+        // Downwind along the major axis: every donor of a line is on an
+        // earlier line.
+        let lines: Vec<usize> = if (x_major && wx >= 0.0) || (!x_major && wy >= 0.0) { (0..n).collect() } else { (0..n).rev().collect() };
+        for &line in &lines {
+            for k in 0..n {
+                let i = if x_major { k * n + line } else { line * n + k };
+                let (arrived, e) = (fv[i], lift[i]);
+                let go = arrived * (1.0 - keep[i]) + e;
+                if go <= 0.0 {
+                    continue;
+                }
+                let pass = 1.0 - keep[i];
+                let m = &mix[i];
+                let sums = [0, 1, 2, 3].map(|c| fc[i][c] * pass + e * if c < 3 { m.col[c] } else { 0.5 * m.p });
+                for &(o, w) in &land {
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    match at(i, o) {
+                        Some(t) => {
+                            fv[t] += go * w;
+                            for c in 0..4 {
+                                fc[t][c] += sums[c] * w;
+                            }
+                        }
+                        None => out += go * w,
+                    }
+                }
+            }
+        }
+        let area = dx * dx;
+        let mut lifted = 0.0;
+        for (i, &e) in lift.iter().enumerate() {
+            if e > 0.0 {
+                self.mix[i].lose_sand(self.reg[i], e);
+                self.reg[i] -= e;
+                self.h[i] -= e;
+                lifted += e;
+            }
+        }
+        for i in 0..n2 {
+            let a = fv[i] * keep[i];
+            if a > 0.0 {
+                let c = fc[i].map(|x| x / fv[i]);
+                let m = RegMix { col: [c[0], c[1], c[2]], clay: 0.0, sand: 1.0, coarse: 0.0, salt: 0.0, p: c[3] };
+                self.drop_on(i, a, &m);
+            }
+        }
+        self.dry.lifted += lifted * area;
+        self.dry.blown_out += out * area;
+    }
+
+    /// Salt (§2.7): water carries what weathering dissolved down the
+    /// drainage, donors first. A lake (cells under the filled surface,
+    /// draining to one exit) gathers all the water and salts that reach it
+    /// and evaporates `lake_evap` a year over its wet area. A lake that
+    /// can't fill to its brim is closed: it shrinks to the lowest cells that
+    /// evaporate what flows in, and keeps all its salts there as crust (a
+    /// playa). One that overflows keeps the evaporated share over its whole
+    /// floor; one spilling into a big river, or smaller than a few cells,
+    /// keeps none.
+    /// Crust never rises above the lake's level; the rest flows on. Big rivers and wet climates carry nearly all of it
+    /// out.
+    fn evaporate(&mut self, stack: &[u32]) {
+        let area = self.g.dx * self.g.dx;
+        let n2 = self.h.len();
+        let mut w: Vec<f64> = self.runoff.iter().map(|r| r * area).collect();
+        for &(c, q) in &self.inflows {
+            w[c] += q;
+        }
+        let mut sol = std::mem::take(&mut self.dissolved);
+        self.dry.dissolved += sol.iter().sum::<f64>();
+        // Lakes, receivers first: a lake cell draining to a lake cell is in
+        // its lake; one draining out of it is its lake's exit.
+        let depths: Vec<f64> = (0..n2).map(|i| (self.flow.filled[i] - self.h[i]).max(0.0)).collect();
+        let depth = |i: usize| depths[i];
+        let mut lake = vec![u32::MAX; n2];
+        let mut exit_of: Vec<usize> = Vec::new();
+        for &i in stack {
+            let i = i as usize;
+            if self.is_base[i] || depth(i) <= 1e-3 {
+                continue;
+            }
+            let r = self.flow.rec[i] as usize;
+            lake[i] = if r != i && lake[r] != u32::MAX {
+                lake[r]
+            } else {
+                exit_of.push(i);
+                (exit_of.len() - 1) as u32
+            };
+        }
+        // Each lake's cells, in cell order.
+        let nl = exit_of.len();
+        let mut start = vec![0usize; nl + 1];
+        for &l in &lake {
+            if l != u32::MAX {
+                start[l as usize + 1] += 1;
+            }
+        }
+        for k in 0..nl {
+            start[k + 1] += start[k];
+        }
+        let mut cells = vec![0usize; start[nl]];
+        let mut fill = start.clone();
+        for (i, &l) in lake.iter().enumerate() {
+            if l != u32::MAX {
+                cells[fill[l as usize]] = i;
+                fill[l as usize] += 1;
+            }
+        }
+        let evap = self.params.lake_evap * area;
+        /// Fewest cells a lake needs to leave a crust.
+        const MIN_PLAYA: usize = 4;
+        for &i in stack.iter().rev() {
+            let i = i as usize;
+            let r = self.flow.rec[i] as usize;
+            if lake[i] != u32::MAX && exit_of[lake[i] as usize] == i && sol[i] > 0.0 {
+                let l = lake[i] as usize;
+                let members = &mut cells[start[l]..start[l + 1]];
+                let e = evap * members.len() as f64;
+                // A closed lake shrinks until it evaporates what flows in:
+                // it covers only its lowest cells.
+                // A hollow spilling into a big river is flushed by its
+                // floods; a small one drains into the ground and its salts
+                // seep on.
+                let flushed = (r != i && self.flow.q[r] > self.params.channel_q) || members.len() < MIN_PLAYA;
+                let (kept, wet) = if flushed {
+                    (0.0, members.len())
+                } else if w[i] > e {
+                    (e / w[i], members.len())
+                } else {
+                    (1.0, ((w[i] / evap).ceil() as usize).clamp(1, members.len()))
+                };
+                members.sort_unstable_by(|&a, &b| self.h[a].total_cmp(&self.h[b]).then(a.cmp(&b)));
+                let salt = sol[i] * kept;
+                let each = salt / (wet as f64 * area);
+                let mut laid = 0.0;
+                for &j in &members[..wet] {
+                    let d = each.min(depth(j));
+                    if d > 0.0 {
+                        self.mix[j].blend(self.reg[j], &RegMix::SALT, d);
+                        self.reg[j] += d;
+                        self.h[j] += d;
+                        laid += d * area;
+                    }
+                }
+                self.dry.salt += laid;
+                sol[i] -= laid;
+                w[i] = (w[i] - e).max(0.0);
+            }
+            if self.is_base[i] || r == i {
+                self.dry.salt_out += sol[i];
+                continue;
+            }
+            w[r] += w[i];
+            sol[r] += sol[i];
+        }
+        sol.fill(0.0);
+        self.dissolved = sol;
     }
 
     /// Sediment waiting to join the rivers next step, m³.
@@ -897,6 +1229,22 @@ impl Patch {
             }
         }
         lap(&mut tm.hillslope);
+        self.since_dry = (self.since_dry.0 + 1, self.since_dry.1 + dt);
+        if p.regolith && self.since_dry.0 >= p.dry_every.max(1) {
+            let span = self.since_dry.1;
+            self.since_dry = (0, 0.0);
+            if p.salt {
+                let stack = std::mem::take(&mut self.flow.stack);
+                self.evaporate(&stack);
+                self.flow.stack = stack;
+            } else {
+                self.dissolved.fill(0.0);
+            }
+            if p.wind {
+                self.blow(span);
+            }
+        }
+        lap(&mut tm.dry);
         self.timings = tm;
     }
 
