@@ -295,6 +295,32 @@ pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3
         .map(|k| height(&f, &noise, river_lnq, (k % tex_n) as f64 * step, (k / tex_n) as f64 * step))
         .collect();
     let spacing = step * f.dx;
+    // Slope over a broad stencil (about 800 m): valley sides, not gullies.
+    let broad_r = ((800.0 / spacing).round() as usize).max(1);
+    let broad: Vec<f64> = (0..tex_n * tex_n)
+        .into_par_iter()
+        .map(|k| {
+            let (tx, ty) = (k % tex_n, k / tex_n);
+            let at = |a: usize, b: usize| th[b * tex_n + a];
+            let (x0, x1) = (tx.saturating_sub(broad_r), (tx + broad_r).min(tex_n - 1));
+            let (y0, y1) = (ty.saturating_sub(broad_r), (ty + broad_r).min(tex_n - 1));
+            let gx = (at(x1, ty) - at(x0, ty)) / ((x1 - x0).max(1) as f64 * spacing);
+            let gy = (at(tx, y1) - at(tx, y0)) / ((y1 - y0).max(1) as f64 * spacing);
+            (gx * gx + gy * gy).sqrt()
+        })
+        .collect();
+    // Under snow, rock shows on the patch's own steepest ground. The globe's
+    // snow is broken by rock on its detail noise's steep spots, wherever the
+    // ground is; a fixed slope threshold left a gentle patch blank white (a
+    // white square in streaked snow). So rock takes the steepest few tenths
+    // of the land, as the globe's does, but never on near-flat ground.
+    let (snow_lo, snow_hi) = {
+        let mut land: Vec<f64> = (0..tex_n * tex_n).filter(|&k| th[k] > 0.0).map(|k| broad[k]).collect();
+        land.sort_by(f64::total_cmp);
+        let q = |f: f64| land.get(((land.len() as f64 * f) as usize).min(land.len().saturating_sub(1))).copied().unwrap_or(1.0);
+        let lo = q(0.72).max(0.06);
+        (lo, q(0.93).max(lo + 0.04))
+    };
     let sea_deep = [0.02, 0.07, 0.16];
     let sea_shallow = [0.06, 0.20, 0.26];
     let river = [0.05, 0.14, 0.22];
@@ -356,12 +382,16 @@ pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3
                 // the globe's plant colour; or, where the globe shows snow,
                 // snow lying on gentle ground with rock on the steep.
                 if luma(ground) > SNOW_LUMA {
-                    // Mostly by the cells' slope, as the globe's snow lies:
-                    // by each texel's, the fine gullies freckled the snow
-                    // with rock and the patch stood out as a grey square.
-                    let s = 0.3 * slope + 0.7 * f.bil(&f.slope, fx, fy);
-                    let lying = (1.0 - smoothstep(0.35, 0.8, s)) as f32 * (0.85 + 0.15 * fine);
-                    c = mix3(c, ground, lying);
+                    // By the broad slope (each texel's freckled the snow
+                    // with every gully), ranked within the patch (above);
+                    // the steepest keep some snow, as on the globe.
+                    let bare = smoothstep(snow_lo, snow_hi, broad[k] * (0.9 + 0.2 * patchy as f64)) as f32;
+                    let lying = (1.0 - 0.7 * bare) * (0.85 + 0.15 * fine);
+                    // The rock between in the globe's grey for rock on
+                    // steep snowy ground, with a little of its own hue.
+                    let grey = [0.22, 0.20, 0.18].map(|g: f32| g * (0.85 + 0.3 * fine));
+                    let under = mix3(grey, [0, 1, 2].map(|i| grey[i] * (c[i] / luma(c).max(0.02)).clamp(0.6, 1.6)), 0.35);
+                    c = mix3(under, ground, lying);
                 } else {
                     // The patch's own cover (it spreads the world's by
                     // water, soil and slope); thinner on steep texels.

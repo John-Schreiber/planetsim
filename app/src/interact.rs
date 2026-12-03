@@ -511,6 +511,7 @@ const FOCUS_DEMO: &[(f32, &str)] = &[
     (5.0, "rugged"),
     (6.0, "zoom"),
     (7.5, "uninspect"),
+    (7.6, "bare"),
     (8.6, "shot"),
     (9.0, "focus"),
     (14.0, "shot"),
@@ -603,6 +604,16 @@ pub(crate) fn demo(
                 if let Some(i) = best {
                     *inspected = Some(crate::to_bevy(t.pos[i]).normalize());
                 }
+            }
+            "bare" => {
+                // No panels over the shot (they fill a small window).
+                ui_state.help = false;
+                commands.queue(|w: &mut World| {
+                    let mut q = w.query_filtered::<&mut Node, With<crate::windows::Win>>();
+                    for mut n in q.iter_mut(w) {
+                        n.display = Display::None;
+                    }
+                });
             }
             "uninspect" => {
                 let _ = link.tx.send(Command::Inspect(None));
