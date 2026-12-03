@@ -149,7 +149,7 @@ impl Evolution {
             ecology: self.guide_ecology(l),
             history: self.guide_history(l),
             etymology: self.guide_etymology(l, genus.etymology.as_str()),
-            diagnosis: diagnosis(&v, &mut rng),
+            diagnosis: diagnosis(&v, &look, &mut rng),
         }
     }
 
@@ -367,8 +367,9 @@ impl Evolution {
 
 /// A Latin diagnosis: a noun for the body, adjectives agreeing with it,
 /// and a margin clause in the ablative ("Testa rugosa, ovata, fusca;
-/// margine dentato.").
-fn diagnosis(v: &View, rng: &mut Rng) -> Rich {
+/// margine dentato."). The adjectives are the look's, so the Latin agrees
+/// with the English description and the name.
+fn diagnosis(v: &View, look: &Look, rng: &mut Rng) -> Rich {
     let (noun, gender) = if !v.has(MULTICELLULAR) {
         ("Cellula", Gender::F)
     } else if v.has(HARD_PARTS) {
@@ -384,7 +385,7 @@ fn diagnosis(v: &View, rng: &mut Rng) -> Rich {
     };
     let words: Vec<(&'static names::Adj, String)> = [Group::Texture, Group::Shape, Group::Colour]
         .iter()
-        .filter_map(|&g| names::word(g, v, rng))
+        .filter_map(|&g| look.word(g))
         .map(|a| (a, a.form(gender).to_string()))
         .fold(Vec::new(), |mut acc, w| {
             if !acc.iter().any(|x: &(&names::Adj, String)| x.1 == w.1) {

@@ -10,6 +10,13 @@
 //! so the words drawn after the look (the guide's Latin diagnosis) are
 //! unchanged too.
 //!
+//! **The name wins.** When the species epithet is a lexicon word of one of
+//! the look's groups (*rubra*, *conica*, *repens*), it takes that group's
+//! place in the look: a lineage named *ruber* is described as red, its
+//! diagnosis says *rubra*, and its stands are red. An epithet of another
+//! group (*arida*, *densa*, *borealis*) is kept beside the five words, for
+//! the stand parameters it sets (spacing, clumping).
+//!
 //! A look is a pure function of the lineage's traits, so it needs no saving.
 //! Traits change only at speciation and, rarely, when a trait is gained by
 //! transfer or lost; [`Looks`] caches looks by lineage and notices those
@@ -30,6 +37,8 @@ pub struct Look {
     pub shape: Option<u16>,
     pub colour: Option<u16>,
     pub habit: Option<u16>,
+    /// The species epithet, when it is a lexicon word (any group).
+    pub epithet: Option<u16>,
 }
 
 /// The groups a look holds, in draw order (habit last, from its own stream).
@@ -53,9 +62,27 @@ impl Look {
         }
     }
 
-    /// The look's words, in draw order.
+    /// The look's words, in draw order, then the epithet when it is of
+    /// another group.
     pub fn words(&self) -> impl Iterator<Item = &'static Adj> + '_ {
-        LOOK_GROUPS.iter().filter_map(|&g| self.word(g))
+        LOOK_GROUPS.iter().filter_map(|&g| self.word(g)).chain(self.extra_epithet())
+    }
+
+    /// The epithet when it is not already one of the five words.
+    pub fn extra_epithet(&self) -> Option<&'static Adj> {
+        let e = self.epithet?;
+        (!LOOK_GROUPS.iter().any(|&g| self.index(g) == Some(e))).then(|| &names::adjectives()[e as usize])
+    }
+
+    fn slot(&mut self, g: Group) -> Option<&mut Option<u16>> {
+        match g {
+            Group::Size => Some(&mut self.size),
+            Group::Texture => Some(&mut self.texture),
+            Group::Shape => Some(&mut self.shape),
+            Group::Colour => Some(&mut self.colour),
+            Group::Habit => Some(&mut self.habit),
+            _ => None,
+        }
     }
 }
 
@@ -86,8 +113,24 @@ impl Evolution {
         let shape = draw(Group::Shape, &mut rng);
         let colour = draw(Group::Colour, &mut rng);
         let habit = draw(Group::Habit, &mut habit_rng(self.name_style, l.node));
-        (Look { size, texture, shape, colour, habit }, rng)
+        let mut look = Look { size, texture, shape, colour, habit, epithet: epithet_index(l) };
+        if let Some(e) = look.epithet {
+            let group = &names::adjectives()[e as usize].group;
+            if let Some(g) = LOOK_GROUPS.iter().find(|g| g.key() == group)
+                && let Some(slot) = look.slot(*g)
+            {
+                *slot = Some(e);
+            }
+        }
+        (look, rng)
     }
+}
+
+/// The lexicon index of `l`'s species epithet, if it is a lexicon word
+/// (coined epithets in the world's own tongue are not).
+fn epithet_index(l: &Lineage) -> Option<u16> {
+    let (_, epithet) = l.name.split_once(' ')?;
+    names::adjectives().iter().position(|a| a.m == epithet || a.f == epithet || a.n == epithet).map(|i| i as u16)
 }
 
 /// What a look depends on: the traits `names::word` reads for the look's
@@ -99,6 +142,9 @@ fn fingerprint(l: &Lineage) -> u64 {
         h ^= x;
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     };
+    for b in l.name.bytes() {
+        eat(b as u64);
+    }
     eat(l.habitat as u64);
     eat(l.energy as u64);
     eat(l.innov as u64);
@@ -168,6 +214,7 @@ mod tests {
         }
         let before = w.snapshot_bytes().unwrap();
         let mut looks = Looks::new();
+        let mut named = 0;
         let first: Vec<(u32, u64, Look)> =
             w.life.lineages.iter().map(|l| (l.node, fingerprint(l), looks.get(&w.life, l))).collect();
         assert!(!first.is_empty());
@@ -177,13 +224,26 @@ mod tests {
             if l.energy == crate::evolution::Energy::Photo && l.has(crate::evolution::innov::MULTICELLULAR) {
                 assert!(look.habit.is_some(), "many-celled producers always have a habit word");
             }
-            let guide = w.life.field_guide(l).appearance;
+            let entry = w.life.field_guide(l);
             for g in [Group::Texture, Group::Shape, Group::Colour] {
                 if let Some(a) = look.word(g) {
-                    assert!(guide.contains(a.english()), "{guide:?} lacks {}", a.english());
+                    assert!(entry.appearance.contains(a.english()), "{entry:?} lacks {}", a.english());
+                }
+            }
+            // The name and the description agree.
+            if let Some(e) = look.epithet {
+                let a = &crate::names::adjectives()[e as usize];
+                assert!(l.name.ends_with(a.m.as_str()) || l.name.ends_with(a.f.as_str()) || l.name.ends_with(a.n.as_str()));
+                if let Some(g) = LOOK_GROUPS.iter().find(|g| g.key() == a.group) {
+                    assert_eq!(look.index(*g), Some(e), "the epithet takes its group's place");
+                    if matches!(g, Group::Texture | Group::Shape | Group::Colour) {
+                        named += 1;
+                        assert!(entry.appearance.contains(a.english()), "{entry:?} lacks {}", a.english());
+                    }
                 }
             }
         }
+        assert!(named > 0, "some epithets describe texture, shape or colour");
         assert!(w.snapshot_bytes().unwrap() == before, "looks must not change the world");
         // Later, survivors whose traits didn't change keep their looks.
         for _ in 0..10 {
