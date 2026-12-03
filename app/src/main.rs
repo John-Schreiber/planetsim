@@ -206,6 +206,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
         .add_plugins(MaterialPlugin::<patchview::PatchMaterial>::default())
         .add_plugins(MaterialPlugin::<nearfield::NearMaterial>::default())
+        .add_plugins(MaterialPlugin::<patchview::OverlayMaterial>::default())
         .init_resource::<nearfield::NearField>()
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
@@ -240,6 +241,7 @@ fn main() {
                     hud::update_scale,
                     patchview::focus_trigger,
                     patchview::update_mesh,
+                    patchview::update_overlay,
                     patchview::update_hole,
                     nearfield::update_near,
                 )

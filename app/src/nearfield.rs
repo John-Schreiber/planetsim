@@ -41,7 +41,7 @@ const NEAR_ALTITUDE: f32 = 0.06;
 const LEVELS: usize = 5;
 const SIDE: i32 = 128;
 /// Finest vertex spacing as a share of the camera's altitude.
-const SPACING_PER_ALTITUDE: f64 = 0.02;
+pub(crate) const SPACING_PER_ALTITUDE: f64 = 0.02;
 /// The near field never reaches further than this from its centre, radians.
 const MAX_HALF: f64 = 0.45;
 /// Detail amplitude at half a cell, as a share of the local roughness.
@@ -169,6 +169,15 @@ pub(crate) struct NearField {
     elevation_stamp: u64,
     last_elevation_ptr: usize,
     last_build: Option<std::time::Instant>,
+}
+
+impl NearField {
+    /// The simulation mesh and the triangles around each vertex, shared
+    /// with other builders (the focus patch overlay), once known.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn shared(&self) -> Option<(std::sync::Arc<sim::mesh::Mesh>, std::sync::Arc<Vec<Vec<u32>>>)> {
+        Some((self.topology.clone()?, self.tris_of.clone()))
+    }
 }
 
 /// Seed of the near field's detail noise (the focus patch starts from the

@@ -59,6 +59,10 @@ pub(crate) struct PatchFrame {
     pub(crate) east: [f64; 3],
     pub(crate) north: [f64; 3],
     pub(crate) surface: crate::patchtex::Surface,
+    /// Per patch cell, the cells' blended height above sea at the cut (m,
+    /// zero at sea): what the near field draws there before its detail. The
+    /// overlay draws the patch as its relief over this.
+    pub(crate) base: Arc<Vec<f64>>,
     pub(crate) myr: f64,
     pub(crate) spinning_up: bool,
     /// The kind of ground ("platform", "mountain belt", "volcanic").
@@ -74,6 +78,7 @@ struct Request {
     patch: Patch,
     center: [f64; 3],
     ground: Vec<[f32; 3]>,
+    base: Arc<Vec<f64>>,
     half: f64,
 }
 
@@ -86,6 +91,7 @@ struct Live {
     /// Heights as cut from the world (the globe's own surface there).
     h0: Vec<f64>,
     ground: Vec<[f32; 3]>,
+    base: Arc<Vec<f64>>,
     half: f64,
 }
 /// The latest published surface.
@@ -117,11 +123,11 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
         (Some(w), Some(f)) => {
             let c = f.at;
             let mut patch = Patch::from_world(w, c, PATCH_N, PATCH_DX, w.seed, PatchParams::default());
-            let ground = add_near_detail(w, &f, &mut patch);
+            let (ground, base) = add_near_detail(w, &f, &mut patch);
             // The sea follows the heights as now shaped.
             patch.reset_sea();
             let half = 0.5 * PATCH_N as f64 * PATCH_DX / w.params.radius_m;
-            Some(Request { patch, center: c, ground, half })
+            Some(Request { patch, center: c, ground, base: Arc::new(base), half })
         }
         _ => None,
     };
@@ -247,8 +253,10 @@ fn globe_start_height(above: [f64; 3], w: [f32; 3], hc: f64) -> f64 {
 /// carves that, rather than the smooth cell surface.
 /// Returns the globe's ground colour per patch cell (linear RGB, blended
 /// across the cells as the globe blends them), so the patch's rim meets
-/// the globe's colours around it and its plants take the local colour.
-fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<[f32; 3]> {
+/// the globe's colours around it and its plants take the local colour; and
+/// the cells' blended height there (m above sea, zero at sea), which the
+/// near field adds its detail to (`PatchFrame::base`).
+fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> (Vec<[f32; 3]>, Vec<f64>) {
     use rayon::prelude::*;
     let center = focus.at;
     let topology = &w.mesh;
@@ -298,13 +306,12 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<[f32; 3]
             let amp = (grad * cell * 2.4).clamp(0.003, 0.6);
             let footprint = (p.g.dx / radius) as f32;
             let hc = code + amp * shader_noise::coast_fbm(up.to_array(), footprint) as f64;
-            // From the cut's raw blend to the globe's surface, keeping the
-            // cut's own fine relief away from the shore.
-            // (`Patch::from_world` blended the live world's heights.)
-            let raw: f64 = (0..3).map(|k| wts[k] as f64 * (w.elevation[tri[k] as usize] - w.params.sea_level_m)).sum();
+            // The globe's surface, as the near field draws it (its detail
+            // is added below): the patch starts from exactly what is shown
+            // around it, so the overlay adds only what the patch makes.
+            // (`Patch::from_world`'s own fine relief is replaced.)
             let target = globe_start_height(above, wts, hc);
-            let fine = (p.h[i] - raw) * sim::noise::smoothstep(0.0, 20.0, target.abs());
-            let start = target + fine - p.h[i];
+            let start = target - p.h[i];
             (crate::nearfield::detail(&noise, crate::to_bevy(d).normalize(), r, cell, min_wavelength, 1.0), (g, start))
         })
         .unzip();
@@ -314,6 +321,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<[f32; 3]
         eprintln!("demo: patch detail {lo:.0}..{hi:.0} m, roughness here {:.0} m, cell spacing {cell:.5}, shortest wavelength {min_wavelength:.6}", rough[c]);
         eprintln!("demo: cut at cell {c}: shown {:.0} m, live world {:.0} m (at {:.2} Myr)", elevation[c] as f64 - sea, w.elevation[c] - w.params.sea_level_m, w.time_yr / 1e6);
     }
+    let base: Vec<f64> = start.iter().zip(&p.h).map(|(s, h)| (s + h).max(0.0)).collect();
     for (h, s) in p.h.iter_mut().zip(start) {
         *h += s;
     }
@@ -323,7 +331,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<[f32; 3]
             *h = (*h + a * sim::noise::smoothstep(0.0, 40.0, *h)).max(0.5);
         }
     }
-    ground
+    (ground, base)
 }
 
 /// The shortest wavelength of the patch's starting detail, radians: two
@@ -378,7 +386,7 @@ fn run_thread() {
                     None => {
                         let edge0 = edge_mean(&r.patch);
                         let h0 = r.patch.h.clone();
-                        Live { patch: r.patch, center: r.center, edge0, h0, ground: r.ground, half: r.half }
+                        Live { patch: r.patch, center: r.center, edge0, h0, ground: r.ground, base: r.base, half: r.half }
                     }
                 }
             });
@@ -389,7 +397,7 @@ fn run_thread() {
             }
             last_step = Instant::now();
         }
-        let Some(Live { patch, center, edge0, h0, ground, .. }) = current.as_mut() else {
+        let Some(Live { patch, center, edge0, h0, ground, base, .. }) = current.as_mut() else {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
@@ -412,7 +420,7 @@ fn run_thread() {
         let just_spun_up = myr < SPIN_UP_MYR && patch.t / 1e6 >= SPIN_UP_MYR;
         if last_publish.elapsed() >= every || just_spun_up {
             version += 1;
-            let frame = publish(patch, h0, *center, *edge0, ground, version);
+            let frame = publish(patch, h0, *center, *edge0, ground, base.clone(), version);
             if let Ok(mut s) = SHOWN.lock() {
                 *s = Some(Arc::new(frame));
             }
@@ -438,7 +446,7 @@ fn edge_mean(p: &Patch) -> f64 {
 /// level (spin-up packs millions of years of uplift into seconds, and the
 /// globe around already has its own), amplified below cell size and baked
 /// into a texture (`patchtex`).
-fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 3]], version: u64) -> PatchFrame {
+fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 3]], base: Arc<Vec<f64>>, version: u64) -> PatchFrame {
     let shift = edge_mean(p) - edge0;
     let spinning_up = p.t / 1e6 < SPIN_UP_MYR;
     // Coarser while it grows (publishes come often then), full detail after.
@@ -455,6 +463,7 @@ fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 
         east,
         north,
         surface,
+        base,
         myr: p.t / 1e6,
         spinning_up,
         setting: match p.geo.setting {
@@ -553,7 +562,8 @@ pub(crate) fn update_mesh(
     mut state: Local<PatchBuild>,
 ) {
     // Hold the lock only to take a handle: the patch thread publishes into it.
-    let frame = SHOWN.lock().ok().and_then(|s| s.clone());
+    // (Only in the old look; see `update_overlay`.)
+    let frame = if old_look() { SHOWN.lock().ok().and_then(|s| s.clone()) } else { None };
     let Some(f) = frame else {
         for (e, _, _, _) in &shown {
             commands.entity(e).despawn();
@@ -872,12 +882,16 @@ pub(crate) const HOLE: f64 = 0.86;
 
 /// Tell the globe shader where the patch is, so it leaves that square to
 /// the patch, all but the rim where the two cross-fade.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_hole(
     map: Res<crate::mapview::MapView>,
     globe: Res<crate::globe::Globe>,
     latest: Res<crate::ui::Latest>,
     mut materials: ResMut<Assets<crate::effects::GlobeMaterial>>,
     mut patch_materials: ResMut<Assets<PatchMaterial>>,
+    mut overlay_materials: ResMut<Assets<OverlayMaterial>>,
+    mut overlays: Query<&mut Visibility, With<OverlayMesh>>,
+    orbit: Res<crate::camera::Orbit>,
 ) {
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
     let hole = match SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref()) {
@@ -907,5 +921,313 @@ pub(crate) fn update_hole(
         for (_, m) in patch_materials.iter_mut() {
             m.light = light.clone();
         }
+        // The overlay draws what the near field's copy draws (no holes,
+        // the softer bump), and fades at its rim (focus.w < 0: minus its
+        // half width).
+        let mut data = g.data.clone();
+        // x: the near field's finest vertex spacing, radians (the overlay
+        // smooths its relief to about that).
+        let spacing = (orbit.altitude as f64 * crate::nearfield::SPACING_PER_ALTITUDE).max(2e-6);
+        data.near = Vec4::new(spacing as f32, 0.0, 0.0, -1.0);
+        data.focus = crate::to_bevy(f.center).normalize().extend(-(0.5 * (f.n - 1) as f64 * f.dx / globe.radius_m as f64) as f32);
+        for (_, m) in overlay_materials.iter_mut() {
+            m.data = data.clone();
+        }
     }
+    let vis = if hole != Vec4::ZERO { Visibility::Inherited } else { Visibility::Hidden };
+    for mut v in &mut overlays {
+        if *v != vis {
+            *v = vis;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- overlay
+
+/// `PLANETSIM_PATCH_OLD=1`: draw the patch with its own material
+/// (`PatchMaterial`, patch.wesl) instead of as part of the near field.
+pub(crate) fn old_look() -> bool {
+    std::env::var_os("PLANETSIM_PATCH_OLD").is_some()
+}
+
+/// The focus patch drawn with the globe's own shaders, as part of the near
+/// field (docs/patch-overlay.md): the near field's surface there, plus the
+/// patch's relief over the cells' blend (`relief`), so lighting, colour,
+/// snow and rock follow the same rules on both sides of its rim.
+#[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Clone, Debug)]
+pub(crate) struct OverlayMaterial {
+    #[uniform(0)]
+    pub(crate) data: crate::effects::GlobeUniform,
+    #[storage(1, read_only)]
+    pub(crate) cells: Handle<bevy::render::storage::ShaderBuffer>,
+    /// Per mesh node: x relief over the cells' blend (m), yzw its gradient
+    /// (m per radian, Bevy axes). Rgba32Float.
+    #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
+    pub(crate) relief: Handle<Image>,
+}
+
+impl Material for OverlayMaterial {
+    fn vertex_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Handle(crate::effects::GLOBE_VERTEX_SHADER)
+    }
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Handle(crate::effects::GLOBE_SHADER)
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    // The rim fades out over the near field drawn under it (globe.wgsl).
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            crate::globe::ATTRIBUTE_CELLS.at_shader_location(1),
+            crate::globe::ATTRIBUTE_CELL_WEIGHTS.at_shader_location(2),
+            crate::globe::ATTRIBUTE_LON_SHIFT.at_shader_location(3),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(4),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex];
+        descriptor.vertex.shader_defs.push("PATCH_OVERLAY".into());
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct OverlayMesh;
+
+/// The overlay being prepared on a worker thread (as `PatchBuild`).
+#[derive(Default)]
+pub(crate) struct OverlayBuild {
+    /// The simulation mesh and triangles per vertex, when the near field
+    /// (which shares its own) isn't running.
+    #[allow(clippy::type_complexity)]
+    topology: Option<(Arc<sim::mesh::Mesh>, Arc<Vec<Vec<u32>>>)>,
+    shown: Option<(Placement, u64)>,
+    #[allow(clippy::type_complexity)]
+    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<Mesh>, Image)>>>)>,
+}
+
+/// Bring a newly published patch on screen as part of the near field.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_overlay(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<OverlayMaterial>>,
+    globe_materials: Res<Assets<crate::effects::GlobeMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    globe: Res<crate::globe::Globe>,
+    near: Res<crate::nearfield::NearField>,
+    shown: Query<(Entity, &Mesh3d, &MeshMaterial3d<OverlayMaterial>), With<OverlayMesh>>,
+    mut state: Local<OverlayBuild>,
+) {
+    let frame = if old_look() { None } else { SHOWN.lock().ok().and_then(|s| s.clone()) };
+    let Some(f) = frame else {
+        for (e, _, _) in &shown {
+            commands.entity(e).despawn();
+        }
+        state.shown = None;
+        state.pending = None;
+        return;
+    };
+    let done = state.pending.as_ref().and_then(|(_, slot)| slot.lock().ok().and_then(|mut m| m.take()));
+    if let Some((mesh, relief)) = done
+        && let Some((key, _)) = state.pending.take()
+    {
+        state.shown = Some(key);
+        match shown.iter().next() {
+            Some((_, handle, material)) => {
+                if let Some(mesh) = mesh {
+                    let _ = meshes.insert(&handle.0, mesh);
+                }
+                if let Some(m) = materials.get(&material.0) {
+                    let _ = images.insert(&m.relief, relief);
+                }
+            }
+            None => {
+                if let Some(mesh) = mesh
+                    && let Some((_, g)) = globe_materials.iter().next()
+                {
+                    let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: images.add(relief) });
+                    // Raised on the GPU, so its bounds don't hold it.
+                    commands.spawn((
+                        OverlayMesh,
+                        Mesh3d(meshes.add(mesh)),
+                        MeshMaterial3d(material),
+                        Transform::default(),
+                        bevy::camera::visibility::NoFrustumCulling,
+                    ));
+                } else {
+                    // Not ready to show it yet: build it again.
+                    state.shown = None;
+                }
+            }
+        }
+    }
+    if let Some((_, slot)) = &state.pending
+        && Arc::strong_count(slot) == 1
+        && slot.lock().map(|m| m.is_none()).unwrap_or(true)
+    {
+        state.pending = None;
+    }
+    if state.pending.is_some() {
+        return;
+    }
+    let key = (placement(&f), f.version);
+    if state.shown == Some(key) {
+        return;
+    }
+    let (topology, tris_of) = match near.shared() {
+        Some(t) => t,
+        None => {
+            if state.topology.as_ref().is_none_or(|t| t.0.len() != globe.topology.len()) {
+                let t = globe.topology.clone();
+                let tris = crate::nearfield::tris_of(&t);
+                state.topology = Some((Arc::new(t), Arc::new(tris)));
+            }
+            state.topology.clone().expect("just set")
+        }
+    };
+    let with_mesh = state.shown.is_none_or(|(p, _)| p != key.0) || shown.is_empty();
+    let slot = Arc::new(Mutex::new(None));
+    let out = slot.clone();
+    let radius_m = globe.radius_m as f64;
+    std::thread::spawn(move || {
+        let mesh = with_mesh.then(|| overlay_mesh(&f, radius_m, &topology, &tris_of));
+        let relief = relief_map(&f, radius_m);
+        if let Ok(mut m) = out.lock() {
+            *m = Some((mesh, relief));
+        }
+    });
+    state.pending = Some((key, slot));
+}
+
+/// Direction (simulation axes) of node `i` of an `m`² grid over the patch.
+fn node_dir(f: &PatchFrame, m: usize, i: usize, radius_m: f64) -> [f64; 3] {
+    let half = 0.5 * f.n as f64 * f.dx;
+    let per = (f.n - 1) as f64 / (m - 1) as f64;
+    let (x, y) = ((i % m) as f64 * per * f.dx - half, (i / m) as f64 * per * f.dx - half);
+    sim::mesh::normalize([0, 1, 2].map(|c| f.center[c] + (x * f.east[c] + y * f.north[c]) / radius_m))
+}
+
+/// The overlay's grid: the patch's mesh nodes on the unit sphere, each with
+/// its simulation cells and weights (as the near field's vertices), so the
+/// globe's vertex shader blends the cells there and adds the patch's relief.
+fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>]) -> Mesh {
+    use rayon::prelude::*;
+    let m = f.surface.mesh_n;
+    #[allow(clippy::type_complexity)]
+    let nodes: Vec<([f32; 3], [u32; 3], [f32; 3])> = (0..m * m)
+        .into_par_iter()
+        .map(|i| {
+            let d = node_dir(f, m, i, radius_m);
+            let (tri, w) = crate::nearfield::locate(topology, tris_of, d);
+            (crate::to_bevy(d).to_array(), tri, w)
+        })
+        .collect();
+    let uvs: Vec<[f32; 2]> = (0..m * m).map(|i| [(i % m) as f32 / (m - 1) as f32, (i / m) as f32 / (m - 1) as f32]).collect();
+    let mut indices = Vec::with_capacity((m - 1) * (m - 1) * 6);
+    for y in 0..m - 1 {
+        for x in 0..m - 1 {
+            let i = (y * m + x) as u32;
+            let (r, d, rd) = (i + 1, i + m as u32, i + m as u32 + 1);
+            indices.extend_from_slice(&[i, r, rd, i, rd, d]);
+        }
+    }
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, nodes.iter().map(|x| x.0).collect::<Vec<_>>());
+    mesh.insert_attribute(crate::globe::ATTRIBUTE_CELLS, nodes.iter().map(|x| x.1).collect::<Vec<_>>());
+    mesh.insert_attribute(crate::globe::ATTRIBUTE_CELL_WEIGHTS, nodes.iter().map(|x| x.2).collect::<Vec<_>>());
+    mesh.insert_attribute(crate::globe::ATTRIBUTE_LON_SHIFT, vec![0.0f32; m * m]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Per mesh node, the patch's relief over the cells' blend (m) and its
+/// gradient (m per radian, Bevy axes), for globe_vertex.wesl.
+fn relief_map(f: &PatchFrame, radius_m: f64) -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let m = f.surface.mesh_n;
+    let n = f.n;
+    let per = (n - 1) as f64 / (m - 1) as f64;
+    // The cells' blend, bilinear at a node.
+    let base = |i: usize| -> f64 {
+        let (fx, fy) = ((i % m) as f64 * per, (i / m) as f64 * per);
+        let (x0, y0) = ((fx.floor() as usize).min(n - 1), (fy.floor() as usize).min(n - 1));
+        let (x1, y1) = ((x0 + 1).min(n - 1), (y0 + 1).min(n - 1));
+        let (u, v) = (fx - x0 as f64, fy - y0 as f64);
+        let b = &f.base;
+        let a = b[y0 * n + x0] * (1.0 - u) + b[y0 * n + x1] * u;
+        let c = b[y1 * n + x0] * (1.0 - u) + b[y1 * n + x1] * u;
+        a * (1.0 - v) + c * v
+    };
+    let r: Vec<f64> = (0..m * m).map(|i| (f.surface.mesh_h[i] as f64).max(0.0) - base(i)).collect();
+    let spacing = per * f.dx;
+    let (pe, pn) = (crate::to_bevy(f.east).normalize(), crate::to_bevy(f.north).normalize());
+    let data: Vec<[f32; 4]> = (0..m * m)
+        .map(|i| {
+            let (x, y) = (i % m, i / m);
+            let at = |a: usize, b: usize| r[b * m + a];
+            let (xa, xb) = (x.saturating_sub(1), (x + 1).min(m - 1));
+            let (ya, yb) = (y.saturating_sub(1), (y + 1).min(m - 1));
+            // m per m, then per radian of arc.
+            let gx = (at(xb, y) - at(xa, y)) / ((xb - xa).max(1) as f64 * spacing) * radius_m;
+            let gy = (at(x, yb) - at(x, ya)) / ((yb - ya).max(1) as f64 * spacing) * radius_m;
+            let g = pe * gx as f32 + pn * gy as f32;
+            [r[i] as f32, g.x, g.y, g.z]
+        })
+        .collect();
+    // Smoothed copies, each half the size (m >> level, as wgpu sizes mips),
+    // by a tent filter one coarse node wide.
+    let mut levels = vec![(m, data)];
+    while levels.last().is_some_and(|l| l.0 > 2) {
+        let (mp, parent) = levels.last().expect("a level");
+        let (mp, mc) = (*mp, mp / 2);
+        let ratio = (mp - 1) as f64 / (mc - 1).max(1) as f64;
+        let child: Vec<[f32; 4]> = (0..mc * mc)
+            .map(|j| {
+                let (cx, cy) = ((j % mc) as f64 * ratio, (j / mc) as f64 * ratio);
+                let (mut sum, mut wsum) = ([0.0f64; 4], 0.0);
+                let r = ratio.ceil() as i64;
+                for ky in (cy.round() as i64 - r)..=(cy.round() as i64 + r) {
+                    for kx in (cx.round() as i64 - r)..=(cx.round() as i64 + r) {
+                        if kx < 0 || ky < 0 || kx >= mp as i64 || ky >= mp as i64 {
+                            continue;
+                        }
+                        let w = (1.0 - (kx as f64 - cx).abs() / ratio).max(0.0) * (1.0 - (ky as f64 - cy).abs() / ratio).max(0.0);
+                        if w > 0.0 {
+                            let p = parent[ky as usize * mp + kx as usize];
+                            for c in 0..4 {
+                                sum[c] += w * p[c] as f64;
+                            }
+                            wsum += w;
+                        }
+                    }
+                }
+                sum.map(|s| (s / wsum.max(1e-12)) as f32)
+            })
+            .collect();
+        levels.push((mc, child));
+    }
+    let count = levels.len() as u32;
+    let bytes: Vec<u8> = levels.iter().flat_map(|(_, l)| l.iter().flatten().flat_map(|v| v.to_le_bytes())).collect();
+    let mut image = Image::new(
+        Extent3d { width: m as u32, height: m as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        bytes,
+        TextureFormat::Rgba32Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = count;
+    image
 }

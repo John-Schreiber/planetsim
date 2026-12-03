@@ -48,6 +48,35 @@ struct Globe {
 
 @group(3) @binding(0) var<uniform> g: Globe;
 @group(3) @binding(1) var<storage, read> cell_data: array<u32>;
+// The focus patch drawn as part of the near field (patchview.rs, overlay):
+// per patch mesh node, x its height above the cells' blend (m: the near
+// field's detail plus what the patch has carved or built), yzw its gradient
+// (m per radian, Bevy axes); mip levels hold it smoothed.
+@if(PATCH_OVERLAY)
+@group(3) @binding(2) var patch_relief: texture_2d<f32>;
+
+// The relief at `uv`, bilinear in mip level `l`.
+@if(PATCH_OVERLAY)
+fn relief_level(uv: vec2<f32>, l: i32) -> vec4<f32> {
+    let dim = vec2<i32>(textureDimensions(patch_relief, l));
+    let p = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dim - 1);
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let j = min(i + 1, dim - 1);
+    let a = mix(textureLoad(patch_relief, i, l), textureLoad(patch_relief, vec2<i32>(j.x, i.y), l), f.x);
+    let b = mix(textureLoad(patch_relief, vec2<i32>(i.x, j.y), l), textureLoad(patch_relief, j, l), f.x);
+    return mix(a, b, f.y);
+}
+
+// The relief smoothed to mip level `lod` (fractional: two levels blended).
+@if(PATCH_OVERLAY)
+fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let top = f32(textureNumLevels(patch_relief) - 1u);
+    let l = clamp(lod, 0.0, top);
+    let l0 = i32(floor(l));
+    let l1 = min(l0 + 1, i32(top));
+    return mix(relief_level(uv, l0), relief_level(uv, l1), l - floor(l));
+}
 
 const WORDS: u32 = 9u;
 // Blended height (m) over which land eases to sea level at the coast; must
@@ -65,6 +94,9 @@ struct Vertex {
     // cells, x height m, yz slope east and north in metres per radian.
     @if(NEAR_FIELD)
     @location(4) detail: vec3<f32>,
+    // The focus patch overlay only: where the vertex lies on the patch.
+    @if(PATCH_OVERLAY)
+    @location(4) uv: vec2<f32>,
 };
 
 // Must match the fragment shader's input.
@@ -141,6 +173,22 @@ fn vertex(v: Vertex) -> VertexOutput {
         let on_land = smoothstep(0.0, 40.0, land);
         land += v.detail.x * on_land;
         grad += (e0 * v.detail.y + n0 * v.detail.z) * on_land;
+    }
+    // The focus patch: its relief over the same blend, the same way.
+    // Smoothed to about the near field's own resolution (near.x, its finest
+    // vertex spacing in radians; focus.w is minus the patch's half width):
+    // one level finer inside, easing to the same at the rim, so the patch
+    // shows the near field's scale of detail plus what it carved, and both
+    // refine together as the camera descends.
+    @if(PATCH_OVERLAY) {
+        let node = 2.0 * -g.focus.w / f32(textureDimensions(patch_relief, 0).x - 1u);
+        let rim = max(abs(v.uv.x - 0.5), abs(v.uv.y - 0.5)) * 2.0;
+        let at_rim = log2(max(g.near.x / node, 1.0));
+        let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, 0.87, rim));
+        let r = relief_at(v.uv, lod);
+        let on_land = smoothstep(0.0, 40.0, land);
+        land += r.x * on_land;
+        grad += r.yzw * on_land;
     }
 
     let k = g.relief.x;

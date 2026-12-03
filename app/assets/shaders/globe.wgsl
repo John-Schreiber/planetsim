@@ -490,7 +490,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     rgb = weather(rgb, in.climate, up, east, north, s, footprint);
     rgb = player_effects(rgb, up, footprint);
-    return vec4<f32>(rgb, 1.0);
+    // The focus patch's own copy (focus.w < 0: minus its half width): its
+    // rim fades out over the near field drawn under it outside 0.86 of the
+    // half width (patchview.rs HOLE), so the two cross-fade.
+    var alpha = 1.0;
+    if (g.focus.w < 0.0) {
+        let c = normalize(g.focus.xyz);
+        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
+        let pn = cross(c, pe);
+        let along = max(dot(up, c), 1e-6);
+        let e = max(abs(dot(up, pe)), abs(dot(up, pn))) / along / -g.focus.w;
+        alpha = 1.0 - smoothstep(0.87, 0.99, e);
+    }
+    return vec4<f32>(rgb, alpha);
 }
 
 // Cloud field 0–1 at `q` on the sphere.
