@@ -69,3 +69,87 @@ fn cut_from_a_world() {
     assert!(out >= 0.99 * inflow, "water leaves: in {inflow:.3e}, out {out:.3e}");
     assert_eq!(hash(&p.h), hash(&make().h), "repeats exactly");
 }
+
+#[test]
+fn regolith_off_keeps_bare_rock() {
+    let mut p = Patch::plateau(96, 3, PatchParams { regolith: false, ..PatchParams::default() });
+    for _ in 0..100 {
+        p.step(DT);
+    }
+    assert!(p.reg.iter().all(|&r| r == 0.0));
+}
+
+#[test]
+fn regolith_mantles_flats_and_talus_piles_under_cliffs() {
+    // docs/rock-to-ground.md §2: production on bare rock, creep, talus.
+    let slope = |p: &Patch, i: usize| -> f64 {
+        let n = p.g.n;
+        let (x, y) = (i % n, i / n);
+        let at = |a: usize, b: usize| p.h[b * n + a];
+        let gx = (at((x + 1).min(n - 1), y) - at(x.saturating_sub(1), y)) / (2.0 * p.g.dx);
+        let gy = (at(x, (y + 1).min(n - 1)) - at(x, y.saturating_sub(1))) / (2.0 * p.g.dx);
+        (gx * gx + gy * gy).sqrt()
+    };
+    let mean = |p: &Patch, f: &dyn Fn(usize) -> bool| {
+        let v: Vec<f64> = (0..p.h.len()).filter(|&i| f(i)).map(|i| p.reg[i]).collect();
+        (v.iter().sum::<f64>() / v.len().max(1) as f64, v.len())
+    };
+    // Soil builds up on the plateau.
+    let p = run(128, 1.0, 1);
+    assert!(p.reg.iter().all(|&r| r.is_finite() && r >= 0.0), "regolith is a stock: never negative");
+    let (flat, nf) = mean(&p, &|i| slope(&p, i) < 0.02);
+    assert!(nf > 1000 && flat > 0.3, "soil on the plateau: {flat:.2} m on {nf} cells");
+
+    // Without soil production, the only regolith is what fell: it lies at
+    // the foot of steep ground, coarse, and not out on the flats.
+    let mut q = Patch::plateau(128, 1, PatchParams { soil_p0: 0.0, ..PatchParams::default() });
+    for _ in 0..500 {
+        q.step(DT);
+    }
+    let foot = |i: usize| slope(&q, i) < 0.6 && q.g.nbrs(i).any(|(j, d)| (q.h[j] - q.h[i]) / d > 0.5);
+    let (at_feet, nfeet) = mean(&q, &foot);
+    let (far, _) = mean(&q, &|i| slope(&q, i) < 0.02 && !foot(i));
+    println!("talus: {at_feet:.2} m at {nfeet} feet, {far:.3} m on the flats");
+    assert!(nfeet > 50 && at_feet > 0.2, "talus at cliff feet: {at_feet:.2} m on {nfeet} cells");
+    assert!(at_feet > 5.0 * far.max(0.01), "talus stays near cliffs: {at_feet:.2} vs {far:.3} m");
+    let thick: Vec<usize> = (0..q.h.len()).filter(|&i| foot(i) && q.reg[i] > 0.3).collect();
+    let coarse = thick.iter().map(|&i| q.mix[i].coarse).sum::<f64>() / thick.len().max(1) as f64;
+    // Strong ledges shed blocks; the shale slopes between them fall apart
+    // into clay, so the mix is coarse only in part.
+    assert!(coarse > 0.2, "talus carries blocks: {coarse:.2}");
+}
+
+#[test]
+fn surface_and_fertility_are_sane() {
+    let p = run(64, 0.5, 2);
+    for i in 0..p.h.len() {
+        let s = p.surface(i);
+        assert!(s.roughness >= 0.5 && s.roughness <= 1.0, "matte: {}", s.roughness);
+        assert!(s.col.iter().all(|c| (0.0..=255.0).contains(c)));
+        assert!(s.material < 12 || (16..20).contains(&s.material));
+        let f = p.fertility(i);
+        assert!((0.0..=1.0).contains(&f));
+    }
+}
+
+#[test]
+fn sediment_is_conserved_and_some_settles() {
+    // docs/rock-to-ground.md phase 5: what rivers cut (plus talus fallen
+    // into them) either settles in the patch or leaves it.
+    let p = run(128, 1.0, 1);
+    let s = p.sed;
+    let came = s.eroded + s.side_in;
+    let went = s.deposited + s.exported + p.pending_load();
+    println!(
+        "sediment, 10⁶ m³: eroded {:.1}, side {:.1}, deposited {:.1}, exported {:.1}, pending {:.3}",
+        s.eroded / 1e6,
+        s.side_in / 1e6,
+        s.deposited / 1e6,
+        s.exported / 1e6,
+        p.pending_load() / 1e6
+    );
+    assert!(came > 0.0);
+    assert!(((came - went) / came).abs() < 1e-9, "in {came:.6e} vs out {went:.6e}");
+    assert!(s.deposited > 0.01 * came, "some sediment settles: {:.2e} of {came:.2e}", s.deposited);
+    assert!(s.exported > 0.5 * came, "most leaves through the canyon: {:.2e} of {came:.2e}", s.exported);
+}

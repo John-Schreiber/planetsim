@@ -26,7 +26,108 @@ pub enum Rock {
     Granite,
 }
 
-/// How a rock erodes, and its colour.
+/// What a rock is made of (`data/rocks.toml`): mineral fractions that sum
+/// to about 1, plus iron, its oxidation, organic carbon and phosphorus.
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Composition {
+    pub quartz: f64,
+    pub feldspar: f64,
+    pub clay: f64,
+    pub carbonate: f64,
+    pub mafic: f64,
+    pub evaporite: f64,
+    /// Iron, 0–1: how strongly the iron minerals tint the rock.
+    pub fe: f64,
+    /// Iron's oxidation, 0 (reduced: grey-green) … 1 (oxidised: red).
+    pub ox: f64,
+    /// Organic carbon, 0–1 (darkens: black shale, coal).
+    pub corg: f64,
+    /// Phosphorus, 0–1: what weathering gives soil to feed life.
+    pub p: f64,
+}
+
+/// sRGB (0–255) to linear (0–1), and back.
+pub fn to_linear(c: [f64; 3]) -> [f64; 3] {
+    c.map(|v| {
+        let v = (v / 255.0).clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf_d(2.4) }
+    })
+}
+
+pub fn to_srgb(c: [f64; 3]) -> [f64; 3] {
+    c.map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        255.0 * if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf_d(1.0 / 2.4) - 0.055 }
+    })
+}
+
+impl Composition {
+    /// Colour of fresh rock (sRGB, 0–255), from its minerals: each mineral's
+    /// own colour mixed by fraction (in linear light), then tinted by iron
+    /// (red hematite when oxidised, yellow-brown goethite in between,
+    /// grey-green when reduced) and darkened by organic carbon.
+    pub fn colour(&self) -> [f64; 3] {
+        // Mineral colours (sRGB): pale quartz, pink-buff feldspar, grey-buff
+        // clay, pale carbonate, near-black mafic minerals, white salt.
+        let minerals = [
+            (self.quartz, [238.0, 232.0, 214.0]),
+            (self.feldspar, [226.0, 190.0, 172.0]),
+            (self.clay, [150.0, 142.0, 128.0]),
+            (self.carbonate, [226.0, 220.0, 204.0]),
+            (self.mafic, [44.0, 44.0, 46.0]),
+            (self.evaporite, [246.0, 246.0, 242.0]),
+        ];
+        let total: f64 = minerals.iter().map(|m| m.0).sum::<f64>().max(1e-9);
+        let mut lin = [0.0; 3];
+        for (f, c) in minerals {
+            let l = to_linear(c);
+            for k in 0..3 {
+                lin[k] += f / total * l[k];
+            }
+        }
+        // Iron tint, as a multiplier in linear light: reduced → oxidised.
+        let reduced = [0.70, 0.86, 0.62];
+        let goethite = [0.92, 0.55, 0.25];
+        let hematite = [0.80, 0.16, 0.08];
+        let ox = self.ox.clamp(0.0, 1.0);
+        let tint: [f64; 3] = if ox < 0.5 {
+            let t = ox / 0.5;
+            [0, 1, 2].map(|k| reduced[k] + (goethite[k] - reduced[k]) * t)
+        } else {
+            let t = (ox - 0.5) / 0.5;
+            [0, 1, 2].map(|k| goethite[k] + (hematite[k] - goethite[k]) * t)
+        };
+        let fe = self.fe.clamp(0.0, 1.0);
+        let dark = 1.0 - 0.85 * self.corg.clamp(0.0, 1.0);
+        to_srgb([0, 1, 2].map(|k| lin[k] * (1.0 + (tint[k] - 1.0) * fe) * dark))
+    }
+}
+
+/// What weathering breaks a rock into.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Grain {
+    Clay,
+    Sand,
+    Grit,
+    Scree,
+}
+
+impl Grain {
+    /// Fractions of (clay, sand, coarse) in the regolith it makes.
+    pub fn fractions(self) -> [f64; 3] {
+        match self {
+            Grain::Clay => [0.8, 0.2, 0.0],
+            Grain::Sand => [0.1, 0.9, 0.0],
+            Grain::Grit => [0.1, 0.6, 0.3],
+            Grain::Scree => [0.1, 0.2, 0.7],
+        }
+    }
+}
+
+/// How a rock erodes and weathers, and how it looks.
+#[derive(Clone, Debug)]
 pub struct Props {
     /// Erodibility relative to the base K.
     pub k: f64,
@@ -36,27 +137,82 @@ pub struct Props {
     pub retreat: f64,
     /// Diffusivity, m²/yr.
     pub d: f64,
-    /// sRGB, 0–255.
+    /// Fresh colour, sRGB 0–255, derived from `comp`.
     pub col: [f64; 3],
+    /// Soil production rate relative to the base rate.
+    pub weathering: f64,
+    /// Metres of regolith per metre of rock weathered.
+    pub yield_: f64,
+    /// What it breaks into.
+    pub grain: Grain,
+    /// PBR roughness of a bare face.
+    pub roughness: f64,
+    pub comp: Composition,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RockEntry {
+    name: String,
+    k: f64,
+    sc: f64,
+    retreat: f64,
+    d: f64,
+    weathering: f64,
+    #[serde(rename = "yield")]
+    yield_: f64,
+    grain: Grain,
+    roughness: f64,
+    comp: Composition,
+}
+
+#[derive(serde::Deserialize)]
+struct RockFile {
+    rock: Vec<RockEntry>,
 }
 
 impl Rock {
-    pub fn props(self) -> Props {
-        let p = |k, sc, retreat, d, col| Props { k, sc, retreat, d, col };
-        match self {
-            Rock::CapLimestone => p(0.5, 3.0, 1.5e-4, 0.002, [205.0, 196.0, 172.0]),
-            Rock::CrossSandstone => p(0.7, 2.5, 2.0e-4, 0.003, [228.0, 210.0, 168.0]),
-            Rock::RedShale => p(2.5, 0.45, 8.0e-4, 0.03, [168.0, 82.0, 58.0]),
-            Rock::Interbeds => p(1.2, 1.0, 4.0e-4, 0.01, [186.0, 98.0, 68.0]),
-            Rock::MassiveLimestone => p(0.4, 4.0, 1.0e-4, 0.002, [178.0, 142.0, 122.0]),
-            Rock::Mudstone => p(1.8, 0.6, 6.0e-4, 0.02, [160.0, 132.0, 112.0]),
-            Rock::GreenShale => p(3.0, 0.35, 1.0e-3, 0.04, [128.0, 136.0, 106.0]),
-            Rock::BasalSandstone => p(0.6, 2.0, 2.0e-4, 0.003, [142.0, 96.0, 72.0]),
-            Rock::TiltedSandstone => p(1.0, 1.2, 3.0e-4, 0.006, [150.0, 92.0, 72.0]),
-            Rock::TiltedBasalt => p(0.6, 1.8, 2.0e-4, 0.003, [68.0, 64.0, 60.0]),
-            Rock::Schist => p(0.3, 2.0, 1.0e-4, 0.002, [58.0, 52.0, 58.0]),
-            Rock::Granite => p(0.25, 2.5, 1.0e-4, 0.002, [212.0, 156.0, 150.0]),
-        }
+    pub const ALL: [Rock; 12] = [
+        Rock::CapLimestone,
+        Rock::CrossSandstone,
+        Rock::RedShale,
+        Rock::Interbeds,
+        Rock::MassiveLimestone,
+        Rock::Mudstone,
+        Rock::GreenShale,
+        Rock::BasalSandstone,
+        Rock::TiltedSandstone,
+        Rock::TiltedBasalt,
+        Rock::Schist,
+        Rock::Granite,
+    ];
+
+    /// The rock's properties, from `data/rocks.toml`.
+    pub fn props(self) -> &'static Props {
+        static TABLE: std::sync::OnceLock<Vec<Props>> = std::sync::OnceLock::new();
+        let t = TABLE.get_or_init(|| {
+            let file: RockFile = toml::from_str(include_str!("../../data/rocks.toml")).expect("data/rocks.toml parses");
+            Rock::ALL
+                .iter()
+                .map(|r| {
+                    let name = format!("{r:?}");
+                    let e = file.rock.iter().find(|e| e.name == name).unwrap_or_else(|| panic!("data/rocks.toml has no {name}"));
+                    Props {
+                        k: e.k,
+                        sc: e.sc,
+                        retreat: e.retreat,
+                        d: e.d,
+                        col: e.comp.colour(),
+                        weathering: e.weathering,
+                        yield_: e.yield_,
+                        grain: e.grain,
+                        roughness: e.roughness.max(0.5),
+                        comp: e.comp,
+                    }
+                })
+                .collect()
+        });
+        &t[self as usize]
     }
 }
 
