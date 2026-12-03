@@ -51,7 +51,8 @@ Commit messages carry the detail; design and plans are in `docs/`.
   Not yet: per-material roughness, and materials tilting the light.
   Kilometre-wide crack polygons on mountains, and lost ridges, were fixed
   in 599f074: cracks and salt rims are now about 100 m, only on flat, dry,
-  fine-grained ground, and the ridges are back.
+  fine-grained ground, and the ridges are back. Crests were then made
+  crisper and the feldspar mottle quieter in 2af9df4.
 - **Life you can see:** plankton blooms, forest canopy and night lights.
   Land plants take the colour of the lineages living there.
 - **Scattering atmosphere,** wind-driven waves, weather from the climate,
