@@ -424,6 +424,17 @@ basalt"). The legend gains material swatches.
 - **Fractal LOD:** the same `fbm_d` drives displaced octaves there and
   normal-only octaves here. Band edges must agree, so detail hands over
   between tiles and the bump without a pop.
+- **Patch overlay** (planetsim-24's proposal, `docs/patch-overlay.md`,
+  awaiting the owner; agreed between the sessions 2026-12-03):
+  - if adopted, the focus patch draws through the globe's near-field shader
+    and `patch.wesl` goes away;
+  - the patch bakes the same inputs as §2: words A–C (minerals, fe/ox,
+    corg, regolith cover, wetness, grain) as fractions, not top-1 ids,
+    plus ridge and rockiness from word D, with age 0 since real heights
+    carry the rest;
+  - the globe colour is the albedo anchor, and plants stay separate.
+
+  One vocabulary for globe and patch; neither side changes it alone.
 - **Procedural vegetation:** on vegetated cells, this plan's layers are the
   ground under the plants. Canopy and grass own the visible colour by
   cover, as `life.x/y` do now.
