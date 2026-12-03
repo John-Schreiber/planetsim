@@ -23,6 +23,9 @@ pub(crate) struct Globe {
     /// Latest cell elevation and sea level (camera ground, flow particles).
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
+    /// Latest terrain colours per cell (linear), kept while another layer
+    /// shows (the focus patch's ground colour).
+    pub(crate) terrain_colors: Vec<[f32; 3]>,
     /// Relief exaggeration currently shown.
     pub(crate) shown_exaggeration: f32,
     pub(crate) topology: sim::mesh::Mesh,
@@ -199,5 +202,8 @@ pub(crate) fn apply_frame(
     fauna.set_spots(std::mem::take(&mut frame.fauna));
     globe.elevation = std::mem::take(&mut p.elevation);
     globe.sea_level = p.sea_level;
+    if let Some(c) = p.terrain_colors.take() {
+        globe.terrain_colors = c;
+    }
     latest.0 = Some(p.frame);
 }

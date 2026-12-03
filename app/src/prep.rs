@@ -31,6 +31,9 @@ pub(crate) struct Prepared {
     /// Per cell, for the camera and flow particles.
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
+    /// Per cell, the terrain colours (linear) as the globe draws them;
+    /// None on other layers.
+    pub(crate) terrain_colors: Option<Vec<[f32; 3]>>,
 }
 
 /// Shared between the render thread and the prep and smoother threads.
@@ -228,6 +231,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
             *e += (g - *e) * if g > *e { up } else { down };
         }
     }
+    let terrain_colors = (frame.layer == Layer::Terrain).then(|| linear.clone());
     let above: Vec<f32> = elev.iter().map(|&h| h - sea).collect();
     let land: Vec<f32> = above.iter().map(|&x| x.max(0.0)).collect();
     let grad = land_gradient(topo, &land);
@@ -235,5 +239,5 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
     let life = std::mem::take(&mut frame.life_cells);
     let climate = std::mem::take(&mut frame.climate_cells);
     let cells = pack_cells(&above, &grad, &linear, glow_env, &coast, &life, &climate);
-    Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea }
+    Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea, terrain_colors }
 }

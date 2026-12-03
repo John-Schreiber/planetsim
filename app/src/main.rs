@@ -304,6 +304,7 @@ fn setup(
         radius_m: 6.371e6,
         elevation: Vec::new(),
         sea_level: 0.0,
+        terrain_colors: Vec::new(),
         shown_exaggeration: 0.0,
         refined,
         cells,

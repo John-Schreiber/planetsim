@@ -102,11 +102,13 @@ pub(crate) struct Focus {
     /// on an active margin; the patch starts from what was on screen.
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
+    /// Terrain colours on screen (linear), for the patch's ground colour.
+    pub(crate) colors: Vec<[f32; 3]>,
 }
 
 impl Focus {
     pub(crate) fn at(at: [f64; 3], globe: &crate::globe::Globe) -> Focus {
-        Focus { at, elevation: globe.elevation.clone(), sea_level: globe.sea_level }
+        Focus { at, elevation: globe.elevation.clone(), sea_level: globe.sea_level, colors: globe.terrain_colors.clone() }
     }
 }
 
@@ -266,7 +268,12 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<[f32; 3]
     let half = 0.5 * n as f64 * p.g.dx;
     let min_wavelength = detail_min_wavelength(p.g.dx, radius);
     let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-    let colours: Vec<[f32; 3]> = sim::render::cell_colors(w, sim::render::Layer::Terrain).into_iter().map(|c| c.map(lin)).collect();
+    // The colours on screen (see `Focus`), else the live world's.
+    let colours: Vec<[f32; 3]> = if focus.colors.len() == w.elevation.len() {
+        focus.colors.clone()
+    } else {
+        sim::render::cell_colors(w, sim::render::Layer::Terrain).into_iter().map(|c| c.map(lin)).collect()
+    };
     #[allow(clippy::type_complexity)]
     let (add, (ground, start)): (Vec<f64>, (Vec<[f32; 3]>, Vec<f64>)) = (0..n * n)
         .into_par_iter()
