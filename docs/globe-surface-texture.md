@@ -10,6 +10,20 @@ built on branch `surface3`: `ground_detail` and `fbm_recipe` in
   the recipe (word D);
 - GPU cost unmeasured.
 
+Phase 4 (lighting) started on branch `surface4`: `brdf.wgsl`, shared code
+prepended to the globe shader like `noise.wgsl`. It brings:
+- GGX, Smith and Schlick specular;
+- Burley diffuse on land;
+- the opposition surge on dry regolith;
+- hemisphere ambient plus a little daytime skylight, shaded by cavity;
+- a Toksvig term for unresolved bumps;
+- per-material roughness, never below 0.5;
+- faint glints hashed per ~100 m cell, on snow and on schist;
+- GGX water glint.
+
+Not yet: the patch shader on the same module (planetsim-24's, and the
+overlay may replace it).
+
 Owner decisions (2026-12-03):
 - **Q1, noise flavour:** don't choose up front. Evaluate the candidates
   side by side first (`cargo ex noise_eval`; results in "Noise

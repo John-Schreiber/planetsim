@@ -22,12 +22,15 @@ pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_ha
 /// The focus patch's fragment shader (WESL, for Bevy's vertex output).
 pub const PATCH_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8f3a2c61-5d4e-4b7a-9e21-0c6d3f8a1b57");
 const NOISE_WGSL: &str = include_str!("../assets/shaders/noise.wgsl");
+/// The shared lighting model (docs/globe-surface-texture.md §4).
+const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
     for (handle, body, path) in [
         (GLOBE_SHADER, include_str!("../assets/shaders/globe.wgsl"), "shaders/globe.wgsl"),
     ] {
         let _ = shaders.insert(&handle, bevy::shader::Shader::from_wgsl(format!("{NOISE_WGSL}
+{BRDF_WGSL}
 {body}"), path));
     }
     let _ = shaders.insert(

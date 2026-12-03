@@ -538,6 +538,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var base = in.color.rgb;
     var n = n0;
     var spec = 0.0;
+    // Lighting inputs set below (brdf.wgsl): land roughness (perceptual,
+    // ≥ 0.5: the owner's low sheen), unresolved bump variance, cavity
+    // (darkens the sky light in hollows), opposition surge strength, and
+    // where faint glints may show (snow, mica in schist).
+    var rough_l = 0.85;
+    var extra_a2 = 0.0;
+    var cavity = 1.0;
+    var surge = 0.0;
+    var glint = 0.0;
     // Coast type near the shore (simulation): sand, rock, mud and silt, ice.
     let sand = in.coast_a.x;
     let rock = in.coast_a.y;
@@ -565,6 +574,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
         n = normalize(n0 - slope_vec);
         let steep = clamp(length(slope_vec) * 2.5, 0.0, 1.0);
+        // Hollows of the relief catch less sky.
+        cavity = clamp(0.85 + 0.35 * h0, 0.6, 1.0);
+        // Relief finer than the pixel widens the highlight (Toksvig).
+        extra_a2 = 0.15 * clamp(rough, 0.0, 2.0) * (1.0 - band(6000.0, footprint));
 
         if (terrain) {
             // The shore fringe (within ~70 m of sea level) takes the coast
@@ -603,6 +616,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let snow_line = 0.62 + 0.08 * fbm(up, 90.0, footprint, 0.0);
             let snow = smoothstep(snow_line, snow_line + 0.05, height + 0.04 * h0) * (1.0 - 0.6 * steep);
             base = mix(base, vec3<f32>(0.85, 0.87, 0.9), snow);
+
+            // Roughness by what the ground is made of (§3 table): sand
+            // 0.9, feldspar 0.75, clay 0.85, limestone 0.65, basalt 0.7,
+            // salt 0.7; wet ground smoother, coarse ground rougher, plants
+            // matte. Never below 0.5 (low sheen).
+            let ga = in.ground_a;
+            let gb = in.ground_b;
+            let gc = in.ground_c;
+            let fs = ga.x + ga.y + ga.z + ga.w + gb.x + gb.y;
+            let mr = select(0.85, (0.9 * ga.x + 0.75 * ga.y + 0.85 * ga.z + 0.65 * ga.w + 0.7 * gb.x + 0.7 * gb.y) / max(fs, 1e-3), fs > 0.1);
+            rough_l = mix(mr - 0.15 * gc.z + 0.1 * gc.w, 0.9, clamp(in.life.x, 0.0, 1.0));
+            rough_l = max(mix(rough_l, 0.55, snow), 0.5);
+            // Dry, loose regolith shows the opposition surge.
+            surge = gc.y * (1.0 - gc.z) * (1.0 - snow) * bare;
+            // Glints: snow crystals, and mica in schist (mountain belts on
+            // bare rock).
+            glint = max(snow, in.ground_d.x * in.ground_d.y * (1.0 - gc.y));
         }
     } else {
         if (terrain) {
@@ -674,14 +704,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Calm air, gentle swell; gales, steep seas.
         let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
         n = normalize(n0 + (tw1 * slope.x + tw2 * slope.y) * 0.045 * sea_state);
-        let hv = normalize(s + v);
         let fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        let ndh = max(dot(n, hv), 0.0);
         // Calm water: a tight bright glint; from afar: a broad, dimmer
-        // patch, like sunglint in photos from orbit.
+        // patch, like sunglint in photos from orbit. GGX (brdf.wgsl) with
+        // F0 0.02; waves too small for the pixel widen the lobe.
         let choppy = rough * clamp(speed / 10.0, 0.15, 1.0);
-        let tight = mix(900.0, 45.0, choppy);
-        spec = pow(ndh, tight) * mix(0.5, 0.09, choppy) + pow(ndh, 40.0) * 0.04 + fres * 0.12 * max(dot(up, s), 0.0);
+        let rough_w = mix(0.18, 0.5, choppy);
+        spec = 0.25 * brdf_specular(n, v, s, rough_w, 0.02, 0.02 * rough * sea_state) + fres * 0.12 * max(dot(up, s), 0.0);
         // Whitecaps in strong wind: streaks of foam up close, a paler sea
         // from afar.
         let gale = smoothstep(9.0, 18.0, speed);
@@ -695,12 +724,47 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         base += fres * vec3<f32>(0.06, 0.12, 0.22) * smoothstep(-0.05, 0.3, dot(up, s));
     }
 
-    let lambert = max(dot(n, s), 0.0);
+    let ndl = max(dot(n, s), 0.0);
     // Soften the terminator a little: light wraps where the air scatters.
+    // It applies to diffuse and specular alike.
     let wrap = clamp((dot(up, s) + 0.08) / 1.08, 0.0, 1.0);
-    let light = g.camera.w + g.sun.w * lambert * smoothstep(0.0, 0.15, wrap);
+    let day = smoothstep(0.0, 0.15, wrap);
+    var diffuse = ndl;
+    if (land && terrain) {
+        // Rough ground: Burley diffuse (flatter under a high sun, no
+        // plastic look) and the opposition surge. Not on the flat map,
+        // where the view angle means nothing.
+        // Bump normals can face away from a grazing view at the horizon;
+        // keep n·v off zero there so the retro-reflection can't blow up.
+        let ndv = max(dot(n, v), 0.2);
+        let ldh = max(dot(s, normalize(s + v)), 0.0);
+        let burley = mix(1.0, brdf_burley(ndl, ndv, ldh, rough_l), 0.6);
+        let rough_diffuse = burley * brdf_opposition(v, s, surge);
+        diffuse = ndl * mix(rough_diffuse, 1.0, map);
+        // A faint dielectric sheen (F0 0.04).
+        spec = brdf_specular(n, v, s, rough_l, 0.04, extra_a2);
+        // Glints: rare, faint, fixed per ~100 m cell (never per frame, so
+        // they can't flicker), and only where that cell is near the pixel.
+        if (glint > 0.0) {
+            let cell = vec3<i32>(floor(up * 63710.0));
+            let hsh = hash(cell);
+            let near = band(63710.0, footprint);
+            if (hsh > 0.996 && near > 0.0) {
+                let jitter = normalize(n + 0.25 * (vec3<f32>(hash(cell + vec3<i32>(1, 0, 0)), hash(cell + vec3<i32>(0, 1, 0)), hash(cell + vec3<i32>(0, 0, 1))) - 0.5));
+                spec += glint * near * 0.4 * pow(max(dot(jitter, normalize(s + v)), 0.0), 400.0);
+            }
+        }
+    }
+    // Ambient: hemisphere sky and ground bounce (at least the old flat
+    // ambient where facing up), plus a little daytime skylight that the
+    // relief's hollows shade.
+    let sky_fill = g.sun.w * 0.03 * smoothstep(-0.1, 0.3, dot(up, s)) * cavity * (0.5 + 0.5 * dot(n, up));
+    let ambient = brdf_hemisphere(n, up, base, g.camera.w) + sky_fill * vec3<f32>(0.85, 0.92, 1.05) * select(0.0, 1.0, land);
+    let light = ambient + vec3<f32>(g.sun.w * diffuse * day);
+    // Never NaN or runaway at grazing angles (a black or white speck).
+    spec = select(clamp(spec, 0.0, 8.0), 0.0, spec != spec);
     // No sun glint on the flat map: the view angle means nothing there.
-    var rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * (1.0 - map) * g.sun.w * step(0.0, dot(up, s));
+    var rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * (1.0 - map) * g.sun.w * day;
 
     // Volcanic glow on the night side: arc volcanoes, hotspots, flood
     // basalts and fresh impact melt. Noise breaks cell-shaped patches into
