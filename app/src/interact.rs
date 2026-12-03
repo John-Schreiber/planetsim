@@ -590,7 +590,11 @@ pub(crate) fn demo(
                 // The highest land: mountains, where detail shows best.
                 let t = &globe.topology;
                 let sea = globe.sea_level;
-                let best = (0..t.len().min(globe.elevation.len())).filter(|&i| globe.elevation[i] > sea).max_by(|&a, &b| globe.elevation[a].total_cmp(&globe.elevation[b]));
+                // PLANETSIM_DEMO_SITE=tropics: the highest land within 25°
+                // of the equator, mostly below the snow, to see rock colours.
+                let tropics = std::env::var("PLANETSIM_DEMO_SITE").is_ok_and(|v| v == "tropics");
+                let warm = |i: usize| !tropics || crate::to_bevy(t.pos[i]).normalize().y.abs() < 0.42;
+                let best = (0..t.len().min(globe.elevation.len())).filter(|&i| globe.elevation[i] > sea && warm(i)).max_by(|&a, &b| globe.elevation[a].total_cmp(&globe.elevation[b]));
                 if let Some(i) = best {
                     *inspected = Some(crate::to_bevy(t.pos[i]).normalize());
                 }
