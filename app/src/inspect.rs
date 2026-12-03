@@ -112,17 +112,16 @@ pub(crate) struct SpeciesButton;
 #[derive(Resource, Default)]
 pub(crate) struct Inspecting(pub(crate) Option<Vec3>);
 
-/// The panel sits in the right column under LIFE, in place of EVENTS
-/// while open (`ui::update_ui` hides those).
-pub(crate) fn spawn_inspect_panel(
-    mut commands: Commands,
-    fonts: Res<crate::ui::UiFonts>,
-    column: Query<Entity, With<crate::ui::RightColumn>>,
-) {
+/// The panel is a window in the right column under LIFE, in place of
+/// EVENTS while open (`ui::update_ui` hides those).
+pub(crate) fn spawn_inspect_panel(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     use crate::ui::{bright, fg, line, panel_bg};
-    let Ok(column) = column.single() else { return };
     commands
-        .spawn((InspectPanel, Hovered::default(), Node { width: Val::Px(420.0), display: Display::None, ..default() }, ChildOf(column)))
+        .spawn((
+            InspectPanel,
+            crate::windows::Win::new(crate::windows::Dock::Right, 2),
+            Node { width: Val::Px(420.0), display: Display::None, ..default() },
+        ))
         .with_children(|root| {
             root.spawn((
                 Node {
@@ -138,11 +137,12 @@ pub(crate) fn spawn_inspect_panel(
                 BorderColor::all(line()),
             ))
             .with_children(|p| {
-                p.spawn((
-                    Text::new("PLACE   (Esc closes)"),
+                crate::windows::title_bar(
+                    p,
+                    "PLACE   (Esc closes)",
                     TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                    TextColor(bright()),
-                ));
+                    bright(),
+                );
                 p.spawn((
                     InspectText,
                     Text::new(""),
@@ -185,7 +185,7 @@ pub(crate) fn inspect_controls(
     {
         pick = Some(hit.0);
     }
-    if keys.just_pressed(KeyCode::Escape) && !crate::lore::card_open() {
+    if keys.just_pressed(KeyCode::Escape) && !crate::guide::card_open() {
         pick = Some(None);
     }
     if let Some(h) = pick {

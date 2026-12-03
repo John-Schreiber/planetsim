@@ -36,6 +36,7 @@ mod effects;
 mod fauna;
 mod fan;
 mod globe;
+mod guide;
 mod hud;
 mod mapview;
 mod inspect;
@@ -57,6 +58,7 @@ mod refine;
 mod sky;
 mod tree;
 mod ui;
+mod windows;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
 use effects::{AtmosphereMaterial, FlowField, FlowMode, GlobeMaterial};
 use globe::{Globe, PrepLinkRes, apply_frame, reshape_globe};
@@ -92,6 +94,7 @@ Environment:
   PLANETSIM_NOVSYNC=1   render without vsync (profiling)
   PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)
   PLANETSIM_MAP=1       start on the flat map (M toggles it)
+  PLANETSIM_WINDOW=WxH  open the window at this size (e.g. 2560x1440)
   PLANETSIM_DEMO=1      try the player's tools at the screen centre, save
                         screenshots to out/demo-*.png, then quit";
 
@@ -151,6 +154,10 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "planetsim".into(),
+                resolution: std::env::var("PLANETSIM_WINDOW")
+                    .ok()
+                    .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))))
+                    .map_or_else(Default::default, |(w, h)| bevy::window::WindowResolution::new(w, h)),
                 // PLANETSIM_NOVSYNC=1 renders as fast as possible (for profiling).
                 present_mode: if std::env::var_os("PLANETSIM_NOVSYNC").is_some() {
                     bevy::window::PresentMode::AutoNoVsync
@@ -185,6 +192,8 @@ fn main() {
         .init_resource::<interact::Interact>()
         .init_resource::<inspect::Inspecting>()
         .init_resource::<lore::TreeLayout>()
+        .init_resource::<guide::Book>()
+        .add_plugins(windows::WindowsPlugin)
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
@@ -194,7 +203,7 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
-        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, lore::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
+        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
         .add_systems(
             Update,
             (
@@ -212,7 +221,8 @@ fn main() {
                     interact::update_shader,
                     interact::draw_bolides,
                     interact::update_tool_panel,
-                    lore::update_card,
+                    guide::update_card,
+                    guide::hover_links,
                     inspect::update_inspect_panel,
                     inspect::draw_marker,
                     rivers::draw_rivers,

@@ -493,6 +493,8 @@ const DEMO: &[(f32, &str)] = &[
     (54.5, "shot"),
     (55.0, "guide"),
     (57.0, "shot"),
+    (57.2, "species"),
+    (57.8, "shot"),
     (58.0, "zoom"),
     (62.0, "focus"),
     (66.0, "shot"),
@@ -582,7 +584,7 @@ pub(crate) fn demo(
                 // Lit from over the shoulder, whatever the hour there.
                 day.on = false;
                 let _ = link.tx.send(Command::Layer(sim::render::Layer::Terrain));
-                if let Ok(mut g) = crate::lore::GUIDE.lock() {
+                if let Ok(mut g) = crate::guide::GUIDE.lock() {
                     *g = None;
                 }
             }
@@ -605,6 +607,9 @@ pub(crate) fn demo(
             "focus" => {
                 // Where the camera looks, as the real trigger does.
                 let _ = link.tx.send(Command::FocusPatch(Some(h.dir)));
+            }
+            "species" => {
+                let _ = link.tx.send(Command::Page(sim::encyclopedia::Topic::Species));
             }
             "guide" => {
                 let lead = crate::inspect::INSPECTED.lock().ok().and_then(|p| p.as_ref().and_then(|p| p.species.first().map(|s| s.0)));
@@ -655,7 +660,7 @@ pub(crate) struct ToolText;
 pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     use crate::ui::{bright, fg, line, panel_bg};
     commands
-        .spawn(Node { position_type: PositionType::Absolute, bottom: Val::Px(96.0), left: Val::Px(10.0), ..default() })
+        .spawn((crate::windows::Win::new(crate::windows::Dock::BottomLeft, 0), Node::default()))
         .with_children(|root| {
             root.spawn((
                 Node {
@@ -670,11 +675,12 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
                 BorderColor::all(line()),
             ))
             .with_children(|p| {
-                p.spawn((
-                    Text::new("TOOL"),
+                crate::windows::title_bar(
+                    p,
+                    "TOOL",
                     TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                    TextColor(bright()),
-                ));
+                    bright(),
+                );
                 p.spawn((
                     ToolText,
                     Text::new(""),

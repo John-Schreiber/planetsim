@@ -47,8 +47,10 @@ pub(crate) enum Command {
     Drop,
     /// Describe a place in the inspect panel (None closes it).
     Inspect(Option<[f64; 3]>),
-    /// Open the field-guide card of the lineage at this tree node.
+    /// Open the field-guide page of the lineage at this tree node.
     FieldGuide(u32),
+    /// Open a field-guide page (`guide.rs`).
+    Page(sim::encyclopedia::Topic),
     /// Cut a focus patch at a place (None: drop it; `patchview.rs`).
     FocusPatch(Option<[f64; 3]>),
     /// Cycle the starting biosphere and start a new planet.
@@ -584,15 +586,20 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             }
                         },
                         Command::FocusPatch(at) => crate::patchview::request(Some(&world), at),
-                        Command::FieldGuide(node) => {
+                        Command::FieldGuide(_) | Command::Page(_) => {
+                            let topic = match cmd {
+                                Command::FieldGuide(node) => sim::encyclopedia::Topic::Lineage(node),
+                                Command::Page(t) => t,
+                                _ => unreachable!(),
+                            };
                             guide_version += 1;
-                            match crate::lore::build_guide(&world, node, guide_version) {
+                            match crate::guide::build_page(&world, topic, guide_version) {
                                 Some(g) => {
-                                    if let Ok(mut slot) = crate::lore::GUIDE.lock() {
+                                    if let Ok(mut slot) = crate::guide::GUIDE.lock() {
                                         *slot = Some(g);
                                     }
                                 }
-                                None => notify(&mut notices, "that lineage has died out".into()),
+                                None => notify(&mut notices, "nothing in the field guide on that".into()),
                             }
                         }
                         Command::Inspect(pos) => {

@@ -6,6 +6,9 @@
 //!   right        Life (lineages, biomass, gases, most abundant) and Events
 //!   bottom       key help (H hides it)
 //!   bottom right tree of life (Tab shows it)
+//!
+//! Each panel is a window (`windows.rs`): drag it by its title, double-click
+//! the title to send it home; windows never overlap.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -15,7 +18,7 @@ use sim::evolution::EventKind;
 use crate::simthread::Frame;
 
 // Phosphor Amber (C:\Users\bzbb4\phosphor_themes\palettes.json).
-fn hex(rgb: u32) -> Color {
+pub(crate) fn hex(rgb: u32) -> Color {
     Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 pub(crate) fn panel_bg() -> Color {
@@ -115,14 +118,9 @@ pub struct KnobsPanel;
 #[derive(Component)]
 pub struct TreePanel;
 
-/// Hidden while the tree is open (they share the right side).
+/// Hidden while a place is inspected (the inspect panel takes its turn).
 #[derive(Component)]
 pub struct EventsPanel;
-
-/// The right-hand column of panels (life, events; the inspect panel joins
-/// it, see `inspect.rs`).
-#[derive(Component)]
-pub struct RightColumn;
 
 pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, mut images: ResMut<Assets<Image>>) {
     // Built into the binary, so the exe runs from anywhere.
@@ -158,140 +156,88 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
             BorderColor::all(line()),
         )
     };
-    let heading = |text: &str| {
-        (
-            Text::new(text.to_string()),
-            TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-            TextColor(bright()),
-        )
-    };
     let body = |b: Body| (b, Text::new(""), TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() }, TextColor(fg()));
 
-    // Time bar, top centre.
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(8.0),
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
-        .with_children(|root| {
-            root.spawn(panel(700.0)).with_children(|p| {
-                p.spawn(body(Body::TimeBar));
-            });
+    use crate::windows::{Dock, Win, handle, title_bar};
+    let title_font = TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() };
+    // A window with a draggable title.
+    let mut window = |dock: Dock, order: u8, width: f32, title: &str, fill: &dyn Fn(&mut ChildSpawnerCommands)| -> Entity {
+        let mut e = commands.spawn((Win::new(dock, order), panel(width)));
+        e.with_children(|p| {
+            if !title.is_empty() {
+                title_bar(p, title, title_font.clone(), bright());
+            }
+            fill(p);
         });
+        if title.is_empty() {
+            // Title-less bars drag by their whole body.
+            handle(&mut e);
+        }
+        e.id()
+    };
+
+    // Time bar, top centre.
+    window(Dock::Top, 0, 700.0, "", &|p| {
+        p.spawn(body(Body::TimeBar));
+    });
 
     // Left column.
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(64.0),
-            left: Val::Px(10.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(8.0),
-            ..default()
-        })
-        .with_children(|col| {
-            col.spawn(panel(350.0)).with_children(|p| {
-                p.spawn(heading("PLANET"));
-                p.spawn(body(Body::Planet));
+    window(Dock::Left, 0, 350.0, "PLANET", &|p| {
+        p.spawn(body(Body::Planet));
+    });
+    window(Dock::Left, 1, 350.0 + 120.0, "FORECAST", &|p| {
+        p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
+            row.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(150.0), ..default() }).with_children(|labels| {
+                for k in 0..crate::fan::ROWS.len() {
+                    labels
+                        .spawn(Node { height: Val::Px(crate::fan::ROW_H as f32), ..default() })
+                        .with_children(|cell| {
+                            cell.spawn(body(Body::FanRow(k as u8)));
+                        });
+                }
             });
-            col.spawn(panel(350.0 + 120.0)).with_children(|p| {
-                p.spawn(heading("FORECAST"));
-                p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
-                    row.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(150.0), ..default() }).with_children(|labels| {
-                        for k in 0..crate::fan::ROWS.len() {
-                            labels
-                                .spawn(Node { height: Val::Px(crate::fan::ROW_H as f32), ..default() })
-                                .with_children(|cell| {
-                                    cell.spawn(body(Body::FanRow(k as u8)));
-                                });
-                        }
-                    });
-                    row.spawn((
-                        ImageNode::new(fan_image.clone()),
-                        Node {
-                            width: Val::Px(crate::fan::FAN_W as f32),
-                            height: Val::Px(crate::fan::FAN_H as f32),
-                            ..default()
-                        },
-                    ));
-                });
-                p.spawn(body(Body::FanStatus));
-            });
-            col.spawn((KnobsPanel, panel(350.0))).with_children(|p| {
-                p.spawn(heading("KNOBS"));
-                p.spawn(body(Body::Knobs));
-            });
+            row.spawn((
+                ImageNode::new(fan_image.clone()),
+                Node {
+                    width: Val::Px(crate::fan::FAN_W as f32),
+                    height: Val::Px(crate::fan::FAN_H as f32),
+                    ..default()
+                },
+            ));
         });
+        p.spawn(body(Body::FanStatus));
+    });
+    let knobs = window(Dock::Left, 2, 350.0, "KNOBS", &|p| {
+        p.spawn(body(Body::Knobs));
+    });
 
-    // Right column.
-    commands
-        .spawn((
-            RightColumn,
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(64.0),
-                right: Val::Px(10.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                ..default()
-            },
-        ))
-        .with_children(|col| {
-            col.spawn(panel(420.0)).with_children(|p| {
-                p.spawn(heading("LIFE"));
-                p.spawn(body(Body::Life));
-            });
-            col.spawn((EventsPanel, panel(420.0))).with_children(|p| {
-                p.spawn(heading("EVENTS"));
-                p.spawn(body(Body::Events));
-            });
-        });
+    // Right column (the inspect panel joins it, see `inspect.rs`).
+    window(Dock::Right, 0, 420.0, "LIFE", &|p| {
+        p.spawn(body(Body::Life));
+    });
+    let events = window(Dock::Right, 1, 420.0, "EVENTS", &|p| {
+        p.spawn(body(Body::Events));
+    });
 
     // Tree of life, bottom right (Tab).
-    commands
-        .spawn((
-            TreePanel,
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: Val::Px(44.0),
-                right: Val::Px(10.0),
-                display: Display::None,
-                ..default()
-            },
-        ))
-        .with_children(|root| {
-            root.spawn(panel(TREE_W as f32 + 22.0)).with_children(|p| {
-                p.spawn(heading("TREE OF LIFE"));
-                p.spawn((
-                    crate::lore::TreeImage,
-                    bevy::picking::hover::Hovered::default(),
-                    ImageNode::new(tree_image.clone()),
-                    Node { width: Val::Px(TREE_W as f32), height: Val::Px(TREE_H as f32), ..default() },
-                ));
-                p.spawn(body(Body::TreeAxis));
-            });
-        });
+    let tree = window(Dock::BottomRight, 0, TREE_W as f32 + 22.0, "TREE OF LIFE", &|p| {
+        p.spawn((
+            crate::lore::TreeImage,
+            bevy::picking::hover::Hovered::default(),
+            ImageNode::new(tree_image.clone()),
+            Node { width: Val::Px(TREE_W as f32), height: Val::Px(TREE_H as f32), ..default() },
+        ));
+        p.spawn(body(Body::TreeAxis));
+    });
 
     // Key help, bottom (H).
-    commands
-        .spawn((
-            HelpPanel,
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: Val::Px(8.0),
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-        ))
-        .with_children(|root| {
-            root.spawn(panel(1180.0)).with_children(|p| {
-                p.spawn(body(Body::Help));
-            });
-        });
+    let help = window(Dock::Bottom, 0, 1180.0, "", &|p| {
+        p.spawn(body(Body::Help));
+    });
+    commands.entity(knobs).insert(KnobsPanel);
+    commands.entity(events).insert(EventsPanel);
+    commands.entity(tree).insert(TreePanel);
+    commands.entity(help).insert(HelpPanel);
 
     commands.insert_resource(UiState { help: true, tree: false, knobs: false, tree_image, fan_image });
     commands.insert_resource(fonts);
@@ -360,9 +306,9 @@ pub fn update_ui(
         n.display = if state.knobs { Display::Flex } else { Display::None };
     }
     if let Ok(mut n) = events.single_mut() {
-        // The tree, or a place being inspected, takes the events' room.
+        // A place being inspected takes the events' turn in the column.
         let inspecting = crate::inspect::INSPECTED.lock().is_ok_and(|t| t.is_some());
-        n.display = if state.tree || inspecting { Display::None } else { Display::Flex };
+        n.display = if inspecting { Display::None } else { Display::Flex };
     }
     if let Ok(mut n) = help.single_mut() {
         n.display = if state.help { Display::Flex } else { Display::None };

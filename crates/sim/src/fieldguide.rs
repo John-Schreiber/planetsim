@@ -11,7 +11,8 @@
 
 use crate::dmath::DetMath;
 use crate::evolution::innov::*;
-use crate::evolution::{Energy, Evolution, Habitat, Lineage, ROOT, Rank, article};
+use crate::encyclopedia::{Rich, Style, Topic, list, trait_link, word_link};
+use crate::evolution::{Energy, Evolution, Habitat, Lineage, ROOT, article};
 use crate::names::{self, Gender, Group, View};
 use crate::rng::Rng;
 
@@ -78,7 +79,7 @@ fn mass_words(log_kg: f64) -> String {
 }
 
 /// "a, b and c".
-fn list(items: &[String]) -> String {
+fn plain_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [a] => a.clone(),
@@ -106,31 +107,44 @@ fn band(z: f64, sea: bool) -> &'static str {
     }
 }
 
+/// A lineage's entry as linked text (`encyclopedia.rs`): the same words as
+/// `Entry`, with names, traits and descriptive words as links.
+#[derive(Clone, Debug, Default)]
+pub struct RichEntry {
+    pub taxonomy: Rich,
+    pub appearance: Rich,
+    pub range: Rich,
+    pub ecology: Rich,
+    pub history: Rich,
+    pub etymology: Rich,
+    pub diagnosis: Rich,
+}
+
 impl Evolution {
     /// The field-guide entry for living lineage `l`.
     pub fn field_guide(&self, l: &Lineage) -> Entry {
+        let r = self.field_guide_rich(l);
+        Entry {
+            name: l.name.clone(),
+            taxonomy: r.taxonomy.plain(),
+            appearance: r.appearance.plain(),
+            range: r.range.plain(),
+            ecology: r.ecology.plain(),
+            history: r.history.plain(),
+            etymology: r.etymology.plain(),
+            diagnosis: r.diagnosis.plain(),
+        }
+    }
+
+    /// The entry for living lineage `l` as linked text.
+    pub fn field_guide_rich(&self, l: &Lineage) -> RichEntry {
         let v = View::of(l);
         let mut rng = Rng::new(self.name_style ^ (l.node as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let genus = &self.taxa[l.genus as usize];
-        let taxonomy = [Rank::Class, Rank::Order, Rank::Family]
-            .iter()
-            .map(|&r| self.taxon_at(l.genus, r))
-            .filter(|&t| self.taxa[t as usize].rank != Rank::Genus)
-            .fold(Vec::<u32>::new(), |mut acc, t| {
-                if !acc.contains(&t) {
-                    acc.push(t);
-                }
-                acc
-            })
-            .iter()
-            .map(|&t| self.taxa[t as usize].name.clone())
-            .collect::<Vec<_>>()
-            .join(" › ");
-        Entry {
-            name: l.name.clone(),
-            taxonomy,
+        RichEntry {
+            taxonomy: self.taxonomy_rich(l.genus),
             appearance: self.guide_appearance(l, &v, &mut rng),
-            range: self.guide_range(l),
+            range: Rich::text(self.guide_range(l)),
             ecology: self.guide_ecology(l),
             history: self.guide_history(l),
             etymology: self.guide_etymology(l, genus.etymology.as_str()),
@@ -138,23 +152,36 @@ impl Evolution {
         }
     }
 
-    fn guide_appearance(&self, l: &Lineage, v: &View, rng: &mut Rng) -> String {
-        let word = |g: Group, rng: &mut Rng| names::word(g, v, rng).map(|a| a.english().to_string());
+    fn guide_appearance(&self, l: &Lineage, v: &View, rng: &mut Rng) -> Rich {
+        let word = |g: Group, rng: &mut Rng| names::word(g, v, rng);
         let body = l.body(&self.attractors);
-        let size = word(Group::Size, rng).unwrap_or_else(|| "small".into());
+        let size = word(Group::Size, rng);
+        let size_text = size.map_or_else(|| "small".to_string(), |a| a.english().to_string());
         let texture = word(Group::Texture, rng);
         let shape = word(Group::Shape, rng);
         let colour = word(Group::Colour, rng);
-        let mut s = format!("{} {size} {body}", capitalize(article(&size)));
-        let looks: Vec<String> = [texture, shape].into_iter().flatten().collect();
+        let mut s = Rich::text(format!("{} ", capitalize(article(&size_text))));
+        match size {
+            Some(a) => {
+                s.append(word_link(a, a.english(), Style::Word));
+            }
+            None => {
+                s.push(size_text);
+            }
+        }
+        s.push(format!(" {body}"));
+        let looks: Vec<Rich> = [texture, shape].into_iter().flatten().map(|a| word_link(a, a.english(), Style::Word)).collect();
         if !looks.is_empty() {
-            s += &format!(", {}", list(&looks));
+            s.push(", ");
+            s.append(list(looks));
         }
         if let Some(c) = colour {
-            s += &format!(", {c} in colour");
+            s.push(", ");
+            s.append(word_link(c, c.english(), Style::Word));
+            s.push(" in colour");
         }
-        s += ".";
-        let parts: Vec<String> = [
+        s.push(".");
+        let parts: Vec<Rich> = [
             (HARD_PARTS, "a mineral shell"),
             (ROOTS, "roots"),
             (LIGNIN, "a woody stem"),
@@ -172,15 +199,17 @@ impl Evolution {
         ]
         .iter()
         .filter(|(k, _)| l.has(*k))
-        .map(|(_, p)| p.to_string())
+        .map(|&(k, p)| trait_link(k, p))
         .collect();
         if !parts.is_empty() {
-            s += &format!(" It has {}.", list(&parts));
+            s.push(" It has ");
+            s.append(list(parts));
+            s.push(".");
         }
         if !l.has(MULTICELLULAR) {
-            s += " Each one is a single cell; only their numbers make them visible.";
+            s.push(" Each one is a single cell; only their numbers make them visible.");
         } else {
-            s += &format!(" Adults weigh about {}.", mass_words(l.size));
+            s.push(format!(" Adults weigh about {}.", mass_words(l.size)));
         }
         s
     }
@@ -235,64 +264,72 @@ impl Evolution {
             .map(|x| x.0)
     }
 
-    fn guide_ecology(&self, l: &Lineage) -> String {
+    fn guide_ecology(&self, l: &Lineage) -> Rich {
         // Each neighbour is named once: the first relation that fits it.
         let mut named: Vec<u32> = Vec::new();
-        let mut find = |keep: &dyn Fn(&Lineage) -> bool| -> Option<&str> {
+        let mut find = |keep: &dyn Fn(&Lineage) -> bool| -> Option<Rich> {
             let o = self.guide_neighbour(l, |o| !named.contains(&o.node) && keep(o))?;
             named.push(o.node);
-            Some(o.name.as_str())
+            Some(self.lineage_link(o.node))
+        };
+        let lead = |words: &str, n: Rich| {
+            let mut r = Rich::text(words);
+            r.append(n);
+            r
         };
         let same = l.habitat;
         let mut s = match l.energy {
-            Energy::Photo => "It lives on sunlight".to_string(),
-            Energy::Chemo if l.has(METHANOGENESIS) => "It makes methane from hydrogen and carbon dioxide".into(),
-            Energy::Chemo if l.habitat == Habitat::Sea => "It lives on chemical energy from vents and rock".into(),
-            Energy::Chemo => "It lives on chemical energy from rock".into(),
+            Energy::Photo => Rich::text("It lives on sunlight"),
+            Energy::Chemo if l.has(METHANOGENESIS) => Rich::text("It makes methane from hydrogen and carbon dioxide"),
+            Energy::Chemo if l.habitat == Habitat::Sea => Rich::text("It lives on chemical energy from vents and rock"),
+            Energy::Chemo => Rich::text("It lives on chemical energy from rock"),
             Energy::Hetero => {
                 let food = if l.has(LIGNIN_DECAY) {
-                    find(&|o| o.has(LIGNIN)).map(|n| format!("It rots the wood of {n}"))
+                    find(&|o| o.has(LIGNIN)).map(|n| lead("It rots the wood of ", n))
                 } else if l.has(PREDATION) {
-                    find(&|o| o.energy == Energy::Hetero && o.habitat == same).map(|n| format!("It hunts {n}"))
+                    find(&|o| o.energy == Energy::Hetero && o.habitat == same).map(|n| lead("It hunts ", n))
                 } else {
                     None
                 };
-                food.or_else(|| {
-                    find(&|o| o.energy != Energy::Hetero && o.habitat == same).map(|n| format!("It grazes on {n}"))
-                })
-                .unwrap_or_else(|| "It feeds on whatever drifts its way".into())
+                food.or_else(|| find(&|o| o.energy != Energy::Hetero && o.habitat == same).map(|n| lead("It grazes on ", n)))
+                    .unwrap_or_else(|| Rich::text("It feeds on whatever drifts its way"))
             }
         };
-        let mut more: Vec<String> = Vec::new();
+        let mut more: Vec<Rich> = Vec::new();
         if same == Habitat::Sea
             && !l.has(HARD_PARTS)
             && let Some(n) = find(&|o| o.habitat == Habitat::Sea && o.has(HARD_PARTS))
         {
-            more.push(format!("shelters in reefs built by {n}"));
+            more.push(lead("shelters in reefs built by ", n));
         }
         if let Some(n) = find(&|o| o.energy == Energy::Hetero && o.has(PREDATION) && o.habitat == same) {
-            more.push(format!("is hunted by {n}"));
+            more.push(lead("is hunted by ", n));
         }
         if let Some(n) = find(&|o| o.energy == l.energy && o.habitat == same) {
-            more.push(format!("competes with {n}"));
+            more.push(lead("competes with ", n));
         }
         if !more.is_empty() {
-            s += &format!(", {}", list(&more));
+            s.push(", ");
+            s.append(list(more));
         }
-        s + "."
+        s.push(".");
+        s
     }
 
-    fn guide_history(&self, l: &Lineage) -> String {
+    fn guide_history(&self, l: &Lineage) -> Rich {
         let node = &self.tree[l.node as usize];
         let mut s = if node.parent == ROOT {
-            "One of this world's founding lineages.".to_string()
+            Rich::text("One of this world's founding lineages.")
         } else {
             let parent = &self.tree[node.parent as usize];
             let fate = match parent.died_myr {
                 Some(t) => format!(", which died out at {t:.1} Myr"),
                 None => String::new(),
             };
-            format!("Descended from {} at {:.1} Myr{fate}.", parent.name, node.born_myr)
+            let mut r = Rich::text("Descended from ");
+            r.append(self.lineage_link(node.parent));
+            r.push(format!(" at {:.1} Myr{fate}.", node.born_myr));
+            r
         };
         let own: Vec<String> = self
             .events
@@ -302,23 +339,27 @@ impl Evolution {
             .take(3)
             .collect();
         if !own.is_empty() {
-            s += &format!(" {}.", capitalize(&list(&own)));
+            s.push(format!(" {}.", capitalize(&plain_list(&own))));
         }
         let survived: Vec<String> =
             self.eras.iter().filter(|e| e.end_myr > node.born_myr).map(|e| format!("the end of the {}", e.name)).collect();
         if !survived.is_empty() {
-            s += &format!(" It survived {}.", list(&survived));
+            s.push(format!(" It survived {}.", plain_list(&survived)));
         }
         s
     }
 
-    fn guide_etymology(&self, l: &Lineage, genus_etym: &str) -> String {
+    fn guide_etymology(&self, l: &Lineage, genus_etym: &str) -> Rich {
         let (genus, epithet) = l.name.split_once(' ').unwrap_or((l.name.as_str(), ""));
-        let mut s = format!("{genus}: {genus_etym}.");
+        let mut s = Rich::new();
+        s.link(genus, Style::Taxon, Some(Topic::Taxon(l.genus)), Some(format!("genus {genus}")));
+        s.push(format!(": {genus_etym}."));
         if let Some(a) = names::adjective(epithet) {
-            s += &format!(" {epithet}: Latin, '{}'.", a.gloss);
+            s.push(" ");
+            s.append(word_link(a, epithet, Style::Latin));
+            s.push(format!(": Latin, '{}'.", a.gloss));
         } else if !epithet.is_empty() {
-            s += &format!(" {epithet}: a word in this world's own tongue.");
+            s.push(format!(" {epithet}: a word in this world's own tongue."));
         }
         s
     }
@@ -327,7 +368,7 @@ impl Evolution {
 /// A Latin diagnosis: a noun for the body, adjectives agreeing with it,
 /// and a margin clause in the ablative ("Testa rugosa, ovata, fusca;
 /// margine dentato.").
-fn diagnosis(v: &View, rng: &mut Rng) -> String {
+fn diagnosis(v: &View, rng: &mut Rng) -> Rich {
     let (noun, gender) = if !v.has(MULTICELLULAR) {
         ("Cellula", Gender::F)
     } else if v.has(HARD_PARTS) {
@@ -341,23 +382,33 @@ fn diagnosis(v: &View, rng: &mut Rng) -> String {
     } else {
         ("Corpus", Gender::N)
     };
-    let words: Vec<String> = [Group::Texture, Group::Shape, Group::Colour]
+    let words: Vec<(&'static names::Adj, String)> = [Group::Texture, Group::Shape, Group::Colour]
         .iter()
         .filter_map(|&g| names::word(g, v, rng))
-        .map(|a| a.form(gender).to_string())
+        .map(|a| (a, a.form(gender).to_string()))
         .fold(Vec::new(), |mut acc, w| {
-            if !acc.contains(&w) {
+            if !acc.iter().any(|x: &(&names::Adj, String)| x.1 == w.1) {
                 acc.push(w);
             }
             acc
         });
-    let mut s = format!("{noun} {}", words.join(", "));
-    if let Some(m) = names::word(Group::Shape, v, rng).and_then(|a| a.ablative_m())
-        && !words.iter().any(|w| w.starts_with(&m[..m.len().min(4)]))
-    {
-        s += &format!("; margine {m}");
+    let mut s = Rich::new();
+    s.styled(format!("{noun} "), Style::Latin);
+    for (k, (a, w)) in words.iter().enumerate() {
+        if k > 0 {
+            s.styled(", ", Style::Latin);
+        }
+        s.append(word_link(a, w.clone(), Style::Latin));
     }
-    s + "."
+    if let Some(a) = names::word(Group::Shape, v, rng)
+        && let Some(m) = a.ablative_m()
+        && !words.iter().any(|w| w.1.starts_with(&m[..m.len().min(4)]))
+    {
+        s.styled("; margine ", Style::Latin);
+        s.append(word_link(a, m, Style::Latin));
+    }
+    s.styled(".", Style::Latin);
+    s
 }
 
 #[cfg(test)]

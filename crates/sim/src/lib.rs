@@ -7,6 +7,7 @@ pub mod climate;
 pub mod climate_grid;
 pub mod coast;
 pub mod dmath;
+pub mod encyclopedia;
 pub mod erosion;
 pub mod evolution;
 pub mod fieldguide;

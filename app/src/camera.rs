@@ -82,6 +82,7 @@ pub(crate) fn orbit_camera(
     globe: Res<Globe>,
     day: Res<DayNight>,
     map: Res<crate::mapview::MapView>,
+    grab: Res<crate::windows::UiGrab>,
     mut camera: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Sun>)>,
     mut sun: Query<&mut Transform, (With<Sun>, Without<Camera3d>)>,
     // The drag's velocity (yaw, pitch per second), carried on after release.
@@ -91,7 +92,11 @@ pub(crate) fn orbit_camera(
     // Pan speed follows altitude, so a drag moves the ground under the cursor
     // about the same amount at any zoom.
     let pan = 0.005 * orbit.altitude.min(1.0).max(0.02);
-    if buttons.pressed(MouseButton::Left) || scroll.delta.y != 0.0 {
+    // A press that began on a window, or the wheel over one, belongs to the
+    // UI (`windows.rs`).
+    let dragging = buttons.pressed(MouseButton::Left) && !grab.pressed;
+    let wheel = if grab.hovering { 0.0 } else { scroll.delta.y };
+    if dragging || wheel != 0.0 {
         orbit.resetting = false;
     }
     if orbit.resetting {
@@ -102,7 +107,7 @@ pub(crate) fn orbit_camera(
             orbit.resetting = false;
         }
     }
-    if buttons.pressed(MouseButton::Left) {
+    if dragging {
         let step = Vec2::new(-motion.delta.x * pan, motion.delta.y * pan);
         orbit.yaw += step.x;
         orbit.pitch = (orbit.pitch + step.y).clamp(-1.55, 1.55);
@@ -118,9 +123,9 @@ pub(crate) fn orbit_camera(
     } else if orbit.spin && !map.on {
         orbit.yaw += dt * 0.05 * orbit.altitude.min(1.0);
     }
-    if scroll.delta.y != 0.0 {
+    if wheel != 0.0 {
         orbit.target_altitude =
-            (orbit.target_altitude * (-scroll.delta.y * 0.18).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+            (orbit.target_altitude * (-wheel * 0.18).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
     }
     // Ease toward the target in log space.
     let ease = 1.0 - (-dt * ZOOM_EASE).exp();

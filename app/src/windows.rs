@@ -1,0 +1,702 @@
+//! Movable windows that never overlap, and hover tips.
+//!
+//! Every HUD panel is a `Win`: a top-level node with a home (a dock: the
+//! left or right column, the top or bottom bar, a bottom corner, the
+//! centre) that the player can override by dragging its title bar
+//! (`TitleBar`). Double-clicking a title sends the window home.
+//!
+//! Each frame `arrange` places the visible windows one at a time:
+//!
+//! - **Order.** Bars first; then the window the player touched most
+//!   recently (opened, clicked or dragged), and so on back; then the rest
+//!   in dock order (columns stacked by `order`); the window being dragged
+//!   last, so it slides against the others instead of shoving them.
+//! - **No overlap.** A window that would overlap one already placed goes to
+//!   the free spot nearest its wanted place (`free_spot`). If there is none
+//!   anywhere (a small screen), it rolls up to its title bar, like an old
+//!   windowshade; it unrolls by itself when room appears, or when the
+//!   player clicks its title, which puts it first in line. Only a window
+//!   that can't roll up (a bar) or is being dragged may, as a last resort,
+//!   overlap, and then as little as possible.
+//! - **Feel.** A dragged window snaps to the edges of the others and of the
+//!   screen, like a CAD tool; the rest glide to new places instead of
+//!   jumping.
+//!
+//! The side columns start under whatever top bars span them, and the
+//! bottom corners above the bottom bars, so homes follow the screen size.
+//!
+//! A press that starts on a window belongs to the UI: the camera ignores
+//! the drag that follows (`UiGrab`), and the wheel over a window scrolls
+//! it, not the globe.
+//!
+//! `Tip` puts a hover tip on any node (the field guide's words and links).
+
+use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerDragStart};
+use bevy::picking::hover::Hovered;
+use bevy::picking::pointer::PointerButton;
+use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
+use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
+
+/// Space between windows and from the screen edge, logical px.
+const GAP: f32 = 6.0;
+const EDGE: f32 = 8.0;
+/// A dragged window snaps to an edge this close, logical px.
+const SNAP: f32 = 10.0;
+/// How fast windows glide to a new place, per second.
+const GLIDE: f32 = 16.0;
+/// Windows first shown this soon after start were there from the start,
+/// not opened by the player.
+const STARTUP_S: f32 = 2.0;
+
+/// Where a window lives when the player hasn't moved it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Dock {
+    /// Top centre, stacked downward.
+    Top,
+    /// Bottom centre, stacked upward.
+    Bottom,
+    /// The left column, top down.
+    Left,
+    /// The right column, top down.
+    Right,
+    BottomLeft,
+    BottomRight,
+    /// Centred, under the top bars.
+    Centre,
+}
+
+impl Dock {
+    fn group(self) -> u8 {
+        match self {
+            Dock::Top => 0,
+            Dock::Bottom => 1,
+            Dock::Left => 2,
+            Dock::Right => 3,
+            Dock::BottomLeft => 4,
+            Dock::BottomRight => 5,
+            Dock::Centre => 6,
+        }
+    }
+
+    fn is_bar(self) -> bool {
+        matches!(self, Dock::Top | Dock::Bottom)
+    }
+}
+
+/// A window. Its node is positioned by `arrange`; don't set its
+/// `left`/`top` elsewhere.
+#[derive(Component)]
+#[require(Hovered)]
+pub(crate) struct Win {
+    pub(crate) dock: Dock,
+    /// Order within its dock.
+    pub(crate) order: u8,
+    /// Where the player put it (top-left, logical px); None: its dock.
+    pub(crate) placed: Option<Vec2>,
+    /// When the player last touched it (0: never); the latest goes first.
+    focus: u32,
+    /// Where it is shown now (None: hidden, so it appears in place).
+    at: Option<Vec2>,
+    /// It has been shown before (only a first showing at startup isn't
+    /// a touch).
+    seen: bool,
+    /// Rolled up to its title bar for want of room.
+    rolled: bool,
+    /// Its size unrolled, logical px.
+    full: Vec2,
+    /// Its own width while rolled up (a rolled window shrinks to its title).
+    width: Option<Val>,
+}
+
+impl Win {
+    pub(crate) fn new(dock: Dock, order: u8) -> Self {
+        Win { dock, order, placed: None, focus: 0, at: None, seen: false, rolled: false, full: Vec2::ZERO, width: None }
+    }
+}
+
+/// The node to drag a window by (its title, or the whole of a small
+/// panel). The window is the nearest ancestor with `Win`.
+#[derive(Component)]
+#[require(Hovered)]
+pub(crate) struct TitleBar;
+
+/// The window being dragged and where it was when the drag began, and
+/// the clock for `Win::focus`.
+#[derive(Resource, Default)]
+pub(crate) struct WinDrag {
+    win: Option<Entity>,
+    from: Vec2,
+    clock: u32,
+}
+
+impl WinDrag {
+    fn tick(&mut self) -> u32 {
+        self.clock += 1;
+        self.clock
+    }
+}
+
+/// Whether the left button went down over a window (the camera leaves
+/// that drag alone), and whether the pointer is over one now (the wheel
+/// scrolls the window, not the globe).
+#[derive(Resource, Default)]
+pub(crate) struct UiGrab {
+    pub(crate) pressed: bool,
+    pub(crate) hovering: bool,
+}
+
+/// Plugin: resources, the arranging system and tips.
+pub(crate) struct WindowsPlugin;
+
+impl Plugin for WindowsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<WinDrag>()
+            .init_resource::<UiGrab>()
+            .add_systems(Startup, spawn_tip.after(crate::ui::spawn_ui))
+            .add_systems(Update, (track_grab.before(crate::camera::orbit_camera), arrange, show_tip, title_cursor));
+    }
+}
+
+/// The window that `e` belongs to.
+fn window_of(mut e: Entity, wins: &Query<&mut Win>, parents: &Query<&ChildOf>) -> Option<Entity> {
+    for _ in 0..8 {
+        if wins.contains(e) {
+            return Some(e);
+        }
+        e = parents.get(e).ok()?.parent();
+    }
+    None
+}
+
+fn on_drag_start(ev: On<PointerDragStart>, mut drag: ResMut<WinDrag>, mut wins: Query<&mut Win>, parents: Query<&ChildOf>) {
+    if ev.button != PointerButton::Primary || drag.win.is_some() {
+        return;
+    }
+    let Some(w) = window_of(ev.event_target(), &wins, &parents) else { return };
+    let stamp = drag.tick();
+    let Ok(mut win) = wins.get_mut(w) else { return };
+    let Some(at) = win.at else { return };
+    win.focus = stamp;
+    drag.win = Some(w);
+    drag.from = at;
+}
+
+fn on_drag(ev: On<PointerDrag>, drag: Res<WinDrag>, mut wins: Query<&mut Win>) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    let Some(w) = drag.win else { return };
+    if let Ok(mut win) = wins.get_mut(w) {
+        win.placed = Some(drag.from + ev.distance);
+    }
+}
+
+fn on_drag_end(ev: On<PointerDragEnd>, mut drag: ResMut<WinDrag>, mut wins: Query<&mut Win>) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    // Where it landed is where it stays (not the raw pointer position,
+    // which may sit over another window).
+    if let Some(w) = drag.win.take()
+        && let Ok(mut win) = wins.get_mut(w)
+        && let Some(at) = win.at
+    {
+        win.placed = Some(at);
+    }
+}
+
+/// A click on a title puts its window first in line (and unrolls it if
+/// there's room); a double-click sends it home.
+fn on_title_click(ev: On<PointerClick>, mut drag: ResMut<WinDrag>, mut wins: Query<&mut Win>, parents: Query<&ChildOf>) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    let Some(w) = window_of(ev.event_target(), &wins, &parents) else { return };
+    let stamp = drag.tick();
+    if let Ok(mut win) = wins.get_mut(w) {
+        win.focus = stamp;
+        if ev.count >= 2 {
+            win.placed = None;
+        }
+    }
+}
+
+/// Make `e` a drag handle for its window.
+pub(crate) fn handle(e: &mut EntityCommands) {
+    e.insert(TitleBar).observe(on_drag_start).observe(on_drag).observe(on_drag_end).observe(on_title_click);
+}
+
+/// A title bar: a full-width row holding `title`, draggable. Add buttons
+/// to the returned row.
+pub(crate) fn title_bar<'a>(p: &'a mut ChildSpawnerCommands, title: &str, font: TextFont, colour: Color) -> EntityCommands<'a> {
+    let mut row = p.spawn(Node {
+        width: Val::Percent(100.0),
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(10.0),
+        ..default()
+    });
+    row.with_children(|r| {
+        r.spawn((Text::new(title.to_string()), font, TextColor(colour)));
+    });
+    handle(&mut row);
+    row
+}
+
+fn track_grab(
+    buttons: Res<ButtonInput<MouseButton>>,
+    wins: Query<(&Hovered, &Node), With<Win>>,
+    drag: Res<WinDrag>,
+    mut grab: ResMut<UiGrab>,
+) {
+    let over = wins.iter().any(|(h, n)| n.display != Display::None && h.get());
+    grab.hovering = over || drag.win.is_some();
+    if buttons.just_pressed(MouseButton::Left) {
+        grab.pressed = over;
+    }
+    if !buttons.pressed(MouseButton::Left) {
+        grab.pressed = false;
+    }
+}
+
+/// A grab hand over title bars, a closed one while dragging.
+fn title_cursor(
+    mut commands: Commands,
+    titles: Query<&Hovered, With<TitleBar>>,
+    drag: Res<WinDrag>,
+    window: Query<Entity, With<PrimaryWindow>>,
+    mut shown: Local<Option<SystemCursorIcon>>,
+) {
+    let want = if drag.win.is_some() {
+        Some(SystemCursorIcon::Grabbing)
+    } else if titles.iter().any(|h| h.get()) {
+        Some(SystemCursorIcon::Grab)
+    } else {
+        None
+    };
+    if *shown == want {
+        return;
+    }
+    *shown = want;
+    let Ok(w) = window.single() else { return };
+    commands.entity(w).insert(CursorIcon::System(want.unwrap_or(SystemCursorIcon::Default)));
+}
+
+// ------------------------------------------------------------- placement
+
+/// How far two rectangles, each grown by half a `GAP`, overlap (0: they
+/// keep at least `GAP` apart).
+fn crowding(a: Rect, b: Rect) -> f32 {
+    let g = 0.5 * (GAP - 0.01);
+    let i = a.inflate(g).intersect(b.inflate(g));
+    if i.is_empty() { 0.0 } else { i.width() * i.height() }
+}
+
+/// Keep a window of `size` on screen.
+fn clamp(p: Vec2, size: Vec2, screen: Vec2) -> Vec2 {
+    let hi = (screen - size - Vec2::splat(EDGE)).max(Vec2::splat(EDGE));
+    p.clamp(Vec2::splat(EDGE), hi)
+}
+
+/// Candidate top-lefts: `want`, and every position flush against a placed
+/// window or the screen edge, in each axis.
+fn candidates(want: Vec2, size: Vec2, taken: &[Rect], screen: Vec2) -> impl Iterator<Item = Vec2> {
+    let mut xs = vec![want.x, EDGE, screen.x - EDGE - size.x];
+    let mut ys = vec![want.y, EDGE, screen.y - EDGE - size.y];
+    for t in taken {
+        xs.extend([t.max.x + GAP, t.min.x - GAP - size.x]);
+        ys.extend([t.max.y + GAP, t.min.y - GAP - size.y]);
+    }
+    xs.into_iter().flat_map(move |x| ys.clone().into_iter().map(move |y| clamp(Vec2::new(x, y), size, screen)))
+}
+
+fn overlap(p: Vec2, size: Vec2, taken: &[Rect]) -> f32 {
+    let r = Rect::from_corners(p, p + size);
+    taken.iter().map(|t| crowding(r, *t)).sum()
+}
+
+/// The free top-left nearest `want` for a window of `size`, clear of
+/// `taken`, or None if there is no room anywhere.
+pub(crate) fn free_spot(want: Vec2, size: Vec2, taken: &[Rect], screen: Vec2) -> Option<Vec2> {
+    let want = clamp(want, size, screen);
+    if overlap(want, size, taken) == 0.0 {
+        return Some(want);
+    }
+    candidates(want, size, taken, screen)
+        .filter(|&p| overlap(p, size, taken) == 0.0)
+        .min_by(|a, b| a.distance_squared(want).total_cmp(&b.distance_squared(want)))
+}
+
+/// The spot overlapping least (then nearest), for when nothing is free.
+fn least_overlap(want: Vec2, size: Vec2, taken: &[Rect], screen: Vec2) -> Vec2 {
+    let want = clamp(want, size, screen);
+    candidates(want, size, taken, screen)
+        .map(|p| (overlap(p, size, taken), p.distance_squared(want), p))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map_or(want, |c| c.2)
+}
+
+/// Pull `p` onto any edge of `taken` or the screen within `SNAP`.
+fn snap(p: Vec2, size: Vec2, taken: &[Rect], screen: Vec2) -> Vec2 {
+    let mut xs = vec![EDGE, screen.x - EDGE - size.x];
+    let mut ys = vec![EDGE, screen.y - EDGE - size.y];
+    for t in taken {
+        xs.extend([t.min.x, t.max.x + GAP, t.max.x - size.x, t.min.x - GAP - size.x]);
+        ys.extend([t.min.y, t.max.y + GAP, t.max.y - size.y, t.min.y - GAP - size.y]);
+    }
+    let pick = |v: f32, cands: &[f32]| {
+        cands.iter().copied().filter(|c| (c - v).abs() < SNAP).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
+    };
+    Vec2::new(pick(p.x, &xs), pick(p.y, &ys))
+}
+
+/// One visible window, for placing.
+#[derive(Clone, Copy)]
+struct Item {
+    e: Entity,
+    dock: Dock,
+    order: u8,
+    /// Unrolled size.
+    full: Vec2,
+    /// Rolled-up size, if it can roll up.
+    rolled: Option<Vec2>,
+}
+
+/// Homes in each dock: bars stack from the screen's top and bottom edges;
+/// columns and corners stack from the bars that span them.
+fn homes(items: &[Item], screen: Vec2) -> Vec<Vec2> {
+    let mut out = vec![Vec2::ZERO; items.len()];
+    let mut by_dock: Vec<usize> = (0..items.len()).collect();
+    by_dock.sort_by_key(|&k| (items[k].dock.group(), items[k].order));
+    let mut bars: Vec<Rect> = Vec::new();
+    let mut run = [0.0f32; 7];
+    // Where a column of `width` at `x` may start: under the top bars or
+    // above the bottom bars it shares width with.
+    let below = |bars: &[Rect], x: f32, w: f32| {
+        bars.iter().filter(|b| b.min.y < 0.5 * screen.y && b.min.x < x + w && x < b.max.x).map(|b| b.max.y + GAP).fold(EDGE, f32::max)
+    };
+    let above = |bars: &[Rect], x: f32, w: f32| {
+        bars.iter().filter(|b| b.min.y >= 0.5 * screen.y && b.min.x < x + w && x < b.max.x).map(|b| b.min.y - GAP).fold(screen.y - EDGE, f32::min)
+    };
+    // Each column's width, so a column starts clear of bars along all of it.
+    let mut width = [0.0f32; 7];
+    for it in items {
+        let g = it.dock.group() as usize;
+        width[g] = width[g].max(it.full.x);
+    }
+    let right_x = |w: f32| screen.x - EDGE - w;
+    for k in by_dock {
+        let it = items[k];
+        let size = it.full;
+        let g = it.dock.group() as usize;
+        let s = run[g];
+        out[k] = match it.dock {
+            Dock::Top => Vec2::new(0.5 * (screen.x - size.x), EDGE + s),
+            Dock::Bottom => Vec2::new(0.5 * (screen.x - size.x), screen.y - EDGE - size.y - s),
+            Dock::Left => Vec2::new(EDGE, below(&bars, EDGE, width[g]) + s),
+            Dock::Right => Vec2::new(right_x(size.x), below(&bars, right_x(width[g]), width[g]) + s),
+            Dock::BottomLeft => Vec2::new(EDGE, above(&bars, EDGE, width[g]) - size.y - s),
+            Dock::BottomRight => Vec2::new(right_x(size.x), above(&bars, right_x(width[g]), width[g]) - size.y - s),
+            Dock::Centre => Vec2::new(0.5 * (screen.x - size.x), below(&bars, 0.5 * (screen.x - size.x), size.x) + s),
+        };
+        if it.dock.is_bar() {
+            bars.push(Rect::from_corners(out[k], out[k] + size));
+        }
+        run[g] += size.y + GAP;
+    }
+    out
+}
+
+/// Roll a window up to its title bar, or unroll it: show or hide the title
+/// bar's siblings.
+fn set_rolled(title: Entity, rolled: bool, parents: &Query<&ChildOf>, children: &Query<&Children>, nodes: &mut Query<&mut Node, Without<Win>>) {
+    let Ok(parent) = parents.get(title) else { return };
+    let Ok(kids) = children.get(parent.parent()) else { return };
+    let display = if rolled { Display::None } else { Display::Flex };
+    for k in kids.iter().filter(|&k| k != title) {
+        if let Ok(mut n) = nodes.get_mut(k)
+            && n.display != display
+        {
+            n.display = display;
+        }
+    }
+}
+
+/// Place every visible window (see the module notes).
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn arrange(
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut wins: Query<(Entity, &mut Win, &mut Node, &ComputedNode, &UiGlobalTransform, &mut Visibility)>,
+    titles: Query<(Entity, &ComputedNode, &UiGlobalTransform), (With<TitleBar>, Without<Win>)>,
+    sizes: Query<&ComputedNode, Without<Win>>,
+    parents: Query<&ChildOf>,
+    children: Query<&Children>,
+    mut nodes: Query<&mut Node, Without<Win>>,
+    mut drag: ResMut<WinDrag>,
+    time: Res<Time>,
+) {
+    let Ok(window) = window.single() else { return };
+    let screen = Vec2::new(window.width(), window.height());
+    // Each window's title bar (windows dragged by their whole body have
+    // none of their own and can't roll up).
+    // (window, title bar, its rectangle, the width of what's in it)
+    let mut title_of: Vec<(Entity, Entity, Rect, f32)> = Vec::new();
+    for (t, node, at) in &titles {
+        let mut e = t;
+        for _ in 0..8 {
+            let Ok(p) = parents.get(e) else { break };
+            e = p.parent();
+            if wins.contains(e) {
+                let s = node.inverse_scale_factor();
+                let half = 0.5 * node.size() * s;
+                let c = at.translation * s;
+                let kids: Vec<f32> = children
+                    .get(t)
+                    .map(|k| k.iter().filter_map(|c| sizes.get(c).ok()).map(|n| n.size().x * n.inverse_scale_factor()).collect())
+                    .unwrap_or_default();
+                let content = kids.iter().sum::<f32>() + 10.0 * kids.len().saturating_sub(1) as f32;
+                title_of.push((e, t, Rect::from_corners(c - half, c + half), content));
+                break;
+            }
+        }
+    }
+    let mut items: Vec<Item> = Vec::new();
+    for (e, mut win, mut node, computed, at, mut vis) in &mut wins {
+        if node.display == Display::None {
+            if win.at.is_some() {
+                win.at = None;
+                if win.rolled {
+                    win.rolled = false;
+                    if let Some(w) = win.width.take() {
+                        node.width = w;
+                    }
+                    if let Some(&(_, t, ..)) = title_of.iter().find(|x| x.0 == e) {
+                        set_rolled(t, false, &parents, &children, &mut nodes);
+                    }
+                }
+            }
+            continue;
+        }
+        let s = computed.inverse_scale_factor();
+        let size = computed.size() * s;
+        if size.x <= 0.0 || size.y <= 0.0 {
+            // Not laid out yet: keep it hidden until it has a place.
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            continue;
+        }
+        if win.at.is_none() && (win.seen || time.elapsed_secs() > STARTUP_S) {
+            // Opened (not just there from the start): a touch, so the
+            // window just opened wins the room.
+            win.focus = drag.tick();
+        }
+        win.seen = true;
+        if !win.rolled {
+            win.full = size;
+        }
+        // Rolled up, it keeps only its title and the padding around it.
+        let rolled = title_of.iter().find(|x| x.0 == e).map(|&(_, _, r, content)| {
+            let corner = at.translation * s - 0.5 * size;
+            let pad = (r.min - corner).max(Vec2::ZERO);
+            Vec2::new((content + 2.0 * pad.x).min(size.x), r.height() + 2.0 * pad.y)
+        });
+        items.push(Item { e, dock: win.dock, order: win.order, full: win.full, rolled });
+    }
+    let home = homes(&items, screen);
+    // Bars, then the latest touched, then dock order; the dragged one last.
+    let key = |k: usize| -> (u8, std::cmp::Reverse<u32>, u8, u8) {
+        let it = items[k];
+        let Ok((_, win, ..)) = wins.get(it.e) else { return (9, std::cmp::Reverse(0), 0, 0) };
+        let bucket = if drag.win == Some(it.e) {
+            2
+        } else if it.dock.is_bar() {
+            0
+        } else {
+            1
+        };
+        (bucket, std::cmp::Reverse(win.focus), it.dock.group(), it.order)
+    };
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&k| key(k));
+    let mut taken: Vec<Rect> = Vec::with_capacity(items.len());
+    let glide = 1.0 - (-time.delta_secs() * GLIDE).exp();
+    for k in order {
+        let it = items[k];
+        let Ok((_, mut win, mut node, _, _, mut vis)) = wins.get_mut(it.e) else { continue };
+        let dragged = drag.win == Some(it.e);
+        let mut want = win.placed.unwrap_or(home[k]);
+        if dragged {
+            want = snap(want, it.full, &taken, screen);
+        }
+        // Unrolled if it fits anywhere, else rolled up, else (bars, the
+        // dragged window) where it overlaps least.
+        let (target, size, rolled) = match free_spot(want, it.full, &taken, screen) {
+            Some(p) => (p, it.full, false),
+            None => match it.rolled.filter(|_| !dragged) {
+                Some(small) => (free_spot(want, small, &taken, screen).unwrap_or_else(|| least_overlap(want, small, &taken, screen)), small, true),
+                None => (least_overlap(want, it.full, &taken, screen), it.full, win.rolled),
+            },
+        };
+        if rolled != win.rolled {
+            win.rolled = rolled;
+            if rolled {
+                win.width = Some(node.width);
+                node.width = Val::Auto;
+            } else if let Some(w) = win.width.take() {
+                node.width = w;
+            }
+            if let Some(&(_, t, ..)) = title_of.iter().find(|x| x.0 == it.e) {
+                set_rolled(t, rolled, &parents, &children, &mut nodes);
+            }
+        }
+        taken.push(Rect::from_corners(target, target + size));
+        let at = match win.at {
+            Some(at) if !dragged => {
+                let next = at + (target - at) * glide;
+                if next.distance(target) < 0.3 { target } else { next }
+            }
+            _ => target,
+        };
+        win.at = Some(at);
+        let (left, top) = (Val::Px(at.x.round()), Val::Px(at.y.round()));
+        if node.left != left || node.top != top || node.position_type != PositionType::Absolute {
+            node.position_type = PositionType::Absolute;
+            node.left = left;
+            node.top = top;
+            node.right = Val::Auto;
+            node.bottom = Val::Auto;
+        }
+        if *vis == Visibility::Hidden {
+            *vis = Visibility::Inherited;
+        }
+    }
+}
+
+// --------------------------------------------------------------- hover tips
+
+/// Hover text for this node.
+#[derive(Component)]
+#[require(Hovered)]
+pub(crate) struct Tip(pub(crate) String);
+
+#[derive(Component)]
+struct TipBox;
+
+fn spawn_tip(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
+    use crate::ui::{bright, line, panel_bg};
+    commands
+        .spawn((
+            TipBox,
+            Node {
+                position_type: PositionType::Absolute,
+                max_width: Val::Px(460.0),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::px(3.0, 3.0, 3.0, 3.0),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(panel_bg().with_alpha(0.97)),
+            BorderColor::all(line()),
+            GlobalZIndex(30),
+            bevy::picking::Pickable::IGNORE,
+        ))
+        .with_children(|t| {
+            t.spawn((
+                Text::new(""),
+                TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                TextColor(bright()),
+                bevy::picking::Pickable::IGNORE,
+            ));
+        });
+}
+
+fn show_tip(
+    tips: Query<(&Tip, &Hovered, &InheritedVisibility)>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut tip_box: Query<(&mut Node, &ComputedNode, &Children), With<TipBox>>,
+    mut text: Query<&mut Text>,
+) {
+    let Ok((mut node, computed, children)) = tip_box.single_mut() else { return };
+    let hovered = tips.iter().find(|(_, h, v)| h.get() && v.get()).map(|(t, ..)| t.0.as_str());
+    let (Some(tip), Ok(window)) = (hovered, window.single()) else {
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else { return };
+    if let Some(&child) = children.first()
+        && let Ok(mut t) = text.get_mut(child)
+        && t.0 != tip
+    {
+        t.0 = tip.to_string();
+    }
+    // Below right of the pointer, flipped to stay on screen.
+    let size = computed.size() * computed.inverse_scale_factor();
+    let screen = Vec2::new(window.width(), window.height());
+    let mut p = cursor + Vec2::new(14.0, 16.0);
+    if p.x + size.x > screen.x - EDGE {
+        p.x = cursor.x - 14.0 - size.x;
+    }
+    if p.y + size.y > screen.y - EDGE {
+        p.y = cursor.y - 10.0 - size.y;
+    }
+    node.left = Val::Px(p.x.max(EDGE));
+    node.top = Val::Px(p.y.max(EDGE));
+    node.display = Display::Flex;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_spot_avoids_and_stays_near() {
+        let screen = Vec2::new(1000.0, 800.0);
+        let taken = [Rect::from_corners(Vec2::new(8.0, 64.0), Vec2::new(358.0, 400.0))];
+        let size = Vec2::new(300.0, 200.0);
+        // Wanted on top of the column: it moves to the nearest side of it,
+        // here just below (342 px) rather than beside (356 px).
+        let p = free_spot(Vec2::new(8.0, 64.0), size, &taken, screen).unwrap();
+        assert_eq!(p, Vec2::new(8.0, 400.0 + GAP));
+        let p = free_spot(Vec2::new(60.0, 64.0), size, &taken, screen).unwrap();
+        assert_eq!(p, Vec2::new(358.0 + GAP, 64.0));
+        // Free space is kept.
+        let q = free_spot(Vec2::new(500.0, 300.0), size, &taken, screen).unwrap();
+        assert_eq!(q, Vec2::new(500.0, 300.0));
+        // Never off screen.
+        let r = free_spot(Vec2::new(900.0, 700.0), size, &taken, screen).unwrap();
+        assert!(r.x + size.x <= screen.x - EDGE + 0.01 && r.y + size.y <= screen.y - EDGE + 0.01);
+        // No room: None, and the least overlap is on screen.
+        let big = Vec2::new(900.0, 700.0);
+        assert!(free_spot(Vec2::ZERO, big, &taken, screen).is_none());
+        let l = least_overlap(Vec2::ZERO, big, &taken, screen);
+        assert!(l.x >= EDGE && l.y >= EDGE);
+    }
+
+    #[test]
+    fn snaps_to_neighbour_edges() {
+        let screen = Vec2::new(1000.0, 800.0);
+        let taken = [Rect::from_corners(Vec2::new(8.0, 64.0), Vec2::new(358.0, 400.0))];
+        let p = snap(Vec2::new(361.0, 70.0), Vec2::new(100.0, 100.0), &taken, screen);
+        assert_eq!(p, Vec2::new(358.0 + GAP, 64.0));
+    }
+
+    #[test]
+    fn columns_start_under_bars_that_span_them() {
+        let screen = Vec2::new(1280.0, 720.0);
+        let e = Entity::PLACEHOLDER;
+        let items = [
+            Item { e, dock: Dock::Top, order: 0, full: Vec2::new(1100.0, 50.0), rolled: None },
+            Item { e, dock: Dock::Left, order: 0, full: Vec2::new(350.0, 200.0), rolled: None },
+            Item { e, dock: Dock::Left, order: 1, full: Vec2::new(350.0, 100.0), rolled: None },
+        ];
+        let h = homes(&items, screen);
+        assert_eq!(h[1].y, EDGE + 50.0 + GAP);
+        assert_eq!(h[2].y, h[1].y + 200.0 + GAP);
+    }
+}

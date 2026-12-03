@@ -1,15 +1,10 @@
-//! Life's lore on screen: the field-guide card with its specimen plate, and
-//! the milestone track (DESIGN.md, "scientific names, milestones and an
-//! interactive tree").
+//! Life's lore on screen: the milestone track and the tree of life's
+//! answers to the pointer (DESIGN.md, "scientific names, milestones and an
+//! interactive tree"). The field guide itself is in `guide.rs`.
 //!
-//! - **Field-guide card.** Clicking a species in the inspect panel opens its
-//!   entry: the engraved plate (`Evolution::plate`) beside the name,
-//!   taxonomy, appearance, range, ecology, history, etymology and Latin
-//!   diagnosis (`Evolution::field_guide`). The sim thread builds the card on
-//!   request and hands it over through `GUIDE`; Esc closes it.
 //! - **The tree of life answers the pointer.** Hovering a row of the tree
 //!   panel (Tab) names the lineage and its dates; clicking it opens its
-//!   field-guide card (extinct lineages say so).
+//!   field-guide page (extinct lineages get their fossil record).
 //! - **Milestone track.** A strip under the time bar: how many milestones
 //!   are reached, the latest few with when and by whom, then the likeliest
 //!   ones ahead with the forecast's odds ("first forests? 60 % · ~12 Myr"),
@@ -17,151 +12,7 @@
 
 use std::sync::Mutex;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-
-/// Plate size, pixels.
-pub(crate) const PLATE_PX: u32 = 256;
-
-/// A field-guide card, built on the sim thread.
-pub(crate) struct Guide {
-    /// Bumped for each new card, so the app uploads the plate once.
-    pub(crate) version: u64,
-    pub(crate) name: String,
-    pub(crate) taxonomy: String,
-    /// Appearance, range, ecology, history, etymology and diagnosis, as
-    /// paragraphs.
-    pub(crate) body: String,
-    /// RGBA, `PLATE_PX` square.
-    pub(crate) plate: Vec<u8>,
-}
-
-/// The open card, if any (the sim thread writes, the app reads).
-pub(crate) static GUIDE: Mutex<Option<Guide>> = Mutex::new(None);
-
-/// Build the card for the living lineage at tree node `node`, or None if it
-/// has died out.
-pub(crate) fn build_guide(world: &sim::World, node: u32, version: u64) -> Option<Guide> {
-    let life = &world.life;
-    let l = life.lineages.iter().find(|l| l.node == node)?;
-    let e = life.field_guide(l);
-    let plate = life.plate(l, PLATE_PX as usize);
-    let body = [&e.appearance, &e.range, &e.ecology, &e.history, &e.etymology]
-        .iter()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .chain((!e.diagnosis.is_empty()).then(|| format!("Diagnosis: {}", e.diagnosis)))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    Some(Guide { version, name: e.name, taxonomy: e.taxonomy, body, plate: plate.rgba })
-}
-
-/// Whether a card is open (Esc closes it before anything else).
-pub(crate) fn card_open() -> bool {
-    GUIDE.lock().is_ok_and(|g| g.is_some())
-}
-
-// ------------------------------------------------------------------- card
-
-#[derive(Component)]
-pub(crate) struct CardPanel;
-#[derive(Component)]
-pub(crate) struct CardName;
-#[derive(Component)]
-pub(crate) struct CardTaxonomy;
-#[derive(Component)]
-pub(crate) struct CardBody;
-
-#[derive(Resource)]
-pub(crate) struct CardImage(Handle<Image>);
-
-pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>, mut images: ResMut<Assets<Image>>) {
-    use crate::ui::{bright, dim, fg, line, panel_bg};
-    let image = images.add(Image::new(
-        Extent3d { width: PLATE_PX, height: PLATE_PX, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        vec![0; (PLATE_PX * PLATE_PX * 4) as usize],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    ));
-    let font = |bold: bool, size: f32| TextFont {
-        font: if bold { fonts.bold.clone() } else { fonts.regular.clone() }.into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
-    commands
-        .spawn((
-            CardPanel,
-            bevy::picking::hover::Hovered::default(),
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(64.0),
-                left: Val::Px(10.0),
-                width: Val::Px(720.0),
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(12.0),
-                padding: UiRect::all(Val::Px(10.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(panel_bg().with_alpha(0.96)),
-            BorderColor::all(line()),
-            GlobalZIndex(10),
-        ))
-        .with_children(|card| {
-            card.spawn((ImageNode::new(image.clone()), Node { width: Val::Px(PLATE_PX as f32), height: Val::Px(PLATE_PX as f32), ..default() }));
-            card.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), flex_grow: 1.0, ..default() }).with_children(|text| {
-                text.spawn((Text::new("FIELD GUIDE   (Esc closes)"), font(true, 11.0), TextColor(dim())));
-                text.spawn((CardName, Text::new(""), font(true, 16.0), TextColor(bright())));
-                text.spawn((CardTaxonomy, Text::new(""), font(false, 12.0), TextColor(dim())));
-                text.spawn((CardBody, Text::new(""), font(false, 13.0), TextColor(fg())));
-            });
-        });
-    commands.insert_resource(CardImage(image));
-}
-
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-pub(crate) fn update_card(
-    keys: Res<ButtonInput<KeyCode>>,
-    card_image: Res<CardImage>,
-    mut images: ResMut<Assets<Image>>,
-    mut panel: Query<&mut Node, With<CardPanel>>,
-    mut name: Query<&mut Text, (With<CardName>, Without<CardTaxonomy>, Without<CardBody>)>,
-    mut taxonomy: Query<&mut Text, (With<CardTaxonomy>, Without<CardName>, Without<CardBody>)>,
-    mut body: Query<&mut Text, (With<CardBody>, Without<CardName>, Without<CardTaxonomy>)>,
-    mut shown: Local<u64>,
-) {
-    let Ok(mut guide) = GUIDE.lock() else { return };
-    if keys.just_pressed(KeyCode::Escape) {
-        *guide = None;
-    }
-    let display = if guide.is_some() { Display::Flex } else { Display::None };
-    if let Ok(mut n) = panel.single_mut()
-        && n.display != display
-    {
-        n.display = display;
-    }
-    let Some(g) = guide.as_ref() else { return };
-    if *shown == g.version {
-        return;
-    }
-    *shown = g.version;
-    if let Some(mut img) = images.get_mut(&card_image.0) {
-        img.data = Some(g.plate.clone());
-    }
-    if let Ok(mut t) = name.single_mut() {
-        t.0 = g.name.clone();
-    }
-    if let Ok(mut t) = taxonomy.single_mut() {
-        t.0 = g.taxonomy.clone();
-    }
-    if let Ok(mut t) = body.single_mut() {
-        t.0 = g.body.clone();
-    }
-}
 
 // -------------------------------------------------------- milestone track
 
@@ -191,28 +42,20 @@ pub(crate) fn milestones(world: &sim::World) -> Vec<MilestoneShown> {
 pub(crate) struct MilestoneRow;
 
 pub(crate) fn spawn_track(mut commands: Commands) {
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(48.0),
-            width: Val::Percent(100.0),
+    let mut row = commands.spawn((
+        MilestoneRow,
+        crate::windows::Win::new(crate::windows::Dock::Top, 1),
+        Node {
+            max_width: Val::Px(980.0),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
             justify_content: JustifyContent::Center,
+            column_gap: Val::Px(6.0),
+            row_gap: Val::Px(3.0),
             ..default()
-        })
-        .with_children(|root| {
-            root.spawn((
-                MilestoneRow,
-                Node {
-                    max_width: Val::Px(980.0),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
-                    column_gap: Val::Px(6.0),
-                    row_gap: Val::Px(3.0),
-                    ..default()
-                },
-            ));
-        });
+        },
+    ));
+    crate::windows::handle(&mut row);
 }
 
 /// Milestones reached shown by name on the strip (the latest ones).
@@ -459,9 +302,9 @@ pub(crate) fn tree_hover(
         Hit::Row(row) => {
             let dates = match row.died_myr {
                 Some(d) => format!("{:.1}–{:.1} Myr, extinct", row.born_myr, d),
-                None => format!("since {:.1} Myr, alive (click: field guide)", row.born_myr),
+                None => format!("since {:.1} Myr, alive", row.born_myr),
             };
-            format!("{}   {dates}", row.name)
+            format!("{}   {dates}   click: field guide", row.name)
         }
         Hit::Band(b) => {
             let click = if b.rank == "order" { "click: its families" } else { "click: close the order" };
@@ -483,13 +326,12 @@ pub(crate) fn tree_hover(
     tip_node.display = Display::Flex;
     if buttons.just_pressed(MouseButton::Left) {
         match hit {
-            Hit::Row(row) if row.died_myr.is_none() => {
+            Hit::Row(row) => {
                 let _ = link.tx.send(crate::simthread::Command::FieldGuide(row.node));
             }
             Hit::Band(b) => {
                 let _ = link.tx.send(crate::simthread::Command::TreeExpand(b.order));
             }
-            _ => {}
         }
     }
 }

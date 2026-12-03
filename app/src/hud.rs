@@ -40,14 +40,9 @@ pub(crate) struct ScaleLabel;
 pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     use crate::ui::{bright, dim, fg, line, panel_bg};
     let small = |size: f32| TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(size), ..default() };
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(96.0),
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
+    let mut legend = commands.spawn((crate::windows::Win::new(crate::windows::Dock::Bottom, 1), Node::default()));
+    crate::windows::handle(&mut legend);
+    legend
         .with_children(|root| {
             root.spawn((
                 Node {
