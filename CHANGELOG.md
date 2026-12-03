@@ -49,9 +49,9 @@ Commit messages carry the detail; design and plans are in `docs/`.
     of one fixed grey.
 
   Not yet: per-material roughness, and materials tilting the light.
-  *Known issue:* at the snowy mountain site, the clay-crack pattern shows
-  as polygons kilometres across, and the ridges are gone. 4f is looking
-  at it.
+  Kilometre-wide crack polygons on mountains, and lost ridges, were fixed
+  in 599f074: cracks and salt rims are now about 100 m, only on flat, dry,
+  fine-grained ground, and the ridges are back.
 - **Life you can see:** plankton blooms, forest canopy and night lights.
   Land plants take the colour of the lineages living there.
 - **Scattering atmosphere,** wind-driven waves, weather from the climate,
