@@ -7,6 +7,7 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 
 use crate::mesh::{Mesh, from_lon_lat, to_lon_lat};
+use crate::patch::{Composition, Rock};
 use crate::world::World;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,14 +395,17 @@ pub fn legend(layer: Layer) -> Legend {
                     scale("land height", &LAND, &|h| format!("{h:.0} m")),
                 ],
                 swatches: vec![
-                    sw("desert", DESERT[0].1),
+                    sw("sand", Composition::of_regolith(&Composition::of_rock(Rock::CrossSandstone), [0.0, 1.0, 0.0, 0.0], 0.0).colour()),
+                    sw("red soil", Composition::of_regolith(&Composition::of_rock(Rock::Granite), [1.0, 0.0, 0.0, 0.0], 1.0).colour()),
+                    sw("basalt", Composition::of_rock(Rock::TiltedBasalt).colour()),
+                    sw("granite", Composition::of_rock(Rock::Granite).colour()),
                     sw("ice", ICE),
                     sw("sea ice", SEA_ICE),
                     sw("lake", LAKE),
                     sw("salt flat", SALT),
                     sw("river", RIVER),
                 ],
-                note: "plants take the colour of the lineages living there",
+                note: "bare ground takes the colour of its rock and soil; plants take the colour of the lineages living there",
             }
         }
         Layer::Precipitation => Legend {
@@ -484,7 +488,6 @@ const LAND: [(f64, [f64; 3]); 6] = [
     (3000.0, [128.0, 112.0, 104.0]),
     (4200.0, [238.0, 238.0, 238.0]),
 ];
-const DESERT: [(f64, [f64; 3]); 3] = [(0.0, [214.0, 190.0, 140.0]), (1200.0, [190.0, 150.0, 105.0]), (3000.0, [150.0, 125.0, 110.0])];
 const PRECIP: [(f64, [f64; 3]); 6] = [
     (-1.5, [130.0, 85.0, 45.0]),
     (-0.9, [210.0, 180.0, 110.0]),
@@ -567,6 +570,13 @@ pub(crate) fn sample_grid(mesh: &Mesh, width: usize, height: usize) -> Vec<Sampl
 /// Colour of every cell for a layer, linear 0–1 RGB, without hillshade
 /// (a 3D viewer lights the surface itself).
 pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
+    let ground = if layer == Layer::Terrain { crate::ground::ground_cells(world) } else { Vec::new() };
+    cell_colors_with(world, layer, &ground)
+}
+
+/// [`cell_colors`] with the ground already derived
+/// ([`crate::ground::ground_cells`]; only read for [`Layer::Terrain`]).
+pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::CellGround]) -> Vec<[f32; 3]> {
     use crate::tectonics::Boundary;
     let sea = world.params.sea_level_m;
     let ice_t = world.params.climate.ice_temp_c;
@@ -596,7 +606,8 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
                             Some(p) => mix(p, alpine, smoothstep(1500.0, 3500.0, e - sea)),
                             None => alpine,
                         };
-                        let dry = ramp(&DESERT, e - sea);
+                        // Bare ground: the colour of what it is made of.
+                        let dry = ground[i].comp.colour();
                         let t = c.vegetation[i].max(smoothstep(2800.0, 4000.0, e - sea));
                         mix(dry, green, t)
                     }
@@ -651,6 +662,33 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
     let samples = sample_grid(mesh, width, height);
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     let elev: Vec<f32> = samples.par_iter().map(|s| s.of(&world.elevation) as f32).collect();
+    // Bare ground's colour per cell, one channel per field so samples blend it.
+    let ground: [Vec<f64>; 3] = if layer == Layer::Terrain {
+        let g = crate::ground::ground_cells(world);
+        let land = |i: usize| world.elevation[i] > sea;
+        // Sea cells take their land neighbours' colour, so coastal pixels
+        // that blend in a sea corner don't darken.
+        let cols: Vec<[f64; 3]> = (0..mesh.len())
+            .into_par_iter()
+            .map(|i| {
+                if land(i) {
+                    return g[i].comp.colour();
+                }
+                let (mut sum, mut n) = ([0.0; 3], 0.0);
+                for &j in mesh.neighbors(i) {
+                    if land(j as usize) {
+                        let c = g[j as usize].comp.colour();
+                        (0..3).for_each(|k| sum[k] += c[k]);
+                        n += 1.0;
+                    }
+                }
+                if n > 0.0 { sum.map(|x| x / n) } else { [200.0, 180.0, 140.0] }
+            })
+            .collect();
+        [0, 1, 2].map(|k| cols.iter().map(|c| c[k]).collect())
+    } else {
+        Default::default()
+    };
 
     let r = world.params.radius_m;
     let light = {
@@ -694,7 +732,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                         let p = s.of(&climate.precip_m_yr);
                         let wet = smoothstep(0.15, 0.8, p);
                         let green = ramp(&LAND, e - sea);
-                        let dry = ramp(&DESERT, e - sea);
+                        let dry = [s.of(&ground[0]), s.of(&ground[1]), s.of(&ground[2])];
                         // Snow and rock stay as they are above ~3 km.
                         let t = wet.max(smoothstep(2800.0, 4000.0, e - sea));
                         (mix(dry, green, t), land_shade)

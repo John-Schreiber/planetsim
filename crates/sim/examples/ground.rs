@@ -1,0 +1,103 @@
+//! The ground on a generated planet (docs/globe-surface-texture.md §2):
+//! the ranges of the inputs `sim::ground` reads, the composition it derives,
+//! and a map of the derived colour.
+//!
+//!   cargo ex ground -- [level] [seed] [myr]
+//!
+//! Writes `out/ground/colour.png` (the composition colour, land only) and
+//! `out/ground/terrain.png` (today's Terrain map, for comparison).
+
+use sim::dmath::DetMath;
+use sim::{Params, World};
+
+fn quantiles(name: &str, mut v: Vec<f64>) {
+    if v.is_empty() {
+        return;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let q = |p: f64| v[((v.len() - 1) as f64 * p) as usize];
+    println!(
+        "{name:<14} p1 {:>10.3e}  p10 {:>10.3e}  p50 {:>10.3e}  p90 {:>10.3e}  p99 {:>10.3e}",
+        q(0.01),
+        q(0.1),
+        q(0.5),
+        q(0.9),
+        q(0.99)
+    );
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(6);
+    let seed: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let myr: f64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let mut world = World::new(level, seed, Params::default());
+    for _ in 0..(myr * 10.0) as usize {
+        world.step(1e5);
+    }
+    let sea = world.params.sea_level_m;
+    let land: Vec<usize> = (0..world.mesh.len()).filter(|&i| world.elevation[i] > sea).collect();
+    println!("{} land cells of {} at {:.0} Myr (level {level}, seed {seed})", land.len(), world.mesh.len(), world.time_yr / 1e6);
+    let of = |f: &dyn Fn(usize) -> f64| land.iter().map(|&i| f(i)).collect::<Vec<_>>();
+    println!("-- inputs (land) --");
+    quantiles("height m", of(&|i| world.elevation[i] - sea));
+    quantiles("uplift m/yr", of(&|i| world.uplift[i]));
+    quantiles("tectonic_m", of(&|i| world.plates.tectonic_m[i]));
+    quantiles("surf_load m", of(&|i| world.surface_load[i]));
+    quantiles("precip m/yr", of(&|i| world.climate.precip_m_yr[i]));
+    quantiles("temp C", of(&|i| world.climate.temperature_c[i]));
+    quantiles("vegetation", of(&|i| world.climate.vegetation[i]));
+    quantiles("slope", of(&|i| sim::ground::slope(&world, i)));
+
+    let g: Vec<_> = land.iter().map(|&i| sim::ground::cell_ground(&world, i)).collect();
+    println!("-- outputs (land) --");
+    let gq = |name: &str, f: &dyn Fn(&sim::ground::CellGround) -> f64| quantiles(name, g.iter().map(f).collect());
+    gq("quartz", &|g| g.comp.quartz);
+    gq("feldspar", &|g| g.comp.feldspar);
+    gq("clay", &|g| g.comp.clay);
+    gq("carbonate", &|g| g.comp.carbonate);
+    gq("mafic", &|g| g.comp.mafic);
+    gq("evaporite", &|g| g.comp.evaporite);
+    gq("fe", &|g| g.comp.fe);
+    gq("ox", &|g| g.comp.ox);
+    gq("corg", &|g| g.comp.corg);
+    gq("cover", &|g| g.cover);
+    gq("wetness", &|g| g.wetness);
+    gq("grain", &|g| g.grain);
+    gq("ridge", &|g| g.ridge);
+    gq("rockiness", &|g| g.rockiness);
+    gq("age", &|g| g.age);
+    gq("erosion", &|g| g.erosion);
+    gq("mineral sum", &|g| {
+        let c = &g.comp;
+        c.quartz + c.feldspar + c.clay + c.carbonate + c.mafic + c.evaporite
+    });
+
+    let t0 = std::time::Instant::now();
+    let all = sim::ground::ground_cells(&world);
+    println!("ground_cells: {} cells in {:.1} ms", all.len(), t0.elapsed().as_secs_f64() * 1e3);
+
+    // Maps: nearest cell per pixel, land only.
+    let (w, h) = (1024usize, 512usize);
+    let dir = std::path::Path::new("out/ground");
+    std::fs::create_dir_all(dir).expect("create out/ground");
+    let colour: Vec<[f64; 3]> = (0..world.mesh.len())
+        .map(|i| if world.elevation[i] > sea { sim::ground::cell_ground(&world, i).comp.colour() } else { [20.0, 30.0, 50.0] })
+        .collect();
+    let mut px = vec![0u8; w * h * 3];
+    for y in 0..h {
+        let lat = std::f64::consts::FRAC_PI_2 - (y as f64 + 0.5) / h as f64 * std::f64::consts::PI;
+        for x in 0..w {
+            let lon = (x as f64 + 0.5) / w as f64 * std::f64::consts::TAU - std::f64::consts::PI;
+            let p = [lat.cos_d() * lon.cos_d(), lat.cos_d() * lon.sin_d(), lat.sin_d()];
+            let c = world.mesh.nearest_fast(p) as usize;
+            for k in 0..3 {
+                px[(y * w + x) * 3 + k] = colour[c][k].clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    image::RgbImage::from_raw(w as u32, h as u32, px).expect("size").save(dir.join("colour.png")).expect("write png");
+    let old = sim::render::equirect(&world, w, h, sim::render::Layer::Terrain);
+    image::RgbImage::from_raw(w as u32, h as u32, old).expect("size").save(dir.join("terrain.png")).expect("write png");
+    println!("wrote {}", dir.display());
+}

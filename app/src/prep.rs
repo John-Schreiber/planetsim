@@ -100,7 +100,7 @@ fn srgb_to_linear(c: f32) -> f32 {
 }
 
 /// Words per cell in the packed record (see [`pack_cells`]).
-pub(crate) const CELL_WORDS: usize = 9;
+pub(crate) const CELL_WORDS: usize = 13;
 
 /// 0–1 to 16 bits (the low half of a WGSL `unpack2x16unorm` pair first).
 fn unorm16x2(a: f32, b: f32) -> u32 {
@@ -146,6 +146,15 @@ fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
         .collect()
 }
 
+/// The frame's per-cell fields beyond height and colour, for [`pack_cells`]
+/// (any may be empty: its words stay zero).
+struct CellExtras {
+    coast: Vec<[f32; 4]>,
+    life: Vec<[f32; 4]>,
+    climate: Vec<[f32; 4]>,
+    ground: Vec<[[f32; 4]; 4]>,
+}
+
 /// One record of [`CELL_WORDS`] words per cell:
 ///
 /// | word | contents |
@@ -157,18 +166,17 @@ fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
 /// | 6    | coast weights sand, rock, mud, ice (unorm8 ×4) |
 /// | 7    | life: plant cover, canopy, sea bloom, lights (unorm8 ×4) |
 /// | 8    | climate: wind east, wind north (±25 m/s about 0.5), precipitation (log, 0.01–5 m/yr), temperature (−40…40 °C) (unorm8 ×4) |
+/// | 9    | ground A: quartz, feldspar, clay, carbonate (unorm8 ×4) |
+/// | 10   | ground B: mafic, evaporite, iron, iron oxidation (unorm8 ×4) |
+/// | 11   | ground C: organic carbon, regolith cover, wetness, grain (unorm8 ×4) |
+/// | 12   | ground D: ridge, rockiness, age, erosion (unorm8 ×4) |
+///
+/// Words 9–12 are `sim::ground::ground_words` (docs/globe-surface-texture.md §2).
 ///
 /// The layout is per cell, not per render vertex, so other consumers (a
 /// flat map, terrain tiles) can read the same buffer.
-fn pack_cells(
-    e: &[f32],
-    grad: &[[f32; 3]],
-    col: &[[f32; 3]],
-    glow: &[f32],
-    coast: &[[f32; 4]],
-    life: &[[f32; 4]],
-    climate: &[[f32; 4]],
-) -> Vec<u32> {
+fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], x: &CellExtras) -> Vec<u32> {
+    let CellExtras { coast, life, climate, ground } = x;
     let mut out = vec![0u32; e.len() * CELL_WORDS];
     for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
         w[0] = e[i].to_bits();
@@ -182,6 +190,11 @@ fn pack_cells(
         if let Some(c) = climate.get(i) {
             let rain = ((c[2].max(0.01).log10() + 2.0) / 2.7).clamp(0.0, 1.0);
             w[8] = unorm8x4([0.5 + c[0] / 50.0, 0.5 + c[1] / 50.0, rain, (c[3] + 40.0) / 80.0]);
+        }
+        if let Some(g) = ground.get(i) {
+            for (k, v) in g.iter().enumerate() {
+                w[9 + k] = unorm8x4(*v);
+            }
         }
     }
     out
@@ -235,9 +248,12 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
     let above: Vec<f32> = elev.iter().map(|&h| h - sea).collect();
     let land: Vec<f32> = above.iter().map(|&x| x.max(0.0)).collect();
     let grad = land_gradient(topo, &land);
-    let coast = std::mem::take(&mut frame.coast);
-    let life = std::mem::take(&mut frame.life_cells);
-    let climate = std::mem::take(&mut frame.climate_cells);
-    let cells = pack_cells(&above, &grad, &linear, glow_env, &coast, &life, &climate);
+    let extras = CellExtras {
+        coast: std::mem::take(&mut frame.coast),
+        life: std::mem::take(&mut frame.life_cells),
+        climate: std::mem::take(&mut frame.climate_cells),
+        ground: std::mem::take(&mut frame.ground_cells),
+    };
+    let cells = pack_cells(&above, &grad, &linear, glow_env, &extras);
     Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea, terrain_colors }
 }

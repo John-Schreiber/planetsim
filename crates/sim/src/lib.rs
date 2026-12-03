@@ -14,6 +14,7 @@ pub mod fieldguide;
 pub mod forecast;
 pub mod game;
 pub mod geochem;
+pub mod ground;
 pub mod gyre;
 pub mod impacts;
 pub mod knobs;

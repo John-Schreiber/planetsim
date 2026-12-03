@@ -44,6 +44,12 @@ struct VertexOutput {
     // Climate: wind east and north (0.5 = calm, ±25 m/s), rain (log), and
     // temperature (−40…40 °C) (globe_vertex.wesl).
     @location(8) climate: vec4<f32>,
+    // What the ground is made of (globe_vertex.wesl; read from phase 3 of
+    // docs/globe-surface-texture.md).
+    @location(9) ground_a: vec4<f32>,
+    @location(10) ground_b: vec4<f32>,
+    @location(11) ground_c: vec4<f32>,
+    @location(12) ground_d: vec4<f32>,
 };
 
 struct Globe {

@@ -1,6 +1,8 @@
 # Plan: a globe surface textured by what the ground is made of
 
-Status: plan only (2026-12-03). Not built.
+Status (2026-12-03): phase 1 (gradient noise) merged into `interact`.
+Phase 2 (composition per cell) built on branch `surface2`: `sim::ground`,
+the 13-word cell record, the Terrain colour from composition.
 
 Owner decisions (2026-12-03):
 - **Q1, noise flavour:** don't choose up front. Evaluate the candidates
@@ -256,14 +258,17 @@ geology yet, so it is derived per cell:
 Output per cell: a `Composition` (the six mineral fractions plus fe, ox
 and corg), plus regolith cover 0–1, wetness 0–1 and grain (clay, sand,
 grit or scree as a 0–1 coarseness). That is 12 numbers, stored as
-`unorm8x4` × 3.
+`unorm8x4` × 3 (words A–C). Word D carries the terrain recipe's controls:
+ridge, rockiness, age and erosion (see "Where the controls come from").
 
-- `prep::pack_cells`: `CELL_WORDS` 9 → 12, and `WORDS` in
-  `globe_vertex.wesl` to match. The cost is +33% storage, about 120 KB more
-  per keyframe at today's cell counts.
+- `prep::pack_cells`: `CELL_WORDS` 9 → 13, and `WORDS` in
+  `globe_vertex.wesl` to match. The cost is +44% storage: 2.6 MB more
+  per keyframe slot at level 7 (164k cells), 10.5 MB across the four
+  slots. Deriving it costs 2.3 ms per frame on the sim thread at level 7
+  (land cells only; 5.8 ms for all cells).
 - The vertex shader blends the extra words across keyframes and cells, as
-  it does colour, and passes two more `vec4`s and one `vec4` (locations 9,
-  10 and 11) to the fragment.
+  it does colour, and passes four more `vec4`s (locations 9–12) to the
+  fragment.
 - `render::cell_colors` (Terrain) swaps the `DESERT` ramp for
   `Composition::colour` weathered by the regolith. The vertex colour stays
   the **mean albedo**, the anchor that the detail must not move (§3), and
@@ -386,7 +391,7 @@ snow line, coast, clouds) with the look otherwise unchanged. The bump uses
 analytic gradients. This alone should remove the blobby look and pay for
 later phases.
 
-**2. Composition per cell.** Sim derivation (§2), the 12-word record and
+**2. Composition per cell.** Sim derivation (§2), the 13-word record and
 the vertex pass-through. The Terrain colour uses `Composition::colour`
 instead of `DESERT`. Tests:
 - composition sums to ~1;
@@ -438,6 +443,21 @@ basalt"). The legend gains material swatches.
 - **Procedural vegetation:** on vegetated cells, this plan's layers are the
   ground under the plants. Canopy and grass own the visible colour by
   cover, as `life.x/y` do now.
+
+## Later (owner, 2026-12-03)
+
+- **Leaching and oxidation from climate, on colour.** Phase 2 has
+  weathering (warmth × rain) raise iron oxidation and turn feldspar and
+  mafic minerals to clay. Not yet modelled: leaching, where heavy rain
+  strips base cations and silica, leaving kaolinite and iron/aluminium
+  oxides (pale bleached horizons in podzols, deep red laterite) or
+  waterlogged ground reducing iron (grey-green gley).
+- **Mineral composition feeding fertility and nutrient cycles.** Today
+  `soil_fertility` doesn't read the ground. Rock phosphorus (`p` in
+  `rocks.toml`), weatherable minerals (mafic, feldspar, carbonate) and
+  leaching could set soil nutrients, so basalt and young volcanic soils
+  are rich and old leached laterite is poor. That feeds life and the
+  carbon cycle, so it is a sim change: it needs its own regression check.
 
 ## Questions for the owner
 
