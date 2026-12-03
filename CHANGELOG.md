@@ -41,6 +41,17 @@ Commit messages carry the detail; design and plans are in `docs/`.
   from that, replacing the single desert ramp. The legend shows sand, red
   soil, basalt and granite. The surface noise on the planet now has no
   grid-aligned streaks (gradient noise with rotated octaves).
+- **Material layers on the ground** (globe texture phase 3; 4f):
+  - each mineral draws its own pattern up close: clay cracks, sand, and
+    carbonate, blended by height so their edges stay crisp;
+  - terrain recipes set the shape of the bump (ridged crests, grit);
+  - steep rock shows the cell's own rock, near black for basalt, instead
+    of one fixed grey.
+
+  Not yet: per-material roughness, and materials tilting the light.
+  *Known issue:* at the snowy mountain site, the clay-crack pattern shows
+  as polygons kilometres across, and the ridges are gone. 4f is looking
+  at it.
 - **Life you can see:** plankton blooms, forest canopy and night lights.
   Land plants take the colour of the lineages living there.
 - **Scattering atmosphere,** wind-driven waves, weather from the climate,
