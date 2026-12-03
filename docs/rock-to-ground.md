@@ -1,7 +1,10 @@
 # Plan: from rock layers to ground you believe
 
-Status: approved by the owner 2026-12-02, start deferred. Owner decisions
-(2026-12-02):
+Status (2026-12-03): phases 1–5 and 7 are built. Phase 3 is in the viewer,
+by planetsim-24, on `interact`; the rest is on branch `rock`, all of it
+merged into `interact` (b095e09), none of it in `master` yet. Phases 6 and 8
+are open; see "Open work" below. Approved by the owner 2026-12-02. Owner
+decisions (2026-12-02):
 - Questions 1–3 at the end are answered as proposed.
 - Question 4: rock type matters for weathering, switched on by default;
   re-tune the climate defaults rather than hiding it behind a knob at 0.
@@ -15,10 +18,21 @@ It builds on the canyon work
 (`docs/rendering-and-lod.md`, "A simulated grand canyon" and "Plan: bringing
 the canyon into the game") and comes before that doc's tier 1 layer stacks.
 
-## Built so far (branch `rock`, 2026-12-02)
+## Built so far (branch `rock`, 2026-12-02 to 03)
 
 Sim side only. The viewer (`app/src/patchview.rs`, `patchtex.rs`) is
-planetsim-24's and isn't touched.
+planetsim-24's and isn't touched here.
+
+- **Phase 3, colour in the viewer** (planetsim-24, `interact` e2503e1 and
+  05c0675): the patch's ground is the globe's colour times the patch's
+  local colour (rock at the texel's height, then regolith by its cover)
+  over the patch's mean colour, so the patch matches the globe on average.
+  Roughness and the material id (salt included) come from
+  `Patch::surface`. The lit PBR shading per material waits (owner's
+  decision).
+- **`Patch::reset_sea`** (88331e1), for the viewer: rebuilds the sea cells
+  and outlets from the current heights after the viewer adds its
+  near-field detail to a patch cut from the world.
 
 - **Phase 1, material table:** `crates/sim/data/rocks.toml`, with
   composition, erosion, weathering rate, yield, grain and roughness per rock.
@@ -127,18 +141,54 @@ planetsim-24's and isn't touched.
   - Cost: about 0.5 ms per step at 256².
   - The viewer should draw `cover` as it is: spreading it again by
     fertility would count the ground twice.
-- **Not yet:** the globe (phase 6) and real rock columns (phase 8, in
-  DESIGN.md "Unfinished work" 13a).
-- **Performance at 256²** (fast profile, quiet machine, `patch_bench`),
-  about 8.4 ms per step in all, against ~4.4 ms before this work:
-  - route 1.7, rock 0.2, regolith 0.55, incise 0.9, sediment 2.1, slopes
-    1.4, hillslope 1.5;
+- **Performance at 256²** (fast profile, `patch_bench`), about 10.8 ms per
+  step in all, against ~4.4 ms before this work:
+  - route 1.7, rock 0.2, regolith and plants 1.1, incise 0.9, sediment
+    2.3, slopes 1.3, hillslope 1.6, wind and salt 1.3 (averaged; they run
+    one step in four);
   - the sediment pass is serial along the drainage tree, and its cost is
     memory access rather than arithmetic.
 
-  `sediment: false` and `regolith: false` switch each part off. If the patch
-  needs to be faster, the next things to try are storing the load mix in
-  f32 and a structure-of-arrays layout.
+  `sediment`, `regolith`, `wind`, `salt` and `plants` switch each part off.
+  If the patch needs to be faster, the next things to try are storing the
+  load mix in f32 and a structure-of-arrays layout.
+
+## Open work
+
+In rough order. None of it is started.
+
+1. **Phase 6, the globe** (§5). It touches `world.rs` and `render.rs`, which
+   other sessions work in, so check with them first. Steps, one at a time,
+   each with a climate and life regression run because each shifts
+   equilibria:
+   - rock colour per global cell, from the setting and the composition
+     table (every desert stops being the same tan);
+   - rock-dependent erodibility in `World::update_erodibility`;
+   - rock-dependent weathering and fertility in `World::update_fertility`.
+     Per the owner, this is on by default, with the climate defaults
+     re-tuned rather than hidden behind a knob at 0;
+   - rock albedo into the climate (§4a).
+2. **Naming the ground in the inspect panel:** "red sandy soil on
+   cross-bedded sandstone, 0.4 m", from `Patch::surface`, the regolith mix
+   and the rock. The sim part (a `Patch::describe(i)`) is ours; the panel is
+   planetsim-24's, so agree it first. The Geology map layer and regolith in
+   the cross-section tool belong with it.
+3. **Phase 8, real rock columns** (DESIGN.md "Unfinished work" 13a): the
+   patch takes the global cell's layer stack instead of a template. It
+   waits for the tier 1 geology record (`docs/rendering-and-lod.md`).
+4. **Smaller items:**
+   - lit PBR shading per material in the patch shader (§4a), when the owner
+     settles the close-up look; keep sheen low;
+   - a release-build timing of the patch on a quiet machine (the numbers
+     above are from the fast profile, partly on a busy machine);
+   - the patch's edges: cells along an edge drain inward, so small closed
+     hollows form there (they now catch a little salt). Open edges, or
+     edges that take the world's slope, would fix it;
+   - dune ridges need finer cells or shorter steps than 100 m and 2000 yr;
+     at today's scale wind makes sheets and drifts;
+   - fresh colour on new scars and wet darkening along rivers (§4, items 1
+     and 3) aren't built;
+   - merging into `master` is the owner's call.
 
 ## The idea in one paragraph
 
