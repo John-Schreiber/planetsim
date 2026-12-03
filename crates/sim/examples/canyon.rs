@@ -309,6 +309,7 @@ fn main() {
     field_map(&m, |i| m.qs[i].max(1.0).log10_d(), 9.0, "out/canyon_sediment.png");
     field_map(&m, |i| m.reg[i] * m.mix[i].sand, 3.0, "out/canyon_sand.png");
     field_map(&m, |i| m.reg[i] * m.mix[i].salt, 1.0, "out/canyon_salt.png");
+    field_map(&m, |i| m.cover[i], 1.0, "out/canyon_cover.png");
     let s = m.sed;
     println!(
         "sediment, 10⁶ m³: eroded {:.0}, fallen in {:.0}, settled {:.0}, carried out {:.0}",

@@ -276,3 +276,83 @@ fn reset_sea_follows_the_heights() {
     p.reset_sea();
     assert_eq!(p.outlets, vec![exit]);
 }
+
+/// The test plateau in a wetter climate with plants on it: 0.5 cover
+/// regionally, 0.5 m/yr of runoff.
+fn green(n: usize, params: PatchParams) -> Patch {
+    let mut p = Patch::plateau(n, 2, PatchParams { runoff: 0.5, ..params });
+    p.cover_regional.iter_mut().for_each(|c| *c = 0.5);
+    p.cover.iter_mut().for_each(|c| *c = 0.5);
+    p
+}
+
+fn mean_where(p: &Patch, v: &[f64], f: impl Fn(usize) -> bool) -> f64 {
+    let (s, k) = (0..p.h.len()).filter(|&i| f(i)).fold((0.0, 0), |(s, k), i| (s + v[i], k + 1));
+    s / k.max(1) as f64
+}
+
+#[test]
+fn plants_gather_where_water_and_soil_are() {
+    // docs/rock-to-ground.md §3: the regional cover is spread, not changed.
+    let mut p = green(96, PatchParams::default());
+    for _ in 0..150 {
+        p.step(DT);
+    }
+    let land = |i: usize| !p.outlets.contains(&i);
+    let all = mean_where(&p, &p.cover, land);
+    let steep = |i: usize| p.g.nbrs(i).any(|(j, d)| (p.h[i] - p.h[j]) / d > 1.0);
+    let own = p.runoff[0] * p.g.dx * p.g.dx;
+    let wash = |i: usize| land(i) && !steep(i) && p.flow.q[i] > 30.0 * own && p.flow.q[i] < p.params.channel_q;
+    let upland = |i: usize| land(i) && !steep(i) && p.flow.q[i] < 3.0 * own;
+    let (w, u, s) = (mean_where(&p, &p.cover, wash), mean_where(&p, &p.cover, upland), mean_where(&p, &p.cover, |i| land(i) && steep(i)));
+    println!("cover: all {all:.2}, washes {w:.2}, uplands {u:.2}, steep {s:.2}");
+    assert!((0.35..0.55).contains(&all), "the patch keeps about the regional cover: {all:.2}");
+    assert!(w > u + 0.1, "green ribbons along the washes: {w:.2} vs {u:.2}");
+    assert!(s < u, "steep ground is barer: {s:.2} vs {u:.2}");
+    assert!(p.cover.iter().all(|c| (0.0..=1.0).contains(c)));
+}
+
+#[test]
+fn roots_hold_and_build_soil() {
+    let run = |root_hold: f64, root_weather: f64| {
+        let mut p = green(64, PatchParams { root_hold, root_weather, ..PatchParams::default() });
+        for _ in 0..150 {
+            p.step(DT);
+        }
+        p.reg.iter().sum::<f64>() / p.reg.len() as f64
+    };
+    let (with, without) = (run(0.7, 0.5), run(0.0, 0.0));
+    println!("mean soil: {with:.2} m with roots, {without:.2} m without");
+    assert!(with > 1.05 * without, "roots keep more soil: {with:.2} vs {without:.2}");
+}
+
+#[test]
+fn stripped_ground_greens_again_as_soil_returns() {
+    // The shock probe (endogenous feedbacks): strip the soil and the plants,
+    // and cover must come back with the soil, not snap back.
+    let dt = 100.0;
+    let mut p = green(64, PatchParams::default());
+    for _ in 0..60 {
+        p.step(DT);
+    }
+    let land: Vec<usize> = (0..p.h.len()).filter(|i| !p.outlets.contains(i)).collect();
+    let mean = |p: &Patch| land.iter().map(|&i| p.cover[i]).sum::<f64>() / land.len() as f64;
+    let before = mean(&p);
+    for &i in &land {
+        let lost = (p.reg[i] - 0.01).max(0.0);
+        p.reg[i] -= lost;
+        p.h[i] -= lost;
+        p.cover[i] = 0.0;
+    }
+    let mut track = vec![];
+    for _ in 0..200 {
+        p.step(dt);
+        track.push(mean(&p));
+    }
+    println!(
+        "cover {before:.2} before; after 100 yr {:.2}, 500 yr {:.2}, 2 kyr {:.2}, 5 kyr {:.2}, 20 kyr {:.2}",
+        track[0], track[4], track[19], track[49], track[199]
+    );
+    assert!(track[4] < 0.6 * before, "no snap back: {:.2} after 500 yr", track[4]);
+    assert!(track[199] > 0.85 * before, "green again: {:.2} after 20 kyr (was {before:.2})", track[199]);
+}
