@@ -170,9 +170,10 @@ fn band(freq: f32, footprint: f32) -> f32 {
 // gradient, like fbm_d.
 // - ridge 0–1: rounded valleys → sharp crests (mountain belts);
 // - rock 0–1: rockiness, a flatter spectrum (more fine relief);
-// - age 0–1: hillslope diffusion, exp(−a·f²), which rounds crests and
-//   strips the fine octaves of long-quiet ground (never below a floor, so
-//   zooming in still finds texture);
+// - age 0–1: hillslope diffusion, exp(−a·f²) in absolute frequency, so it
+//   rounds crests and strips relief below ~1 km on long-quiet ground but
+//   leaves the km-scale ridges (never below a floor, so zooming in still
+//   finds texture);
 // - erode 0–1: Quilez gradient damping: later octaves die where earlier
 //   ones are steep, giving gullied slopes and smooth floors.
 fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, age: f32, erode: f32) -> vec4<f32> {
@@ -183,7 +184,6 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     let gain = mix(0.5, 0.6, rock);
-    let a = 0.01 * age;
     // Crest softness grows with age: an old range's crests are rounded.
     let soft = 0.02 + 0.25 * sqrt(age);
     for (var i = 0; i < 16; i = i + 1) {
@@ -198,9 +198,9 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
         let an = sqrt(nd.x * nd.x + soft * soft);
         let v = mix(nd.x, 1.0 - 2.0 * an, ridge);
         let dv = mix(dn, -2.0 * (nd.x / an) * dn, ridge);
-        let fr = freq / base;
-        let diffuse = max(exp(-a * fr * fr * 6.0), 0.2);
-        let damp = 1.0 / (1.0 + erode * 3.0 * dot(acc, acc));
+        let fa = freq / 8000.0;
+        let diffuse = max(exp(-age * fa * fa * 3.0), 0.25);
+        let damp = 1.0 / (1.0 + erode * 0.5 * dot(acc, acc));
         let w = amp * fade * diffuse * damp;
         sum += w * v;
         grad += w * dv;
@@ -225,7 +225,7 @@ const COL_EVAPORITE: vec3<f32> = vec3<f32>(0.924, 0.924, 0.891);
 // uses) and zooming in reveals what it is made of.
 // a: quartz, feldspar, clay, carbonate; b: mafic, evaporite, fe, ox;
 // c: corg, cover, wetness, grain. `wind` is along the surface (m/s).
-fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, wind: vec3<f32>) -> vec3<f32> {
+fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, wind: vec3<f32>) -> vec3<f32> {
     var f = array<f32, 6>(a.x, a.y, a.z, a.w, b.x, b.y);
     var cols = array<vec3<f32>, 6>(COL_QUARTZ, COL_FELDSPAR, COL_CLAY, COL_CARBONATE, COL_MAFIC, COL_EVAPORITE);
     // Bands (cycles per radius; 6371 km / f): regional 60 (~100 km),
@@ -239,16 +239,23 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
         return vec3<f32>(1.0);
     }
     let dry = 1.0 - c.z;
+    // Cracks and salt polygons form on flat, dry, fine ground: not on
+    // mountain belts (ridge) or rubble (grain).
+    let flat = (1.0 - d.x) * (1.0 - smoothstep(0.4, 0.8, c.w));
 
     // Cellular noise, shared by the layers that use it, only where some
     // layer needs it and the band shows.
-    var w1 = vec2<f32>(1.0, 2.0);   // joints, pits: ~4 km cells
-    var w2 = vec2<f32>(1.0, 2.0);   // cracks, salt polygons: ~700 m cells
-    if (b_loc > 0.0 && (a.y > 0.05 || a.w > 0.05)) {
-        w1 = worley(up * 1500.0 + seed);
+    // Real cracks and joints are metres apart, far below any view of the
+    // globe, so only their largest relatives are drawn: dolines (~1 km)
+    // and giant desiccation / salt polygons (~100 m), up close.
+    var w1 = vec2<f32>(1.0, 2.0);   // karst dolines: ~1 km cells
+    var w2 = vec2<f32>(1.0, 2.0);   // giant polygons: ~100 m cells
+    if (b_near > 0.0 && a.w > 0.05) {
+        w1 = worley(up * 6000.0 + seed);
     }
-    if (b_near > 0.0 && (a.z * dry > 0.05 || b.y > 0.05)) {
-        w2 = worley(up * 9000.0 + seed);
+    let b_poly = band(60000.0, footprint);
+    if (b_poly > 0.0 && flat > 0.2 && (a.z * dry > 0.05 || b.y > 0.05)) {
+        w2 = worley(up * 60000.0 + seed);
     }
 
     // Each layer's pattern height, roughly −1 … 1, zero-mean.
@@ -263,23 +270,22 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
         h[0] = b_loc * gnoise(q * 600.0 * GN_FREQ + seed).x * GN_GAIN * 1.6
             + b_near * gnoise(q * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
     }
-    // Feldspar: speckle, and dark joints between blocks.
+    // Feldspar: pink-grey mottle and speckle (joints are too fine to draw).
     if (f[1] > 0.05) {
-        let joints = 1.0 - smoothstep(0.0, 0.1, w1.y - w1.x);
-        h[1] = b_near * gnoise(up * 4000.0 * GN_FREQ + seed).x * GN_GAIN * 1.5
-            - b_loc * (joints - 0.12) * 1.5;
+        h[1] = b_loc * gnoise(up * 900.0 * GN_FREQ + seed).x * GN_GAIN
+            + b_near * gnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN;
     }
     // Clay: soft swells; polygonal cracks where it is dry.
     if (f[2] > 0.05) {
         let cracks = 1.0 - smoothstep(0.0, 0.06, w2.y - w2.x);
         h[2] = b_reg * gnoise(up * 200.0 * GN_FREQ + seed).x * GN_GAIN * 1.5
-            - b_near * dry * (cracks - 0.08) * 2.0;
+            - b_poly * dry * flat * (cracks - 0.08) * 1.2;
     }
     // Carbonate: karst pits and ridged pale pavement.
     if (f[3] > 0.05) {
         let pits = 1.0 - smoothstep(0.0, 0.35, w1.x);
         let n = gnoise(up * 400.0 * GN_FREQ + seed).x * GN_GAIN;
-        h[3] = b_loc * (0.6 - 2.0 * abs(n)) * 0.8 - b_loc * (pits - 0.1) * 1.5;
+        h[3] = b_loc * (0.6 - 2.0 * abs(n)) * 0.8 - b_near * (pits - 0.1) * 1.2;
     }
     // Mafic: flow lobes, a domain-warped ridged field.
     if (f[4] > 0.05) {
@@ -291,7 +297,7 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     // Evaporite: a bright crust with raised polygon rims.
     if (f[5] > 0.05) {
         let rims = 1.0 - smoothstep(0.0, 0.07, w2.y - w2.x);
-        h[5] = b_loc * gnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN + b_near * (rims - 0.1) * 2.0;
+        h[5] = b_loc * gnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN + b_poly * flat * (rims - 0.1) * 1.5;
     }
 
     // Height blend: where a layer's pattern stands high it wins, so sand
@@ -530,7 +536,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The terrain recipe (word D): ridge, rockiness, age, erosion.
         // Mountains stay ridged by height too, where the sim says so.
         let rec = in.ground_d;
-        let r = clamp(max(rec.x, 0.6 * height), 0.0, 1.0);
+        let r = clamp(max(rec.x, mix(0.35, 0.85, height)), 0.0, 1.0);
         let hd = fbm_recipe(up, 60.0, footprint, r, rec.y, rec.z, rec.w);
         let h0 = hd.x;
         let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
@@ -557,7 +563,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // the colour where they cover it).
             let wind_s = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
             let bare = 1.0 - 0.8 * clamp(in.life.x, 0.0, 1.0);
-            let ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, wind_s);
+            let ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
             base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
