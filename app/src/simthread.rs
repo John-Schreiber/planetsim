@@ -217,6 +217,9 @@ pub(crate) struct Frame {
     /// Climate per cell for the weather and waves: wind east, wind north
     /// (m/s), precipitation (m/yr), temperature (°C).
     pub(crate) climate_cells: Vec<[f32; 4]>,
+    /// What the ground is made of, per cell: words A–D of
+    /// `sim::ground::ground_words` (land only; zero at sea).
+    pub(crate) ground_cells: Vec<[[f32; 4]; 4]>,
     /// Animals per life region, for the specks (`sim::render::fauna`).
     pub(crate) fauna: Vec<sim::render::FaunaSpot>,
     /// River reaches: cell, downstream cell, strength (`sim::render::rivers`).
@@ -796,6 +799,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 (last_timings, steps_since_frame) = (world.timings, 0);
             }
             let per_step = step_ms;
+            // The ground under every land cell, once: the Terrain colour
+            // and the shader's ground words both read it.
+            let ground = sim::ground::ground_cells(&world);
             let frame = Frame {
                 time_myr: world.time_yr / 1e6,
                 credits: world.ledger.credits,
@@ -809,7 +815,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 seed,
                 sea_level: world.params.sea_level_m as f32,
                 elevation: world.elevation.iter().map(|&h| h as f32).collect(),
-                colors: sim::render::cell_colors(&world, layer),
+                colors: sim::render::cell_colors_with(&world, layer, &ground),
                 stats: world.stats(),
                 plates: world.plates.active_plates(),
                 steps_per_sec,
@@ -834,6 +840,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 coast: coast_weights(&world),
                 life_cells: sim::render::life_fields(&world),
                 climate_cells: climate_cells(&world),
+                ground_cells: ground.iter().map(sim::ground::ground_words).collect(),
                 fauna: sim::render::fauna(&world),
                 rivers: sim::render::rivers(&world),
                 fan: Vec::new(),
