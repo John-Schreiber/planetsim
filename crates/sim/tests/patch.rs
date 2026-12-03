@@ -1,7 +1,7 @@
 //! The focus patch (`sim::patch`): runs are exact repeats, and the test
 //! plateau still carves a canyon of about the right size.
 
-use sim::patch::{Patch, PatchParams};
+use sim::patch::{Patch, PatchParams, RegMix, Rock, SALT_ID};
 
 const DT: f64 = 2000.0;
 
@@ -126,7 +126,7 @@ fn surface_and_fertility_are_sane() {
         let s = p.surface(i);
         assert!(s.roughness >= 0.5 && s.roughness <= 1.0, "matte: {}", s.roughness);
         assert!(s.col.iter().all(|c| (0.0..=255.0).contains(c)));
-        assert!(s.material < 12 || (16..20).contains(&s.material));
+        assert!(s.material < 12 || (16..=20).contains(&s.material));
         let f = p.fertility(i);
         assert!((0.0..=1.0).contains(&f));
     }
@@ -152,4 +152,100 @@ fn sediment_is_conserved_and_some_settles() {
     assert!(((came - went) / came).abs() < 1e-9, "in {came:.6e} vs out {went:.6e}");
     assert!(s.deposited > 0.01 * came, "some sediment settles: {:.2e} of {came:.2e}", s.deposited);
     assert!(s.exported > 0.5 * came, "most leaves through the canyon: {:.2e} of {came:.2e}", s.exported);
+}
+
+/// A patch of `n`² cells with ground `h(x, y)` (m, cell units) and no big
+/// river, no uplift; the outlet stays low.
+fn shaped(n: usize, params: PatchParams, h: impl Fn(usize, usize) -> f64) -> Patch {
+    let mut p = Patch::plateau(n, 5, PatchParams { river_q: 0.0, uplift: 0.0, ..params });
+    for i in 0..n * n {
+        p.h[i] = h(i % n, i / n);
+    }
+    let o = p.outlet();
+    p.h[o] = -25.0;
+    p
+}
+
+#[test]
+fn wind_drifts_sand_into_the_lee_and_leaves_a_lag() {
+    // docs/rock-to-ground.md §2.6: a sandy plain, a 60 m scarp facing
+    // downwind; wind from the west.
+    let n = 64;
+    let scarp = 32;
+    let params = PatchParams { soil_p0: 0.0, wind_ms: [8.0, 0.0], ..PatchParams::default() };
+    let ground = |x: usize, _y: usize| {
+        if x < scarp { 160.0 - 0.01 * x as f64 } else { 100.0 - 0.01 * x as f64 }
+    };
+    let mut p = shaped(n, params.clone(), ground);
+    let grit = RegMix::weathered(Rock::TiltedBasalt);
+    for i in 0..n * n {
+        p.reg[i] = 1.0;
+        p.h[i] += 1.0;
+        p.mix[i] = grit;
+    }
+    let before = p.reg.clone();
+    let band = |p: &Patch, xs: std::ops::Range<usize>| {
+        let cells: Vec<usize> = (8..n - 8).flat_map(|y| xs.clone().map(move |x| y * n + x)).collect();
+        let gain = cells.iter().map(|&i| p.reg[i] - before[i]).sum::<f64>() / cells.len() as f64;
+        let coarse = cells.iter().map(|&i| p.mix[i].coarse).sum::<f64>() / cells.len() as f64;
+        (gain, coarse)
+    };
+    for _ in 0..80 {
+        p.step(DT);
+    }
+    let (up, up_coarse) = band(&p, scarp - 16..scarp - 4);
+    let (lee, _) = band(&p, scarp..scarp + 2);
+    let d = p.dry;
+    println!("wind: lifted {:.2e} m³, out {:.2e}; upwind {up:+.3} m (coarse {up_coarse:.2}), lee {lee:+.3} m", d.lifted, d.blown_out);
+    assert!(d.lifted > 0.0 && d.blown_out < d.lifted);
+    assert!(up < -0.05, "the open plain loses sand: {up:+.3} m");
+    assert!(lee > 0.2, "sand drifts into the lee of the scarp: {lee:+.3} m");
+    assert!(up_coarse > grit.coarse + 0.05, "a coarse lag stays behind: {up_coarse:.2} (was {:.2})", grit.coarse);
+
+    // No wind, no drift.
+    let mut q = shaped(n, PatchParams { wind: false, ..params }, ground);
+    q.step(DT);
+    assert_eq!(q.dry.lifted, 0.0);
+}
+
+#[test]
+fn dry_lakes_leave_salt_and_wet_ones_carry_it_away() {
+    // docs/rock-to-ground.md §2.7: a closed bowl of limestone.
+    let n = 64;
+    let bowl = |x: usize, y: usize| {
+        let (dx, dy) = (x as f64 - 32.0, y as f64 - 32.0);
+        60.0 + 0.02 * (dx * dx + dy * dy)
+    };
+    let run = |runoff: f64| {
+        let mut p = shaped(n, PatchParams { runoff, ..PatchParams::default() }, bowl);
+        for _ in 0..50 {
+            p.step(DT);
+        }
+        p
+    };
+    let dry = run(0.08);
+    let d = dry.dry;
+    println!("arid: dissolved {:.3e} m³, crust {:.3e}, out {:.3e}", d.dissolved, d.salt, d.salt_out);
+    assert!(d.dissolved > 0.0);
+    assert!(((d.dissolved - d.salt - d.salt_out) / d.dissolved).abs() < 1e-9, "salts are conserved");
+    assert!(d.salt > 0.5 * d.dissolved, "an arid closed basin keeps its salts: {:.2}", d.salt / d.dissolved);
+    let crust: Vec<usize> = (0..n * n).filter(|&i| dry.surface(i).material == SALT_ID).collect();
+    assert!(!crust.is_empty(), "a salt pan shows");
+    let centre = 32 * n + 32;
+    // Nearly all the salt lies on the basin floor (a few small hollows on
+    // the flanks keep a little too).
+    let salt_at = |i: usize| dry.reg[i] * dry.mix[i].salt;
+    let low: f64 = crust.iter().filter(|&&i| dry.h[i] < dry.h[centre] + 15.0).map(|&i| salt_at(i)).sum();
+    let all: f64 = crust.iter().map(|&i| salt_at(i)).sum();
+    println!("salt pan: {} cells, {:.0}% of the crust on the floor", crust.len(), 100.0 * low / all);
+    assert!(low > 0.95 * all, "salt lies low in the basin: {:.2}", low / all);
+    let c = centre;
+    assert_eq!(dry.surface(c).material, SALT_ID, "the lowest ground is a salt pan");
+    assert!(dry.surface(c).col.iter().all(|&v| v > 200.0), "white: {:?}", dry.surface(c).col);
+    assert!(dry.fertility(c) < 0.05, "salt is barren: {:.2}", dry.fertility(c));
+
+    let wet = run(3.0);
+    let w = wet.dry;
+    println!("humid: dissolved {:.3e} m³, crust {:.3e}, out {:.3e}", w.dissolved, w.salt, w.salt_out);
+    assert!(w.salt / w.dissolved < 0.5 * d.salt / d.dissolved, "a lake that overflows sends its salts on");
 }
