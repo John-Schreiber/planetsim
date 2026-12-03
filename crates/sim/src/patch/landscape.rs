@@ -104,6 +104,19 @@ pub struct PatchParams {
     /// Run wind and evaporation every this many steps, over the time since
     /// (both are slow; 1 = every step).
     pub dry_every: u32,
+    /// Plants find their ground (docs/rock-to-ground.md §3): the regional
+    /// cover is spread over the patch by water, nutrients and slope, needs
+    /// soil to stand on, and holds and builds soil in turn. Off: the
+    /// regional cover lies evenly, as it came from the world.
+    pub plants: bool,
+    /// Years for cover to grow or die back to what the ground supports.
+    pub plant_tau: f64,
+    /// Share by which full cover cuts the erodibility of regolith (roots);
+    /// creep slows by half as much.
+    pub root_hold: f64,
+    /// Share by which full cover speeds soil production (root wedging,
+    /// soil acids).
+    pub root_weather: f64,
 }
 
 /// The patch's sediment budget since it started, m³.
@@ -165,6 +178,10 @@ impl Default for PatchParams {
             salt: true,
             lake_evap: 1.5,
             dry_every: 4,
+            plants: true,
+            plant_tau: 300.0,
+            root_hold: 0.7,
+            root_weather: 0.5,
         }
     }
 }
@@ -357,8 +374,12 @@ pub struct Patch {
     pub runoff: Vec<f64>,
     /// Uplift accumulated per cell, m: the rock frame rises with it.
     pub lifted: Vec<f64>,
-    /// Plant cover per cell, 0–1 (from the world; none on the test plateau).
+    /// Plant cover per cell, 0–1: the regional cover spread by the ground
+    /// (with `plants`), or the regional cover itself.
     pub cover: Vec<f64>,
+    /// The world's plant cover for the place, 0–1, smooth across the patch
+    /// (none on the test plateau). `cover` sums back to it.
+    pub cover_regional: Vec<f64>,
     /// Regolith (soil, sand, scree, alluvium) per cell, m. It is part of
     /// `h`: the rock surface is at `h − reg`.
     pub reg: Vec<f64>,
@@ -458,6 +479,7 @@ impl Patch {
             runoff,
             lifted: vec![0.0; cells],
             cover: vec![0.0; cells],
+            cover_regional: vec![0.0; cells],
             reg: vec![0.0; cells],
             mix: vec![RegMix::default(); cells],
             qs: vec![0.0; cells],
@@ -563,6 +585,7 @@ impl Patch {
         let mut p = Patch::assemble(g, geo, params, h, Vec::new(), inflows, uplift, runoff);
         p.land_outlets = exit.map(|e| e.0).into_iter().collect();
         p.reset_sea();
+        p.cover_regional = cover.clone();
         p.cover = cover;
         // The climate's wind is [east, north], the patch's axes.
         p.wind = world.climate.wind[c];
@@ -644,7 +667,8 @@ impl Patch {
         }
         let f = 1.0 - (-self.reg[i] / self.params.armour_h).exp_d();
         let m = &self.mix[i];
-        let kreg = self.params.soil_k * (m.clay + m.sand + m.salt) + self.params.scree_k * m.coarse;
+        let roots = 1.0 - self.params.root_hold * self.cover[i];
+        let kreg = (self.params.soil_k * (m.clay + m.sand + m.salt) + self.params.scree_k * m.coarse) * roots;
         kr + (kreg - kr) * f
     }
 
@@ -714,14 +738,15 @@ impl Patch {
     /// dissolve, so the ground lowers as they weather.
     fn produce(&mut self, top: &[Rock], dt: f64) {
         let area = self.g.dx * self.g.dx;
-        let Patch { h, reg, mix, is_base, runoff, dissolved, params: p, .. } = self;
+        let Patch { h, reg, mix, is_base, runoff, dissolved, cover, params: p, .. } = self;
         h.par_iter_mut().zip(reg.par_iter_mut()).zip(mix.par_iter_mut()).zip(dissolved.par_iter_mut()).enumerate().for_each(|(i, (((h, reg), mix), sol))| {
             if is_base[i] {
                 return;
             }
             let pr = top[i].props();
             let clim = (runoff[i] / p.soil_runoff).clamp(0.25, 2.0);
-            let lost = p.soil_p0 * pr.weathering * clim * (-*reg / p.soil_h0).exp_d() * dt;
+            let roots = 1.0 + p.root_weather * cover[i];
+            let lost = p.soil_p0 * pr.weathering * clim * roots * (-*reg / p.soil_h0).exp_d() * dt;
             let gained = lost * pr.yield_;
             mix.blend(*reg, &RegMix::weathered(top[i]), gained);
             *reg += gained;
@@ -851,6 +876,56 @@ impl Patch {
         }
         self.qs = qs;
         self.qmix = qmix;
+    }
+
+    /// Plants (docs/rock-to-ground.md §3). The world's regional cover is
+    /// spread over the patch by how well each cell suits plants: water
+    /// gathered from upslope (green ribbons along washes and floors),
+    /// nutrients (phosphorus held by clay, none on salt) and gentle slopes.
+    /// The spread sums back to the regional cover, then each cell is held to
+    /// what its soil can root (bare rock, none), so stripped ground stays
+    /// bare until soil forms again. Cover moves toward that over
+    /// `plant_tau` years.
+    fn grow(&mut self, dt: f64) {
+        let n2 = self.h.len();
+        let area = self.g.dx * self.g.dx;
+        let (h, reg, mix, is_base, runoff, regional, g, q) =
+            (&self.h, &self.reg, &self.mix, &self.is_base, &self.runoff, &self.cover_regional, &self.g, &self.flow.q);
+        let suits: Vec<f64> = (0..n2)
+            .into_par_iter()
+            .map(|i| {
+                if is_base[i] {
+                    return 0.0;
+                }
+                let m = &mix[i];
+                let fresh = (1.0 - m.salt) * (1.0 - m.salt);
+                let nutrient = (0.2 + m.p) * (0.5 + 0.5 * m.clay) * fresh;
+                let own = (runoff[i] * area).max(1.0);
+                let wet = (1.0 + 0.4 * (q.get(i).copied().unwrap_or(0.0) / own).max(1.0).ln_d()).min(3.0);
+                let s = g.nbrs(i).map(|(j, d)| (h[i] - h[j]) / d).fold(0.0, f64::max);
+                let gentle = 1.0 - 0.8 * smoothstep(0.3, 1.0, s);
+                nutrient * wet * gentle
+            })
+            .collect();
+        // Serial sums, for determinism.
+        let (mut total, mut weighted) = (0.0, 0.0);
+        for i in 0..n2 {
+            if !is_base[i] {
+                total += regional[i];
+                weighted += regional[i] * suits[i];
+            }
+        }
+        let k = 1.0 - (-dt / self.params.plant_tau.max(1e-6)).exp_d();
+        if total <= 0.0 || weighted <= 0.0 {
+            self.cover.iter_mut().zip(regional).for_each(|(c, &r)| *c += (r - *c) * k);
+            return;
+        }
+        let norm = total / weighted;
+        self.cover.par_iter_mut().enumerate().for_each(|(i, c)| {
+            let soil = 1.0 - (-reg[i] / 0.15).exp_d();
+            let target = if is_base[i] { 0.0 } else { (regional[i] * suits[i] * norm * soil).clamp(0.0, 1.0) };
+            *c += (target - *c) * k;
+        });
     }
 
     /// Wind (docs/rock-to-ground.md §2.6): a deterministic, continuous take
@@ -1125,6 +1200,9 @@ impl Patch {
             // `top` stays as it is until the next step.
             self.produce(&top, dt);
         }
+        if p.plants && p.regolith {
+            self.grow(dt);
+        }
         let kf: Vec<f64> = (0..n2).into_par_iter().map(|i| self.erodibility(i, top[i])).collect();
         lap(&mut tm.regolith);
 
@@ -1194,7 +1272,7 @@ impl Patch {
         // Cliff retreat and creep (explicit, from the same state). Creep
         // moves regolith first; where a cell gains, its regolith takes on
         // the mix its uphill neighbours supply.
-        let (h, g, is_base, reg, mix) = (&self.h, &self.g, &self.is_base, &self.reg, &self.mix);
+        let (h, g, is_base, reg, mix, cover) = (&self.h, &self.g, &self.is_base, &self.reg, &self.mix, &self.cover);
         let supply = |j: usize| if reg[j] > 0.05 { mix[j] } else { RegMix::weathered(top[j]) };
         let moves: Vec<(f64, f64, usize, RegMix)> = (0..n2)
             .into_par_iter()
@@ -1213,7 +1291,8 @@ impl Patch {
                         (lo, jlo) = (h[j], j);
                     }
                     if d == g.dx {
-                        let q = 0.5 * (pr.d + top[j].props().d) * (h[j] - h[i]);
+                        let roots = 1.0 - 0.25 * p.root_hold * (cover[i] + cover[j]);
+                        let q = 0.5 * (pr.d + top[j].props().d) * roots * (h[j] - h[i]);
                         diff += q;
                         if q > 0.0 && p.regolith {
                             inflow.blend(inw, &supply(j), q);

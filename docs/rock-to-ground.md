@@ -102,8 +102,33 @@ planetsim-24's and isn't touched.
     That is ~5 ms on the one step in four that runs it, on the patch's own
     thread. Dune ridges need finer cells or shorter steps than 100 m and
     2000 yr; at this scale wind makes sand sheets and drifts.
-- **Not yet:** plants redistributed by fertility (phase 4, because it
-  changes `Patch::cover`, which the viewer reads); the globe (phase 6).
+- **Phase 4, plants** (2026-12-03; `PatchParams::plants`, `plant_tau`,
+  `root_hold`, `root_weather`; `Patch::cover_regional`). `Patch::cover`
+  now changes over time:
+  - The world's regional cover (`cover_regional`, smooth across the patch)
+    is spread by how well each cell suits plants: water gathered from
+    upslope, nutrients (phosphorus held by clay, none on salt) and gentle
+    slopes. The spread sums back to the regional cover. Then each cell is
+    held to what its soil can root, `1 − exp(−reg / 0.15 m)`: bare rock has
+    none, and stripped ground stays bare until soil forms again.
+  - Cover moves toward that over `plant_tau` (300 yr).
+  - Feedbacks: full cover cuts regolith erodibility by `root_hold` (70%)
+    and creep by half that, and speeds soil production by `root_weather`
+    (50%).
+  - The test plateau has no regional cover, so the canyon is unchanged.
+  - Tests (`tests/patch.rs`), on the plateau at 0.5 m/yr of runoff and 0.5
+    regional cover:
+    - the patch keeps 0.50 on average: washes 0.92, uplands 0.36, steep
+      ground 0;
+    - roots keep 1.64 m of soil against 1.40 m without;
+    - shock probe: after the soil and plants are stripped, cover is 0.02
+      after 100 yr, 0.27 after 2 kyr, 0.42 after 5 kyr and 0.49 after
+      20 kyr. It comes back with the soil, not at once.
+  - Cost: about 0.5 ms per step at 256².
+  - The viewer should draw `cover` as it is: spreading it again by
+    fertility would count the ground twice.
+- **Not yet:** the globe (phase 6) and real rock columns (phase 8, in
+  DESIGN.md "Unfinished work" 13a).
 - **Performance at 256²** (fast profile, quiet machine, `patch_bench`),
   about 8.4 ms per step in all, against ~4.4 ms before this work:
   - route 1.7, rock 0.2, regolith 0.55, incise 0.9, sediment 2.1, slopes
