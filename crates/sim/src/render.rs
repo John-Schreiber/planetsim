@@ -140,7 +140,7 @@ fn plant_colours(world: &World) -> Vec<Option<[f64; 3]>> {
 /// Where each cell lies among the life regions (a triangle of the region
 /// mesh and weights), cached per pair of mesh sizes: both meshes are fixed
 /// for a given level.
-fn region_samples(world: &World) -> std::sync::Arc<Vec<Sample>> {
+pub(crate) fn region_samples(world: &World) -> std::sync::Arc<Vec<Sample>> {
     use std::sync::{Arc, Mutex};
     type Cache = Option<((usize, usize), Arc<Vec<Sample>>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
