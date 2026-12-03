@@ -62,9 +62,48 @@ planetsim-24's and isn't touched.
     river's bed into the drainage fill's ε-tilted flats, which it can barely
     cut, so the bed rose with the uplift;
   - skipping the mix bookkeeping for small loads: it saved nothing.
+- **Phase 7, wind and salt** (2026-12-03; `PatchParams::wind`, `wind_ms`,
+  `wind_runoff`, `wind_rate`, `wind_hop`, `salt`, `lake_evap`,
+  `dry_every`; `Patch::wind`, `Patch::dry`; `RegMix::salt`; `SALT_ID` = 20):
+  - **Wind** is a deterministic, continuous take on Werner's slab model.
+    - Dry, bare, sandy ground gives up sand, as the cube of the wind speed
+      and never more than it has. Ground in a lee (behind a 15° shadow line
+      within 1 km upwind) and river beds give up none.
+    - Sand hops 150 m downwind, split between the two cells nearest where
+      it lands. At each landing a share settles: all of it in a lee, a
+      river (it joins the load) or the sea, or before a steep rise; 60% on
+      sand; 20% on bare ground; more under plants.
+    - The ground it left keeps a coarse lag, which the surface darkens into
+      a varnished pavement.
+    - It runs as one sweep downwind along the wind's major axis.
+    - On a world patch, the wind is the climate's wind at the centre.
+  - **Salt:** what weathering dissolves (rock lost × (1 − yield):
+    limestone mostly) travels with the water, donors first.
+    - Each lake (cells under the filled surface, with one exit) gathers its
+      water and salts and evaporates `lake_evap` (1.5 m/yr) over its wet
+      area.
+    - A lake that can't fill to its brim shrinks onto its lowest cells, so
+      its evaporation matches its inflow, and keeps all its salts there: a
+      flat white playa. An overflowing lake keeps the evaporated share.
+    - Hollows spilling into a big river are flushed. Hollows under 4 cells
+      drain into the ground. Both keep none; without those two rules, salt
+      crusted the ledges of the canyon walls.
+    - Salt shows as material 20, matte (0.7), and makes the ground barren.
+  - Both run every `dry_every` (4) steps, over the time since. The test
+    canyon's depth is unchanged (525 m at 3 Myr against 529 m without wind).
+    Sand gathers along rims and in gullies. The rim plain loses its sand to
+    a coarse lag.
+  - Tests (`tests/patch.rs`):
+    - sand drifts into the lee of a scarp and leaves a lag upwind;
+    - an arid closed bowl keeps 100% of its salts on its floor;
+    - a humid one sends half on;
+    - salts are conserved to 1e-9.
+  - Cost at 256²: about 1.1–1.4 ms per step on average, on a busy machine.
+    That is ~5 ms on the one step in four that runs it, on the patch's own
+    thread. Dune ridges need finer cells or shorter steps than 100 m and
+    2000 yr; at this scale wind makes sand sheets and drifts.
 - **Not yet:** plants redistributed by fertility (phase 4, because it
-  changes `Patch::cover`, which the viewer reads); the globe (phase 6); wind
-  and salt (phase 7).
+  changes `Patch::cover`, which the viewer reads); the globe (phase 6).
 - **Performance at 256²** (fast profile, quiet machine, `patch_bench`),
   about 8.4 ms per step in all, against ~4.4 ms before this work:
   - route 1.7, rock 0.2, regolith 0.55, incise 0.9, sediment 2.1, slopes

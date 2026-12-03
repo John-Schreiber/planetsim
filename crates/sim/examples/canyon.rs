@@ -249,6 +249,9 @@ fn main() {
     if from_world {
         args.remove(0);
     }
+    // `nowind`, `nosalt`: switch those processes off (to compare).
+    let params = PatchParams { wind: !args.iter().any(|a| a == "nowind"), salt: !args.iter().any(|a| a == "nosalt"), ..PatchParams::default() };
+    args.retain(|a| a != "nowind" && a != "nosalt");
     let n: usize = args.first().and_then(|s| s.parse().ok()).unwrap_or(512);
     let myr: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(6.0);
     let seed: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
@@ -272,9 +275,9 @@ fn main() {
             w.flow.discharge[c] / 3.156e7,
             w.elevation[c] - sea
         );
-        Patch::from_world(&w, w.mesh.pos[c], n, 100.0, seed, PatchParams::default())
+        Patch::from_world(&w, w.mesh.pos[c], n, 100.0, seed, params)
     } else {
-        Patch::plateau(n, seed, PatchParams::default())
+        Patch::plateau(n, seed, params)
     };
     let dt = 2000.0;
     let steps = (myr * 1e6 / dt).round() as usize;
@@ -304,6 +307,8 @@ fn main() {
     field_map(&m, |i| m.reg[i], 3.0, "out/canyon_regolith.png");
     field_map(&m, |i| m.fertility(i), 1.0, "out/canyon_fertility.png");
     field_map(&m, |i| m.qs[i].max(1.0).log10_d(), 9.0, "out/canyon_sediment.png");
+    field_map(&m, |i| m.reg[i] * m.mix[i].sand, 3.0, "out/canyon_sand.png");
+    field_map(&m, |i| m.reg[i] * m.mix[i].salt, 1.0, "out/canyon_salt.png");
     let s = m.sed;
     println!(
         "sediment, 10⁶ m³: eroded {:.0}, fallen in {:.0}, settled {:.0}, carried out {:.0}",
@@ -312,7 +317,18 @@ fn main() {
         s.deposited / 1e6,
         s.exported / 1e6
     );
+    let d = m.dry;
+    println!(
+        "wind and salt, 10⁶ m³: sand lifted {:.0}, blown out {:.0}; dissolved {:.0}, left as crust {:.1}, carried out {:.0}",
+        d.lifted / 1e6,
+        d.blown_out / 1e6,
+        d.dissolved / 1e6,
+        d.salt / 1e6,
+        d.salt_out / 1e6
+    );
     let total: f64 = m.reg.iter().sum();
     println!("regolith: mean {:.2} m, max {:.1} m", total / m.reg.len() as f64, m.reg.iter().cloned().fold(0.0, f64::max));
-    println!("wrote out/canyon_view_*.png, out/canyon_section_*.png, out/canyon_map.png, out/canyon_regolith.png (0–3 m), out/canyon_fertility.png, out/canyon_sediment.png (log10 m³ per step)");
+    println!(
+        "wrote out/canyon_view_*.png, out/canyon_section_*.png, out/canyon_map.png, out/canyon_regolith.png (0–3 m), out/canyon_fertility.png, out/canyon_sediment.png (log10 m³ per step), out/canyon_sand.png (0–3 m), out/canyon_salt.png (0–1 m)"
+    );
 }
