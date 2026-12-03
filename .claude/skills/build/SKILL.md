@@ -83,10 +83,25 @@ would show them stale code.
   `~/.cargo/config.toml`).** Intermediate files go to the D: Dev Drive under
   `D:\cargo-build\<hash of workspace path>`, one folder per worktree;
   `target/` keeps only final binaries. sccache (cache `D:\sccache`, 15 GiB)
-  shares compiled dependencies between worktrees, so a new worktree's first
-  build mostly hits the cache instead of compiling Bevy again. Check with
+  shares compiled dependencies between worktrees. Check with
   `sccache --show-stats`. Workspace crates are incremental and always compile
-  locally. D: is 51 GB: when you remove a worktree, delete its
+  locally. **A new worktree's first `fast` build is still slow** (minutes,
+  not seconds), for two reasons:
+  - The cache is per profile and per feature set. Entries from `release` or
+    `dev` builds don't help `fast`; only an earlier `fast` build in some
+    worktree fills it.
+  - sccache can't cache some crate types: `dylib` (so `bevy_dylib`, which
+    links all of Bevy into one DLL, rebuilds every time), `proc-macro` and
+    `bin`. The stats list these under "Non-cacheable reasons".
+  **Fix: seed the new worktree's build folder.** Dependencies build with the
+  same hashes in every worktree, so a copy of another worktree's `fast`
+  folder is already up to date for them:
+  `scripts/new-worktree.ps1 <path> -Branch <new>` (or `-Checkout <existing>`,
+  or just `<path>` for a worktree that already exists, such as one made by
+  the worktree tool). It block-clones the newest `fast` folder (seconds,
+  ~0.1 GB of real disk), after which only `sim`, `rules` and `app` compile.
+  Measured 2026-12-03: first `cargo fast-build` 62 s seeded vs 8 m 33 s
+  unseeded. Add `-Build` to run and time that build. D: is 51 GB: when you remove a worktree, delete its
   `D:\cargo-build` folder too (match by modified time or rebuild-and-see).
 - **Don't `cargo clean`** unless a build is actually broken; it costs a full
   Bevy rebuild in every profile.
