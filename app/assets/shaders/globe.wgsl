@@ -183,9 +183,9 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
     var amp = 0.5;
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    let gain = mix(0.5, 0.6, rock);
+    let gain = mix(0.5, 0.56, rock);
     // Crest softness grows with age: an old range's crests are rounded.
-    let soft = 0.02 + 0.25 * sqrt(age);
+    let soft = 0.02 + 0.06 * sqrt(age);
     for (var i = 0; i < 16; i = i + 1) {
         let fade = band(freq, footprint);
         if (fade <= 0.0) {
@@ -272,8 +272,7 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     }
     // Feldspar: pink-grey mottle and speckle (joints are too fine to draw).
     if (f[1] > 0.05) {
-        h[1] = b_loc * gnoise(up * 900.0 * GN_FREQ + seed).x * GN_GAIN
-            + b_near * gnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN;
+        h[1] = b_near * gnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN * 0.6;
     }
     // Clay: soft swells; polygonal cracks where it is dry.
     if (f[2] > 0.05) {
