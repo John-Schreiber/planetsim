@@ -42,6 +42,7 @@ pub struct ClimateParams {
     pub co2_ubar: f64,
 
     // --- Atmosphere composition (partial pressures) ---
+    /// Nitrogen, oxygen and argon partial pressures, bar.
     pub n2_bar: f64,
     pub o2_bar: f64,
     pub argon_bar: f64,
@@ -49,6 +50,7 @@ pub struct ClimateParams {
     pub ch4_ubar: f64,
     /// Methane forcing, W/m² per √µbar (IPCC form ΔF = a(√M − √M₀)).
     pub ch4_forcing_w_m2: f64,
+    /// Methane partial pressure at which its forcing is zero, µbar.
     pub ch4_reference_ubar: f64,
     /// Pressure at which the other greenhouse and transport knobs are given.
     pub reference_pressure_bar: f64,
@@ -67,6 +69,7 @@ pub struct ClimateParams {
     pub olr_b: f64,
     /// Radiative forcing per e-folding of CO2, W/m² (5.35 on Earth).
     pub co2_forcing_w_m2: f64,
+    /// CO2 partial pressure at which OLR = A + B·T, µbar.
     pub co2_reference_ubar: f64,
     /// Meridional heat diffusion, W/m²/K.
     pub heat_diffusion: f64,
@@ -335,7 +338,6 @@ const R_GAS: f64 = 8.314_462;
 const M_AIR_EARTH: f64 = 0.028_96;
 
 impl ClimateParams {
-    /// Surface pressure from the partial pressures, bar.
     /// CO2 as a mixing ratio, ppm by volume: its partial pressure over the
     /// whole air's.
     pub fn co2_ppm(&self) -> f64 {
@@ -347,6 +349,7 @@ impl ClimateParams {
         self.ch4_ubar / self.surface_pressure_bar().max(1e-12)
     }
 
+    /// Surface pressure from the partial pressures, bar.
     pub fn surface_pressure_bar(&self) -> f64 {
         self.n2_bar + self.o2_bar + self.argon_bar + (self.co2_ubar + self.ch4_ubar) * 1e-6
     }

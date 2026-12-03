@@ -393,8 +393,8 @@ knobs! {
     "life.o2_residence": evolution.o2_residence_myr, "Myr", [0.01, 1000.0], Life, "Oxygen residence time against its sinks on an Earth-like planet.";
     "life.o2_volcanic_share": evolution.o2_volcanic_share, "", [0.0, 1.0], Life, "Share of oxygen's sink from volcanic gases (the rest: weathering of fresh rock).";
     "surface.erosion_reference": geochem.erosion_reference, "", [1e-12, 1e6], Surface, "Earth today's erosion index (runoff and relief per m² of planet); scales oxygen's weathering sink.";
-    "life.ch4_per_biomass": evolution.ch4_ppm_per_biomass, "µbar", [0.0, 1.0e6], Life, "Methane per unit of methanogen biomass in anoxic air.";
-    "life.ch4_abiotic": evolution.ch4_abiotic_ppm, "µbar", [0.0, 1.0e4], Life, "Methane from rock and volcanoes.";
+    "life.ch4_per_biomass": evolution.ch4_ubar_per_biomass, "µbar", [0.0, 1.0e6], Life, "Methane per unit of methanogen biomass in anoxic air.";
+    "life.ch4_abiotic": evolution.ch4_abiotic_ubar, "µbar", [0.0, 1.0e4], Life, "Methane from rock and volcanoes.";
     "life.ch4_o2_half": evolution.ch4_o2_half_bar, "bar", [1e-8, 10.0], Life, "Oxygen that halves methane's lifetime.";
     "life.cover": evolution.cover_per_density, "", [0.0, 100.0], Life, "Land cover per unit of producer density.";
     "life.pigment_albedo": evolution.pigment_albedo, "", [0.0, 1.0], Life, "Albedo change per unit of pigment and density.";

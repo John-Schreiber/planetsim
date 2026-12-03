@@ -525,7 +525,7 @@ impl World {
         let source = per_yr * (ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal);
         let cp = &mut self.params.climate;
         cp.o2_bar = (cp.o2_bar + c * dt_yr * source) / (1.0 + c * dt_yr * sink);
-        let ch4_target = ep.ch4_abiotic_ppm + ep.ch4_ppm_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
+        let ch4_target = ep.ch4_abiotic_ubar + ep.ch4_ubar_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
         cp.ch4_ubar += c * (ch4_target - cp.ch4_ubar);
         self.apply_life();
         self.update_erodibility();
