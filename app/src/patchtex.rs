@@ -20,7 +20,7 @@
 
 use rayon::prelude::*;
 use sim::noise::{Noise, smoothstep};
-use sim::patch::{Patch, REGOLITH_ID};
+use sim::patch::{Patch, REGOLITH_ID, SALT_ID};
 
 /// The baked surface: heights for the mesh (m above sea level, already
 /// shifted for display) on a `mesh_n`² grid spanning the patch, and an
@@ -30,7 +30,7 @@ pub(crate) struct Surface {
     pub(crate) mesh_h: Vec<f32>,
     pub(crate) tex_n: usize,
     /// Albedo, sRGB; alpha is the material id (`sim::patch::Surface`'s:
-    /// the `Rock` discriminant 0-11, regolith from `REGOLITH_ID`; 255 water).
+    /// the `Rock` discriminant 0-11, regolith 16-19, salt 20; 255 water).
     pub(crate) tex: Vec<u8>,
     /// Surface, linear: slope east and north at true scale (0.5 + slope / 4),
     /// roughness, water.
@@ -122,8 +122,25 @@ impl Fields {
             cover: if p.cover.len() == n * n { p.cover.clone() } else { vec![0.0; n * n] },
             lifted: p.lifted.clone(),
             reg_o: (0..n * n).map(|i| if has_reg { 1.0 - (-p.reg[i] / 0.1).exp() } else { 0.0 }).collect(),
-            reg_col: (0..n * n).map(|i| if has_reg { p.mix[i].col.map(|c| c as f32) } else { [0.3; 3] }).collect(),
-            reg_id: (0..n * n).map(|i| if has_reg { REGOLITH_ID + p.mix[i].grain() as u8 } else { 0 }).collect(),
+            // As `Patch::surface`: a coarse lag on dry ground darkens to a
+            // varnished pavement; salt pales the colour by itself.
+            reg_col: (0..n * n)
+                .map(|i| {
+                    if !has_reg {
+                        return [0.3; 3];
+                    }
+                    let m = &p.mix[i];
+                    let arid = p.runoff.get(i).map_or(0.0, |r| (1.0 - r / p.params.soil_runoff).clamp(0.0, 1.0));
+                    m.col.map(|c| (c * (1.0 - 0.25 * arid * m.coarse)) as f32)
+                })
+                .collect(),
+            reg_id: (0..n * n)
+                .map(|i| match &p.mix.get(i) {
+                    Some(m) if m.salt > 0.5 => SALT_ID,
+                    Some(m) => REGOLITH_ID + m.grain() as u8,
+                    None => 0,
+                })
+                .collect(),
             rough: looks.iter().map(|l| l.0.roughness).collect(),
             fert: looks.iter().map(|l| l.1 / mean_fert).collect(),
             mean_col,
