@@ -20,7 +20,8 @@ use bevy::prelude::*;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MilestoneShown {
     pub(crate) title: &'static str,
-    pub(crate) reached: Option<(f64, Option<String>)>,
+    /// (when, by whom, their tree node)
+    pub(crate) reached: Option<(f64, Option<String>, Option<u32>)>,
 }
 
 /// Every milestone, in table order, for the frame.
@@ -32,7 +33,7 @@ pub(crate) fn milestones(world: &sim::World) -> Vec<MilestoneShown> {
         .map(|(mi, m)| MilestoneShown {
             title: m.title,
             reached: life.reached.iter().find(|r| r.milestone as usize == mi).map(|r| {
-                (r.time_myr, r.node.and_then(|n| life.tree.get(n as usize)).map(|node| node.name.clone()))
+                (r.time_myr, r.node.and_then(|n| life.tree.get(n as usize)).map(|node| node.name.clone()), r.node)
             }),
         })
         .collect()
@@ -99,7 +100,8 @@ pub(crate) fn update_track(
     let font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(11.0), ..default() };
     commands.entity(row).despawn_related::<Children>();
     commands.entity(row).with_children(|r| {
-        let chip = |r: &mut ChildSpawnerCommands, text: String, colour: Color| {
+        // A chip; one naming who reached a milestone opens their page.
+        let chip = |r: &mut ChildSpawnerCommands, text: String, colour: Color, node: Option<u32>| {
             r.spawn((
                 Node {
                     padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
@@ -111,20 +113,30 @@ pub(crate) fn update_track(
                 BorderColor::all(line()),
             ))
             .with_children(|c| {
-                c.spawn((Text::new(text), font.clone(), TextColor(colour)));
+                let mut t = c.spawn((Text::new(text), font.clone(), TextColor(colour)));
+                if let Some(n) = node {
+                    t.insert((
+                        crate::guide::LinkWord { group: 3_000_000 + n, base: colour },
+                        crate::windows::Tip("open in the field guide".into()),
+                    ))
+                    .observe(move |mut ev: On<bevy::picking::events::PointerClick>, link: Res<crate::simthread::Link>| {
+                        ev.propagate(false);
+                        let _ = link.tx.send(crate::simthread::Command::FieldGuide(n));
+                    });
+                }
             });
         };
-        chip(r, format!("milestones {}/{}", reached.len(), ms.len()), dim());
+        chip(r, format!("milestones {}/{}", reached.len(), ms.len()), dim(), None);
         for m in reached.iter().skip(reached.len().saturating_sub(TRACK_RECENT)) {
-            let (t, who) = m.reached.as_ref().expect("filtered to reached");
+            let (t, who, node) = m.reached.as_ref().expect("filtered to reached");
             let by = who.as_deref().map(|w| format!(", {w}")).unwrap_or_default();
-            chip(r, format!("{} ({t:.0} Myr{by})", m.title), bright());
+            chip(r, format!("{} ({t:.0} Myr{by})", m.title), bright(), *node);
         }
         for &(m, pct, wait) in &odds {
-            chip(r, format!("{}? {pct} % · ~{wait} Myr", ms[m as usize].title), fg());
+            chip(r, format!("{}? {pct} % · ~{wait} Myr", ms[m as usize].title), fg(), None);
         }
         for _ in 0..ahead.saturating_sub(odds.len()).min(TRACK_AHEAD) {
-            chip(r, "?".into(), dim());
+            chip(r, "?".into(), dim(), None);
         }
     });
 }

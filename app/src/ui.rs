@@ -36,13 +36,13 @@ pub(crate) fn dim() -> Color {
 pub(crate) fn bright() -> Color {
     hex(0xe0b97c)
 }
-fn ok() -> Color {
+pub(crate) fn ok() -> Color {
     hex(0x9c9f5e)
 }
-fn err() -> Color {
+pub(crate) fn err() -> Color {
     hex(0xc9694a)
 }
-fn info() -> Color {
+pub(crate) fn info() -> Color {
     hex(0xa08560)
 }
 
@@ -80,7 +80,8 @@ pub struct LifeData {
     pub o2_bar: f64,
     pub ch4_ppm: f64,
     pub top: Option<String>,
-    pub events: Vec<(f64, EventKind, String)>,
+    /// (time, kind, text, the lineage's tree node)
+    pub events: Vec<(f64, EventKind, String, Option<u32>)>,
     /// Shown rows and living lineages in the tree image.
     pub tree_rows: usize,
     /// Whether the tree panel shows clade bands (the image and its layout
@@ -104,7 +105,6 @@ pub enum Body {
     Planet,
     Knobs,
     Life,
-    Events,
     Help,
     TreeAxis,
 }
@@ -216,7 +216,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         p.spawn(body(Body::Life));
     });
     let events = window(Dock::Right, 1, 420.0, "EVENTS", &|p| {
-        p.spawn(body(Body::Events));
+        p.spawn((crate::guide::EventList, Node { flex_direction: FlexDirection::Column, ..default() }));
     });
 
     // Tree of life, bottom right (Tab).
@@ -422,25 +422,6 @@ pub fn update_ui(
                     sp.push((top.clone(), ok()));
                 }
             }
-            Body::Events => {
-                if f.life.events.is_empty() {
-                    sp.push(("nothing yet".into(), dim()));
-                }
-                for (t, kind, text) in &f.life.events {
-                    let colour = match kind {
-                        EventKind::Innovation => bright(),
-                        EventKind::Milestone => ok(),
-                        EventKind::Convergence => info(),
-                        EventKind::MassExtinction => err(),
-                        EventKind::Loss => hex(0xa0705a),
-                        // Kinds added later (e.g. trait loss) show dimmed.
-                        #[allow(unreachable_patterns)]
-                        _ => fg(),
-                    };
-                    sp.push((format!("{t:>7.1} "), dim()));
-                    sp.push((format!("{text}\n"), colour));
-                }
-            }
             Body::Help => {
                 let keys = [
                     ("space", "pause"),
@@ -467,6 +448,7 @@ pub fn update_ui(
                     ("O", "spin"),
                     ("Z", "reset view"),
                     ("K", "knobs"),
+                    ("/", "field guide search"),
                     ("H", "hide help"),
                 ];
                 for (k, what) in keys {

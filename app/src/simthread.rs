@@ -51,6 +51,10 @@ pub(crate) enum Command {
     FieldGuide(u32),
     /// Open a field-guide page (`guide.rs`).
     Page(sim::encyclopedia::Topic),
+    /// Search the field guide (`search.rs`).
+    Search(String),
+    /// Draw a living species' range on the globe, or stop (`guide.rs`).
+    ShowRange(Option<u32>),
     /// Cut a focus patch at a place (None: drop it; `patchview.rs`).
     FocusPatch(Option<[f64; 3]>),
     /// Cycle the starting biosphere and start a new planet.
@@ -602,6 +606,23 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 None => notify(&mut notices, "nothing in the field guide on that".into()),
                             }
                         }
+                        Command::Search(q) => {
+                            guide_version += 1;
+                            let hits = world.life.search(&q, crate::search::HITS);
+                            if let Ok(mut slot) = crate::search::FOUND.lock() {
+                                *slot = Some((guide_version, q, hits));
+                            }
+                        }
+                        Command::ShowRange(node) => {
+                            guide_version += 1;
+                            let data = node.map(|n| {
+                                let regions = world.life.lineages.first().map_or(1, |l| l.pop.len());
+                                (guide_version, n, regions, world.life.range_of(n))
+                            });
+                            if let Ok(mut slot) = crate::guide::RANGE.lock() {
+                                *slot = data;
+                            }
+                        }
                         Command::Inspect(pos) => {
                             inspecting = pos;
                             if let (Some(p), Ok(mut t)) = (pos, crate::inspect::INSPECTED.lock()) {
@@ -877,7 +898,7 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
             .iter()
             .max_by(|a, b| a.biomass.total_cmp(&b.biomass))
             .map(|l| life.describe(l)),
-        events: life.events.iter().rev().take(9).rev().map(|e| (e.time_myr, e.kind, e.text.clone())).collect(),
+        events: life.events.iter().rev().take(9).rev().map(|e| (e.time_myr, e.kind, e.text.clone(), e.node)).collect(),
         tree_rows: 0,
         tree_clades: false,
         era: life.current_era().name,

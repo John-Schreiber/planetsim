@@ -82,9 +82,9 @@ pub fn write_telemetry(mut t: ResMut<Telemetry>, time: Res<Time>, latest: Res<cr
         .life
         .events
         .iter()
-        .filter(|(time_myr, _, _)| *time_myr > 0.0)
+        .filter(|(time_myr, ..)| *time_myr > 0.0)
         .skip(t.events_seen.min(f.life.events.len()))
-        .map(|(time_myr, kind, text)| format!("{{\"event\":\"{}\",\"kind\":\"{kind:?}\",\"t_myr\":{time_myr:.2}}}", esc(text)))
+        .map(|(time_myr, kind, text, _)| format!("{{\"event\":\"{}\",\"kind\":\"{kind:?}\",\"t_myr\":{time_myr:.2}}}", esc(text)))
         .collect();
     t.events_seen = f.life.events.len();
 

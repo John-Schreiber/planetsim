@@ -47,6 +47,7 @@ mod patchtex;
 mod patchview;
 mod pick;
 mod rivers;
+mod search;
 mod simthread;
 mod smooth;
 mod telemetry;
@@ -193,6 +194,12 @@ fn main() {
         .init_resource::<inspect::Inspecting>()
         .init_resource::<lore::TreeLayout>()
         .init_resource::<guide::Book>()
+        .init_resource::<guide::PageTime>()
+        .init_resource::<guide::RangeShown>()
+        .init_resource::<guide::Thumbs>()
+        .init_resource::<search::Search>()
+        .add_systems(PreUpdate, search::search_keys.after(bevy::input::InputSystems))
+        .add_systems(Update, (search::update_search, guide::update_stamp, guide::draw_range, guide::update_event_links))
         .add_plugins(windows::WindowsPlugin)
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())

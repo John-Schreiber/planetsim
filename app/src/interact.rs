@@ -493,8 +493,11 @@ const DEMO: &[(f32, &str)] = &[
     (54.5, "shot"),
     (55.0, "guide"),
     (57.0, "shot"),
-    (57.2, "species"),
-    (57.8, "shot"),
+    (57.05, "range"),
+    (57.4, "shot"),
+    (57.45, "species"),
+    (57.75, "search"),
+    (57.95, "shot"),
     (58.0, "zoom"),
     (62.0, "focus"),
     (66.0, "shot"),
@@ -610,6 +613,17 @@ pub(crate) fn demo(
             }
             "species" => {
                 let _ = link.tx.send(Command::Page(sim::encyclopedia::Topic::Species));
+            }
+            "range" => {
+                let lead = crate::inspect::INSPECTED.lock().ok().and_then(|p| p.as_ref().and_then(|p| p.species.first().map(|s| s.0)));
+                let _ = link.tx.send(Command::ShowRange(lead));
+            }
+            "search" => {
+                commands.queue(|w: &mut World| {
+                    let mut s = w.resource_mut::<crate::search::Search>();
+                    s.active = true;
+                    s.query = "rhiz".into();
+                });
             }
             "guide" => {
                 let lead = crate::inspect::INSPECTED.lock().ok().and_then(|p| p.as_ref().and_then(|p| p.species.first().map(|s| s.0)));

@@ -14,19 +14,20 @@ const PER_LINE_S: f32 = 3.0;
 #[derive(Component)]
 pub(crate) struct NoticeText;
 
+/// The notices' window, hidden while there is nothing to say (so it takes
+/// no room).
+#[derive(Component)]
+pub(crate) struct NoticeRoot;
+
 /// When each notice id was first seen.
 #[derive(Default)]
 pub(crate) struct Seen(HashMap<u64, Instant>);
 
 pub(crate) fn spawn_notices(mut commands: Commands) {
+    // A window docked under the milestone strip, so notices never cover
+    // anything (`windows.rs`).
     commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(84.0),
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
+        .spawn((NoticeRoot, crate::windows::Win::new(crate::windows::Dock::Top, 2), Node { display: Display::None, ..default() }))
         .with_children(|root| {
             root.spawn((
                 NoticeText,
@@ -44,6 +45,7 @@ pub(crate) fn update_notices(
     latest: Res<crate::ui::Latest>,
     mut seen: Local<Seen>,
     mut text: Query<(&mut Text, &mut TextColor, &mut BackgroundColor), With<NoticeText>>,
+    mut root: Query<&mut Node, With<NoticeRoot>>,
 ) {
     let Ok((mut text, mut colour, mut bg)) = text.single_mut() else { return };
     let Some(frame) = &latest.0 else { return };
@@ -60,6 +62,12 @@ pub(crate) fn update_notices(
         }
     }
     let joined = shown.join("\n");
+    if let Ok(mut n) = root.single_mut() {
+        let display = if joined.is_empty() { Display::None } else { Display::Flex };
+        if n.display != display {
+            n.display = display;
+        }
+    }
     if text.0 != joined {
         text.0 = joined;
     }

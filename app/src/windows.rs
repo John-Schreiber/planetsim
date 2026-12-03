@@ -110,6 +110,11 @@ pub(crate) struct Win {
 }
 
 impl Win {
+    /// Rolled up to its title for want of room.
+    pub(crate) fn is_rolled(&self) -> bool {
+        self.rolled
+    }
+
     pub(crate) fn new(dock: Dock, order: u8) -> Self {
         Win { dock, order, placed: None, focus: 0, at: None, seen: false, rolled: false, full: Vec2::ZERO, width: None }
     }
