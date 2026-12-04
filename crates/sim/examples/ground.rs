@@ -68,6 +68,7 @@ fn main() {
     gq("rockiness", &|g| g.rockiness);
     gq("age", &|g| g.age);
     gq("erosion", &|g| g.erosion);
+    gq("leaching", &|g| g.leaching);
     gq("mineral sum", &|g| {
         let c = &g.comp;
         c.quartz + c.feldspar + c.clay + c.carbonate + c.mafic + c.evaporite

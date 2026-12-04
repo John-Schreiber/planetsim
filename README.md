@@ -40,6 +40,13 @@ Start it through cargo: `target/fast/app.exe` needs Bevy's DLLs, which
 `cargo run` puts on the path. Use `--release` for anything you share or
 compare across machines; replays are only exact on the same build.
 
+To keep a build to play, run `pwsh scripts/play.ps1 -Run`. It builds
+release, copies the exe to `play/planetsim-<commit>.exe` (the last 8 are
+kept) and starts it. To set up a new git worktree, use
+`pwsh scripts/new-worktree.ps1`, which seeds its `fast` build folder from
+an existing one, so the first build takes about a minute instead of
+several.
+
 | Argument | Default | Meaning |
 |----------|---------|---------|
 | `LEVEL`  | 6       | Mesh subdivision level. Cells = 10·4^LEVEL + 2 (level 6 is about 41k cells). Each step up costs roughly 4× as much. |
@@ -67,6 +74,8 @@ Press **H** in the window to show or hide the key list.
 | D | day/night lighting on/off |
 | − / = | less / more relief exaggeration |
 | 1–7 | layer: terrain, rain, temperature, plates, fertility, life, coasts |
+| M | flat map (Shift+M: relief on the map on/off) |
+| A | animals as moving specks, up close |
 | F | flow particles: off → wind → ocean currents |
 | Tab | tree of life |
 | K | knobs panel |
@@ -94,11 +103,30 @@ Press **H** in the window to show or hide the key list.
 | V | mantle vigor |
 | N | nitrogen (air pressure) |
 
-**Events and restarts**
+**The player's hand**
+
+The tools act at the cursor, and each use costs credits. The planet pays
+credits as it lives: more for a lush, varied biosphere, plus a one-off
+bonus for each milestone. The time bar shows your credits, and the tool
+panel shows the current tool and its price. Prices and income are rules
+in `rules/*.luau`; edit and save one, and the game reloads it.
 
 | Key | Action |
 |-----|--------|
-| I | a 50 km asteroid impact somewhere (Shift+I: a comet) |
+| I | asteroid impact (Shift+I: comet) |
+| Y | meteor shower |
+| U (hold) | raise the ground (Shift: lower it) |
+| , / . | smaller / larger brush |
+| G | hotspot plume |
+| X (hold) | cull life |
+| J | pick up life under the brush (Shift+J: drop it at the cursor) |
+| Q | change the tool on the right mouse button (Shift+Q: back) |
+| click | inspect a place: its ground, climate and the life there |
+
+**Restarts**
+
+| Key | Action |
+|-----|--------|
 | Backspace | restart this seed, keeping the knobs |
 | Enter | new planet with a new seed |
 | L | new planet with the next starting biosphere: lifeless, primordial, modern |
@@ -142,6 +170,19 @@ to send it home. Windows never overlap: the one you opened or touched last
 gets its place, the rest move aside, and when the screen is too small for
 everything a window rolls up to its title (click the title to unroll it).
 
+**Close up**
+
+Zoom in toward the ground and the terrain gains detail as you descend.
+Below about 380 km up, rings of finer ground follow the camera, adding
+relief the simulation's cells are too coarse to carry. Below about 95 km,
+hold still for a moment and a *focus patch* starts: a 51 km square of
+ground at the screen centre, simulated at 200 m. Rivers carve it, carry
+sediment and drop it, rock weathers into soil, sand drifts, and plants
+follow water and soil. The tool panel shows its progress ("local landscape
+(mountain belt) 0.5 Myr"). It is drawn as part of the ground around it, so
+only what it shapes stands out. Near the ground, relief exaggeration eases
+to 1× and the sun sits low.
+
 ## The screen
 
 Where windows sit until you move them:
@@ -170,6 +211,16 @@ Where windows sit until you move them:
 1280×720). `PLANETSIM_NOVSYNC=1` renders without vsync, for profiling. `PLANETSIM_FPS=N`
 caps the frame rate at N (default 60; `0` for no cap).
 
+For checking the close-up view:
+
+| Variable | Effect |
+|----------|--------|
+| `PLANETSIM_DEMO=focus` | zoom to the highest land, cut a focus patch and save screenshots to `out/demo-*.png` (`=1` tries every tool instead) |
+| `PLANETSIM_DEMO_SITE=tropics` | with the demo: the highest land near the equator, mostly below the snow |
+| `PLANETSIM_PATCH_DUMP=1` | save the patch's baked textures to `out/patch-*.png` |
+| `PLANETSIM_PATCH_OLD=1` | draw the focus patch with its old separate material, for comparison |
+| `PLANETSIM_NO_NEAR=1` | no near-field rings |
+
 ## Headless tools
 
 The simulation crate runs without a window. Each example documents its
@@ -185,6 +236,7 @@ arguments at the top of its file in [crates/sim/examples/](crates/sim/examples/)
 | `scenario` | exports or loads a scenario folder |
 | `earth_import` | builds the "Earth today" scenario from ETOPO 2022 |
 | `canyon` | prototype: a canyon cut into layered rock on a local 100 m grid; writes views and cross-sections to `out/` |
+| `ground` | the ground composition per cell (minerals, regolith) and a map of its colour, to `out/ground/` |
 
 ```sh
 cargo run --release -p sim --example life -- 6 1 500

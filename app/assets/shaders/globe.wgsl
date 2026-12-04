@@ -6,9 +6,11 @@
 //
 // - Coastlines are fractal: noise perturbs the height code before the
 //   land/sea test.
-// - Land is bump-mapped by ridged fractal noise, rougher in mountains;
-//   steep slopes show rock, high ground takes patchy snow, vegetation is
-//   mottled.
+// - Land is bump-mapped by fractal noise shaped by the cell's terrain
+//   recipe (ridge, rockiness, age, erosion); bare ground shows what it is
+//   made of (sand ripples, basalt lobes, salt polygons, karst pits; see
+//   ground_detail); steep slopes show the cell's rock, high ground takes
+//   patchy snow, vegetation is mottled.
 // - Water carries waves driven by the simulation's wind: they move with
 //   it, grow with its speed and break into whitecaps in gales. Where the
 //   pixel can't show them they roughen the sun glint into a broad patch, as
@@ -151,6 +153,213 @@ fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
         freq *= 2.03;
     }
     return sum;
+}
+
+// ------------------------------------------------------- ground (phase 3)
+//
+// docs/globe-surface-texture.md §3 and "Terrain recipes". The cell record's
+// ground words (globe_vertex.wesl, sim::ground) say what the surface is
+// made of; here each mineral brings its own pattern, height-blended, and
+// word D shapes the relief.
+
+// Octave weight 0–1 for features at `freq` (cycles per planet radius): 1
+// while they span several pixels, fading to 0 as they reach one.
+fn band(freq: f32, footprint: f32) -> f32 {
+    return clamp(2.0 - freq * footprint / 0.35, 0.0, 1.0);
+}
+
+// Relief bump shaped by the cell's terrain recipe (word D): x value, yzw
+// gradient, like fbm_d.
+// - ridge 0–1: rounded valleys → sharp crests (mountain belts);
+// - rock 0–1: rockiness, a flatter spectrum (more fine relief);
+// - age 0–1: hillslope diffusion, exp(−a·f²) in absolute frequency, so it
+//   rounds crests and strips relief below ~1 km on long-quiet ground but
+//   leaves the km-scale ridges (never below a floor, so zooming in still
+//   finds texture);
+// - erode 0–1: Quilez gradient damping: later octaves die where earlier
+//   ones are steep, giving gullied slopes and smooth floors.
+fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, age: f32, erode: f32) -> vec4<f32> {
+    var sum = 0.0;
+    var grad = vec3<f32>(0.0);
+    var acc = vec3<f32>(0.0);
+    var amp = 0.5;
+    var freq = base;
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let gain = mix(0.5, 0.56, rock);
+    // Crest softness grows with age: an old range's crests are rounded.
+    let soft = 0.02 + 0.06 * sqrt(age);
+    for (var i = 0; i < 16; i = i + 1) {
+        let fade = band(freq, footprint);
+        if (fade <= 0.0) {
+            break;
+        }
+        let k = freq * GN_FREQ;
+        let nd = gnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
+        let dn = transpose(m) * nd.yzw * k;
+        // Soft |n| for the ridge, so crests can be sharp or rounded.
+        let an = sqrt(nd.x * nd.x + soft * soft);
+        let v = mix(nd.x, 1.0 - 2.0 * an, ridge);
+        let dv = mix(dn, -2.0 * (nd.x / an) * dn, ridge);
+        let fa = freq / 8000.0;
+        let diffuse = max(exp(-age * fa * fa * 3.0), 0.25);
+        let damp = 1.0 / (1.0 + erode * 0.5 * dot(acc, acc));
+        let w = amp * fade * diffuse * damp;
+        sum += w * v;
+        grad += w * dv;
+        acc += w * dv / base;
+        amp *= gain;
+        freq *= 2.03;
+        m = OCTAVE_ROT * m;
+    }
+    return vec4<f32>(sum, grad);
+}
+
+// Mineral colours, linear (Composition::colour's, sim/src/patch/geology.rs).
+const COL_QUARTZ: vec3<f32> = vec3<f32>(0.859, 0.813, 0.680);
+const COL_FELDSPAR: vec3<f32> = vec3<f32>(0.766, 0.524, 0.421);
+const COL_CLAY: vec3<f32> = vec3<f32>(0.311, 0.276, 0.219);
+const COL_CARBONATE: vec3<f32> = vec3<f32>(0.766, 0.723, 0.612);
+const COL_MAFIC: vec3<f32> = vec3<f32>(0.021, 0.021, 0.023);
+const COL_EVAPORITE: vec3<f32> = vec3<f32>(0.924, 0.924, 0.891);
+
+// The ground's colour detail: a factor on the vertex colour, about 1 on
+// average, so the far view keeps the sim's colour (the albedo the climate
+// uses) and zooming in reveals what it is made of.
+// a: quartz, feldspar, clay, carbonate; b: mafic, evaporite, fe, ox;
+// c: corg, cover, wetness, grain. `wind` is along the surface (m/s).
+fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, wind: vec3<f32>) -> vec3<f32> {
+    // Written with scalars, not arrays: a dynamically indexed array lands in
+    // slow scratch memory on most GPUs, and per-layer branches then skip
+    // whatever the pixel doesn't need (most cells have two or three
+    // minerals worth drawing).
+    // Bands (cycles per radius; 6371 km / f): regional 60 (~100 km),
+    // local 600 (~10 km), near 6000 (~1 km), close 30000 (~200 m).
+    let b_reg = band(60.0, footprint);
+    if (b_reg <= 0.0) {
+        return vec3<f32>(1.0);
+    }
+    let seed = vec3<f32>(g.params.w + 5.3);
+    let b_loc = band(600.0, footprint);
+    let b_near = band(6000.0, footprint);
+    let b_close = band(30000.0, footprint);
+    let b_poly = band(60000.0, footprint);
+    let dry = 1.0 - c.z;
+    // Cracks and salt polygons form on flat, dry, fine ground: not on
+    // mountain belts (ridge) or rubble (grain).
+    let flat = (1.0 - d.x) * (1.0 - smoothstep(0.4, 0.8, c.w));
+    let fq = a.x;
+    let ff = a.y;
+    let fc = a.z;
+    let fk = a.w;
+    let fm = b.x;
+    let fe = b.y;
+
+    // Each layer's pattern height, roughly −1 … 1, zero-mean.
+    var hq = 0.0;
+    var hf = 0.0;
+    var hc = 0.0;
+    var hk = 0.0;
+    var hm = 0.0;
+    var he = 0.0;
+    // Quartz: dune grain and ripples across the wind (squashed along it).
+    if (fq > 0.05 && b_loc > 0.0) {
+        let wl = length(wind);
+        let wd = select(vec3<f32>(0.0), wind / max(wl, 1e-4), wl > 0.5);
+        let stretch = 1.0 + 3.0 * smoothstep(0.5, 6.0, wl) * dry;
+        let q = up + wd * dot(up, wd) * (stretch - 1.0);
+        hq = b_loc * gnoise(q * 600.0 * GN_FREQ + seed).x * GN_GAIN * 1.6;
+        if (b_near > 0.0) {
+            hq += b_near * gnoise(q * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
+        }
+    }
+    // Feldspar: a fine speckle (joints are too fine to draw).
+    if (ff > 0.05 && b_near > 0.0) {
+        hf = b_near * gnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN * 0.6;
+    }
+    // Clay: soft swells; giant polygonal cracks up close where it is dry
+    // and flat (cellular noise, ~100 m cells).
+    if (fc > 0.05) {
+        hc = gnoise(up * 200.0 * GN_FREQ + seed).x * GN_GAIN * 1.5;
+        if (b_poly > 0.0 && flat * dry > 0.2) {
+            let w = worley8(up * 60000.0 + seed);
+            let cracks = 1.0 - smoothstep(0.0, 0.06, w.y - w.x);
+            hc -= b_poly * dry * flat * (cracks - 0.08) * 1.2;
+        }
+    }
+    // Carbonate: ridged pale pavement; karst dolines up close (~1 km cells).
+    if (fk > 0.05 && b_loc > 0.0) {
+        let n = gnoise(up * 400.0 * GN_FREQ + seed).x * GN_GAIN;
+        hk = b_loc * (0.6 - 2.0 * abs(n)) * 0.8;
+        if (b_near > 0.0) {
+            let pits = 1.0 - smoothstep(0.0, 0.35, worley8(up * 6000.0 + seed).x);
+            hk -= b_near * (pits - 0.1) * 1.2;
+        }
+    }
+    // Mafic: flow lobes, a domain-warped ridged field.
+    if (fm > 0.05) {
+        let warp = gnoise(up * 90.0 * GN_FREQ + seed).yzw * 0.004;
+        let n1 = gnoise((up + warp) * 150.0 * GN_FREQ + seed).x * GN_GAIN;
+        hm = 0.55 - 2.0 * abs(n1);
+        if (b_loc > 0.0) {
+            let n2 = gnoise((up + warp) * 1200.0 * GN_FREQ + seed).x * GN_GAIN;
+            hm += b_loc * 0.5 * (0.55 - 2.0 * abs(n2));
+        }
+    }
+    // Evaporite: a bright crust with polygon rims up close.
+    if (fe > 0.05 && b_loc > 0.0) {
+        he = b_loc * gnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN;
+        if (b_poly > 0.0 && flat > 0.2) {
+            let w = worley8(up * 60000.0 + seed + vec3<f32>(3.7));
+            let rims = 1.0 - smoothstep(0.0, 0.07, w.y - w.x);
+            he += b_poly * flat * (rims - 0.1) * 1.5;
+        }
+    }
+
+    // Height blend: where a layer's pattern stands high it wins, so sand
+    // fills the hollows between basalt lobes and salt crusts the low
+    // ground, with crisp edges instead of a muddy cross-fade.
+    let sq = select(-10.0, fq + 0.25 * hq, fq > 0.05);
+    let sf = select(-10.0, ff + 0.25 * hf, ff > 0.05);
+    let sc = select(-10.0, fc + 0.25 * hc, fc > 0.05);
+    let sk = select(-10.0, fk + 0.25 * hk, fk > 0.05);
+    let sm = select(-10.0, fm + 0.25 * hm, fm > 0.05);
+    let se = select(-10.0, fe + 0.25 * he, fe > 0.05);
+    let top = max(max(max(sq, sf), max(sc, sk)), max(sm, se));
+    if (top < -5.0) {
+        return vec3<f32>(1.0);
+    }
+    let wq = max(sq - top + 0.3, 0.0);
+    let wf = max(sf - top + 0.3, 0.0);
+    let wc = max(sc - top + 0.3, 0.0);
+    let wk = max(sk - top + 0.3, 0.0);
+    let wm = max(sm - top + 0.3, 0.0);
+    let we = max(se - top + 0.3, 0.0);
+    let wsum = wq + wf + wc + wk + wm + we;
+    let blended = (wq * COL_QUARTZ * (1.0 + 0.12 * hq) + wf * COL_FELDSPAR * (1.0 + 0.15 * hf)
+        + wc * COL_CLAY * (1.0 + 0.12 * hc) + wk * COL_CARBONATE * (1.0 + 0.15 * hk)
+        + wm * COL_MAFIC * (1.0 + 0.35 * hm) + we * COL_EVAPORITE * (1.0 + 0.15 * he)) / max(wsum, 1e-4);
+    let fsum = fq + ff + fc + fk + fm + fe;
+    let mean = max((fq * COL_QUARTZ + ff * COL_FELDSPAR + fc * COL_CLAY + fk * COL_CARBONATE
+        + fm * COL_MAFIC + fe * COL_EVAPORITE) / max(fsum, 1e-4), vec3<f32>(0.01));
+    // Relative to the cell's mean mineral colour, which the vertex colour
+    // already carries (with its iron, carbon and soil): only the detail.
+    // Clamp extremes (a black lobe in a pale cell) to a plausible range.
+    var detail = clamp(blended / mean, vec3<f32>(0.35), vec3<f32>(1.7));
+
+    // Iron tint in broad bands and patches: ochre to rust, zero-mean.
+    let fe_ox = b.z * b.w;
+    if (fe_ox > 0.02) {
+        let n = gnoise(up * 12.0 * GN_FREQ + seed).x * GN_GAIN * 1.3;
+        detail *= mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.88, 0.72), clamp(fe_ox * 0.8 * n, -0.6, 0.6));
+    }
+    // Organic carbon darkens along the clay's swells.
+    detail *= 1.0 - 0.3 * c.x * hc;
+    // Coarse grain: scree clasts and a gravel lag, up close.
+    if (b_close > 0.0 && c.w > 0.3) {
+        let clasts = gnoise(up * 30000.0 * GN_FREQ + seed).x * GN_GAIN;
+        detail *= 1.0 + b_close * 0.25 * (c.w - 0.3) * clasts;
+    }
+    return mix(vec3<f32>(1.0), detail, b_reg);
 }
 
 // Coastline noise (value noise; see fbm_v): domain-warped (so it curls into bays and headlands
@@ -338,11 +547,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Flat on the map with its relief off (relief.z, Shift+M).
         // On the near field (near.w < 0) real geometry carries the relief,
         // so the pixel bump keeps only a share of its strength there.
-        let rough = (0.25 + 1.75 * height + 1.5 * rock) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.4, g.near.w < 0.0);
+        let rough = (0.25 + 1.75 * height + 1.5 * rock + 0.6 * in.ground_d.y) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.4, g.near.w < 0.0);
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
-        let r = mix(0.35, 0.85, height);
-        let hd = fbm_d(up, 60.0, footprint, r);
+        // The terrain recipe (word D): ridge, rockiness, age, erosion.
+        // Mountains stay ridged by height too, where the sim says so.
+        let rec = in.ground_d;
+        let r = clamp(max(rec.x, mix(0.35, 0.85, height)), 0.0, 1.0);
+        let hd = fbm_recipe(up, 60.0, footprint, r, rec.y, rec.z, rec.w);
         let h0 = hd.x;
         let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
         // Gradient in units of the planet radius; scale to a visible bump.
@@ -364,15 +576,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             } else if (hc0 <= 0.5) {
                 base = vec3<f32>(0.24, 0.22, 0.14);
             }
+            // What the ground is made of, where it is bare (plants own
+            // the colour where they cover it).
+            let wind_s = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
+            let bare = 1.0 - 0.8 * clamp(in.life.x, 0.0, 1.0);
+            let ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
+            base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
             let mottle = fbm(up, 180.0, footprint, 0.0);
-            base *= 1.0 + g.params.z * 0.35 * mottle;
+            base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * mottle;
             let canopy = in.life.y * in.life.x;
             let crowns = fbm(up, 1400.0, footprint, 0.6);
             base *= 1.0 + g.params.z * canopy * (0.45 * crowns - 0.12);
-            // Rock on steep ground.
-            base = mix(base, vec3<f32>(0.22, 0.20, 0.18), smoothstep(0.25, 0.75, steep) * 0.8);
+            // Rock on steep ground: the cell's own rock, darker and less
+            // weathered than its soil (dark basalt, pale limestone), not a
+            // fixed grey.
+            let mafic = in.ground_b.x;
+            let crag = mix(in.color.rgb * 0.55, vec3<f32>(0.04, 0.04, 0.045), mafic * 0.7) + vec3<f32>(0.03);
+            base = mix(base, crag, smoothstep(0.25, 0.75, steep) * 0.8);
             // Patchy snow on high ground, more on gentle slopes.
             let snow_line = 0.62 + 0.08 * fbm(up, 90.0, footprint, 0.0);
             let snow = smoothstep(snow_line, snow_line + 0.05, height + 0.04 * h0) * (1.0 - 0.6 * steep);
