@@ -730,7 +730,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 // with time. So each train keeps a fixed direction and frequency, and the
 // wind only sets how much of each shows: trains whose direction across the
 // surface here is near the wind's get the weight (cos^2s spreading,
-// broad in light air, narrow in strong wind). The crests then lie across
+// about ±25° to half weight in light air, ±15° in strong wind,
+// so crests run several wavelengths). The crests then lie across
 // the wind and turn with it. Longer waves run faster (deep water, ω = √(gk);
 // time is sped up like everything else on the globe).
 // slope: the gradient of the sea surface (normal = up − slope);
@@ -743,7 +744,9 @@ struct Waves {
     crest: f32,
 }
 
-const WAVE_TRAINS: i32 = 16;
+// Enough trains that a narrow spread always finds some near the wind.
+const WAVE_TRAINS: i32 = 48;
+const DUNE_TRAINS: i32 = 16;
 
 fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f32) -> Waves {
     var out: Waves;
@@ -752,7 +755,7 @@ fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f
     out.crest = 0.0;
     // Calm air, gentle seas; gales, steep ones.
     let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
-    let spread = mix(1.0, 4.0, smoothstep(2.0, 12.0, speed));
+    let spread = mix(8.0, 20.0, smoothstep(2.0, 12.0, speed));
     let grow = smoothstep(3.0, 15.0, speed);
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     // Wavelength in planet radii; ω in rad/s for the longest octave.
@@ -769,12 +772,12 @@ fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f
         let fade = smoothstep(2.5, 6.0, wavelength / max(footprint, 1e-7));
         if (fade > 0.0) {
             let kw = 6.2832 / wavelength;
-            // Crests bend and break up: a slow phase warp shared by the
+            // Crests bend gently: a slow phase warp shared by the
             // octave's trains (its gradient goes into the slope too).
-            let wf = 0.23 / wavelength;
+            let wf = 0.08 / wavelength;
             let wn = gnoise(up * wf + vec3<f32>(f32(k) * 3.7, 1.3, 0.0));
-            let warp = 5.0 * wn.x;
-            let warp_g = 5.0 * wf * (wn.yzw - up * dot(wn.yzw, up));
+            let warp = 2.0 * wn.x;
+            let warp_g = 2.0 * wf * (wn.yzw - up * dot(wn.yzw, up));
             var acc = vec3<f32>(0.0);
             var h = 0.0;
             var wsq = 0.0;
@@ -826,8 +829,8 @@ fn crests(up: vec3<f32>, dir: vec3<f32>, wavelength: f32, warp: f32, bank: i32) 
     }
     var h = 0.0;
     var wsq = 0.0;
-    for (var j = 0; j < WAVE_TRAINS; j = j + 1) {
-        let z = 1.0 - (2.0 * f32(j) + 1.0) / f32(WAVE_TRAINS);
+    for (var j = 0; j < DUNE_TRAINS; j = j + 1) {
+        let z = 1.0 - (2.0 * f32(j) + 1.0) / f32(DUNE_TRAINS);
         let r = sqrt(1.0 - z * z);
         let a = 2.39996 * f32(j);
         let d = m * vec3<f32>(r * cos(a), z, r * sin(a));
