@@ -226,119 +226,132 @@ const COL_EVAPORITE: vec3<f32> = vec3<f32>(0.924, 0.924, 0.891);
 // a: quartz, feldspar, clay, carbonate; b: mafic, evaporite, fe, ox;
 // c: corg, cover, wetness, grain. `wind` is along the surface (m/s).
 fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, wind: vec3<f32>) -> vec3<f32> {
-    var f = array<f32, 6>(a.x, a.y, a.z, a.w, b.x, b.y);
-    var cols = array<vec3<f32>, 6>(COL_QUARTZ, COL_FELDSPAR, COL_CLAY, COL_CARBONATE, COL_MAFIC, COL_EVAPORITE);
+    // Written with scalars, not arrays: a dynamically indexed array lands in
+    // slow scratch memory on most GPUs, and per-layer branches then skip
+    // whatever the pixel doesn't need (most cells have two or three
+    // minerals worth drawing).
     // Bands (cycles per radius; 6371 km / f): regional 60 (~100 km),
     // local 600 (~10 km), near 6000 (~1 km), close 30000 (~200 m).
-    let seed = vec3<f32>(g.params.w + 5.3);
     let b_reg = band(60.0, footprint);
-    let b_loc = band(600.0, footprint);
-    let b_near = band(6000.0, footprint);
-    let b_close = band(30000.0, footprint);
     if (b_reg <= 0.0) {
         return vec3<f32>(1.0);
     }
+    let seed = vec3<f32>(g.params.w + 5.3);
+    let b_loc = band(600.0, footprint);
+    let b_near = band(6000.0, footprint);
+    let b_close = band(30000.0, footprint);
+    let b_poly = band(60000.0, footprint);
     let dry = 1.0 - c.z;
     // Cracks and salt polygons form on flat, dry, fine ground: not on
     // mountain belts (ridge) or rubble (grain).
     let flat = (1.0 - d.x) * (1.0 - smoothstep(0.4, 0.8, c.w));
-
-    // Cellular noise, shared by the layers that use it, only where some
-    // layer needs it and the band shows.
-    // Real cracks and joints are metres apart, far below any view of the
-    // globe, so only their largest relatives are drawn: dolines (~1 km)
-    // and giant desiccation / salt polygons (~100 m), up close.
-    var w1 = vec2<f32>(1.0, 2.0);   // karst dolines: ~1 km cells
-    var w2 = vec2<f32>(1.0, 2.0);   // giant polygons: ~100 m cells
-    if (b_near > 0.0 && a.w > 0.05) {
-        w1 = worley(up * 6000.0 + seed);
-    }
-    let b_poly = band(60000.0, footprint);
-    if (b_poly > 0.0 && flat > 0.2 && (a.z * dry > 0.05 || b.y > 0.05)) {
-        w2 = worley(up * 60000.0 + seed);
-    }
+    let fq = a.x;
+    let ff = a.y;
+    let fc = a.z;
+    let fk = a.w;
+    let fm = b.x;
+    let fe = b.y;
 
     // Each layer's pattern height, roughly −1 … 1, zero-mean.
-    var h = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    var k = array<f32, 6>(0.12, 0.15, 0.12, 0.15, 0.35, 0.15);
+    var hq = 0.0;
+    var hf = 0.0;
+    var hc = 0.0;
+    var hk = 0.0;
+    var hm = 0.0;
+    var he = 0.0;
     // Quartz: dune grain and ripples across the wind (squashed along it).
-    if (f[0] > 0.05) {
+    if (fq > 0.05 && b_loc > 0.0) {
         let wl = length(wind);
         let wd = select(vec3<f32>(0.0), wind / max(wl, 1e-4), wl > 0.5);
         let stretch = 1.0 + 3.0 * smoothstep(0.5, 6.0, wl) * dry;
         let q = up + wd * dot(up, wd) * (stretch - 1.0);
-        h[0] = b_loc * gnoise(q * 600.0 * GN_FREQ + seed).x * GN_GAIN * 1.6
-            + b_near * gnoise(q * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
+        hq = b_loc * gnoise(q * 600.0 * GN_FREQ + seed).x * GN_GAIN * 1.6;
+        if (b_near > 0.0) {
+            hq += b_near * gnoise(q * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
+        }
     }
-    // Feldspar: pink-grey mottle and speckle (joints are too fine to draw).
-    if (f[1] > 0.05) {
-        h[1] = b_near * gnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN * 0.6;
+    // Feldspar: a fine speckle (joints are too fine to draw).
+    if (ff > 0.05 && b_near > 0.0) {
+        hf = b_near * gnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN * 0.6;
     }
-    // Clay: soft swells; polygonal cracks where it is dry.
-    if (f[2] > 0.05) {
-        let cracks = 1.0 - smoothstep(0.0, 0.06, w2.y - w2.x);
-        h[2] = b_reg * gnoise(up * 200.0 * GN_FREQ + seed).x * GN_GAIN * 1.5
-            - b_poly * dry * flat * (cracks - 0.08) * 1.2;
+    // Clay: soft swells; giant polygonal cracks up close where it is dry
+    // and flat (cellular noise, ~100 m cells).
+    if (fc > 0.05) {
+        hc = gnoise(up * 200.0 * GN_FREQ + seed).x * GN_GAIN * 1.5;
+        if (b_poly > 0.0 && flat * dry > 0.2) {
+            let w = worley8(up * 60000.0 + seed);
+            let cracks = 1.0 - smoothstep(0.0, 0.06, w.y - w.x);
+            hc -= b_poly * dry * flat * (cracks - 0.08) * 1.2;
+        }
     }
-    // Carbonate: karst pits and ridged pale pavement.
-    if (f[3] > 0.05) {
-        let pits = 1.0 - smoothstep(0.0, 0.35, w1.x);
+    // Carbonate: ridged pale pavement; karst dolines up close (~1 km cells).
+    if (fk > 0.05 && b_loc > 0.0) {
         let n = gnoise(up * 400.0 * GN_FREQ + seed).x * GN_GAIN;
-        h[3] = b_loc * (0.6 - 2.0 * abs(n)) * 0.8 - b_near * (pits - 0.1) * 1.2;
+        hk = b_loc * (0.6 - 2.0 * abs(n)) * 0.8;
+        if (b_near > 0.0) {
+            let pits = 1.0 - smoothstep(0.0, 0.35, worley8(up * 6000.0 + seed).x);
+            hk -= b_near * (pits - 0.1) * 1.2;
+        }
     }
     // Mafic: flow lobes, a domain-warped ridged field.
-    if (f[4] > 0.05) {
+    if (fm > 0.05) {
         let warp = gnoise(up * 90.0 * GN_FREQ + seed).yzw * 0.004;
         let n1 = gnoise((up + warp) * 150.0 * GN_FREQ + seed).x * GN_GAIN;
-        let n2 = gnoise((up + warp) * 1200.0 * GN_FREQ + seed).x * GN_GAIN;
-        h[4] = b_reg * (0.55 - 2.0 * abs(n1)) + b_loc * 0.5 * (0.55 - 2.0 * abs(n2));
+        hm = 0.55 - 2.0 * abs(n1);
+        if (b_loc > 0.0) {
+            let n2 = gnoise((up + warp) * 1200.0 * GN_FREQ + seed).x * GN_GAIN;
+            hm += b_loc * 0.5 * (0.55 - 2.0 * abs(n2));
+        }
     }
-    // Evaporite: a bright crust with raised polygon rims.
-    if (f[5] > 0.05) {
-        let rims = 1.0 - smoothstep(0.0, 0.07, w2.y - w2.x);
-        h[5] = b_loc * gnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN + b_poly * flat * (rims - 0.1) * 1.5;
+    // Evaporite: a bright crust with polygon rims up close.
+    if (fe > 0.05 && b_loc > 0.0) {
+        he = b_loc * gnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN;
+        if (b_poly > 0.0 && flat > 0.2) {
+            let w = worley8(up * 60000.0 + seed + vec3<f32>(3.7));
+            let rims = 1.0 - smoothstep(0.0, 0.07, w.y - w.x);
+            he += b_poly * flat * (rims - 0.1) * 1.5;
+        }
     }
 
     // Height blend: where a layer's pattern stands high it wins, so sand
     // fills the hollows between basalt lobes and salt crusts the low
     // ground, with crisp edges instead of a muddy cross-fade.
-    var top = -10.0;
-    for (var i = 0; i < 6; i = i + 1) {
-        if (f[i] > 0.05) {
-            top = max(top, f[i] + 0.25 * h[i]);
-        }
-    }
-    var mean = vec3<f32>(0.0);
-    var fsum = 0.0;
-    var blended = vec3<f32>(0.0);
-    var wsum = 0.0;
-    for (var i = 0; i < 6; i = i + 1) {
-        mean += f[i] * cols[i];
-        fsum += f[i];
-        if (f[i] > 0.05) {
-            let w = max(f[i] + 0.25 * h[i] - top + 0.3, 0.0);
-            blended += w * cols[i] * (1.0 + k[i] * h[i]);
-            wsum += w;
-        }
-    }
-    if (wsum <= 0.0 || fsum <= 0.0) {
+    let sq = select(-10.0, fq + 0.25 * hq, fq > 0.05);
+    let sf = select(-10.0, ff + 0.25 * hf, ff > 0.05);
+    let sc = select(-10.0, fc + 0.25 * hc, fc > 0.05);
+    let sk = select(-10.0, fk + 0.25 * hk, fk > 0.05);
+    let sm = select(-10.0, fm + 0.25 * hm, fm > 0.05);
+    let se = select(-10.0, fe + 0.25 * he, fe > 0.05);
+    let top = max(max(max(sq, sf), max(sc, sk)), max(sm, se));
+    if (top < -5.0) {
         return vec3<f32>(1.0);
     }
-    mean = max(mean / fsum, vec3<f32>(0.01));
+    let wq = max(sq - top + 0.3, 0.0);
+    let wf = max(sf - top + 0.3, 0.0);
+    let wc = max(sc - top + 0.3, 0.0);
+    let wk = max(sk - top + 0.3, 0.0);
+    let wm = max(sm - top + 0.3, 0.0);
+    let we = max(se - top + 0.3, 0.0);
+    let wsum = wq + wf + wc + wk + wm + we;
+    let blended = (wq * COL_QUARTZ * (1.0 + 0.12 * hq) + wf * COL_FELDSPAR * (1.0 + 0.15 * hf)
+        + wc * COL_CLAY * (1.0 + 0.12 * hc) + wk * COL_CARBONATE * (1.0 + 0.15 * hk)
+        + wm * COL_MAFIC * (1.0 + 0.35 * hm) + we * COL_EVAPORITE * (1.0 + 0.15 * he)) / max(wsum, 1e-4);
+    let fsum = fq + ff + fc + fk + fm + fe;
+    let mean = max((fq * COL_QUARTZ + ff * COL_FELDSPAR + fc * COL_CLAY + fk * COL_CARBONATE
+        + fm * COL_MAFIC + fe * COL_EVAPORITE) / max(fsum, 1e-4), vec3<f32>(0.01));
     // Relative to the cell's mean mineral colour, which the vertex colour
     // already carries (with its iron, carbon and soil): only the detail.
-    var detail = (blended / wsum) / mean;
     // Clamp extremes (a black lobe in a pale cell) to a plausible range.
-    detail = clamp(detail, vec3<f32>(0.35), vec3<f32>(1.7));
+    var detail = clamp(blended / mean, vec3<f32>(0.35), vec3<f32>(1.7));
 
     // Iron tint in broad bands and patches: ochre to rust, zero-mean.
     let fe_ox = b.z * b.w;
     if (fe_ox > 0.02) {
-        let n = gnoise(up * 8.0 * GN_FREQ + seed).x * GN_GAIN + 0.5 * gnoise(up * 30.0 * GN_FREQ + seed).x * GN_GAIN;
+        let n = gnoise(up * 12.0 * GN_FREQ + seed).x * GN_GAIN * 1.3;
         detail *= mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.88, 0.72), clamp(fe_ox * 0.8 * n, -0.6, 0.6));
     }
     // Organic carbon darkens along the clay's swells.
-    detail *= 1.0 - 0.3 * c.x * h[2];
+    detail *= 1.0 - 0.3 * c.x * hc;
     // Coarse grain: scree clasts and a gravel lag, up close.
     if (b_close > 0.0 && c.w > 0.3) {
         let clasts = gnoise(up * 30000.0 * GN_FREQ + seed).x * GN_GAIN;
