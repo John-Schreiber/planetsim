@@ -7,6 +7,7 @@
 //! [`Composition::of_regolith`], [`Composition::mix`]) are shared with the
 //! focus patch, so globe and patch name and colour the ground alike.
 
+use crate::dmath::DetMath;
 use crate::noise::smoothstep;
 use crate::patch::{Composition, Grain, Rock, Setting};
 use crate::tectonics::Boundary;
@@ -117,6 +118,10 @@ pub struct CellGround {
     pub age: f64,
     /// Fluvial dissection, 0–1: rain × slope.
     pub erosion: f64,
+    /// Leaching, 0–1: how much rain beyond what the ground holds has washed
+    /// out of it. The same measure soil fertility loses nutrients to
+    /// (`World::update_fertility`), so colour and fertility agree.
+    pub leaching: f64,
 }
 
 /// Steepest slope from cell `c` to a neighbour, m/m.
@@ -135,10 +140,10 @@ pub fn slope(world: &World, c: usize) -> f64 {
     s
 }
 
-/// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
-fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
+/// Bedrock at `c`: the `rocks.toml` entries by setting, with weights.
+pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(Rock, f64)> {
     let t = &world.plates;
-    let parts: Vec<(Rock, f64)> = match setting {
+    match setting {
         Setting::Volcanic => vec![(Rock::TiltedBasalt, 1.0)],
         Setting::Orogen => {
             // Sutures carry slivers of ocean floor (ophiolite).
@@ -169,7 +174,18 @@ fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f6
                 (Rock::Granite, stripped * 0.5),
             ]
         }
-    };
+        // Faulted ground (docs/tectonic-landforms.md B2). `setting_at`
+        // doesn't return these yet; the focus patch picks them by regime.
+        Setting::Rift => vec![(Rock::TiltedBasalt, 0.5), (Rock::CapLimestone, 0.2), (Rock::RedShale, 0.15), (Rock::Evaporite, 0.05), (Rock::Granite, 0.1)],
+        Setting::BasinRange => vec![(Rock::Alluvium, 0.55), (Rock::Evaporite, 0.1), (Rock::CapLimestone, 0.15), (Rock::MassiveLimestone, 0.1), (Rock::Granite, 0.1)],
+        Setting::FoldThrust => vec![(Rock::CapLimestone, 0.2), (Rock::CrossSandstone, 0.2), (Rock::RedShale, 0.2), (Rock::MassiveLimestone, 0.15), (Rock::Schist, 0.25)],
+        Setting::Transform => vec![(Rock::TiltedSandstone, 0.3), (Rock::RedShale, 0.25), (Rock::Schist, 0.3), (Rock::Interbeds, 0.15)],
+    }
+}
+
+/// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
+pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
+    let parts = bedrock_parts(world, c, setting);
     let comp = Composition::mix(&parts.iter().map(|&(r, w)| (Composition::of_rock(r), w)).collect::<Vec<_>>());
     let total: f64 = parts.iter().map(|p| p.1).sum::<f64>().max(1e-12);
     let grain = parts.iter().map(|&(r, w)| w * coarseness(r.props().grain)).sum::<f64>() / total;
@@ -177,6 +193,18 @@ fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f6
     let d = parts.iter().map(|&(r, w)| w * r.props().d).sum::<f64>() / total;
     let g = if grain > 0.75 { Grain::Scree } else if grain > 0.45 { Grain::Grit } else if grain > 0.2 { Grain::Sand } else { Grain::Clay };
     (comp, g, d / Rock::Granite.props().d)
+}
+
+/// What the parent rock at cell `c` gives its soil to feed life, relative
+/// to a granite (about 1): phosphorus, plus the weatherable minerals that
+/// release bases (mafic minerals first, then carbonate and feldspar).
+/// Basalt about 2, granite and schist about 1, limestone about 0.75,
+/// quartz sandstone about 0.4. Soil fertility scales its weathering term
+/// by this (`World::update_fertility`), so young volcanic soils are rich
+/// and old sandstone and laterite country is poor.
+pub fn parent_nutrients(world: &World, c: usize) -> f64 {
+    let (rock, _, _) = bedrock(world, c, crate::patch::landscape::setting_at(world, c));
+    0.3 + 1.4 * rock.p + 0.6 * (rock.mafic + 0.5 * rock.carbonate + 0.3 * rock.feldspar)
 }
 
 /// The ground at cell `c`.
@@ -217,10 +245,42 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let peat = smoothstep(-15.0, 0.0, temp) * (1.0 - smoothstep(2.0, 10.0, temp)) * wetness * (1.0 - steep);
     regolith.corg = (regolith.corg + 0.25 * plants * (0.5 + 0.5 * wetness) + 0.5 * peat).min(1.0);
 
+    // Leaching: rain beyond what the ground holds washes out the bases.
+    // - Warm: laterite. Feldspar, mafic minerals and carbonate go;
+    //   kaolinite clay and iron oxides stay, deep red.
+    // - Cool: podzol. Iron and clay wash down out of a bleached, quartz-grey
+    //   top.
+    // - Waterlogged flat ground: gley. Iron is reduced, grey-green.
+    let gc = &world.params.geochem;
+    let leaching = 1.0 - (-gc.fertility_leaching * (rain - gc.leaching_threshold_m_yr.get()).max(0.0)).exp_d();
+    let warmth = smoothstep(12.0, 24.0, temp);
+    let laterite = leaching * warmth;
+    let podzol = leaching * (1.0 - warmth) * (1.0 - cold);
+    let lost = regolith.feldspar * laterite + regolith.mafic * laterite + regolith.carbonate * leaching;
+    regolith.feldspar *= 1.0 - laterite;
+    regolith.mafic *= 1.0 - laterite;
+    regolith.carbonate *= 1.0 - leaching;
+    regolith.clay += 0.8 * lost * warmth;
+    let washed = regolith.clay * 0.5 * podzol;
+    regolith.clay -= washed;
+    regolith.quartz += washed + 0.2 * lost * (1.0 - warmth);
+    regolith.fe = ((regolith.fe + 0.4 * laterite).min(1.0)) * (1.0 - 0.7 * podzol);
+    regolith.ox += (1.0 - regolith.ox) * laterite;
+    regolith.p *= 1.0 - leaching;
+    // Gley needs standing water (lakes, mires), not just rain: rainforest
+    // soils drain and stay red.
+    let gley = lake.max(peat) * (1.0 - steep);
+    regolith.ox *= 1.0 - 0.8 * gley;
+    let regolith = regolith.normalised();
+
     // Cover: thin on steep or high ground, full where gentle.
     let alpine = smoothstep(2500.0, 4500.0, above);
     let cover = ((1.0 - 0.9 * steep) * (1.0 - 0.7 * alpine) * (0.55 + 0.45 * (weathering.max(arid)))).clamp(0.0, 1.0);
-    let comp = Composition::mix(&[(rock, 1.0 - cover), (regolith, cover)]);
+    let mut comp = Composition::mix(&[(rock, 1.0 - cover), (regolith, cover)]);
+    // Blends of values at 1 can land a rounding step above it.
+    for v in [&mut comp.fe, &mut comp.ox, &mut comp.corg, &mut comp.p] {
+        *v = v.clamp(0.0, 1.0);
+    }
     let grain = (cover * (0.4 * sand + coarse) + (1.0 - cover) * 1.0).clamp(0.0, 1.0);
 
     // Terrain recipe controls.
@@ -228,6 +288,10 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
         Setting::Orogen => 1.0,
         Setting::Volcanic => 0.3,
         Setting::Platform => 0.0,
+        Setting::Rift => 0.4,
+        Setting::BasinRange => 0.6,
+        Setting::FoldThrust => 0.9,
+        Setting::Transform => 0.3,
     } * smoothstep(0.0, 600.0, above);
     let rockiness = ((1.0 - cover) * 0.7 + 0.3 * grain).clamp(0.0, 1.0);
     // Age: quiet ground (low uplift) rounds off; soft rock faster.
@@ -235,7 +299,7 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let age = (quiet * (0.5 + 0.5 * (kappa / 10.0).min(1.0))).clamp(0.0, 1.0);
     let erosion = (wet_rain * smoothstep(0.002, 0.02, s)).clamp(0.0, 1.0);
 
-    CellGround { comp, cover, wetness, grain, ridge, rockiness, age, erosion }
+    CellGround { comp, cover, wetness, grain, ridge, rockiness, age, erosion, leaching }
 }
 
 /// Every land cell's ground, in parallel; sea cells get the default (all

@@ -105,7 +105,7 @@ patch changes that surface, fading to nothing at the edge.
   | A, minerals (fractions, sum ≈ 1) | quartz, feldspar, clay, carbonate |
   | B | mafic, evaporite, fe (iron), ox (oxidation) |
   | C | corg (organic carbon), regolith cover `1 − exp(−reg/0.1 m)`, wetness, grain coarseness (clay 0, sand ~0.35, grit ~0.65, scree 1) |
-  | D, terrain controls | the patch bakes ridge and rockiness, and age 0. Its real heights carry the rest, so D only drives the sub-texel bands |
+  | D, terrain controls `[ridge, rockiness, age, erosion]` | the patch bakes `[ridge, rockiness, 0, 0]`: ridge and rockiness shape crests and grit below its grid. Age and erosion fake valleys in the pixel bump, which the patch's real heights already carry, so they would count twice |
 
   The patch's current outputs map onto them like this:
   - A rock id maps to its `comp` in rocks.toml.

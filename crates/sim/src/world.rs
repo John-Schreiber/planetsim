@@ -954,8 +954,9 @@ impl World {
         st.exposure_now = erosion_index / g.erosion_reference.max(1e-12);
     }
 
-    /// Rough nutrient indices. Soil: weathering, dust fall, volcanic ash and
-    /// fresh sediment, minus leaching by heavy rain. Sea: upwelling, dust
+    /// Rough nutrient indices. Soil: weathering (scaled by what the parent
+    /// rock has to give, `ground::parent_nutrients`), dust fall, volcanic ash
+    /// and fresh sediment, minus leaching by heavy rain. Sea: upwelling, dust
     /// fall and river mouths. Soil fertility scales vegetation.
     fn update_fertility(&mut self) {
         let g = &self.params.geochem;
@@ -972,7 +973,9 @@ impl World {
                 if self.elevation[i] > sea {
                     let weathering = g.fertility_weathering
                         * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf_d(g.weathering_runoff_exponent)
-                        * ((c.temperature_c[i] - g.fertility_weathering_reference_c.get()) / g.weathering_temp_efold_k.get()).exp_d();
+                        * ((c.temperature_c[i] - g.fertility_weathering_reference_c.get()) / g.weathering_temp_efold_k.get()).exp_d()
+                        // What the rock has to give: basalt rich, quartz sandstone poor.
+                        * crate::ground::parent_nutrients(self, i);
                     let ash = g.fertility_ash * self.uplift[i].max(0.0) * 1000.0;
                     let sediment = g.fertility_sediment * self.surface_load[i].max(0.0);
                     let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr.get()).max(0.0)).exp_d();

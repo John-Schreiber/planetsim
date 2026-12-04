@@ -24,6 +24,10 @@ pub enum Rock {
     TiltedBasalt,
     Schist,
     Granite,
+    /// Basin fill: gravel, sand and mud shed from the ranges.
+    Alluvium,
+    /// Salt and gypsum beds (playas, rift basins).
+    Evaporite,
 }
 
 /// What a rock is made of (`data/rocks.toml`): mineral fractions that sum
@@ -147,6 +151,8 @@ pub struct Props {
     pub grain: Grain,
     /// PBR roughness of a bare face.
     pub roughness: f64,
+    /// How readily it dissolves, 0 … 1 (karst).
+    pub solubility: f64,
     pub comp: Composition,
 }
 
@@ -163,6 +169,7 @@ struct RockEntry {
     yield_: f64,
     grain: Grain,
     roughness: f64,
+    solubility: f64,
     comp: Composition,
 }
 
@@ -172,7 +179,7 @@ struct RockFile {
 }
 
 impl Rock {
-    pub const ALL: [Rock; 12] = [
+    pub const ALL: [Rock; 14] = [
         Rock::CapLimestone,
         Rock::CrossSandstone,
         Rock::RedShale,
@@ -185,6 +192,8 @@ impl Rock {
         Rock::TiltedBasalt,
         Rock::Schist,
         Rock::Granite,
+        Rock::Alluvium,
+        Rock::Evaporite,
     ];
 
     /// The rock's properties, from `data/rocks.toml`.
@@ -207,6 +216,7 @@ impl Rock {
                         yield_: e.yield_,
                         grain: e.grain,
                         roughness: e.roughness.max(0.5),
+                        solubility: e.solubility.clamp(0.0, 1.0),
                         comp: e.comp,
                     }
                 })
@@ -241,6 +251,17 @@ pub enum Setting {
     /// Volcanic ground (ocean crust, arcs over oceans, hotspots): stacked
     /// basalt flows over granite.
     Volcanic,
+    /// A continental rift (docs/tectonic-landforms.md, B2): basalt flows
+    /// over the platform strata, with a salt bed in them.
+    Rift,
+    /// Basin and Range: alluvium and playa evaporites over the platform
+    /// strata; faulted blocks bring the strata up on their crests.
+    BasinRange,
+    /// A fold-and-thrust belt: the platform strata folded.
+    FoldThrust,
+    /// A strike-slip zone: steep, sheared bands of sandstone, shale and
+    /// schist.
+    Transform,
 }
 
 /// The rock everywhere in a patch `l` metres across.
@@ -267,6 +288,54 @@ impl Geology {
             Setting::Platform => self.platform(x, y, depth),
             Setting::Orogen => self.orogen(x, y, depth),
             Setting::Volcanic => self.volcanic(x, y, depth),
+            Setting::Rift => self.rift(x, y, depth),
+            Setting::BasinRange => self.basin_range(x, y, depth),
+            Setting::FoldThrust => self.fold_thrust(x, y, depth),
+            Setting::Transform => self.transform(x, y, depth),
+        }
+    }
+
+    /// Basalt flows (with thin weathered tops) over the platform column,
+    /// which holds a salt bed a few hundred metres down.
+    fn rift(&self, x: f64, y: f64, depth: f64) -> Rock {
+        let n = &self.noise;
+        let lava = 60.0 + 40.0 * n.sample([x / 3000.0, y / 3000.0, 5.5]);
+        if depth < lava {
+            return if depth.rem_euclid(30.0) < 4.0 { Rock::Mudstone } else { Rock::TiltedBasalt };
+        }
+        let d = depth - lava;
+        let salt = d - 300.0 + 20.0 * n.sample([x / 4000.0, y / 4000.0, 6.1]);
+        if (0.0..60.0).contains(&salt) {
+            return Rock::Evaporite;
+        }
+        self.platform(x, y, d)
+    }
+
+    /// Basin fill (alluvium, with evaporite lenses from old playas) over
+    /// the platform column.
+    fn basin_range(&self, x: f64, y: f64, depth: f64) -> Rock {
+        let n = &self.noise;
+        let fill = 120.0 + 80.0 * n.sample([x / 5000.0, y / 5000.0, 7.7]);
+        if depth < fill {
+            return if n.sample([x / 1500.0, y / 1500.0, depth / 40.0 + 8.8]) > 0.45 { Rock::Evaporite } else { Rock::Alluvium };
+        }
+        self.platform(x, y, depth - fill)
+    }
+
+    /// The platform strata, folded with a few km wavelength.
+    fn fold_thrust(&self, x: f64, y: f64, depth: f64) -> Rock {
+        let fold = 250.0 * (x / 2200.0 + 0.4 * (y / 6000.0)).sin_d() + 60.0 * self.noise.sample([x / 1800.0, y / 1800.0, 2.2]);
+        self.platform(x, y, depth + fold)
+    }
+
+    /// Steep bands of sheared rock, striking across the patch.
+    fn transform(&self, x: f64, y: f64, depth: f64) -> Rock {
+        let band = (0.8 * x + 0.6 * y) / 90.0 + depth / 400.0 + 0.8 * self.noise.sample([x / 2500.0, y / 2500.0, 3.9]);
+        match band.floor().rem_euclid(4.0) as i64 {
+            0 => Rock::TiltedSandstone,
+            1 => Rock::RedShale,
+            2 => Rock::Schist,
+            _ => Rock::Interbeds,
         }
     }
 
