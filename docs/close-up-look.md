@@ -1,6 +1,7 @@
 # The close-up look below ~64 km (plan)
 
-Status: 2026-12-04. Steps 1–2 done (see "Results"); steps 3–5 open.
+Status: 2026-12-04, work paused. Steps 1–2 done; step 3 first pass done;
+steps 3 (rest), 4 and 5 open. See "What is left".
 Owner decisions: hold ~3×, more dramatic lighting, go on steps 1–2.
 
 ## The problem
@@ -142,6 +143,40 @@ pixel bump 40 % → 70 %. Same descend demo, tropics, ground half:
 
 Still to do at 25 km: the patch square shows as a crisper block, and the
 foreground beyond it is soft (steps 3 and 4).
+
+## Step 3, first pass (branch `closeup-texture`)
+
+In `globe.wgsl`: `close_up(footprint)` is 0 at ~90 m a pixel (64 km up) and
+above, 1 at ~30 m. Below 64 km it raises the mineral pattern's contrast
+(`ground_detail`, up to 1.8× its deviation) and the soil/vegetation
+mottle (up to 1.5×), and lets the ground's own slope (vertex normal,
+which carries the near-field and patch relief) bring out bare rock on
+faces steeper than ~20–30°. Nothing changes above 64 km.
+
+Measured on `interact` (which has master's new brdf lighting, so the
+numbers aren't comparable with the tables above, and the run landed on
+another site): ground contrast holds at ~27 from 0.012 down to 0.004
+instead of falling at the floor. Not yet A/B'd against the same branch
+without the change.
+
+## What is left
+
+- **Step 3, rest:** an A/B run on one branch and site (with and without
+  `close_up`) to tune the gains (0.8, 0.5, 1.5); check that the
+  footprint thresholds match the owner's 4K screens (they're in pixels,
+  so at 4K the ramp starts higher up, around 190 km; scale them by
+  screen height if that reads wrong).
+- **Step 4, patch seam:** planetsim-24's code. Its overlay already draws
+  the patch with the globe shaders (5651515) and splits the rim (f250383).
+  What still shows at 25 km is the patch as a crisper square (its relief
+  is finer than the near field around it). Proposal to send planetsim-24
+  before touching `patchview.rs`, `patchtex.rs` or the `PATCH_OVERLAY`
+  blocks: ease the patch relief's mip level toward the near field's
+  over a wider rim (the outer ~25 % rather than 13 %), and scale the
+  patch's fine relief by the same `detail.w` share (already done in step 1).
+- **Step 5:** have the descend demo write the contrast and detail
+  numbers into `out/viewer.jsonl`, so regressions show as numbers.
+- **Horizon shadows** (step 2's optional item): not started.
 
 ## Owner decisions (asked)
 
