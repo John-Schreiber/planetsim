@@ -715,6 +715,73 @@ pub fn adjective(word: &str) -> Option<&'static Adj> {
     adjectives().iter().find(|a| a.m == word || a.f == word || a.n == word)
 }
 
+/// Epithet word lists by group and named condition (`data/epithets.toml`):
+/// (masculine form, weight), in file order.
+type EpithetLists = std::collections::HashMap<String, std::collections::HashMap<String, Vec<(String, f64)>>>;
+
+fn epithet_lists() -> &'static EpithetLists {
+    static LISTS: OnceLock<EpithetLists> = OnceLock::new();
+    LISTS.get_or_init(|| toml::from_str(include_str!("../data/epithets.toml")).expect("data/epithets.toml parses"))
+}
+
+/// Every list `candidates` asks for, by group: the contract with
+/// `data/epithets.toml`.
+pub const EPITHET_LISTS: &[(Group, &[&str])] = &[
+    (Group::Climate, &["arid", "humid"]),
+    (Group::Texture, &["reflective"]),
+    (
+        Group::Place,
+        &[
+            "arctic", "boreal", "antarctic", "austral", "tropic", "sea_deep", "sea_coast", "sea_open", "land_island", "land_coast",
+            "land_wet", "land_cold", "land_any", "land_unplaced", "sea_unplaced",
+        ],
+    ),
+    (Group::Substrate, &["rock", "burrow", "wood_rot", "methane", "land_dry", "land_wet", "land_mid", "sea"]),
+    (
+        Group::Habit,
+        &["predator", "flight", "burrow", "tools", "grazer", "swimmer", "rooted", "many_celled", "single_celled", "dark"],
+    ),
+];
+
+/// Check `data/epithets.toml` against the code and the lexicon: every list
+/// the code uses exists, no list or group is unused, every word is an
+/// adjective of that group, and every weight is positive.
+pub fn check_epithet_lists() -> Result<(), String> {
+    let lists = epithet_lists();
+    let lex = adjectives();
+    let mut errors = Vec::new();
+    for (group, keys) in EPITHET_LISTS {
+        let Some(g) = lists.get(group.key()) else {
+            errors.push(format!("no [{}] table", group.key()));
+            continue;
+        };
+        for k in *keys {
+            if !g.contains_key(*k) {
+                errors.push(format!("[{}] has no list {k}", group.key()));
+            }
+        }
+        for (k, words) in g {
+            if !keys.contains(&k.as_str()) {
+                errors.push(format!("[{}].{k} is never used", group.key()));
+            }
+            for (w, wt) in words {
+                if !lex.iter().any(|a| a.m == *w && a.group == group.key()) {
+                    errors.push(format!("[{}].{k}: {w} is not a {} adjective", group.key(), group.key()));
+                }
+                if wt.is_nan() || *wt <= 0.0 {
+                    errors.push(format!("[{}].{k}: {w} has weight {wt}", group.key()));
+                }
+            }
+        }
+    }
+    for g in lists.keys() {
+        if !EPITHET_LISTS.iter().any(|(group, _)| group.key() == g) {
+            errors.push(format!("[{g}] is never used"));
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
 /// An adjective group of the lexicon, by the trait it describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -825,6 +892,19 @@ fn candidates(group: Group, v: &View, key: Option<usize>, place: Option<Place>) 
             .filter_map(|&(w, wt)| lex.iter().position(|a| a.m == w && a.group == group.key()).map(|i| (i, wt)))
             .collect()
     };
+    // A list of `data/epithets.toml` in this group, with its weights times
+    // `times` (`boosted`) or as written (`list`).
+    let lists = epithet_lists();
+    let boosted = |key: &str, times: f64| -> Vec<(&str, f64)> {
+        lists
+            .get(group.key())
+            .and_then(|g| g.get(key))
+            .unwrap_or_else(|| panic!("data/epithets.toml has no [{}].{key}", group.key()))
+            .iter()
+            .map(|(w, wt)| (w.as_str(), wt * times))
+            .collect()
+    };
+    let list = |key: &str| boosted(key, 1.0);
     let land = v.habitat == Habitat::Land;
     match group {
         Group::Colour => {
@@ -845,9 +925,9 @@ fn candidates(group: Group, v: &View, key: Option<usize>, place: Option<Place>) 
         }
         Group::Climate => {
             if land && v.water_need < 0.45 {
-                named(&[("aridus", 1.0), ("siccus", 1.0), ("xerophilus", 1.0)])
+                named(&list("arid"))
             } else if land && v.water_need > 2.2 {
-                named(&[("humidus", 1.0), ("udus", 1.0), ("pluvialis", 1.0), ("nebulosus", 0.5)])
+                named(&list("humid"))
             } else {
                 near((v.t_opt + 5.0) / 45.0, 0.1)
             }
@@ -856,7 +936,7 @@ fn candidates(group: Group, v: &View, key: Option<usize>, place: Option<Place>) 
             let armour = if v.has(HARD_PARTS) { 0.25 } else { 0.0 };
             let mut c = near(0.45 + 0.3 * v.form[1] + armour, 0.12);
             if v.has(REFLECTIVE) {
-                c.extend(named(&[("nitidus", 1.0), ("lucidus", 1.0), ("vitreus", 1.0)]));
+                c.extend(named(&list("reflective")));
             }
             c
         }
@@ -882,69 +962,69 @@ fn candidates(group: Group, v: &View, key: Option<usize>, place: Option<Place>) 
             let mut words: Vec<(&str, f64)> = Vec::new();
             if let Some(pl) = place {
                 if pl.z > 0.91 {
-                    words.extend([("arcticus", 1.0), ("borealis", 0.6)]);
+                    words.extend(list("arctic"));
                 } else if pl.z > 0.6 {
-                    words.extend([("borealis", 1.0), ("septentrionalis", 0.7)]);
+                    words.extend(list("boreal"));
                 } else if pl.z < -0.91 {
-                    words.extend([("antarcticus", 1.0), ("australis", 0.6)]);
+                    words.extend(list("antarctic"));
                 } else if pl.z < -0.6 {
-                    words.extend([("australis", 1.0), ("meridionalis", 0.7)]);
+                    words.extend(list("austral"));
                 } else if pl.z.abs() < 0.34 {
-                    words.push(("tropicus", 1.0));
+                    words.extend(list("tropic"));
                 }
                 if !land {
                     if pl.vent > 0.3 || v.energy == Energy::Chemo {
-                        words.extend([("profundus", 1.0), ("abyssalis", 1.0)]);
+                        words.extend(list("sea_deep"));
                     } else if pl.land > 0.05 {
-                        words.extend([("littoralis", 1.0), ("maritimus", 1.0)]);
+                        words.extend(list("sea_coast"));
                     } else {
-                        words.extend([("pelagicus", 1.0), ("oceanicus", 1.0), ("marinus", 0.6)]);
+                        words.extend(list("sea_open"));
                     }
                 } else {
                     if pl.land < 0.3 {
-                        words.extend([("insularis", 1.0), ("littoralis", 0.6)]);
+                        words.extend(list("land_island"));
                     } else if pl.land < 0.7 {
-                        words.extend([("maritimus", 0.8), ("littoralis", 0.8)]);
+                        words.extend(list("land_coast"));
                     }
                     if pl.precip > 1.5 {
-                        words.extend([("palustris", 1.0), ("riparius", 0.7), ("uliginosus", 0.7)]);
+                        words.extend(list("land_wet"));
                     }
                     if v.t_opt < 3.0 {
-                        words.extend([("alpinus", 0.8), ("montanus", 0.6)]);
+                        words.extend(list("land_cold"));
                     }
-                    words.extend([("terrestris", 0.5), ("campestris", 0.6), ("pratensis", 0.4), ("arvensis", 0.4)]);
+                    words.extend(list("land_any"));
                 }
             } else if land {
-                words.extend([("terrestris", 1.0), ("campestris", 0.7)]);
+                words.extend(list("land_unplaced"));
             } else {
-                words.extend([("marinus", 1.0), ("aquaticus", 0.7), ("pelagicus", 0.7)]);
+                words.extend(list("sea_unplaced"));
             }
             named(&words)
         }
         Group::Substrate => {
             let mut words: Vec<(&str, f64)> = Vec::new();
             if v.energy == Energy::Chemo || v.has(ROCK_DISSOLVING) {
-                words.extend([("saxicola", 1.0), ("rupicola", 0.8), ("saxatilis", 0.8), ("petraeus", 0.8), ("calcareus", 0.6)]);
+                words.extend(list("rock"));
             }
             if v.has(BURROWING) {
-                words.extend([("terricola", 1.0), ("arenicola", 0.6)]);
+                words.extend(list("burrow"));
             }
             if v.has(LIGNIN_DECAY) {
-                words.extend([("lignicola", 1.5), ("corticola", 1.0)]);
+                words.extend(list("wood_rot"));
             }
             if v.has(METHANOGENESIS) {
-                words.extend([("limosus", 1.0), ("paludicola", 0.8), ("lutosus", 0.8)]);
+                words.extend(list("methane"));
             }
             if land {
                 if v.water_need < 0.6 {
-                    words.extend([("arenarius", 1.0), ("arenosus", 0.8), ("sabulosus", 0.8), ("glareosus", 0.6)]);
+                    words.extend(list("land_dry"));
                 } else if v.water_need > 1.6 {
-                    words.extend([("limicola", 1.0), ("limosus", 0.8), ("paludicola", 0.8)]);
+                    words.extend(list("land_wet"));
                 } else {
-                    words.extend([("terricola", 0.5), ("rupestris", 0.4), ("argillaceus", 0.4)]);
+                    words.extend(list("land_mid"));
                 }
             } else {
-                words.extend([("limosus", 0.6), ("arenarius", 0.6), ("saxatilis", 0.5), ("salinus", 0.3)]);
+                words.extend(list("sea"));
             }
             named(&words)
         }
@@ -952,37 +1032,33 @@ fn candidates(group: Group, v: &View, key: Option<usize>, place: Option<Place>) 
             let boost = |k: usize| if key == Some(k) { 4.0 } else { 1.0 };
             let mut words: Vec<(&str, f64)> = Vec::new();
             if v.has(PREDATION) && v.energy == Energy::Hetero {
-                let b = boost(PREDATION);
-                words.extend([("vorax", b), ("rapax", b), ("carnivorus", b), ("venator", b), ("praedator", b)]);
+                words.extend(boosted("predator", boost(PREDATION)));
             }
             if v.has(FLIGHT) {
-                let b = boost(FLIGHT);
-                words.extend([("volans", 1.5 * b), ("volucer", b)]);
+                words.extend(boosted("flight", boost(FLIGHT)));
             }
             if v.has(BURROWING) {
-                let b = boost(BURROWING);
-                words.extend([("fossor", b), ("fossorius", b)]);
+                words.extend(boosted("burrow", boost(BURROWING)));
             }
             if v.has(TOOL_USE) {
-                let b = boost(TOOL_USE);
-                words.extend([("faber", 2.0 * b), ("textor", b)]);
+                words.extend(boosted("tools", boost(TOOL_USE)));
             }
             if v.energy == Energy::Hetero && !v.has(PREDATION) {
-                words.extend([("errans", 0.6), ("vagans", 0.6), ("omnivorus", 0.5)]);
+                words.extend(list("grazer"));
             }
             if v.energy == Energy::Hetero && v.habitat == Habitat::Sea {
-                words.extend([("natans", 0.6), ("natator", 0.6)]);
+                words.extend(list("swimmer"));
             }
             if v.energy != Energy::Hetero && v.has(MULTICELLULAR) {
-                words.extend([("sessilis", 0.6), ("erectus", 0.6), ("prostratus", 0.5), ("repens", 0.5), ("scandens", 0.4)]);
+                words.extend(list("rooted"));
             }
             if v.has(MULTICELLULAR) {
-                words.extend([("gregarius", 0.4), ("socialis", 0.3), ("solitarius", 0.3)]);
+                words.extend(list("many_celled"));
             } else {
-                words.extend([("gregarius", 0.5), ("socialis", 0.3)]);
+                words.extend(list("single_celled"));
             }
             if v.pigment < -0.5 {
-                words.extend([("lucifugus", 0.5), ("nocturnus", 0.5)]);
+                words.extend(list("dark"));
             }
             named(&words)
         }

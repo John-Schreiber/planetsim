@@ -1,0 +1,73 @@
+# Word lists for species epithets, by named condition.
+#
+# docs/data-tables.md, section E (option 1). The conditions that choose a
+# list stay in Rust (`names::candidates`); only the words and their weights
+# live here. Checked by crates/sim/tests/epithets.rs: every list the code
+# asks for exists, no list is unused, and every word is in adjectives.toml
+# under the same group.
+#
+# Schema
+# ------
+# [<group>]                 an adjective group of adjectives.toml
+# <list> = [[word, weight], ...]
+#   word    the masculine form (`m`) of an adjective in that group
+#   weight  relative chance among the candidates (> 0)
+#
+# Order matters: the namer draws by cumulative weight in list order, so
+# reordering a list changes which epithets a world's seed gives (never the
+# simulation itself, which names don't touch).
+
+[climate]
+# Land life that needs little water / much water. (Otherwise the climate
+# word comes from the temperature scale in adjectives.toml.)
+arid = [["aridus", 1.0], ["siccus", 1.0], ["xerophilus", 1.0]]
+humid = [["humidus", 1.0], ["udus", 1.0], ["pluvialis", 1.0], ["nebulosus", 0.5]]
+
+[texture]
+# A mirror-bright coat, on top of the roughness scale.
+reflective = [["nitidus", 1.0], ["lucidus", 1.0], ["vitreus", 1.0]]
+
+[place]
+# Latitude bands (by where the lineage split off).
+arctic = [["arcticus", 1.0], ["borealis", 0.6]]
+boreal = [["borealis", 1.0], ["septentrionalis", 0.7]]
+antarctic = [["antarcticus", 1.0], ["australis", 0.6]]
+austral = [["australis", 1.0], ["meridionalis", 0.7]]
+tropic = [["tropicus", 1.0]]
+# In the sea: at vents or chemotrophs, near land, open ocean.
+sea_deep = [["profundus", 1.0], ["abyssalis", 1.0]]
+sea_coast = [["littoralis", 1.0], ["maritimus", 1.0]]
+sea_open = [["pelagicus", 1.0], ["oceanicus", 1.0], ["marinus", 0.6]]
+# On land: islands, coasts, wet country, cold, and anywhere.
+land_island = [["insularis", 1.0], ["littoralis", 0.6]]
+land_coast = [["maritimus", 0.8], ["littoralis", 0.8]]
+land_wet = [["palustris", 1.0], ["riparius", 0.7], ["uliginosus", 0.7]]
+land_cold = [["alpinus", 0.8], ["montanus", 0.6]]
+land_any = [["terrestris", 0.5], ["campestris", 0.6], ["pratensis", 0.4], ["arvensis", 0.4]]
+# No place known (descriptions, not epithets).
+land_unplaced = [["terrestris", 1.0], ["campestris", 0.7]]
+sea_unplaced = [["marinus", 1.0], ["aquaticus", 0.7], ["pelagicus", 0.7]]
+
+[substrate]
+rock = [["saxicola", 1.0], ["rupicola", 0.8], ["saxatilis", 0.8], ["petraeus", 0.8], ["calcareus", 0.6]]
+burrow = [["terricola", 1.0], ["arenicola", 0.6]]
+wood_rot = [["lignicola", 1.5], ["corticola", 1.0]]
+methane = [["limosus", 1.0], ["paludicola", 0.8], ["lutosus", 0.8]]
+land_dry = [["arenarius", 1.0], ["arenosus", 0.8], ["sabulosus", 0.8], ["glareosus", 0.6]]
+land_wet = [["limicola", 1.0], ["limosus", 0.8], ["paludicola", 0.8]]
+land_mid = [["terricola", 0.5], ["rupestris", 0.4], ["argillaceus", 0.4]]
+sea = [["limosus", 0.6], ["arenarius", 0.6], ["saxatilis", 0.5], ["salinus", 0.3]]
+
+[habit]
+# Lists marked "boosted" are weighted ×4 when the lineage was founded on
+# that innovation (the epithet names what made it new).
+predator = [["vorax", 1.0], ["rapax", 1.0], ["carnivorus", 1.0], ["venator", 1.0], ["praedator", 1.0]] # boosted
+flight = [["volans", 1.5], ["volucer", 1.0]] # boosted
+burrow = [["fossor", 1.0], ["fossorius", 1.0]] # boosted
+tools = [["faber", 2.0], ["textor", 1.0]] # boosted
+grazer = [["errans", 0.6], ["vagans", 0.6], ["omnivorus", 0.5]]
+swimmer = [["natans", 0.6], ["natator", 0.6]]
+rooted = [["sessilis", 0.6], ["erectus", 0.6], ["prostratus", 0.5], ["repens", 0.5], ["scandens", 0.4]]
+many_celled = [["gregarius", 0.4], ["socialis", 0.3], ["solitarius", 0.3]]
+single_celled = [["gregarius", 0.5], ["socialis", 0.3]]
+dark = [["lucifugus", 0.5], ["nocturnus", 0.5]]

@@ -29,6 +29,13 @@ checked word by word against the public-domain sources below, and the file
 has no `src` field. That check, and adding `src`, are still to do. The
 Greek lemmas are transliterated (*kryos*, *phos*) without accents.
 
+`epithets.toml` holds the word lists the namer draws species epithets
+from, keyed by named conditions (`docs/data-tables.md`, section E). The
+conditions stay in `names::candidates`. `tests/epithets.rs` checks that
+every list the code uses exists and that every word is in
+`adjectives.toml`. It is original work: a selection and weighting of
+lexicon words.
+
 ## Provenance and licence
 
 Single words and their meanings are facts. Compiled lists and their
