@@ -123,9 +123,9 @@ pub fn parse_unit(text: &str) -> Result<Unit, UnitTextError> {
     if t.is_empty() || LABELS.contains(&t) {
         return Ok(Unit::dimensionless());
     }
-    match t {
-        "m^(1-3m)/yr" => return Err(UnitTextError::Unchecked(t.to_string())),
-        _ => {}
+    // Its exponent depends on `surface.discharge_exponent`.
+    if t == "m^(1-3m)/yr" {
+        return Err(UnitTextError::Unchecked(t.to_string()));
     }
     if t.contains(" per ") || t.starts_with("per ") && t.contains('/') {
         return Err(err("write 'per a/b' as 1/(a/b)"));
