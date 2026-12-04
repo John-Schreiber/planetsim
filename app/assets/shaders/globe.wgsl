@@ -724,6 +724,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         base += fres * vec3<f32>(0.06, 0.12, 0.22) * smoothstep(-0.05, 0.3, dot(up, s));
     }
 
+    // A degenerate normal (NaN or zero, e.g. at the near field's edge) used
+    // to vanish in max(n·l, 0); the BRDF would carry it into a black pixel.
+    let nn = dot(n, n);
+    if (!(nn > 0.25 && nn < 4.0)) {
+        n = up;
+    }
     let ndl = max(dot(n, s), 0.0);
     // Soften the terminator a little: light wraps where the air scatters.
     // It applies to diffuse and specular alike.
