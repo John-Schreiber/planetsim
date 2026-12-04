@@ -344,3 +344,46 @@ fn faulted_patch_from_a_world() {
         assert!(q.faults.is_none(), "stable ground: no faults");
     }
 }
+
+/// Strike-slip (kept last; a proof on the test plateau): a N–S fault
+/// across the plateau's E–W river offsets a marker trench by the slip,
+/// keeps scarps whole-cell sharp, and runs with erosion.
+#[test]
+fn strike_slip_offsets_a_trench() {
+    use sim::patch::shear::Shear;
+    let n = 96;
+    let mut p = Patch::plateau(n, 2, PatchParams::default());
+    let dx = p.g.dx;
+    let l = n as f64 * dx;
+    // A marker trench along x at y = 30 % (crossing the fault at x = l/2).
+    let y0 = (0.3 * n as f64) as usize;
+    for x in 0..n {
+        p.h[y0 * n + x] -= 200.0;
+    }
+    // Right-lateral at 1 cm/yr along +y: the east side moves −y… seen from
+    // the west, the east side moves to the right (south, −y).
+    let rate = 0.01;
+    let mut s = Shear::straight(&p, 0.5 * l, 0.5 * l, [0.0, 1.0], rate, 300.0);
+    let t = 100_000.0;
+    let mut steps = 0;
+    while s.t < t - 1.0 {
+        s.advance(&mut p, 2000.0);
+        steps += 1;
+    }
+    assert!(s.shifts > 0 && s.shifts <= steps);
+    let trench_y = |x: usize| (0..n).min_by(|&a, &b| p.h[a * n + x].total_cmp(&p.h[b * n + x])).unwrap();
+    // Each side moves half the slip: 500 m = 5 cells.
+    let (w, e) = (trench_y(n / 8), trench_y(7 * n / 8));
+    assert_eq!(w as i64 - y0 as i64, 5, "west side moves north (+y) by half the slip");
+    assert_eq!(e as i64 - y0 as i64, -5, "east side moves south by half the slip");
+    // Whole-cell shifts: the trench keeps its full depth (no smearing).
+    assert!(p.h[e * n + 7 * n / 8] < p.h[(e + 2) * n + 7 * n / 8] - 150.0);
+    // And with erosion running between shifts.
+    let mut q = Patch::plateau(n, 2, PatchParams::default());
+    let mut s2 = Shear::straight(&q, 0.5 * l, 0.5 * l, [0.0, 1.0], rate, 300.0);
+    for _ in 0..100 {
+        q.step(2000.0);
+        s2.advance(&mut q, 2000.0);
+    }
+    assert!(q.h.iter().all(|h| h.is_finite()));
+}

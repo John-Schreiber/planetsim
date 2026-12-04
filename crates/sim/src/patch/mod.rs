@@ -11,6 +11,8 @@
 //! - [`faults`]: sub-tile faults generated from each cell's deformation, and
 //!   the uplift they give the patch (docs/tectonic-landforms.md, Part B).
 //! - [`karst`]: dissolution, doline sinks and springs (Part C2).
+//! - [`shear`]: strike-slip offset by whole-cell shifts (a proof, not wired
+//!   into the step).
 //!
 //! Nothing in the global simulation depends on it yet. `examples/canyon.rs`
 //! drives it and draws views, sections and maps. Like the rest of the sim, it
@@ -22,6 +24,7 @@ pub mod geology;
 pub mod grid;
 pub mod karst;
 pub mod landscape;
+pub mod shear;
 
 pub use geology::{Composition, Geology, Grain, Props, Rock, STRATA, Setting};
 pub use grid::{Flow, Grid};
