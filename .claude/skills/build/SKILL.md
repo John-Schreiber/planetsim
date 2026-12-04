@@ -102,6 +102,14 @@ would show them stale code.
   ~0.1 GB of real disk), after which only `sim`, `rules` and `app` compile.
   Measured 2026-12-03: first `cargo fast-build` 62 s seeded vs 8 m 33 s
   unseeded. Add `-Build` to run and time that build. D: is 51 GB: when you remove a worktree, delete its
-  `D:\cargo-build` folder too (match by modified time or rebuild-and-see).
+  `D:\cargo-build` folder too (`scripts/cache-check.ps1` shows which folder
+  belongs to which worktree and marks orphaned ones).
+- **Out of disk space.** If a build fails with "There is not enough space
+  on the disk. (os error 112)", D: is full. Run
+  `pwsh scripts/cache-check.ps1 -Prune`: it deletes orphaned and least
+  recently used build folders (never ones written in the last 6 h, never
+  sccache's cache) until D: has 20 GB free. Run it without `-Prune` to see
+  the folders, or with `-WhatIf` to preview. Ask the owner before deleting
+  anything beyond what the script's defaults would delete.
 - **Don't `cargo clean`** unless a build is actually broken; it costs a full
   Bevy rebuild in every profile.

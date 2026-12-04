@@ -47,6 +47,18 @@ kept) and starts it. To set up a new git worktree, use
 an existing one, so the first build takes about a minute instead of
 several.
 
+Each checkout's intermediate build files live in its own folder under
+`D:\cargo-build` (set in the user-level `~/.cargo/config.toml`), and D: is
+small. `pwsh scripts/cache-check.ps1` lists the folders with their size,
+last write and owning worktree; `-Prune` deletes orphaned, then least
+recently used, folders while D: has less than 10 GB free (`-WhatIf`
+previews). `play.ps1` and `new-worktree.ps1` run it first. To also run it
+hourly, run this once (a task for your user only; no admin needed):
+
+```
+schtasks /Create /SC HOURLY /TN "planetsim cache-check" /TR "pwsh -NoProfile -WindowStyle Hidden -File C:\Users\bzbb4\planetsim\scripts\cache-check.ps1 -Prune -Quiet"
+```
+
 | Argument | Default | Meaning |
 |----------|---------|---------|
 | `LEVEL`  | 6       | Mesh subdivision level. Cells = 10·4^LEVEL + 2 (level 6 is about 41k cells). Each step up costs roughly 4× as much. |

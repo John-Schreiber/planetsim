@@ -19,6 +19,10 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# Release builds are the biggest: free space on D: first if it is low.
+& (Join-Path $PSScriptRoot 'cache-check.ps1') -Prune -Quiet
+if ($LASTEXITCODE -eq 1) { Write-Warning 'D: is still low on space; the build may fail.' }
+
 cargo build --release -p app
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

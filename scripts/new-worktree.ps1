@@ -33,6 +33,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# A new worktree adds a build folder on D:: free space first if it is low.
+& (Join-Path $PSScriptRoot 'cache-check.ps1') -Prune -Quiet
+if ($LASTEXITCODE -eq 1) { Write-Warning 'D: is still low on space; seeding or building may fail.' }
+
 function Get-BuildDir([string]$dir) {
     $json = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $dir 'Cargo.toml') | ConvertFrom-Json
     if (-not $json.build_directory) { throw "cargo metadata gave no build_directory for $dir" }
