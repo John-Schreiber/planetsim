@@ -2,13 +2,13 @@
 //! player can watch for (DESIGN.md, "Planned: scientific names, milestones
 //! and an interactive tree", part 4).
 //!
-//! Each milestone is reached once per world. `Evolution` checks the
-//! threshold tests every step, and reaches the `First` and `Moment` ones
-//! where they happen in the evolution code. The table is in the order the
-//! milestone track shows them: roughly the order they happened on Earth,
-//! which need not be the order on another world.
-
-use crate::evolution::innov::*;
+//! The table is data (`data/milestones.toml`; saves index it by position,
+//! so rows are only added at the end). Each milestone is reached once per
+//! world. `Evolution` checks the threshold tests every step, and reaches
+//! the `First` and `Moment` ones where they happen in the evolution code.
+//! The table is in the order the milestone track shows them: roughly the
+//! order they happened on Earth, which need not be the order on another
+//! world.
 
 /// What reaches a milestone.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,56 +29,81 @@ pub enum Test {
     CoalAbove(f64),
 }
 
+#[derive(Debug)]
 pub struct Milestone {
     /// Stable id, for saves and rules.
-    pub key: &'static str,
+    pub key: String,
     /// Event text ("first life on land: <lineage>").
-    pub title: &'static str,
+    pub title: String,
     pub test: Test,
 }
 
-const fn m(key: &'static str, title: &'static str, test: Test) -> Milestone {
-    Milestone { key, title, test }
+/// A milestone's test as written in `data/milestones.toml`: innovations by
+/// slug.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum TestRow {
+    First(String),
+    Moment,
+    O2Above(f64),
+    Alive(usize),
+    Ever(usize),
+    LandOverSea,
+    CoalAbove(f64),
 }
 
-pub const MILESTONES: &[Milestone] = &[
-    m("first_life", "first life", Test::Moment),
-    m("photosynthesis", "first sunlight-eaters", Test::First(PHOTOSYNTHESIS)),
-    m("oxygenic", "first oxygen-makers", Test::First(OXYGENIC)),
-    m("great_oxidation", "the Great Oxidation: oxygen fills the air", Test::O2Above(0.02)),
-    m("respiration", "first oxygen-breathers", Test::First(RESPIRATION)),
-    m("predation", "first predators", Test::First(PREDATION)),
-    m("multicellular", "first many-celled life", Test::First(MULTICELLULAR)),
-    m("hard_parts", "first shells and skeletons", Test::First(HARD_PARTS)),
-    m("land", "first life on land", Test::First(DESICCATION)),
-    m("roots", "first roots", Test::First(ROOTS)),
-    m("seeds", "first spores and seeds", Test::First(SPORES)),
-    m("forests", "first forests", Test::First(LIGNIN)),
-    m("coal_age", "a coal age: wood piles up faster than it rots", Test::CoalAbove(0.01)),
-    m("wood_rot", "first wood-rotters", Test::First(LIGNIN_DECAY)),
-    m("burrowing", "first burrowers", Test::First(BURROWING)),
-    m("flight", "first fliers", Test::First(FLIGHT)),
-    m("return_to_sea", "first return to the sea", Test::Moment),
-    m("convergence", "first body plan reached twice independently", Test::Moment),
-    m("hundred", "a hundred lineages alive at once", Test::Alive(100)),
-    m("thousand", "a thousand lineages, living and extinct", Test::Ever(1000)),
-    m("land_over_sea", "more life on land than in the sea", Test::LandOverSea),
-    m("recovery", "diversity recovers after a mass extinction", Test::Moment),
-    m("tool_users", "first tool users", Test::First(TOOL_USE)),
-    m("endothermy", "first warm-blooded life", Test::First(ENDOTHERMY)),
-    m("eyes", "first eyes", Test::First(EYES)),
-    m("societies", "first societies", Test::First(SOCIALITY)),
-    m("language", "first speech", Test::First(LANGUAGE)),
-];
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    key: String,
+    title: String,
+    test: TestRow,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    milestone: Vec<Row>,
+}
+
+/// Parse a milestone table (the shipped one, or one the scripting layer
+/// supplies later). Keeps file order: saves store milestones by index.
+pub fn parse(text: &str) -> Result<Vec<Milestone>, String> {
+    let file: File = toml::from_str(text).map_err(|e| e.to_string())?;
+    file.milestone
+        .into_iter()
+        .map(|r| {
+            let test = match r.test {
+                TestRow::First(slug) => Test::First(
+                    crate::traits::TREE.iter().position(|t| t.slug == slug).ok_or_else(|| format!("milestone {}: unknown innovation {slug:?}", r.key))?,
+                ),
+                TestRow::Moment => Test::Moment,
+                TestRow::O2Above(x) => Test::O2Above(x),
+                TestRow::Alive(n) => Test::Alive(n),
+                TestRow::Ever(n) => Test::Ever(n),
+                TestRow::LandOverSea => Test::LandOverSea,
+                TestRow::CoalAbove(x) => Test::CoalAbove(x),
+            };
+            Ok(Milestone { key: r.key, title: r.title, test })
+        })
+        .collect()
+}
+
+/// The milestones, in the order the track shows them and saves index them
+/// (`data/milestones.toml`).
+pub fn milestones() -> &'static [Milestone] {
+    static TABLE: std::sync::OnceLock<Vec<Milestone>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| parse(include_str!("../data/milestones.toml")).expect("data/milestones.toml parses"))
+}
 
 /// Index of the milestone with `key`.
 pub fn index(key: &str) -> usize {
-    MILESTONES.iter().position(|m| m.key == key).unwrap_or_else(|| panic!("unknown milestone {key}"))
+    milestones().iter().position(|m| m.key == key).unwrap_or_else(|| panic!("unknown milestone {key}"))
 }
 
 /// The milestone for the first appearance of innovation `k`, if any.
 pub fn for_innovation(k: usize) -> Option<usize> {
-    MILESTONES.iter().position(|m| m.test == Test::First(k))
+    milestones().iter().position(|m| m.test == Test::First(k))
 }
 
 /// A milestone reached: when, and by which lineage (tree node), if one.
@@ -95,8 +120,8 @@ mod tests {
 
     #[test]
     fn keys_are_unique() {
-        for (i, a) in MILESTONES.iter().enumerate() {
-            assert_eq!(index(a.key), i, "duplicate key {}", a.key);
+        for (i, a) in milestones().iter().enumerate() {
+            assert_eq!(index(&a.key), i, "duplicate key {}", a.key);
         }
     }
 }

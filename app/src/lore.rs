@@ -27,11 +27,11 @@ pub(crate) struct MilestoneShown {
 /// Every milestone, in table order, for the frame.
 pub(crate) fn milestones(world: &sim::World) -> Vec<MilestoneShown> {
     let life = &world.life;
-    sim::milestones::MILESTONES
+    sim::milestones::milestones()
         .iter()
         .enumerate()
         .map(|(mi, m)| MilestoneShown {
-            title: m.title,
+            title: &m.title,
             reached: life.reached.iter().find(|r| r.milestone as usize == mi).map(|r| {
                 (r.time_myr, r.node.and_then(|n| life.tree.get(n as usize)).map(|node| node.name.clone()), r.node)
             }),

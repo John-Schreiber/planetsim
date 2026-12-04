@@ -108,9 +108,9 @@ fn main() {
     println!("  producers {producers}, consumers {}", ranked.len() - producers);
 
     let life = &world.life;
-    println!("\nmilestones ({} of {}):", life.reached.len(), sim::milestones::MILESTONES.len());
-    for m in sim::milestones::MILESTONES {
-        match life.reached_at(m.key) {
+    println!("\nmilestones ({} of {}):", life.reached.len(), sim::milestones::milestones().len());
+    for m in sim::milestones::milestones() {
+        match life.reached_at(&m.key) {
             Some(r) => println!("  {:7.1} Myr  {}", r.time_myr, m.title),
             None => println!("        ?      {}", m.title),
         }

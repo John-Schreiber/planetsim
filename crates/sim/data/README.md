@@ -10,6 +10,11 @@ spacing, gloss, layer ...) for forests and grasslands
 (`docs/procedural-vegetation.md`, part A2; `src/stand.rs`). It is
 original work. `tests/habitus.rs` checks that it covers every adjective.
 
+`milestones.toml` lists the milestones of life's history (key, title and
+the test that reaches each; `src/milestones.rs`). Saves store a reached
+milestone by its position, so rows are only ever added at the end.
+`tests/milestones.rs` freezes the key order. It is original work.
+
 ## Provenance and licence
 
 Single words and their meanings are facts. Compiled lists and their

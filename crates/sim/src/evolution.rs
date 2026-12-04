@@ -27,7 +27,7 @@ use crate::dmath::DetMath;
 use rayon::prelude::*;
 
 use crate::mesh::{Mesh, V3, cross, dot, normalize, sub};
-use crate::milestones::{self, MILESTONES, Reached, Test};
+use crate::milestones::{self, Reached, Test};
 use crate::names;
 use crate::rng::Rng;
 
@@ -714,7 +714,7 @@ pub struct Evolution {
     /// Which synonyms this world prefers (`names::genus`); fixed per world,
     /// so forecast branches name in the same style.
     pub(crate) name_style: u64,
-    /// Milestones reached, in order (`milestones::MILESTONES`).
+    /// Milestones reached, in order (`milestones::milestones()`).
     pub reached: Vec<Reached>,
     /// Closed eras, oldest first; the present era is `current_era`.
     pub eras: Vec<Era>,
@@ -1169,7 +1169,7 @@ impl Evolution {
     /// lineage `who` that reached it, if any.
     pub fn reach(&mut self, mi: usize, node: Option<u32>, who: Option<&str>) {
         if self.mark(mi, node) {
-            let title = MILESTONES[mi].title;
+            let title = milestones::milestones()[mi].title.as_str();
             let text = match who {
                 Some(w) => format!("{title}: {w}"),
                 None => title.to_string(),
@@ -1198,7 +1198,7 @@ impl Evolution {
     /// for a starting biosphere).
     fn check_milestones(&mut self, o2_bar: f64, emit: bool) {
         let t = &self.totals;
-        let hits: Vec<usize> = MILESTONES
+        let hits: Vec<usize> = milestones::milestones()
             .iter()
             .enumerate()
             .filter(|(i, _)| !self.reached.iter().any(|r| r.milestone as usize == *i))
