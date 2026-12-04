@@ -136,7 +136,7 @@ pub fn slope(world: &World, c: usize) -> f64 {
 }
 
 /// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
-fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
+pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
     let t = &world.plates;
     let parts: Vec<(Rock, f64)> = match setting {
         Setting::Volcanic => vec![(Rock::TiltedBasalt, 1.0)],

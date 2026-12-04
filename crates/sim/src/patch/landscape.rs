@@ -415,6 +415,11 @@ pub struct Patch {
     /// Outlets that aren't sea: where the river leaves (kept by
     /// `reset_sea`).
     land_outlets: Vec<usize>,
+    /// Faults (docs/tectonic-landforms.md B2): uplift they add while they
+    /// slip. None: no faults (the test plateau, stable ground).
+    pub faults: Option<super::faults::PatchFaults>,
+    /// Karst (C2): dissolution, doline sinks, springs. None: no karst.
+    pub karst: Option<super::karst::PatchKarst>,
 }
 
 impl Patch {
@@ -497,6 +502,8 @@ impl Patch {
             timings: PatchTimings::default(),
             since_route: u32::MAX,
             land_outlets: Vec::new(),
+            faults: None,
+            karst: None,
         }
     }
 
@@ -581,8 +588,26 @@ impl Patch {
         // Pinning an inland exit at sea level would let the patch erode down
         // to the sea while the land around it stays high.
         let exit: Option<(usize, f64)> = (r != c).then(|| (edge_toward(mesh.pos[r]), world.elevation[r] - sea));
-        let geo = Geology::new(seed, l).with_setting(setting_at(world, c));
+        // Faults and karst (docs/tectonic-landforms.md B2, C2), keyed by the
+        // world's seed so every patch of a world sees the same ones.
+        let reach = half * std::f64::consts::SQRT_2;
+        let dirs: Vec<crate::mesh::V3> = (0..n * n).map(|i| g.xy(i)).map(|(x, y)| dir_of(x, y)).collect();
+        let faults = super::faults::PatchFaults::new(world, &crate::landforms::BoundaryProxy, world.seed, center, reach, &dirs);
+        let karst = {
+            let lith = crate::landforms::GroundLithology;
+            let cell = crate::landforms::karst_at(world, c, &lith);
+            let sites: Vec<usize> = super::karst::doline_sites(world, &lith, world.seed, &faults.set, center, reach)
+                .into_iter()
+                .map(xy_of)
+                .filter(|&(x, y)| x >= 0.0 && y >= 0.0 && x < l && y < l)
+                .map(|(x, y)| (y / dx) as usize * n + (x / dx) as usize)
+                .collect();
+            (cell.fraction > 0.0 || !sites.is_empty()).then(|| super::karst::PatchKarst::new(cell, sites, n * n))
+        };
+        let geo = Geology::new(seed, l).with_setting(super::faults::patch_setting(faults.regime, setting_at(world, c)));
         let mut p = Patch::assemble(g, geo, params, h, Vec::new(), inflows, uplift, runoff);
+        p.faults = (!faults.set.faults.is_empty()).then_some(faults);
+        p.karst = karst;
         p.land_outlets = exit.map(|e| e.0).into_iter().collect();
         p.reset_sea();
         p.cover_regional = cover.clone();
@@ -1168,8 +1193,10 @@ impl Patch {
         let n2 = self.h.len();
         let p = self.params.clone();
         self.t += dt;
+        // Faults add their uplift while they slip (B2).
+        let slip_yr = self.faults.as_ref().map_or(0.0, |f| f.slip_years(self.t, dt));
         for i in 0..n2 {
-            let u = self.uplift[i] * dt;
+            let u = self.uplift[i] * dt + self.faults.as_ref().map_or(0.0, |f| f.rate[i] * slip_yr);
             self.lifted[i] += u;
             if !self.is_base[i] {
                 self.h[i] += u;
@@ -1184,8 +1211,12 @@ impl Patch {
         let mut tm = self.timings;
         let area = self.g.dx * self.g.dx;
         if self.since_route >= p.reroute_every.max(1) - 1 {
-            let runoff: Vec<f64> = self.runoff.iter().map(|r| r * area).collect();
-            route(&self.g, &self.h, &self.outlets, &runoff, &self.inflows, &mut self.flow);
+            let mut runoff: Vec<f64> = self.runoff.iter().map(|r| r * area).collect();
+            // Karst takes water underground at sinks and gives it back at
+            // springs (C2).
+            let karst = self.karst.as_mut().map(|k| k.routing(&self.g, &self.h, &self.is_base, &mut runoff, &self.outlets, &self.inflows, &self.flow.q));
+            let (outlets, inflows) = karst.as_ref().map_or((&self.outlets[..], &self.inflows[..]), |(o, i)| (&o[..], &i[..]));
+            route(&self.g, &self.h, outlets, &runoff, inflows, &mut self.flow);
             self.since_route = 0;
         } else {
             self.since_route += 1;
@@ -1199,6 +1230,9 @@ impl Patch {
             // Weathering lowers the rock surface by millimetres a step, so
             // `top` stays as it is until the next step.
             self.produce(&top, dt);
+        }
+        if let Some(k) = self.karst.as_mut() {
+            k.dissolve(&self.g, &mut self.h, &self.is_base, &self.runoff, &top, &self.flow.q, dt);
         }
         if p.plants && p.regolith {
             self.grow(dt);

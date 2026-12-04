@@ -8,14 +8,19 @@
 //! - [`landscape`]: the patch and its time step, with a regolith stock (soil,
 //!   sand, scree, alluvium, salt) made from the rock below, moved by creep,
 //!   rivers and wind (docs/rock-to-ground.md).
+//! - [`faults`]: sub-tile faults generated from each cell's deformation, and
+//!   the uplift they give the patch (docs/tectonic-landforms.md, Part B).
+//! - [`karst`]: dissolution, doline sinks and springs (Part C2).
 //!
 //! Nothing in the global simulation depends on it yet. `examples/canyon.rs`
 //! drives it and draws views, sections and maps. Like the rest of the sim, it
 //! is deterministic: platform-independent maths (`DetMath`), and no parallel
 //! float reductions.
 
+pub mod faults;
 pub mod geology;
 pub mod grid;
+pub mod karst;
 pub mod landscape;
 
 pub use geology::{Composition, Geology, Grain, Props, Rock, STRATA, Setting};
