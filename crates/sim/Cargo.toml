@@ -17,5 +17,10 @@ toml = "1.2.3"
 # Compile-time dimensions and unit factors for the core's typed quantities.
 uom = { version = "0.38.0", default-features = false, features = ["std", "f64", "si"] }
 
+[features]
+# Dev builds: let the app swap the map palette (data/palette.toml) while it
+# runs. Visual only; switched on by the app's `dev` feature.
+palette-reload = []
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

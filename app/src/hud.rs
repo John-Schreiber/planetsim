@@ -238,21 +238,22 @@ pub(crate) fn update_altimeter(
     });
 }
 
-/// Rebuild the legend when the layer changes.
+/// Rebuild the legend when the layer or the map palette changes.
 pub(crate) fn update_legend(
     mut commands: Commands,
     latest: Res<crate::ui::Latest>,
     fonts: Res<crate::ui::UiFonts>,
-    mut shown: Local<Option<Layer>>,
+    mut shown: Local<Option<(Layer, u32)>>,
     mut title: Query<&mut Text, (With<LegendTitle>, Without<LegendNote>)>,
     mut note: Query<&mut Text, (With<LegendNote>, Without<LegendTitle>)>,
     row: Query<Entity, With<LegendRow>>,
 ) {
     let Some(frame) = &latest.0 else { return };
-    if *shown == Some(frame.layer) {
+    let key = (frame.layer, sim::palette::generation());
+    if *shown == Some(key) {
         return;
     }
-    *shown = Some(frame.layer);
+    *shown = Some(key);
     let legend = sim::render::legend(frame.layer);
     if let Ok(mut t) = title.single_mut() {
         t.0 = legend.title.to_string();

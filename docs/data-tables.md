@@ -56,6 +56,13 @@ Move to `crates/sim/data/palette.toml`: one table per layer, with its
 ramp stops or swatches and its legend label. `legend()` and the cell
 colouring then read the same rows, which fixes the duplication.
 
+Done: the move with B in f5b4161; the dev-build reload (decision 1) on
+branch `palette-reload`. Save `palette.toml` while `cargo fast` runs and
+the map, the legend and the stand colours change within a second (an
+open focus patch keeps its colours until it is cut again). The
+sim's `palette-reload` feature, on only through the app's `dev` feature,
+holds the swap; the app's `theme::hot_reload_palette` reads the file.
+
 ### B. Plant colours, written twice (`render.rs:74-80`, `stand.rs:201-207`)
 
 `FOREST`, `HERBS`, `MATS`, `DARK_PLANTS` and `PALE_PLANTS` exist in
