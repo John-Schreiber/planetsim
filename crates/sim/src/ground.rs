@@ -135,10 +135,10 @@ pub fn slope(world: &World, c: usize) -> f64 {
     s
 }
 
-/// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
-pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
+/// Bedrock at `c`: the `rocks.toml` entries by setting, with weights.
+pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(Rock, f64)> {
     let t = &world.plates;
-    let parts: Vec<(Rock, f64)> = match setting {
+    match setting {
         Setting::Volcanic => vec![(Rock::TiltedBasalt, 1.0)],
         Setting::Orogen => {
             // Sutures carry slivers of ocean floor (ophiolite).
@@ -169,7 +169,18 @@ pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition
                 (Rock::Granite, stripped * 0.5),
             ]
         }
-    };
+        // Faulted ground (docs/tectonic-landforms.md B2). `setting_at`
+        // doesn't return these yet; the focus patch picks them by regime.
+        Setting::Rift => vec![(Rock::TiltedBasalt, 0.5), (Rock::CapLimestone, 0.2), (Rock::RedShale, 0.15), (Rock::Evaporite, 0.05), (Rock::Granite, 0.1)],
+        Setting::BasinRange => vec![(Rock::Alluvium, 0.55), (Rock::Evaporite, 0.1), (Rock::CapLimestone, 0.15), (Rock::MassiveLimestone, 0.1), (Rock::Granite, 0.1)],
+        Setting::FoldThrust => vec![(Rock::CapLimestone, 0.2), (Rock::CrossSandstone, 0.2), (Rock::RedShale, 0.2), (Rock::MassiveLimestone, 0.15), (Rock::Schist, 0.25)],
+        Setting::Transform => vec![(Rock::TiltedSandstone, 0.3), (Rock::RedShale, 0.25), (Rock::Schist, 0.3), (Rock::Interbeds, 0.15)],
+    }
+}
+
+/// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
+pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
+    let parts = bedrock_parts(world, c, setting);
     let comp = Composition::mix(&parts.iter().map(|&(r, w)| (Composition::of_rock(r), w)).collect::<Vec<_>>());
     let total: f64 = parts.iter().map(|p| p.1).sum::<f64>().max(1e-12);
     let grain = parts.iter().map(|&(r, w)| w * coarseness(r.props().grain)).sum::<f64>() / total;
@@ -228,6 +239,10 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
         Setting::Orogen => 1.0,
         Setting::Volcanic => 0.3,
         Setting::Platform => 0.0,
+        Setting::Rift => 0.4,
+        Setting::BasinRange => 0.6,
+        Setting::FoldThrust => 0.9,
+        Setting::Transform => 0.3,
     } * smoothstep(0.0, 600.0, above);
     let rockiness = ((1.0 - cover) * 0.7 + 0.3 * grain).clamp(0.0, 1.0);
     // Age: quiet ground (low uplift) rounds off; soft rock faster.

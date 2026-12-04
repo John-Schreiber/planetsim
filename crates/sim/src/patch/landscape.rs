@@ -233,8 +233,8 @@ impl RegMix {
     }
 
     /// (weathered, talus) per rock, worked out once.
-    fn table() -> &'static [(RegMix, RegMix); 12] {
-        static TABLE: std::sync::OnceLock<[(RegMix, RegMix); 12]> = std::sync::OnceLock::new();
+    fn table() -> &'static [(RegMix, RegMix); Rock::ALL.len()] {
+        static TABLE: std::sync::OnceLock<[(RegMix, RegMix); Rock::ALL.len()]> = std::sync::OnceLock::new();
         TABLE.get_or_init(|| {
             Rock::ALL.map(|rock| {
                 let pr = rock.props();
@@ -291,7 +291,7 @@ pub struct Surface {
     pub col: [f64; 3],
     /// PBR roughness, ≥ 0.5 (the owner wants little sheen).
     pub roughness: f64,
-    /// Material id: the `Rock` discriminant (0–11) where rock shows, or
+    /// Material id: the `Rock` discriminant (0–13) where rock shows, or
     /// `REGOLITH_ID + Grain` (16 clay, 17 sand, 18 grit, 19 scree) where
     /// regolith covers it, or `SALT_ID` (20) on a salt crust.
     pub material: u8,

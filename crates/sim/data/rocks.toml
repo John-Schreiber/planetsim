@@ -9,7 +9,11 @@
 #   yield      — metres of regolith per metre of rock weathered (limestone
 #                and salt mostly dissolve and leave little);
 #   grain      — what it breaks into: "clay", "sand", "grit" or "scree";
-#   roughness  — PBR roughness of a bare face (kept matte: ≥ 0.5).
+#   roughness  — PBR roughness of a bare face (kept matte: ≥ 0.5);
+#   solubility — how readily it dissolves, 0 (silicates) … 1 (salt, gypsum):
+#                drives karst (docs/tectonic-landforms.md, Part C). The
+#                carbonates' values are the carbonate fraction (as karst
+#                derived them from comp before this field existed).
 #
 # comp: mineral fractions (quartz, feldspar, clay, carbonate, mafic,
 # evaporite; they sum to ~1) and fe (iron, 0–1), ox (0 reduced … 1
@@ -28,6 +32,7 @@ weathering = 0.7
 yield = 0.3
 grain = "scree"
 roughness = 0.65
+solubility = 0.82
 comp = { carbonate = 0.82, quartz = 0.12, clay = 0.06, fe = 0.35, ox = 0.25, corg = 0.15, p = 0.15 }
 
 [[rock]]
@@ -40,6 +45,7 @@ weathering = 0.5
 yield = 1.0
 grain = "sand"
 roughness = 0.8
+solubility = 0.0
 comp = { quartz = 0.9, feldspar = 0.05, clay = 0.05, fe = 0.75, ox = 0.25, p = 0.05 }
 
 [[rock]]
@@ -52,6 +58,7 @@ weathering = 1.4
 yield = 1.0
 grain = "clay"
 roughness = 0.85
+solubility = 0.0
 comp = { clay = 0.7, quartz = 0.25, feldspar = 0.05, fe = 0.95, ox = 1.0, p = 0.45 }
 
 [[rock]]
@@ -64,6 +71,7 @@ weathering = 1.1
 yield = 1.0
 grain = "grit"
 roughness = 0.8
+solubility = 0.0
 comp = { clay = 0.4, quartz = 0.5, feldspar = 0.1, fe = 0.95, ox = 0.95, corg = 0.05, p = 0.35 }
 
 [[rock]]
@@ -76,6 +84,7 @@ weathering = 0.7
 yield = 0.3
 grain = "scree"
 roughness = 0.6
+solubility = 0.75
 comp = { carbonate = 0.75, clay = 0.2, quartz = 0.05, fe = 0.55, ox = 0.9, corg = 0.3, p = 0.2 }
 
 [[rock]]
@@ -88,6 +97,7 @@ weathering = 1.3
 yield = 1.0
 grain = "clay"
 roughness = 0.85
+solubility = 0.1
 comp = { clay = 0.65, quartz = 0.25, carbonate = 0.1, fe = 0.5, ox = 0.8, corg = 0.25, p = 0.4 }
 
 [[rock]]
@@ -100,6 +110,7 @@ weathering = 1.5
 yield = 1.0
 grain = "clay"
 roughness = 0.85
+solubility = 0.0
 comp = { clay = 0.75, quartz = 0.2, feldspar = 0.05, fe = 1.0, ox = 0.0, corg = 0.3, p = 0.45 }
 
 [[rock]]
@@ -112,6 +123,7 @@ weathering = 0.6
 yield = 1.0
 grain = "sand"
 roughness = 0.8
+solubility = 0.0
 comp = { quartz = 0.55, feldspar = 0.1, clay = 0.15, mafic = 0.2, fe = 0.85, ox = 0.8, corg = 0.55, p = 0.15 }
 
 [[rock]]
@@ -124,6 +136,7 @@ weathering = 0.7
 yield = 1.0
 grain = "sand"
 roughness = 0.8
+solubility = 0.0
 comp = { quartz = 0.5, feldspar = 0.15, clay = 0.15, mafic = 0.2, fe = 0.85, ox = 0.95, corg = 0.45, p = 0.2 }
 
 [[rock]]
@@ -136,6 +149,7 @@ weathering = 2.5
 yield = 0.9
 grain = "grit"
 roughness = 0.7
+solubility = 0.0
 comp = { mafic = 0.95, feldspar = 0.05, fe = 0.25, ox = 0.0, p = 0.8 }
 
 [[rock]]
@@ -148,6 +162,7 @@ weathering = 0.8
 yield = 0.9
 grain = "scree"
 roughness = 0.55
+solubility = 0.0
 comp = { mafic = 0.75, clay = 0.15, quartz = 0.1, fe = 0.2, ox = 1.0, corg = 0.8, p = 0.3 }
 
 [[rock]]
@@ -160,4 +175,36 @@ weathering = 0.6
 yield = 1.0
 grain = "grit"
 roughness = 0.65
+solubility = 0.0
 comp = { feldspar = 0.6, quartz = 0.35, mafic = 0.05, fe = 0.45, ox = 1.0, corg = 0.1, p = 0.4 }
+
+# Basin fill: poorly sorted gravel, sand and mud shed from the ranges
+# (fans, bajadas); weakly cemented, so it erodes fast (owner decision
+# 2026-12-02: playas and evaporites join the material table).
+[[rock]]
+name = "Alluvium"
+k = 2.0
+sc = 0.6
+retreat = 8.0e-4
+d = 0.03
+weathering = 1.2
+yield = 1.0
+grain = "grit"
+roughness = 0.85
+solubility = 0.05
+comp = { quartz = 0.45, feldspar = 0.2, clay = 0.25, carbonate = 0.05, mafic = 0.05, fe = 0.6, ox = 0.7, corg = 0.05, p = 0.3 }
+
+# Salt and gypsum beds (playa and rift evaporites): soft, and they mostly
+# dissolve rather than weather to regolith.
+[[rock]]
+name = "Evaporite"
+k = 1.5
+sc = 0.8
+retreat = 6.0e-4
+d = 0.02
+weathering = 2.0
+yield = 0.1
+grain = "clay"
+roughness = 0.6
+solubility = 1.0
+comp = { evaporite = 0.85, clay = 0.1, carbonate = 0.05, fe = 0.1, ox = 0.5, p = 0.05 }

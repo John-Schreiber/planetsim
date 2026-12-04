@@ -474,14 +474,17 @@ impl PatchFaults {
     }
 }
 
-/// The rock column a patch uses where the centre's regime is extensional:
-/// sedimentary cover over basement (`Setting::Platform`), so strata step
-/// across the faults. **Stand-in** for the plan's `Rift` / `BasinRange`
-/// settings, which would also change `ground` and the viewer's labels.
+/// The rock column for a patch whose centre has `regime`: the faulted
+/// settings of plan B2 where the ground deforms, else the setting
+/// `setting_at` gave. The globe's ground (`setting_at`) doesn't use these
+/// yet, so globe colours are unchanged.
 pub fn patch_setting(regime: Regime, setting: super::geology::Setting) -> super::geology::Setting {
     use super::geology::Setting;
-    match (regime, setting) {
-        (Regime::NarrowRift | Regime::WideRift, Setting::Orogen) => Setting::Platform,
-        _ => setting,
+    match regime {
+        Regime::Stable => setting,
+        Regime::NarrowRift => Setting::Rift,
+        Regime::WideRift => Setting::BasinRange,
+        Regime::FoldThrust => Setting::FoldThrust,
+        Regime::Transform => Setting::Transform,
     }
 }

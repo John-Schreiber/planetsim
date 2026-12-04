@@ -387,3 +387,40 @@ fn strike_slip_offsets_a_trench() {
     }
     assert!(q.h.iter().all(|h| h.is_finite()));
 }
+
+#[test]
+fn rocks_carry_solubility_and_faulted_settings_use_the_new_rocks() {
+    use sim::patch::{Geology, Rock, Setting};
+    for r in Rock::ALL {
+        let s = r.props().solubility;
+        assert!((0.0..=1.0).contains(&s), "{r:?} solubility {s}");
+    }
+    assert_eq!(Rock::Evaporite.props().solubility, 1.0);
+    assert!(Rock::CapLimestone.props().solubility >= SOLUBLE_MIN && Rock::MassiveLimestone.props().solubility >= SOLUBLE_MIN);
+    assert_eq!(Rock::Granite.props().solubility, 0.0);
+    assert!(Rock::Alluvium.props().solubility < 0.2);
+    // Which rocks each faulted setting shows in its top 1.5 km.
+    let found = |setting: Setting| {
+        let g = Geology::new(3, 50_000.0).with_setting(setting);
+        let mut seen = std::collections::BTreeSet::new();
+        for i in 0..60 {
+            for d in 0..150 {
+                seen.insert(format!("{:?}", g.rock(i as f64 * 830.0, i as f64 * 470.0, d as f64 * 10.0)));
+            }
+        }
+        seen
+    };
+    let br = found(Setting::BasinRange);
+    assert!(br.contains("Alluvium") && br.contains("Evaporite") && br.contains("CapLimestone"), "{br:?}");
+    let rift = found(Setting::Rift);
+    assert!(rift.contains("TiltedBasalt") && rift.contains("Evaporite"), "{rift:?}");
+    assert!(found(Setting::FoldThrust).contains("RedShale"));
+    assert!(found(Setting::Transform).contains("Schist"));
+    // Patches pick the faulted setting by regime.
+    use sim::patch::faults::patch_setting;
+    assert_eq!(patch_setting(Regime::WideRift, Setting::Orogen), Setting::BasinRange);
+    assert_eq!(patch_setting(Regime::NarrowRift, Setting::Volcanic), Setting::Rift);
+    assert_eq!(patch_setting(Regime::FoldThrust, Setting::Orogen), Setting::FoldThrust);
+    assert_eq!(patch_setting(Regime::Transform, Setting::Platform), Setting::Transform);
+    assert_eq!(patch_setting(Regime::Stable, Setting::Platform), Setting::Platform);
+}

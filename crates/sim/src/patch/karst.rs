@@ -23,8 +23,7 @@
 //! Site positions are pure functions of the seed and the world, in the
 //! plate's rest frame, so neighbouring patches agree on them.
 //!
-//! Solubility comes from the rock's minerals (`landforms::solubility`,
-//! an adapter until rocks.toml carries its own).
+//! Solubility comes from rocks.toml (`Props::solubility`).
 
 use super::faults::{FaultSet, current_cell};
 use super::geology::Rock;
@@ -60,9 +59,9 @@ pub const SINK_MAX_RATE: f64 = 2.0e-3;
 /// Most springs a patch has.
 const MAX_SPRINGS: usize = 4;
 
-/// Solubility of a patch rock.
+/// Solubility of a patch rock (rocks.toml).
 pub fn rock_solubility(r: Rock) -> f64 {
-    solubility(&r.props().comp)
+    solubility(r)
 }
 
 /// Karst in a patch.

@@ -470,6 +470,10 @@ fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 
             sim::patch::Setting::Platform => "platform",
             sim::patch::Setting::Orogen => "mountain belt",
             sim::patch::Setting::Volcanic => "volcanic",
+            sim::patch::Setting::Rift => "rift",
+            sim::patch::Setting::BasinRange => "basin and range",
+            sim::patch::Setting::FoldThrust => "fold-and-thrust belt",
+            sim::patch::Setting::Transform => "strike-slip zone",
         },
     }
 }

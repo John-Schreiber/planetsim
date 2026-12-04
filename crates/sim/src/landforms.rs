@@ -13,11 +13,11 @@
 //! downstream reads it through the [`DeformationSource`] trait, so Part A
 //! can replace it with the strain record without touching the generators.
 //!
-//! **The lithology is an adapter.** Karst needs to know how much of a
+//! **The lithology is behind a trait.** Karst needs to know how much of a
 //! cell's rock dissolves. [`Lithology`] hides where that comes from; today
-//! [`GroundLithology`] reads the bedrock mix of `ground` (rocks.toml by
-//! setting). When `Alluvium` / `Evaporite` and an explicit solubility join
-//! the material table (owner decision 2026-12-02), only the adapter changes.
+//! [`GroundLithology`] weights `ground`'s bedrock mix (rocks.toml entries
+//! by setting) by each rock's `solubility` in rocks.toml. Tier 1 layer
+//! stacks or a carbonate stock can implement it later.
 
 use crate::mesh::{V3, cross, dot, length, scale, sub};
 use crate::noise::smoothstep;
@@ -273,24 +273,24 @@ pub trait Lithology: Sync {
     }
 }
 
-/// Solubility of a material from its minerals: carbonate dissolves,
-/// evaporite (salt, gypsum) dissolves three times as fast. 0–1.
-///
-/// **Adapter**: rocks.toml has no solubility entry yet; when the material
-/// table gains one (with `Alluvium` and `Evaporite`, rock-to-ground), read
-/// it here instead.
-pub fn solubility(comp: &crate::patch::Composition) -> f64 {
-    (comp.carbonate + 3.0 * comp.evaporite).clamp(0.0, 1.0)
+/// How readily a rock dissolves, 0–1, from `data/rocks.toml`.
+pub fn solubility(rock: crate::patch::Rock) -> f64 {
+    rock.props().solubility
 }
 
 /// The bedrock of `ground` (rocks.toml entries by setting, carbonate
-/// platforms on warm low ground).
+/// platforms on warm low ground), weighted by each rock's solubility.
 pub struct GroundLithology;
 
 impl Lithology for GroundLithology {
     fn soluble(&self, world: &World, c: usize) -> f64 {
         let setting = crate::patch::landscape::setting_at(world, c);
-        solubility(&crate::ground::bedrock(world, c, setting).0)
+        let parts = crate::ground::bedrock_parts(world, c, setting);
+        let total: f64 = parts.iter().map(|p| p.1.max(0.0)).sum();
+        if total <= 1e-12 {
+            return 0.0;
+        }
+        parts.iter().map(|&(r, w)| w.max(0.0) * solubility(r)).sum::<f64>() / total
     }
 }
 
