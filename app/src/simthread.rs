@@ -476,7 +476,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         notify(&mut notices, format!("rules: {e}"));
     }
     let dt = 1e5;
-    let (mut paused, mut layer) = (false, Layer::Terrain);
+    // The frame bench holds the world still (`bench.rs`).
+    let (mut paused, mut layer) = (crate::bench::active(), Layer::Terrain);
     // Game speed: simulated time per real second. The physics step stays
     // `dt`; the loop runs steps as they fall due. It follows life's pace
     // (eased), times the player's bias.
