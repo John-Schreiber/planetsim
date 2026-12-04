@@ -1,0 +1,146 @@
+# Map colours: every layer's ramps and fixed colours, and the plant
+# colours the maps and the stands share (docs/data-tables.md, A and B).
+#
+# Colours are sRGB hex, "#rrggbb". The code turns them into 0–255 floats
+# (render.rs) or 0–1 floats (stand.rs) on load.
+#
+# [ramp.<name>]  a colour ramp: `label` is its scale's label in the legend, `unit` says
+#                what `at` measures, and `stops` run from low to high `at`
+#                (the test checks they are sorted). Between stops the
+#                colour is mixed linearly.
+# [colour]       single colours, by name.
+# [boundary]     plate-boundary colours (Plates layer), by boundary kind.
+# [[coast]]      Coast layer colours, one per coast type, in the order of
+#                `coast::CoastType` (beach = 1, ...). `name` is the legend
+#                label.
+# [plants]       land plant colours by kind and pigment (render.rs life
+#                colours and stand.rs).
+
+[ramp.ocean]
+label = "sea depth"
+unit = "metres below sea level"
+stops = [
+    { at = 0.0, colour = "#4682af" },
+    { at = 1000.0, colour = "#23508c" },
+    { at = 6000.0, colour = "#0c1c46" },
+]
+
+[ramp.land]
+label = "land height"
+unit = "metres above sea level"
+stops = [
+    { at = 0.0, colour = "#48783e" },
+    { at = 300.0, colour = "#708e4a" },
+    { at = 900.0, colour = "#aca068" },
+    { at = 1800.0, colour = "#967658" },
+    { at = 3000.0, colour = "#807068" },
+    { at = 4200.0, colour = "#eeeeee" },
+]
+
+[ramp.precip]
+label = "m/yr"
+unit = "log10 of precipitation, m/yr"
+stops = [
+    { at = -1.5, colour = "#82552d" },
+    { at = -0.9, colour = "#d2b46e" },
+    { at = -0.4, colour = "#aac86e" },
+    { at = 0.0, colour = "#46a06e" },
+    { at = 0.35, colour = "#2d69af" },
+    { at = 0.7, colour = "#462896" },
+]
+
+[ramp.temp]
+label = "°C"
+unit = "annual mean, °C"
+stops = [
+    { at = -40.0, colour = "#50288c" },
+    { at = -15.0, colour = "#3c6ec8" },
+    { at = 0.0, colour = "#d2e6f0" },
+    { at = 12.0, colour = "#8cc86e" },
+    { at = 22.0, colour = "#f0be46" },
+    { at = 32.0, colour = "#be3228" },
+]
+
+[ramp.soil]
+label = "soil"
+unit = "soil fertility, 0–1"
+stops = [
+    { at = 0.0, colour = "#785a3c" },
+    { at = 0.5, colour = "#beaa50" },
+    { at = 1.0, colour = "#3caa46" },
+]
+
+[ramp.sea]
+label = "sea"
+unit = "sea fertility, 0–1"
+stops = [
+    { at = 0.0, colour = "#0a143c" },
+    { at = 0.5, colour = "#1e5a96" },
+    { at = 1.0, colour = "#5adcc8" },
+]
+
+[colour]
+lake = "#4076ac"  # lakes (Terrain)
+salt = "#e2dac4"  # dry basins: salt flats (Terrain)
+river = "#2658be"  # rivers
+ice = "#ecf2f8"  # land ice
+sea_ice = "#c4d6e6"  # sea ice
+coast_land = "#46423a"  # Coast layer: inland
+coast_sea = "#101828"  # Coast layer: open sea
+lifeless_land = "#5f5a55"  # Life layer: land with no life
+lifeless_sea = "#0c101c"  # Life layer: sea with no life
+
+[boundary]
+spreading = "#fadc3c"
+subduction = "#e63228"
+collision = "#e63cdc"
+island_arc = "#fa8c28"
+
+[[coast]]
+name = "beach"
+colour = "#ebd796"
+
+[[coast]]
+name = "dunes"
+colour = "#faebb9"
+
+[[coast]]
+name = "barrier"
+colour = "#f0be5a"
+
+[[coast]]
+name = "cliff"
+colour = "#786964"
+
+[[coast]]
+name = "delta"
+colour = "#966432"
+
+[[coast]]
+name = "tidal flat"
+colour = "#96876e"
+
+[[coast]]
+name = "marsh"
+colour = "#829646"
+
+[[coast]]
+name = "mangrove"
+colour = "#286e32"
+
+[[coast]]
+name = "reef"
+colour = "#f06e96"
+
+[[coast]]
+name = "ice"
+colour = "#e1f0fa"
+
+[plants]
+forest = "#264a22"  # woody plants (forests)
+herbs = "#628c3a"  # rooted plants without wood: herbs, grass, scrub
+mats = "#807442"  # rootless mats and crusts
+dark = "#2c1c32"  # where dark pigment pulls the colour (purple-black)
+pale = "#b2baa0"  # where reflective coats pull the colour (silver-sage)
+bark = "#4c3826"  # trunks and branches in a stand
+straw = "#9e8c5c"  # dead grass and litter in a stand

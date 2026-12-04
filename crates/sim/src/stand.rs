@@ -196,15 +196,11 @@ impl Habitus {
     }
 }
 
-/// Today's colours of land producers by kind (as `render::plant_colour`),
-/// used when a lineage has no colour word.
-const FOREST: [f64; 3] = [0.149, 0.290, 0.133];
-const HERBS: [f64; 3] = [0.384, 0.549, 0.227];
-const MATS: [f64; 3] = [0.502, 0.455, 0.259];
-const DARK_PLANTS: [f64; 3] = [0.173, 0.110, 0.196];
-const PALE_PLANTS: [f64; 3] = [0.698, 0.729, 0.627];
-const BARK: [f64; 3] = [0.30, 0.22, 0.15];
-const STRAW: [f64; 3] = [0.62, 0.55, 0.36];
+/// A plant colour from `data/palette.toml` (shared with the maps'
+/// `render::plant_colour`), as 0–1. Used when a lineage has no colour word.
+fn plant(pick: fn(&crate::palette::Plants) -> [f64; 3]) -> [f64; 3] {
+    pick(&crate::palette::get().plants).map(|c| c / 255.0)
+}
 
 fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     let t = t.clamp(0.0, 1.0);
@@ -351,9 +347,9 @@ pub fn habitus(l: &Lineage, look: &Look) -> Option<Habitus> {
     // Colour: the colour word wins; pigment sets lightness.
     let pig_light = (l.pigment + 1.0) * 0.5;
     let base = match layer {
-        Layer::Canopy | Layer::Climber => FOREST,
-        Layer::Ground => HERBS,
-        Layer::Crust => MATS,
+        Layer::Canopy | Layer::Climber => plant(|p| p.forest),
+        Layer::Ground => plant(|p| p.herbs),
+        Layer::Crust => plant(|p| p.mats),
     };
     let colour = match colour_word {
         Some(a) => {
@@ -367,15 +363,15 @@ pub fn habitus(l: &Lineage, look: &Look) -> Option<Habitus> {
         }
         None => {
             let pigmented =
-                if l.pigment < 0.0 { mix(base, DARK_PLANTS, -l.pigment * 0.8) } else { mix(base, PALE_PLANTS, l.pigment * 0.7) };
+                if l.pigment < 0.0 { mix(base, plant(|p| p.dark), -l.pigment * 0.8) } else { mix(base, plant(|p| p.pale), l.pigment * 0.7) };
             let h = hsl(360.0 * (0.5 + 0.5 * jitter(l.node, 3)), 0.4, 0.4);
             mix(pigmented, h, 0.08)
         }
     };
     let contrast = contrast.clamp(0.0, 0.8);
     let colour2 = match layer {
-        Layer::Canopy | Layer::Climber => mix(colour.map(|c| c * (1.0 - contrast)), BARK, 0.5),
-        Layer::Ground => mix(colour.map(|c| c * (1.0 - 0.6 * contrast)), STRAW, 0.3),
+        Layer::Canopy | Layer::Climber => mix(colour.map(|c| c * (1.0 - contrast)), plant(|p| p.bark), 0.5),
+        Layer::Ground => mix(colour.map(|c| c * (1.0 - 0.6 * contrast)), plant(|p| p.straw), 0.3),
         Layer::Crust => colour.map(|c| c * (1.0 - 0.5 * contrast)),
     };
     let max_height = match layer {

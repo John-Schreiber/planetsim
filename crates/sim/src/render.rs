@@ -10,6 +10,11 @@ use crate::mesh::{Mesh, from_lon_lat, to_lon_lat};
 use crate::patch::{Composition, Rock};
 use crate::world::World;
 
+/// The map colours (`data/palette.toml`).
+fn pal() -> &'static crate::palette::Palette {
+    crate::palette::get()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     /// Hypsometric tint, greened by rainfall, with ice, lakes and rivers.
@@ -57,27 +62,17 @@ fn life_palette(world: &World) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
     let colour = |r: usize, h: usize| -> [f64; 3] {
         let (li, _) = best[r][h];
         if li == usize::MAX {
-            return if h == 1 { [95.0, 90.0, 85.0] } else { [12.0, 16.0, 28.0] };
+            return if h == 1 { pal().colour.lifeless_land } else { pal().colour.lifeless_sea };
         }
         let hue = lineage_hue(life.lineages[li].node);
         let room = if h == 1 { life.env[r].land } else { 1.0 - life.env[r].land };
         let density = total[r][h] / room.max(0.05);
         let k = 0.25 + 0.75 * (1.0 - (-2.0 * density).exp_d());
-        let dark = if h == 1 { [95.0, 90.0, 85.0] } else { [12.0, 16.0, 28.0] };
+        let dark = if h == 1 { pal().colour.lifeless_land } else { pal().colour.lifeless_sea };
         mix(dark, hue, k)
     };
     ((0..n).map(|r| colour(r, 1)).collect(), (0..n).map(|r| colour(r, 0)).collect())
 }
-
-/// Colours of land plants by kind: forests (wood), rooted plants without
-/// wood (herbs, grass, scrub), and rootless mats and crusts.
-const FOREST: [f64; 3] = [38.0, 74.0, 34.0];
-const HERBS: [f64; 3] = [98.0, 140.0, 58.0];
-const MATS: [f64; 3] = [128.0, 116.0, 66.0];
-/// Where plant pigment pulls the colour: dark pigment toward purple-black,
-/// reflective coats toward pale silver-sage.
-const DARK_PLANTS: [f64; 3] = [44.0, 28.0, 50.0];
-const PALE_PLANTS: [f64; 3] = [178.0, 186.0, 160.0];
 
 /// Colour of each land plant lineage: its kind, shifted by its pigment, with
 /// a touch of its own hue so neighbouring species show as patches.
@@ -85,13 +80,13 @@ fn plant_colour(l: &crate::evolution::Lineage) -> [f64; 3] {
     use crate::evolution::innov::{LIGNIN, ROOTS};
     use crate::traits::bit;
     let base = if l.innov & bit(LIGNIN) != 0 {
-        FOREST
+        pal().plants.forest
     } else if l.innov & bit(ROOTS) != 0 {
-        HERBS
+        pal().plants.herbs
     } else {
-        MATS
+        pal().plants.mats
     };
-    let pigmented = if l.pigment < 0.0 { mix(base, DARK_PLANTS, -l.pigment * 0.8) } else { mix(base, PALE_PLANTS, l.pigment * 0.7) };
+    let pigmented = if l.pigment < 0.0 { mix(base, pal().plants.dark, -l.pigment * 0.8) } else { mix(base, pal().plants.pale, l.pigment * 0.7) };
     mix(pigmented, lineage_hue(l.node), 0.12)
 }
 
@@ -335,37 +330,21 @@ pub fn fauna(world: &World) -> Vec<FaunaSpot> {
 fn coast_color(world: &World, i: usize, land: bool) -> [f64; 3] {
     let kind = world.coast.kind.get(i).copied().unwrap_or(0);
     if kind == 0 {
-        return if land { COAST_LAND } else { COAST_SEA };
+        return if land { pal().colour.coast_land } else { pal().colour.coast_sea };
     }
-    crate::coast::TYPES.iter().find(|&&t| t as u8 == kind).map_or(COAST_TYPE_RGB[COAST_TYPE_RGB.len() - 1].1, |&t| coast_rgb(t))
+    crate::coast::TYPES.iter().find(|&&t| t as u8 == kind).map_or(pal().coast[pal().coast.len() - 1].1, |&t| coast_rgb(t))
 }
-
-const COAST_LAND: [f64; 3] = [70.0, 66.0, 58.0];
-const COAST_SEA: [f64; 3] = [16.0, 24.0, 40.0];
-
-/// Coast layer colours by type, with their names for the legend.
-const COAST_TYPE_RGB: [(&str, [f64; 3]); 10] = [
-    ("beach", [235.0, 215.0, 150.0]),
-    ("dunes", [250.0, 235.0, 185.0]),
-    ("barrier", [240.0, 190.0, 90.0]),
-    ("cliff", [120.0, 105.0, 100.0]),
-    ("delta", [150.0, 100.0, 50.0]),
-    ("tidal flat", [150.0, 135.0, 110.0]),
-    ("marsh", [130.0, 150.0, 70.0]),
-    ("mangrove", [40.0, 110.0, 50.0]),
-    ("reef", [240.0, 110.0, 150.0]),
-    ("ice", [225.0, 240.0, 250.0]),
-];
 
 fn coast_rgb(t: crate::coast::CoastType) -> [f64; 3] {
     // `CoastType` numbers its kinds from 1 in this order (0 = none).
-    COAST_TYPE_RGB[(t as usize).saturating_sub(1).min(COAST_TYPE_RGB.len() - 1)].1
+    pal().coast[(t as usize).saturating_sub(1).min(pal().coast.len() - 1)].1
 }
 
 /// What a layer's colours mean, for the viewer's legend, built from the
 /// same colour tables the layer paints with: continuous scales for
 /// quantities (a gradient with ticks at the ramp's stops), swatches for
 /// categories, and a note when colours aren't a fixed key.
+#[derive(Debug)]
 pub struct Legend {
     pub title: &'static str,
     pub scales: Vec<Scale>,
@@ -376,6 +355,7 @@ pub struct Legend {
 /// A continuous colour scale: `colours` are evenly spaced slices from left
 /// to right (linear 0–1 RGB); `ticks` are (position 0–1, label) at the
 /// ramp's stops, which sit evenly along the bar.
+#[derive(Debug)]
 pub struct Scale {
     pub label: &'static str,
     pub colours: Vec<[f32; 3]>,
@@ -406,30 +386,30 @@ pub fn legend(layer: Layer) -> Legend {
     match layer {
         Layer::Terrain => {
             // Deepest on the left, up to the shore.
-            let ocean: Vec<(f64, [f64; 3])> = OCEAN.iter().rev().copied().collect();
+            let ocean: Vec<(f64, [f64; 3])> = pal().ocean.stops.iter().rev().copied().collect();
             Legend {
                 title: "TERRAIN",
                 scales: vec![
-                    scale("sea depth", &ocean, &|d| format!("{d:.0} m")),
-                    scale("land height", &LAND, &|h| format!("{h:.0} m")),
+                    scale(&pal().ocean.label, &ocean, &|d| format!("{d:.0} m")),
+                    scale(&pal().land.label, &pal().land.stops, &|h| format!("{h:.0} m")),
                 ],
                 swatches: vec![
                     sw("sand", Composition::of_regolith(&Composition::of_rock(Rock::CrossSandstone), [0.0, 1.0, 0.0, 0.0], 0.0).colour()),
                     sw("red soil", Composition::of_regolith(&Composition::of_rock(Rock::Granite), [1.0, 0.0, 0.0, 0.0], 1.0).colour()),
                     sw("basalt", Composition::of_rock(Rock::TiltedBasalt).colour()),
                     sw("granite", Composition::of_rock(Rock::Granite).colour()),
-                    sw("ice", ICE),
-                    sw("sea ice", SEA_ICE),
-                    sw("lake", LAKE),
-                    sw("salt flat", SALT),
-                    sw("river", RIVER),
+                    sw("ice", pal().colour.ice),
+                    sw("sea ice", pal().colour.sea_ice),
+                    sw("lake", pal().colour.lake),
+                    sw("salt flat", pal().colour.salt),
+                    sw("river", pal().colour.river),
                 ],
                 note: "bare ground takes the colour of its rock and soil; plants take the colour of the lineages living there",
             }
         }
         Layer::Precipitation => Legend {
             title: "RAIN",
-            scales: vec![scale("m/yr", &PRECIP, &|x| {
+            scales: vec![scale(&pal().precip.label, &pal().precip.stops, &|x| {
                 let v = 10f64.powf_d(x);
                 if v < 1.0 { format!("{v:.2}") } else { format!("{v:.1}") }
             })],
@@ -438,40 +418,40 @@ pub fn legend(layer: Layer) -> Legend {
         },
         Layer::Temperature => Legend {
             title: "TEMPERATURE",
-            scales: vec![scale("°C", &TEMP, &|x| format!("{x:.0}"))],
+            scales: vec![scale(&pal().temp.label, &pal().temp.stops, &|x| format!("{x:.0}"))],
             swatches: Vec::new(),
             note: "annual mean; sea dimmed",
         },
         Layer::Fertility => Legend {
             title: "NUTRIENTS",
             scales: vec![
-                scale("soil", &SOIL, &|x| format!("{:.0}%", x * 100.0)),
-                scale("sea", &SEA, &|x| format!("{:.0}%", x * 100.0)),
+                scale(&pal().soil.label, &pal().soil.stops, &|x| format!("{:.0}%", x * 100.0)),
+                scale(&pal().sea.label, &pal().sea.stops, &|x| format!("{:.0}%", x * 100.0)),
             ],
             swatches: Vec::new(),
             note: "",
         },
         Layer::Coast => {
-            let mut e: Vec<(String, [f32; 3])> = COAST_TYPE_RGB.iter().map(|&(n, c)| sw(n, c)).collect();
-            e.push(sw("inland", COAST_LAND));
-            e.push(sw("open sea", COAST_SEA));
+            let mut e: Vec<(String, [f32; 3])> = pal().coast.iter().map(|(n, c)| sw(n, *c)).collect();
+            e.push(sw("inland", pal().colour.coast_land));
+            e.push(sw("open sea", pal().colour.coast_sea));
             Legend { title: "COAST", scales: Vec::new(), swatches: e, note: "" }
         }
         Layer::Plates => Legend {
             title: "PLATES",
             scales: Vec::new(),
             swatches: vec![
-                sw("spreading", [250.0, 220.0, 60.0]),
-                sw("subduction", [230.0, 50.0, 40.0]),
-                sw("collision", [230.0, 60.0, 220.0]),
-                sw("island arc", [250.0, 140.0, 40.0]),
+                sw("spreading", pal().boundary.spreading),
+                sw("subduction", pal().boundary.subduction),
+                sw("collision", pal().boundary.collision),
+                sw("island arc", pal().boundary.island_arc),
             ],
             note: "one hue per plate; ocean floor darker",
         },
         Layer::Life => Legend {
             title: "LIFE",
             scales: Vec::new(),
-            swatches: vec![sw("lifeless land", [95.0, 90.0, 85.0]), sw("lifeless sea", [12.0, 16.0, 28.0])],
+            swatches: vec![sw("lifeless land", pal().colour.lifeless_land), sw("lifeless sea", pal().colour.lifeless_sea)],
             note: "one hue per lineage: the most abundant there, on land and at sea apart; brighter = denser",
         },
     }
@@ -488,46 +468,12 @@ pub fn lineage_hue(node: u32) -> [f64; 3] {
     [f(0.0), f(4.0), f(2.0)]
 }
 
-const SOIL: [(f64, [f64; 3]); 3] = [(0.0, [120.0, 90.0, 60.0]), (0.5, [190.0, 170.0, 80.0]), (1.0, [60.0, 170.0, 70.0])];
-const SEA: [(f64, [f64; 3]); 3] = [(0.0, [10.0, 20.0, 60.0]), (0.5, [30.0, 90.0, 150.0]), (1.0, [90.0, 220.0, 200.0])];
-
 fn fertility_color(world: &World, land: bool, soil: f64, sea: f64) -> [f64; 3] {
     let _ = world;
-    if land { ramp(&SOIL, soil) } else { ramp(&SEA, sea) }
+    if land { ramp(&pal().soil.stops, soil) } else { ramp(&pal().sea.stops, sea) }
 }
 
 type Ramp = [(f64, [f64; 3])];
-
-const OCEAN: [(f64, [f64; 3]); 3] = [(0.0, [70.0, 130.0, 175.0]), (1000.0, [35.0, 80.0, 140.0]), (6000.0, [12.0, 28.0, 70.0])];
-const LAND: [(f64, [f64; 3]); 6] = [
-    (0.0, [72.0, 120.0, 62.0]),
-    (300.0, [112.0, 142.0, 74.0]),
-    (900.0, [172.0, 160.0, 104.0]),
-    (1800.0, [150.0, 118.0, 88.0]),
-    (3000.0, [128.0, 112.0, 104.0]),
-    (4200.0, [238.0, 238.0, 238.0]),
-];
-const PRECIP: [(f64, [f64; 3]); 6] = [
-    (-1.5, [130.0, 85.0, 45.0]),
-    (-0.9, [210.0, 180.0, 110.0]),
-    (-0.4, [170.0, 200.0, 110.0]),
-    (0.0, [70.0, 160.0, 110.0]),
-    (0.35, [45.0, 105.0, 175.0]),
-    (0.7, [70.0, 40.0, 150.0]),
-];
-const TEMP: [(f64, [f64; 3]); 6] = [
-    (-40.0, [80.0, 40.0, 140.0]),
-    (-15.0, [60.0, 110.0, 200.0]),
-    (0.0, [210.0, 230.0, 240.0]),
-    (12.0, [140.0, 200.0, 110.0]),
-    (22.0, [240.0, 190.0, 70.0]),
-    (32.0, [190.0, 50.0, 40.0]),
-];
-const LAKE: [f64; 3] = [64.0, 118.0, 172.0];
-const SALT: [f64; 3] = [226.0, 218.0, 196.0];
-const RIVER: [f64; 3] = [38.0, 88.0, 190.0];
-const ICE: [f64; 3] = [236.0, 242.0, 248.0];
-const SEA_ICE: [f64; 3] = [196.0, 214.0, 230.0];
 
 fn ramp(stops: &Ramp, x: f64) -> [f64; 3] {
     if x <= stops[0].0 {
@@ -612,15 +558,15 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
                     let t = c.temperature_c[i];
                     let basin = world.flow.filled[i] - e;
                     if !land {
-                        if t < ice_t { SEA_ICE } else { ramp(&OCEAN, sea - e) }
+                        if t < ice_t { pal().colour.sea_ice } else { ramp(&pal().ocean.stops, sea - e) }
                     } else if t < ice_t {
-                        ICE
+                        pal().colour.ice
                     } else if basin > world.params.lake_min_depth_m {
-                        mix(SALT, LAKE, world.flow.lake_fraction[i].clamp(0.0, 1.0))
+                        mix(pal().colour.salt, pal().colour.lake, world.flow.lake_fraction[i].clamp(0.0, 1.0))
                     } else {
                         // Plants take the colour of the lineages living
                         // there; high ground keeps its alpine tones.
-                        let alpine = ramp(&LAND, e - sea);
+                        let alpine = ramp(&pal().land.stops, e - sea);
                         let green = match plants.as_ref().expect("built for this layer")[i] {
                             Some(p) => mix(p, alpine, smoothstep(1500.0, 3500.0, e - sea)),
                             None => alpine,
@@ -632,11 +578,11 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
                     }
                 }
                 Layer::Precipitation => {
-                    let col = ramp(&PRECIP, c.precip_m_yr[i].max(1e-3).log10_d());
+                    let col = ramp(&pal().precip.stops, c.precip_m_yr[i].max(1e-3).log10_d());
                     if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.45) }
                 }
                 Layer::Temperature => {
-                    let col = ramp(&TEMP, c.temperature_c[i]);
+                    let col = ramp(&pal().temp.stops, c.temperature_c[i]);
                     if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.3) }
                 }
                 Layer::Fertility => fertility_color(world, land, world.soil_fertility[i], world.sea_fertility[i]),
@@ -649,10 +595,10 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
                 Layer::Plates => {
                     let t = &world.plates;
                     match t.boundary[i] {
-                        Boundary::Spreading => [250.0, 220.0, 60.0],
-                        Boundary::Subduction => [230.0, 50.0, 40.0],
-                        Boundary::Collision => [230.0, 60.0, 220.0],
-                        Boundary::IslandArc => [250.0, 140.0, 40.0],
+                        Boundary::Spreading => pal().boundary.spreading,
+                        Boundary::Subduction => pal().boundary.subduction,
+                        Boundary::Collision => pal().boundary.collision,
+                        Boundary::IslandArc => pal().boundary.island_arc,
                         Boundary::Interior => {
                             let hue = plate_color(t.plate[i]);
                             if t.continental[i] { hue } else { mix(hue, [15.0, 20.0, 35.0], 0.6) }
@@ -738,19 +684,19 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                 Layer::Terrain => {
                     let temp = s.of(&climate.temperature_c);
                     if !land {
-                        let c = if temp < ice_t { SEA_ICE } else { ramp(&OCEAN, sea - e) };
+                        let c = if temp < ice_t { pal().colour.sea_ice } else { ramp(&pal().ocean.stops, sea - e) };
                         (c, 0.85 + 0.15 * lambert)
                     } else if temp < ice_t {
-                        (ICE, land_shade)
+                        (pal().colour.ice, land_shade)
                     } else if s.of(&lake_depth) > world.params.lake_min_depth_m {
                         // Wet lake, or a dry basin (playa / salt flat) where
                         // evaporation outruns inflow.
                         let wet = s.of(&world.flow.lake_fraction).clamp(0.0, 1.0);
-                        (mix(SALT, LAKE, wet), 1.0)
+                        (mix(pal().colour.salt, pal().colour.lake, wet), 1.0)
                     } else {
                         let p = s.of(&climate.precip_m_yr);
                         let wet = smoothstep(0.15, 0.8, p);
-                        let green = ramp(&LAND, e - sea);
+                        let green = ramp(&pal().land.stops, e - sea);
                         let dry = [s.of(&ground[0]), s.of(&ground[1]), s.of(&ground[2])];
                         // Snow and rock stay as they are above ~3 km.
                         let t = wet.max(smoothstep(2800.0, 4000.0, e - sea));
@@ -759,11 +705,11 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                 }
                 Layer::Precipitation => {
                     let p = s.of(&climate.precip_m_yr).max(1e-3);
-                    let c = ramp(&PRECIP, p.log10_d());
+                    let c = ramp(&pal().precip.stops, p.log10_d());
                     if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.45), 1.0) }
                 }
                 Layer::Temperature => {
-                    let c = ramp(&TEMP, s.of(&climate.temperature_c));
+                    let c = ramp(&pal().temp.stops, s.of(&climate.temperature_c));
                     if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.3), 1.0) }
                 }
                 Layer::Coast => (coast_color(world, s.nearest(), land), if land { land_shade } else { 1.0 }),
@@ -781,10 +727,10 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                     let t = &world.plates;
                     let c = s.nearest();
                     let edge = match t.boundary[c] {
-                        Boundary::Spreading => Some([250.0, 220.0, 60.0]),
-                        Boundary::Subduction => Some([230.0, 50.0, 40.0]),
-                        Boundary::Collision => Some([230.0, 60.0, 220.0]),
-                        Boundary::IslandArc => Some([250.0, 140.0, 40.0]),
+                        Boundary::Spreading => Some(pal().boundary.spreading),
+                        Boundary::Subduction => Some(pal().boundary.subduction),
+                        Boundary::Collision => Some(pal().boundary.collision),
+                        Boundary::IslandArc => Some(pal().boundary.island_arc),
                         Boundary::Interior => None,
                     };
                     match edge {
@@ -895,7 +841,7 @@ fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
             continue; // crosses the antimeridian
         }
         let strength = ((q / threshold).ln_d() / 1000f64.ln_d()).clamp(0.0, 1.0);
-        line(rgb, width, height, a, b, if strength > 0.5 { 1 } else { 0 }, RIVER, 0.6 + 0.4 * strength);
+        line(rgb, width, height, a, b, if strength > 0.5 { 1 } else { 0 }, pal().colour.river, 0.6 + 0.4 * strength);
     }
 }
 
@@ -981,3 +927,4 @@ pub fn volcanic_glow(world: &World) -> Vec<f32> {
     }
     g
 }
+
