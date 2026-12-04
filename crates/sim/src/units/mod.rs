@@ -40,8 +40,9 @@ use uom::typenum::Integer;
 
 // ------------------------------------------------------------ uom side
 
-/// Units `uom` lacks, in the simulation's conventions. Years are Julian
-/// (365.25 days), as in `iridium-units` (`uom`'s own `year` is 365 days).
+/// Units `uom` lacks, in the simulation's conventions. A year is 365 days
+/// everywhere: `uom`'s `year`, `climate::SECONDS_PER_YEAR`, and `yr` as
+/// `edge` reads it (overriding `iridium-units`' Julian year).
 pub mod extra {
     pub mod pressure {
         unit! {
@@ -54,10 +55,9 @@ pub mod extra {
         unit! {
             system: uom::si;
             quantity: uom::si::time;
-            @julian_year: 3.15576E7; "yr", "year", "years";
-            @kiloyear: 3.15576E10; "kyr", "kiloyear", "kiloyears";
-            @megayear: 3.15576E13; "Myr", "megayear", "megayears";
-            @gigayear: 3.15576E16; "Gyr", "gigayear", "gigayears";
+            @kiloyear: 3.1536E10; "kyr", "kiloyear", "kiloyears";
+            @megayear: 3.1536E13; "Myr", "megayear", "megayears";
+            @gigayear: 3.1536E16; "Gyr", "gigayear", "gigayears";
         }
     }
 }
@@ -159,7 +159,7 @@ fn day() -> q::Time {
     q::Time::new::<uom::si::time::day>(1.0)
 }
 fn yr() -> q::Time {
-    q::Time::new::<extra::time::julian_year>(1.0)
+    q::Time::new::<uom::si::time::year>(1.0)
 }
 fn kyr(x: f64) -> q::Time {
     q::Time::new::<extra::time::kiloyear>(x)

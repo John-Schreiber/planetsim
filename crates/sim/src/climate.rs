@@ -28,7 +28,9 @@ use crate::gyre::{GyreParams, GyreSolver};
 use crate::mesh::{Mesh, V3, dot, normalize, scale, sub};
 use crate::units::{Bar, In, Microbar};
 
-pub const SECONDS_PER_YEAR: f64 = 3.156e7;
+/// The simulation's year: 365 days, the one year length used everywhere
+/// (`uom`'s `year`, and `yr` in `units::edge`).
+pub const SECONDS_PER_YEAR: f64 = 365.0 * 86400.0;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClimateParams {

@@ -7,7 +7,9 @@
 //! the plain `f64` the knob stores (`tests/units.rs` pins the bits).
 //!
 //! Units the simulation uses that `iridium-units` 0.2.1 lacks are added
-//! here: bar, mbar, µbar, kyr, Myr, Gyr (Julian years, as its `yr`). Unit
+//! here: bar, mbar, µbar, kyr, Myr, Gyr. A year is 365 days, as in the
+//! simulation and `uom`, so `yr`, `year` and `years` are redefined (the
+//! library's are Julian, 365.25 days; `julian_year` still is). Unit
 //! text also allows `√x` for `x^1/2`, and the plain-number labels the knob
 //! table uses ("× start", "cells", …).
 //!
@@ -48,7 +50,8 @@ impl std::fmt::Display for UnitTextError {
 
 impl std::error::Error for UnitTextError {}
 
-const JULIAN_YEAR_S: f64 = 3.15576e7;
+/// The year: 365 days (`climate::SECONDS_PER_YEAR`).
+const YEAR_S: f64 = crate::climate::SECONDS_PER_YEAR;
 
 /// Knob units that label what a plain number counts.
 const LABELS: &[&str] =
@@ -63,9 +66,10 @@ fn registry() -> &'static UnitRegistry {
             .with_unit(&["bar"], unit("bar", pressure, 1e5))
             .with_unit(&["mbar"], unit("mbar", pressure, 1e2))
             .with_unit(&["ubar", "µbar", "μbar"], unit("µbar", pressure, 1e-1))
-            .with_unit(&["kyr"], unit("kyr", Dimension::TIME, JULIAN_YEAR_S * 1e3))
-            .with_unit(&["Myr"], unit("Myr", Dimension::TIME, JULIAN_YEAR_S * 1e6))
-            .with_unit(&["Gyr"], unit("Gyr", Dimension::TIME, JULIAN_YEAR_S * 1e9))
+            .with_unit(&["yr", "year", "years"], unit("yr", Dimension::TIME, YEAR_S))
+            .with_unit(&["kyr"], unit("kyr", Dimension::TIME, YEAR_S * 1e3))
+            .with_unit(&["Myr"], unit("Myr", Dimension::TIME, YEAR_S * 1e6))
+            .with_unit(&["Gyr"], unit("Gyr", Dimension::TIME, YEAR_S * 1e9))
     })
 }
 
@@ -120,7 +124,7 @@ pub fn parse_unit(text: &str) -> Result<Unit, UnitTextError> {
         return Ok(Unit::dimensionless());
     }
     match t {
-        "per 100 kyr" => return Ok(Unit::from(BaseUnit::new("100 kyr", "100 kyr", &[], Dimension::TIME, JULIAN_YEAR_S * 1e5)).inv()),
+        "per 100 kyr" => return Ok(Unit::from(BaseUnit::new("100 kyr", "100 kyr", &[], Dimension::TIME, YEAR_S * 1e5)).inv()),
         "m per 60 km" => return Ok(Unit::dimensionless_scaled(1.0 / 60_000.0)),
         "m^(1-3m)/yr" => return Err(UnitTextError::Unchecked(t.to_string())),
         _ => {}
@@ -246,6 +250,9 @@ mod tests {
         assert_eq!(value_in("0.4 mbar", "µbar"), Ok(400.0));
         assert_eq!(value_in("0.05 /Myr", "1/Myr"), Ok(0.05));
         assert_eq!(value_in("1 Myr", "yr"), Ok(1e6));
+        // One year length: 365 days, not iridium's Julian year.
+        assert_eq!(value_in("1 yr", "days"), Ok(365.0));
+        assert_eq!(value_in("1 julian_year", "days"), Ok(365.25));
         assert_eq!(value_in("288.15 K", "°C"), Ok(15.0));
         assert!(matches!(value_in("3 m", "bar"), Err(UnitTextError::Mismatch { .. })));
         assert!(matches!(value_in("3 m", ""), Err(UnitTextError::Mismatch { .. })));
@@ -266,11 +273,11 @@ mod tests {
     #[test]
     fn display_scales_within_a_family() {
         assert_eq!(display_scaled(3.2e7, "yr"), (32.0, "Myr"));
-        assert_eq!(display_scaled(3650.0, "days"), (3650.0 / 365.25, "yr"));
-        assert_eq!(display_scaled(0.5, "yr"), (0.5 * 365.25, "days"));
+        assert_eq!(display_scaled(3650.0, "days"), (10.0, "yr"));
+        assert_eq!(display_scaled(0.5, "yr"), (182.5, "days"));
         assert_eq!(display_scaled(400.0, "µbar"), (400.0, "µbar"));
         assert_eq!(display_scaled(2e5, "µbar"), (200.0, "mbar"));
-        assert_eq!(display_scaled(1e-9, "yr"), (1e-9 * 365.25, "days"));
+        assert_eq!(display_scaled(1e-9, "yr"), (1e-9 * 365.0, "days"));
         assert_eq!(display_scaled(24.0, "h"), (24.0, "h"));
         assert_eq!(display_scaled(7.0, "cells"), (7.0, "cells"));
     }

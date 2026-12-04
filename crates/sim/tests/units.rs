@@ -49,13 +49,13 @@ fn scenario_with_units_loads_to_fixed_bits() {
         // Converted.
         ("planet.co2", "0.4 mbar", 0x4079000000000000), // 400.0
         ("planet.n2", "780 mbar", 0x3fe8f5c28f5c28f6), // 0.78
-        ("interior.delamination_rate", "5e-8 1/yr", 0x3fa9999999999999), // 0.049999999999999996, one ulp under 0.05
+        ("interior.delamination_rate", "5e-8 1/yr", 0x3fa999999999999a), // 0.05 (one ulp under with Julian years)
         ("numerics.tectonic_step", "1 Myr", 0x412e848000000000), // 1e6
         ("atmosphere.ice_temperature", "263.15 K", 0xc024000000000000), // -10.0
         ("planet.rotation", "1 d", 0x4038000000000000), // 24.0
         ("planet.radius", "6371 km", 0x41584dae00000000), // 6.371e6
         ("interior.slab_pull", "50 mm/yr", 0x4014000000000000), // 5.0
-        ("interior.ocean_subsidence", "0.35 km/√Myr", 0x4075e00000000000), // 350.0
+        ("interior.ocean_subsidence", "0.35 km/√Myr", 0x4075dfffffffffff), // 349.99999999999994 (√ scale)
         ("planet.obliquity", "0.4 rad", 0x4036eb167b830193), // 22.91831180523293
         ("atmosphere.dust_washout", "0.002 (1/h)/(m/yr)", 0x3fa89374bc6a7efa), // 0.048
         ("surface.hillslope_diffusivity", "0.001 km²/kyr", 0x3ff0000000000000), // 1.0

@@ -272,7 +272,7 @@ fn main() {
             "world seed {seed}: patch at {:.1}°, {:.1}° on a river of {:.0} m³/s, ground {:.0} m",
             lat.to_degrees(),
             lon.to_degrees(),
-            w.flow.discharge[c] / 3.156e7,
+            w.flow.discharge[c] / sim::climate::SECONDS_PER_YEAR,
             w.elevation[c] - sea
         );
         Patch::from_world(&w, w.mesh.pos[c], n, 100.0, seed, params)
