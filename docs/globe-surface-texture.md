@@ -1,8 +1,14 @@
 # Plan: a globe surface textured by what the ground is made of
 
 Status (2026-12-03): phase 1 (gradient noise) merged into `interact`.
-Phase 2 (composition per cell) built on branch `surface2`: `sim::ground`,
-the 13-word cell record, the Terrain colour from composition.
+Phase 2 (composition per cell) merged: `sim::ground`, the 13-word cell
+record, the Terrain colour from composition. Phase 3 (material layers)
+built on branch `surface3`: `ground_detail` and `fbm_recipe` in
+`globe.wgsl`, `worley` in `noise.wgsl`. Not in it yet:
+- roughness per material waits for the BRDF (phase 4);
+- the materials change colour only, not the normal; the bump comes from
+  the recipe (word D);
+- GPU cost unmeasured.
 
 Owner decisions (2026-12-03):
 - **Q1, noise flavour:** don't choose up front. Evaluate the candidates

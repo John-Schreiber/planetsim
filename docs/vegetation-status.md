@@ -50,8 +50,8 @@ All commits were signed normally; nothing is left staged.
 ## For the owner
 
 - Colour follows the colour word, so many grasslands are red, blue or
-  purple. Check `cargo ex stands -- 4 1 30` and decide whether producers'
-  colour words should lean greener (a weight in `names.rs`).
+  purple. Owner decided 2026-12-03: keep colours as they are for now (no
+  green lean in `names.rs`).
 - Guide text changed where the epithet is a look word, and all Latin
   diagnoses now agree with the English description.
 - Pre-existing, not fixed: the guide's article before multi-word size
