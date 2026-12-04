@@ -362,6 +362,16 @@ impl<U> In<U> {
     pub const fn get(self) -> f64 {
         self.v
     }
+
+    /// `f64::max` on the values.
+    pub fn max(self, o: Self) -> Self {
+        In::new(self.v.max(o.v))
+    }
+
+    /// `f64::min` on the values.
+    pub fn min(self, o: Self) -> Self {
+        In::new(self.v.min(o.v))
+    }
 }
 
 impl In<Microbar> {
@@ -396,6 +406,12 @@ impl<U> PartialOrd for In<U> {
 impl<U> fmt::Debug for In<U> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.v, f)
+    }
+}
+/// The bare number (format options apply to it).
+impl<U> fmt::Display for In<U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.v, f)
     }
 }
 impl<U> serde::Serialize for In<U> {

@@ -147,7 +147,7 @@ pub fn export(world: &World, top: usize) -> String {
         n(world.time_yr / 1e6),
         n(world.climate.global_mean_c),
         n(world.params.climate.co2_ppm()),
-        n(world.params.climate.o2_bar),
+        n(world.params.climate.o2_bar.get()),
         n(s.land_fraction),
         life.lineages.len(),
         life.tree.len(),

@@ -15,6 +15,7 @@ use crate::impacts::{self, Impact, ImpactParams};
 use crate::noise::Noise;
 use crate::rng::Rng;
 use crate::tectonics::{PlateFields, TectonicParams, Tectonics};
+use crate::units::In;
 
 /// Starting-world generation. Used only when a planet is created.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -303,7 +304,7 @@ macro_rules! environment {
             plate: &$w.plates.plate,
             plate_omega: $omega,
             ice_temp_c: $w.params.climate.ice_temp_c,
-            o2_bar: $w.params.climate.o2_bar,
+            o2_bar: $w.params.climate.o2_bar.get(),
             radius_m: $w.params.radius_m,
         }
     };
@@ -394,7 +395,7 @@ impl World {
         let mut params = params;
         if params.evolution.start == 1 {
             // Primordial life breathes anoxic air.
-            params.climate.o2_bar = 0.0;
+            params.climate.o2_bar = In::new(0.0);
         }
 
         let mut world = World {
@@ -524,9 +525,9 @@ impl World {
         let sink = per_yr * (v * relative(g.outgassing_now) + (1.0 - v) * relative(g.exposure_now));
         let source = per_yr * (ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal);
         let cp = &mut self.params.climate;
-        cp.o2_bar = (cp.o2_bar + c * dt_yr * source) / (1.0 + c * dt_yr * sink);
-        let ch4_target = ep.ch4_abiotic_ubar + ep.ch4_ubar_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
-        cp.ch4_ubar += c * (ch4_target - cp.ch4_ubar);
+        cp.o2_bar = (cp.o2_bar + c * dt_yr * In::new(source)) / (1.0 + c * dt_yr * sink);
+        let ch4_target = ep.ch4_abiotic_ubar + ep.ch4_ubar_per_biomass * t.methanogens / (1.0 + cp.o2_bar.get() / ep.ch4_o2_half_bar.max(1e-12));
+        cp.ch4_ubar += c * (In::new(ch4_target) - cp.ch4_ubar);
         self.apply_life();
         self.update_erodibility();
     }
@@ -885,7 +886,7 @@ impl World {
             let x = (co2 - g.plant_co2_floor_ubar).max(0.0);
             x / (x + g.plant_co2_half_ubar.max(1e-9))
         };
-        let starve = growth(self.params.climate.co2_ubar) / growth(280.0).max(1e-9);
+        let starve = growth(self.params.climate.co2_ubar.get()) / growth(280.0).max(1e-9);
         let life_weathering = coupling * ep.rock_weathering * starve;
         let plant_weathering = g.weathering_vegetation * starve;
         // Shelled sea life buries carbonate: an extra sink.
@@ -924,9 +925,9 @@ impl World {
                 return;
             }
             st.weathering_ref = weathering;
-            st.co2_ref = cp.co2_ubar.max(1e-6);
+            st.co2_ref = cp.co2_ubar.get().max(1e-6);
         }
-        let co2 = cp.co2_ubar.max(1e-6);
+        let co2 = cp.co2_ubar.get().max(1e-6);
         let w_now =
             (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf_d(g.weathering_co2_exponent) * burial;
 
@@ -946,7 +947,7 @@ impl World {
         // interval's outgassing pile up.
         let flux = st.co2_ref / (g.carbon_timescale_kyr * 1e3).max(1.0);
         let sink_rate = flux * w_now / co2;
-        cp.co2_ubar = (co2 + dt_yr * flux * outgassing) / (1.0 + dt_yr * sink_rate);
+        cp.co2_ubar = In::new((co2 + dt_yr * flux * outgassing) / (1.0 + dt_yr * sink_rate));
         st.outgassing_now = outgassing;
         st.weathering_now = w_now;
         st.exposure_now = erosion_index / g.erosion_reference.max(1e-12);
@@ -1224,7 +1225,7 @@ mod tests {
         for _ in 0..400 {
             w.step(1e5);
         }
-        let o2 = w.params.climate.o2_bar;
+        let o2 = w.params.climate.o2_bar.get();
         assert!((0.1..0.4).contains(&o2), "O2 {o2:.3} bar");
         assert!(w.life.totals.land_biomass > 0.05, "land life {:.3}", w.life.totals.land_biomass);
         assert!(w.life.lineages.len() > lineages, "no diversification: {}", w.life.lineages.len());
@@ -1239,7 +1240,7 @@ mod tests {
         for _ in 0..200 {
             w.step(1e5);
         }
-        assert!(w.params.climate.o2_bar < 0.02, "O2 {:.3}", w.params.climate.o2_bar);
+        assert!(w.params.climate.o2_bar.get() < 0.02, "O2 {:.3}", w.params.climate.o2_bar);
         let veg = w.climate.vegetation.iter().cloned().fold(0.0, f64::max);
         assert!(veg < 1e-6, "vegetation without plants: {veg}");
     }

@@ -33,7 +33,7 @@ fn main() {
                 "{:7.1} {:5.1} {:6.3} {:6.1} {:7.0} {:7.4} {:6.4} {:6.4} {:6.4} {:6.4} {:6.4} {:6.4} {:5} {:5}",
                 world.time_yr / 1e6,
                 world.climate.global_mean_c,
-                c.o2_bar,
+                c.o2_bar.get(),
                 c.ch4_ppm(),
                 c.co2_ppm(),
                 t.biomass,

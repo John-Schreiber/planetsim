@@ -92,7 +92,7 @@ impl World {
             time_myr: self.time_yr / 1e6,
             temp_c: self.climate.global_mean_c,
             co2_ppm: c.co2_ppm(),
-            o2_bar: c.o2_bar,
+            o2_bar: c.o2_bar.get(),
             sea_level_m: s.sea_level_m,
             land_fraction: s.land_fraction,
             biomass: self.life.totals.biomass,

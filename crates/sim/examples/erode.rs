@@ -60,7 +60,7 @@ fn report(world: &World) {
     println!(
         "    air {:.3} bar, CO2 {:.0} µbar | outgassing x{:.2} weathering x{:.2} | dust {:.3} g/m² | water: degassed {:+.0} regassed {:+.0} escaped {:+.0} comets {:+.0} m",
         cp.surface_pressure_bar(),
-        cp.co2_ubar,
+        cp.co2_ubar.get(),
         g.outgassing_now,
         g.weathering_now,
         world.climate_grid.climate.dust_column_g_m2,
