@@ -1,0 +1,247 @@
+# Habitus: how a lineage's descriptive words shape its stands (forests,
+# savannas, grasslands, crusts) on the globe and the focus patch.
+#
+# See docs/procedural-vegetation.md, part A2, and crates/sim/src/stand.rs.
+# Checked by crates/sim/tests/habitus.rs: every adjective in
+# data/adjectives.toml is covered by a group rule, a word entry, or the
+# `none` list, and every name here is a lexicon word.
+#
+# A lineage's habitus starts from a base set by its raw traits (body mass,
+# wood, roots, form, water need, pigment, innovations). Each of its words
+# (the `Look`: size, texture, shape, colour and habit words, plus the
+# species epithet) then nudges it. Nudges are small, so two lineages with
+# the same words still differ.
+#
+# Parameters (every nudge is added, except `height`, which multiplies):
+#   height      stand height (m)                     multiplier
+#   crown       crown shape: 0 spire, 0.5 round, 1 flat-topped / umbrella
+#   crown_size  crown diameter / height
+#   openness    gaps inside crowns: 0 solid, 1 feathery
+#   spacing     mean distance between crowns, in crown widths
+#   clumping    0 even, 1 groves and clearings
+#   blade       ground-layer grain: 0 cushions, 1 long thin blades
+#   twist       swirl or spiral in the ground texture
+#   gloss       specular sheen
+#   rough       fine contrast in the canopy
+#   contrast    how far the underside / stem colour is from the crown's
+#   layer       "canopy", "ground", "climber" or "crust": moves the lineage
+#               to that layer (a single cell never leaves the crust, and
+#               only many-celled lineages climb)
+#   motile      true: the lineage moves about, so it forms no stands
+#               (it is drawn with the fauna instead), even if it
+#               photosynthesises
+#
+# Colour is not a nudge: the colour word sets the crown's hue and the
+# lineage's pigment its lightness (owner decision 2026-12-02: colour follows
+# the colour word).
+
+# Words that deliberately set nothing.
+none = [
+    # shape words that only describe animal bodies or shells
+    "bivalvis", "univalvis", "unguiculatus", "longicornis", "apterus",
+    "macrurus", "brachyurus", "tridactylus", "caudatus",
+    # habit words about feeding, senses, sound or the time of day
+    "vorax", "rapax", "ferox", "carnivorus", "insectivorus", "omnivorus",
+    "venator", "praedator", "raptorius", "insidiosus", "latebricola",
+    "phytophagus", "zoophagus", "xylophagus", "necrophagus", "sanguisuga",
+    "nocturnus", "diurnus", "vespertinus", "lucifugus", "canorus",
+    "stridulus", "sagax", "ingeniosus", "sapiens", "caecus", "venenatus",
+    "mellifer", "tardus", "piger",
+]
+
+# --------------------------------------------------------------- groups
+#
+# rule = "scale":  words with a `scale` in the lexicon get the parameters
+#                  below, interpolated from [at scale 0, at scale 1]
+#                  (geometrically for height, linearly for the rest);
+#                  words without a scale need an entry or `none`.
+# rule = "colour": words with a hue or a lightness scale set the colour;
+#                  others (patterns, sheens) need an entry or `none`.
+# rule = "words":  every word needs an entry or `none`.
+# rule = "none":   the group says nothing about looks; entries may still
+#                  add to single words.
+
+[group.size]
+rule = "scale"
+height = [0.6, 1.6]
+
+[group.texture]
+rule = "scale"
+rough = [-0.25, 0.45]
+gloss = [0.1, -0.05]
+
+[group.colour]
+rule = "colour"
+
+[group.shape]
+rule = "words"
+
+[group.habit]
+rule = "words"
+
+[group.abundance]
+rule = "scale"
+spacing = [1.0, -0.35]
+clumping = [0.3, -0.15]
+
+[group.climate]
+rule = "none"
+
+[group.place]
+rule = "none"
+
+[group.substrate]
+rule = "none"
+
+# ---------------------------------------------------------------- words
+
+[word]
+# shape: crowns
+lanceolatus = { crown = -0.25, crown_size = -0.05 }
+linearis = { blade = 0.4, crown_size = -0.1 }
+ovatus = { crown = -0.05 }
+ovoideus = { crown = -0.05, openness = -0.1 }
+ellipticus = { crown = -0.05, crown_size = -0.05 }
+orbicularis = { crown = 0.15, crown_size = 0.1 }
+globosus = { crown = 0.05, crown_size = 0.1, openness = -0.15, blade = -0.3 }
+cylindricus = { crown = -0.3, crown_size = -0.15 }
+conicus = { crown = -0.45, crown_size = -0.1 }
+fusiformis = { crown = -0.35, crown_size = -0.15 }
+filiformis = { blade = 0.5, openness = 0.3, crown_size = -0.1 }
+cordatus = { crown = 0.1 }
+scutatus = { crown = 0.25, openness = -0.1 }
+deltoideus = { crown = -0.2 }
+falcatus = { twist = 0.2, blade = 0.2 }
+lunatus = { crown = 0.2, twist = 0.15 }
+clavatus = { crown = 0.1, crown_size = -0.05, height = 0.9 }
+capitatus = { crown = 0.2, crown_size = -0.05, openness = -0.1 }
+discoideus = { crown = 0.4, crown_size = 0.15 }
+tubulosus = { crown = -0.25, crown_size = -0.15, blade = 0.2 }
+flabellatus = { crown = 0.35, crown_size = 0.2, openness = 0.1 }
+radiatus = { crown = 0.3, openness = 0.15, blade = 0.2 }
+stellatus = { crown = 0.25, openness = 0.2, twist = 0.1 }
+spiralis = { twist = 0.6 }
+cochleatus = { twist = 0.45, blade = -0.2 }
+tortuosus = { twist = 0.4, rough = 0.1 }
+contortus = { twist = 0.45, openness = 0.1 }
+circinatus = { twist = 0.5, blade = 0.1 }
+ramosus = { openness = 0.3, crown_size = 0.1 }
+digitatus = { crown = 0.1, openness = 0.15 }
+palmatus = { crown = 0.3, openness = 0.15 }
+pinnatus = { openness = 0.25, blade = 0.2 }
+pectinatus = { openness = 0.2, blade = 0.3 }
+plumosus = { openness = 0.35, rough = -0.1 }
+lobatus = { openness = 0.1, rough = 0.05 }
+fimbriatus = { openness = 0.1, rough = 0.15 }
+dentatus = { rough = 0.15 }
+serratus = { rough = 0.2 }
+compressus = { crown_size = -0.1, blade = 0.1 }
+inflatus = { crown = 0.05, crown_size = 0.15, openness = -0.2, blade = -0.3 }
+ventricosus = { crown_size = 0.15, openness = -0.15, blade = -0.25 }
+gibbosus = { crown = 0.1, blade = -0.2, clumping = 0.1 }
+elongatus = { height = 1.2, crown_size = -0.1 }
+gracilis = { height = 1.1, crown_size = -0.1, openness = 0.15 }
+tenuis = { blade = 0.35, openness = 0.15 }
+crassus = { crown_size = 0.1, openness = -0.15, blade = -0.2 }
+brevis = { height = 0.75, crown_size = 0.1 }
+longus = { height = 1.25, blade = 0.2 }
+cornutus = { rough = 0.1 }
+alatus = { openness = 0.1 }
+annulatus = { contrast = 0.15 }
+simplex = { openness = -0.15, rough = -0.1 }
+polymorphus = { clumping = 0.1, contrast = 0.1 }
+cristatus = { crown = 0.15, rough = 0.1 }
+rostratus = { crown = -0.15 }
+galeatus = { crown = 0.1, openness = -0.1 }
+cucullatus = { crown = 0.1, openness = -0.1 }
+marginatus = { contrast = 0.2 }
+cinctus = { contrast = 0.15 }
+carinatus = { crown = -0.1 }
+cuspidatus = { crown = -0.3 }
+turritus = { crown = -0.35, height = 1.2 }
+turbinatus = { crown = 0.2 }
+umbilicatus = { crown = 0.25, crown_size = 0.05 }
+operculatus = { crown = 0.15, openness = -0.1 }
+involutus = { twist = 0.2, openness = -0.1 }
+pedunculatus = { crown = 0.15, height = 1.1 }
+longipes = { height = 1.2 }
+oculatus = { contrast = 0.2 }
+
+# habit: layers and spacing
+scandens = { layer = "climber" }
+scansorius = { layer = "climber" }
+parasiticus = { layer = "climber", height = 0.7 }
+repens = { layer = "ground", blade = -0.1 }
+serpens = { layer = "ground", twist = 0.2 }
+prostratus = { layer = "ground", height = 0.5 }
+erectus = { height = 1.25, crown = -0.1 }
+pendulus = { crown = 0.2, openness = 0.2 }
+sessilis = { height = 0.9 }
+gregarius = { clumping = 0.4, spacing = -0.3 }
+socialis = { clumping = 0.3, spacing = -0.2 }
+solitarius = { clumping = -0.2, spacing = 1.0 }
+luminosus = { gloss = 0.3 }
+lucens = { gloss = 0.35 }
+armiger = { rough = 0.2 }
+faber = { motile = true }
+textor = { motile = true }
+# habit: things that move
+volans = { motile = true }
+volucer = { motile = true }
+natans = { motile = true }
+natator = { motile = true }
+natatorius = { motile = true }
+cursor = { motile = true }
+cursorius = { motile = true }
+saltatorius = { motile = true }
+errans = { motile = true }
+vagans = { motile = true }
+migrans = { motile = true }
+velox = { motile = true }
+celer = { motile = true }
+agilis = { motile = true }
+pernix = { motile = true }
+mobilis = { motile = true }
+fossor = { motile = true }
+fossorius = { motile = true }
+
+# texture: sheens and nap (on top of the scale rule)
+glaber = { gloss = 0.15 }
+laevis = { gloss = 0.1 }
+vitreus = { gloss = 0.6 }
+nitidus = { gloss = 0.5 }
+lucidus = { gloss = 0.45 }
+lubricus = { gloss = 0.3 }
+glutinosus = { gloss = 0.25 }
+pruinosus = { gloss = -0.1, contrast = -0.1 }
+farinosus = { gloss = -0.1 }
+sericeus = { gloss = 0.2 }
+velutinus = { gloss = -0.15 }
+tomentosus = { gloss = -0.15 }
+lanatus = { gloss = -0.15, openness = -0.1 }
+lignosus = { height = 1.1 }
+
+# colour: patterns and sheens (words with a hue or lightness use the rule)
+hyalinus = { gloss = 0.4, contrast = -0.1 }
+metallicus = { gloss = 0.5 }
+fulgens = { gloss = 0.3 }
+versicolor = { contrast = 0.3, clumping = 0.1 }
+concolor = { contrast = -0.2 }
+bicolor = { contrast = 0.35 }
+variegatus = { contrast = 0.3 }
+maculatus = { contrast = 0.25 }
+pictus = { contrast = 0.3 }
+marmoratus = { contrast = 0.25, twist = 0.1 }
+fasciatus = { contrast = 0.3 }
+vittatus = { contrast = 0.3, blade = 0.1 }
+ocellatus = { contrast = 0.25 }
+tigrinus = { contrast = 0.35 }
+
+# climate: moisture words set how far apart crowns stand
+aridus = { spacing = 1.0, clumping = 0.1 }
+siccus = { spacing = 0.8 }
+xerophilus = { spacing = 1.0, gloss = 0.1 }
+humidus = { spacing = -0.3 }
+udus = { spacing = -0.3 }
+pluvialis = { spacing = -0.4 }
+nebulosus = { openness = 0.1 }

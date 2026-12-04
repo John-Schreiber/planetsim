@@ -1,7 +1,8 @@
 # Procedural forests and grasslands from the lineages' adjectives
 
-Status: plan only, no code (2026-12-02). The owner's decisions are at the
-end. It builds on "Life as things, not tints" (option 5 in
+Status: Part A (sim side: looks, habitus table, stands) built 2026-12-03 on
+branch `vegetation`; Parts B–E not started. See "Status (2026-12-03)" at
+the end. The owner's decisions are before it. It builds on "Life as things, not tints" (option 5 in
 `docs/rendering-and-lod.md`), the specimen plates (`crates/sim/src/plate.rs`)
 and the adjective lexicon (`crates/sim/data/adjectives.toml`). It does not
 change the order of the work queue.
@@ -275,3 +276,91 @@ patch colours), so coordinate before starting.
    the landscape (stipple crowns, hatched slopes) may come later.
 4. **Plan only for now.** Nothing is built until the owner says go. It is
    not in the work queue.
+
+## Status (2026-12-03)
+
+Part A is built in the sim crate on branch `vegetation` (commits and test
+results in `docs/vegetation-status.md`). Nothing in `app/` changed.
+
+### What exists
+
+- **`look.rs`: A1.** `Evolution::look(&Lineage) -> Look` holds the size,
+  texture, shape, colour and habit words (lexicon indices) and the epithet
+  if it is a lexicon word. `Looks` is a cache keyed by node and by a
+  fingerprint of the traits the words depend on (habitat, energy,
+  innovations, pigment, size, form, name), owned by the caller; the
+  simulation keeps no new state.
+- **The name wins.** An epithet of one of the five groups replaces that
+  group's drawn word (a *rubra* lineage is described, diagnosed and drawn
+  red). Other epithets (*arida*, *densa*) are kept in `Look::epithet` and
+  nudge the habitus too.
+- **Field guide.** `guide_appearance` and the Latin `diagnosis` read the
+  look's words. Step 1 was byte-identical (checked by dumping three worlds
+  before and after); step 2 (the name wins, the diagnosis agrees) changes
+  guide text on purpose.
+- **`data/habitus.toml` + `stand.rs`: A2.** Group rules (size, texture and
+  abundance by scale, colour by hue and lightness, place, substrate and
+  climate say nothing) plus word entries; a `none` list for words with no
+  visual meaning. `stand::habitus(&Lineage, &Look) -> Option<Habitus>`.
+- **A3.** Stand-formers: land, photo or chemo, no `FLIGHT`, no motile habit
+  word (`motile = true` in the table). `LIGNIN` → canopy, else ground;
+  single cells → crust. *scandens*/*scansorius*/*parasiticus* → climber,
+  *repens*/*prostratus*/*serpens* → ground. Biomass is weighted by
+  presence (1 + many cells + roots). Land wood-eaters (`LIGNIN_DECAY`)
+  open gaps.
+- **A4.** `Evolution::stands(&mut Looks) -> Stands`: a habitus record per
+  stand-forming lineage and a `Stand` per life region (kind, top canopy,
+  ground and climber lineage, cover, canopy cover, ground cover, climber
+  share, gap). Kinds: sea, ice, bare, crust, sparse, grassland, savanna
+  (≥ 8 % under crowns), forest (≥ 60 %). Crowns close only as far as
+  spacing (`1/spacing²`, less with clumping), moisture (absolute rain and
+  rain over the canopy lineage's water need), warmth and ice allow.
+  Climbers with no canopy to climb count as ground layer.
+- **Renderer data (no hookup yet).** `stand::stand_cells(world, stands)`
+  packs a `u32` per terrain cell (canopy id + 1: 12 bits, ground id + 1:
+  12 bits, canopy cover: 8 bits) from the nearest region, and
+  `Habitus::to_gpu()` is a 48-byte record (10 floats, two RGBA8 colours,
+  layer in the first alpha). `cargo ex stands -- 4 1 30` prints the stand
+  kinds and every stand-former's words and habitus.
+
+### Differences from the plan above
+
+- The habit word comes from its own hashed stream, not after the other
+  four words in the guide's stream: the diagnosis draws from that stream
+  next, and drawing habit there would have changed it.
+- The 8 spare bits per cell hold canopy cover, not a climber/gap weight;
+  climber share and gap stay per region in `Stand`. Canopy cover already
+  folds in the gap and the climate limits, and the shader needs it most.
+- The look is cached by the caller (`Looks`), not in `Evolution`, so
+  snapshots and forecasts are untouched.
+
+### Hookup for Part B (globe) and Part C (patch)
+
+All in `app/`, owned by other sessions; nothing here needs to change for
+it:
+
+1. In `prep.rs`, keep a `sim::look::Looks` on the prep thread and call
+   `world.life.stands(&mut looks)` when life is republished (cheap: one
+   pass over lineages × regions, looks cached).
+2. Upload `stands.habitus.iter().map(Habitus::to_gpu)` as a storage buffer
+   when it changes (a few hundred records at most).
+3. Write `stand::stand_cells(&world, &stands)` as the 10th packed word per
+   cell (`pack_cells`), in every copy of the cell struct / WGSL layout.
+4. Replace `render::plant_colours`' fixed forest/herb/mat greens with the
+   habitus colours (canopy colour over ground colour by canopy cover) to
+   carry decision 1 to today's globe before the B1 texture lands.
+5. Part C: the patch takes the region's `Stand` for its node; the second
+   canopy lineage per region (for valley/ridge contrast) is not computed
+   yet; add it to `Stand` when C starts.
+
+### Open questions for the owner
+
+- **Many non-green stands.** With the colour word winning, grasslands come
+  out red, blue, purple and ochre as often as green (the namer only
+  weights green-ish hues ×1.5 for producers). That is what decision 1
+  says; look at `cargo ex stands` and say if producers' colour words
+  should lean greener.
+- **Guide text changed** for lineages whose epithet is a look word, and
+  every Latin diagnosis now uses the look's words. Old saves show new text
+  (no state is stored, so nothing breaks).
+

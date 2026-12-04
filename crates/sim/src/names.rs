@@ -724,7 +724,20 @@ pub enum Group {
 }
 
 impl Group {
-    fn key(self) -> &'static str {
+    /// Every group, in the lexicon's order.
+    pub const ALL: [Group; 8] = [
+        Group::Colour,
+        Group::Climate,
+        Group::Texture,
+        Group::Shape,
+        Group::Size,
+        Group::Substrate,
+        Group::Place,
+        Group::Habit,
+    ];
+
+    /// The group's name in `data/adjectives.toml`.
+    pub fn key(self) -> &'static str {
         match self {
             Group::Colour => "colour",
             Group::Climate => "climate",
@@ -742,6 +755,11 @@ impl Group {
 /// A word of `group` that fits `v`, weighted by register: the same choice
 /// an epithet makes, for descriptions.
 pub fn word(group: Group, v: &View, rng: &mut Rng) -> Option<&'static Adj> {
+    word_index(group, v, rng).map(|i| &adjectives()[i])
+}
+
+/// Like [`word`], as an index into [`adjectives`] (for `look::Look`).
+pub fn word_index(group: Group, v: &View, rng: &mut Rng) -> Option<usize> {
     let reg = registers(v);
     let (rb, rz) = (reg[0] + 0.5 * reg[2], reg[1] + 0.5 * reg[2]);
     let lex = adjectives();
@@ -759,7 +777,7 @@ pub fn word(group: Group, v: &View, rng: &mut Rng) -> Option<&'static Adj> {
             (i, w * fit)
         })
         .collect();
-    pick(rng, &words).map(|i| &lex[i])
+    pick(rng, &words)
 }
 
 impl Adj {

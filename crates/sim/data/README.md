@@ -5,6 +5,11 @@ epithets and field-guide prose (DESIGN.md, "Planned: scientific names,
 milestones and an interactive tree", part 2). The schema is documented in
 the file's header comment. `tests/adjectives.rs` checks it.
 
+`habitus.toml` maps those adjectives to stand parameters (crown shape,
+spacing, gloss, layer ...) for forests and grasslands
+(`docs/procedural-vegetation.md`, part A2; `src/stand.rs`). It is
+original work. `tests/habitus.rs` checks that it covers every adjective.
+
 ## Provenance and licence
 
 Single words and their meanings are facts. Compiled lists and their

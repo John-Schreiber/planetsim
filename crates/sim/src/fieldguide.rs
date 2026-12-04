@@ -13,6 +13,7 @@ use crate::dmath::DetMath;
 use crate::evolution::innov::*;
 use crate::encyclopedia::{Rich, Style, Topic, list, trait_link, word_link};
 use crate::evolution::{Energy, Evolution, Habitat, Lineage, ROOT, article};
+use crate::look::Look;
 use crate::names::{self, Gender, Group, View};
 use crate::rng::Rng;
 
@@ -139,27 +140,26 @@ impl Evolution {
     /// The entry for living lineage `l` as linked text.
     pub fn field_guide_rich(&self, l: &Lineage) -> RichEntry {
         let v = View::of(l);
-        let mut rng = Rng::new(self.name_style ^ (l.node as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let (look, mut rng) = self.look_and_rng(l);
         let genus = &self.taxa[l.genus as usize];
         RichEntry {
             taxonomy: self.taxonomy_rich(l.genus),
-            appearance: self.guide_appearance(l, &v, &mut rng),
+            appearance: self.guide_appearance(l, &look),
             range: Rich::text(self.guide_range(l)),
             ecology: self.guide_ecology(l),
             history: self.guide_history(l),
             etymology: self.guide_etymology(l, genus.etymology.as_str()),
-            diagnosis: diagnosis(&v, &mut rng),
+            diagnosis: diagnosis(&v, &look, &mut rng),
         }
     }
 
-    fn guide_appearance(&self, l: &Lineage, v: &View, rng: &mut Rng) -> Rich {
-        let word = |g: Group, rng: &mut Rng| names::word(g, v, rng);
+    fn guide_appearance(&self, l: &Lineage, look: &Look) -> Rich {
         let body = l.body(&self.attractors);
-        let size = word(Group::Size, rng);
+        let size = look.word(Group::Size);
         let size_text = size.map_or_else(|| "small".to_string(), |a| a.english().to_string());
-        let texture = word(Group::Texture, rng);
-        let shape = word(Group::Shape, rng);
-        let colour = word(Group::Colour, rng);
+        let texture = look.word(Group::Texture);
+        let shape = look.word(Group::Shape);
+        let colour = look.word(Group::Colour);
         let mut s = Rich::text(format!("{} ", capitalize(article(&size_text))));
         match size {
             Some(a) => {
@@ -368,8 +368,9 @@ impl Evolution {
 
 /// A Latin diagnosis: a noun for the body, adjectives agreeing with it,
 /// and a margin clause in the ablative ("Testa rugosa, ovata, fusca;
-/// margine dentato.").
-fn diagnosis(v: &View, rng: &mut Rng) -> Rich {
+/// margine dentato."). The adjectives are the look's, so the Latin agrees
+/// with the English description and the name.
+fn diagnosis(v: &View, look: &Look, rng: &mut Rng) -> Rich {
     let (noun, gender) = if !v.has(MULTICELLULAR) {
         ("Cellula", Gender::F)
     } else if v.has(HARD_PARTS) {
@@ -385,7 +386,7 @@ fn diagnosis(v: &View, rng: &mut Rng) -> Rich {
     };
     let words: Vec<(&'static names::Adj, String)> = [Group::Texture, Group::Shape, Group::Colour]
         .iter()
-        .filter_map(|&g| names::word(g, v, rng))
+        .filter_map(|&g| look.word(g))
         .map(|a| (a, a.form(gender).to_string()))
         .fold(Vec::new(), |mut acc, w| {
             if !acc.iter().any(|x: &(&names::Adj, String)| x.1 == w.1) {

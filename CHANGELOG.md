@@ -72,6 +72,15 @@ Commit messages carry the detail; design and plans are in `docs/`.
   Land plants take the colour of the lineages living there.
 - **Scattering atmosphere,** wind-driven waves, weather from the climate,
   lightning, and a starry sky.
+- **Waves line up with the wind** (`docs/sea-and-sky.md`): wave trains
+  with crests across the wind, longer ones faster, wider spread in light
+  air. Whitecaps break on the crests and streak downwind. The old waves
+  slid noise along the wind and sheared into garbage where it turned.
+- **Clouds live and move**: generations that form, drift about 7× faster,
+  stretch in the wind's shear and dissolve, with no 60 s pulse. They show
+  cloud streets and streaks in strong wind, and cumulus puffs that bubble
+  up and melt away in warm, wet air.
+- **Dune ripples lie across the wind** (they never lined up before).
 - **Rivers** on the globe and the map.
 - **Flat map (M):** the globe unrolls into a map, with optional relief
   (Shift+M) and no repeats.
