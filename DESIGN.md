@@ -1921,7 +1921,8 @@ built* in their sections and are not repeated here.
   (`sim::patch`, `Patch::from_world`, rock setting per place), and a
   first viewer (`app/src/patchview.rs`), which keeps the last few
   patches and resumes one when the camera comes back to it.
-- *17a:* step 1 started (`co2_ubar`/`ch4_ubar`, displays show true ppm).
+- *17a:* step 1 started (`co2_ubar`/`ch4_ubar`, displays show true ppm);
+  step 2 built on 2026-12-03 (branch `units`, see the 17a status).
 - *3 and the handover's phase 3:* warm blood, eyes, societies and
   language in the trait table; a body-size axis (log10 kg) with an oxygen
   cap, slower speciation for big bodies, size words in names, and eyes
@@ -2108,6 +2109,23 @@ built* in their sections and are not repeated here.
        scenario loads to identical bits on Windows and Linux. A test checks
        each knob's runtime unit against its `uom` type. (Reviewed v0.2.1:
        MIT, depends only on `thiserror`, Rust ≥ 1.94.)
+    *Status (2026-12-03, branch `units`; detail in
+    `docs/units-as-types-status.md`):* layers 2 and 3 built, sim results
+    bit-identical. One change from the plan: values are not stored as
+    `uom` quantities (SI storage does not round-trip: 3 µbar comes back
+    3.0000000000000004), but as `units::In<U>`, an `f64` held in unit `U`
+    whose dimension and SI factor come from `uom`. Every knob row's unit
+    text names a unit type; typed fields so far: the climate gases
+    (`In<Microbar>`/`In<Bar>`) and the carbon/water-cycle parameters. Knob
+    units are checked against `uom` by `tests/units.rs`; scenario files,
+    `set_knob_text` and the examples take values with units; the knobs
+    panel scales units for display. Owner's decisions (2026-12-04), built:
+    keep `In<U>`; one year of 365 days everywhere (3.1536e7 s, was
+    3.156e7 in the climate; results change); land fertility weathering
+    has its own reference temperature (snapshot FORMAT 17); crustal flow
+    in 1/Myr and cliff slope in m/m instead of "per 100 kyr" and "m per
+    60 km". Left: typing tectonics, evolution, impacts, coast and erosion
+    fields, and the two `iridium-units` parser bugs (guarded).
 17. **Cross-platform check as a habit.** `scripts/crossplatform.ps1` is
     manual. Hash `World::snapshot_bytes()` instead of comparing printed
     output, and run it before pushes (a git hook or a scheduled run on the

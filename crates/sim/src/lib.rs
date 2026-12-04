@@ -1,6 +1,10 @@
 //! Planet simulation core: geometry, climate, landscape evolution, plate
 //! tectonics, and life. No rendering engine or scripting lives here.
 
+// `uom::unit!` (used in `units`) expands to further `uom` macros by name.
+#[macro_use]
+extern crate uom;
+
 pub mod bench;
 pub mod chronicle;
 pub mod climate;
@@ -34,6 +38,7 @@ pub mod snapshot;
 pub mod stand;
 pub mod tectonics;
 pub mod traits;
+pub mod units;
 pub mod world;
 
 pub use world::{Params, Stats, World};

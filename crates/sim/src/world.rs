@@ -15,6 +15,7 @@ use crate::impacts::{self, Impact, ImpactParams};
 use crate::noise::Noise;
 use crate::rng::Rng;
 use crate::tectonics::{PlateFields, TectonicParams, Tectonics};
+use crate::units::{In, Microbar};
 
 /// Starting-world generation. Used only when a planet is created.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -303,7 +304,7 @@ macro_rules! environment {
             plate: &$w.plates.plate,
             plate_omega: $omega,
             ice_temp_c: $w.params.climate.ice_temp_c,
-            o2_bar: $w.params.climate.o2_bar,
+            o2_bar: $w.params.climate.o2_bar.get(),
             radius_m: $w.params.radius_m,
         }
     };
@@ -394,7 +395,7 @@ impl World {
         let mut params = params;
         if params.evolution.start == 1 {
             // Primordial life breathes anoxic air.
-            params.climate.o2_bar = 0.0;
+            params.climate.o2_bar = In::new(0.0);
         }
 
         let mut world = World {
@@ -524,9 +525,9 @@ impl World {
         let sink = per_yr * (v * relative(g.outgassing_now) + (1.0 - v) * relative(g.exposure_now));
         let source = per_yr * (ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal);
         let cp = &mut self.params.climate;
-        cp.o2_bar = (cp.o2_bar + c * dt_yr * source) / (1.0 + c * dt_yr * sink);
-        let ch4_target = ep.ch4_abiotic_ppm + ep.ch4_ppm_per_biomass * t.methanogens / (1.0 + cp.o2_bar / ep.ch4_o2_half_bar.max(1e-12));
-        cp.ch4_ubar += c * (ch4_target - cp.ch4_ubar);
+        cp.o2_bar = (cp.o2_bar + c * dt_yr * In::new(source)) / (1.0 + c * dt_yr * sink);
+        let ch4_target = ep.ch4_abiotic_ubar + ep.ch4_ubar_per_biomass * t.methanogens / (1.0 + cp.o2_bar.get() / ep.ch4_o2_half_bar.max(1e-12));
+        cp.ch4_ubar += c * (In::new(ch4_target) - cp.ch4_ubar);
         self.apply_life();
         self.update_erodibility();
     }
@@ -830,25 +831,25 @@ impl World {
         let st = &mut self.geochem;
         st.plate_steps += 1;
         let calibrated = st.plate_steps > g.calibration_plate_steps;
-        if calibrated && st.reference_ocean_depth_m <= 0.0 {
+        if calibrated && st.reference_ocean_depth_m.get() <= 0.0 {
             // The planet as it is now is the balanced reference.
-            st.reference_ocean_depth_m = depth.max(1.0);
+            st.reference_ocean_depth_m = In::new(depth.max(1.0));
             st.activity_ref = st.activity;
-            let regas = g.water_regas_m * st.activity[1];
-            st.regas_balance = if regas > 0.0 { g.water_degas_m * st.activity[0] / regas } else { 1.0 };
+            let regas = g.water_regas_m.get() * st.activity[1];
+            st.regas_balance = if regas > 0.0 { g.water_degas_m.get() * st.activity[0] / regas } else { 1.0 };
         }
         if calibrated {
-            let depth_ratio = depth / st.reference_ocean_depth_m;
-            st.degassed_m3 += g.water_degas_m * self.plates.spread_area_sr * r2 * g.outgassing;
+            let depth_ratio = depth / st.reference_ocean_depth_m.get();
+            st.degassed_m3 += g.water_degas_m.get() * self.plates.spread_area_sr * r2 * g.outgassing;
             st.regassed_m3 += st.regas_balance
-                * g.water_regas_m
+                * g.water_regas_m.get()
                 * self.plates.subducted_area_sr
                 * r2
                 * depth_ratio.max(0.0).powf_d(g.regas_depth_exponent);
         }
         let t = self.climate.global_mean_c;
-        st.escaped_m3 += g.escape_m_per_myr
-            * ((t - g.escape_reference_c) / g.escape_efold_k.max(1e-6)).min(50.0).exp_d()
+        st.escaped_m3 += g.escape_m_per_myr.get()
+            * ((t - g.escape_reference_c.get()) / g.escape_efold_k.get().max(1e-6)).min(50.0).exp_d()
             * total_area
             * dt_yr
             / 1e6;
@@ -881,11 +882,11 @@ impl World {
         // Plants (and rock-eating life) weather less as CO2 nears the level
         // they can't grow at: the drawdown slows itself instead of running
         // the planet into a snowball.
-        let growth = |co2: f64| {
-            let x = (co2 - g.plant_co2_floor_ubar).max(0.0);
-            x / (x + g.plant_co2_half_ubar.max(1e-9))
+        let growth = |co2: In<Microbar>| {
+            let x = (co2 - g.plant_co2_floor_ubar).get().max(0.0);
+            x / (x + g.plant_co2_half_ubar.get().max(1e-9))
         };
-        let starve = growth(self.params.climate.co2_ubar) / growth(280.0).max(1e-9);
+        let starve = growth(self.params.climate.co2_ubar) / growth(In::new(280.0)).max(1e-9);
         let life_weathering = coupling * ep.rock_weathering * starve;
         let plant_weathering = g.weathering_vegetation * starve;
         // Shelled sea life buries carbonate: an extra sink.
@@ -906,9 +907,9 @@ impl World {
                 }
                 let erosion = self.area_m2[i]
                     * c.runoff_m_yr[i].max(0.0).powf_d(g.weathering_runoff_exponent)
-                    * (1.0 + g.weathering_relief_per_km * (self.elevation[i] - sea) / 1000.0);
+                    * (1.0 + g.weathering_relief_per_km.get() * (self.elevation[i] - sea) / 1000.0);
                 let silicate = erosion
-                    * (c.temperature_c[i] / g.weathering_temp_efold_k).exp_d()
+                    * (c.temperature_c[i] / g.weathering_temp_efold_k.get()).exp_d()
                     * (1.0 + plant_weathering * c.vegetation[i])
                     * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize]);
                 (silicate, erosion)
@@ -924,9 +925,9 @@ impl World {
                 return;
             }
             st.weathering_ref = weathering;
-            st.co2_ref = cp.co2_ubar.max(1e-6);
+            st.co2_ref = cp.co2_ubar.max(In::new(1e-6));
         }
-        let co2 = cp.co2_ubar.max(1e-6);
+        let co2 = cp.co2_ubar.max(In::new(1e-6));
         let w_now =
             (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf_d(g.weathering_co2_exponent) * burial;
 
@@ -944,9 +945,10 @@ impl World {
         // taken implicitly (per unit of stock), so a long step can't drive
         // the stock negative, and a short cold spell only lets this
         // interval's outgassing pile up.
-        let flux = st.co2_ref / (g.carbon_timescale_kyr * 1e3).max(1.0);
-        let sink_rate = flux * w_now / co2;
-        cp.co2_ubar = (co2 + dt_yr * flux * outgassing) / (1.0 + dt_yr * sink_rate);
+        // µbar per yr.
+        let flux = st.co2_ref.get() / (g.carbon_timescale_kyr.get() * 1e3).max(1.0);
+        let sink_rate = flux * w_now / co2.get();
+        cp.co2_ubar = (co2 + In::new(dt_yr * flux * outgassing)) / (1.0 + dt_yr * sink_rate);
         st.outgassing_now = outgassing;
         st.weathering_now = w_now;
         st.exposure_now = erosion_index / g.erosion_reference.max(1e-12);
@@ -971,12 +973,12 @@ impl World {
                 if self.elevation[i] > sea {
                     let weathering = g.fertility_weathering
                         * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf_d(g.weathering_runoff_exponent)
-                        * ((c.temperature_c[i] - g.escape_reference_c) / g.weathering_temp_efold_k).exp_d()
+                        * ((c.temperature_c[i] - g.fertility_weathering_reference_c.get()) / g.weathering_temp_efold_k.get()).exp_d()
                         // What the rock has to give: basalt rich, quartz sandstone poor.
                         * crate::ground::parent_nutrients(self, i);
                     let ash = g.fertility_ash * self.uplift[i].max(0.0) * 1000.0;
                     let sediment = g.fertility_sediment * self.surface_load[i].max(0.0);
-                    let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr).max(0.0)).exp_d();
+                    let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr.get()).max(0.0)).exp_d();
                     ((1.0 - (-(weathering + dust + ash + sediment)).exp_d()) * leach, 0.0)
                 } else {
                     let upwelling = g.fertility_upwelling * c.upwelling_k[i];
@@ -1119,7 +1121,7 @@ impl World {
         dt: f64,
     ) {
         let n = mesh.len();
-        let frac = (tp.crustal_flow_rate * dt / 1e5).clamp(0.0, 1.0);
+        let frac = (tp.crustal_flow_per_myr * dt / 1e6).clamp(0.0, 1.0);
         let mut delta = vec![0.0; n];
         for i in 0..n {
             let excess = thick[i] - tp.max_crust_thickness_m;
@@ -1234,7 +1236,7 @@ mod tests {
         for _ in 0..400 {
             w.step(1e5);
         }
-        let o2 = w.params.climate.o2_bar;
+        let o2 = w.params.climate.o2_bar.get();
         assert!((0.1..0.4).contains(&o2), "O2 {o2:.3} bar");
         assert!(w.life.totals.land_biomass > 0.05, "land life {:.3}", w.life.totals.land_biomass);
         assert!(w.life.lineages.len() > lineages, "no diversification: {}", w.life.lineages.len());
@@ -1249,7 +1251,7 @@ mod tests {
         for _ in 0..200 {
             w.step(1e5);
         }
-        assert!(w.params.climate.o2_bar < 0.02, "O2 {:.3}", w.params.climate.o2_bar);
+        assert!(w.params.climate.o2_bar.get() < 0.02, "O2 {:.3}", w.params.climate.o2_bar);
         let veg = w.climate.vegetation.iter().cloned().fold(0.0, f64::max);
         assert!(veg < 1e-6, "vegetation without plants: {veg}");
     }

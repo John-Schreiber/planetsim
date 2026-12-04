@@ -26,8 +26,11 @@ use rayon::prelude::*;
 
 use crate::gyre::{GyreParams, GyreSolver};
 use crate::mesh::{Mesh, V3, dot, normalize, scale, sub};
+use crate::units::{Bar, In, Microbar};
 
-pub const SECONDS_PER_YEAR: f64 = 3.156e7;
+/// The simulation's year: 365 days, the one year length used everywhere
+/// (`uom`'s `year`, and `yr` in `units::edge`).
+pub const SECONDS_PER_YEAR: f64 = 365.0 * 86400.0;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClimateParams {
@@ -39,19 +42,21 @@ pub struct ClimateParams {
     pub rotation_hours: f64,
     /// CO2 partial pressure, µbar (equal to ppm only at 1 bar of air; see
     /// `co2_ppm` for the mixing ratio). Evolves with the carbon cycle.
-    pub co2_ubar: f64,
+    pub co2_ubar: In<Microbar>,
 
     // --- Atmosphere composition (partial pressures) ---
-    pub n2_bar: f64,
-    pub o2_bar: f64,
-    pub argon_bar: f64,
+    /// Nitrogen, oxygen and argon partial pressures, bar.
+    pub n2_bar: In<Bar>,
+    pub o2_bar: In<Bar>,
+    pub argon_bar: In<Bar>,
     /// Methane partial pressure, µbar.
-    pub ch4_ubar: f64,
+    pub ch4_ubar: In<Microbar>,
     /// Methane forcing, W/m² per √µbar (IPCC form ΔF = a(√M − √M₀)).
     pub ch4_forcing_w_m2: f64,
-    pub ch4_reference_ubar: f64,
+    /// Methane partial pressure at which its forcing is zero, µbar.
+    pub ch4_reference_ubar: In<Microbar>,
     /// Pressure at which the other greenhouse and transport knobs are given.
-    pub reference_pressure_bar: f64,
+    pub reference_pressure_bar: In<Bar>,
     /// Extra greenhouse forcing per e-fold of surface pressure (pressure
     /// broadening of absorption lines), W/m².
     pub pressure_greenhouse_w_m2: f64,
@@ -67,7 +72,8 @@ pub struct ClimateParams {
     pub olr_b: f64,
     /// Radiative forcing per e-folding of CO2, W/m² (5.35 on Earth).
     pub co2_forcing_w_m2: f64,
-    pub co2_reference_ubar: f64,
+    /// CO2 partial pressure at which OLR = A + B·T, µbar.
+    pub co2_reference_ubar: In<Microbar>,
     /// Meridional heat diffusion, W/m²/K.
     pub heat_diffusion: f64,
     pub albedo_ocean: f64,
@@ -215,14 +221,14 @@ impl Default for ClimateParams {
             solar_constant: 1361.0,
             obliquity_deg: 23.44,
             rotation_hours: 24.0,
-            co2_ubar: 280.0,
-            n2_bar: 0.78,
-            o2_bar: 0.21,
-            argon_bar: 0.0093,
-            ch4_ubar: 0.7,
+            co2_ubar: In::new(280.0),
+            n2_bar: In::new(0.78),
+            o2_bar: In::new(0.21),
+            argon_bar: In::new(0.0093),
+            ch4_ubar: In::new(0.7),
             ch4_forcing_w_m2: 1.14,
-            ch4_reference_ubar: 0.7,
-            reference_pressure_bar: 1.013,
+            ch4_reference_ubar: In::new(0.7),
+            reference_pressure_bar: In::new(1.013),
             pressure_greenhouse_w_m2: 8.0,
             pressure_heat_transport_exponent: 1.0,
             dust_albedo_per_g_m2: 0.05,
@@ -231,7 +237,7 @@ impl Default for ClimateParams {
             olr_a: 203.3,
             olr_b: 2.09,
             co2_forcing_w_m2: 5.35,
-            co2_reference_ubar: 280.0,
+            co2_reference_ubar: In::new(280.0),
             heat_diffusion: 0.44,
             albedo_ocean: 0.29,
             albedo_land: 0.36,
@@ -335,30 +341,30 @@ const R_GAS: f64 = 8.314_462;
 const M_AIR_EARTH: f64 = 0.028_96;
 
 impl ClimateParams {
-    /// Surface pressure from the partial pressures, bar.
     /// CO2 as a mixing ratio, ppm by volume: its partial pressure over the
     /// whole air's.
     pub fn co2_ppm(&self) -> f64 {
-        self.co2_ubar / self.surface_pressure_bar().max(1e-12)
+        self.co2_ubar.get() / self.surface_pressure_bar().max(1e-12)
     }
 
     /// Methane as a mixing ratio, ppm by volume.
     pub fn ch4_ppm(&self) -> f64 {
-        self.ch4_ubar / self.surface_pressure_bar().max(1e-12)
+        self.ch4_ubar.get() / self.surface_pressure_bar().max(1e-12)
     }
 
+    /// Surface pressure from the partial pressures, bar.
     pub fn surface_pressure_bar(&self) -> f64 {
-        self.n2_bar + self.o2_bar + self.argon_bar + (self.co2_ubar + self.ch4_ubar) * 1e-6
+        (self.n2_bar + self.o2_bar + self.argon_bar + (self.co2_ubar + self.ch4_ubar).in_bar()).get()
     }
 
     /// Mean molar mass of the air, kg/mol.
     pub fn mean_molar_mass(&self) -> f64 {
         let p = self.surface_pressure_bar().max(1e-12);
-        (self.n2_bar * M_N2
-            + self.o2_bar * M_O2
-            + self.argon_bar * M_AR
-            + self.co2_ubar * 1e-6 * M_CO2
-            + self.ch4_ubar * 1e-6 * M_CH4)
+        (self.n2_bar.get() * M_N2
+            + self.o2_bar.get() * M_O2
+            + self.argon_bar.get() * M_AR
+            + self.co2_ubar.in_bar().get() * M_CO2
+            + self.ch4_ubar.in_bar().get() * M_CH4)
             / p
     }
 
@@ -369,10 +375,10 @@ impl ClimateParams {
 
     /// Greenhouse forcing relative to the reference atmosphere, W/m².
     pub fn greenhouse_forcing(&self) -> f64 {
-        let co2 = self.co2_forcing_w_m2 * (self.co2_ubar.max(1e-6) / self.co2_reference_ubar).ln_d();
-        let ch4 = self.ch4_forcing_w_m2 * (self.ch4_ubar.max(0.0).sqrt() - self.ch4_reference_ubar.sqrt());
+        let co2 = self.co2_forcing_w_m2 * (self.co2_ubar.max(In::new(1e-6)) / self.co2_reference_ubar).ln_d();
+        let ch4 = self.ch4_forcing_w_m2 * (self.ch4_ubar.get().max(0.0).sqrt() - self.ch4_reference_ubar.get().sqrt());
         let pressure =
-            self.pressure_greenhouse_w_m2 * (self.surface_pressure_bar().max(1e-6) / self.reference_pressure_bar).ln_d();
+            self.pressure_greenhouse_w_m2 * (self.surface_pressure_bar().max(1e-6) / self.reference_pressure_bar.get()).ln_d();
         co2 + ch4 + pressure
     }
 
@@ -875,7 +881,7 @@ impl Climate {
         let (wind, veg, temp) = (&self.wind, &self.vegetation, &self.temperature_c);
         // Lifting needs a wind stress ρu² above threshold, so the threshold
         // speed scales as 1/√ρ: thin air needs far stronger winds (Mars).
-        let reference_density = p.reference_pressure_bar * 1e5 * M_AIR_EARTH / (R_GAS * 288.15);
+        let reference_density = p.reference_pressure_bar.get() * 1e5 * M_AIR_EARTH / (R_GAS * 288.15);
         let threshold = p.dust_threshold_m_s * (reference_density / self.air_density_kg_m3.max(1e-9)).sqrt();
         self.dust_source_m_yr.par_iter_mut().enumerate().for_each(|(i, s)| {
             *s = if h[i] <= sea || temp[i] < p.ice_temp_c {
@@ -922,7 +928,7 @@ impl Climate {
         let olr_a = p.olr_a - p.greenhouse_forcing();
         let band_of = |z: f64| (((z + 1.0) / dx) as usize).min(bands - 1);
         // A thicker atmosphere carries more heat poleward.
-        let pressure = (p.surface_pressure_bar() / p.reference_pressure_bar).max(1e-6);
+        let pressure = (p.surface_pressure_bar() / p.reference_pressure_bar.get()).max(1e-6);
         let diffusion = p.heat_diffusion * pressure.powf_d(p.pressure_heat_transport_exponent);
         // Dust in the air (wind-blown plus impact ejecta) brightens the planet.
         let n_cells = self.dust_load.len().max(1) as f64;
@@ -1220,7 +1226,7 @@ mod tests {
         assert!((-40.0..-5.0).contains(&pole), "pole {pole}");
         let base = c.global_mean_c;
 
-        let warm = ClimateParams { co2_ubar: 560.0, ..p };
+        let warm = ClimateParams { co2_ubar: In::new(560.0), ..p };
         c.update(&warm, &mesh, &h, 0.0, 6.371e6, 30, None);
         assert!(c.global_mean_c > base + 1.0, "doubling CO2: {base} -> {}", c.global_mean_c);
     }

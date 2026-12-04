@@ -256,7 +256,7 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     //   top.
     // - Waterlogged flat ground: gley. Iron is reduced, grey-green.
     let gc = &world.params.geochem;
-    let leaching = 1.0 - (-gc.fertility_leaching * (rain - gc.leaching_threshold_m_yr).max(0.0)).exp_d();
+    let leaching = 1.0 - (-gc.fertility_leaching * (rain - gc.leaching_threshold_m_yr.get()).max(0.0)).exp_d();
     let warmth = smoothstep(12.0, 24.0, temp);
     let laterite = leaching * warmth;
     let podzol = leaching * (1.0 - warmth) * (1.0 - cold);

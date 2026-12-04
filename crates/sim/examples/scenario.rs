@@ -22,7 +22,7 @@ fn stats(w: &World) {
         s.global_mean_temp_c,
         s.max_elevation_m,
         w.params.climate.co2_ppm(),
-        w.params.climate.o2_bar,
+        w.params.climate.o2_bar.get(),
         w.plates.active_plates(),
         w.geochem.exposure_now * w.params.geochem.erosion_reference,
         w.geochem.exposure_now,

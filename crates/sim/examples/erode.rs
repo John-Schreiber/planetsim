@@ -60,7 +60,7 @@ fn report(world: &World) {
     println!(
         "    air {:.3} bar, CO2 {:.0} µbar | outgassing x{:.2} weathering x{:.2} | dust {:.3} g/m² | water: degassed {:+.0} regassed {:+.0} escaped {:+.0} comets {:+.0} m",
         cp.surface_pressure_bar(),
-        cp.co2_ubar,
+        cp.co2_ubar.get(),
         g.outgassing_now,
         g.weathering_now,
         world.climate_grid.climate.dust_column_g_m2,
@@ -110,8 +110,7 @@ fn main() {
     let mut params = Params::default();
     for kv in args.iter().skip(4) {
         let (k, v) = kv.split_once('=').expect("knob overrides look like key=value");
-        let v: f64 = v.parse().expect("knob value must be a number");
-        params.set_knob(k, v).unwrap_or_else(|e| panic!("{k}: {e:?}"));
+        params.set_knob_text(k, v).unwrap_or_else(|e| panic!("{e}"));
         println!("knob {k} = {v}");
     }
     let mut world = World::new(level, seed, params);

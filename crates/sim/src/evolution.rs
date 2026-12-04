@@ -154,10 +154,11 @@ pub struct EvolutionParams {
     /// Share of oxygen's sink from reduced volcanic gases on an Earth-like
     /// planet (the rest is weathering of exposed reduced rock).
     pub o2_volcanic_share: f64,
-    /// Methane per unit of global methanogen biomass in anoxic air, ppm.
-    pub ch4_ppm_per_biomass: f64,
-    /// Abiotic methane (serpentinization, volcanoes), ppm.
-    pub ch4_abiotic_ppm: f64,
+    /// Methane partial pressure per unit of global methanogen biomass in
+    /// anoxic air, µbar.
+    pub ch4_ubar_per_biomass: f64,
+    /// Abiotic methane (serpentinization, volcanoes), µbar.
+    pub ch4_abiotic_ubar: f64,
     /// Oxygen that halves methane's lifetime, bar.
     pub ch4_o2_half_bar: f64,
     /// Land cover per unit of producer density on land.
@@ -314,8 +315,8 @@ impl Default for EvolutionParams {
             o2_bar_per_biomass: 0.6,
             o2_residence_myr: 4.0,
             o2_volcanic_share: 0.5,
-            ch4_ppm_per_biomass: 3000.0,
-            ch4_abiotic_ppm: 0.1,
+            ch4_ubar_per_biomass: 3000.0,
+            ch4_abiotic_ubar: 0.1,
             ch4_o2_half_bar: 2e-4,
             cover_per_density: 4.0,
             pigment_albedo: 0.08,

@@ -948,7 +948,7 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
         biomass: t.biomass,
         land: t.land_biomass,
         discovered: t.discovered,
-        o2_bar: world.params.climate.o2_bar,
+        o2_bar: world.params.climate.o2_bar.get(),
         ch4_ppm: world.params.climate.ch4_ppm(),
         top: life
             .lineages

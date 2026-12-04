@@ -6,6 +6,8 @@
 //! they cost, and the forecast shows their effects. Defaults are Earth values
 //! where Earth has one.
 
+use crate::units::edge::UnitTextError;
+use crate::units::{KnobField, SiInfo, SimUnit, Times, unit_of};
 use crate::world::Params;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +30,11 @@ pub enum Category {
 #[derive(Clone, Copy, Debug)]
 pub struct Knob {
     pub key: &'static str,
+    /// The unit, as shown and as `units::edge::parse_unit` reads it.
     pub units: &'static str,
+    /// The unit's dimension and SI factor from its `uom` type (see
+    /// `crate::units`); `None` when it depends on another knob.
+    pub si: fn() -> Option<SiInfo>,
     pub min: f64,
     pub max: f64,
     pub category: Category,
@@ -39,19 +45,37 @@ pub struct Knob {
 pub enum KnobError {
     Unknown(String),
     OutOfRange { key: &'static str, value: f64, min: f64, max: f64 },
+    /// A value given as text (`"400 µbar"`) that doesn't read as one in
+    /// the knob's unit.
+    Units { key: String, error: UnitTextError },
 }
 
+impl std::fmt::Display for KnobError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KnobError::Unknown(k) => write!(f, "unknown knob {k:?}"),
+            KnobError::OutOfRange { key, value, min, max } => write!(f, "knob {key} = {value} is outside [{min}, {max}]"),
+            KnobError::Units { key, error } => write!(f, "knob {key}: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for KnobError {}
+
+// Each row's unit text names a unit type (`units::unit_of!`): a unit
+// without a type doesn't compile, and a field typed `In<U>` must be given
+// the unit text of that `U`.
 macro_rules! knobs {
-    ($( $key:literal : $($field:ident).+ , $units:literal, [$min:expr, $max:expr], $cat:ident, $doc:literal; )*) => {
+    ($( $key:literal : $($field:ident).+ , $units:tt, [$min:expr, $max:expr], $cat:ident, $doc:literal; )*) => {
         pub const KNOBS: &[Knob] = &[
-            $( Knob { key: $key, units: $units, min: $min, max: $max, category: Category::$cat, doc: $doc }, )*
+            $( Knob { key: $key, units: $units, si: <unit_of!($units) as SimUnit>::si, min: $min, max: $max, category: Category::$cat, doc: $doc }, )*
         ];
 
         impl Params {
             /// Current value of a knob.
             pub fn knob(&self, key: &str) -> Option<f64> {
                 match key {
-                    $( $key => Some(self.$($field).+ as f64), )*
+                    $( $key => Some(KnobField::<unit_of!($units)>::knob_get(&self.$($field).+)), )*
                     _ => self.trait_knob(key),
                 }
             }
@@ -63,7 +87,7 @@ macro_rules! knobs {
                         if !($min..=$max).contains(&value) {
                             return Err(KnobError::OutOfRange { key: $key, value, min: $min, max: $max });
                         }
-                        self.$($field).+ = value as _;
+                        KnobField::<unit_of!($units)>::knob_set(&mut self.$($field).+, value);
                         Ok(())
                     } )*
                     _ => self.set_trait_knob(key, value),
@@ -107,7 +131,7 @@ knobs! {
     "atmosphere.olr_a": climate.olr_a, "W/m²", [100.0, 300.0], Atmosphere, "Outgoing longwave at 0 °C.";
     "atmosphere.olr_b": climate.olr_b, "W/m²/K", [0.5, 5.0], Atmosphere, "Longwave increase per kelvin (climate feedback).";
     "atmosphere.co2_forcing": climate.co2_forcing_w_m2, "W/m²", [0.0, 20.0], Atmosphere, "Forcing per e-fold of CO2.";
-    "atmosphere.co2_reference": climate.co2_reference_ubar, "ppm", [1.0, 1.0e5], Atmosphere, "CO2 at which OLR = A + B·T.";
+    "atmosphere.co2_reference": climate.co2_reference_ubar, "µbar", [1.0, 1.0e5], Atmosphere, "CO2 at which OLR = A + B·T.";
     "atmosphere.heat_diffusion": climate.heat_diffusion, "W/m²/K", [0.0, 5.0], Atmosphere, "Poleward heat transport.";
     "atmosphere.albedo_ocean": climate.albedo_ocean, "", [0.0, 1.0], Atmosphere, "Planetary albedo over open ocean.";
     "atmosphere.albedo_land": climate.albedo_land, "", [0.0, 1.0], Atmosphere, "Planetary albedo over bare land.";
@@ -154,10 +178,10 @@ knobs! {
     "surface.vegetation_min_temperature": climate.vegetation_min_temp_c, "°C", [-50.0, 40.0], Surface, "Temperature where plants start to grow.";
     "surface.vegetation_temperature_range": climate.vegetation_temp_range_k, "K", [0.1, 60.0], Surface, "Warming over which cover goes from none to full.";
     "surface.vegetation_dust_exponent": climate.vegetation_dust_exponent, "", [0.0, 10.0], Surface, "How strongly vegetation suppresses dust (emission ∝ bare^this).";
-    "surface.dust_emission": climate.dust_emission, "m/yr/(m/s)³", [0.0, 1.0e-4], Surface, "Dust lifted per cube of wind speed above threshold, on bare ground.";
+    "surface.dust_emission": climate.dust_emission, "(m/yr)/(m/s)³", [0.0, 1.0e-4], Surface, "Dust lifted per cube of wind speed above threshold, on bare ground.";
     "surface.dust_threshold": climate.dust_threshold_m_s, "m/s", [0.0, 30.0], Surface, "Wind speed needed to lift dust.";
     "atmosphere.dust_settling": climate.dust_settling_days, "days", [0.1, 100.0], Atmosphere, "Time for dust to fall out by gravity.";
-    "atmosphere.dust_washout": climate.dust_washout, "1/day per m/yr", [0.0, 20.0], Atmosphere, "Rain washout of dust.";
+    "atmosphere.dust_washout": climate.dust_washout, "(1/d)/(m/yr)", [0.0, 20.0], Atmosphere, "Rain washout of dust.";
     "atmosphere.dust_basin_trap": climate.dust_basin_trap_days, "days", [0.01, 100.0], Atmosphere, "Time for dust to drop out over a closed basin.";
     "atmosphere.dust_basin_min_depth": climate.dust_basin_min_depth_m, "m", [0.0, 1000.0], Atmosphere, "Depression depth that traps dust.";
     "ocean.ekman_turning": climate.ekman_turning_deg, "°", [0.0, 90.0], Ocean, "Coriolis turning of surface currents from the wind.";
@@ -197,7 +221,7 @@ knobs! {
     "interior.mantle_density": tectonics.mantle_density_kg_m3, "kg/m³", [2000.0, 6000.0], Interior, "Mantle density.";
     "interior.water_density": tectonics.water_density_kg_m3, "kg/m³", [500.0, 2000.0], Interior, "Ocean water density.";
     "interior.oceanic_thickness": tectonics.oceanic_thickness_m, "m", [500.0, 30000.0], Interior, "Thickness of new oceanic crust.";
-    "interior.crustal_flow": tectonics.crustal_flow_rate, "per 100 kyr", [0.0, 1.0], Interior, "How fast over-thick crust flows sideways.";
+    "interior.crustal_flow": tectonics.crustal_flow_per_myr, "1/Myr", [0.0, 10.0], Interior, "How fast over-thick crust flows sideways.";
     "interior.max_crust_thickness": tectonics.max_crust_thickness_m, "m", [10000.0, 200000.0], Interior, "Crust thicker than this flows sideways (plateau height).";
     "interior.flexure_passes": flexure_passes, "", [0.0, 50.0], Interior, "Width of the flexural response to surface loads (erosion, sediment), in smoothing passes; 0 = local.";
     "interior.flexural_memory": flexural_memory_myr, "Myr", [0.01, 1000.0], Interior, "Time for surface loads to relax from flexural to local compensation.";
@@ -228,12 +252,13 @@ knobs! {
     "atmosphere.escape_reference_temperature": geochem.escape_reference_c, "°C", [-100.0, 200.0], Atmosphere, "Temperature at which escape is the base rate.";
     "atmosphere.escape_temperature": geochem.escape_efold_k, "K", [0.1, 100.0], Atmosphere, "Warming per e-fold of hydrogen escape.";
     "surface.fertility_weathering": geochem.fertility_weathering, "", [0.0, 10.0], Surface, "Soil fertility from rock weathering.";
-    "surface.fertility_dust": geochem.fertility_dust, "per m/kyr", [0.0, 1.0e4], Surface, "Fertility from dust fall.";
-    "surface.fertility_ash": geochem.fertility_ash, "per m/kyr", [0.0, 1.0e4], Surface, "Soil fertility from fresh volcanic crust.";
-    "surface.fertility_sediment": geochem.fertility_sediment, "per m", [0.0, 10.0], Surface, "Soil fertility from fresh sediment.";
-    "surface.fertility_leaching": geochem.fertility_leaching, "per m/yr", [0.0, 10.0], Surface, "Leaching by rain above the threshold.";
+    "surface.fertility_weathering_temperature": geochem.fertility_weathering_reference_c, "°C", [-100.0, 200.0], Surface, "Temperature at which weathering adds its base fertility.";
+    "surface.fertility_dust": geochem.fertility_dust, "1/(m/kyr)", [0.0, 1.0e4], Surface, "Fertility from dust fall.";
+    "surface.fertility_ash": geochem.fertility_ash, "1/(m/kyr)", [0.0, 1.0e4], Surface, "Soil fertility from fresh volcanic crust.";
+    "surface.fertility_sediment": geochem.fertility_sediment, "1/m", [0.0, 10.0], Surface, "Soil fertility from fresh sediment.";
+    "surface.fertility_leaching": geochem.fertility_leaching, "1/(m/yr)", [0.0, 10.0], Surface, "Leaching by rain above the threshold.";
     "surface.leaching_threshold": geochem.leaching_threshold_m_yr, "m/yr", [0.0, 10.0], Surface, "Rainfall above which soils leach.";
-    "ocean.fertility_upwelling": geochem.fertility_upwelling, "per K", [0.0, 10.0], Ocean, "Sea fertility per K of upwelling cooling.";
+    "ocean.fertility_upwelling": geochem.fertility_upwelling, "1/K", [0.0, 10.0], Ocean, "Sea fertility per K of upwelling cooling.";
     "ocean.fertility_river": geochem.fertility_river, "", [0.0, 1.0], Ocean, "Sea fertility from river mouths.";
     "surface.vegetation_fertility_floor": geochem.vegetation_fertility_floor, "", [0.0, 1.0], Surface, "Vegetation on infertile ground relative to fertile.";
     "numerics.geochem_calibration": geochem.calibration_plate_steps, "plate steps", [0.0, 1000.0], Numerics, "Plate steps before the carbon and water cycles are calibrated.";
@@ -371,8 +396,8 @@ knobs! {
     "life.o2_residence": evolution.o2_residence_myr, "Myr", [0.01, 1000.0], Life, "Oxygen residence time against its sinks on an Earth-like planet.";
     "life.o2_volcanic_share": evolution.o2_volcanic_share, "", [0.0, 1.0], Life, "Share of oxygen's sink from volcanic gases (the rest: weathering of fresh rock).";
     "surface.erosion_reference": geochem.erosion_reference, "", [1e-12, 1e6], Surface, "Earth today's erosion index (runoff and relief per m² of planet); scales oxygen's weathering sink.";
-    "life.ch4_per_biomass": evolution.ch4_ppm_per_biomass, "ppm", [0.0, 1.0e6], Life, "Methane per unit of methanogen biomass in anoxic air.";
-    "life.ch4_abiotic": evolution.ch4_abiotic_ppm, "ppm", [0.0, 1.0e4], Life, "Methane from rock and volcanoes.";
+    "life.ch4_per_biomass": evolution.ch4_ubar_per_biomass, "µbar", [0.0, 1.0e6], Life, "Methane per unit of methanogen biomass in anoxic air.";
+    "life.ch4_abiotic": evolution.ch4_abiotic_ubar, "µbar", [0.0, 1.0e4], Life, "Methane from rock and volcanoes.";
     "life.ch4_o2_half": evolution.ch4_o2_half_bar, "bar", [1e-8, 10.0], Life, "Oxygen that halves methane's lifetime.";
     "life.cover": evolution.cover_per_density, "", [0.0, 100.0], Life, "Land cover per unit of producer density.";
     "life.pigment_albedo": evolution.pigment_albedo, "", [0.0, 1.0], Life, "Albedo change per unit of pigment and density.";
@@ -421,7 +446,7 @@ knobs! {
     "coast.fetch_rings": coast.fetch_rings, "rings", [1.0, 10.0], Surface, "Neighbour rings searched for open water upwind (fetch).";
     "coast.sediment_discharge": coast.sediment_discharge_m3_yr, "m³/yr", [1.0e6, 1.0e14], Surface, "River discharge at the shore that counts as a big sediment supply.";
     "coast.sediment_relief": coast.sediment_relief_m, "m", [1.0, 10000.0], Surface, "Relief at which drained land counts as fully erodible.";
-    "coast.cliff_rise": coast.cliff_rise_m, "m per 60 km", [1.0, 10000.0], Surface, "Rise behind the shore that counts as steep (cliffs).";
+    "coast.cliff_slope": coast.cliff_slope, "m/m", [1e-5, 0.2], Surface, "Rise behind the shore that counts as steep (cliffs).";
     "coast.shelf_depth": coast.shelf_depth_m, "m", [1.0, 2000.0], Surface, "Depth of the continental shelf edge.";
     "coast.wide_shelf": coast.wide_shelf_km, "km", [1.0, 2000.0], Surface, "Shelf width that counts as wide (barrier islands, big tides).";
     "coast.tide": coast.tide_m, "m", [0.0, 50.0], Surface, "Mean tidal range on a narrow shelf (the moon sets this).";
@@ -451,7 +476,7 @@ pub fn trait_knobs() -> &'static [Knob] {
         for spec in crate::traits::TREE.iter() {
             for (field, units, min, max, doc) in TRAIT_FIELDS {
                 let key: &'static str = Box::leak(format!("life.trait.{}.{field}", spec.slug).into_boxed_str());
-                v.push(Knob { key, units, min, max, category: Category::Life, doc });
+                v.push(Knob { key, units, si: Times::si, min, max, category: Category::Life, doc });
             }
         }
         v
@@ -544,6 +569,17 @@ pub fn name_for(key: &str) -> String {
 /// Every knob: the fixed list, then the per-innovation ones.
 pub fn all_knobs() -> impl Iterator<Item = &'static Knob> {
     KNOBS.iter().chain(trait_knobs())
+}
+
+impl Params {
+    /// Set a knob from text: a plain number in the knob's unit, or a value
+    /// with a unit (`"400 µbar"`, `"0.05 /Myr"`, `"1 Myr"`), converted once
+    /// to the knob's unit (`units::edge::value_in`), then range-checked.
+    pub fn set_knob_text(&mut self, key: &str, text: &str) -> Result<(), KnobError> {
+        let knob = all_knobs().find(|k| k.key == key).ok_or_else(|| KnobError::Unknown(key.to_string()))?;
+        let value = crate::units::edge::value_in(text, knob.units).map_err(|error| KnobError::Units { key: key.to_string(), error })?;
+        self.set_knob(key, value)
+    }
 }
 
 impl Params {

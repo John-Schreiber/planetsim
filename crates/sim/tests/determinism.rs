@@ -50,9 +50,9 @@ fn digest(w: &World) -> u64 {
     h.fs(&w.flow.discharge);
     let c = &w.params.climate;
     h.f(w.params.sea_level_m);
-    h.f(c.co2_ubar);
-    h.f(c.o2_bar);
-    h.f(c.ch4_ubar);
+    h.f(c.co2_ubar.get());
+    h.f(c.o2_bar.get());
+    h.f(c.ch4_ubar.get());
     h.f(w.geochem.degassed_m3);
     h.f(w.geochem.regassed_m3);
     h.f(w.delivered_water_m3);
