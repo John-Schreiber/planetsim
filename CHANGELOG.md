@@ -33,6 +33,8 @@ Commit messages carry the detail; design and plans are in `docs/`.
     square no longer shows.
   - The patch's own colours (rivers, rock, soil, plant cover) come back in
     step 2. `PLANETSIM_PATCH_OLD=1` shows the old look until then.
+  - Its interior is opaque, and only the rim is blended. Before, its hills
+    could hide each other in draw order rather than by distance.
 
 ### Globe look
 
@@ -53,6 +55,19 @@ Commit messages carry the detail; design and plans are in `docs/`.
   in 599f074: cracks and salt rims are now about 100 m, only on flat, dry,
   fine-grained ground, and the ridges are back. Crests were then made
   crisper and the feldspar mottle quieter in 2af9df4.
+- **Ground layers 4–5× cheaper on the GPU** (2fcd4c9; 4f): close up at 4K
+  with the frame rate uncapped, ~85 → ~37–40 ms per frame. This morning,
+  before the ground layers and the overlay, it was ~21 ms. The rest of the
+  gap is the layers themselves, and the patch now running the full ground
+  shader instead of its old, cheaper one.
+- **Soil colour from leaching** (4f): laterite reds in the wet tropics,
+  pale podzols under cool, wet forest, grey gley in waterlogged ground.
+- **Soil fertility follows the parent rock** (4f): basalt gives about twice
+  granite's nutrients, limestone a little less than granite, and quartz
+  sandstone under half, so young volcanic soils are rich and old sandstone
+  country is poor. *This changes the simulation, so
+  please judge:* over 200 Myr, life shifts within its usual spread, but
+  CO₂ ends 27% higher on seed 1 and 47% higher on seed 2 than before.
 - **Life you can see:** plankton blooms, forest canopy and night lights.
   Land plants take the colour of the lineages living there.
 - **Scattering atmosphere,** wind-driven waves, weather from the climate,
