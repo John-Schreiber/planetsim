@@ -35,6 +35,10 @@ use crate::effects::{GLOBE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUnif
 pub(crate) const ATTRIBUTE_NEAR_DETAIL: MeshVertexAttribute =
     MeshVertexAttribute::new("Globe_NearDetail", 0x51a7_0c04, VertexFormat::Float32x3);
 
+/// Share of the focus patch's half width inside which the near field isn't
+/// drawn (the globe's hole is `patchview::HOLE`, larger).
+const NEAR_UNDER_PATCH: f64 = 0.45;
+
 /// Camera altitude (planet radii) below which the near field is drawn.
 const NEAR_ALTITUDE: f32 = 0.06;
 /// Rings, and vertices per side of each.
@@ -460,6 +464,14 @@ pub(crate) fn update_near(
     if let Some(mut d) = data {
         // Negative marks the near field's own copy: no hole, softer bump.
         d.near = Vec4::new(0.0, 0.0, 0.0, -1.0);
+        // A smaller hole for the focus patch than the globe's: the near
+        // field sinks under the patch (`PatchSquare::sink`), so the patch
+        // draws over it where it stands, and where the patch's fading rim
+        // stands above the near field the line of sight finds ground under
+        // it instead of the empty square (a black crack along the edge).
+        // Deep inside, the patch is opaque and the near field well below
+        // it, so it is cut there to save shading it twice.
+        d.focus.w *= (NEAR_UNDER_PATCH / crate::patchview::HOLE) as f32;
         for (_, m) in near_materials.iter_mut() {
             m.data = d.clone();
         }
