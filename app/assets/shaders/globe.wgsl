@@ -105,7 +105,7 @@ fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
     var amp = 0.5;
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    let limit = 0.35 / max(footprint, 1e-7);
+    let limit = 0.25 / max(footprint, 1e-7);
     for (var i = 0; i < 16; i = i + 1) {
         // Fade octaves out as they approach the pixel size.
         let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
@@ -161,9 +161,11 @@ fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
 // word D shapes the relief.
 
 // Octave weight 0–1 for features at `freq` (cycles per planet radius): 1
-// while they span several pixels, fading to 0 as they reach one.
+// down to a wavelength of about 5 pixels, fading to 0 at about 2.7 (just
+// above the Nyquist limit of 2: anything finer aliases and shimmers as the
+// view moves).
 fn band(freq: f32, footprint: f32) -> f32 {
-    return clamp(2.0 - freq * footprint / 0.35, 0.0, 1.0);
+    return clamp(2.0 - freq * footprint / 0.25, 0.0, 1.0);
 }
 
 // Relief bump shaped by the cell's terrain recipe (word D): x value, yzw
@@ -200,11 +202,14 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
         let dv = mix(dn, -2.0 * (nd.x / an) * dn, ridge);
         let fa = freq / 8000.0;
         let diffuse = max(exp(-age * fa * fa * 3.0), 0.25);
+        // The damping reads the octaves below at full weight, not as the
+        // footprint fades them, so ridges keep their shape as the camera
+        // moves and zooms.
         let damp = 1.0 / (1.0 + erode * 0.5 * dot(acc, acc));
         let w = amp * fade * diffuse * damp;
         sum += w * v;
         grad += w * dv;
-        acc += w * dv / base;
+        acc += amp * diffuse * damp * dv / base;
         amp *= gain;
         freq *= 2.03;
         m = OCTAVE_ROT * m;
