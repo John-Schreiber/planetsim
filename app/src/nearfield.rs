@@ -68,6 +68,14 @@ pub(crate) struct NearMaterial {
     pub(crate) data: GlobeUniform,
     #[storage(1, read_only)]
     pub(crate) cells: Handle<bevy::render::storage::ShaderBuffer>,
+    /// The baked noise (`noisetex.rs`), read by globe.wgsl's `tnoise`.
+    #[texture(3, dimension = "3d")]
+    #[sampler(4)]
+    pub(crate) noise: Handle<Image>,
+    /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
+    #[texture(5, dimension = "3d")]
+    #[sampler(6)]
+    pub(crate) waves: Handle<Image>,
 }
 
 impl Material for NearMaterial {
@@ -361,6 +369,8 @@ pub(crate) fn update_near(
                         let material = near_materials.add(NearMaterial {
                             data: globe_materials.iter().next().map(|(_, g)| g.data.clone()).unwrap_or_else(|| GlobeMaterial::new(globe.cells.clone(), 0.0).data),
                             cells: globe.cells.clone(),
+                            noise: crate::noisetex::NOISE_TEXTURE,
+                            waves: crate::noisetex::WAVE_TEXTURE,
                         });
                         commands.spawn((NearMesh, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default(), Visibility::Inherited));
                     }
@@ -427,7 +437,7 @@ pub(crate) fn update_near(
             near_box = Vec4::new(b.offset.0 as f32, b.offset.1 as f32, (0.985 * half) as f32, 0.0);
         }
     }
-    let vis = if active { Visibility::Inherited } else { Visibility::Hidden };
+    let vis = if active && !crate::bench::hides_near() { Visibility::Inherited } else { Visibility::Hidden };
     for (_, _, _, mut v) in &mut shown {
         if *v != vis {
             *v = vis;

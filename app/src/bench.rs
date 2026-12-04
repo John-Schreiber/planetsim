@@ -30,6 +30,29 @@ pub(crate) fn active() -> bool {
     std::env::var_os("PLANETSIM_BENCH").is_some()
 }
 
+/// Which part the current bench view hides (0 nothing, 1 near field,
+/// 2 patch overlay). The near field and the patch set their own visibility
+/// every frame, so they ask this rather than the bench overriding them.
+static HIDING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether the bench is hiding the near field.
+pub(crate) fn hides_near() -> bool {
+    HIDING.load(std::sync::atomic::Ordering::Relaxed) == 1
+}
+
+/// Whether the bench is hiding the focus-patch overlay.
+pub(crate) fn hides_overlay() -> bool {
+    HIDING.load(std::sync::atomic::Ordering::Relaxed) == 2
+}
+
+/// The views to run: all, or those named in `PLANETSIM_BENCH_VIEWS`
+/// (comma-separated, e.g. `globe,land-38km`).
+fn views() -> Vec<&'static View> {
+    let only = std::env::var("PLANETSIM_BENCH_VIEWS").ok();
+    let wanted: Option<Vec<String>> = only.map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
+    VIEWS.iter().filter(|v| wanted.as_ref().is_none_or(|w| w.iter().any(|n| n == v.name))).collect()
+}
+
 /// Adds Bevy's render diagnostics (GPU timestamp queries per pass) when the
 /// bench runs; nothing otherwise, so normal frames pay nothing.
 pub(crate) struct DiagnosticsPlugin;
@@ -38,7 +61,31 @@ impl Plugin for DiagnosticsPlugin {
     fn build(&self, app: &mut App) {
         if active() {
             app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+            if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+                render.add_systems(bevy::render::Render, count_triangles);
+            }
         }
+    }
+}
+
+/// Triangles per mesh asset, from the render world: the main world's copy
+/// of a mesh is emptied once it is uploaded.
+static MESH_TRIANGLES: std::sync::Mutex<Option<std::collections::HashMap<AssetId<Mesh>, u32>>> = std::sync::Mutex::new(None);
+
+fn count_triangles(meshes: Res<bevy::render::render_asset::RenderAssets<bevy::render::mesh::RenderMesh>>) {
+    use bevy::render::mesh::RenderMeshBufferInfo;
+    let counts = meshes
+        .iter()
+        .map(|(id, m)| {
+            let n = match m.buffer_info {
+                RenderMeshBufferInfo::Indexed { count, .. } => count,
+                RenderMeshBufferInfo::NonIndexed => m.vertex_count,
+            };
+            (id, n / 3)
+        })
+        .collect();
+    if let Ok(mut t) = MESH_TRIANGLES.lock() {
+        *t = Some(counts);
     }
 }
 
@@ -74,8 +121,9 @@ struct View {
     settle: f32,
 }
 
-/// Seconds each view is measured for.
+/// Seconds each view is measured for, after skipping the first `SKIP_S`.
 const MEASURE_S: f32 = 6.0;
+const SKIP_S: f32 = 0.25;
 
 /// Longest wait for a focus patch to appear before measuring anyway.
 const PATCH_WAIT_S: f32 = 30.0;
@@ -115,6 +163,7 @@ pub(crate) struct State {
     /// GPU (and CPU) ms per pass, one sample per new measurement.
     passes: BTreeMap<String, Vec<f64>>,
     patch_seen: bool,
+    views: Vec<&'static View>,
 }
 
 fn site_index(s: Site) -> usize {
@@ -174,8 +223,7 @@ pub(crate) fn run(
     mut orbit: ResMut<Orbit>,
     mut day: ResMut<DayNight>,
     mut ui_state: ResMut<crate::ui::UiState>,
-    mut near: Query<&mut Visibility, (With<crate::nearfield::NearMesh>, Without<crate::patchview::OverlayMesh>)>,
-    mut overlay: Query<&mut Visibility, (With<crate::patchview::OverlayMesh>, Without<crate::nearfield::NearMesh>)>,
+    drawn: Query<(&Mesh3d, &ViewVisibility, Has<crate::nearfield::NearMesh>, Has<crate::patchview::OverlayMesh>, Has<crate::patchview::PatchMesh>)>,
     mut state: Local<State>,
 ) {
     if !active() {
@@ -196,10 +244,15 @@ pub(crate) fn run(
         day.on = false;
         state.phase = Phase::Settle(0.0);
         state.view = 0;
-        enter(&VIEWS[0], &sites, &mut orbit);
+        state.views = views();
+        let Some(first) = state.views.first() else {
+            eprintln!("bench: no views match PLANETSIM_BENCH_VIEWS");
+            std::process::exit(2);
+        };
+        enter(first, &sites, &mut orbit);
     }
     let Some(sites) = state.sites else { return };
-    let view = &VIEWS[state.view];
+    let view = state.views[state.view];
 
     // Hold the camera on the view (a pan turns it steadily).
     orbit.spin = false;
@@ -209,13 +262,14 @@ pub(crate) fn run(
     if view.pan != 0.0 {
         orbit.yaw += view.pan * dt;
     }
-    let hidden = |h: Hide| if view.hide == h { Visibility::Hidden } else { Visibility::Inherited };
-    for mut v in &mut near {
-        v.set_if_neq(hidden(Hide::NearField));
-    }
-    for mut v in &mut overlay {
-        v.set_if_neq(hidden(Hide::Overlay));
-    }
+    HIDING.store(
+        match view.hide {
+            Hide::Nothing => 0,
+            Hide::NearField => 1,
+            Hide::Overlay => 2,
+        },
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let patch_shown = crate::patchview::SHOWN.lock().ok().is_some_and(|f| f.is_some());
 
     match state.phase {
@@ -226,10 +280,22 @@ pub(crate) fn run(
             let ready = t >= view.settle && (!wants_patch || patch_shown || t >= PATCH_WAIT_S);
             state.phase = if ready { Phase::Measure(0.0) } else { Phase::Settle(t) };
             if ready {
+                // A picture of the view as measured, for comparing looks:
+                // out/bench/shots/<label>-<view>.png.
+                let label = std::env::var("PLANETSIM_BENCH").unwrap_or_default().replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_");
+                let dir = crate::simthread::repo_dir("out").join("bench").join("shots");
+                let _ = std::fs::create_dir_all(&dir);
+                commands
+                    .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                    .observe(bevy::render::view::screenshot::save_to_disk(dir.join(format!("{label}-{}.png", view.name))));
                 state.frame_ms.clear();
                 state.passes.clear();
                 state.patch_seen = patch_shown;
             }
+        }
+        Phase::Measure(t) if t < SKIP_S => {
+            // The first frames carry the screenshot's readback.
+            state.phase = Phase::Measure(t + dt);
         }
         Phase::Measure(t) => {
             state.frame_ms.push(dt * 1000.0);
@@ -244,18 +310,19 @@ pub(crate) fn run(
             }
             state.patch_seen &= patch_shown;
             let t = t + dt;
-            if t < MEASURE_S {
+            if t < MEASURE_S + SKIP_S {
                 state.phase = Phase::Measure(t);
                 return;
             }
-            write_line(&state, view, window.single().ok(), adapter.as_deref());
+            let tris = triangles(&drawn);
+            write_line(&state, view, &tris, window.single().ok(), adapter.as_deref());
             state.view += 1;
-            if state.view >= VIEWS.len() {
+            if state.view >= state.views.len() {
                 eprintln!("bench: done, results in out/bench.jsonl");
                 std::process::exit(0);
             }
             state.phase = Phase::Settle(0.0);
-            enter(&VIEWS[state.view], &sites, &mut orbit);
+            enter(state.views[state.view], &sites, &mut orbit);
         }
     }
 }
@@ -271,9 +338,29 @@ fn enter(view: &View, sites: &[(f32, f32); 3], orbit: &mut Orbit) {
     eprintln!("bench: {}", view.name);
 }
 
+/// Triangles drawn this frame, by part: `[near field, patch overlay,
+/// old patch mesh, everything else]` (visible meshes only, indices / 3).
+#[allow(clippy::type_complexity)]
+fn triangles(
+    drawn: &Query<(&Mesh3d, &ViewVisibility, Has<crate::nearfield::NearMesh>, Has<crate::patchview::OverlayMesh>, Has<crate::patchview::PatchMesh>)>,
+) -> [usize; 4] {
+    let mut t = [0usize; 4];
+    let Ok(counts) = MESH_TRIANGLES.lock() else { return t };
+    let Some(counts) = counts.as_ref() else { return t };
+    for (m, vis, near, overlay, patch) in drawn {
+        if !vis.get() {
+            continue;
+        }
+        let n = counts.get(&m.0.id()).copied().unwrap_or(0) as usize;
+        t[if near { 0 } else if overlay { 1 } else if patch { 2 } else { 3 }] += n;
+    }
+    t
+}
+
 fn write_line(
     state: &State,
     view: &View,
+    tris: &[usize; 4],
     window: Option<&Window>,
     adapter: Option<&bevy::render::renderer::RenderAdapterInfo>,
 ) {
@@ -292,7 +379,7 @@ fn write_line(
     let gpu = adapter.map_or_else(String::new, |a| format!("{} ({:?})", a.name, a.backend).replace('"', "'"));
     let line = format!(
         "{{\"bench\":\"{}\",\"view\":\"{}\",\"window\":\"{size}\",\"adapter\":\"{gpu}\",\"profile\":\"{}\",\"frames\":{},\
-         \"frame_ms_mean\":{mean:.3},\"frame_ms_p50\":{:.3},\"frame_ms_p99\":{:.3},\"patch\":{},\"passes_ms\":{{{}}}}}",
+         \"frame_ms_mean\":{mean:.3},\"frame_ms_p50\":{:.3},\"frame_ms_p99\":{:.3},\"patch\":{},\"tris\":{{\"near\":{},\"overlay\":{},\"patch_mesh\":{},\"other\":{},\"total\":{}}},\"passes_ms\":{{{}}}}}",
         std::env::var("PLANETSIM_BENCH").unwrap_or_default().replace('"', "'"),
         view.name,
         if cfg!(debug_assertions) { "debug" } else if cfg!(feature = "dev") { "fast" } else { "release" },
@@ -300,6 +387,11 @@ fn write_line(
         percentile(&sorted, 0.5),
         percentile(&sorted, 0.99),
         state.patch_seen,
+        tris[0],
+        tris[1],
+        tris[2],
+        tris[3],
+        tris.iter().sum::<usize>(),
         passes.join(","),
     );
     let path = crate::simthread::repo_dir("out").join("bench.jsonl");
@@ -307,5 +399,11 @@ fn write_line(
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{line}");
     }
-    eprintln!("bench: {} {mean:.2} ms mean, {:.2} p99, {} frames", view.name, percentile(&sorted, 0.99), sorted.len());
+    eprintln!(
+        "bench: {} {mean:.2} ms mean, {:.2} p99, {} frames, {} k triangles",
+        view.name,
+        percentile(&sorted, 0.99),
+        sorted.len(),
+        tris.iter().sum::<usize>() / 1000
+    );
 }

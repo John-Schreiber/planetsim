@@ -938,7 +938,7 @@ pub(crate) fn update_hole(
             m.data = data.clone();
         }
     }
-    let vis = if hole != Vec4::ZERO { Visibility::Inherited } else { Visibility::Hidden };
+    let vis = if hole != Vec4::ZERO && !crate::bench::hides_overlay() { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut overlays {
         if *v != vis {
             *v = vis;
@@ -968,6 +968,15 @@ pub(crate) struct OverlayMaterial {
     /// (m per radian, Bevy axes). Rgba32Float.
     #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
     pub(crate) relief: Handle<Image>,
+    /// The baked noise (`noisetex.rs`), read by globe.wgsl's `tnoise`.
+    #[texture(3, dimension = "3d")]
+    #[sampler(4)]
+    pub(crate) noise: Handle<Image>,
+    /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
+    #[texture(5, dimension = "3d")]
+    #[sampler(6)]
+    pub(crate) waves: Handle<Image>,
+
     /// The rim's copy: blended, to fade out over the near field. The inner
     /// part is opaque, so it writes depth: its hills hide each other by
     /// distance, not draw order, and hidden pixels skip the shader.
@@ -1072,7 +1081,7 @@ pub(crate) fn update_overlay(
             let relief = images.add(relief);
             for (rim, part) in parts.into_iter().enumerate() {
                 let rim = rim == 1;
-                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), blend: rim });
+                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), noise: crate::noisetex::NOISE_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
                 // Raised on the GPU, so its bounds don't hold it.
                 commands.spawn((
                     OverlayMesh(rim),

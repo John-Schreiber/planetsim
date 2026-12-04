@@ -44,6 +44,7 @@ mod inspect;
 mod lore;
 mod interact;
 mod nearfield;
+mod noisetex;
 mod patchtex;
 mod patchview;
 mod pick;
@@ -91,13 +92,15 @@ Usage: app [LEVEL] [SEED]
          on any platform.
 
 In the window: H shows the key list. F5 quick-saves (Shift+F5 a new named
-save in saves/), F9 loads the quick save, F3 opens the next scenario.
+save in saves/), F9 loads the quick save, F3 opens the next scenario,
+F11 toggles fullscreen.
 
 Environment:
   PLANETSIM_NOVSYNC=1   render without vsync (profiling)
   PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)
   PLANETSIM_MAP=1       start on the flat map (M toggles it)
   PLANETSIM_WINDOW=WxH  open the window at this size (e.g. 2560x1440)
+  PLANETSIM_FULLSCREEN=1  start borderless fullscreen on the main screen (F11 toggles)
   PLANETSIM_DEMO=1      try the player's tools at the screen centre, save
                         screenshots to out/demo-*.png, then quit";
 
@@ -167,6 +170,13 @@ fn main() {
                 } else {
                     bevy::window::PresentMode::AutoVsync
                 },
+                // PLANETSIM_FULLSCREEN=1 starts borderless on the main screen,
+                // at that screen's own size (F11 toggles it).
+                mode: if std::env::var_os("PLANETSIM_FULLSCREEN").is_some() {
+                    bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
+                } else {
+                    bevy::window::WindowMode::Windowed
+                },
                 ..default()
             }),
             ..default()
@@ -189,7 +199,7 @@ fn main() {
         .init_resource::<fauna::Fauna>()
         .insert_resource(FrameCap::from_env())
         .add_systems(Last, cap_frame_rate)
-        .add_systems(Startup, (effects::register_shaders, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
+        .add_systems(Startup, (effects::register_shaders, noisetex::register, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
         .init_resource::<ui::Latest>()
         .init_resource::<pick::CursorHit>()
         .init_resource::<interact::Interact>()
@@ -221,6 +231,7 @@ fn main() {
             Update,
             (
                 controls,
+                toggle_fullscreen,
                 advance_day,
                 mapview::update_map,
                 orbit_camera,
@@ -339,6 +350,20 @@ fn setup(
         Transform::from_xyz(1.0, 1.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
+}
+
+/// F11: borderless fullscreen on the window's current screen, or back to
+/// a window.
+fn toggle_fullscreen(keys: Res<ButtonInput<KeyCode>>, mut window: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    if !keys.just_pressed(KeyCode::F11) {
+        return;
+    }
+    if let Ok(mut w) = window.single_mut() {
+        w.mode = match w.mode {
+            bevy::window::WindowMode::Windowed => bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current),
+            _ => bevy::window::WindowMode::Windowed,
+        };
+    }
 }
 
 fn controls(

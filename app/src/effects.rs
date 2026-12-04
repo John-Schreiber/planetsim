@@ -190,6 +190,14 @@ pub struct GlobeMaterial {
     pub data: GlobeUniform,
     #[storage(1, read_only)]
     pub cells: Handle<bevy::render::storage::ShaderBuffer>,
+    /// The baked noise (`noisetex.rs`), read by globe.wgsl's `tnoise`.
+    #[texture(3, dimension = "3d")]
+    #[sampler(4)]
+    pub noise: Handle<Image>,
+    /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
+    #[texture(5, dimension = "3d")]
+    #[sampler(6)]
+    pub waves: Handle<Image>,
 }
 
 impl GlobeMaterial {
@@ -213,6 +221,8 @@ impl GlobeMaterial {
                 near: Vec4::ZERO,
                 near_box: Vec4::ZERO,
             },
+            noise: crate::noisetex::NOISE_TEXTURE,
+            waves: crate::noisetex::WAVE_TEXTURE,
             cells,
         }
     }

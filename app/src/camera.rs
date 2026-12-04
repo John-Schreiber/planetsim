@@ -28,12 +28,6 @@ pub(crate) const HOME_ALTITUDE: f32 = 2.9;
 
 pub(crate) const MIN_ALTITUDE: f32 = 0.004;
 
-/// Clouds thin from full cover at `CLOUDS_FULL` to none at `CLOUDS_GONE`
-/// (globe radii above the ground). Keep in step with `weather` in
-/// `globe.wgsl`. The altimeter (`hud.rs`) marks the band.
-pub(crate) const CLOUDS_FULL: f32 = 0.12;
-pub(crate) const CLOUDS_GONE: f32 = 0.01;
-
 pub(crate) const MAX_ALTITUDE: f32 = 7.0;
 
 /// Altitudes over which the view changes from globe to close-up.
