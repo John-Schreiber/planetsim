@@ -1,6 +1,7 @@
 # The close-up look below ~64 km (plan)
 
-Status: plan, 2026-12-04. Not started. Owner decisions are listed at the end.
+Status: 2026-12-04. Steps 1–2 done (see "Results"); steps 3–5 open.
+Owner decisions: hold ~3×, more dramatic lighting, go on steps 1–2.
 
 ## The problem
 
@@ -123,7 +124,26 @@ The long-term answer is the fractal LOD tiles with banded detail
 patch look right and carry over to the tiles: scale-split exaggeration,
 the light balance and the band contrast apply unchanged there.
 
-## Owner decisions
+## Results of steps 1–2
+
+As built: relief held from 0.01 down; sub-cell detail eased to
+`shown^0.8` at the floor (0.5 left 25 km soft; 0.8 isn't spiky); lit-mode
+ambient eases 0.3 → 0.1 with closeness; close-up sun 25° → 16°; near-field
+pixel bump 40 % → 70 %. Same descend demo, tropics, ground half:
+
+| altitude | contrast before | after | detail before | after |
+|---|---|---|---|---|
+| 0.04  | 42.7 | 37.6 | 5.4 | 17.2 |
+| 0.02  | 31.8 | 41.4 | 6.0 | 23.7 |
+| 0.012 | 12.3 | 35.9 | 4.8 | 23.3 |
+| 0.008 |  8.5 | 34.1 | 4.3 | 19.3 |
+| 0.006 |  8.4 | 32.2 | 4.0 | 14.9 |
+| 0.004 |  9.0 | 24.4 | 3.6 |  9.1 |
+
+Still to do at 25 km: the patch square shows as a crisper block, and the
+foreground beyond it is soft (steps 3 and 4).
+
+## Owner decisions (asked)
 
 1. Close-up exaggeration floor: hold the ~3× look from 64 km (recommended),
    or another value, or a knob?

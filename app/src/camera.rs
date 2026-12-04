@@ -41,8 +41,25 @@ pub(crate) const GLOBE_ALTITUDE: f32 = 2.0;
 
 pub(crate) const CLOSE_ALTITUDE: f32 = 0.03;
 
-/// Sun height above the local horizon close up, without day and night.
-const LOW_SUN_DEG: f32 = 25.0;
+/// Below this altitude the relief scale holds (about 3× at the default
+/// knob): the look the owner picked as best close up (docs/close-up-look.md).
+/// Lower, only the fine detail eases toward true scale (`detail_share`).
+const RELIEF_HOLD_ALTITUDE: f32 = 0.01;
+
+/// Fine detail's share of the relief scale at the lowest camera height:
+/// detail is exaggerated by the cell-scale relief to this power there
+/// (~2.6× against ~3.3×), so big shapes stay readable and small ones don't
+/// turn spiky. 0.5 left the ground at 25 km soft (docs/close-up-look.md).
+const DETAIL_EXPONENT: f32 = 0.8;
+
+/// Sun height above the local horizon close up, without day and night:
+/// low, for long shadows that read the relief.
+const LOW_SUN_DEG: f32 = 16.0;
+
+/// Ambient light without day and night: from orbit, and close up (lower,
+/// so shaded slopes go properly dark).
+const AMBIENT_FAR: f32 = 0.3;
+const AMBIENT_CLOSE: f32 = 0.1;
 
 /// Vertical field of view: a long lens far out, so the planet looks large
 /// and distant, widening near the ground for a sense of space.
@@ -69,14 +86,40 @@ impl Orbit {
 /// Relief exaggeration shown at this zoom: the globe view is nearly true to
 /// scale (a round planet); at regional zoom relief is exaggerated by the
 /// full knob, so continents read; then, descending toward the ground, it
-/// decays (geometrically) to true scale at the lowest camera height, where
-/// the eye judges heights by the surroundings.
+/// decays (geometrically) toward true scale, and holds from
+/// `RELIEF_HOLD_ALTITUDE` down. Held at true scale the close-up went flat
+/// and milky (slopes of a few degrees barely shade; docs/close-up-look.md).
 pub(crate) fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
     let t = orbit.closeness();
     let regional = base * (0.15 + 0.85 * t * t);
-    let g = ((CLOSE_ALTITUDE / orbit.altitude).ln() / (CLOSE_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
+    let a = orbit.altitude.max(RELIEF_HOLD_ALTITUDE);
+    let g = ((CLOSE_ALTITUDE / a).ln() / (CLOSE_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
     let s = g * g * (3.0 - 2.0 * g);
     (regional.max(1.0).ln() * (1.0 - s)).exp()
+}
+
+/// 0 at `RELIEF_HOLD_ALTITUDE` and above, 1 at the lowest camera height
+/// (log scale, eased).
+fn below_hold(orbit: &Orbit) -> f32 {
+    let g = ((RELIEF_HOLD_ALTITUDE / orbit.altitude).ln() / (RELIEF_HOLD_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
+    g * g * (3.0 - 2.0 * g)
+}
+
+/// The share of the shown relief scale that sub-cell detail (near-field
+/// fractal, focus patch) gets: all of it from `RELIEF_HOLD_ALTITUDE` up;
+/// below, easing so that at the floor detail is exaggerated by
+/// `shown ^ DETAIL_EXPONENT`. As the camera descends, finer octaves appear,
+/// and at the full scale they turned spiky.
+pub(crate) fn detail_share(shown: f32, orbit: &Orbit) -> f32 {
+    let floor = shown.max(1.0).powf(DETAIL_EXPONENT - 1.0);
+    1.0 + (floor - 1.0) * below_hold(orbit)
+}
+
+/// Ambient light at this zoom (day and night off): lower toward the
+/// ground, so the low sun's shading reads strongly.
+pub(crate) fn lit_ambient(orbit: &Orbit) -> f32 {
+    let t = orbit.closeness();
+    AMBIENT_FAR + (AMBIENT_CLOSE - AMBIENT_FAR) * t * t
 }
 
 pub(crate) fn orbit_camera(
