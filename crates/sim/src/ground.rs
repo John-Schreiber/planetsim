@@ -140,10 +140,10 @@ pub fn slope(world: &World, c: usize) -> f64 {
     s
 }
 
-/// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
-fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
+/// The `rocks.toml` entries that make up the bedrock at `c`, weighted.
+fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(Rock, f64)> {
     let t = &world.plates;
-    let parts: Vec<(Rock, f64)> = match setting {
+    match setting {
         Setting::Volcanic => vec![(Rock::TiltedBasalt, 1.0)],
         Setting::Orogen => {
             // Sutures carry slivers of ocean floor (ophiolite).
@@ -174,7 +174,12 @@ fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f6
                 (Rock::Granite, stripped * 0.5),
             ]
         }
-    };
+    }
+}
+
+/// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
+fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
+    let parts = bedrock_parts(world, c, setting);
     let comp = Composition::mix(&parts.iter().map(|&(r, w)| (Composition::of_rock(r), w)).collect::<Vec<_>>());
     let total: f64 = parts.iter().map(|p| p.1).sum::<f64>().max(1e-12);
     let grain = parts.iter().map(|&(r, w)| w * coarseness(r.props().grain)).sum::<f64>() / total;
@@ -315,6 +320,69 @@ pub fn ground_words(g: &CellGround) -> [[f32; 4]; 4] {
         f([c.corg, g.cover, g.wetness, g.grain]),
         f([g.ridge, g.rockiness, g.age, g.erosion]),
     ]
+}
+
+/// A rock's plain name, as a geologist would say it in passing.
+fn rock_name(r: Rock) -> &'static str {
+    match r {
+        Rock::CapLimestone | Rock::MassiveLimestone => "limestone",
+        Rock::CrossSandstone | Rock::BasalSandstone | Rock::TiltedSandstone => "sandstone",
+        Rock::RedShale => "red shale",
+        Rock::Interbeds => "shale and siltstone",
+        Rock::Mudstone => "mudstone",
+        Rock::GreenShale => "green shale",
+        Rock::TiltedBasalt => "basalt",
+        Rock::Schist => "schist",
+        Rock::Granite => "granite",
+    }
+}
+
+/// The ground at land cell `c` in a few words, from the same derivation
+/// the globe colours it by: "red laterite over basalt", "quartz sand over
+/// sandstone", "bare schist", "salt crust". For the inspect panel (and the
+/// patch, which names its ground the same way).
+pub fn describe(world: &World, c: usize) -> String {
+    let g = cell_ground(world, c);
+    let setting = crate::patch::landscape::setting_at(world, c);
+    let parts = bedrock_parts(world, c, setting);
+    let rock = parts.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).map_or("rock", |(r, _)| rock_name(r));
+    let m = &g.comp;
+    let temp = world.climate.temperature_c[c];
+    let lake = world.flow.lake_fraction[c].clamp(0.0, 1.0);
+    // Under ice (the globe draws it white), say so.
+    if temp < world.params.climate.ice_temp_c {
+        return format!("ice over {rock}");
+    }
+    if m.evaporite > 0.3 {
+        return "salt crust".to_string();
+    }
+    if g.cover < 0.35 {
+        return if g.grain > 0.7 { format!("{rock} scree") } else { format!("bare {rock}") };
+    }
+    let soil = if m.corg > 0.45 && g.wetness > 0.5 && temp < 10.0 {
+        "peat"
+    } else if lake > 0.3 && m.ox < 0.3 {
+        "grey gley"
+    } else if g.leaching > 0.25 && temp > 18.0 {
+        "red laterite"
+    } else if g.leaching > 0.25 {
+        "bleached podzol"
+    } else if temp < -2.0 && g.grain > 0.5 {
+        "stony till"
+    } else if m.quartz > 0.5 && g.wetness < 0.2 {
+        "quartz sand"
+    } else if m.corg > 0.3 {
+        "dark loam"
+    } else if m.clay > 0.45 {
+        if m.fe * m.ox > 0.4 { "red clay" } else { "clay" }
+    } else if g.grain > 0.6 {
+        "gravel"
+    } else if m.fe * m.ox > 0.45 {
+        "red-brown soil"
+    } else {
+        "pale soil"
+    };
+    format!("{soil} over {rock}")
 }
 
 #[cfg(test)]
