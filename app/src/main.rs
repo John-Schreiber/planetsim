@@ -239,6 +239,7 @@ fn main() {
                     lore::upload_tree,
                     lore::tree_hover,
                     hud::update_scale,
+                    hud::update_altimeter,
                     patchview::focus_trigger,
                     patchview::update_mesh,
                     patchview::update_overlay,

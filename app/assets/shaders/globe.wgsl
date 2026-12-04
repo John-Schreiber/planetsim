@@ -1018,6 +1018,7 @@ const CLOUD_DRIFT: f32 = 6e-5;
 // noise, so the globe never changes all at once: no beat.
 fn weather(rgb_in: vec3<f32>, climate: vec4<f32>, up: vec3<f32>, east: vec3<f32>, north: vec3<f32>, s: vec3<f32>, footprint: f32) -> vec3<f32> {
     let altitude = length(g.camera.xyz) - 1.0;
+    // CLOUDS_GONE, CLOUDS_FULL in camera.rs (the altimeter's cloud band).
     let fade = smoothstep(0.01, 0.12, altitude);
     let cover = clamp(1.05 * climate.z - 0.32, 0.0, 0.85) * fade;
     if (cover <= 0.01) {
