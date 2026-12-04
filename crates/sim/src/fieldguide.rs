@@ -196,6 +196,7 @@ impl Evolution {
             (ENDOTHERMY, "warm blood"),
             (SOCIALITY, "a society of its own kind"),
             (LANGUAGE, "speech"),
+            (FIRE_USE, "the knack of keeping fire"),
         ]
         .iter()
         .filter(|(k, _)| l.has(*k))

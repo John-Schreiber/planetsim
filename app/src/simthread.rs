@@ -40,6 +40,8 @@ pub(crate) enum Command {
     /// Thin out life around a place: centre, radius (radians), share
     /// removed at the centre.
     Cull([f64; 3], f64, f64),
+    /// Set land alight: centre, radius (radians).
+    Ignite([f64; 3], f64),
     /// Pick up the lineage most abundant at a place or, when already
     /// carrying one, plant it there: centre, radius (radians).
     Carry([f64; 3], f64),
@@ -116,7 +118,7 @@ fn open(start: &Start) -> Result<(World, String), String> {
 /// Pay for a player action from the ledger, at the rules' price.
 fn charge(world: &mut World, rules: &rules::Rules, a: &rules::Action, what: &str) -> Result<(), String> {
     let myr = world.time_yr / 1e6;
-    match rules.cost(a) {
+    match rules.cost(a, &rules_world(world)) {
         None => Err(format!("the rules don't allow {what}")),
         Some(c) if world.ledger.spend(myr, c, what) => Ok(()),
         Some(c) => Err(format!("{what} costs {c:.0} credits; you have {:.0}", world.ledger.credits)),
@@ -131,8 +133,9 @@ fn refuse(refusal: &mut Option<String>, m: String) {
 
 /// Income for the steps just run, and bonuses for milestones newly reached.
 /// Returns the income rate (credits per Myr) and notes for the bonuses paid.
-fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<String>) {
-    let mut notes = Vec::new();
+/// The world as the rules see it (also kept in `RULES_WORLD` for the
+/// price shown before acting).
+fn rules_world(world: &World) -> rules::World {
     use sim::evolution::innov::MULTICELLULAR;
     let life = &world.life;
     let t = life.totals;
@@ -143,7 +146,35 @@ fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<Str
         alive: t.alive as f64,
         complex: complex as f64,
         temperature_c: world.climate.global_mean_c,
+        o2_bar: world.params.climate.o2_bar,
+        co2_ppm: world.params.climate.co2_ppm(),
+        land_biomass: t.land_biomass,
+        fire: t.fire,
+        tool_users: t.tool_users,
     };
+    if let Ok(mut shared) = RULES_WORLD.lock() {
+        *shared = w;
+    }
+    w
+}
+
+/// The world as the rules last saw it, for pricing on the UI thread.
+pub(crate) static RULES_WORLD: std::sync::Mutex<rules::World> = std::sync::Mutex::new(rules::World {
+    myr: 0.0,
+    biomass: 0.0,
+    alive: 0.0,
+    complex: 0.0,
+    temperature_c: 0.0,
+    o2_bar: 0.0,
+    co2_ppm: 0.0,
+    land_biomass: 0.0,
+    fire: 0.0,
+    tool_users: 0.0,
+});
+
+fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<String>) {
+    let mut notes = Vec::new();
+    let w = rules_world(world);
     let rate = rules.income(&w);
     world.ledger.earn(rate * dt_myr);
     let reached = world.life.reached.len() as u32;
@@ -214,6 +245,8 @@ pub(crate) struct Frame {
     /// Life's marks per cell: plant cover, canopy, sea bloom, lights (0–1;
     /// `sim::render::life_fields`).
     pub(crate) life_cells: Vec<[f32; 4]>,
+    /// Wildfire activity per cell, 0–1 (`sim::render::wildfire`).
+    pub(crate) fire_cells: Vec<f32>,
     /// Climate per cell for the weather and waves: wind east, wind north
     /// (m/s), precipitation (m/yr), temperature (°C).
     pub(crate) climate_cells: Vec<[f32; 4]>,
@@ -560,6 +593,18 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 Err(m) => refuse(&mut refusal, m),
                             }
                         }
+                        Command::Ignite(pos, radius) => {
+                            let km = radius * world.params.radius_m / 1000.0;
+                            let a = rules::Action { kind: "ignite".into(), size_km: km, strength: 1.0, ..Default::default() };
+                            match charge(&mut world, &rules, &a, "a wildfire") {
+                                Ok(()) => {
+                                    if world.ignite(pos, radius) <= 0.0 {
+                                        notify(&mut notices, "nothing here will burn".into());
+                                    }
+                                }
+                                Err(m) => refuse(&mut refusal, m),
+                            }
+                        }
                         Command::Cull(pos, radius, share) => {
                             let km = radius * world.params.radius_m / 1000.0;
                             let a = rules::Action { kind: "cull".into(), size_km: km, strength: share, ..Default::default() };
@@ -839,6 +884,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 glow: sim::render::volcanic_glow(&world),
                 coast: coast_weights(&world),
                 life_cells: sim::render::life_fields(&world),
+                fire_cells: {
+                    let fire = sim::render::wildfire(&world);
+                    crate::interact::note_fire(&world, &fire);
+                    fire
+                },
                 climate_cells: climate_cells(&world),
                 ground_cells: ground.iter().map(sim::ground::ground_words).collect(),
                 fauna: sim::render::fauna(&world),

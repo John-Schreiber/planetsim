@@ -52,6 +52,8 @@ struct VertexOutput {
     @location(10) ground_b: vec4<f32>,
     @location(11) ground_c: vec4<f32>,
     @location(12) ground_d: vec4<f32>,
+    // Wildfire activity, 0–1 (sim::render::wildfire).
+    @location(13) fire: f32,
 };
 
 struct Globe {
@@ -75,7 +77,7 @@ struct Globe {
     // w seconds since landing; impact_info: x size (radii), y comet,
     // z plume; cursor: xyz direction, w radius; cursor_params: x ring
     // opacity, y +1 raise / −1 lower, z time (s), w ring colour (0 plain,
-    // 1 cull, 2 carry).
+    // 1 cull, 2 carry, 3 fire).
     impacts: array<vec4<f32>, 8>,
     impact_info: array<vec4<f32>, 8>,
     cursor: vec4<f32>,
@@ -479,12 +481,15 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
         let ring = exp(-pow((dist - c.w) / w, 2.0));
         let mode = g.cursor_params.y;
         var tint = select(select(vec3<f32>(0.9, 0.95, 1.0), vec3<f32>(1.0, 0.75, 0.3), mode > 0.5), vec3<f32>(0.3, 0.6, 1.0), mode < -0.5);
-        // Life tools: red to cull, green to carry (cursor_params.w).
+        // Life tools: red to cull, green to carry, orange to set alight
+        // (cursor_params.w).
         let kind = g.cursor_params.w;
         if (kind > 0.5 && kind < 1.5) {
             tint = vec3<f32>(1.0, 0.25, 0.2);
-        } else if (kind > 1.5) {
+        } else if (kind > 1.5 && kind < 2.5) {
             tint = vec3<f32>(0.4, 1.0, 0.45);
+        } else if (kind > 2.5) {
+            tint = vec3<f32>(1.0, 0.55, 0.1);
         }
         // A soft pulse fills the brush while it works.
         let inside = (1.0 - smoothstep(0.0, c.w, dist)) * abs(mode) * (0.08 + 0.05 * sin(g.cursor_params.z * 8.0));
@@ -785,6 +790,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let lit = lights * smoothstep(0.85 - 0.35 * lights, 1.0 - 0.3 * lights, towns);
         rgb += vec3<f32>(1.0, 0.72, 0.38) * lit * 1.6 * night;
     }
+    // Wildfires on the night side: thin fire fronts drifting downwind.
+    if (land && in.fire > 0.01 && g.detail.z > 0.5) {
+        let night = (1.0 - smoothstep(-0.15, 0.02, dot(up, s))) * g.detail.z;
+        rgb += wildfire(in.fire, in.climate, up, east, north, footprint) * g.detail.y * night;
+    }
     rgb = weather(rgb, in.climate, up, east, north, s, footprint);
     rgb = player_effects(rgb, up, footprint);
     // The focus patch's own copy (focus.w < 0: minus its half width): its
@@ -800,6 +810,45 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         alpha = 1.0 - smoothstep(0.87, 0.99, e);
     }
     return vec4<f32>(rgb, alpha);
+}
+
+// Wildfire glow: curved lines of flame, the edges of burning patches, as
+// seen from orbit at night. A slow mask picks which country is burning (more
+// of it where `activity` is high); inside it, the fronts are a level line of
+// a finer field that drifts downwind with the simulation's wind, so they
+// advance steadily and never pulse or restart. Where a front is thinner
+// than a pixel it widens and dims by the same factor, so from afar the
+// burning country reads as a faint ember haze with the same total light.
+fn wildfire(activity: f32, climate: vec4<f32>, up: vec3<f32>, east: vec3<f32>, north: vec3<f32>, footprint: f32) -> vec3<f32> {
+    let wind = east * (climate.x - 0.5) + north * (climate.y - 0.5);
+    // Downwind, about 0.02 field units (~0.5 km) a second: a front takes
+    // about a minute to cross the gap to the next one.
+    let drift = wind / max(length(wind), 0.02) * 0.02 * globals.time;
+    // Burning country: patches a few hundred kilometres across, a small
+    // share of the land even where fire is most at home.
+    let mq = up * 22.0 + vec3<f32>(3.1, 7.4, 1.9);
+    let mask_field = 0.7 * vnoise(mq) + 0.3 * vnoise(mq * 2.3 + vec3<f32>(4.4));
+    let a = clamp(activity, 0.0, 1.0);
+    let burning = smoothstep(0.9 - 0.25 * a, 0.97 - 0.2 * a, mask_field);
+    if (burning <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    // Fronts: where a ~25 km field crosses its middle, broken into arcs by
+    // a second field (a fire line burns out in places).
+    let freq = 250.0;
+    let q = up * freq - drift;
+    let f = 0.65 * vnoise(q) + 0.35 * vnoise(q * 2.1 + vec3<f32>(8.3));
+    let arcs = smoothstep(0.45, 0.6, vnoise(up * 90.0 + vec3<f32>(2.7, 0.0, 5.1)));
+    let thin = 0.012;
+    let w = max(thin, footprint * freq * 0.6);
+    let d = f - 0.5;
+    let front = (1.0 - smoothstep(0.0, w, abs(d))) * (thin / w) * arcs;
+    // A narrow band of embers just behind the line (the burnt side, d > 0).
+    let embers = 0.18 * smoothstep(0.0, w, d) * (1.0 - smoothstep(w, w + 0.04, d)) * (thin / w) * arcs;
+    // A gentle shimmer along the line, slow enough not to read as a beat.
+    let shimmer = 0.75 + 0.25 * vnoise(up * 900.0 + vec3<f32>(0.0, 0.0, globals.time * 0.35));
+    let heat = (front * shimmer + embers) * burning * (0.5 + 0.5 * a);
+    return vec3<f32>(1.0, 0.32, 0.06) * heat * 1.2 + vec3<f32>(1.0, 0.8, 0.45) * heat * heat * heat * 0.8;
 }
 
 // Wind waves on open water: five octaves, each a bank of plane-wave trains

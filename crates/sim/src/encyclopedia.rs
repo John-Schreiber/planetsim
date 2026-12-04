@@ -221,6 +221,7 @@ pub const TRAIT_NOTES: [&str; INNOVATIONS] = [
     "Eyes that form images, for hunting and escape.",
     "Living in cooperating groups that share work and defence.",
     "Speech: knowledge passed between individuals and down generations.",
+    "Making and keeping fire: cooked food and warmth, and fires set across the land it lives on.",
 ];
 
 /// A trait's name, linked to its page, with its definition on hover.

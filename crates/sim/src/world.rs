@@ -1037,6 +1037,13 @@ impl World {
         touched
     }
 
+    /// Set the land within `radius` (radians) of `pos` alight
+    /// (`Evolution::ignite`). Returns the biomass lost.
+    pub fn ignite(&mut self, pos: crate::mesh::V3, radius: f64) -> f64 {
+        let o2 = self.params.climate.o2_bar;
+        self.life.ignite(&self.params.evolution, pos, radius, o2)
+    }
+
     /// Start a mantle plume (a hotspot) under `pos`: a swell, a burst of
     /// flood basalt from its head, then a long-lived volcanic track as the
     /// plate slides over it. Takes effect at the next plate step.

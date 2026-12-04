@@ -1,5 +1,6 @@
 --!strict
--- What each tool costs. a = { size_km, strength, lead_myr }.
+-- What each tool costs. a = { size_km, strength, lead_myr }; w is the world
+-- as in credits.luau (o2_bar, fire, biomass, ...).
 -- Return nil to forbid an action outright.
 --
 -- Broad, violent actions cost the most up front; the planet's own response
@@ -40,4 +41,16 @@ rules.cost.cull = function(a)
 end
 rules.cost.carry = function(a)
 	return 80
+end
+
+-- Setting land alight. Fire needs oxygen: below about 0.15 bar nothing
+-- burns, so the rules refuse rather than charge for a match that won't
+-- catch. Where fire is already common it is cheap (a spark in dry country);
+-- on a planet that rarely burns it is dearer. The default 500 km brush
+-- costs 40 on a fire-prone planet, about 100 on a damp one.
+rules.cost.ignite = function(a, w)
+	if w.o2_bar < 0.15 then
+		return nil
+	end
+	return (20 + 0.04 * a.size_km) * (1.5 - math.min(w.fire, 1))
 end

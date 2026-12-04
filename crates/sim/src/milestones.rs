@@ -6,7 +6,8 @@
 //! threshold tests every step, and reaches the `First` and `Moment` ones
 //! where they happen in the evolution code. The table is in the order the
 //! milestone track shows them: roughly the order they happened on Earth,
-//! which need not be the order on another world.
+//! which need not be the order on another world. Saves record milestones
+//! by their index here, so new ones go at the end.
 
 use crate::evolution::innov::*;
 
@@ -27,6 +28,8 @@ pub enum Test {
     LandOverSea,
     /// Undecayed wood (coal in the making) above this share of the planet.
     CoalAbove(f64),
+    /// Wildfire activity (`LifeTotals::fire`) above this.
+    FireAbove(f64),
 }
 
 pub struct Milestone {
@@ -69,6 +72,10 @@ pub const MILESTONES: &[Milestone] = &[
     m("eyes", "first eyes", Test::First(EYES)),
     m("societies", "first societies", Test::First(SOCIALITY)),
     m("language", "first speech", Test::First(LANGUAGE)),
+    // On Earth, charcoal appears about 420 Myr ago, once land plants gave
+    // fuel and oxygen passed ~0.15 bar.
+    m("wildfire", "first wildfires: charcoal in the rocks", Test::FireAbove(0.01)),
+    m("fire_makers", "first fire-makers", Test::First(FIRE_USE)),
 ];
 
 /// Index of the milestone with `key`.

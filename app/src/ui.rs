@@ -434,6 +434,7 @@ pub fn update_ui(
                     (", .", "brush size"),
                     ("G", "hotspot plume at cursor"),
                     ("X", "cull life"),
+                    ("E", "set land alight"),
                     ("J", "carry life (Shift drops)"),
                     ("Q", "tool on right-click"),
                     ("F", "wind/currents"),

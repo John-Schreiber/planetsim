@@ -561,6 +561,20 @@ Evolution is mostly logic, not per-cell maths:
   seed 2 at level 5, forests appeared at 2.5 Myr, coal burial drew CO2
   from 280 to about 120 ppm and raised O2 to 0.27 bar, and burial
   collapsed once decomposers spread (~35–110 Myr): a Carboniferous.
+- **Wildfire.** Each life region has a fire activity, 0–1: land plant
+  cover (fuel) times flammability (oxygen above `life.fire_ignite_o2`,
+  0.15 bar, more in oxygen-rich air; a dry season, scaled by
+  `life.fire_wet`; warmth; no ice). The land-area mean is
+  `LifeTotals::fire`. Above 0.01 it reaches the "first wildfires"
+  milestone. The globe draws it as fire fronts on the night side. It is a
+  picture, not yet a force: the 0.25 bar ceiling above is still the only
+  standing fire feedback. The player can set land alight (E; Luau prices
+  it, and forbids it in thin air), and that fire dies down over ~1 Myr.
+- **Fire-making** (`fire_use`; needs tool use; not transferable). The
+  pressure is wildfire where the lineage lives, plus cold. Fire-makers get
+  ×1.3 capacity (`life.fire_use_gain`) and set their own land burning
+  (`life.fire_use_burn`). Reaching it is the "first fire-makers"
+  milestone.
 - **Tool use** (land animals, rare): ×1.4 capacity (niche construction)
   and wider founder jumps. A seed for later civilization play.
 - **Starting biosphere** (`life.start`): 0 lifeless, 1 primordial (one vent

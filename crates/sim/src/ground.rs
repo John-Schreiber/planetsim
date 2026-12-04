@@ -36,6 +36,10 @@ impl Composition {
             out.corg += w * c.corg;
             out.p += w * c.p;
         }
+        // Normalised weights can sum a hair over 1: keep the 0–1 tints in range.
+        for t in [&mut out.fe, &mut out.ox, &mut out.corg, &mut out.p] {
+            *t = t.clamp(0.0, 1.0);
+        }
         out
     }
 

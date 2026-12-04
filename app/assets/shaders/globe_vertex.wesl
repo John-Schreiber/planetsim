@@ -31,7 +31,7 @@ struct Globe {
     // w seconds since landing; impact_info: x size (radii), y comet,
     // z plume; cursor: xyz direction, w radius; cursor_params: x ring
     // opacity, y +1 raise / −1 lower, z time (s), w ring colour (0 plain,
-    // 1 cull, 2 carry).
+    // 1 cull, 2 carry, 3 fire).
     impacts: array<vec4<f32>, 8>,
     impact_info: array<vec4<f32>, 8>,
     cursor: vec4<f32>,
@@ -78,7 +78,7 @@ fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     return mix(relief_level(uv, l0), relief_level(uv, l1), l - floor(l));
 }
 
-const WORDS: u32 = 13u;
+const WORDS: u32 = 14u;
 // Blended height (m) over which land eases to sea level at the coast; must
 // match patchview.rs COAST_EASE_M.
 const COAST_EASE_M: f32 = 300.0;
@@ -123,6 +123,8 @@ struct VertexOutput {
     @location(10) ground_b: vec4<f32>,
     @location(11) ground_c: vec4<f32>,
     @location(12) ground_d: vec4<f32>,
+    // Wildfire activity, 0–1 (word 13).
+    @location(13) fire: f32,
 };
 
 @vertex
@@ -139,6 +141,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     var ground_b = vec4<f32>(0.0);
     var ground_c = vec4<f32>(0.0);
     var ground_d = vec4<f32>(0.0);
+    var fire = 0.0;
     let n = g.cells.x;
     for (var c = 0u; c < 3u; c = c + 1u) {
         let cell = v.cells[c];
@@ -168,6 +171,7 @@ fn vertex(v: Vertex) -> VertexOutput {
             ground_b += w * unpack4x8unorm(cell_data[base + 10u]);
             ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
             ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
+            fire += w * unpack4x8unorm(cell_data[base + 13u]).x;
         }
     }
 
@@ -239,5 +243,6 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.ground_b = ground_b;
     out.ground_c = ground_c;
     out.ground_d = ground_d;
+    out.fire = fire;
     return out;
 }

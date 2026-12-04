@@ -100,7 +100,7 @@ fn srgb_to_linear(c: f32) -> f32 {
 }
 
 /// Words per cell in the packed record (see [`pack_cells`]).
-pub(crate) const CELL_WORDS: usize = 13;
+pub(crate) const CELL_WORDS: usize = 14;
 
 /// 0–1 to 16 bits (the low half of a WGSL `unpack2x16unorm` pair first).
 fn unorm16x2(a: f32, b: f32) -> u32 {
@@ -153,6 +153,7 @@ struct CellExtras {
     life: Vec<[f32; 4]>,
     climate: Vec<[f32; 4]>,
     ground: Vec<[[f32; 4]; 4]>,
+    fire: Vec<f32>,
 }
 
 /// One record of [`CELL_WORDS`] words per cell:
@@ -170,13 +171,14 @@ struct CellExtras {
 /// | 10   | ground B: mafic, evaporite, iron, iron oxidation (unorm8 ×4) |
 /// | 11   | ground C: organic carbon, regolith cover, wetness, grain (unorm8 ×4) |
 /// | 12   | ground D: ridge, rockiness, age, erosion (unorm8 ×4) |
+/// | 13   | wildfire activity, then three spare (unorm8 ×4) |
 ///
 /// Words 9–12 are `sim::ground::ground_words` (docs/globe-surface-texture.md §2).
 ///
 /// The layout is per cell, not per render vertex, so other consumers (a
 /// flat map, terrain tiles) can read the same buffer.
 fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], x: &CellExtras) -> Vec<u32> {
-    let CellExtras { coast, life, climate, ground } = x;
+    let CellExtras { coast, life, climate, ground, fire } = x;
     let mut out = vec![0u32; e.len() * CELL_WORDS];
     for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
         w[0] = e[i].to_bits();
@@ -196,6 +198,7 @@ fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], x: &
                 w[9 + k] = unorm8x4(*v);
             }
         }
+        w[13] = unorm8x4([fire.get(i).copied().unwrap_or(0.0), 0.0, 0.0, 0.0]);
     }
     out
 }
@@ -253,6 +256,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
         life: std::mem::take(&mut frame.life_cells),
         climate: std::mem::take(&mut frame.climate_cells),
         ground: std::mem::take(&mut frame.ground_cells),
+        fire: std::mem::take(&mut frame.fire_cells),
     };
     let cells = pack_cells(&above, &grad, &linear, glow_env, &extras);
     Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea, terrain_colors }

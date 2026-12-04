@@ -20,7 +20,7 @@
 use crate::evolution::innov::*;
 use crate::evolution::{Energy, Habitat, Rank};
 
-pub const INNOVATIONS: usize = 23;
+pub const INNOVATIONS: usize = 24;
 
 pub const fn bit(i: usize) -> u32 {
     1 << i
@@ -43,6 +43,8 @@ pub enum Signal {
     Predation,
     /// Undecayed wood where it lives.
     Wood,
+    /// Wildfire activity where it lives (`Evolution::fire`).
+    Fire,
     /// Global O2 relative to today's, 0–1.
     Oxygen,
     /// 1 − Oxygen.
@@ -152,6 +154,10 @@ pub enum Effect {
     Cooperation,
     /// Language and culture (`life.culture_gain`).
     Culture,
+    /// Making and keeping fire: more capacity (`life.fire_use_gain`:
+    /// cooking, warmth, driving game), and the land it lives on burns more
+    /// (`life.fire_use_burn`). *Hook: fire.*
+    FireMaking,
 }
 
 impl Effect {
@@ -480,6 +486,26 @@ pub const TREE: [InnovationSpec; INNOVATIONS] = [
         rarity: 0.05,
         gain: OnGain { dispersal_mul: 2.0, ..NO_CHANGE },
         jumps: Jumps::Times(3.0),
+        ..BASE
+    },
+    InnovationSpec {
+        name: "fire-making",
+        slug: "fire_use", effects: &[FireMaking],
+        requires: bit(TOOL_USE),
+        upkeep: 0.95,
+        transferable: false,
+        // Tool users who live with wildfire learn to keep it, and cold
+        // makes a hearth worth more. No wildfire, no pressure: thin air or
+        // bare ground never teaches it.
+        pressure: Pressure {
+            gate: Gate { energy: Some(Energy::Hetero), ..LAND_MULTI },
+            times: Some(Fire),
+            bias: 0.5,
+            terms: &[(Cold, 1.0), (Crowd, 0.5)],
+            scale: 4.0,
+        },
+        rarity: 0.3,
+        gain: OnGain { tolerance_mul: 1.2, ..NO_CHANGE },
         ..BASE
     },
 ];

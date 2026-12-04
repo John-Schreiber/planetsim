@@ -163,7 +163,7 @@ pub struct GlobeUniform {
     /// Brush ring: xyz direction, w radius (planet radii; 0 hidden).
     pub cursor: Vec4,
     /// x ring opacity, y +1 raising / −1 lowering / 0 idle, z app time (s),
-    /// w ring colour (0 plain, 1 cull, 2 carry).
+    /// w ring colour (0 plain, 1 cull, 2 carry, 3 fire).
     pub cursor_params: Vec4,
     /// The focus patch's square: xyz centre direction (Bevy), w half its
     /// width in radians (0 = none; `patchview.rs`). The globe doesn't draw
