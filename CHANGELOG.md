@@ -38,6 +38,43 @@ changes, both of which shift every seed's history, and three looks.
 - **Saves:** the snapshot format is now 18 (fire and units both changed
   it). Older saves won't load.
 
+### 2026-12-04, morning
+
+- **Close-up look** (ee; steps 1–3 of `docs/close-up-look.md`, which you
+  approved): below 64 km, relief holds at about 3×, the light is lower
+  and the shade darker, and the ground keeps its texture: a stronger
+  mineral pattern and mottling, and bare rock on steep faces. *Judge:* the
+  look below 64 km. Step 3 isn't compared side by side on one site yet.
+- **Content tables moved out of Rust into data files**
+  (`docs/data-tables.md`; names and worlds unchanged except where noted):
+  - **Map palettes and plant colours** (4f): every map's colours are in
+    `crates/sim/data/palette.toml`, and colours written two or three times
+    are now one copy each. In dev builds, saving the file recolours the
+    running app.
+  - **App theme** (d5): the app's colours are in `app/assets/theme.toml`;
+    in dev builds, saving it recolours the app.
+  - **Name parts** (e3): Greek and Latin roots and endings are in
+    `data/roots.toml`. Fire's four Hearth roots are appended.
+  - **Epithet word lists** (73): in `data/epithets.toml`.
+  - **Milestones** (ee): in `data/milestones.toml`, with the order frozen
+    by a test. Fire's two milestones are appended.
+  - **Starting biospheres** (73): in `data/biospheres.toml`.
+  - Still to do: platform strata (H) and regolith mixes (I). Both are in
+    dd's geology files, so they need dd or your go-ahead.
+- **Build cache kept in check:** `scripts/cache-check.ps1` reports the
+  build-cache drive and prunes stale build folders when space runs low.
+  The play and new-worktree scripts run it before building. D: filled up
+  this morning and broke every build.
+- **Frame bench, part 1** (4f): `PLANETSIM_BENCH` walks fixed land and
+  sea views and logs frame times and GPU time per render pass to
+  `out/bench.jsonl`. It hasn't been run yet; see `docs/bench-frame.md`.
+- **Plans and notes:**
+  - GPU and optimization work: `docs/gpu-ports.md` and
+    `docs/optimization-plan.md`;
+  - a performance baseline stub with the commands: `docs/perf-baseline.md`;
+  - open items for sea and sky (`docs/sea-and-sky.md`, "Open") and for fire
+    (`docs/open-planetsim-73.md`).
+
 ## 2026-12-01 to 2026-12-03 (since 0f6f98b, the last push)
 
 ### Close-up terrain

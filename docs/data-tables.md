@@ -1,7 +1,22 @@
 # Plan: move content tables out of Rust and into data
 
-Status: plan approved 2026-12-04, no code yet. The owner took every
-recommendation (see the end).
+Status: plan approved 2026-12-04; the owner took every recommendation
+(see the end).
+
+Built on 2026-12-04:
+- A and B, palettes and plant colours (4f): `palette.toml`, with a
+  dev-build reload.
+- C, the app theme (d5): `app/assets/theme.toml`, with a dev-build reload.
+- D, name parts (e3): `roots.toml`. Fire's four Hearth roots are
+  appended.
+- E, epithets (73): `epithets.toml`.
+- F, milestones (ee): `milestones.toml`. Fire's two milestones are
+  appended.
+- G, starting biospheres (73): `biospheres.toml`.
+
+Left: **H** (platform strata) and **I** (regolith mixes). Both are in
+planetsim-dd's files (`patch/geology.rs`, `patch/landscape.rs`), so they
+need dd or the owner's go-ahead.
 
 Three tables already live in `crates/sim/data/`: `adjectives.toml`,
 `habitus.toml` and `rocks.toml`. They show the pattern works. Each is a

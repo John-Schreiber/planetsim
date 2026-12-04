@@ -131,6 +131,7 @@ in `rules/*.luau`; edit and save one, and the game reloads it.
 | , / . | smaller / larger brush |
 | G | hotspot plume |
 | X (hold) | cull life |
+| E | set the land alight (refused in thin air) |
 | J | pick up life under the brush (Shift+J: drop it at the cursor) |
 | Q | change the tool on the right mouse button (Shift+Q: back) |
 | click | inspect a place: its ground, climate and the life there |
@@ -229,6 +230,9 @@ For checking the close-up view:
 |----------|--------|
 | `PLANETSIM_DEMO=focus` | zoom to the highest land, cut a focus patch and save screenshots to `out/demo-*.png` (`=1` tries every tool instead) |
 | `PLANETSIM_DEMO_SITE=tropics` | with the demo: the highest land near the equator, mostly below the snow |
+| `PLANETSIM_DEMO=descend` | screenshots of the most rugged land at a ladder of heights, 250 km down to 25 km, to compare the close-up look |
+| `PLANETSIM_DEMO=fire` | screenshots of wildfires and their night glow |
+| `PLANETSIM_BENCH=1` | walk fixed land and sea views, logging frame and GPU pass times to `out/bench.jsonl` (`docs/bench-frame.md`; not yet run) |
 | `PLANETSIM_PATCH_DUMP=1` | save the patch's baked textures to `out/patch-*.png` |
 | `PLANETSIM_PATCH_OLD=1` | draw the focus patch with its old separate material, for comparison |
 | `PLANETSIM_NO_NEAR=1` | no near-field rings |
@@ -249,6 +253,13 @@ arguments at the top of its file in [crates/sim/examples/](crates/sim/examples/)
 | `earth_import` | builds the "Earth today" scenario from ETOPO 2022 |
 | `canyon` | prototype: a canyon cut into layered rock on a local 100 m grid; writes views and cross-sections to `out/` |
 | `ground` | the ground composition per cell (minerals, regolith) and a map of its colour, to `out/ground/` |
+| `layers` | renders every map layer, the globe's cell colours and all legends, to check that palette changes are intended |
+
+Content that isn't code lives in data files, read when the game starts:
+`crates/sim/data/` holds the palettes, name parts, epithets, milestones,
+starting biospheres, rocks and adjectives (see its README), and
+`app/assets/theme.toml` holds the app's colours. In dev builds (`cargo
+fast`), saving `palette.toml` or `theme.toml` recolours the running app.
 
 ```sh
 cargo run --release -p sim --example life -- 6 1 500
