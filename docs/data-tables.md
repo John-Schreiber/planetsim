@@ -1,6 +1,7 @@
 # Plan: move content tables out of Rust and into data
 
-Status: plan only, no code (2026-12-03). Owner decisions are at the end.
+Status: plan approved 2026-12-04, no code yet. The owner took every
+recommendation (see the end).
 
 Three tables already live in `crates/sim/data/`: `adjectives.toml`,
 `habitus.toml` and `rocks.toml`. They show the pattern works. Each is a
@@ -195,14 +196,14 @@ Each step is its own branch and commit and can merge alone. None of them
 change snapshots, so peers' branches aren't affected beyond merge
 conflicts in the files touched.
 
-## Owner decisions
+## Owner decisions (decided 2026-12-04)
 
-1. **Hot reload.** Should palette and theme files load at run time in
-   dev builds (edit the colours, see them change), as `rules/*.luau`
-   already does? Recommend yes for the app theme and palette only, and
-   only with the `dev` feature; the sim keeps compiled-in data.
-2. **Where the app theme lives.** `app/assets/theme.toml` (recommended),
-   or one shared `data/` folder for both crates?
-3. **Epithet lists, option 1 or 2** (section E). Recommend 1.
-4. **The external Phosphor palette file.** Copy the colours in once and
-   drop the reference (recommended), or read that file when it exists?
+1. **Hot reload: yes**, for the app theme and the map palette only, and
+   only with the `dev` feature. Release builds and the sim keep
+   compiled-in data.
+2. **The app theme lives in `app/assets/theme.toml`.** Sim data stays in
+   `crates/sim/data/`.
+3. **Epithet lists: option 1** (section E). Only the word lists move;
+   the conditions stay in Rust.
+4. **The Phosphor palette is copied in once.** The reference to the file
+   outside the repo is dropped.
