@@ -932,7 +932,9 @@ pub(crate) fn update_hole(
         // x: the near field's finest vertex spacing, radians (the overlay
         // smooths its relief to about that).
         let spacing = (orbit.altitude as f64 * crate::nearfield::SPACING_PER_ALTITUDE).max(2e-6);
-        data.near = Vec4::new(spacing as f32, 0.0, 0.0, -1.0);
+        // y: how far the relief has morphed from the one published before.
+        let morph = f32::from_bits(MORPH.load(std::sync::atomic::Ordering::Relaxed));
+        data.near = Vec4::new(spacing as f32, morph, 0.0, -1.0);
         data.focus = crate::to_bevy(f.center).normalize().extend(-(0.5 * (f.n - 1) as f64 * f.dx / globe.radius_m as f64) as f32);
         for (_, m) in overlay_materials.iter_mut() {
             m.data = data.clone();
@@ -968,6 +970,10 @@ pub(crate) struct OverlayMaterial {
     /// (m per radian, Bevy axes). Rgba32Float.
     #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
     pub(crate) relief: Handle<Image>,
+    /// The relief published before: the shader blends from it to `relief`
+    /// (near.y, 0 … 1), so a publish eases in instead of popping.
+    #[texture(7, sample_type = "float", filterable = false, visibility(vertex))]
+    pub(crate) relief_prev: Handle<Image>,
     /// The baked noise (`noisetex.rs`), read by globe.wgsl's `tnoise`.
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
@@ -1033,7 +1039,18 @@ pub(crate) struct OverlayBuild {
     shown: Option<(Placement, u64)>,
     #[allow(clippy::type_complexity)]
     pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<[Mesh; 2]>, Image)>>>)>,
+    /// When the relief on screen arrived, and how long it morphs in.
+    arrived: Option<(Instant, f32)>,
 }
+
+/// Seconds a new relief takes to replace the one before: about the time
+/// between publishes, so the landscape grows smoothly while it spins up.
+const MORPH_SPIN_UP_S: f32 = 0.4;
+const MORPH_AFTER_S: f32 = 1.5;
+
+/// How far the patch's relief has morphed from the one before, 0 … 1
+/// (eased), for the overlay's material (`update_hole`).
+static MORPH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
 
 /// Bring a newly published patch on screen as part of the near field.
 #[allow(clippy::too_many_arguments)]
@@ -1063,25 +1080,25 @@ pub(crate) fn update_overlay(
     {
         state.shown = Some(key);
         if !shown.is_empty() {
-            // Both parts share one relief image.
-            let mut relief = Some(relief);
+            // Both parts share one relief image; the one shown so far
+            // becomes the one to morph from.
+            let relief = images.add(relief);
             for (_, part, handle, material) in &shown {
                 if let Some(parts) = &mesh {
                     let _ = meshes.insert(&handle.0, parts[part.0 as usize].clone());
                 }
-                if let Some(r) = relief.take()
-                    && let Some(m) = materials.get(&material.0)
-                {
-                    let _ = images.insert(&m.relief, r);
+                if let Some(mut m) = materials.get_mut(&material.0) {
+                    m.relief_prev = std::mem::replace(&mut m.relief, relief.clone());
                 }
             }
+            state.arrived = Some((Instant::now(), if f.spinning_up { MORPH_SPIN_UP_S } else { MORPH_AFTER_S }));
         } else if let Some(parts) = mesh
             && let Some((_, g)) = globe_materials.iter().next()
         {
             let relief = images.add(relief);
             for (rim, part) in parts.into_iter().enumerate() {
                 let rim = rim == 1;
-                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), noise: crate::noisetex::NOISE_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
+                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), noise: crate::noisetex::NOISE_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
                 // Raised on the GPU, so its bounds don't hold it.
                 commands.spawn((
                     OverlayMesh(rim),
@@ -1096,6 +1113,8 @@ pub(crate) fn update_overlay(
             state.shown = None;
         }
     }
+    let t = state.arrived.map_or(1.0, |(at, dur)| (at.elapsed().as_secs_f32() / dur).min(1.0));
+    MORPH.store((t * t * (3.0 - 2.0 * t)).to_bits(), std::sync::atomic::Ordering::Relaxed);
     if let Some((_, slot)) = &state.pending
         && Arc::strong_count(slot) == 1
         && slot.lock().map(|m| m.is_none()).unwrap_or(true)

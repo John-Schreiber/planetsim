@@ -39,6 +39,27 @@ pub(crate) const ATTRIBUTE_NEAR_DETAIL: MeshVertexAttribute =
 /// drawn (the globe's hole is `patchview::HOLE`, larger).
 const NEAR_UNDER_PATCH: f64 = 0.45;
 
+/// Per vertex, the detail the previous mesh showed there (as
+/// `ATTRIBUTE_NEAR_DETAIL`): a new mesh morphs from it over `MORPH_S`, so
+/// rebuilds (zooming an octave, the rings sliding, re-anchoring, new data,
+/// a patch arriving) ease in instead of popping.
+pub(crate) const ATTRIBUTE_NEAR_FROM: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_NearFrom", 0x51a7_0c05, VertexFormat::Float32x3);
+
+/// Roughness change (m, at any cell) that rebuilds the near field.
+const ROUGH_CHANGE_M: f64 = 5.0;
+
+/// The builds' own pool, at the simulation's background priority, on half
+/// the cores: on rayon's global pool the build (10-20 ms on every core)
+/// took time from the frame and showed as hitches.
+fn build_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| crate::simthread::background_pool((crate::simthread::cores() / 2).max(2), crate::simthread::Background::Simulation))
+}
+
+/// Seconds a new near-field mesh takes to morph from the previous one.
+const MORPH_S: f32 = 0.6;
+
 /// Camera altitude (planet radii) below which the near field is drawn.
 const NEAR_ALTITUDE: f32 = 0.06;
 /// Rings, and vertices per side of each.
@@ -107,6 +128,7 @@ impl Material for NearMaterial {
             crate::globe::ATTRIBUTE_CELL_WEIGHTS.at_shader_location(2),
             crate::globe::ATTRIBUTE_LON_SHIFT.at_shader_location(3),
             ATTRIBUTE_NEAR_DETAIL.at_shader_location(4),
+            ATTRIBUTE_NEAR_FROM.at_shader_location(5),
         ])?;
         descriptor.vertex.buffers = vec![vertex];
         descriptor.vertex.shader_defs.push("NEAR_FIELD".into());
@@ -134,7 +156,7 @@ struct Built {
 /// by as much as the octaves it can't show (finer than its vertices, which
 /// the patch has) could lift the patch's ground, so the fading patch is
 /// always drawn over it rather than cut by it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct PatchSquare {
     /// Centre, east and north, Bevy axes.
     c: Vec3,
@@ -191,6 +213,21 @@ pub(crate) struct NearField {
     /// The frame's anchor: a simulation vertex near the camera.
     anchor: Option<Vec3>,
     last_build: Option<std::time::Instant>,
+    /// What the mesh on screen (or on its way) was built from: the next
+    /// build morphs from it.
+    from: Option<std::sync::Arc<Config>>,
+    /// When the mesh on screen arrived (its morph runs from then).
+    arrived: Option<std::time::Instant>,
+}
+
+/// Everything a build's surface depends on besides the topology.
+#[derive(Clone)]
+struct Config {
+    anchor: Vec3,
+    offset: (f64, f64),
+    spacing: f64,
+    rough: std::sync::Arc<Vec<f64>>,
+    patch: Option<PatchSquare>,
 }
 
 impl NearField {
@@ -348,8 +385,16 @@ pub(crate) fn update_near(
         let ptr = globe.elevation.as_ptr() as usize;
         if ptr != state.last_elevation_ptr && globe.elevation.len() == topology.len() {
             state.last_elevation_ptr = ptr;
-            state.rough = std::sync::Arc::new(roughness(topology, &globe.elevation, globe.sea_level));
-            state.elevation_stamp += 1;
+            // Only a real change rebuilds: the playback nudges heights every
+            // frame, and rebuilding for that (twice a second) cost a worker
+            // build each time and twitched the detail by ~10 m.
+            let rough = roughness(topology, &globe.elevation, globe.sea_level);
+            let changed = rough.len() != state.rough.len()
+                || rough.iter().zip(state.rough.iter()).any(|(a, b)| (a - b).abs() > ROUGH_CHANGE_M);
+            if changed {
+                state.rough = std::sync::Arc::new(rough);
+                state.elevation_stamp += 1;
+            }
         }
         // A finished build goes on screen.
         let arrived = match &state.pending {
@@ -365,6 +410,7 @@ pub(crate) fn update_near(
             state.pending = None;
             if let Some((b, mesh)) = done {
                 state.built = Some(b);
+                state.arrived = Some(std::time::Instant::now());
                 match shown.iter().next() {
                     Some((_, handle, _, _)) => {
                         let _ = meshes.insert(&handle.0, mesh);
@@ -418,15 +464,26 @@ pub(crate) fn update_near(
             && !state.rough.is_empty()
             && let Some(topology) = state.topology.clone()
         {
-            let (tris, rough) = (state.tris_of.clone(), state.rough.clone());
+            let tris = state.tris_of.clone();
+            let config = std::sync::Arc::new(Config { anchor, offset, spacing, rough: state.rough.clone(), patch });
+            // The first build has nothing to morph from.
+            let from = state.from.replace(config.clone());
             let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
             let out = slot.clone();
-            let timing = std::env::var_os("PLANETSIM_DEMO").is_some();
-            std::thread::spawn(move || {
+            let timing = std::env::var_os("PLANETSIM_DEMO").is_some() || crate::bench::active();
+            build_pool().spawn(move || {
                 let t0 = std::time::Instant::now();
-                let mesh = build(&topology, &tris, &rough, anchor, offset, spacing, patch);
+                let mesh = build(&topology, &tris, &config, from.as_deref());
                 if timing {
-                    eprintln!("near: rebuilt in {:.1} ms (worker)", t0.elapsed().as_secs_f64() * 1e3);
+                    // How far the surface would have jumped without the morph.
+                    let jump = match (mesh.attribute(ATTRIBUTE_NEAR_DETAIL), mesh.attribute(ATTRIBUTE_NEAR_FROM)) {
+                        (Some(bevy::mesh::VertexAttributeValues::Float32x3(a)), Some(bevy::mesh::VertexAttributeValues::Float32x3(b))) => {
+                            let ss: f64 = a.iter().zip(b).map(|(a, b)| ((a[0] - b[0]) as f64).powi(2)).sum();
+                            (ss / a.len().max(1) as f64).sqrt()
+                        }
+                        _ => 0.0,
+                    };
+                    eprintln!("near: rebuilt in {:.1} ms (worker), morphing a {jump:.0} m rms jump", t0.elapsed().as_secs_f64() * 1e3);
                 }
                 if let Ok(mut m) = out.lock() {
                     *m = Some(mesh);
@@ -463,7 +520,10 @@ pub(crate) fn update_near(
     }
     if let Some(mut d) = data {
         // Negative marks the near field's own copy: no hole, softer bump.
-        d.near = Vec4::new(0.0, 0.0, 0.0, -1.0);
+        // y: how far the mesh on screen has morphed from the one before
+        // (0 … 1, eased).
+        let t = state.arrived.map_or(1.0, |a| (a.elapsed().as_secs_f32() / MORPH_S).min(1.0));
+        d.near = Vec4::new(0.0, t * t * (3.0 - 2.0 * t), 0.0, -1.0);
         // A smaller hole for the focus patch than the globe's: the near
         // field sinks under the patch (`PatchSquare::sink`), so the patch
         // draws over it where it stands, and where the patch's fading rim
@@ -490,29 +550,111 @@ fn frame(anchor: Vec3) -> (Vec3, Vec3) {
     (east, anchor.cross(east))
 }
 
-/// The rings, on `anchor`'s tangent plane (gnomonic), centred at `offset`
-/// on it.
-fn build(
-    topology: &sim::mesh::Mesh,
-    tris_of: &[Vec<u32>],
-    rough: &[f64],
+/// One build's surface: the rings' layout and the detail on them, so a
+/// vertex of this build, or any direction (for the next build's morph),
+/// can be evaluated.
+struct Field<'a> {
+    topology: &'a sim::mesh::Mesh,
+    tris_of: &'a [Vec<u32>],
+    rough: &'a [f64],
     anchor: Vec3,
+    east: Vec3,
+    north: Vec3,
     offset: (f64, f64),
     spacing: f64,
     patch: Option<PatchSquare>,
-) -> Mesh {
-    let (east, north) = frame(anchor);
-    let cell = topology.mean_spacing();
-    let noise = Noise::new(DETAIL_SEED);
-    let outer = outer_half(spacing);
-    let half_of = |l: usize| (0.5 * SIDE as f64 * spacing * (1 << l) as f64).min(outer);
-    // Half width and grid spacing actually used per level (the grid is
-    // stretched to fit its half width exactly).
-    let grid_of = |l: usize| {
-        let half = half_of(l);
-        let n = (2.0 * half / (spacing * (1 << l) as f64)).round().max(2.0);
+    cell: f64,
+    outer: f64,
+    noise: Noise,
+}
+
+impl<'a> Field<'a> {
+    fn new(topology: &'a sim::mesh::Mesh, tris_of: &'a [Vec<u32>], c: &'a Config) -> Self {
+        let (east, north) = frame(c.anchor);
+        Field {
+            topology,
+            tris_of,
+            rough: &c.rough,
+            anchor: c.anchor,
+            east,
+            north,
+            offset: c.offset,
+            spacing: c.spacing,
+            patch: c.patch,
+            cell: topology.mean_spacing(),
+            outer: outer_half(c.spacing),
+            noise: Noise::new(DETAIL_SEED),
+        }
+    }
+
+    fn half_of(&self, l: usize) -> f64 {
+        (0.5 * SIDE as f64 * self.spacing * (1 << l) as f64).min(self.outer)
+    }
+
+    /// Half width and grid spacing actually used at a level (the grid is
+    /// stretched to fit its half width exactly).
+    fn grid_of(&self, l: usize) -> (f64, f64) {
+        let half = self.half_of(l);
+        let n = (2.0 * half / (self.spacing * (1 << l) as f64)).round().max(2.0);
         (half, 2.0 * half / n)
-    };
+    }
+
+    /// Direction, cells and detail at (x, y) on the tangent plane, drawn at
+    /// `level`'s resolution.
+    fn eval(&self, x: f64, y: f64, level: usize) -> ([f32; 3], [u32; 3], [f32; 3], [f32; 3]) {
+        let (anchor, east, north) = (self.anchor, self.east, self.north);
+        let d = (anchor + east * (self.offset.0 + x) as f32 + north * (self.offset.1 + y) as f32).normalize();
+        let (tri, w) = locate(self.topology, self.tris_of, crate::pick::to_sim(d));
+        let r = tri.iter().zip(w).map(|(&c, w)| self.rough[c as usize] * w as f64).sum::<f64>();
+        // Octaves down to twice this level's spacing; the finest one fades
+        // out over the level's outer quarter, so the coarser ring outside
+        // meets it; and all detail fades over the outermost level's outer
+        // quarter, to meet the globe.
+        let s = self.spacing * (1 << level) as f64;
+        let half = self.half_of(level);
+        let edge = x.abs().max(y.abs()) / half;
+        let last = 1.0 - smoothstep(0.75, 1.0, edge);
+        let fade = 1.0 - smoothstep(0.75, 1.0, x.abs().max(y.abs()) / self.outer);
+        let r = r * fade;
+        let deepest = self.patch.map_or(0.0, |p| detail_bound(r, self.cell, p.min_wavelength, 2.0 * s * if last < 0.999 { 2.0 } else { 1.0 }));
+        let h = |dd: Vec3| {
+            let own = detail(&self.noise, dd, r, self.cell, 2.0 * s, last);
+            match self.patch {
+                Some(p) if deepest > 0.0 => own - deepest * p.sink(dd),
+                _ => own,
+            }
+        };
+        let h0 = h(d);
+        // Slope by central differences over half a spacing, m per radian.
+        let e = (0.5 * s) as f32;
+        let de = (h((d + east * e).normalize()) - h((d - east * e).normalize())) / (2.0 * e as f64);
+        let dn = (h((d + north * e).normalize()) - h((d - north * e).normalize())) / (2.0 * e as f64);
+        (d.to_array(), tri, w, [h0 as f32, de as f32, dn as f32])
+    }
+
+    /// The detail this build shows in direction `d` (zero outside it): for
+    /// the next build to morph from.
+    fn detail_at(&self, d: Vec3) -> [f32; 3] {
+        let along = d.dot(self.anchor);
+        if along <= 0.0 {
+            return [0.0; 3];
+        }
+        let (x, y) = ((d.dot(self.east) / along) as f64 - self.offset.0, (d.dot(self.north) / along) as f64 - self.offset.1);
+        let m = x.abs().max(y.abs());
+        if m >= self.outer {
+            return [0.0; 3];
+        }
+        let level = (0..LEVELS).find(|&l| m <= self.half_of(l)).unwrap_or(LEVELS - 1);
+        self.eval(x, y, level).3
+    }
+}
+
+/// The rings, on `anchor`'s tangent plane (gnomonic), centred at `offset`
+/// on it; each vertex also carries what `from` (the build before) showed
+/// there, to morph from.
+fn build(topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>], config: &Config, from: Option<&Config>) -> Mesh {
+    let field = Field::new(topology, tris_of, config);
+    let before = from.map(|c| Field::new(topology, tris_of, c));
     // If (x, y) lies on level l's outer edge but not on a vertex of the next
     // coarser level: the two coarser vertices it lies between, and the
     // fraction along.
@@ -521,8 +663,8 @@ fn build(
         if l + 1 >= LEVELS {
             return None;
         }
-        let (half, _) = grid_of(l);
-        let (big, s) = grid_of(l + 1);
+        let (half, _) = field.grid_of(l);
+        let (big, s) = field.grid_of(l + 1);
         if big <= half + 1e-12 {
             return None;
         }
@@ -559,11 +701,11 @@ fn build(
     let mut verts: Vec<V> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     for l in 0..LEVELS {
-        let s = spacing * (1 << l) as f64;
-        let half = half_of(l);
+        let s = field.spacing * (1 << l) as f64;
+        let half = field.half_of(l);
         let n = (2.0 * half / s).round().max(2.0) as i32;
         let s = 2.0 * half / n as f64;
-        let inner = if l == 0 { 0.0 } else { half_of(l - 1) };
+        let inner = if l == 0 { 0.0 } else { field.half_of(l - 1) };
         if l > 0 && inner >= half - 1e-12 {
             continue;
         }
@@ -594,55 +736,30 @@ fn build(
         }
     }
 
-    // Per vertex: direction, cells, and detail.
-    let eval = |x: f64, y: f64, level: usize| -> ([f32; 3], [u32; 3], [f32; 3], [f32; 3]) {
-        let d = (anchor + east * (offset.0 + x) as f32 + north * (offset.1 + y) as f32).normalize();
-        let (tri, w) = locate(topology, tris_of, crate::pick::to_sim(d));
-        let r = tri.iter().zip(w).map(|(&c, w)| rough[c as usize] * w as f64).sum::<f64>();
-        // Octaves down to twice this level's spacing; the finest one fades
-        // out over the level's outer quarter, so the coarser ring outside
-        // meets it; and all detail fades over the outermost level's outer
-        // quarter, to meet the globe.
-        let s = spacing * (1 << level) as f64;
-        let half = half_of(level);
-        let edge = x.abs().max(y.abs()) / half;
-        let last = 1.0 - smoothstep(0.75, 1.0, edge);
-        let fade = 1.0 - smoothstep(0.75, 1.0, x.abs().max(y.abs()) / outer);
-        let r = r * fade;
-        let deepest = patch.map_or(0.0, |p| detail_bound(r, cell, p.min_wavelength, 2.0 * s * if last < 0.999 { 2.0 } else { 1.0 }));
-        let h = |dd: Vec3| {
-            let own = detail(&noise, dd, r, cell, 2.0 * s, last);
-            match patch {
-                Some(p) if deepest > 0.0 => own - deepest * p.sink(dd),
-                _ => own,
-            }
-        };
-        let h0 = h(d);
-        // Slope by central differences over half a spacing, m per radian.
-        let e = (0.5 * s) as f32;
-        let de = (h((d + east * e).normalize()) - h((d - east * e).normalize())) / (2.0 * e as f64);
-        let dn = (h((d + north * e).normalize()) - h((d - north * e).normalize())) / (2.0 * e as f64);
-        (d.to_array(), tri, w, [h0 as f32, de as f32, dn as f32])
-    };
     #[allow(clippy::type_complexity)]
-    let data: Vec<([f32; 3], [u32; 3], [f32; 3], [f32; 3])> = verts
+    let data: Vec<([f32; 3], [u32; 3], [f32; 3], [f32; 3], [f32; 3])> = verts
         .par_iter()
-        .map(|v| match t_junction(v.x, v.y, v.level) {
-            // A vertex on a level's outer edge between two of the coarser
-            // level's vertices takes the value on that coarser edge, so no
-            // crack opens between the rings.
-            Some(((xa, ya), (xb, yb), f)) => {
-                let (a, b) = (eval(xa, ya, v.level + 1), eval(xb, yb, v.level + 1));
-                let lerp = |p: [f32; 3], q: [f32; 3]| [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * f as f32);
-                let d = Vec3::from_array(lerp(a.0, b.0)).normalize().to_array();
-                if a.1 == b.1 {
-                    (d, a.1, lerp(a.2, b.2), lerp(a.3, b.3))
-                } else {
-                    let own = eval(v.x, v.y, v.level);
-                    (d, own.1, own.2, lerp(a.3, b.3))
+        .map(|v| {
+            let (d, tri, w, det) = match t_junction(v.x, v.y, v.level) {
+                // A vertex on a level's outer edge between two of the coarser
+                // level's vertices takes the value on that coarser edge, so no
+                // crack opens between the rings.
+                Some(((xa, ya), (xb, yb), f)) => {
+                    let (a, b) = (field.eval(xa, ya, v.level + 1), field.eval(xb, yb, v.level + 1));
+                    let lerp = |p: [f32; 3], q: [f32; 3]| [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * f as f32);
+                    let d = Vec3::from_array(lerp(a.0, b.0)).normalize().to_array();
+                    if a.1 == b.1 {
+                        (d, a.1, lerp(a.2, b.2), lerp(a.3, b.3))
+                    } else {
+                        let own = field.eval(v.x, v.y, v.level);
+                        (d, own.1, own.2, lerp(a.3, b.3))
+                    }
                 }
-            }
-            None => eval(v.x, v.y, v.level),
+                None => field.eval(v.x, v.y, v.level),
+            };
+            // What the mesh before showed here; with nothing before, no morph.
+            let was = before.as_ref().map_or(det, |b| b.detail_at(Vec3::from_array(d)));
+            (d, tri, w, det, was)
         })
         .collect();
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::RENDER_WORLD);
@@ -651,6 +768,7 @@ fn build(
     mesh.insert_attribute(crate::globe::ATTRIBUTE_CELL_WEIGHTS, data.iter().map(|x| x.2).collect::<Vec<_>>());
     mesh.insert_attribute(crate::globe::ATTRIBUTE_LON_SHIFT, vec![0.0f32; data.len()]);
     mesh.insert_attribute(ATTRIBUTE_NEAR_DETAIL, data.iter().map(|x| x.3).collect::<Vec<_>>());
+    mesh.insert_attribute(ATTRIBUTE_NEAR_FROM, data.iter().map(|x| x.4).collect::<Vec<_>>());
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
