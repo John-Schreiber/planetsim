@@ -34,7 +34,8 @@ pub enum Gender {
 }
 
 /// A vocabulary: Earth's botanical, zoological or microbial usage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Register {
     Bot,
     Zoo,
@@ -109,7 +110,8 @@ pub struct Place {
 
 // ------------------------------------------------------------------ roots
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum Theme {
     Sea,
     Vent,
@@ -138,7 +140,8 @@ enum Theme {
     Hearth,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum Lang {
     Greek,
     Latin,
@@ -151,183 +154,185 @@ impl Lang {
             Lang::Latin => "Latin",
         }
     }
+
+    /// The default link vowel before a consonant.
+    fn link(self) -> &'static str {
+        match self {
+            Lang::Greek => "o",
+            Lang::Latin => "i",
+        }
+    }
 }
+
+use Register::{Bot, Micro, Zoo};
+use Theme::*;
 
 /// A combining form: `stem` + `link` vowel before a consonant
 /// ("melan" + "o" → "Melano-"), from the dictionary word `lemma`.
 struct Root {
-    stem: &'static str,
-    link: &'static str,
-    lemma: &'static str,
+    stem: String,
+    link: String,
+    lemma: String,
     lang: Lang,
-    gloss: &'static str,
+    gloss: String,
     theme: Theme,
 }
-
-const fn g(stem: &'static str, lemma: &'static str, gloss: &'static str, theme: Theme) -> Root {
-    Root { stem, link: "o", lemma, lang: Lang::Greek, gloss, theme }
-}
-const fn l(stem: &'static str, lemma: &'static str, gloss: &'static str, theme: Theme) -> Root {
-    Root { stem, link: "i", lemma, lang: Lang::Latin, gloss, theme }
-}
-
-use Theme::*;
-
-const ROOT_TABLE: &[Root] = &[
-    g("thalass", "thalassa", "sea", Sea),
-    g("pelag", "pelagos", "open sea", Sea),
-    g("hal", "hals", "brine", Sea),
-    l("mar", "mare", "sea", Sea),
-    g("bath", "bathos", "depth", Vent),
-    g("pyr", "pyr", "fire", Vent),
-    l("ign", "ignis", "fire", Hearth),
-    l("foc", "focus", "hearth", Hearth),
-    g("tephr", "tephra", "ash", Hearth),
-    g("anthrac", "anthrax", "charcoal", Hearth),
-    l("fum", "fumus", "smoke", Vent),
-    g("ge", "ge", "earth", Land),
-    g("chers", "chersos", "dry land", Land),
-    l("terr", "terra", "land", Land),
-    g("cry", "kryos", "frost", Cold),
-    g("psychr", "psychros", "cold", Cold),
-    g("chion", "chion", "snow", Cold),
-    l("frig", "frigus", "cold", Cold),
-    g("therm", "therme", "heat", Hot),
-    g("caum", "kauma", "burning heat", Hot),
-    l("cal", "calor", "heat", Hot),
-    g("xer", "xeros", "dry", Dry),
-    g("erem", "eremos", "desert", Dry),
-    g("psamm", "psammos", "sand", Dry),
-    g("heli", "helios", "sun", Light),
-    g("phot", "phos", "light", Light),
-    g("phae", "phaos", "daylight", Light),
-    l("sol", "sol", "sun", Light),
-    g("lith", "lithos", "stone", Rock),
-    g("petr", "petra", "rock", Rock),
-    g("chalc", "chalkos", "copper", Rock),
-    l("sax", "saxum", "rock", Rock),
-    g("phag", "phagein", "to eat", Eater),
-    g("troph", "trophe", "food", Eater),
-    g("bor", "bora", "fodder", Eater),
-    g("lyc", "lykos", "wolf", Hunter),
-    g("harpag", "harpage", "seizing", Hunter),
-    g("sarc", "sarx", "flesh", Hunter),
-    g("melan", "melas", "black", Dark),
-    g("scot", "skotos", "darkness", Dark),
-    l("nigr", "niger", "black", Dark),
-    g("leuc", "leukos", "white", Bright),
-    g("argyr", "argyros", "silver", Bright),
-    g("hyal", "hyalos", "glass", Bright),
-    l("alb", "albus", "white", Bright),
-    g("erythr", "erythros", "red", Red),
-    g("rhod", "rhodon", "rose", Red),
-    l("rubr", "ruber", "red", Red),
-    g("ochr", "ochros", "pale yellow", Pale),
-    g("chlor", "chloros", "pale green", Pale),
-    g("glauc", "glaukos", "blue-grey", Pale),
-    g("ostrac", "ostrakon", "shell", Shell),
-    g("conch", "konche", "mussel", Shell),
-    g("aspid", "aspis", "shield", Shell),
-    l("test", "testa", "shell", Shell),
-    g("rhiz", "rhiza", "root", Root),
-    l("radic", "radix", "root", Root),
-    g("dendr", "dendron", "tree", Wood),
-    g("xyl", "xylon", "wood", Wood),
-    g("hyl", "hyle", "forest", Wood),
-    l("lign", "lignum", "wood", Wood),
-    g("pter", "pteron", "wing", Wing),
-    g("anem", "anemos", "wind", Wing),
-    l("al", "ala", "wing", Wing),
-    g("oryct", "oryktes", "digger", Burrow),
-    g("chthon", "chthon", "the earth below", Burrow),
-    l("foss", "fossa", "ditch", Burrow),
-    g("cheir", "cheir", "hand", Hand),
-    g("techn", "techne", "craft", Hand),
-    l("fabr", "faber", "smith", Hand),
-    g("sperm", "sperma", "seed", Seed),
-    g("spor", "spora", "sowing", Seed),
-    g("carp", "karpos", "fruit", Seed),
-    l("semin", "semen", "seed", Seed),
-    g("hel", "helos", "marsh", Marsh),
-    g("limn", "limne", "pool", Marsh),
-    l("palud", "palus", "swamp", Marsh),
-    g("micr", "mikros", "small", Small),
-    g("nan", "nanos", "dwarf", Small),
-    g("lept", "leptos", "slender", Small),
-    g("strom", "stroma", "bed", Many),
-    g("plac", "plax", "plate", Many),
-    g("phyc", "phykos", "seaweed", Many),
-];
 
 /// A genus ending, with its gender and the stem families and orders are
 /// built on ("odon" → "odont-idae"). `reg` None suits any register;
 /// `needs` asks for a theme the founder must have.
 struct Ending {
-    word: &'static str,
+    word: String,
     gender: Gender,
-    lemma: &'static str,
+    lemma: String,
     lang: Lang,
-    gloss: &'static str,
-    stem: &'static str,
+    gloss: String,
+    stem: String,
     reg: Option<Register>,
     needs: Option<Theme>,
 }
 
-#[allow(clippy::too_many_arguments)]
-const fn e(
-    word: &'static str,
-    gender: Gender,
-    lemma: &'static str,
-    lang: Lang,
-    gloss: &'static str,
-    stem: &'static str,
-    reg: Option<Register>,
-    needs: Option<Theme>,
-) -> Ending {
-    Ending { word, gender, lemma, lang, gloss, stem, reg, needs }
+/// `data/roots.toml` as written. Lower-case names; an unknown name or
+/// field fails the load.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RootsFile {
+    root: Vec<RootRow>,
+    ending: Vec<EndingRow>,
+    form_root: Vec<FormRootRow>,
 }
 
-use Gender::{F, M, N};
-use Lang::{Greek as G, Latin as L};
-use Register::{Bot, Micro, Zoo};
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RootRow {
+    stem: String,
+    link: Option<String>,
+    lemma: String,
+    lang: Lang,
+    gloss: String,
+    theme: Theme,
+}
 
-const ENDINGS: &[Ending] = &[
-    e("coccus", M, "kokkos", G, "grain", "cocc", Some(Micro), None),
-    e("monas", F, "monas", G, "unit", "monad", Some(Micro), None),
-    e("bacter", M, "baktron", G, "rod", "bacter", Some(Micro), None),
-    e("thrix", F, "thrix", G, "hair", "trich", Some(Micro), None),
-    e("nema", N, "nema", G, "thread", "nemat", Some(Micro), None),
-    e("phyton", N, "phyton", G, "plant", "phyt", Some(Bot), None),
-    e("phyllum", N, "phyllon", G, "leaf", "phyll", Some(Bot), None),
-    e("rhiza", F, "rhiza", G, "root", "rhiz", Some(Bot), Some(Root)),
-    e("dendron", N, "dendron", G, "tree", "dendr", Some(Bot), Some(Wood)),
-    e("spermum", N, "sperma", G, "seed", "sperm", Some(Bot), Some(Seed)),
-    e("carpus", M, "karpos", G, "fruit", "carp", Some(Bot), Some(Seed)),
-    e("phycus", M, "phykos", G, "seaweed", "phyc", Some(Bot), Some(Sea)),
-    e("myces", M, "mykes", G, "fungus", "mycet", Some(Bot), Some(Eater)),
-    e("odon", M, "odous", G, "tooth", "odont", Some(Zoo), None),
-    e("therium", N, "therion", G, "beast", "theri", Some(Zoo), None),
-    e("zoon", N, "zoon", G, "animal", "zo", Some(Zoo), None),
-    e("saurus", M, "sauros", G, "lizard", "saur", Some(Zoo), Some(Land)),
-    e("pterus", M, "pteron", G, "wing", "pter", Some(Zoo), Some(Wing)),
-    e("pus", M, "pous", G, "foot", "pod", Some(Zoo), None),
-    e("cephalus", M, "kephale", G, "head", "cephal", Some(Zoo), None),
-    e("ichthys", M, "ichthys", G, "fish", "ichthy", Some(Zoo), Some(Sea)),
-    e("aspis", F, "aspis", G, "shield", "aspid", Some(Zoo), Some(Shell)),
-    e("concha", F, "concha", L, "shell", "conch", None, Some(Shell)),
-    e("soma", N, "soma", G, "body", "somat", None, None),
-    e("ella", F, "-ella", L, "little", "ell", None, None),
-    e("ia", F, "-ia", L, "thing of", "i", None, None),
-    e("opsis", F, "opsis", G, "look", "ops", None, None),
-    e("ites", M, "-ites", G, "one of", "it", None, None),
-    e("ina", F, "-ina", L, "like", "in", None, None),
-];
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndingRow {
+    word: String,
+    gender: GenderName,
+    lemma: String,
+    lang: Lang,
+    gloss: String,
+    stem: String,
+    register: Option<Register>,
+    needs: Option<Theme>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormRootRow {
+    prefix: String,
+}
+
+/// `Gender`'s file names. `Gender` itself is saved with lineages as
+/// "M"/"F"/"N", so its serde names stay as they are.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GenderName {
+    M,
+    F,
+    N,
+}
+
+struct Parts {
+    roots: Vec<Root>,
+    endings: Vec<Ending>,
+    form_roots: Vec<String>,
+}
+
+/// Parse `data/roots.toml` text into name parts.
+fn parse_parts(text: &str) -> Result<Parts, toml::de::Error> {
+    let file: RootsFile = toml::from_str(text)?;
+    let roots = file
+        .root
+        .into_iter()
+        .map(|r| Root {
+            link: r.link.unwrap_or_else(|| r.lang.link().to_string()),
+            stem: r.stem,
+            lemma: r.lemma,
+            lang: r.lang,
+            gloss: r.gloss,
+            theme: r.theme,
+        })
+        .collect();
+    let endings = file
+        .ending
+        .into_iter()
+        .map(|e| Ending {
+            word: e.word,
+            gender: match e.gender {
+                GenderName::M => Gender::M,
+                GenderName::F => Gender::F,
+                GenderName::N => Gender::N,
+            },
+            lemma: e.lemma,
+            lang: e.lang,
+            gloss: e.gloss,
+            stem: e.stem,
+            reg: e.register,
+            needs: e.needs,
+        })
+        .collect();
+    Ok(Parts { roots, endings, form_roots: file.form_root.into_iter().map(|f| f.prefix).collect() })
+}
+
+/// The name parts, parsed once. Order matters: `style` hashes each part's
+/// position, so the file only ever grows at the end of each array.
+fn parts() -> &'static Parts {
+    static PARTS: OnceLock<Parts> = OnceLock::new();
+    PARTS.get_or_init(|| parse_parts(include_str!("../data/roots.toml")).expect("data/roots.toml parses"))
+}
+
+fn roots() -> &'static [Root] {
+    &parts().roots
+}
+
+fn endings() -> &'static [Ending] {
+    &parts().endings
+}
 
 /// Greek roots for body-plan attractors ("spiromorph").
-const FORM_ROOTS: &[&str] = &[
-    "spiro", "actino", "clado", "cyclo", "disco", "cteno", "platy", "dolicho", "sphaero", "cyrto", "astero",
-    "helico",
-];
+fn form_roots() -> &'static [String] {
+    &parts().form_roots
+}
+
+/// Check `data/roots.toml`-style text: it parses, every part is non-empty,
+/// and no root, ending or prefix repeats. Returns (roots, endings, form
+/// roots) counts. For tests and tools.
+pub fn check_roots(text: &str) -> Result<(usize, usize, usize), String> {
+    let p = parse_parts(text).map_err(|e| e.to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    for r in &p.roots {
+        if r.stem.is_empty() || r.lemma.is_empty() || r.gloss.is_empty() {
+            return Err(format!("root {:?} has an empty field", r.stem));
+        }
+        if !seen.insert(("root", r.stem.clone(), r.lang.name())) {
+            return Err(format!("root {:?} ({}) repeats", r.stem, r.lang.name()));
+        }
+    }
+    for e in &p.endings {
+        if e.word.is_empty() || e.lemma.is_empty() || e.gloss.is_empty() || e.stem.is_empty() {
+            return Err(format!("ending {:?} has an empty field", e.word));
+        }
+        if !seen.insert(("ending", e.word.clone(), "")) {
+            return Err(format!("ending {:?} repeats", e.word));
+        }
+    }
+    for f in &p.form_roots {
+        if f.is_empty() || !seen.insert(("form_root", f.clone(), "")) {
+            return Err(format!("form root {f:?} is empty or repeats"));
+        }
+    }
+    Ok((p.roots.len(), p.endings.len(), p.form_roots.len()))
+}
 
 // ------------------------------------------------------------- helpers
 
@@ -511,7 +516,7 @@ pub fn genus(v: &View, key: Option<usize>, style_seed: u64, coined: Option<Strin
     let sq: Vec<(Theme, f64)> = th.iter().map(|&(t, w)| (t, w * w)).collect();
     let t1 = pick(rng, &sq).unwrap_or(Sea);
     let roots_for = |t: Theme| -> Vec<(usize, f64)> {
-        ROOT_TABLE.iter().enumerate().filter(|(_, r)| r.theme == t).map(|(i, _)| (i, style(style_seed, SALT_ROOT, i))).collect()
+        roots().iter().enumerate().filter(|(_, r)| r.theme == t).map(|(i, _)| (i, style(style_seed, SALT_ROOT, i))).collect()
     };
     let r1 = pick_styled(rng, &roots_for(t1)).unwrap_or(0);
     let mut parts: Vec<usize> = vec![r1];
@@ -520,7 +525,7 @@ pub fn genus(v: &View, key: Option<usize>, style_seed: u64, coined: Option<Strin
         // Two short roots read well; two long ones make a mouthful.
         if let Some(t2) = pick(rng, &rest)
             && let Some(r2) = pick_styled(rng, &roots_for(t2))
-            && ROOT_TABLE[r1].stem.len() + ROOT_TABLE[r2].stem.len() <= 9
+            && roots()[r1].stem.len() + roots()[r2].stem.len() <= 9
         {
             parts.push(r2);
         }
@@ -528,32 +533,32 @@ pub fn genus(v: &View, key: Option<usize>, style_seed: u64, coined: Option<Strin
     // Endings: the register's own, then any-register ones; those needing a
     // theme only when the founder has it, and never echoing a root.
     let has = |t: Theme| th.iter().any(|x| x.0 == t && x.1 >= 0.3);
-    let ends: Vec<(usize, f64)> = ENDINGS
+    let ends: Vec<(usize, f64)> = endings()
         .iter()
         .enumerate()
         .filter(|(_, en)| en.needs.is_none_or(has))
-        .filter(|(_, en)| parts.iter().all(|&p| ROOT_TABLE[p].stem != en.stem))
+        .filter(|(_, en)| parts.iter().all(|&p| roots()[p].stem != en.stem))
         .map(|(i, en)| {
             let fit = match en.reg {
                 Some(r) if r == reg => 1.0,
                 Some(_) => 0.0,
                 None => 0.5,
             };
-            let theme_bonus = if en.needs.is_some_and(|t| parts.iter().all(|&p| ROOT_TABLE[p].theme != t)) { 2.0 } else { 1.0 };
+            let theme_bonus = if en.needs.is_some_and(|t| parts.iter().all(|&p| roots()[p].theme != t)) { 2.0 } else { 1.0 };
             (i, fit * theme_bonus * style(style_seed, SALT_END, i))
         })
         .collect();
-    let en = &ENDINGS[pick_styled(rng, &ends).unwrap_or(ENDINGS.len() - 1)];
+    let en = &endings()[pick_styled(rng, &ends).unwrap_or(endings().len() - 1)];
     let reg = en.reg.unwrap_or(reg);
     // Keep genus names to about 14 letters: drop the second root if needed.
-    if parts.len() == 2 && parts.iter().map(|&p| ROOT_TABLE[p].stem.len() + 1).sum::<usize>() + en.word.len() > 14 {
+    if parts.len() == 2 && parts.iter().map(|&p| roots()[p].stem.len() + 1).sum::<usize>() + en.word.len() > 14 {
         parts.truncate(1);
     }
 
     // Prefix pieces as (stem, link), with the coined root in place of one.
-    let mut pieces: Vec<(String, &str)> = parts.iter().map(|&p| (ROOT_TABLE[p].stem.to_string(), ROOT_TABLE[p].link)).collect();
+    let mut pieces: Vec<(String, &str)> = parts.iter().map(|&p| (roots()[p].stem.to_string(), roots()[p].link.as_str())).collect();
     let mut etym: Vec<String> =
-        parts.iter().map(|&p| format!("{} {} '{}'", ROOT_TABLE[p].lang.name(), ROOT_TABLE[p].lemma, ROOT_TABLE[p].gloss)).collect();
+        parts.iter().map(|&p| format!("{} {} '{}'", roots()[p].lang.name(), roots()[p].lemma, roots()[p].gloss)).collect();
     if let Some(c) = coined.filter(|c| !c.is_empty()) {
         let i = if pieces.len() == 2 { 1 } else { 0 };
         let link = if c.ends_with(['a', 'e', 'i', 'o', 'u', 'y']) { "" } else { "o" };
@@ -576,8 +581,8 @@ pub fn genus(v: &View, key: Option<usize>, style_seed: u64, coined: Option<Strin
         }
         s
     };
-    let genus = capitalize(&(join(en.word) + en.word));
-    let base = join(en.stem) + en.stem;
+    let genus = capitalize(&(join(&en.word) + &en.word));
+    let base = join(&en.stem) + &en.stem;
     let family = capitalize(&(base.clone() + if reg == Zoo { "idae" } else { "aceae" }));
     let order_end = match reg {
         Zoo if style(style_seed, SALT_ORDER, 0) > 1.0 => "iformes",
@@ -598,17 +603,17 @@ pub fn genus(v: &View, key: Option<usize>, style_seed: u64, coined: Option<Strin
 
 /// A body-plan name from Greek ("spiromorph"), avoiding `taken`.
 pub fn form_name(form: [f64; 4], taken: &[String], rng: &mut Rng) -> String {
-    let n = FORM_ROOTS.len();
+    let n = form_roots().len();
     let centre = ((form[0] + 1.0) * 0.5 * n as f64).clamp(0.0, n as f64 - 1.0);
     let options: Vec<(usize, f64)> = (0..n)
-        .filter(|&i| !taken.iter().any(|t| t.starts_with(FORM_ROOTS[i])))
+        .filter(|&i| !taken.iter().any(|t| t.starts_with(form_roots()[i].as_str())))
         .map(|i| {
             let d = (i as f64 - centre) / 3.0;
             (i, (-d * d).exp_d())
         })
         .collect();
     let i = pick(rng, &options).unwrap_or(rng.below(n));
-    format!("{}morph", FORM_ROOTS[i])
+    format!("{}morph", form_roots()[i])
 }
 
 // ---------------------------------------------------------------- eras
@@ -628,7 +633,7 @@ pub fn era(v: Option<&View>, taken: &[String], style_seed: u64) -> (String, Stri
         _ => Some(x),
     });
     let theme = top.map_or(Sea, |t| t.0);
-    let root = ROOT_TABLE
+    let root = roots()
         .iter()
         .enumerate()
         .filter(|(_, r)| r.theme == theme)
@@ -640,7 +645,7 @@ pub fn era(v: Option<&View>, taken: &[String], style_seed: u64) -> (String, Stri
             }
         })
         .map_or(0, |b| b.0);
-    let r = &ROOT_TABLE[root];
+    let r = &roots()[root];
     let reg = registers(v);
     let (suffix, gloss) = if reg[2] >= reg[0].max(reg[1]) {
         ("biotic", "Greek bios 'life'")

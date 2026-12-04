@@ -1,0 +1,906 @@
+# Name parts for genus, class, family, order, era and body-plan names
+# (src/names.rs). Moved here from Rust literals in data-tables plan step D;
+# tests/roots.rs checks the schema and pins the names they produce.
+#
+# ORDER MATTERS. Each world's liking for a part is hashed from its position
+# (`style` in names.rs), and names are saved with lineages, so append new
+# entries at the end of their array; never reorder, insert or delete.
+#
+# [[root]]       A combining form: `stem` + `link` vowel ("melan" + "o" →
+#                "Melano-"), from the dictionary word `lemma`.
+#   lang         greek | latin. `link` defaults to "o" for Greek, "i" for Latin.
+#   theme        The founder trait the root names; one of the themes in
+#                names.rs (sea, vent, land, cold, hot, dry, light, rock,
+#                eater, hunter, dark, bright, red, pale, shell, root, wood,
+#                wing, burrow, hand, seed, marsh, small, many).
+# [[ending]]     A genus ending with its grammatical gender (m | f | n) and
+#                the `stem` families and orders are built on ("odon" →
+#                "Odontidae").
+#   register     bot | zoo | micro; omitted suits any register.
+#   needs        A theme the founder must have for the ending to be likely.
+# [[form_root]]  A Greek prefix for body-plan names ("spiro" → "spiromorph"),
+#                in order along the first body-plan axis.
+#
+# Glosses are written for this file. See data/README.md for provenance.
+
+[[root]]
+stem = "thalass"
+lemma = "thalassa"
+lang = "greek"
+gloss = "sea"
+theme = "sea"
+
+[[root]]
+stem = "pelag"
+lemma = "pelagos"
+lang = "greek"
+gloss = "open sea"
+theme = "sea"
+
+[[root]]
+stem = "hal"
+lemma = "hals"
+lang = "greek"
+gloss = "brine"
+theme = "sea"
+
+[[root]]
+stem = "mar"
+lemma = "mare"
+lang = "latin"
+gloss = "sea"
+theme = "sea"
+
+[[root]]
+stem = "bath"
+lemma = "bathos"
+lang = "greek"
+gloss = "depth"
+theme = "vent"
+
+[[root]]
+stem = "pyr"
+lemma = "pyr"
+lang = "greek"
+gloss = "fire"
+theme = "vent"
+
+[[root]]
+stem = "ign"
+lemma = "ignis"
+lang = "latin"
+gloss = "fire"
+theme = "hearth"
+
+[[root]]
+stem = "foc"
+lemma = "focus"
+lang = "latin"
+gloss = "hearth"
+theme = "hearth"
+
+[[root]]
+stem = "tephr"
+lemma = "tephra"
+lang = "greek"
+gloss = "ash"
+theme = "hearth"
+
+[[root]]
+stem = "anthrac"
+lemma = "anthrax"
+lang = "greek"
+gloss = "charcoal"
+theme = "hearth"
+
+[[root]]
+stem = "fum"
+lemma = "fumus"
+lang = "latin"
+gloss = "smoke"
+theme = "vent"
+
+[[root]]
+stem = "ge"
+lemma = "ge"
+lang = "greek"
+gloss = "earth"
+theme = "land"
+
+[[root]]
+stem = "chers"
+lemma = "chersos"
+lang = "greek"
+gloss = "dry land"
+theme = "land"
+
+[[root]]
+stem = "terr"
+lemma = "terra"
+lang = "latin"
+gloss = "land"
+theme = "land"
+
+[[root]]
+stem = "cry"
+lemma = "kryos"
+lang = "greek"
+gloss = "frost"
+theme = "cold"
+
+[[root]]
+stem = "psychr"
+lemma = "psychros"
+lang = "greek"
+gloss = "cold"
+theme = "cold"
+
+[[root]]
+stem = "chion"
+lemma = "chion"
+lang = "greek"
+gloss = "snow"
+theme = "cold"
+
+[[root]]
+stem = "frig"
+lemma = "frigus"
+lang = "latin"
+gloss = "cold"
+theme = "cold"
+
+[[root]]
+stem = "therm"
+lemma = "therme"
+lang = "greek"
+gloss = "heat"
+theme = "hot"
+
+[[root]]
+stem = "caum"
+lemma = "kauma"
+lang = "greek"
+gloss = "burning heat"
+theme = "hot"
+
+[[root]]
+stem = "cal"
+lemma = "calor"
+lang = "latin"
+gloss = "heat"
+theme = "hot"
+
+[[root]]
+stem = "xer"
+lemma = "xeros"
+lang = "greek"
+gloss = "dry"
+theme = "dry"
+
+[[root]]
+stem = "erem"
+lemma = "eremos"
+lang = "greek"
+gloss = "desert"
+theme = "dry"
+
+[[root]]
+stem = "psamm"
+lemma = "psammos"
+lang = "greek"
+gloss = "sand"
+theme = "dry"
+
+[[root]]
+stem = "heli"
+lemma = "helios"
+lang = "greek"
+gloss = "sun"
+theme = "light"
+
+[[root]]
+stem = "phot"
+lemma = "phos"
+lang = "greek"
+gloss = "light"
+theme = "light"
+
+[[root]]
+stem = "phae"
+lemma = "phaos"
+lang = "greek"
+gloss = "daylight"
+theme = "light"
+
+[[root]]
+stem = "sol"
+lemma = "sol"
+lang = "latin"
+gloss = "sun"
+theme = "light"
+
+[[root]]
+stem = "lith"
+lemma = "lithos"
+lang = "greek"
+gloss = "stone"
+theme = "rock"
+
+[[root]]
+stem = "petr"
+lemma = "petra"
+lang = "greek"
+gloss = "rock"
+theme = "rock"
+
+[[root]]
+stem = "chalc"
+lemma = "chalkos"
+lang = "greek"
+gloss = "copper"
+theme = "rock"
+
+[[root]]
+stem = "sax"
+lemma = "saxum"
+lang = "latin"
+gloss = "rock"
+theme = "rock"
+
+[[root]]
+stem = "phag"
+lemma = "phagein"
+lang = "greek"
+gloss = "to eat"
+theme = "eater"
+
+[[root]]
+stem = "troph"
+lemma = "trophe"
+lang = "greek"
+gloss = "food"
+theme = "eater"
+
+[[root]]
+stem = "bor"
+lemma = "bora"
+lang = "greek"
+gloss = "fodder"
+theme = "eater"
+
+[[root]]
+stem = "lyc"
+lemma = "lykos"
+lang = "greek"
+gloss = "wolf"
+theme = "hunter"
+
+[[root]]
+stem = "harpag"
+lemma = "harpage"
+lang = "greek"
+gloss = "seizing"
+theme = "hunter"
+
+[[root]]
+stem = "sarc"
+lemma = "sarx"
+lang = "greek"
+gloss = "flesh"
+theme = "hunter"
+
+[[root]]
+stem = "melan"
+lemma = "melas"
+lang = "greek"
+gloss = "black"
+theme = "dark"
+
+[[root]]
+stem = "scot"
+lemma = "skotos"
+lang = "greek"
+gloss = "darkness"
+theme = "dark"
+
+[[root]]
+stem = "nigr"
+lemma = "niger"
+lang = "latin"
+gloss = "black"
+theme = "dark"
+
+[[root]]
+stem = "leuc"
+lemma = "leukos"
+lang = "greek"
+gloss = "white"
+theme = "bright"
+
+[[root]]
+stem = "argyr"
+lemma = "argyros"
+lang = "greek"
+gloss = "silver"
+theme = "bright"
+
+[[root]]
+stem = "hyal"
+lemma = "hyalos"
+lang = "greek"
+gloss = "glass"
+theme = "bright"
+
+[[root]]
+stem = "alb"
+lemma = "albus"
+lang = "latin"
+gloss = "white"
+theme = "bright"
+
+[[root]]
+stem = "erythr"
+lemma = "erythros"
+lang = "greek"
+gloss = "red"
+theme = "red"
+
+[[root]]
+stem = "rhod"
+lemma = "rhodon"
+lang = "greek"
+gloss = "rose"
+theme = "red"
+
+[[root]]
+stem = "rubr"
+lemma = "ruber"
+lang = "latin"
+gloss = "red"
+theme = "red"
+
+[[root]]
+stem = "ochr"
+lemma = "ochros"
+lang = "greek"
+gloss = "pale yellow"
+theme = "pale"
+
+[[root]]
+stem = "chlor"
+lemma = "chloros"
+lang = "greek"
+gloss = "pale green"
+theme = "pale"
+
+[[root]]
+stem = "glauc"
+lemma = "glaukos"
+lang = "greek"
+gloss = "blue-grey"
+theme = "pale"
+
+[[root]]
+stem = "ostrac"
+lemma = "ostrakon"
+lang = "greek"
+gloss = "shell"
+theme = "shell"
+
+[[root]]
+stem = "conch"
+lemma = "konche"
+lang = "greek"
+gloss = "mussel"
+theme = "shell"
+
+[[root]]
+stem = "aspid"
+lemma = "aspis"
+lang = "greek"
+gloss = "shield"
+theme = "shell"
+
+[[root]]
+stem = "test"
+lemma = "testa"
+lang = "latin"
+gloss = "shell"
+theme = "shell"
+
+[[root]]
+stem = "rhiz"
+lemma = "rhiza"
+lang = "greek"
+gloss = "root"
+theme = "root"
+
+[[root]]
+stem = "radic"
+lemma = "radix"
+lang = "latin"
+gloss = "root"
+theme = "root"
+
+[[root]]
+stem = "dendr"
+lemma = "dendron"
+lang = "greek"
+gloss = "tree"
+theme = "wood"
+
+[[root]]
+stem = "xyl"
+lemma = "xylon"
+lang = "greek"
+gloss = "wood"
+theme = "wood"
+
+[[root]]
+stem = "hyl"
+lemma = "hyle"
+lang = "greek"
+gloss = "forest"
+theme = "wood"
+
+[[root]]
+stem = "lign"
+lemma = "lignum"
+lang = "latin"
+gloss = "wood"
+theme = "wood"
+
+[[root]]
+stem = "pter"
+lemma = "pteron"
+lang = "greek"
+gloss = "wing"
+theme = "wing"
+
+[[root]]
+stem = "anem"
+lemma = "anemos"
+lang = "greek"
+gloss = "wind"
+theme = "wing"
+
+[[root]]
+stem = "al"
+lemma = "ala"
+lang = "latin"
+gloss = "wing"
+theme = "wing"
+
+[[root]]
+stem = "oryct"
+lemma = "oryktes"
+lang = "greek"
+gloss = "digger"
+theme = "burrow"
+
+[[root]]
+stem = "chthon"
+lemma = "chthon"
+lang = "greek"
+gloss = "the earth below"
+theme = "burrow"
+
+[[root]]
+stem = "foss"
+lemma = "fossa"
+lang = "latin"
+gloss = "ditch"
+theme = "burrow"
+
+[[root]]
+stem = "cheir"
+lemma = "cheir"
+lang = "greek"
+gloss = "hand"
+theme = "hand"
+
+[[root]]
+stem = "techn"
+lemma = "techne"
+lang = "greek"
+gloss = "craft"
+theme = "hand"
+
+[[root]]
+stem = "fabr"
+lemma = "faber"
+lang = "latin"
+gloss = "smith"
+theme = "hand"
+
+[[root]]
+stem = "sperm"
+lemma = "sperma"
+lang = "greek"
+gloss = "seed"
+theme = "seed"
+
+[[root]]
+stem = "spor"
+lemma = "spora"
+lang = "greek"
+gloss = "sowing"
+theme = "seed"
+
+[[root]]
+stem = "carp"
+lemma = "karpos"
+lang = "greek"
+gloss = "fruit"
+theme = "seed"
+
+[[root]]
+stem = "semin"
+lemma = "semen"
+lang = "latin"
+gloss = "seed"
+theme = "seed"
+
+[[root]]
+stem = "hel"
+lemma = "helos"
+lang = "greek"
+gloss = "marsh"
+theme = "marsh"
+
+[[root]]
+stem = "limn"
+lemma = "limne"
+lang = "greek"
+gloss = "pool"
+theme = "marsh"
+
+[[root]]
+stem = "palud"
+lemma = "palus"
+lang = "latin"
+gloss = "swamp"
+theme = "marsh"
+
+[[root]]
+stem = "micr"
+lemma = "mikros"
+lang = "greek"
+gloss = "small"
+theme = "small"
+
+[[root]]
+stem = "nan"
+lemma = "nanos"
+lang = "greek"
+gloss = "dwarf"
+theme = "small"
+
+[[root]]
+stem = "lept"
+lemma = "leptos"
+lang = "greek"
+gloss = "slender"
+theme = "small"
+
+[[root]]
+stem = "strom"
+lemma = "stroma"
+lang = "greek"
+gloss = "bed"
+theme = "many"
+
+[[root]]
+stem = "plac"
+lemma = "plax"
+lang = "greek"
+gloss = "plate"
+theme = "many"
+
+[[root]]
+stem = "phyc"
+lemma = "phykos"
+lang = "greek"
+gloss = "seaweed"
+theme = "many"
+
+[[ending]]
+word = "coccus"
+gender = "m"
+lemma = "kokkos"
+lang = "greek"
+gloss = "grain"
+stem = "cocc"
+register = "micro"
+
+[[ending]]
+word = "monas"
+gender = "f"
+lemma = "monas"
+lang = "greek"
+gloss = "unit"
+stem = "monad"
+register = "micro"
+
+[[ending]]
+word = "bacter"
+gender = "m"
+lemma = "baktron"
+lang = "greek"
+gloss = "rod"
+stem = "bacter"
+register = "micro"
+
+[[ending]]
+word = "thrix"
+gender = "f"
+lemma = "thrix"
+lang = "greek"
+gloss = "hair"
+stem = "trich"
+register = "micro"
+
+[[ending]]
+word = "nema"
+gender = "n"
+lemma = "nema"
+lang = "greek"
+gloss = "thread"
+stem = "nemat"
+register = "micro"
+
+[[ending]]
+word = "phyton"
+gender = "n"
+lemma = "phyton"
+lang = "greek"
+gloss = "plant"
+stem = "phyt"
+register = "bot"
+
+[[ending]]
+word = "phyllum"
+gender = "n"
+lemma = "phyllon"
+lang = "greek"
+gloss = "leaf"
+stem = "phyll"
+register = "bot"
+
+[[ending]]
+word = "rhiza"
+gender = "f"
+lemma = "rhiza"
+lang = "greek"
+gloss = "root"
+stem = "rhiz"
+register = "bot"
+needs = "root"
+
+[[ending]]
+word = "dendron"
+gender = "n"
+lemma = "dendron"
+lang = "greek"
+gloss = "tree"
+stem = "dendr"
+register = "bot"
+needs = "wood"
+
+[[ending]]
+word = "spermum"
+gender = "n"
+lemma = "sperma"
+lang = "greek"
+gloss = "seed"
+stem = "sperm"
+register = "bot"
+needs = "seed"
+
+[[ending]]
+word = "carpus"
+gender = "m"
+lemma = "karpos"
+lang = "greek"
+gloss = "fruit"
+stem = "carp"
+register = "bot"
+needs = "seed"
+
+[[ending]]
+word = "phycus"
+gender = "m"
+lemma = "phykos"
+lang = "greek"
+gloss = "seaweed"
+stem = "phyc"
+register = "bot"
+needs = "sea"
+
+[[ending]]
+word = "myces"
+gender = "m"
+lemma = "mykes"
+lang = "greek"
+gloss = "fungus"
+stem = "mycet"
+register = "bot"
+needs = "eater"
+
+[[ending]]
+word = "odon"
+gender = "m"
+lemma = "odous"
+lang = "greek"
+gloss = "tooth"
+stem = "odont"
+register = "zoo"
+
+[[ending]]
+word = "therium"
+gender = "n"
+lemma = "therion"
+lang = "greek"
+gloss = "beast"
+stem = "theri"
+register = "zoo"
+
+[[ending]]
+word = "zoon"
+gender = "n"
+lemma = "zoon"
+lang = "greek"
+gloss = "animal"
+stem = "zo"
+register = "zoo"
+
+[[ending]]
+word = "saurus"
+gender = "m"
+lemma = "sauros"
+lang = "greek"
+gloss = "lizard"
+stem = "saur"
+register = "zoo"
+needs = "land"
+
+[[ending]]
+word = "pterus"
+gender = "m"
+lemma = "pteron"
+lang = "greek"
+gloss = "wing"
+stem = "pter"
+register = "zoo"
+needs = "wing"
+
+[[ending]]
+word = "pus"
+gender = "m"
+lemma = "pous"
+lang = "greek"
+gloss = "foot"
+stem = "pod"
+register = "zoo"
+
+[[ending]]
+word = "cephalus"
+gender = "m"
+lemma = "kephale"
+lang = "greek"
+gloss = "head"
+stem = "cephal"
+register = "zoo"
+
+[[ending]]
+word = "ichthys"
+gender = "m"
+lemma = "ichthys"
+lang = "greek"
+gloss = "fish"
+stem = "ichthy"
+register = "zoo"
+needs = "sea"
+
+[[ending]]
+word = "aspis"
+gender = "f"
+lemma = "aspis"
+lang = "greek"
+gloss = "shield"
+stem = "aspid"
+register = "zoo"
+needs = "shell"
+
+[[ending]]
+word = "concha"
+gender = "f"
+lemma = "concha"
+lang = "latin"
+gloss = "shell"
+stem = "conch"
+needs = "shell"
+
+[[ending]]
+word = "soma"
+gender = "n"
+lemma = "soma"
+lang = "greek"
+gloss = "body"
+stem = "somat"
+
+[[ending]]
+word = "ella"
+gender = "f"
+lemma = "-ella"
+lang = "latin"
+gloss = "little"
+stem = "ell"
+
+[[ending]]
+word = "ia"
+gender = "f"
+lemma = "-ia"
+lang = "latin"
+gloss = "thing of"
+stem = "i"
+
+[[ending]]
+word = "opsis"
+gender = "f"
+lemma = "opsis"
+lang = "greek"
+gloss = "look"
+stem = "ops"
+
+[[ending]]
+word = "ites"
+gender = "m"
+lemma = "-ites"
+lang = "greek"
+gloss = "one of"
+stem = "it"
+
+[[ending]]
+word = "ina"
+gender = "f"
+lemma = "-ina"
+lang = "latin"
+gloss = "like"
+stem = "in"
+
+[[form_root]]
+prefix = "spiro"
+
+[[form_root]]
+prefix = "actino"
+
+[[form_root]]
+prefix = "clado"
+
+[[form_root]]
+prefix = "cyclo"
+
+[[form_root]]
+prefix = "disco"
+
+[[form_root]]
+prefix = "cteno"
+
+[[form_root]]
+prefix = "platy"
+
+[[form_root]]
+prefix = "dolicho"
+
+[[form_root]]
+prefix = "sphaero"
+
+[[form_root]]
+prefix = "cyrto"
+
+[[form_root]]
+prefix = "astero"
+
+[[form_root]]
+prefix = "helico"
