@@ -138,7 +138,8 @@ pub struct GlobeUniform {
     /// x terrain layer, y bump strength, z colour detail, w noise seed.
     pub params: Vec4,
     /// x simulation cell spacing (planet radii), y glow brightness, z 1 with
-    /// a real sun (glow shows on the night side).
+    /// a real sun (glow shows on the night side), w sub-cell detail's share
+    /// of the relief scale (`camera::detail_share`).
     pub detail: Vec4,
     /// Keyframe slots j − 2 … j + 1 in the cell buffer, and their weights
     /// (see `smooth.rs`).
@@ -250,13 +251,18 @@ pub fn update_globe_material(
     latest: Res<crate::ui::Latest>,
     globe: Option<Res<Globe>>,
     map: Res<crate::mapview::MapView>,
+    orbit: Res<crate::camera::Orbit>,
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
+    let ambient = if day.on { 0.025 } else { crate::camera::lit_ambient(&orbit) };
+    let share = globe.as_ref().map_or(1.0, |g| crate::camera::detail_share(g.shown_exaggeration, &orbit));
     let spacing = globe.as_ref().map(|g| g.topology.mean_spacing() as f32);
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
     for (_, m) in materials.iter_mut() {
         m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
-        m.data.camera = cam.translation.extend(if day.on { 0.025 } else { 0.3 });
+        m.data.camera = cam.translation.extend(ambient);
+        // w: sub-cell detail's share of the relief scale (camera.rs).
+        m.data.detail.w = share;
         m.data.params.x = if terrain { 1.0 } else { 0.0 };
         // Volcanic glow: brightness (above 1 so the hottest spots bloom),
         // and whether there is a real night side to show it on.

@@ -180,6 +180,10 @@ fn vertex(v: Vertex) -> VertexOutput {
     // (patchview.rs, `globe_start_height`).
     land *= smoothstep(0.5, 0.5 + 0.5 * COAST_EASE_M / 6000.0, code);
 
+    // Sub-cell detail (near field, patch) at its share of the relief scale
+    // (detail.w; camera.rs `detail_share`): the cells' heights carry the
+    // full scale, finer shapes less of it close to the ground.
+    let fine = select(1.0, g.detail.w, g.detail.w > 0.0);
     // Near-field terrain: the fractal detail on land, eased in from the
     // coast so the shore stays where the cells put it.
     @if(NEAR_FIELD) {
@@ -187,8 +191,8 @@ fn vertex(v: Vertex) -> VertexOutput {
         let e0 = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up0) + vec3<f32>(1e-5, 0.0, 0.0));
         let n0 = cross(up0, e0);
         let on_land = smoothstep(0.0, 40.0, land);
-        land += v.detail.x * on_land;
-        grad += (e0 * v.detail.y + n0 * v.detail.z) * on_land;
+        land += v.detail.x * on_land * fine;
+        grad += (e0 * v.detail.y + n0 * v.detail.z) * on_land * fine;
     }
     // The focus patch: its relief over the same blend, the same way.
     // Smoothed to about the near field's own resolution (near.x, its finest
@@ -203,8 +207,8 @@ fn vertex(v: Vertex) -> VertexOutput {
         let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, 0.87, rim));
         let r = relief_at(v.uv, lod);
         let on_land = smoothstep(0.0, 40.0, land);
-        land += r.x * on_land;
-        grad += r.yzw * on_land;
+        land += r.x * on_land * fine;
+        grad += r.yzw * on_land * fine;
     }
 
     let k = g.relief.x;

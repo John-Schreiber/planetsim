@@ -553,8 +553,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // gradient along two tangents (analytic, from the same fbm call).
         // Flat on the map with its relief off (relief.z, Shift+M).
         // On the near field (near.w < 0) real geometry carries the relief,
-        // so the pixel bump keeps only a share of its strength there.
-        let rough = (0.25 + 1.75 * height + 1.5 * rock + 0.6 * in.ground_d.y) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.4, g.near.w < 0.0);
+        // so the pixel bump keeps only a share of its strength there (more
+        // than before, now that close-up relief stays exaggerated and the
+        // low sun wants the fine shading).
+        let rough = (0.25 + 1.75 * height + 1.5 * rock + 0.6 * in.ground_d.y) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.7, g.near.w < 0.0);
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
         // The terrain recipe (word D): ridge, rockiness, age, erosion.
