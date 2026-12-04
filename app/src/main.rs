@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use sim::render::Layer;
 
+mod bench;
 mod camera;
 mod effects;
 mod fauna;
@@ -203,6 +204,8 @@ fn main() {
         .add_systems(Update, (search::update_search, guide::update_stamp, guide::draw_range, guide::update_event_links))
         .add_plugins(windows::WindowsPlugin)
         .add_plugins(theme::ThemePlugin)
+        // GPU time per render pass (timestamp queries), for the bench only.
+        .add_plugins(bench::DiagnosticsPlugin)
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
@@ -222,7 +225,7 @@ fn main() {
                 mapview::update_map,
                 orbit_camera,
                 pick::update_cursor,
-                (interact::interact_controls, inspect::inspect_controls, interact::demo).chain(),
+                (interact::interact_controls, inspect::inspect_controls, interact::demo, bench::run).chain(),
                 apply_frame,
                 reshape_globe,
                 effects::update_atmosphere,
