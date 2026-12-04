@@ -9,6 +9,8 @@
 //!   U (hold)   raise the ground under the cursor (Shift: lower it)
 //!   G          start a mantle plume (hotspot) under the cursor
 //!   X (hold)   cull: thin out life under the cursor
+//!   E          set the land under the brush alight: plants burn where the
+//!              air holds enough oxygen and the country is dry enough
 //!   J          carry life: pick up the species most abundant under the
 //!              cursor, then J again to plant it somewhere else (Shift+J
 //!              puts it down); the place decides whether it takes
@@ -61,7 +63,8 @@ pub(crate) fn price(a: &rules::Action) -> Option<f64> {
             *at = std::time::Instant::now();
             r.reload_if_changed();
         }
-        r.cost(a)
+        let w = crate::simthread::RULES_WORLD.lock().map(|w| *w).unwrap_or_default();
+        r.cost(a, &w)
     })
 }
 /// Share of life the cull brush removes per second at its centre.
@@ -77,11 +80,12 @@ pub(crate) enum Tool {
     Lower,
     Plume,
     Cull,
+    Ignite,
     Carry,
 }
 
 impl Tool {
-    const ALL: [Tool; 8] = [Tool::Impact, Tool::Comet, Tool::Shower, Tool::Raise, Tool::Lower, Tool::Plume, Tool::Cull, Tool::Carry];
+    const ALL: [Tool; 9] = [Tool::Impact, Tool::Comet, Tool::Shower, Tool::Raise, Tool::Lower, Tool::Plume, Tool::Cull, Tool::Ignite, Tool::Carry];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -92,6 +96,7 @@ impl Tool {
             Tool::Lower => "lower ground",
             Tool::Plume => "mantle plume",
             Tool::Cull => "cull life",
+            Tool::Ignite => "wildfire",
             Tool::Carry => "carry life",
         }
     }
@@ -107,6 +112,7 @@ impl Tool {
             Tool::Lower => ("lower", state.brush_km as f64, -BRUSH_RATE_M_S),
             Tool::Plume => ("plume", 0.0, PLUME_STRENGTH),
             Tool::Cull => ("cull", state.brush_km as f64, 1.0 - (-CULL_PER_S).exp()),
+            Tool::Ignite => ("ignite", state.brush_km as f64, 1.0),
             Tool::Carry => ("carry", 0.0, 0.0),
         };
         rules::Action { kind: kind.into(), size_km, strength, lead_myr: 0.0 }
@@ -114,12 +120,12 @@ impl Tool {
 
     /// One-shot tools: refused up front (no animation) when unaffordable.
     fn one_shot(self) -> bool {
-        matches!(self, Tool::Impact | Tool::Comet | Tool::Shower | Tool::Plume)
+        matches!(self, Tool::Impact | Tool::Comet | Tool::Shower | Tool::Plume | Tool::Ignite)
     }
 
     /// Tools whose reach is the brush: they show its ring while aimed.
     fn is_brush(self) -> bool {
-        matches!(self, Tool::Raise | Tool::Lower | Tool::Cull | Tool::Shower | Tool::Carry)
+        matches!(self, Tool::Raise | Tool::Lower | Tool::Cull | Tool::Ignite | Tool::Shower | Tool::Carry)
     }
 
     fn step(self, by: i32) -> Tool {
@@ -132,6 +138,7 @@ impl Tool {
 const RING_PLAIN: f32 = 0.0;
 const RING_CULL: f32 = 1.0;
 const RING_CARRY: f32 = 2.0;
+const RING_FIRE: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -293,6 +300,13 @@ impl Interact {
                     let _ = link.tx.send(Command::Cull(h.dir, self.brush_radians(), share));
                 }
             }
+            Tool::Ignite if start => {
+                self.ring_until = now + 1.0;
+                self.ring_kind = RING_FIRE;
+                if let Some(h) = at {
+                    let _ = link.tx.send(Command::Ignite(h.dir, self.brush_radians()));
+                }
+            }
             Tool::Carry if start => {
                 self.ring_until = now + 1.0;
                 self.ring_kind = RING_CARRY;
@@ -346,6 +360,9 @@ pub(crate) fn interact_controls(
     if pressed(KeyCode::KeyX) {
         uses.push((Tool::Cull, just(KeyCode::KeyX)));
     }
+    if just(KeyCode::KeyE) {
+        uses.push((Tool::Ignite, true));
+    }
     if just(KeyCode::KeyJ) {
         if shift {
             let _ = link.tx.send(Command::Drop);
@@ -380,6 +397,7 @@ pub(crate) fn interact_controls(
         if state.ring_kind == RING_PLAIN {
             state.ring_kind = match state.tool {
                 Tool::Cull => RING_CULL,
+                Tool::Ignite => RING_FIRE,
                 Tool::Carry => RING_CARRY,
                 _ => RING_PLAIN,
             };
@@ -522,6 +540,33 @@ const FOCUS_DEMO: &[(f32, &str)] = &[
 ];
 
 #[allow(clippy::too_many_arguments)]
+/// `PLANETSIM_DEMO=fire`: the most fire-prone land at midnight, from afar
+/// and closer.
+const FIRE_DEMO: &[(f32, &str)] = &[
+    (6.0, "bare"),
+    (6.1, "fire"),
+    (10.0, "shot"),
+    (11.0, "closer"),
+    (16.0, "shot"),
+    (17.0, "ignite"),
+    (19.0, "shot"),
+    (26.0, "shot"),
+];
+
+/// Where wildfire is fiercest now (simulation axes), for the fire demo.
+static FIRE_PEAK: std::sync::Mutex<Option<[f64; 3]>> = std::sync::Mutex::new(None);
+
+/// Note where fire is fiercest, only when the fire demo runs.
+pub(crate) fn note_fire(world: &sim::World, fire: &[f32]) {
+    if !std::env::var("PLANETSIM_DEMO").is_ok_and(|v| v == "fire") {
+        return;
+    }
+    let best = (0..fire.len()).max_by(|&a, &b| fire[a].total_cmp(&fire[b]));
+    if let (Some(i), Ok(mut peak)) = (best, FIRE_PEAK.lock()) {
+        *peak = Some(world.mesh.pos[i]);
+    }
+}
+
 pub(crate) fn demo(
     mut commands: Commands,
     time: Res<Time>,
@@ -546,7 +591,11 @@ pub(crate) fn demo(
     let centre = Vec2::new(window.width(), window.height()) * 0.5;
     let Some(h) = crate::pick::surface_under(centre, cam, tf, &globe, map.t) else { return };
     // Keep the brush ring up through the raise step.
-    let script = if std::env::var("PLANETSIM_DEMO").is_ok_and(|v| v == "focus") { FOCUS_DEMO } else { DEMO };
+    let script = match std::env::var("PLANETSIM_DEMO").as_deref() {
+        Ok("focus") => FOCUS_DEMO,
+        Ok("fire") => FIRE_DEMO,
+        _ => DEMO,
+    };
     while let Some(&(at, what)) = script.get(*step) {
         if now < at {
             break;
@@ -614,6 +663,30 @@ pub(crate) fn demo(
                         n.display = Display::None;
                     }
                 });
+            }
+            "fire" => {
+                // Face the fiercest fire, with the sun behind the planet,
+                // and hold the hour still.
+                if let Some(p) = FIRE_PEAK.lock().ok().and_then(|p| *p) {
+                    let d = crate::to_bevy(p).normalize();
+                    orbit.spin = false;
+                    orbit.pitch = d.y.clamp(-1.0, 1.0).asin();
+                    orbit.yaw = d.x.atan2(d.z);
+                    orbit.target_altitude = 0.8;
+                    day.on = true;
+                    day.season = 0.0;
+                    day.day_seconds = 1e9;
+                    day.hour_angle = (p[1].atan2(p[0]) as f32 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
+                }
+            }
+            "ignite" => {
+                // Beside the fiercest fire (on land, unlike the screen
+                // centre, which may be sea).
+                let at = FIRE_PEAK.lock().ok().and_then(|p| *p).unwrap_or(h.dir);
+                let _ = link.tx.send(Command::Ignite(at, state.brush_radians() * 2.0));
+            }
+            "closer" => {
+                orbit.target_altitude = 0.15;
             }
             "uninspect" => {
                 let _ = link.tx.send(Command::Inspect(None));

@@ -354,6 +354,8 @@ knobs! {
     "life.photorespiration": evolution.photorespiration_bar, "bar", [1e-4, 100.0], Life, "Oxygen that halves oxygenic yield.";
     "life.fire_o2": evolution.fire_o2_bar, "bar", [0.0, 100.0], Life, "Oxygen above which wildfires burn land life.";
     "life.fire_scale": evolution.fire_scale_bar, "bar", [1e-4, 100.0], Life, "Fire losses rise e-fold per this much extra oxygen.";
+    "life.fire_ignite_o2": evolution.fire_ignite_o2_bar, "bar", [0.0, 100.0], Life, "Oxygen below which nothing burns.";
+    "life.fire_wet": evolution.fire_wet_m_yr, "m/yr", [1e-3, 100.0], Life, "Rain at which wildfires are a fifth as common as in dry country.";
     "life.mat_yield": evolution.mat_yield, "×", [0.0, 1.0], Life, "Land producers without roots, relative to rooted.";
     "life.trophic_efficiency": evolution.trophic_efficiency, "", [0.0, 1.0], Life, "Share of producers available to consumers.";
     "life.shared_resource": evolution.shared_resource, "", [0.0, 1.0], Life, "How much a guild shares one resource rather than separate niches.";
@@ -389,6 +391,8 @@ knobs! {
     "life.vision_defense": evolution.vision_defense, "×", [0.0, 1.0], Life, "Predation on prey with eyes, relative to without.";
     "life.social_gain": evolution.social_gain, "×", [0.0, 10.0], Life, "Capacity of lineages living in societies.";
     "life.culture_gain": evolution.culture_gain, "×", [0.0, 10.0], Life, "Capacity gain from language and culture.";
+    "life.fire_use_gain": evolution.fire_use_gain, "×", [0.0, 10.0], Life, "Capacity of fire-makers relative to others.";
+    "life.fire_use_burn": evolution.fire_use_burn, "", [0.0, 100.0], Life, "Wildfire fire-makers add to their land, per unit density.";
     "life.size_drift": evolution.size_drift, "log10 kg", [0.0, 3.0], Life, "Spread of body-size change at each split.";
     "life.size_trend": evolution.size_trend, "log10 kg", [-1.0, 1.0], Life, "Mean body-size change per split (Cope's rule if positive).";
     "life.size_cap": evolution.size_cap_log_kg, "log10 kg", [-10.0, 6.0], Life, "Largest body today's oxygen supports.";

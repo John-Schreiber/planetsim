@@ -12,6 +12,8 @@
 //! rules.income = function(w) return 10 * w.biomass end   -- credits per Myr
 //! rules.bonus = function(m) return 50 end                -- per milestone
 //! rules.cost = { impact = function(a) return 40 * a.size_km end }
+//! -- A cost function also gets the world, and may forbid by it:
+//! rules.cost.ignite = function(a, w) if w.o2_bar < 0.15 then return nil end return 60 end
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -32,13 +34,24 @@ pub struct World {
     pub complex: f64,
     /// Mean surface temperature, °C.
     pub temperature_c: f64,
+    /// Oxygen, bar (Earth today: 0.21).
+    pub o2_bar: f64,
+    /// Carbon dioxide, ppm (Earth before industry: 280).
+    pub co2_ppm: f64,
+    /// Biomass on land (same index as `biomass`).
+    pub land_biomass: f64,
+    /// Wildfire activity, 0–1: the land-area mean (a lush, dry, oxygenated
+    /// planet reads about 0.3–0.5).
+    pub fire: f64,
+    /// Tool users (same index as `biomass`).
+    pub tool_users: f64,
 }
 
 /// An action the player asks for, for pricing.
 #[derive(Clone, Debug, Default)]
 pub struct Action {
     /// Tool name: "impact", "comet", "shower", "raise", "lower", "plume",
-    /// "cull", "carry".
+    /// "cull", "carry", "ignite".
     pub kind: String,
     /// Body or brush size, km.
     pub size_km: f64,
@@ -126,15 +139,26 @@ impl Rules {
         self.lua.globals().get::<Table>("rules").ok()
     }
 
+    /// The world as the rules see it, as a Lua table.
+    fn world_table(&self, w: &World) -> mlua::Result<Table> {
+        let t = self.lua.create_table()?;
+        t.set("myr", w.myr)?;
+        t.set("biomass", w.biomass)?;
+        t.set("alive", w.alive)?;
+        t.set("complex", w.complex)?;
+        t.set("temperature_c", w.temperature_c)?;
+        t.set("o2_bar", w.o2_bar)?;
+        t.set("co2_ppm", w.co2_ppm)?;
+        t.set("land_biomass", w.land_biomass)?;
+        t.set("fire", w.fire)?;
+        t.set("tool_users", w.tool_users)?;
+        Ok(t)
+    }
+
     /// Credits per Myr from the world as it is.
     pub fn income(&self, w: &World) -> f64 {
         let Some(f) = self.rules().and_then(|r| r.get::<Function>("income").ok()) else { return 0.0 };
-        let t = self.lua.create_table().expect("table");
-        let _ = t.set("myr", w.myr);
-        let _ = t.set("biomass", w.biomass);
-        let _ = t.set("alive", w.alive);
-        let _ = t.set("complex", w.complex);
-        let _ = t.set("temperature_c", w.temperature_c);
+        let Ok(t) = self.world_table(w) else { return 0.0 };
         number(f.call::<Value>(t)).max(0.0)
     }
 
@@ -147,16 +171,18 @@ impl Rules {
         number(f.call::<Value>(t)).max(0.0)
     }
 
-    /// What an action costs; None when the rules forbid it (a cost function
-    /// returning nil). An action the rules don't mention is free.
-    pub fn cost(&self, a: &Action) -> Option<f64> {
+    /// What an action costs in world `w`; None when the rules forbid it (a
+    /// cost function returning nil). An action the rules don't mention is
+    /// free.
+    pub fn cost(&self, a: &Action, w: &World) -> Option<f64> {
         let Some(costs) = self.rules().and_then(|r| r.get::<Table>("cost").ok()) else { return Some(0.0) };
         let Ok(f) = costs.get::<Function>(a.kind.as_str()) else { return Some(0.0) };
         let t = self.lua.create_table().ok()?;
         let _ = t.set("size_km", a.size_km);
         let _ = t.set("strength", a.strength);
         let _ = t.set("lead_myr", a.lead_myr);
-        match f.call::<Value>(t) {
+        let world = self.world_table(w).ok()?;
+        match f.call::<Value>((t, world)) {
             Ok(Value::Nil) => None,
             v => Some(number(v).max(0.0)),
         }
@@ -195,6 +221,7 @@ mod tests {
         rules.bonus = function(m) if m.slug == "first_fliers" then return 120 end return 50 end
         rules.cost.impact = function(a) return 40 * a.size_km / math.max(a.lead_myr, 1) end
         rules.cost.forbidden = function(a) return nil end
+        rules.cost.ignite = function(a, w) if w.o2_bar < 0.15 then return nil end return 60 end
     "#;
 
     #[test]
@@ -205,11 +232,31 @@ mod tests {
         assert_eq!(r.bonus(&Milestone { slug: "first_fliers".into(), myr: 3.0 }), 120.0);
         assert_eq!(r.bonus(&Milestone { slug: "x".into(), myr: 3.0 }), 50.0);
         let a = Action { kind: "impact".into(), size_km: 10.0, ..Default::default() };
-        assert_eq!(r.cost(&a), Some(400.0));
+        assert_eq!(r.cost(&a, &w), Some(400.0));
         let early = Action { lead_myr: 4.0, ..a.clone() };
-        assert_eq!(r.cost(&early), Some(100.0));
-        assert_eq!(r.cost(&Action { kind: "forbidden".into(), ..Default::default() }), None);
-        assert_eq!(r.cost(&Action { kind: "unknown".into(), ..Default::default() }), Some(0.0));
+        assert_eq!(r.cost(&early, &w), Some(100.0));
+        assert_eq!(r.cost(&Action { kind: "forbidden".into(), ..Default::default() }, &w), None);
+        assert_eq!(r.cost(&Action { kind: "unknown".into(), ..Default::default() }, &w), Some(0.0));
+        // A cost may depend on the world: no fire in thin air.
+        let fire = Action { kind: "ignite".into(), ..Default::default() };
+        assert_eq!(r.cost(&fire, &World { o2_bar: 0.05, ..w }), None);
+        assert_eq!(r.cost(&fire, &World { o2_bar: 0.21, ..w }), Some(60.0));
+    }
+
+    /// The shipped rules (`rules/*.luau`) load, pay, and price fire by the
+    /// air.
+    #[test]
+    fn shipped_rules_load() {
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        let lush = World { biomass: 1.0, land_biomass: 0.4, alive: 200.0, o2_bar: 0.21, fire: 0.4, ..Default::default() };
+        let income = r.income(&lush);
+        assert!(income > 400.0 && income < 800.0, "{income}");
+        assert_eq!(r.bonus(&Milestone { slug: "wildfire".into(), myr: 1.0 }), 80.0);
+        let fire = Action { kind: "ignite".into(), size_km: 500.0, strength: 1.0, ..Default::default() };
+        assert_eq!(r.cost(&fire, &World { o2_bar: 0.1, ..lush }), None, "too little oxygen to burn");
+        let c = r.cost(&fire, &lush).unwrap();
+        assert!(c > 20.0 && c < 100.0, "{c}");
     }
 
     #[test]

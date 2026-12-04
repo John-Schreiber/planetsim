@@ -249,6 +249,25 @@ pub fn life_fields(world: &World) -> Vec<[f32; 4]> {
         .collect()
 }
 
+/// Wildfire activity per cell, 0–1 (`Evolution::fire`), blended from the
+/// life regions like `life_fields` and zero at sea. The globe draws it as
+/// fire fronts glowing on the night side.
+pub fn wildfire(world: &World) -> Vec<f32> {
+    let fire = &world.life.fire;
+    let sea = world.params.sea_level_m;
+    let samples = region_samples(world);
+    (0..world.mesh.len())
+        .into_par_iter()
+        .map(|i| {
+            if world.elevation[i] <= sea {
+                return 0.0;
+            }
+            let s = &samples[i];
+            (0..3).map(|k| s.w[k] * fire.get(s.tri[k] as usize).copied().unwrap_or(0.0) as f32).sum()
+        })
+        .collect()
+}
+
 /// Animals in one life region, for drawing them: the commonest animal
 /// (consumer) lineage on land and at sea, how dense animals are there (per
 /// unit of that habitat's area), its colour (0–1 sRGB) and whether it flies.

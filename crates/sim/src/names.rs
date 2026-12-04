@@ -135,6 +135,7 @@ enum Theme {
     Marsh,
     Small,
     Many,
+    Hearth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +180,10 @@ const ROOT_TABLE: &[Root] = &[
     l("mar", "mare", "sea", Sea),
     g("bath", "bathos", "depth", Vent),
     g("pyr", "pyr", "fire", Vent),
+    l("ign", "ignis", "fire", Hearth),
+    l("foc", "focus", "hearth", Hearth),
+    g("tephr", "tephra", "ash", Hearth),
+    g("anthrac", "anthrax", "charcoal", Hearth),
     l("fum", "fumus", "smoke", Vent),
     g("ge", "ge", "earth", Land),
     g("chers", "chersos", "dry land", Land),
@@ -416,6 +421,7 @@ fn themes(v: &View, key: Option<usize>) -> Vec<(Theme, f64)> {
         (FLIGHT, Wing, 1.5),
         (BURROWING, Burrow, 1.0),
         (TOOL_USE, Hand, 2.0),
+        (FIRE_USE, Hearth, 2.5),
         (SPORES, Seed, 0.8),
         (METHANOGENESIS, Marsh, 1.0),
     ];

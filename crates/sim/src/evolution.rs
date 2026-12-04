@@ -115,6 +115,13 @@ pub struct EvolutionParams {
     pub fire_o2_bar: f64,
     /// Fire losses rise e-fold per this much extra oxygen, bar.
     pub fire_scale_bar: f64,
+    /// Oxygen below which nothing burns, bar. Fires catch above it and
+    /// burn freely about 0.06 bar higher (Earth's charcoal record starts
+    /// near 0.15 bar).
+    pub fire_ignite_o2_bar: f64,
+    /// Rain at which fires are a fifth as common as in dry country, m/yr:
+    /// wet forests rarely burn.
+    pub fire_wet_m_yr: f64,
     /// Land producers without roots (mats, crusts), relative to rooted.
     pub mat_yield: f64,
     /// Share of producer biomass available to consumers.
@@ -234,6 +241,11 @@ pub struct EvolutionParams {
     pub social_gain: f64,
     /// Language and culture: capacity gain (on top of tool use).
     pub culture_gain: f64,
+    /// Capacity of fire-makers relative to others.
+    pub fire_use_gain: f64,
+    /// Fire that fire-makers add to the land they live on, per unit of
+    /// their density, times how readily it burns.
+    pub fire_use_burn: f64,
     /// Body size: drift per split (log10 kg, s.d.) and mean trend per split.
     pub size_drift: f64,
     pub size_trend: f64,
@@ -286,6 +298,8 @@ impl Default for EvolutionParams {
             photorespiration_bar: 0.5,
             fire_o2_bar: 0.25,
             fire_scale_bar: 0.08,
+            fire_ignite_o2_bar: 0.15,
+            fire_wet_m_yr: 1.2,
             mat_yield: 0.25,
             trophic_efficiency: 0.15,
             shared_resource: 0.85,
@@ -339,6 +353,8 @@ impl Default for EvolutionParams {
             vision_defense: 0.8,
             social_gain: 1.15,
             culture_gain: 1.5,
+            fire_use_gain: 1.3,
+            fire_use_burn: 3.0,
             size_drift: 0.35,
             size_trend: 0.04,
             size_cap_log_kg: 3.0,
@@ -378,6 +394,7 @@ pub mod innov {
     pub const EYES: usize = 20;
     pub const SOCIALITY: usize = 21;
     pub const LANGUAGE: usize = 22;
+    pub const FIRE_USE: usize = 23;
 }
 use innov::*;
 
@@ -669,6 +686,8 @@ pub struct LifeTotals {
     pub coal: f64,
     /// Tool users.
     pub tool_users: f64,
+    /// Wildfire activity: the land-area mean of `Evolution::fire`.
+    pub fire: f64,
     pub alive: usize,
     pub discovered: u32,
 }
@@ -702,6 +721,12 @@ pub struct Evolution {
     /// Wood density and its undecayed share per region.
     pub wood: Vec<f64>,
     pub undecayed: Vec<f64>,
+    /// Wildfire activity per region, 0–1: fuel (land plant cover), oxygen,
+    /// dryness and warmth together (`Evolution::fires`).
+    pub fire: Vec<f64>,
+    /// Fire the player set per region (`Evolution::ignite`), 0–1, dying
+    /// down e-fold per `IGNITED_MYR`; it adds to `fire`.
+    pub ignited: Vec<f64>,
     /// Orders, families and genera.
     pub taxa: Vec<Taxon>,
     /// The world's phonology, as indices into `CONSONANTS` and `VOWELS`.
@@ -722,6 +747,9 @@ pub struct Evolution {
     /// gets back there.
     recovery_target: Option<usize>,
 }
+
+/// A fire the player sets dies down e-fold over this long, Myr.
+const IGNITED_MYR: f64 = 1.0;
 
 const CONSONANTS: [&str; 20] =
     ["b", "d", "f", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "th", "sk", "qu", "x", "dr"];
@@ -769,6 +797,8 @@ impl Evolution {
             albedo: vec![0.0; n],
             wood: vec![0.0; n],
             undecayed: vec![0.0; n],
+            fire: vec![0.0; n],
+            ignited: vec![0.0; n],
             taxa: Vec::new(),
             consonants,
             vowels,
@@ -887,8 +917,9 @@ impl Evolution {
                 self.mark(mi, Some(node));
             }
         }
-        self.check_milestones(env.o2_bar, false);
         self.feedbacks(p);
+        self.fires(p, env.o2_bar, 0.0);
+        self.check_milestones(env.o2_bar, false);
     }
 
     /// Replace the random streams (forecast branches).
@@ -1161,6 +1192,7 @@ impl Evolution {
         }
         self.extinguish(p);
         self.feedbacks(p);
+        self.fires(p, env.o2_bar, dt_yr / 1e6);
         self.check_milestones(env.o2_bar, true);
         self.time_myr
     }
@@ -1208,6 +1240,7 @@ impl Evolution {
                 Test::Ever(n) => self.tree.len() >= n,
                 Test::LandOverSea => t.biomass > 0.0 && t.land_biomass > t.biomass - t.land_biomass,
                 Test::CoalAbove(c) => t.coal > c,
+                Test::FireAbove(f) => t.fire > f,
                 Test::First(_) | Test::Moment => false,
             })
             .map(|(i, _)| i)
@@ -1376,6 +1409,7 @@ impl Evolution {
         let envs = &self.env;
         let wood = &self.wood;
         let undecayed = &self.undecayed;
+        let fire = &self.fire;
         let area = &self.area;
         // Per region: (lineage, new density, pressure sample).
         let results: Vec<Vec<(u16, f32, Sample)>> = present
@@ -1424,6 +1458,7 @@ impl Evolution {
                         let sample = Sample {
                             w,
                             wood: undecayed[r],
+                            fire: fire.get(r).copied().unwrap_or(0.0),
                             temp: t,
                             crowd,
                             cold: ((5.0 - t) / 15.0).max(0.0),
@@ -2052,6 +2087,89 @@ impl Evolution {
         self.totals = t;
     }
 
+    /// How readily region `r` burns given fuel, 0–1: enough oxygen to
+    /// catch (more in oxygen-rich air), a dry season, warmth, and no ice.
+    fn flammability(&self, p: &EvolutionParams, r: usize, o2: f64) -> f64 {
+        use crate::noise::smoothstep;
+        // Fires catch above the ignition level and burn more readily in
+        // oxygen-rich air, up to twice as often.
+        let catch = smoothstep(p.fire_ignite_o2_bar, p.fire_ignite_o2_bar + 0.06, o2);
+        let rich = 1.0 + ((o2 - 0.21).max(0.0) / p.fire_scale_bar.max(1e-9)).min(1.0);
+        let e = &self.env[r];
+        let wet = e.precip_m_yr / p.fire_wet_m_yr.max(1e-9);
+        let dry = 1.0 / (1.0 + wet * wet);
+        let warm = smoothstep(-5.0, 15.0, e.temp_c);
+        (catch * rich * dry * warm * (1.0 - e.ice)).clamp(0.0, 1.0)
+    }
+
+    /// Wildfire activity per region, 0–1, and its land-area mean in
+    /// `totals.fire`: fuel (land plant cover) times flammability, plus any
+    /// fire the player set, which dies down over `dt_myr`. It is a picture
+    /// of the land, not yet a force on it: the oxygen ceiling on land
+    /// producers (`fire_o2_bar`) is still the only standing fire feedback.
+    fn fires(&mut self, p: &EvolutionParams, o2: f64, dt_myr: f64) {
+        let fade = (-dt_myr / IGNITED_MYR).exp_d();
+        // Fire-makers' density per region (of the land's area).
+        let n = self.mesh.len();
+        let mut makers = vec![0.0; n];
+        for l in &self.lineages {
+            if effects_of(l.innov) & Effect::FireMaking.bit() != 0 {
+                for (r, &x) in l.pop.iter().enumerate() {
+                    makers[r] += x as f64;
+                }
+            }
+        }
+        let (mut burning, mut land) = (0.0, 0.0);
+        for r in 0..n {
+            self.ignited[r] *= fade;
+            let flam = self.flammability(p, r, o2);
+            // Fire-makers set fires where there is fuel to carry them.
+            let kept = p.fire_use_burn * makers[r] / self.env[r].land.max(0.05) * flam * self.cover[r].max(0.1);
+            let f = (self.cover[r] * flam + self.ignited[r] + kept).clamp(0.0, 1.0);
+            self.fire[r] = f;
+            let a = self.area[r] * self.env[r].land;
+            burning += f * a;
+            land += a;
+        }
+        self.totals.fire = if land > 0.0 { burning / land } else { 0.0 };
+    }
+
+    /// The player sets land within `radius` (radians) of `center` alight.
+    /// Plants burn by how readily the place burns (none in air too thin
+    /// for fire, little in wet forest), animals on land lose a third as
+    /// much, and the fire glows for a while after. Returns the biomass
+    /// lost.
+    pub fn ignite(&mut self, p: &EvolutionParams, center: V3, radius: f64, o2: f64) -> f64 {
+        let regions = self.regions_near(center, radius);
+        let flame: Vec<(usize, f64)> = regions.iter().map(|&(r, w)| (r, w * self.flammability(p, r, o2))).collect();
+        let before = self.totals_biomass();
+        for li in 0..self.lineages.len() {
+            let l = &self.lineages[li];
+            if l.habitat != Habitat::Land {
+                continue;
+            }
+            let share = if l.energy == Energy::Photo { 0.9 } else { 0.3 };
+            let mut touched = false;
+            for &(r, f) in &flame {
+                let pop = &mut self.lineages[li].pop[r];
+                if *pop > 0.0 && f > 0.0 {
+                    *pop *= (1.0 - share * f).clamp(0.0, 1.0) as f32;
+                    touched = true;
+                }
+            }
+            if touched {
+                self.recount(li);
+            }
+        }
+        for &(r, f) in &flame {
+            if self.env[r].land > 0.0 {
+                self.ignited[r] = self.ignited[r].max(f);
+                self.fire[r] = self.fire[r].max(f);
+            }
+        }
+        before - self.totals_biomass()
+    }
+
     fn event(&mut self, kind: EventKind, node: Option<u32>, text: String) {
         self.events.push(Event { time_myr: self.time_myr, kind, node, text });
     }
@@ -2392,7 +2510,8 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
         1.0
     };
     let culture = if has(Effect::Culture) { p.culture_gain } else { 1.0 };
-    (tools * social * culture * oversize * resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
+    let hearth = if has(Effect::FireMaking) { p.fire_use_gain } else { 1.0 };
+    (tools * social * culture * hearth * oversize * resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
 }
 
 /// Niche overlap: thermal niches compared as Gaussians.
@@ -2408,6 +2527,7 @@ fn overlap(a: &Lineage, b: &Lineage) -> f64 {
 struct Sample {
     w: f64,
     wood: f64,
+    fire: f64,
     temp: f64,
     crowd: f64,
     cold: f64,
@@ -2424,6 +2544,7 @@ struct Sample {
 struct Pressures {
     w: f64,
     wood: f64,
+    fire: f64,
     temp: f64,
     crowd: f64,
     cold: f64,
@@ -2440,6 +2561,7 @@ impl Pressures {
         let w = s.w;
         self.w += w;
         self.wood += w * s.wood;
+        self.fire += w * s.fire;
         self.temp += w * s.temp;
         self.crowd += w * s.crowd;
         self.cold += w * s.cold;
@@ -2459,6 +2581,7 @@ impl Pressures {
         for x in [
             &mut self.temp,
             &mut self.wood,
+            &mut self.fire,
             &mut self.crowd,
             &mut self.cold,
             &mut self.heat,
@@ -2497,6 +2620,7 @@ fn pressure_on(pr: &Pressure, l: &Lineage, s: &Pressures, o2: f64, o2_ratio: f64
         Signal::Ice => s.ice,
         Signal::Predation => s.predation,
         Signal::Wood => s.wood,
+        Signal::Fire => s.fire,
         Signal::Oxygen => o2_ratio,
         Signal::Anoxia => 1.0 - o2_ratio,
     };
@@ -2661,6 +2785,94 @@ mod tests {
         }
         evo.check_milestones(0.2, true);
         assert!(evo.reached_at("recovery").is_some());
+    }
+
+    /// Fires need fuel and oxygen: none below the ignition level, none
+    /// without land plants, and the wildfire milestone once both are there.
+    #[test]
+    fn wildfires_need_plants_and_oxygen() {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams::default();
+        for e in &mut evo.env {
+            (e.land, e.temp_c, e.precip_m_yr, e.ice) = (1.0, 20.0, 0.6, 0.0);
+        }
+        evo.fires(&p, 0.3, 0.0);
+        assert_eq!(evo.totals.fire, 0.0, "no fuel, no fire");
+        evo.cover.iter_mut().for_each(|c| *c = 0.8);
+        evo.fires(&p, 0.12, 0.0);
+        assert_eq!(evo.totals.fire, 0.0, "too little oxygen to burn");
+        evo.check_milestones(0.12, true);
+        assert!(evo.reached_at("wildfire").is_none());
+        evo.fires(&p, 0.21, 0.0);
+        let modern = evo.totals.fire;
+        assert!(modern > 0.3, "{modern}");
+        evo.check_milestones(0.21, true);
+        assert!(evo.reached_at("wildfire").is_some());
+        // Oxygen-rich air burns more; wet country less.
+        evo.fires(&p, 0.30, 0.0);
+        assert!(evo.totals.fire > modern);
+        evo.env.iter_mut().for_each(|e| e.precip_m_yr = 3.0);
+        evo.fires(&p, 0.21, 0.0);
+        assert!(evo.totals.fire < 0.3 * modern);
+    }
+
+    /// A fire the player sets burns plants where the air allows, not in
+    /// thin air, and glows for a while after.
+    #[test]
+    fn ignite_burns_plants_in_oxygen() {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams::default();
+        for e in &mut evo.env {
+            (e.land, e.temp_c, e.precip_m_yr, e.ice) = (1.0, 20.0, 0.6, 0.0);
+        }
+        let mut plant = lineage(&mut evo, Habitat::Land, Energy::Photo, bit(PHOTOSYNTHESIS));
+        plant.pop.iter_mut().for_each(|x| *x = 1.0);
+        evo.lineages.push(plant);
+        evo.recount(0);
+        let r = 5;
+        let at = evo.mesh.pos[r];
+        assert_eq!(evo.ignite(&p, at, 0.05, 0.10), 0.0, "nothing burns in thin air");
+        assert!(evo.ignite(&p, at, 0.05, 0.21) > 0.0);
+        assert!(evo.lineages[0].pop[r] < 0.5);
+        assert!(evo.ignited[r] > 0.5);
+        evo.fires(&p, 0.21, 3.0);
+        assert!(evo.ignited[r] < 0.05, "the fire dies down");
+    }
+
+    /// Fire-making: only tool users who live with wildfire are pushed to it,
+    /// it pays in capacity, and its makers set their land alight.
+    #[test]
+    fn fire_makers_learn_from_wildfire_and_burn_the_land() {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams::default();
+        for e in &mut evo.env {
+            (e.land, e.temp_c, e.precip_m_yr, e.ice) = (1.0, 20.0, 0.6, 0.0);
+        }
+        evo.cover.iter_mut().for_each(|c| *c = 0.3);
+        let hands = bit(MULTICELLULAR) | bit(DESICCATION) | bit(TOOL_USE);
+        let mut l = lineage(&mut evo, Habitat::Land, Energy::Hetero, hands);
+        let spec = &TREE[FIRE_USE].pressure;
+        let calm = Pressures::default();
+        let burning = Pressures { fire: 0.5, ..Default::default() };
+        assert_eq!(pressure_on(spec, &l, &calm, 0.21, 1.0, &p), 0.0, "no wildfire, nothing to learn from");
+        assert!(pressure_on(spec, &l, &burning, 0.21, 1.0, &p) > 0.0);
+        // Prerequisites are checked by the caller (`innovate`).
+        assert_eq!(TREE[FIRE_USE].requires & bit(TOOL_USE), bit(TOOL_USE), "needs tools");
+
+        let e = evo.env[0];
+        let before = capacity(&p, &l, &e, 0.21, [1.0, 1.0], [0.0; 2], 0.0);
+        l.innov |= bit(FIRE_USE);
+        assert!(capacity(&p, &l, &e, 0.21, [1.0, 1.0], [0.0; 2], 0.0) > before);
+
+        let r = 4;
+        evo.fires(&p, 0.21, 0.0);
+        let wild = evo.fire[r];
+        l.pop[r] = 0.2;
+        evo.lineages.push(l);
+        evo.fires(&p, 0.21, 0.0);
+        assert!(evo.fire[r] > wild + 0.05, "{wild} → {}", evo.fire[r]);
+        evo.fires(&p, 0.10, 0.0);
+        assert_eq!(evo.fire[r], 0.0, "not even fire-makers can burn in thin air");
     }
 
     /// A range cut in two becomes two lineages, each keeping its own half.
