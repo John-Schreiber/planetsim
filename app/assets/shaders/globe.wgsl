@@ -169,6 +169,15 @@ fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
 // down to a wavelength of about 5 pixels, fading to 0 at about 2.7 (just
 // above the Nyquist limit of 2: anything finer aliases and shimmers as the
 // view moves).
+// How far below the close-up hold the view is, by pixel footprint (planet
+// radii per pixel): 0 at ~90 m a pixel (about 64 km up, where relief
+// holds; camera.rs) and above, 1 at ~30 m (the lowest camera height). Below
+// one cell the colour per pixel loses its cell-to-cell variation, so the
+// sub-cell pattern takes over the contrast (docs/close-up-look.md, step 3).
+fn close_up(footprint: f32) -> f32 {
+    return smoothstep(1.4e-5, 5e-6, footprint);
+}
+
 fn band(freq: f32, footprint: f32) -> f32 {
     return clamp(2.0 - freq * footprint / 0.25, 0.0, 1.0);
 }
@@ -379,6 +388,8 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
         let clasts = gnoise(up * 30000.0 * GN_FREQ + seed).x * GN_GAIN;
         detail *= 1.0 + b_close * 0.25 * (c.w - 0.3) * clasts;
     }
+    // Stronger close up, where it carries the view (close_up).
+    detail = clamp(vec3<f32>(1.0) + (detail - vec3<f32>(1.0)) * (1.0 + 0.8 * close_up(footprint)), vec3<f32>(0.3), vec3<f32>(1.8));
     return mix(vec3<f32>(1.0), detail, b_reg);
 }
 
@@ -592,7 +603,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Gradient in units of the planet radius; scale to a visible bump.
         let slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
         n = normalize(n0 - slope_vec);
-        let steep = clamp(length(slope_vec) * 2.5, 0.0, 1.0);
+        // Steep by the bump, and close up also by the ground's own slope
+        // (near-field and patch relief carry it there): rock shows on the
+        // faces the low sun picks out. Sine of the slope; ~30° is bare.
+        let geo = length(n0 - up * dot(n0, up));
+        let steep = clamp(max(length(slope_vec) * 2.5, geo * 1.5 * close_up(footprint)), 0.0, 1.0);
         // Hollows of the relief catch less sky.
         cavity = clamp(0.85 + 0.35 * h0, 0.6, 1.0);
         // Relief finer than the pixel widens the highlight (Toksvig).
@@ -621,7 +636,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
             let mottle = fbm(up, 180.0, footprint, 0.0);
-            base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * mottle;
+            base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * (1.0 + 0.5 * close_up(footprint)) * mottle;
             let canopy = in.life.y * in.life.x;
             let crowns = fbm(up, 1400.0, footprint, 0.6);
             base *= 1.0 + g.params.z * canopy * (0.45 * crowns - 0.12);
