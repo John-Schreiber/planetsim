@@ -112,7 +112,24 @@ it was two fields plus one shadow, with fewer taps. Cumulus adds 16 hashes and
 2 value-noise calls in warm, wet air. Measure in release if frame time on
 the 4K screens suffers. The shadow could drop to one generation.
 
-## Open
+## Open (wound up 2026-12-04)
 
-- Measure frame time in release at 4K against master.
+- **The waves' GPU cost is still unmeasured.** `WAVE_TRAINS` went from 16
+  to 48 for longer crests (7849fc0). Plan: a release build at 4K
+  (`PLANETSIM_WINDOW=3840x2160 PLANETSIM_NOVSYNC=1 PLANETSIM_FPS=0`) with 48
+  and then 16 trains, comparing the median `frame_ms_avg` in
+  `out/viewer.jsonl`. Use the fixed-camera bench with a sea view (4f's), not
+  the plain demo. From orbit only the longest octave is active, so the
+  demo understates the worst case, which is close over open sea with all 5
+  octaves. This is a heavy job; book a slot with the merger. If 48 costs
+  too much, try 32, or cut trains by octave (the short octaves need fewer).
+- **Wildfire night glow (73's fire merge, on interact): not yet judged.**
+  Screenshots were taken with `PLANETSIM_DEMO=fire` at midnight and at both
+  twilights, but not reviewed or kept. The demo only shows midnight. To
+  shoot dusk, add a temporary hour offset to `day.hour_angle` in the demo's
+  `"fire"` step (±1.5 rad puts the sun just below the horizon). Things to
+  check: the glow's terminator band (`smoothstep(-0.15, 0.02, ·)`) against
+  the city lights, and whether the fronts' drift and shimmer read as steady
+  motion rather than a beat.
 - Swell (above).
+- Rivers render poorly (DESIGN.md item 21).
