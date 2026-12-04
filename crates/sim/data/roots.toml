@@ -12,7 +12,7 @@
 #   theme        The founder trait the root names; one of the themes in
 #                names.rs (sea, vent, land, cold, hot, dry, light, rock,
 #                eater, hunter, dark, bright, red, pale, shell, root, wood,
-#                wing, burrow, hand, seed, marsh, small, many).
+#                wing, burrow, hand, seed, marsh, small, many, hearth).
 # [[ending]]     A genus ending with its grammatical gender (m | f | n) and
 #                the `stem` families and orders are built on ("odon" →
 #                "Odontidae").
@@ -64,34 +64,6 @@ lemma = "pyr"
 lang = "greek"
 gloss = "fire"
 theme = "vent"
-
-[[root]]
-stem = "ign"
-lemma = "ignis"
-lang = "latin"
-gloss = "fire"
-theme = "hearth"
-
-[[root]]
-stem = "foc"
-lemma = "focus"
-lang = "latin"
-gloss = "hearth"
-theme = "hearth"
-
-[[root]]
-stem = "tephr"
-lemma = "tephra"
-lang = "greek"
-gloss = "ash"
-theme = "hearth"
-
-[[root]]
-stem = "anthrac"
-lemma = "anthrax"
-lang = "greek"
-gloss = "charcoal"
-theme = "hearth"
 
 [[root]]
 stem = "fum"
@@ -603,6 +575,36 @@ lemma = "phykos"
 lang = "greek"
 gloss = "seaweed"
 theme = "many"
+
+# Fire roots (the Hearth theme, with the fire-making trait), at the
+# end because parts are hashed by position.
+[[root]]
+stem = "ign"
+lemma = "ignis"
+lang = "latin"
+gloss = "fire"
+theme = "hearth"
+
+[[root]]
+stem = "foc"
+lemma = "focus"
+lang = "latin"
+gloss = "hearth"
+theme = "hearth"
+
+[[root]]
+stem = "tephr"
+lemma = "tephra"
+lang = "greek"
+gloss = "ash"
+theme = "hearth"
+
+[[root]]
+stem = "anthrac"
+lemma = "anthrax"
+lang = "greek"
+gloss = "charcoal"
+theme = "hearth"
 
 [[ending]]
 word = "coccus"

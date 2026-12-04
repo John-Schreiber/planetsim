@@ -16,8 +16,11 @@ use sim::traits::INNOVATIONS;
 const DATA: &str = include_str!("../data/roots.toml");
 
 
-/// FNV-1a over every generated name and etymology.
-const FINGERPRINT: u64 = 0x612e_ba0d_917c_14ef;
+/// FNV-1a over every generated name and etymology. Re-pinned when fire
+/// merged (owner-approved name change): a 24th innovation (FIRE_USE, which
+/// shifts the keys this loops over), the Hearth theme and four Hearth roots
+/// appended to the table.
+const FINGERPRINT: u64 = 0xa4ed_6677_4757_e12f;
 
 fn fnv(h: &mut u64, s: &str) {
     for b in s.bytes().chain([0u8]) {
@@ -95,7 +98,7 @@ fn names_are_unchanged() {
 fn table_parses_with_its_counts() {
     // The counts the fingerprint was taken with. Appending parts is allowed
     // (raise these and re-pin); anything else changes names in saves.
-    assert_eq!(names::check_roots(DATA), Ok((79, 29, 12)));
+    assert_eq!(names::check_roots(DATA), Ok((83, 29, 12)));
 }
 
 #[test]
