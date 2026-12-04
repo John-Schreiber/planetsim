@@ -124,8 +124,6 @@ pub fn parse_unit(text: &str) -> Result<Unit, UnitTextError> {
         return Ok(Unit::dimensionless());
     }
     match t {
-        "per 100 kyr" => return Ok(Unit::from(BaseUnit::new("100 kyr", "100 kyr", &[], Dimension::TIME, YEAR_S * 1e5)).inv()),
-        "m per 60 km" => return Ok(Unit::dimensionless_scaled(1.0 / 60_000.0)),
         "m^(1-3m)/yr" => return Err(UnitTextError::Unchecked(t.to_string())),
         _ => {}
     }

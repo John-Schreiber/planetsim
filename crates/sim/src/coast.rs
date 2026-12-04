@@ -79,9 +79,8 @@ pub struct CoastParams {
     pub sediment_discharge_m3_yr: f64,
     /// Relief (m) at which drained land counts as fully erodible.
     pub sediment_relief_m: f64,
-    /// Shore slope (rise over one cell spacing, m/m at the reference
-    /// spacing of 60 km, i.e. metres per 60 km) that counts as steep.
-    pub cliff_rise_m: f64,
+    /// Shore slope (rise over one cell spacing) that counts as steep, m/m.
+    pub cliff_slope: f64,
     /// Depth of the shelf edge, m.
     pub shelf_depth_m: f64,
     /// Shelf width that counts as wide, km.
@@ -107,7 +106,7 @@ impl Default for CoastParams {
             fetch_rings: 3,
             sediment_discharge_m3_yr: 5e10,
             sediment_relief_m: 1500.0,
-            cliff_rise_m: 600.0,
+            cliff_slope: 0.01,
             shelf_depth_m: 200.0,
             wide_shelf_km: 100.0,
             tide_m: 1.0,
@@ -276,8 +275,8 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
 
         // Slope: highest land around the shore, per cell spacing.
         let peak = std::iter::once(i).chain(nb.iter().map(|&j| j as usize)).map(|c| h[c] - sea).fold(0.0f64, f64::max);
-        let rise = peak * 60.0 / spacing_km.max(1e-6);
-        let steep = smooth(0.3, 1.0, rise / p.cliff_rise_m);
+        let slope = peak / (spacing_km.max(1e-6) * 1000.0);
+        let steep = smooth(0.3, 1.0, slope / p.cliff_slope);
 
         // Shelf width in front of this stretch of shore (an enclosed shallow
         // sea with no edge in reach counts as the widest searched).
@@ -319,7 +318,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
             sheltered * mud * gentle * green * (1.0 - warm_mangrove),
             sheltered * mud * gentle * green * warm_mangrove,
             warm_reef * (1.0 - sediment) * wide.max(0.3) * reef_life,
-            ice * smooth(0.0, 0.5, rise / p.cliff_rise_m + 0.3),
+            ice * smooth(0.0, 0.5, slope / p.cliff_slope + 0.3),
         ];
         // Ice takes over where it forms; the other coasts fade under it.
         let mut scores = s.map(|x| (x * (1.0 - ice)).clamp(0.0, 1.0) as f32);

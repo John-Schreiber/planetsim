@@ -1111,7 +1111,7 @@ impl World {
         dt: f64,
     ) {
         let n = mesh.len();
-        let frac = (tp.crustal_flow_rate * dt / 1e5).clamp(0.0, 1.0);
+        let frac = (tp.crustal_flow_per_myr * dt / 1e6).clamp(0.0, 1.0);
         let mut delta = vec![0.0; n];
         for i in 0..n {
             let excess = thick[i] - tp.max_crust_thickness_m;

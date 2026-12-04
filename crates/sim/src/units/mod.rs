@@ -207,8 +207,6 @@ sim_units! {
     Log10Kg = "log10 kg", q(ratio());
     /// A slope.
     MPerM = "m/m", q(m(1.0) / m(1.0));
-    /// A rise per 60 km of distance (one coarse cell).
-    MPer60Km = "m per 60 km", q(m(1.0) / m(60_000.0));
 
     // ------------------------------------------------- length, mass
     M = "m", q(m(1.0));
@@ -229,8 +227,6 @@ sim_units! {
     Gyr = "Gyr", q(gyr());
     PerS = "1/s", q(1.0 / s());
     PerMyr = "1/Myr", q(1.0 / myr());
-    /// Share per 100 kyr.
-    Per100Kyr = "per 100 kyr", q(1.0 / kyr(100.0));
     SPerM = "s/m", q(s() / m(1.0));
     MPerS = "m/s", q(m(1.0) / s());
     MPerYr = "m/yr", q(m(1.0) / yr());
@@ -293,7 +289,6 @@ macro_rules! unit_of {
     ("density") => { $crate::units::Density };
     ("log10 kg") => { $crate::units::Log10Kg };
     ("m/m") => { $crate::units::MPerM };
-    ("m per 60 km") => { $crate::units::MPer60Km };
     ("m") => { $crate::units::M };
     ("km") => { $crate::units::Km };
     ("kg/m²") => { $crate::units::KgPerM2 };
@@ -309,7 +304,6 @@ macro_rules! unit_of {
     ("Gyr") => { $crate::units::Gyr };
     ("1/s") => { $crate::units::PerS };
     ("1/Myr") => { $crate::units::PerMyr };
-    ("per 100 kyr") => { $crate::units::Per100Kyr };
     ("s/m") => { $crate::units::SPerM };
     ("m/s") => { $crate::units::MPerS };
     ("m/yr") => { $crate::units::MPerYr };

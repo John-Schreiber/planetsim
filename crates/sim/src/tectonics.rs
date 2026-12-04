@@ -95,8 +95,8 @@ pub struct TectonicParams {
     /// (sets plateau height, e.g. Tibet at ~70 km).
     pub max_crust_thickness_m: f64,
     /// Fraction of the excess over the maximum that flows to neighbors per
-    /// 100 kyr (lower-crustal flow).
-    pub crustal_flow_rate: f64,
+    /// Myr (lower-crustal flow).
+    pub crustal_flow_per_myr: f64,
     /// Continental crust thicker than this loses its excess root by
     /// delamination (dense eclogite dripping into the mantle).
     pub delamination_thickness_m: f64,
@@ -216,7 +216,7 @@ impl Default for TectonicParams {
             water_density_kg_m3: 1_030.0,
             oceanic_thickness_m: 7_000.0,
             max_crust_thickness_m: 75_000.0,
-            crustal_flow_rate: 0.5,
+            crustal_flow_per_myr: 5.0,
             delamination_thickness_m: 45_000.0,
             delamination_rate_per_myr: 0.05,
             collision_uplift: 0.25,
@@ -971,7 +971,7 @@ impl Tectonics {
     /// step with the rate compounded over the interval.
     fn tectonic_flow(&mut self, mesh: &Mesh, p: &TectonicParams, dt_yr: f64) {
         let n = mesh.len();
-        let frac = 1.0 - (-p.crustal_flow_rate * dt_yr / 1e5).exp_d();
+        let frac = 1.0 - (-p.crustal_flow_per_myr * dt_yr / 1e6).exp_d();
         let thick = &self.tectonic_m;
         let mut delta = vec![0.0; n];
         for i in 0..n {

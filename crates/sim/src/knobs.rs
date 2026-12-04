@@ -221,7 +221,7 @@ knobs! {
     "interior.mantle_density": tectonics.mantle_density_kg_m3, "kg/m³", [2000.0, 6000.0], Interior, "Mantle density.";
     "interior.water_density": tectonics.water_density_kg_m3, "kg/m³", [500.0, 2000.0], Interior, "Ocean water density.";
     "interior.oceanic_thickness": tectonics.oceanic_thickness_m, "m", [500.0, 30000.0], Interior, "Thickness of new oceanic crust.";
-    "interior.crustal_flow": tectonics.crustal_flow_rate, "per 100 kyr", [0.0, 1.0], Interior, "How fast over-thick crust flows sideways.";
+    "interior.crustal_flow": tectonics.crustal_flow_per_myr, "1/Myr", [0.0, 10.0], Interior, "How fast over-thick crust flows sideways.";
     "interior.max_crust_thickness": tectonics.max_crust_thickness_m, "m", [10000.0, 200000.0], Interior, "Crust thicker than this flows sideways (plateau height).";
     "interior.flexure_passes": flexure_passes, "", [0.0, 50.0], Interior, "Width of the flexural response to surface loads (erosion, sediment), in smoothing passes; 0 = local.";
     "interior.flexural_memory": flexural_memory_myr, "Myr", [0.01, 1000.0], Interior, "Time for surface loads to relax from flexural to local compensation.";
@@ -442,7 +442,7 @@ knobs! {
     "coast.fetch_rings": coast.fetch_rings, "rings", [1.0, 10.0], Surface, "Neighbour rings searched for open water upwind (fetch).";
     "coast.sediment_discharge": coast.sediment_discharge_m3_yr, "m³/yr", [1.0e6, 1.0e14], Surface, "River discharge at the shore that counts as a big sediment supply.";
     "coast.sediment_relief": coast.sediment_relief_m, "m", [1.0, 10000.0], Surface, "Relief at which drained land counts as fully erodible.";
-    "coast.cliff_rise": coast.cliff_rise_m, "m per 60 km", [1.0, 10000.0], Surface, "Rise behind the shore that counts as steep (cliffs).";
+    "coast.cliff_slope": coast.cliff_slope, "m/m", [1e-5, 0.2], Surface, "Rise behind the shore that counts as steep (cliffs).";
     "coast.shelf_depth": coast.shelf_depth_m, "m", [1.0, 2000.0], Surface, "Depth of the continental shelf edge.";
     "coast.wide_shelf": coast.wide_shelf_km, "km", [1.0, 2000.0], Surface, "Shelf width that counts as wide (barrier islands, big tides).";
     "coast.tide": coast.tide_m, "m", [0.0, 50.0], Surface, "Mean tidal range on a narrow shelf (the moon sets this).";
