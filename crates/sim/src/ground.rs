@@ -184,6 +184,18 @@ fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f6
     (comp, g, d / Rock::Granite.props().d)
 }
 
+/// What the parent rock at cell `c` gives its soil to feed life, relative
+/// to a granite (about 1): phosphorus, plus the weatherable minerals that
+/// release bases (mafic minerals first, then carbonate and feldspar).
+/// Basalt about 2, granite and schist about 1, limestone about 0.75,
+/// quartz sandstone about 0.4. Soil fertility scales its weathering term
+/// by this (`World::update_fertility`), so young volcanic soils are rich
+/// and old sandstone and laterite country is poor.
+pub fn parent_nutrients(world: &World, c: usize) -> f64 {
+    let (rock, _, _) = bedrock(world, c, crate::patch::landscape::setting_at(world, c));
+    0.3 + 1.4 * rock.p + 0.6 * (rock.mafic + 0.5 * rock.carbonate + 0.3 * rock.feldspar)
+}
+
 /// The ground at cell `c`.
 pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let setting = crate::patch::landscape::setting_at(world, c);
@@ -253,7 +265,11 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     // Cover: thin on steep or high ground, full where gentle.
     let alpine = smoothstep(2500.0, 4500.0, above);
     let cover = ((1.0 - 0.9 * steep) * (1.0 - 0.7 * alpine) * (0.55 + 0.45 * (weathering.max(arid)))).clamp(0.0, 1.0);
-    let comp = Composition::mix(&[(rock, 1.0 - cover), (regolith, cover)]);
+    let mut comp = Composition::mix(&[(rock, 1.0 - cover), (regolith, cover)]);
+    // Blends of values at 1 can land a rounding step above it.
+    for v in [&mut comp.fe, &mut comp.ox, &mut comp.corg, &mut comp.p] {
+        *v = v.clamp(0.0, 1.0);
+    }
     let grain = (cover * (0.4 * sand + coarse) + (1.0 - cover) * 1.0).clamp(0.0, 1.0);
 
     // Terrain recipe controls.
