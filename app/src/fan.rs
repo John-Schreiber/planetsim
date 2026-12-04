@@ -6,7 +6,7 @@
 
 use sim::forecast::{Forecast, Probe, SERIES};
 
-use crate::raster::{Raster, Rgb, hex};
+use crate::raster::{Raster, Rgb};
 
 pub const FAN_W: u32 = 300;
 pub const ROW_H: u32 = 52;
@@ -14,10 +14,19 @@ pub const ROW_H: u32 = 52;
 pub const ROWS: [usize; 4] = [0, 1, 2, 3];
 pub const FAN_H: u32 = ROW_H * ROWS.len() as u32;
 
-const PAST: Rgb = hex(0xe0b97c);
-const FUTURE: Rgb = hex(0x9fb57a);
-const GRID: Rgb = hex(0x33281a);
-const NOW: Rgb = hex(0x80653f);
+// Colours from the theme (app/assets/theme.toml).
+fn past_ink() -> Rgb {
+    crate::theme::get().bright.rgb()
+}
+fn future_ink() -> Rgb {
+    crate::theme::get().future.rgb()
+}
+fn grid_ink() -> Rgb {
+    crate::theme::get().line.rgb()
+}
+fn now_mark() -> Rgb {
+    crate::theme::get().dim.rgb()
+}
 
 /// What the panel prints beside each row.
 #[derive(Clone, Copy, Debug, Default)]
@@ -64,8 +73,8 @@ pub fn draw(history: &[Probe], forecast: Option<&Forecast>, now: Probe, horizon_
         let y_of = |v: f64| top + ((hi - v) / (hi - lo).max(1e-12)) as f32 * height;
 
         // Row frame and the "now" line.
-        r.hline(0, FAN_W as i32 - 1, (top + height + 2.0) as i32, 1, GRID, 1.0);
-        r.vline(x_of(now.time_myr) as i32, top as i32, (top + height) as i32, NOW, 0.8);
+        r.hline(0, FAN_W as i32 - 1, (top + height + 2.0) as i32, 1, grid_ink(), 1.0);
+        r.vline(x_of(now.time_myr) as i32, top as i32, (top + height) as i32, now_mark(), 0.8);
 
         // Spread bands, column by column between samples.
         let q = |b: &[f64; 5]| b.map(|v| if series.log { v.max(1e-6).ln() } else { v });
@@ -76,26 +85,26 @@ pub fn draw(history: &[Probe], forecast: Option<&Forecast>, now: Probe, horizon_
             for x in xa.ceil() as i32..=xb.floor() as i32 {
                 let s = ((x as f32 - xa) / (xb - xa).max(1e-6)) as f64;
                 let lerp = |i: usize| a[i] + (b[i] - a[i]) * s;
-                r.vline(x, y_of(lerp(4)) as i32, y_of(lerp(0)) as i32, FUTURE, 0.14);
-                r.vline(x, y_of(lerp(3)) as i32, y_of(lerp(1)) as i32, FUTURE, 0.22);
+                r.vline(x, y_of(lerp(4)) as i32, y_of(lerp(0)) as i32, future_ink(), 0.14);
+                r.vline(x, y_of(lerp(3)) as i32, y_of(lerp(1)) as i32, future_ink(), 0.22);
             }
         }
         if let Some(fc) = forecast {
             for b in &fc.branches {
                 for w in b.windows(2) {
-                    r.line(x_of(w[0].time_myr), y_of(f(&w[0])), x_of(w[1].time_myr), y_of(f(&w[1])), FUTURE, 0.35);
+                    r.line(x_of(w[0].time_myr), y_of(f(&w[0])), x_of(w[1].time_myr), y_of(f(&w[1])), future_ink(), 0.35);
                 }
             }
         }
         for w in bands.windows(2) {
             let (a, b) = (q(&w[0].1)[2], q(&w[1].1)[2]);
-            r.line(x_of(w[0].0), y_of(a), x_of(w[1].0), y_of(b), FUTURE, 1.0);
+            r.line(x_of(w[0].0), y_of(a), x_of(w[1].0), y_of(b), future_ink(), 1.0);
         }
         // The past, on top.
         let mut pts: Vec<(f32, f32)> = past.iter().map(|p| (x_of(p.time_myr), y_of(f(p)))).collect();
         pts.push((x_of(now.time_myr), y_of(f(&now))));
         for w in pts.windows(2) {
-            r.line(w[0].0, w[0].1, w[1].0, w[1].1, PAST, 1.0);
+            r.line(w[0].0, w[0].1, w[1].0, w[1].1, past_ink(), 1.0);
         }
 
         let ahead = forecast.and_then(|fc| fc.bands(series.get).last().map(|(_, b)| [b[2], b[0], b[4]]));

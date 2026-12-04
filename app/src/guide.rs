@@ -208,21 +208,22 @@ pub(crate) struct LinkWord {
 }
 
 pub(crate) fn style_colour(s: Style) -> Color {
-    use crate::ui::{dim, fg, hex};
+    use crate::ui::{dim, fg};
+    let t = crate::theme::get();
     match s {
         Style::Plain => fg(),
         Style::Dim => dim(),
-        Style::Living => hex(0xa9c07a),
-        Style::Extinct => hex(0xb57d62),
-        Style::Taxon => hex(0xd9c28c),
-        Style::Trait => hex(0x8fb4c2),
-        Style::Word => hex(0xd8ab6c),
-        Style::Latin => hex(0xb59468),
+        Style::Living => t.living.color(),
+        Style::Extinct => t.extinct.color(),
+        Style::Taxon => t.taxon.color(),
+        Style::Trait => t.r#trait.color(),
+        Style::Word => t.word.color(),
+        Style::Latin => t.latin.color(),
     }
 }
 
 fn hover_colour() -> Color {
-    crate::ui::hex(0xfff0c8)
+    crate::theme::get().hover.color()
 }
 
 pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>, mut images: ResMut<Assets<Image>>) {
@@ -803,14 +804,14 @@ pub(crate) struct EventList;
 
 /// An event's colour by kind.
 fn event_colour(kind: sim::evolution::EventKind) -> Color {
-    use crate::ui::{bright, err, fg, hex, info, ok};
+    use crate::ui::{bright, err, fg, info, ok};
     use sim::evolution::EventKind;
     match kind {
         EventKind::Innovation => bright(),
         EventKind::Milestone => ok(),
         EventKind::Convergence => info(),
         EventKind::MassExtinction => err(),
-        EventKind::Loss => hex(0xa0705a),
+        EventKind::Loss => crate::theme::get().loss.color(),
         // Kinds added later (e.g. trait loss) show plain.
         #[allow(unreachable_patterns)]
         _ => fg(),

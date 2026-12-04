@@ -51,6 +51,7 @@ mod search;
 mod simthread;
 mod smooth;
 mod telemetry;
+mod theme;
 mod moon;
 mod notices;
 mod prep;
@@ -201,6 +202,7 @@ fn main() {
         .add_systems(PreUpdate, search::search_keys.after(bevy::input::InputSystems))
         .add_systems(Update, (search::update_search, guide::update_stamp, guide::draw_range, guide::update_event_links))
         .add_plugins(windows::WindowsPlugin)
+        .add_plugins(theme::ThemePlugin)
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())

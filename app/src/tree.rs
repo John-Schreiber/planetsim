@@ -7,13 +7,13 @@
 use sim::World;
 use sim::evolution::EventKind;
 
-use crate::raster::{Raster, Rgb, hex};
+use crate::raster::Raster;
+use crate::theme::Theme;
 
-const DIM: Rgb = hex(0x80653f);
-const LINE: Rgb = hex(0x33281a);
-const AMBER: Rgb = hex(0xe0b97c);
-const SAGE: Rgb = hex(0x9c9f5e);
-const RED: Rgb = hex(0xc9694a);
+// Colours from the theme (app/assets/theme.toml).
+fn ink() -> Theme {
+    crate::theme::get()
+}
 
 /// One row of the drawn tree, for hovering and clicking.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +41,7 @@ pub fn draw(world: &World, w: u32, h: u32) -> (Vec<u8>, Vec<Row>) {
         .unwrap_or(1000.0);
     let mut t = step;
     while t < now {
-        r.vline(x_of(t), 0, h as i32 - 1, LINE, 0.8);
+        r.vline(x_of(t), 0, h as i32 - 1, ink().line.rgb(), 0.8);
         t += step;
     }
 
@@ -55,7 +55,7 @@ pub fn draw(world: &World, w: u32, h: u32) -> (Vec<u8>, Vec<Row>) {
 
     for ev in &life.events {
         if ev.kind == EventKind::MassExtinction {
-            r.vline(x_of(ev.time_myr), 0, h as i32 - 1, RED, 0.55);
+            r.vline(x_of(ev.time_myr), 0, h as i32 - 1, ink().err.rgb(), 0.55);
         }
     }
     let mut row_of = std::collections::HashMap::new();
@@ -65,7 +65,7 @@ pub fn draw(world: &World, w: u32, h: u32) -> (Vec<u8>, Vec<Row>) {
         let x0 = x_of(row.born_myr);
         let x1 = x_of(row.died_myr.unwrap_or(now));
         if let Some(p) = row.parent_row {
-            r.vline(x0, y_of(p), y, DIM, 0.6);
+            r.vline(x0, y_of(p), y, ink().dim.rgb(), 0.6);
         }
         match row.biomass {
             Some(b) => {
@@ -73,20 +73,20 @@ pub fn draw(world: &World, w: u32, h: u32) -> (Vec<u8>, Vec<Row>) {
                 let thick = if thick_rows { 1 + (b * 60.0).sqrt().min(2.0) as i32 } else { 1 };
                 r.hline(x0, x1, y, thick, hue, 1.0);
             }
-            None => r.hline(x0, x1, y, 1, DIM, 0.5),
+            None => r.hline(x0, x1, y, 1, ink().dim.rgb(), 0.5),
         }
     }
     for ev in &life.events {
         let Some(row) = ev.node.and_then(|n| row_of.get(&n)) else { continue };
         let c = match ev.kind {
-            EventKind::Innovation => AMBER,
-            EventKind::Convergence => SAGE,
-            EventKind::Milestone => hex(0xf0e8d8),
+            EventKind::Innovation => ink().bright.rgb(),
+            EventKind::Convergence => ink().ok.rgb(),
+            EventKind::Milestone => ink().milestone_dot.rgb(),
             EventKind::MassExtinction => continue,
-            EventKind::Loss => hex(0xa0705a),
+            EventKind::Loss => ink().loss.rgb(),
             // Kinds added later (e.g. trait loss): a dim dot.
             #[allow(unreachable_patterns)]
-            _ => DIM,
+            _ => ink().dim.rgb(),
         };
         r.dot(x_of(ev.time_myr), y_of(*row), c);
     }
@@ -144,7 +144,7 @@ pub fn draw_clades(world: &World, w: u32, h: u32, expanded: &[u32]) -> (Vec<u8>,
     for (k, &(a, b)) in eras.iter().enumerate() {
         if k % 2 == 1 {
             for x in x_of(a).max(0)..x_of(b).min(w as i32) {
-                r.vline(x, 0, h as i32 - 1, hex(0x241c12), 1.0);
+                r.vline(x, 0, h as i32 - 1, ink().tree_gutter.rgb(), 1.0);
             }
         }
     }
@@ -214,7 +214,7 @@ pub fn draw_clades(world: &World, w: u32, h: u32, expanded: &[u32]) -> (Vec<u8>,
             let half = 0.5 * (bh - 1.0) * (c as f64 / peak[b] as f64).sqrt().max(0.12);
             r.vline(x as i32, (mid - half) as i32, (mid + half) as i32, hue, 0.9);
         }
-        r.hline(0, w as i32 - 1, y1 as i32, 1, LINE, 0.5);
+        r.hline(0, w as i32 - 1, y1 as i32, 1, ink().line.rgb(), 0.5);
         let t = &life.taxa[keys[b].0 as usize];
         bands.push(Band {
             taxon: keys[b].0,
@@ -232,7 +232,7 @@ pub fn draw_clades(world: &World, w: u32, h: u32, expanded: &[u32]) -> (Vec<u8>,
     }
     for ev in &life.events {
         if ev.kind == EventKind::MassExtinction {
-            r.vline(x_of(ev.time_myr), 0, h as i32 - 1, RED, 0.55);
+            r.vline(x_of(ev.time_myr), 0, h as i32 - 1, ink().err.rgb(), 0.55);
         }
     }
     (r.px, bands)

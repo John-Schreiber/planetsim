@@ -1,0 +1,34 @@
+# The app's colours: Phosphor Amber, copied in once from the owner's
+# palette (2026-12-04, docs/data-tables.md step C). Every role must be
+# here, and unknown roles fail the load, so a typo can't slip through.
+# Colours are sRGB "#rrggbb".
+#
+# In a dev build (`cargo fast`), save this file and the running app picks
+# it up within half a second. Release builds use the copy compiled in.
+# A second theme is a second file like this one.
+
+# Panels and text
+panel_bg = "#20190f"   # panel background
+panel_alpha = 0.86     # its opacity
+line = "#33281a"       # borders, rules, grid lines
+fg = "#c79a5b"         # ordinary text
+dim = "#80653f"        # labels, secondary text
+bright = "#e0b97c"     # values, highlights
+ok = "#9c9f5e"         # good news, milestones, convergences (sage)
+err = "#c9694a"        # bad news, mass extinctions
+info = "#a08560"       # notes
+
+# Shared accents
+future = "#9fb57a"     # forecast futures (fans and their labels)
+loss = "#a0705a"       # traits lost (events, tree dots)
+milestone_dot = "#f0e8d8"  # milestone dots on the tree
+tree_gutter = "#241c12"    # the tree's time gridlines
+
+# Field guide text styles
+living = "#a9c07a"
+extinct = "#b57d62"
+taxon = "#d9c28c"
+trait = "#8fb4c2"
+word = "#d8ab6c"
+latin = "#b59468"
+hover = "#fff0c8"      # a link word under the cursor

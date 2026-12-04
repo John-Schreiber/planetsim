@@ -258,8 +258,10 @@ dependencies = [
  "bevy",
  "rayon",
  "rules",
+ "serde",
  "sim",
  "thread-priority",
+ "toml",
 ]
 
 [[package]]

@@ -17,33 +17,33 @@ use sim::evolution::EventKind;
 
 use crate::simthread::Frame;
 
-// Phosphor Amber (C:\Users\bzbb4\phosphor_themes\palettes.json).
 pub(crate) fn hex(rgb: u32) -> Color {
     Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
+// The theme's roles (app/assets/theme.toml, read by `theme`).
 pub(crate) fn panel_bg() -> Color {
-    hex(0x20190f).with_alpha(0.86)
+    crate::theme::get().panel()
 }
 pub(crate) fn line() -> Color {
-    hex(0x33281a)
+    crate::theme::get().line.color()
 }
 pub(crate) fn fg() -> Color {
-    hex(0xc79a5b)
+    crate::theme::get().fg.color()
 }
 pub(crate) fn dim() -> Color {
-    hex(0x80653f)
+    crate::theme::get().dim.color()
 }
 pub(crate) fn bright() -> Color {
-    hex(0xe0b97c)
+    crate::theme::get().bright.color()
 }
 pub(crate) fn ok() -> Color {
-    hex(0x9c9f5e)
+    crate::theme::get().ok.color()
 }
 pub(crate) fn err() -> Color {
-    hex(0xc9694a)
+    crate::theme::get().err.color()
 }
 pub(crate) fn info() -> Color {
-    hex(0xa08560)
+    crate::theme::get().info.color()
 }
 
 pub const TREE_W: u32 = 760;
@@ -382,7 +382,7 @@ pub fn update_ui(
                     sp.push((format!("{}\n", series.name), dim()));
                     sp.push((format!("{} {}\n", sig(l.now), series.units), bright()));
                     if let Some([mid, lo, hi]) = l.ahead {
-                        sp.push((format!("→{} ", short(mid)), hex(0x9fb57a)));
+                        sp.push((format!("→{} ", short(mid)), crate::theme::get().future.color()));
                         sp.push((format!("{}–{}", short(lo), short(hi)), dim()));
                     }
                 }
