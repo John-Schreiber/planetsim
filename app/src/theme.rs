@@ -112,7 +112,7 @@ pub struct ThemePlugin;
 impl bevy::app::Plugin for ThemePlugin {
     fn build(&self, _app: &mut bevy::app::App) {
         #[cfg(feature = "dev")]
-        _app.add_systems(bevy::app::Update, hot_reload);
+        _app.add_systems(bevy::app::Update, (hot_reload, hot_reload_palette));
     }
 }
 
@@ -177,6 +177,37 @@ pub fn hot_reload(
         swap(&mut l.base);
     }
     eprintln!("theme: reloaded theme.toml");
+}
+
+/// Dev builds: reload the map palette (`crates/sim/data/palette.toml`)
+/// when it changes on disk, polled twice a second. The sim thread colours
+/// the next published frame with it (within 0.1 s, paused or not), and the
+/// legend rebuilds when `sim::palette::generation` moves. A file that fails
+/// to parse is reported and ignored.
+#[cfg(feature = "dev")]
+pub fn hot_reload_palette(
+    time: bevy::prelude::Res<bevy::prelude::Time>,
+    mut state: bevy::prelude::Local<(f32, Option<std::time::SystemTime>)>,
+) {
+    const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/sim/data/palette.toml");
+    let now = time.elapsed_secs();
+    if now < state.0 {
+        return;
+    }
+    state.0 = now + 0.5;
+    let Ok(modified) = std::fs::metadata(PATH).and_then(|m| m.modified()) else { return };
+    let first = state.1.is_none();
+    if state.1 == Some(modified) {
+        return;
+    }
+    state.1 = Some(modified);
+    if first {
+        return;
+    }
+    match std::fs::read_to_string(PATH).map_err(|e| e.to_string()).and_then(|s| sim::palette::replace(&s)) {
+        Ok(()) => eprintln!("palette: reloaded palette.toml"),
+        Err(e) => eprintln!("palette: keeping the old colours, palette.toml failed to load: {e}"),
+    }
 }
 
 #[cfg(test)]

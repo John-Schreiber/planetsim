@@ -190,8 +190,73 @@ pub fn parse(text: &str) -> Result<Palette, String> {
 /// The compiled-in palette.
 pub const TEXT: &str = include_str!("../data/palette.toml");
 
-/// The palette, parsed once.
-pub fn get() -> &'static Palette {
+/// The compiled-in palette, parsed once.
+fn compiled() -> &'static Palette {
     static P: OnceLock<Palette> = OnceLock::new();
     P.get_or_init(|| parse(TEXT).unwrap_or_else(|e| panic!("data/palette.toml: {e}")))
+}
+
+/// The palette.
+#[cfg(not(feature = "palette-reload"))]
+pub fn get() -> &'static Palette {
+    compiled()
+}
+
+/// How many times the palette has been replaced: always 0 unless the
+/// `palette-reload` feature is on. The app's legend rebuilds when it moves.
+#[cfg(not(feature = "palette-reload"))]
+pub fn generation() -> u32 {
+    0
+}
+
+#[cfg(feature = "palette-reload")]
+pub use live::{generation, get, replace};
+
+/// Dev builds only (`palette-reload`, switched on by the app's `dev`
+/// feature): the app re-reads `data/palette.toml` when it changes on disk
+/// and hands the text to [`replace`]. The sim itself never reads files, and
+/// every colour here is visual, so a reload can't change a world's history.
+///
+/// Each replaced palette is leaked (a few KB per save of the file), so
+/// `get` can keep returning `&'static`. Readers cache the palette per
+/// thread with the generation they saw, so the per-cell calls in
+/// `render.rs` read one atomic, not a lock.
+#[cfg(feature = "palette-reload")]
+mod live {
+    use super::{Palette, compiled, parse};
+    use std::cell::Cell;
+    use std::sync::RwLock;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static GENERATION: AtomicU32 = AtomicU32::new(0);
+    static CURRENT: RwLock<Option<&'static Palette>> = RwLock::new(None);
+
+    thread_local! {
+        static SEEN: Cell<Option<(u32, &'static Palette)>> = const { Cell::new(None) };
+    }
+
+    pub fn get() -> &'static Palette {
+        let g = GENERATION.load(Ordering::Acquire);
+        SEEN.with(|seen| match seen.get() {
+            Some((sg, p)) if sg == g => p,
+            _ => {
+                let p = CURRENT.read().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(compiled);
+                seen.set(Some((g, p)));
+                p
+            }
+        })
+    }
+
+    pub fn generation() -> u32 {
+        GENERATION.load(Ordering::Acquire)
+    }
+
+    /// Replace the palette with one parsed from `text`. A file that fails
+    /// to parse changes nothing and returns the error.
+    pub fn replace(text: &str) -> Result<(), String> {
+        let new: &'static Palette = Box::leak(Box::new(parse(text)?));
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(new);
+        GENERATION.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
 }

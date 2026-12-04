@@ -15,4 +15,5 @@ toml = "1.2.3"
 [features]
 # Link Bevy as a shared library: much shorter links while iterating.
 # Never for shipped builds; the exe then needs Bevy's DLL beside it.
-dev = ["bevy/dynamic_linking"]
+# Also reloads the theme and the map palette when their files change.
+dev = ["bevy/dynamic_linking", "sim/palette-reload"]
