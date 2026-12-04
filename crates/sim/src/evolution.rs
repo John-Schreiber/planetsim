@@ -828,42 +828,8 @@ impl Evolution {
     /// Seed the starting biosphere and settle populations to capacity.
     pub fn seed(&mut self, p: &EvolutionParams, env: &Environment) {
         self.update_env(env);
-        let base = |habitat, energy, innov: u32, t_opt| (habitat, energy, innov, t_opt);
-        let founders: Vec<(Habitat, Energy, u32, f64)> = match p.start {
-            0 => Vec::new(),
-            1 => vec![base(Habitat::Sea, Energy::Chemo, 0, 30.0)],
-            _ => vec![
-                base(Habitat::Sea, Energy::Photo, bit(PHOTOSYNTHESIS) | bit(OXYGENIC) | bit(RESPIRATION), 22.0),
-                base(Habitat::Sea, Energy::Photo, bit(PHOTOSYNTHESIS) | bit(OXYGENIC) | bit(RESPIRATION), 6.0),
-                base(Habitat::Sea, Energy::Chemo, 0, 20.0),
-                base(Habitat::Sea, Energy::Hetero, bit(RESPIRATION) | bit(PREDATION) | bit(MULTICELLULAR), 15.0),
-                base(
-                    Habitat::Land,
-                    Energy::Photo,
-                    bit(PHOTOSYNTHESIS) | bit(OXYGENIC) | bit(RESPIRATION) | bit(DESICCATION) | bit(ROOTS) | bit(MULTICELLULAR),
-                    22.0,
-                ),
-                base(
-                    Habitat::Land,
-                    Energy::Photo,
-                    bit(PHOTOSYNTHESIS)
-                        | bit(OXYGENIC)
-                        | bit(RESPIRATION)
-                        | bit(DESICCATION)
-                        | bit(ROOTS)
-                        | bit(MULTICELLULAR)
-                        | bit(ANTIFREEZE),
-                    5.0,
-                ),
-                base(
-                    Habitat::Land,
-                    Energy::Hetero,
-                    bit(RESPIRATION) | bit(PREDATION) | bit(MULTICELLULAR) | bit(DESICCATION),
-                    15.0,
-                ),
-            ],
-        };
-        for (habitat, energy, innov, t_opt) in founders {
+        let founders = &crate::biospheres::by_start(p.start).founders;
+        for &crate::biospheres::Founder { habitat, energy, innov, t_opt } in founders {
             let node = self.tree.len() as u32;
             let form = [0; 4].map(|_| self.rng.range(-1.0, 1.0));
             let mut l = Lineage {

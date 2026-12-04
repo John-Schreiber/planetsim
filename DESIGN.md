@@ -692,7 +692,7 @@ demand trait versus an N:P ratio).
 
 ### Planned: data-driven traits
 
-*Status: step 1 built on 2026-12-01 (`traits.rs`). Prerequisites, upkeep, transfer, the rank founded, pressure (gate plus weighted signals), effects on gain, transfer pigment, jumps and milestones are all data. Effects moved to data as well: each innovation lists `Effect`s (`traits.rs`), and `capacity()`, `feedbacks()` and `transfer()` check effects, not innovation names (13 effects; oxygenic, methane, wood and wood-eating are hooks). Still coded by name: `describe()` (to be replaced by bestiary text fragments) and the starting biospheres in `seed()`. The rewrite reproduced three reference runs byte for byte.*
+*Status: step 1 built on 2026-12-01 (`traits.rs`). Prerequisites, upkeep, transfer, the rank founded, pressure (gate plus weighted signals), effects on gain, transfer pigment, jumps and milestones are all data. Effects moved to data as well: each innovation lists `Effect`s (`traits.rs`), and `capacity()`, `feedbacks()` and `transfer()` check effects, not innovation names (13 effects; oxygenic, methane, wood and wood-eating are hooks). Still coded by name: `describe()` (to be replaced by bestiary text fragments). The starting biospheres moved to `data/biospheres.toml` (data-tables step G). The rewrite reproduced three reference runs byte for byte.*
 
 Today each innovation is wired in by hand: an index in `innov`, an arm in
 the `innovate()` pressure match and special cases in `capacity()` and

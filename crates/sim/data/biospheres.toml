@@ -1,0 +1,85 @@
+# Starting biospheres: the founder lineages a new planet is seeded with.
+#
+# docs/data-tables.md, section G. The knob `life.start` indexes this list
+# (0 = the first biosphere), so the ORDER IS FIXED: append new biospheres
+# at the end, or existing seeds start with a different biosphere. Within a
+# biosphere, founders are seeded in order and each draws from the world's
+# random stream, so reordering founders changes every world started with it.
+#
+# Checked by crates/sim/tests/biospheres.rs.
+#
+# Schema
+# ------
+# [[biosphere]]
+# key          short name (scenarios may name a biosphere by key later)
+# about        one line for people
+#
+# [[biosphere.founder]]
+# habitat      "sea" | "land"
+# energy       "chemo" | "photo" | "hetero"
+# innovations  innovation slugs from `traits::TREE` (the bitmask is built on load)
+# t_opt        optimum temperature, °C
+#
+# What else a start implies (anoxic air for "primordial") stays in Rust
+# (`World::new`): it is mechanism, not data.
+
+[[biosphere]]
+key = "lifeless"
+about = "No life: a sterile planet."
+founder = []
+
+[[biosphere]]
+key = "primordial"
+about = "Vent microbes in anoxic air."
+
+[[biosphere.founder]]
+habitat = "sea"
+energy = "chemo"
+innovations = []
+t_opt = 30.0
+
+[[biosphere]]
+key = "modern"
+about = "A modern-style biosphere: oxygenic plankton, land plants, grazers."
+
+[[biosphere.founder]]
+habitat = "sea"
+energy = "photo"
+innovations = ["photosynthesis", "oxygenic", "respiration"]
+t_opt = 22.0
+
+[[biosphere.founder]]
+habitat = "sea"
+energy = "photo"
+innovations = ["photosynthesis", "oxygenic", "respiration"]
+t_opt = 6.0
+
+[[biosphere.founder]]
+habitat = "sea"
+energy = "chemo"
+innovations = []
+t_opt = 20.0
+
+[[biosphere.founder]]
+habitat = "sea"
+energy = "hetero"
+innovations = ["respiration", "predation", "multicellularity"]
+t_opt = 15.0
+
+[[biosphere.founder]]
+habitat = "land"
+energy = "photo"
+innovations = ["photosynthesis", "oxygenic", "respiration", "desiccation", "roots", "multicellularity"]
+t_opt = 22.0
+
+[[biosphere.founder]]
+habitat = "land"
+energy = "photo"
+innovations = ["photosynthesis", "oxygenic", "respiration", "desiccation", "roots", "multicellularity", "antifreeze"]
+t_opt = 5.0
+
+[[biosphere.founder]]
+habitat = "land"
+energy = "hetero"
+innovations = ["respiration", "predation", "multicellularity", "desiccation"]
+t_opt = 15.0

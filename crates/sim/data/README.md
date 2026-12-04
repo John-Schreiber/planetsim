@@ -99,3 +99,10 @@ lexicon (located on archive.org, contents not yet checked):
   PD: author d. 1875.
 - Lewis & Short (above) covers the classical Latin rock and landform words
   (*saxum, lapis, rupes, mons, vallis, stratum*).
+
+`biospheres.toml` holds the starting biospheres (founder lineages) that
+`Evolution::seed` plants on a new planet (data-tables plan step G;
+`src/biospheres.rs`). `life.start` indexes the list, so its order is
+fixed: new biospheres go at the end. Innovations are named by their
+`traits::TREE` slug. `tests/biospheres.rs` checks it against the founders
+that used to be written in Rust.
