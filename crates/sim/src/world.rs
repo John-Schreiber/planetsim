@@ -972,7 +972,7 @@ impl World {
                 if self.elevation[i] > sea {
                     let weathering = g.fertility_weathering
                         * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf_d(g.weathering_runoff_exponent)
-                        * ((c.temperature_c[i] - g.escape_reference_c.get()) / g.weathering_temp_efold_k.get()).exp_d();
+                        * ((c.temperature_c[i] - g.fertility_weathering_reference_c.get()) / g.weathering_temp_efold_k.get()).exp_d();
                     let ash = g.fertility_ash * self.uplift[i].max(0.0) * 1000.0;
                     let sediment = g.fertility_sediment * self.surface_load[i].max(0.0);
                     let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr.get()).max(0.0)).exp_d();

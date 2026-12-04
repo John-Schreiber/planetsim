@@ -70,6 +70,9 @@ pub struct GeochemParams {
 
     // --- Fertility ---
     pub fertility_weathering: f64,
+    /// Temperature at which that weathering is at its base rate (it rises
+    /// e-fold per `weathering_temp_efold_k` above it).
+    pub fertility_weathering_reference_c: In<Celsius>,
     /// Per m/kyr of dust fall.
     pub fertility_dust: f64,
     /// Per m/kyr of fresh volcanic crust.
@@ -114,6 +117,7 @@ impl Default for GeochemParams {
             escape_efold_k: In::new(5.0),
 
             fertility_weathering: 1.0,
+            fertility_weathering_reference_c: In::new(15.0),
             fertility_dust: 5.0,
             fertility_ash: 5.0,
             fertility_sediment: 0.01,

@@ -252,6 +252,7 @@ knobs! {
     "atmosphere.escape_reference_temperature": geochem.escape_reference_c, "°C", [-100.0, 200.0], Atmosphere, "Temperature at which escape is the base rate.";
     "atmosphere.escape_temperature": geochem.escape_efold_k, "K", [0.1, 100.0], Atmosphere, "Warming per e-fold of hydrogen escape.";
     "surface.fertility_weathering": geochem.fertility_weathering, "", [0.0, 10.0], Surface, "Soil fertility from rock weathering.";
+    "surface.fertility_weathering_temperature": geochem.fertility_weathering_reference_c, "°C", [-100.0, 200.0], Surface, "Temperature at which weathering adds its base fertility.";
     "surface.fertility_dust": geochem.fertility_dust, "1/(m/kyr)", [0.0, 1.0e4], Surface, "Fertility from dust fall.";
     "surface.fertility_ash": geochem.fertility_ash, "1/(m/kyr)", [0.0, 1.0e4], Surface, "Soil fertility from fresh volcanic crust.";
     "surface.fertility_sediment": geochem.fertility_sediment, "1/m", [0.0, 10.0], Surface, "Soil fertility from fresh sediment.";
