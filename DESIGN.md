@@ -2105,9 +2105,13 @@ built* in their sections and are not repeated here.
     (`In<Microbar>`/`In<Bar>`) and the carbon/water-cycle parameters. Knob
     units are checked against `uom` by `tests/units.rs`; scenario files,
     `set_knob_text` and the examples take values with units; the knobs
-    panel scales units for display. Left: typing tectonics, evolution,
-    impacts, coast and erosion fields (other branches are editing them),
-    and the owner decisions listed in the status doc.
+    panel scales units for display. Owner's decisions (2026-12-04), built:
+    keep `In<U>`; one year of 365 days everywhere (3.1536e7 s, was
+    3.156e7 in the climate; results change); land fertility weathering
+    has its own reference temperature (snapshot FORMAT 17); crustal flow
+    in 1/Myr and cliff slope in m/m instead of "per 100 kyr" and "m per
+    60 km". Left: typing tectonics, evolution, impacts, coast and erosion
+    fields, and the two `iridium-units` parser bugs (guarded).
 17. **Cross-platform check as a habit.** `scripts/crossplatform.ps1` is
     manual. Hash `World::snapshot_bytes()` instead of comparing printed
     output, and run it before pushes (a git hook or a scheduled run on the
