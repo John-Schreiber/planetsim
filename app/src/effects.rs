@@ -169,6 +169,9 @@ pub struct GlobeUniform {
     /// The near-field terrain's square, as `focus` (`nearfield.rs`); zero
     /// in the near-field's own copy, which draws there.
     pub near: Vec4,
+    /// The near field's square on its anchor's tangent plane: xy centre, z
+    /// half width (gnomonic units); `near` xyz is the anchor.
+    pub near_box: Vec4,
 }
 
 /// Player effects the globe shader animates at once.
@@ -204,6 +207,7 @@ impl GlobeMaterial {
                 cursor_params: Vec4::ZERO,
                 focus: Vec4::ZERO,
                 near: Vec4::ZERO,
+                near_box: Vec4::ZERO,
             },
             cells,
         }

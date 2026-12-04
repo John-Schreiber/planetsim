@@ -40,7 +40,13 @@ const NEAR_ALTITUDE: f32 = 0.06;
 /// Rings, and vertices per side of each.
 const LEVELS: usize = 5;
 const SIDE: i32 = 128;
-/// Finest vertex spacing as a share of the camera's altitude.
+/// How far (radians) the camera may move from the near field's anchor
+/// before the frame is anchored afresh. Within it the vertices stay fixed
+/// to the planet as the camera moves (the rings slide by whole cells), so
+/// the detail doesn't shimmer; re-anchoring moves them once.
+const ANCHOR_REACH: f32 = 0.12;
+/// Finest vertex spacing as a share of the camera's altitude (rounded to a
+/// power of two, so it changes only in octave steps).
 pub(crate) const SPACING_PER_ALTITUDE: f64 = 0.02;
 /// The near field never reaches further than this from its centre, radians.
 const MAX_HALF: f64 = 0.45;
@@ -102,7 +108,9 @@ pub(crate) struct NearMesh;
 /// What the current mesh was built for.
 #[derive(Clone, Copy)]
 struct Built {
-    center: Vec3,
+    /// The frame's anchor, and the grid's centre on its tangent plane.
+    anchor: Vec3,
+    offset: (f64, f64),
     spacing: f64,
     elevation_stamp: u64,
     /// The focus patch's centre then, if there was one.
@@ -168,6 +176,8 @@ pub(crate) struct NearField {
     rough: std::sync::Arc<Vec<f64>>,
     elevation_stamp: u64,
     last_elevation_ptr: usize,
+    /// The frame's anchor: a simulation vertex near the camera.
+    anchor: Option<Vec3>,
     last_build: Option<std::time::Instant>,
 }
 
@@ -312,6 +322,7 @@ pub(crate) fn update_near(
     let Ok(cam) = camera.single() else { return };
     let active = orbit.altitude < NEAR_ALTITUDE && map.t < 0.05 && std::env::var_os("PLANETSIM_NO_NEAR").is_none();
     let mut square = Vec4::ZERO;
+    let mut near_box = Vec4::ZERO;
     if active {
         let topology = &globe.topology;
         if state.topology_len != topology.len() {
@@ -356,8 +367,24 @@ pub(crate) fn update_near(
                 }
             }
         }
-        let center = cam.translation.normalize();
-        let spacing = (orbit.altitude as f64 * SPACING_PER_ALTITUDE).max(2e-6);
+        // Clipmap snapping: spacing in octave steps, a frame anchored at a
+        // simulation vertex, and the grid centred on whole multiples of the
+        // coarsest ring's spacing in that frame. Each vertex then sits at a
+        // fixed place on the planet while the camera moves; centring on the
+        // camera itself resampled the detail at new places every rebuild,
+        // and ridges jumped (the owner: "the ridges aren't fixed").
+        let cam_dir = cam.translation.normalize();
+        let spacing = 2f64.powf((orbit.altitude as f64 * SPACING_PER_ALTITUDE).max(2e-6).log2().round());
+        if state.anchor.is_none_or(|a| a.angle_between(cam_dir) > ANCHOR_REACH) {
+            let v = topology.nearest_fast(crate::pick::to_sim(cam_dir)) as usize;
+            state.anchor = Some(crate::to_bevy(topology.pos[v]).normalize());
+        }
+        let anchor = state.anchor.unwrap_or(cam_dir);
+        let (east, north) = frame(anchor);
+        let along = cam_dir.dot(anchor).max(1e-6) as f64;
+        let coarse = spacing * (1 << (LEVELS - 1)) as f64;
+        let snap = |t: f64| (t / along / coarse).round() * coarse;
+        let offset = (snap(cam_dir.dot(east) as f64), snap(cam_dir.dot(north) as f64));
         let patch = PatchSquare::from_shown(globe.radius_m as f64);
         // Compared with what is on its way, if anything, else what is shown;
         // one build at a time.
@@ -365,8 +392,8 @@ pub(crate) fn update_near(
             && match state.pending.as_ref().map(|p| p.0).or(state.built) {
             None => true,
             Some(b) => {
-                let moved = b.center.angle_between(center) as f64 > 6.0 * b.spacing;
-                let zoomed = (spacing / b.spacing).ln().abs() > 0.25;
+                let moved = b.anchor != anchor || b.offset != offset;
+                let zoomed = b.spacing != spacing;
                 // New data: rebuild, but not more than twice a second.
                 let data = b.elevation_stamp != state.elevation_stamp && state.last_build.is_none_or(|t| t.elapsed().as_secs_f32() > 0.5);
                 let new_patch = b.patch != patch.map(|p| p.c);
@@ -383,7 +410,7 @@ pub(crate) fn update_near(
             let timing = std::env::var_os("PLANETSIM_DEMO").is_some();
             std::thread::spawn(move || {
                 let t0 = std::time::Instant::now();
-                let mesh = build(&topology, &tris, &rough, center, spacing, patch);
+                let mesh = build(&topology, &tris, &rough, anchor, offset, spacing, patch);
                 if timing {
                     eprintln!("near: rebuilt in {:.1} ms (worker)", t0.elapsed().as_secs_f64() * 1e3);
                 }
@@ -391,12 +418,13 @@ pub(crate) fn update_near(
                     *m = Some(mesh);
                 }
             });
-            state.pending = Some((Built { center, spacing, elevation_stamp: state.elevation_stamp, patch: patch.map(|p| p.c) }, slot));
+            state.pending = Some((Built { anchor, offset, spacing, elevation_stamp: state.elevation_stamp, patch: patch.map(|p| p.c) }, slot));
             state.last_build = Some(std::time::Instant::now());
         }
         if let Some(b) = state.built {
             let half = outer_half(b.spacing);
-            square = b.center.extend((0.985 * half.tan()) as f32);
+            square = b.anchor.extend(1.0);
+            near_box = Vec4::new(b.offset.0 as f32, b.offset.1 as f32, (0.985 * half) as f32, 0.0);
         }
     }
     let vis = if active { Visibility::Inherited } else { Visibility::Hidden };
@@ -411,6 +439,9 @@ pub(crate) fn update_near(
     for (_, m) in globe_materials.iter_mut() {
         if m.data.near != square {
             m.data.near = square;
+        }
+        if m.data.near_box != near_box {
+            m.data.near_box = near_box;
         }
         if data.is_none() && m.data.relief.w == 0.0 {
             data = Some(m.data.clone());
@@ -431,16 +462,24 @@ fn outer_half(spacing: f64) -> f64 {
     (0.5 * SIDE as f64 * spacing * (1 << (LEVELS - 1)) as f64).min(MAX_HALF)
 }
 
+/// East and north at `anchor` (Bevy axes), as the globe shader takes them.
+fn frame(anchor: Vec3) -> (Vec3, Vec3) {
+    let east = Vec3::Y.cross(anchor).normalize_or(Vec3::X);
+    (east, anchor.cross(east))
+}
+
+/// The rings, on `anchor`'s tangent plane (gnomonic), centred at `offset`
+/// on it.
 fn build(
     topology: &sim::mesh::Mesh,
     tris_of: &[Vec<u32>],
     rough: &[f64],
-    center: Vec3,
+    anchor: Vec3,
+    offset: (f64, f64),
     spacing: f64,
     patch: Option<PatchSquare>,
 ) -> Mesh {
-    let east = Vec3::Y.cross(center).normalize_or(Vec3::X);
-    let north = center.cross(east);
+    let (east, north) = frame(anchor);
     let cell = topology.mean_spacing();
     let noise = Noise::new(DETAIL_SEED);
     let outer = outer_half(spacing);
@@ -535,7 +574,7 @@ fn build(
 
     // Per vertex: direction, cells, and detail.
     let eval = |x: f64, y: f64, level: usize| -> ([f32; 3], [u32; 3], [f32; 3], [f32; 3]) {
-        let d = (center + east * x as f32 + north * y as f32).normalize();
+        let d = (anchor + east * (offset.0 + x) as f32 + north * (offset.1 + y) as f32).normalize();
         let (tri, w) = locate(topology, tris_of, crate::pick::to_sim(d));
         let r = tri.iter().zip(w).map(|(&c, w)| rough[c as usize] * w as f64).sum::<f64>();
         // Octaves down to twice this level's spacing; the finest one fades

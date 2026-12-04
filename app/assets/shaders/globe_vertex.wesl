@@ -40,10 +40,10 @@ struct Globe {
     // its width in radians on the tangent plane (0 = no patch). The globe
     // leaves that square to the patch's own mesh.
     focus: vec4<f32>,
-    // The near-field terrain's square (nearfield.rs): xyz centre direction,
-    // w half its width in radians (0 = none). The globe leaves it to the
-    // near-field mesh, which draws with this zeroed.
+    // The near-field terrain's square (nearfield.rs), as the fragment
+    // shader's: anchor direction, and the square on its tangent plane.
     near: vec4<f32>,
+    near_box: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;

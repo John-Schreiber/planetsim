@@ -84,10 +84,13 @@ struct Globe {
     // its width in radians on the tangent plane (0 = no patch). The globe
     // leaves that square to the patch's own mesh.
     focus: vec4<f32>,
-    // The near-field terrain's square (nearfield.rs): xyz centre direction,
-    // w half its width in radians (0 = none). The globe leaves it to the
-    // near-field mesh, which draws with this zeroed.
+    // The near-field terrain's square (nearfield.rs): xyz the direction its
+    // frame is anchored at, w > 0 when there is one (the near field's own
+    // copy: w < 0). The globe leaves it to the near-field mesh.
     near: vec4<f32>,
+    // The square on the anchor's tangent plane: xy its centre, z half its
+    // width (gnomonic units).
+    near_box: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
@@ -497,13 +500,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     // The near-field terrain draws its own ground here (nearfield.rs), in
-    // a square on the same frame.
+    // a square on its anchor's frame.
     if (g.near.w > 0.0) {
         let c = normalize(g.near.xyz);
         let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
         let pn = cross(c, pe);
         let along = dot(up, c);
-        if (along > 0.0 && abs(dot(up, pe)) / along < g.near.w && abs(dot(up, pn)) / along < g.near.w) {
+        let q = vec2<f32>(dot(up, pe), dot(up, pn)) / max(along, 1e-6) - g.near_box.xy;
+        if (along > 0.0 && abs(q.x) < g.near_box.z && abs(q.y) < g.near_box.z) {
             discard;
         }
     }
