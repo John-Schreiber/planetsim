@@ -230,6 +230,8 @@ pub(crate) struct Frame {
     /// Comet water as a global-equivalent layer, m.
     pub(crate) comet_water_m: f64,
     pub(crate) pressure_bar: f64,
+    /// Dust in the air column, g/m² (wind-blown and impact).
+    pub(crate) dust_g_m2: f64,
     pub(crate) wind: Vec<[f32; 2]>,
     pub(crate) current: Vec<[f32; 2]>,
     pub(crate) land: Vec<bool>,
@@ -874,6 +876,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 impacts: world.impacts.len(),
                 comet_water_m: world.delivered_water_m3 / world.area_m2.iter().sum::<f64>(),
                 pressure_bar: world.params.climate.surface_pressure_bar(),
+                dust_g_m2: world.climate_grid.climate.dust_column_g_m2,
                 wind: world.climate.wind.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
                 current: world.climate.current.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
                 land: world.elevation.iter().map(|&h| h > world.params.sea_level_m).collect(),

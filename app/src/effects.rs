@@ -22,6 +22,8 @@ pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_ha
 /// The focus patch's fragment shader (WESL, for Bevy's vertex output).
 pub const PATCH_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8f3a2c61-5d4e-4b7a-9e21-0c6d3f8a1b57");
 const NOISE_WGSL: &str = include_str!("../assets/shaders/noise.wgsl");
+/// The air's scattering, shared by the sky and the ground's haze.
+const AIR_WGSL: &str = include_str!("../assets/shaders/air.wgsl");
 /// The shared lighting model (docs/globe-surface-texture.md §4).
 const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 
@@ -31,6 +33,7 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
     ] {
         let _ = shaders.insert(&handle, bevy::shader::Shader::from_wgsl(format!("{NOISE_WGSL}
 {BRDF_WGSL}
+{AIR_WGSL}
 {body}"), path));
     }
     let _ = shaders.insert(
@@ -40,7 +43,8 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
     let _ = shaders.insert(&PATCH_SHADER, bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/patch.wesl"), "shaders/patch.wesl"));
     let _ = shaders.insert(
         &ATMOSPHERE_SHADER,
-        bevy::shader::Shader::from_wgsl(include_str!("../assets/shaders/atmosphere.wgsl"), "shaders/atmosphere.wgsl"),
+        bevy::shader::Shader::from_wgsl(format!("{AIR_WGSL}
+{}", include_str!("../assets/shaders/atmosphere.wgsl")), "shaders/atmosphere.wgsl"),
     );
 }
 
@@ -75,6 +79,19 @@ impl Material for AtmosphereMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Premultiplied
     }
+    // Both faces: from inside the shell (below ~380 km) only its back faces
+    // face the camera, and with them culled the sky was black space even at
+    // ground level by day. The shader keeps the front faces from outside
+    // and the back faces from inside, so each pixel gets its air once.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
 }
 
 #[derive(Resource)]
@@ -84,6 +101,8 @@ pub struct AtmosphereShell {
     pub pressure_bar: f32,
     /// A real sun: dark night side and a twilight band at the terminator.
     pub day_night: bool,
+    /// Dust in the air column, g/m² (set from each sim frame).
+    pub dust_g_m2: f32,
 }
 
 pub fn spawn_atmosphere(
@@ -105,12 +124,17 @@ pub fn spawn_atmosphere(
         Transform::from_scale(Vec3::splat(SHELL_RADIUS)),
         crate::mapview::HideOnMap,
     ));
-    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true });
+    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true, dust_g_m2: 0.0 });
 }
+
+/// Optical depth per g/m² of dust in the column (mass extinction of mineral
+/// dust, ~0.6 m²/g).
+const DUST_DEPTH_PER_G_M2: f32 = 0.6;
 
 pub fn update_atmosphere(
     shell: Res<AtmosphereShell>,
     mut materials: ResMut<Assets<AtmosphereMaterial>>,
+    mut globes: ResMut<Assets<GlobeMaterial>>,
     camera: Query<&Transform, With<Camera3d>>,
     sun: Query<&Transform, With<Sun>>,
 ) {
@@ -127,6 +151,17 @@ pub fn update_atmosphere(
         // the terminator; thicker air scatters a broader, brighter band.
         m.data.params.z = if shell.day_night { 1.0 } else { 0.7 };
         m.data.params.w = if shell.day_night { 0.3 * thickness } else { 0.0 };
+        // Dust thickens the haze and tints it ochre (air.wgsl).
+        m.data.params.y = (DUST_DEPTH_PER_G_M2 * shell.dust_g_m2.max(0.0)).min(4.0);
+        // The ground's haze uses the same air.
+        let air = Vec4::new(m.data.params.x, m.data.params.y, height, SHELL_RADIUS);
+        let color = m.data.color.truncate().extend(m.data.params.w);
+        for (_, g) in globes.iter_mut() {
+            if g.data.air != air || g.data.air_color != color {
+                g.data.air = air;
+                g.data.air_color = color;
+            }
+        }
     }
 }
 
@@ -176,6 +211,12 @@ pub struct GlobeUniform {
     /// The near field's square on its anchor's tangent plane: xy centre, z
     /// half width (gnomonic units); `near` xyz is the anchor.
     pub near_box: Vec4,
+    /// The air, for haze over the ground (air.wgsl): x column strength, y
+    /// dust optical depth, z scale height (radii), w shell radius (0 = no
+    /// haze). Set with the sky's (`update_atmosphere`).
+    pub air: Vec4,
+    /// Rayleigh colour (rgb), w twilight strength.
+    pub air_color: Vec4,
 }
 
 /// Player effects the globe shader animates at once.
@@ -220,6 +261,8 @@ impl GlobeMaterial {
                 focus: Vec4::ZERO,
                 near: Vec4::ZERO,
                 near_box: Vec4::ZERO,
+                air: Vec4::ZERO,
+                air_color: Vec4::ZERO,
             },
             noise: crate::noisetex::NOISE_TEXTURE,
             waves: crate::noisetex::WAVE_TEXTURE,

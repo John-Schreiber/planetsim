@@ -44,6 +44,11 @@ struct Globe {
     // shader's: anchor direction, and the square on its tangent plane.
     near: vec4<f32>,
     near_box: vec4<f32>,
+    // The air for haze over the ground (effects.rs GlobeUniform::air): x
+    // column, y dust depth, z scale height, w shell (0 = none); air_color
+    // rgb Rayleigh colour, w twilight.
+    air: vec4<f32>,
+    air_color: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;

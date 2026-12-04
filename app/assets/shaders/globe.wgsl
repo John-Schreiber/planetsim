@@ -91,11 +91,23 @@ struct Globe {
     // The square on the anchor's tangent plane: xy its centre, z half its
     // width (gnomonic units).
     near_box: vec4<f32>,
+    // The air for haze over the ground (effects.rs GlobeUniform::air): x
+    // column, y dust depth, z scale height, w shell (0 = none); air_color
+    // rgb Rayleigh colour, w twilight.
+    air: vec4<f32>,
+    air_color: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
 
 // noise.wgsl is prepended when the app starts (effects::register_shaders).
+
+// Haze samples along the line of sight, and toward the sun from each (the
+// sky takes 16 and 4; the ground's shorter paths need fewer).
+const AIR_STEPS: i32 = 6;
+const AIR_SUN_STEPS: i32 = 2;
+// Sunlight in the air's units (atmosphere.wgsl SUN).
+const AIR_SUN: f32 = 9.0;
 
 // The gradient noise baked into a tileable texture (noisetex.rs): value and
 // gradient of `gnoise`, periodic over TN_PERIOD lattice cells at TN_TEXELS
@@ -836,6 +848,31 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         rgb += wildfire(in.fire, in.climate, up, east, north, footprint) * g.detail.y * night;
     }
     rgb = player_effects(rgb, up, footprint);
+    // Aerial perspective: the air between the camera and this point dims it
+    // and adds the light it scatters (air.wgsl), so distant ground fades
+    // into the sky's colour, bluer by day, warmer toward the sun, ochre
+    // with dust, and thick air hides the far hills. The sky (atmosphere
+    // shell) leaves the ground to this, so haze isn't counted twice.
+    if (g.air.w > 0.0 && map < 0.5) {
+        let cam = g.camera.xyz;
+        let to = p - cam;
+        let dist = length(to);
+        let ray = to / max(dist, 1e-9);
+        let span = air_sphere(cam, ray, g.air.w);
+        let t0 = max(span.x, 0.0);
+        let t1 = min(dist, span.y);
+        if (span.x <= span.y && t1 > t0) {
+            let air = air_make(normalize(g.sun.xyz), g.air.z, g.air.w, g.air_color.rgb, g.air.x, g.air.y);
+            let sc = air_scatter(air, cam, ray, t0, t1, AIR_STEPS, AIR_SUN_STEPS);
+            let rel = g.air_color.rgb / max(max(g.air_color.r, g.air_color.g), g.air_color.b);
+            // As the sky shader: the sun's brightness, its lit-mode glow
+            // and the twilight band (atmosphere.wgsl).
+            let fill = (1.0 - mix(0.7, 1.0, g.detail.z)) * 0.3 * (1.0 - sc.transmit) * rel;
+            let tw = g.air_color.w * 0.5 * sc.light.r * vec3<f32>(1.0, 0.4, 0.15);
+            let haze = (sc.light * AIR_SUN + fill + tw) * mix(1.0, 0.85, g.detail.z);
+            rgb = rgb * sc.transmit + haze * (1.0 - map);
+        }
+    }
     // The focus patch's own copy (focus.w < 0: minus its half width): its
     // rim fades out over the near field drawn under it outside 0.86 of the
     // half width (patchview.rs HOLE), so the two cross-fade.
