@@ -97,3 +97,58 @@ const OCTAVE_ROT: mat3x3<f32> = mat3x3<f32>(
 // so swapping it in changes the texture, not the scale or contrast.
 const GN_FREQ: f32 = 0.733;
 const GN_GAIN: f32 = 1.49;
+
+// Cellular (Worley) noise: distances to the nearest and second-nearest
+// jittered feature points, x = F1, y = F2, in lattice units (F2 − F1 is
+// near 0 on the borders between cells: cracks, joints, salt polygons).
+// 27-cell search, so use it only in the near bands.
+fn worley(p: vec3<f32>) -> vec2<f32> {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    var f1 = 8.0;
+    var f2 = 8.0;
+    for (var z = -1; z <= 1; z = z + 1) {
+        for (var y = -1; y <= 1; y = y + 1) {
+            for (var x = -1; x <= 1; x = x + 1) {
+                let o = vec3<i32>(x, y, z);
+                let h = pcg3(bitcast<vec3<u32>>(i + o) ^ vec3<u32>(0x9e3779b9u));
+                let j = vec3<f32>(h & vec3<u32>(0xffffu)) / 65535.0;
+                let d = vec3<f32>(o) + j - f;
+                let dd = dot(d, d);
+                if (dd < f1) {
+                    f2 = f1;
+                    f1 = dd;
+                } else if (dd < f2) {
+                    f2 = dd;
+                }
+            }
+        }
+    }
+    return sqrt(vec2<f32>(f1, f2));
+}
+
+// Cheaper cellular noise: the 2×2×2 cells nearest the point instead of
+// 27, with feature points jittered only within the middle half of their
+// cell, so the nearest and second-nearest are almost always among them.
+// Same output as `worley`.
+fn worley8(p: vec3<f32>) -> vec2<f32> {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    let side = vec3<i32>(select(vec3<f32>(0.0), vec3<f32>(-1.0), f < vec3<f32>(0.5)));
+    var f1 = 8.0;
+    var f2 = 8.0;
+    for (var k = 0; k < 8; k = k + 1) {
+        let o = side + vec3<i32>(k & 1, (k >> 1u) & 1, (k >> 2u) & 1);
+        let h = pcg3(bitcast<vec3<u32>>(i + o) ^ vec3<u32>(0x9e3779b9u));
+        let j = 0.25 + 0.5 * vec3<f32>(h & vec3<u32>(0xffffu)) / 65535.0;
+        let d = vec3<f32>(o) + j - f;
+        let dd = dot(d, d);
+        if (dd < f1) {
+            f2 = f1;
+            f1 = dd;
+        } else if (dd < f2) {
+            f2 = dd;
+        }
+    }
+    return sqrt(vec2<f32>(f1, f2));
+}

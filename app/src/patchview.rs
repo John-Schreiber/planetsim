@@ -968,6 +968,10 @@ pub(crate) struct OverlayMaterial {
     /// (m per radian, Bevy axes). Rgba32Float.
     #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
     pub(crate) relief: Handle<Image>,
+    /// The rim's copy: blended, to fade out over the near field. The inner
+    /// part is opaque, so it writes depth: its hills hide each other by
+    /// distance, not draw order, and hidden pixels skip the shader.
+    pub(crate) blend: bool,
 }
 
 impl Material for OverlayMaterial {
@@ -985,7 +989,7 @@ impl Material for OverlayMaterial {
     }
     // The rim fades out over the near field drawn under it (globe.wgsl).
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
+        if self.blend { AlphaMode::Blend } else { AlphaMode::Opaque }
     }
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
@@ -1006,8 +1010,9 @@ impl Material for OverlayMaterial {
     }
 }
 
+/// The overlay's two parts: `true` for the blended rim.
 #[derive(Component)]
-pub(crate) struct OverlayMesh;
+pub(crate) struct OverlayMesh(bool);
 
 /// The overlay being prepared on a worker thread (as `PatchBuild`).
 #[derive(Default)]
@@ -1018,7 +1023,7 @@ pub(crate) struct OverlayBuild {
     topology: Option<(Arc<sim::mesh::Mesh>, Arc<Vec<Vec<u32>>>)>,
     shown: Option<(Placement, u64)>,
     #[allow(clippy::type_complexity)]
-    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<Mesh>, Image)>>>)>,
+    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<[Mesh; 2]>, Image)>>>)>,
 }
 
 /// Bring a newly published patch on screen as part of the near field.
@@ -1031,12 +1036,12 @@ pub(crate) fn update_overlay(
     mut images: ResMut<Assets<Image>>,
     globe: Res<crate::globe::Globe>,
     near: Res<crate::nearfield::NearField>,
-    shown: Query<(Entity, &Mesh3d, &MeshMaterial3d<OverlayMaterial>), With<OverlayMesh>>,
+    shown: Query<(Entity, &OverlayMesh, &Mesh3d, &MeshMaterial3d<OverlayMaterial>)>,
     mut state: Local<OverlayBuild>,
 ) {
     let frame = if old_look() { None } else { SHOWN.lock().ok().and_then(|s| s.clone()) };
     let Some(f) = frame else {
-        for (e, _, _) in &shown {
+        for (e, ..) in &shown {
             commands.entity(e).despawn();
         }
         state.shown = None;
@@ -1048,33 +1053,38 @@ pub(crate) fn update_overlay(
         && let Some((key, _)) = state.pending.take()
     {
         state.shown = Some(key);
-        match shown.iter().next() {
-            Some((_, handle, material)) => {
-                if let Some(mesh) = mesh {
-                    let _ = meshes.insert(&handle.0, mesh);
+        if !shown.is_empty() {
+            // Both parts share one relief image.
+            let mut relief = Some(relief);
+            for (_, part, handle, material) in &shown {
+                if let Some(parts) = &mesh {
+                    let _ = meshes.insert(&handle.0, parts[part.0 as usize].clone());
                 }
-                if let Some(m) = materials.get(&material.0) {
-                    let _ = images.insert(&m.relief, relief);
-                }
-            }
-            None => {
-                if let Some(mesh) = mesh
-                    && let Some((_, g)) = globe_materials.iter().next()
+                if let Some(r) = relief.take()
+                    && let Some(m) = materials.get(&material.0)
                 {
-                    let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: images.add(relief) });
-                    // Raised on the GPU, so its bounds don't hold it.
-                    commands.spawn((
-                        OverlayMesh,
-                        Mesh3d(meshes.add(mesh)),
-                        MeshMaterial3d(material),
-                        Transform::default(),
-                        bevy::camera::visibility::NoFrustumCulling,
-                    ));
-                } else {
-                    // Not ready to show it yet: build it again.
-                    state.shown = None;
+                    let _ = images.insert(&m.relief, r);
                 }
             }
+        } else if let Some(parts) = mesh
+            && let Some((_, g)) = globe_materials.iter().next()
+        {
+            let relief = images.add(relief);
+            for (rim, part) in parts.into_iter().enumerate() {
+                let rim = rim == 1;
+                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), blend: rim });
+                // Raised on the GPU, so its bounds don't hold it.
+                commands.spawn((
+                    OverlayMesh(rim),
+                    Mesh3d(meshes.add(part)),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                    bevy::camera::visibility::NoFrustumCulling,
+                ));
+            }
+        } else {
+            // Not ready to show it yet: build it again.
+            state.shown = None;
         }
     }
     if let Some((_, slot)) = &state.pending
@@ -1123,10 +1133,16 @@ fn node_dir(f: &PatchFrame, m: usize, i: usize, radius_m: f64) -> [f64; 3] {
     sim::mesh::normalize([0, 1, 2].map(|c| f.center[c] + (x * f.east[c] + y * f.north[c]) / radius_m))
 }
 
+/// Share of the patch's half width inside which the overlay is opaque; the
+/// rim's fade starts here (globe.wgsl, 0.87).
+const OVERLAY_INNER: f32 = 0.87;
+
 /// The overlay's grid: the patch's mesh nodes on the unit sphere, each with
 /// its simulation cells and weights (as the near field's vertices), so the
 /// globe's vertex shader blends the cells there and adds the patch's relief.
-fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>]) -> Mesh {
+/// Two meshes: the quads wholly inside `OVERLAY_INNER` (opaque), and the
+/// rest (the blended rim), each with only the vertices it uses.
+fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>]) -> [Mesh; 2] {
     use rayon::prelude::*;
     let m = f.surface.mesh_n;
     #[allow(clippy::type_complexity)]
@@ -1138,23 +1154,45 @@ fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_
             (crate::to_bevy(d).to_array(), tri, w)
         })
         .collect();
-    let uvs: Vec<[f32; 2]> = (0..m * m).map(|i| [(i % m) as f32 / (m - 1) as f32, (i / m) as f32 / (m - 1) as f32]).collect();
-    let mut indices = Vec::with_capacity((m - 1) * (m - 1) * 6);
+    let uv = |i: usize| [(i % m) as f32 / (m - 1) as f32, (i / m) as f32 / (m - 1) as f32];
+    let edge = |i: usize| {
+        let [u, v] = uv(i);
+        (u - 0.5).abs().max((v - 0.5).abs()) * 2.0
+    };
+    let mut parts: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
     for y in 0..m - 1 {
         for x in 0..m - 1 {
-            let i = (y * m + x) as u32;
-            let (r, d, rd) = (i + 1, i + m as u32, i + m as u32 + 1);
-            indices.extend_from_slice(&[i, r, rd, i, rd, d]);
+            let i = y * m + x;
+            let q = [i, i + 1, i + m + 1, i + m];
+            let rim = q.iter().any(|&k| edge(k) > OVERLAY_INNER) as usize;
+            let q = q.map(|k| k as u32);
+            parts[rim].extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
         }
     }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, nodes.iter().map(|x| x.0).collect::<Vec<_>>());
-    mesh.insert_attribute(crate::globe::ATTRIBUTE_CELLS, nodes.iter().map(|x| x.1).collect::<Vec<_>>());
-    mesh.insert_attribute(crate::globe::ATTRIBUTE_CELL_WEIGHTS, nodes.iter().map(|x| x.2).collect::<Vec<_>>());
-    mesh.insert_attribute(crate::globe::ATTRIBUTE_LON_SHIFT, vec![0.0f32; m * m]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+    parts.map(|indices| {
+        // Only the vertices this part uses, renumbered.
+        let mut map = vec![u32::MAX; m * m];
+        let mut used: Vec<usize> = Vec::new();
+        let indices: Vec<u32> = indices
+            .iter()
+            .map(|&k| {
+                let k = k as usize;
+                if map[k] == u32::MAX {
+                    map[k] = used.len() as u32;
+                    used.push(k);
+                }
+                map[k]
+            })
+            .collect();
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, used.iter().map(|&k| nodes[k].0).collect::<Vec<_>>());
+        mesh.insert_attribute(crate::globe::ATTRIBUTE_CELLS, used.iter().map(|&k| nodes[k].1).collect::<Vec<_>>());
+        mesh.insert_attribute(crate::globe::ATTRIBUTE_CELL_WEIGHTS, used.iter().map(|&k| nodes[k].2).collect::<Vec<_>>());
+        mesh.insert_attribute(crate::globe::ATTRIBUTE_LON_SHIFT, vec![0.0f32; used.len()]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, used.iter().map(|&k| uv(k)).collect::<Vec<_>>());
+        mesh.insert_indices(Indices::U32(indices));
+        mesh
+    })
 }
 
 /// Per mesh node, the patch's relief over the cells' blend (m) and its
