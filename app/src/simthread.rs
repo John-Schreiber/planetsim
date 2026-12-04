@@ -180,11 +180,11 @@ fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<Str
     let reached = world.life.reached.len() as u32;
     while world.ledger.milestones_paid < reached {
         let r = &world.life.reached[world.ledger.milestones_paid as usize];
-        let m = &sim::milestones::MILESTONES[r.milestone as usize];
-        let bonus = rules.bonus(&rules::Milestone { slug: m.key.into(), myr: r.time_myr });
+        let m = &sim::milestones::milestones()[r.milestone as usize];
+        let bonus = rules.bonus(&rules::Milestone { slug: m.key.clone(), myr: r.time_myr });
         let myr = r.time_myr;
         if bonus > 0.0 {
-            world.ledger.reward(myr, bonus, m.title);
+            world.ledger.reward(myr, bonus, &m.title);
             notes.push(format!("{}: +{bonus:.0} credits", m.title));
         }
         world.ledger.milestones_paid += 1;

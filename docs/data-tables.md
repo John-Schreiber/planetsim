@@ -116,6 +116,11 @@ modders ask for new conditions.
 
 ### F. Milestones (`crates/sim/src/milestones.rs:44`)
 
+**Done** (branch `data-milestones`): `crates/sim/data/milestones.toml`,
+loaded by `milestones::milestones()`; `tests/milestones.rs` freezes the
+key order. The loaded table was checked equal to the old constants before
+they were deleted; determinism and snapshot tests unchanged.
+
 27 rows of key, title and test. The tests are a small enum
 (`Moment`, `First(innovation)`, `O2Above(x)`, `CoalAbove(x)`), so a TOML
 row can say `test = { first = "lignin" }` or `test = { o2_above = 0.02 }`.

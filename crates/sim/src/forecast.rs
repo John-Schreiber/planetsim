@@ -70,7 +70,7 @@ pub struct Forecast {
     /// Samples per branch, starting at `start_myr`.
     pub branches: Vec<Vec<Probe>>,
     /// Per branch, the milestones it reached that the real world had not
-    /// yet: (index into `milestones::MILESTONES`, time in Myr).
+    /// yet: (index into `milestones::milestones()`, time in Myr).
     pub milestones: Vec<Vec<(u16, f64)>>,
 }
 

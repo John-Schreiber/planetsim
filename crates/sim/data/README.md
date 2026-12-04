@@ -36,6 +36,11 @@ every list the code uses exists and that every word is in
 `adjectives.toml`. It is original work: a selection and weighting of
 lexicon words.
 
+`milestones.toml` lists the milestones of life's history (key, title and
+the test that reaches each; `src/milestones.rs`). Saves store a reached
+milestone by its position, so rows are only ever added at the end.
+`tests/milestones.rs` freezes the key order. It is original work.
+
 ## Provenance and licence
 
 Single words and their meanings are facts. Compiled lists and their

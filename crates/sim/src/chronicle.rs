@@ -9,7 +9,7 @@
 use std::fmt::Write;
 
 use crate::evolution::{EventKind, Rank};
-use crate::milestones::MILESTONES;
+use crate::milestones::milestones;
 use crate::world::World;
 
 /// JSON string literal.
@@ -87,11 +87,11 @@ pub fn export(world: &World, top: usize) -> String {
         .reached
         .iter()
         .map(|r| {
-            let m = &MILESTONES[r.milestone as usize];
+            let m = &milestones()[r.milestone as usize];
             format!(
                 r#"{{"key":{},"title":{},"time_myr":{},"lineage":{}}}"#,
-                q(m.key),
-                q(m.title),
+                q(&m.key),
+                q(&m.title),
                 n(r.time_myr),
                 name_of(r.node).map_or("null".into(), |s| q(&s))
             )

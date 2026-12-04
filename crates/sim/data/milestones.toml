@@ -1,0 +1,166 @@
+# Milestones in the history of life (`sim::milestones`): firsts and
+# thresholds the player can watch for. Each is reached once per world.
+#
+# ORDER MATTERS. Saves store a reached milestone by its position in this
+# file, so never reorder or remove rows: add new ones at the end.
+# tests/milestones.rs checks the keys against a frozen list.
+#
+# key   — stable id, for saves and rules (and the Luau layer);
+# title — the event text ("first life on land: <lineage>");
+# test  — what reaches it:
+#   "moment"               the evolution code reaches it at a named moment;
+#   { first = "<slug>" }   the first lineage to evolve that innovation (the
+#                          slugs of `traits::TREE`, as in knob keys);
+#   { o2_above = x }       atmospheric O2 above x bar;
+#   { alive = n }          n lineages alive at once;
+#   { ever = n }           n lineages ever, living and extinct;
+#   "land_over_sea"        more biomass on land than in the sea;
+#   { coal_above = x }     undecayed wood above this share of the planet.
+#
+# The order is the one the milestone track shows: roughly the order they
+# happened on Earth, which need not be the order on another world.
+
+[[milestone]]
+key = "first_life"
+title = "first life"
+test = "moment"
+
+[[milestone]]
+key = "photosynthesis"
+title = "first sunlight-eaters"
+test = { first = "photosynthesis" }
+
+[[milestone]]
+key = "oxygenic"
+title = "first oxygen-makers"
+test = { first = "oxygenic" }
+
+[[milestone]]
+key = "great_oxidation"
+title = "the Great Oxidation: oxygen fills the air"
+test = { o2_above = 0.02 }
+
+[[milestone]]
+key = "respiration"
+title = "first oxygen-breathers"
+test = { first = "respiration" }
+
+[[milestone]]
+key = "predation"
+title = "first predators"
+test = { first = "predation" }
+
+[[milestone]]
+key = "multicellular"
+title = "first many-celled life"
+test = { first = "multicellularity" }
+
+[[milestone]]
+key = "hard_parts"
+title = "first shells and skeletons"
+test = { first = "hard_parts" }
+
+[[milestone]]
+key = "land"
+title = "first life on land"
+test = { first = "desiccation" }
+
+[[milestone]]
+key = "roots"
+title = "first roots"
+test = { first = "roots" }
+
+[[milestone]]
+key = "seeds"
+title = "first spores and seeds"
+test = { first = "spores" }
+
+[[milestone]]
+key = "forests"
+title = "first forests"
+test = { first = "lignin" }
+
+[[milestone]]
+key = "coal_age"
+title = "a coal age: wood piles up faster than it rots"
+test = { coal_above = 0.01 }
+
+[[milestone]]
+key = "wood_rot"
+title = "first wood-rotters"
+test = { first = "lignin_decay" }
+
+[[milestone]]
+key = "burrowing"
+title = "first burrowers"
+test = { first = "burrowing" }
+
+[[milestone]]
+key = "flight"
+title = "first fliers"
+test = { first = "flight" }
+
+[[milestone]]
+key = "return_to_sea"
+title = "first return to the sea"
+test = "moment"
+
+[[milestone]]
+key = "convergence"
+title = "first body plan reached twice independently"
+test = "moment"
+
+[[milestone]]
+key = "hundred"
+title = "a hundred lineages alive at once"
+test = { alive = 100 }
+
+[[milestone]]
+key = "thousand"
+title = "a thousand lineages, living and extinct"
+test = { ever = 1000 }
+
+[[milestone]]
+key = "land_over_sea"
+title = "more life on land than in the sea"
+test = "land_over_sea"
+
+[[milestone]]
+key = "recovery"
+title = "diversity recovers after a mass extinction"
+test = "moment"
+
+[[milestone]]
+key = "tool_users"
+title = "first tool users"
+test = { first = "tool_use" }
+
+[[milestone]]
+key = "endothermy"
+title = "first warm-blooded life"
+test = { first = "endothermy" }
+
+[[milestone]]
+key = "eyes"
+title = "first eyes"
+test = { first = "eyes" }
+
+[[milestone]]
+key = "societies"
+title = "first societies"
+test = { first = "sociality" }
+
+[[milestone]]
+key = "language"
+title = "first speech"
+test = { first = "language" }
+
+[[milestone]]
+key = "wildfire"
+title = "first wildfires: charcoal in the rocks"
+test = { fire_above = 0.01 }
+
+[[milestone]]
+key = "fire_makers"
+title = "first fire-makers"
+test = { first = "fire_use" }
