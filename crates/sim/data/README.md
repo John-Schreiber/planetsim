@@ -10,6 +10,25 @@ spacing, gloss, layer ...) for forests and grasslands
 (`docs/procedural-vegetation.md`, part A2; `src/stand.rs`). It is
 original work. `tests/habitus.rs` checks that it covers every adjective.
 
+`roots.toml` holds the name parts for genus, class, family, order, era
+and body-plan names (`src/names.rs`): 79 Greek and Latin combining forms
+with their dictionary words and themes, 29 genus endings with gender and
+register, and 12 body-plan prefixes. Until data-tables plan step D they
+were Rust literals. `tests/roots.rs` checks the schema and pins a
+fingerprint of the names they produce. Parts are hashed by position, so
+new entries go at the end of their array.
+
+### Provenance of `roots.toml`
+
+The roots and endings are common Greek and Latin dictionary words and
+standard combining forms of scientific nomenclature (*-coccus*, *-idae*,
+*-aceae*), chosen by hand. Single words, their meanings and these
+word-building conventions are facts. Every gloss was written for the
+project. Unlike `adjectives.toml`, these parts have **not** yet been
+checked word by word against the public-domain sources below, and the file
+has no `src` field. That check, and adding `src`, are still to do. The
+Greek lemmas are transliterated (*kryos*, *phos*) without accents.
+
 ## Provenance and licence
 
 Single words and their meanings are facts. Compiled lists and their
