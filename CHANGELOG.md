@@ -3,6 +3,41 @@
 What changed for someone playing or working on planetsim, newest first.
 Commit messages carry the detail; design and plans are in `docs/`.
 
+## 2026-12-04 (overnight, unattended)
+
+Merged from five sessions. **Needs your judgement:** two simulation
+changes, both of which shift every seed's history, and three looks.
+
+- **Close-up terrain no longer shimmers** (24): the rings of detail stay
+  fixed to the ground as the camera moves, so ridges no longer jump.
+- **Lighting** (4f; you OK'd it): one physically based model for land and
+  water. Matte sand and soil, a faint sheen and rare glints on snow and
+  schist, softer sun glint, sky light shaded in hollows, brightening
+  opposite the sun on dry ground. *Judge:* overall brightness and tone,
+  and how strong the water glint is.
+- **Waves form long crests across the wind** instead of dimples (d5).
+  *Judge:* the look up close. GPU cost not measured yet.
+- **Altimeter** (ee): a bottom-right gauge with altitude readout, a log
+  ladder (cloud band marked) and the scale bar. The zoom floor stays at
+  ~25 km; the 64 km stop was withdrawn. ee has written a plan for the look
+  below 64 km, with three decisions for you; it isn't merged yet.
+- **Fire** (73): wildfires per region with a night-side glow and a "first
+  wildfires" milestone; a fire-making trait for tool users ("first
+  fire-makers"); E sets land alight. Luau rules see O₂, CO₂, fire and land
+  biomass, and cost functions get the world (ignite is refused in thin
+  air). *Sim change:* the new innovation changes every seed (you OK'd
+  this); income rises slightly for land life and tool users. *Judge:* the
+  glow (`PLANETSIM_DEMO=fire`). Fire doesn't feed back on plants yet.
+- **Units** (e3): knob units are checked against typed units; scenario
+  files and overrides accept values with units (`"planet.co2" = "0.4
+  mbar"`); the knobs panel picks readable units (32 Myr). *Sim change:* a
+  year is now 365 days everywhere, so CO₂ shifts by under 1% by step 100
+  and up to 7% by step 400. `interior.crustal_flow` is now in 1/Myr
+  (0.5 → 5.0), and `coast.cliff_rise` is renamed `coast.cliff_slope`
+  (m/m).
+- **Saves:** the snapshot format is now 18 (fire and units both changed
+  it). Older saves won't load.
+
 ## 2026-12-01 to 2026-12-03 (since 0f6f98b, the last push)
 
 ### Close-up terrain

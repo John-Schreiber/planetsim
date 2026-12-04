@@ -539,6 +539,30 @@ const FOCUS_DEMO: &[(f32, &str)] = &[
     (36.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=descend`: the most rugged land, shot at a ladder of
+/// camera heights (globe radii) on the way down, to compare the look
+/// through the close-up range.
+const DESCEND_DEMO: &[(f32, &str)] = &[
+    (5.0, "rugged"),
+    (5.1, "uninspect"),
+    (5.2, "bare"),
+    (5.25, "zoom"),
+    (5.3, "alt=0.04"),
+    (9.0, "shot"),
+    (9.1, "alt=0.02"),
+    (13.0, "shot"),
+    (13.1, "alt=0.012"),
+    (17.0, "shot"),
+    (24.0, "shot"),
+    (24.1, "alt=0.008"),
+    (28.0, "shot"),
+    (28.1, "alt=0.006"),
+    (32.0, "shot"),
+    (32.1, "alt=0.004"),
+    (36.0, "shot"),
+    (44.0, "shot"),
+];
+
 #[allow(clippy::too_many_arguments)]
 /// `PLANETSIM_DEMO=fire`: the most fire-prone land at midnight, from afar
 /// and closer.
@@ -594,6 +618,7 @@ pub(crate) fn demo(
     let script = match std::env::var("PLANETSIM_DEMO").as_deref() {
         Ok("focus") => FOCUS_DEMO,
         Ok("fire") => FIRE_DEMO,
+        Ok("descend") => DESCEND_DEMO,
         _ => DEMO,
     };
     while let Some(&(at, what)) = script.get(*step) {
@@ -690,6 +715,10 @@ pub(crate) fn demo(
             }
             "uninspect" => {
                 let _ = link.tx.send(Command::Inspect(None));
+            }
+            _ if what.starts_with("alt=") => {
+                orbit.spin = false;
+                orbit.target_altitude = what[4..].parse().unwrap_or(orbit.target_altitude);
             }
             "low" => {
                 // As low as the camera goes, to see the patch's detail.

@@ -26,10 +26,7 @@ pub(crate) const HOME_PITCH: f32 = 0.3;
 
 pub(crate) const HOME_ALTITUDE: f32 = 2.9;
 
-/// The lowest the camera goes (about 64 km on an Earth-sized world): the
-/// height where the terrain looks best, by the owner's eye. Lower, it
-/// looks worse. It happens to be where the clouds finish fading out.
-pub(crate) const MIN_ALTITUDE: f32 = 0.01;
+pub(crate) const MIN_ALTITUDE: f32 = 0.004;
 
 /// Clouds thin from full cover at `CLOUDS_FULL` to none at `CLOUDS_GONE`
 /// (globe radii above the ground). Keep in step with `weather` in

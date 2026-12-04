@@ -1042,7 +1042,7 @@ impl World {
     /// Set the land within `radius` (radians) of `pos` alight
     /// (`Evolution::ignite`). Returns the biomass lost.
     pub fn ignite(&mut self, pos: crate::mesh::V3, radius: f64) -> f64 {
-        let o2 = self.params.climate.o2_bar;
+        let o2 = self.params.climate.o2_bar.get();
         self.life.ignite(&self.params.evolution, pos, radius, o2)
     }
 

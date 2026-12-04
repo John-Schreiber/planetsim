@@ -146,7 +146,7 @@ fn rules_world(world: &World) -> rules::World {
         alive: t.alive as f64,
         complex: complex as f64,
         temperature_c: world.climate.global_mean_c,
-        o2_bar: world.params.climate.o2_bar,
+        o2_bar: world.params.climate.o2_bar.get(),
         co2_ppm: world.params.climate.co2_ppm(),
         land_biomass: t.land_biomass,
         fire: t.fire,
