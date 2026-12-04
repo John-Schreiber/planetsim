@@ -32,10 +32,12 @@ with no time term (fixed 2026-12-03).
 ## Wind waves (done)
 
 Five octaves, wavelengths 1/500 of the radius down by 2.4× each. Each octave
-has a bank of 16 plane-wave trains on a golden spiral of world directions,
+has a bank of 48 plane-wave trains on a golden spiral of world directions,
 rotated per octave. A train's weight is `(½ + ½ cos θ)^(2s)`, where θ is the
 angle between its direction across the surface and the wind. The spreading
-exponent s runs from 1 in light air to 4 in strong wind. Trains that point
+exponent s runs from 8 in light air to 20 in strong wind (half weight at
+about ±25° and ±15°). A wider spread (s of 1–4, 2026-12-03) made the
+crossing trains interfere into dimples instead of long crests. Trains that point
 nearly through the surface (tangent length below 0.55–0.85) are left out, so
 their crests don't stretch. The amplitude is renormalised by
 `√Σw²`, so the sea's energy doesn't depend on how many trains count.
@@ -43,8 +45,8 @@ their crests don't stretch. The amplitude is renormalised by
 - Dispersion: ω grows as √k, so longer waves run faster. The time scale is
   sped up like the rest of the globe.
 - Wind builds the long octaves (`build`). Light air leaves ripples.
-- A slow phase warp per octave (one gradient-noise call) bends and breaks
-  the crests, so they don't look like corduroy.
+- A slow, gentle phase warp per octave (one gradient-noise call, 2 rad at
+  about 12 wavelengths) bends the crests, so they don't look like corduroy.
 - The slope that a pixel can't resolve becomes glint roughness, as before.
 - Whitecaps sit on the resolved crests (`crest` > ~0.15–0.8) in strong wind.
   They are streaked downwind with three taps of static noise, and the moving
