@@ -332,6 +332,71 @@ pub fn ground_words(g: &CellGround) -> [[f32; 4]; 4] {
     ]
 }
 
+/// A rock's plain name, as a geologist would say it in passing.
+fn rock_name(r: Rock) -> &'static str {
+    match r {
+        Rock::CapLimestone | Rock::MassiveLimestone => "limestone",
+        Rock::CrossSandstone | Rock::BasalSandstone | Rock::TiltedSandstone => "sandstone",
+        Rock::RedShale => "red shale",
+        Rock::Interbeds => "shale and siltstone",
+        Rock::Mudstone => "mudstone",
+        Rock::GreenShale => "green shale",
+        Rock::TiltedBasalt => "basalt",
+        Rock::Schist => "schist",
+        Rock::Granite => "granite",
+        Rock::Alluvium => "alluvium",
+        Rock::Evaporite => "evaporite",
+    }
+}
+
+/// The ground at land cell `c` in a few words, from the same derivation
+/// the globe colours it by: "red laterite over basalt", "quartz sand over
+/// sandstone", "bare schist", "salt crust". For the inspect panel (and the
+/// patch, which names its ground the same way).
+pub fn describe(world: &World, c: usize) -> String {
+    let g = cell_ground(world, c);
+    let setting = crate::patch::landscape::setting_at(world, c);
+    let parts = bedrock_parts(world, c, setting);
+    let rock = parts.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).map_or("rock", |(r, _)| rock_name(r));
+    let m = &g.comp;
+    let temp = world.climate.temperature_c[c];
+    let lake = world.flow.lake_fraction[c].clamp(0.0, 1.0);
+    // Under ice (the globe draws it white), say so.
+    if temp < world.params.climate.ice_temp_c {
+        return format!("ice over {rock}");
+    }
+    if m.evaporite > 0.3 {
+        return "salt crust".to_string();
+    }
+    if g.cover < 0.35 {
+        return if g.grain > 0.7 { format!("{rock} scree") } else { format!("bare {rock}") };
+    }
+    let soil = if m.corg > 0.45 && g.wetness > 0.5 && temp < 10.0 {
+        "peat"
+    } else if lake > 0.3 && m.ox < 0.3 {
+        "grey gley"
+    } else if g.leaching > 0.25 && temp > 18.0 {
+        "red laterite"
+    } else if g.leaching > 0.25 {
+        "bleached podzol"
+    } else if temp < -2.0 && g.grain > 0.5 {
+        "stony till"
+    } else if m.quartz > 0.5 && g.wetness < 0.2 {
+        "quartz sand"
+    } else if m.corg > 0.3 {
+        "dark loam"
+    } else if m.clay > 0.45 {
+        if m.fe * m.ox > 0.4 { "red clay" } else { "clay" }
+    } else if g.grain > 0.6 {
+        "gravel"
+    } else if m.fe * m.ox > 0.45 {
+        "red-brown soil"
+    } else {
+        "pale soil"
+    };
+    format!("{soil} over {rock}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

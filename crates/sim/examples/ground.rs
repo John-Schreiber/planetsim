@@ -74,6 +74,18 @@ fn main() {
         c.quartz + c.feldspar + c.clay + c.carbonate + c.mafic + c.evaporite
     });
 
+    // How the ground is named across the land (sim::ground::describe).
+    let mut names: std::collections::BTreeMap<String, usize> = Default::default();
+    for &i in &land {
+        *names.entry(sim::ground::describe(&world, i)).or_default() += 1;
+    }
+    let mut names: Vec<_> = names.into_iter().collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.1));
+    println!("-- names (land cells) --");
+    for (n, k) in &names {
+        println!("{:>6.1}%  {n}", 100.0 * *k as f64 / land.len() as f64);
+    }
+
     let t0 = std::time::Instant::now();
     let all = sim::ground::ground_cells(&world);
     println!("ground_cells: {} cells in {:.1} ms", all.len(), t0.elapsed().as_secs_f64() * 1e3);

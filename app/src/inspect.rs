@@ -47,6 +47,9 @@ pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
         let plants = c.vegetation.get(i).copied().unwrap_or(0.0);
         s += &format!("land {h:.0} m   {temp:.0} °C   rain {rain:.2} m/yr\n");
         s += &format!("soil {:.0} %   plant cover {:.0} %\n", soil * 100.0, plants * 100.0);
+        // What the ground is made of, named from the same derivation that
+        // colours the globe (sim::ground).
+        s += &format!("{}\n", sim::ground::describe(world, i));
     } else {
         let fert = world.sea_fertility.get(i).copied().unwrap_or(0.0);
         s += &format!("sea {:.0} m deep   {temp:.0} °C\n", -h);
