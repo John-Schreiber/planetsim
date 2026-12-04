@@ -269,13 +269,25 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     var he = 0.0;
     // Quartz: dune grain and ripples across the wind (squashed along it).
     if (fq > 0.05 && b_loc > 0.0) {
+        // Where it is windy and dry the crests line up across the wind
+        // (wave trains, `crests`); the grain noise bends them. Calm or
+        // damp sand keeps the plain grain.
         let wl = length(wind);
-        let wd = select(vec3<f32>(0.0), wind / max(wl, 1e-4), wl > 0.5);
-        let stretch = 1.0 + 3.0 * smoothstep(0.5, 6.0, wl) * dry;
-        let q = up + wd * dot(up, wd) * (stretch - 1.0);
-        hq = b_loc * gnoise(q * 600.0 * GN_FREQ + seed).x * GN_GAIN * 1.6;
+        let wd = select(vec3<f32>(1.0, 0.0, 0.0), wind / max(wl, 1e-4), wl > 0.5);
+        let aligned = smoothstep(0.5, 6.0, wl) * dry;
+        let n_loc = gnoise(up * 600.0 * GN_FREQ + seed).x * GN_GAIN;
+        var r_loc = 0.0;
+        if (aligned > 0.01) {
+            r_loc = crests(up, wd, 1.0 / 400.0, 4.0 * n_loc, 0);
+        }
+        hq = b_loc * mix(n_loc, 0.8 * r_loc + 0.3 * n_loc, aligned) * 1.6;
         if (b_near > 0.0) {
-            hq += b_near * gnoise(q * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
+            let n_near = gnoise(up * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
+            var r_near = 0.0;
+            if (aligned > 0.01) {
+                r_near = crests(up, wd, 1.0 / 4000.0, 4.0 * n_near, 1);
+            }
+            hq += b_near * mix(n_near, 0.8 * r_near + 0.3 * n_near, aligned);
         }
     }
     // Feldspar: a fine speckle (joints are too fine to draw).
@@ -667,58 +679,36 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let ice = smoothstep(0.35, 0.6, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722))) * smoothstep(0.7, 0.85, white);
             base = mix(sea, in.color.rgb, ice);
         }
-        // Waves: a few octaves of drifting noise, each shown only where a
-        // wavelength spans several pixels. What the pixel can't resolve
-        // becomes roughness that widens the glint.
-        let tw1 = east;
-        let tw2 = north;
-        let time = globals.time;
-        // The simulation's prevailing wind here, m/s, along the surface.
+        // Waves: trains of crests lying across the simulation's wind,
+        // each octave shown only where its wavelength spans several
+        // pixels. What the pixel can't resolve becomes roughness that
+        // widens the glint.
         let wind = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
         let speed = length(wind);
         let dir = select(east, wind / max(speed, 1e-3), speed > 0.3);
-        let side = cross(up, dir);
-        var slope = vec2<f32>(0.0);
-        var resolved = 0.0;
-        var freq = 700.0;
-        var amp = 1.0;
-        for (var k = 0; k < 5; k = k + 1) {
-            let fade = smoothstep(2.0, 7.0, 1.0 / max(freq * footprint, 1e-6));
-            if (fade > 0.0) {
-                // Each octave runs downwind, fanned a little either side,
-                // the longer waves faster.
-                let a = select(-0.35, 0.4, k % 2 == 1);
-                let drift = dir * cos(a) + side * sin(a);
-                let q = up * freq + drift * time * (0.3 + 0.05 * speed) * (1.0 - 0.12 * f32(k)) + vec3<f32>(f32(k) * 7.7);
-                let e = 0.2;
-                let w0 = vnoise(q);
-                let wx = vnoise(q + tw1 * e);
-                let wy = vnoise(q + tw2 * e);
-                slope += vec2<f32>(wx - w0, wy - w0) / e * amp * fade;
-            }
-            resolved += fade * amp;
-            freq *= 2.6;
-            amp *= 0.55;
-        }
-        let rough = 1.0 - clamp(resolved / 2.1, 0.0, 1.0);
-        // Calm air, gentle swell; gales, steep seas.
-        let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
-        n = normalize(n0 + (tw1 * slope.x + tw2 * slope.y) * 0.045 * sea_state);
+        let waves = wind_waves(up, dir, speed, footprint, globals.time);
+        let rough = 1.0 - waves.resolved;
+        n = normalize(n0 - waves.slope);
         let fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
         // Calm water: a tight bright glint; from afar: a broad, dimmer
         // patch, like sunglint in photos from orbit. GGX (brdf.wgsl) with
         // F0 0.02; waves too small for the pixel widen the lobe.
         let choppy = rough * clamp(speed / 10.0, 0.15, 1.0);
         let rough_w = mix(0.18, 0.5, choppy);
+        let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
         spec = 0.25 * brdf_specular(n, v, s, rough_w, 0.02, 0.02 * rough * sea_state) + fres * 0.12 * max(dot(up, s), 0.0);
-        // Whitecaps in strong wind: streaks of foam up close, a paler sea
-        // from afar.
+        // Whitecaps in strong wind: up close, foam breaking on the crests
+        // and trailing downwind in streaks (static noise smeared along
+        // the wind, three taps; the crests carry the motion); from afar,
+        // a paler sea.
         let gale = smoothstep(9.0, 18.0, speed);
         if (gale > 0.0) {
-            let fq = up * 2600.0 + dir * time * 1.2;
-            let foam = smoothstep(0.62, 0.9, vnoise(fq) * 0.6 + vnoise(fq * 2.3) * 0.4);
+            let fq = up * 2600.0;
+            let streak = (vnoise(fq - dir * 1.6) + vnoise(fq) + vnoise(fq + dir * 1.6)) / 3.0;
+            let on_crest = smoothstep(0.15, 0.8, waves.crest);
+            let foam = smoothstep(0.5, 0.68, streak) * on_crest;
             let near = smoothstep(2.0, 6.0, 1.0 / max(2600.0 * footprint, 1e-6));
-            base = mix(base, vec3<f32>(0.75, 0.78, 0.8), gale * mix(0.06, 0.5 * foam, near));
+            base = mix(base, vec3<f32>(0.75, 0.78, 0.8), gale * mix(0.06, 0.6 * foam, near));
         }
         // The sky reflected at grazing angles, by day.
         base += fres * vec3<f32>(0.06, 0.12, 0.22) * smoothstep(-0.05, 0.3, dot(up, s));
@@ -812,20 +802,217 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb, alpha);
 }
 
-// Cloud field 0–1 at `q` on the sphere.
-fn cloud_field(q: vec3<f32>, footprint: f32) -> f32 {
+// Wind waves on open water: five octaves, each a bank of plane-wave trains
+// along fixed world directions. Two simpler schemes fail on a sphere. A
+// phase built from the local wind direction is flat, because that
+// direction lies in the surface (dot(up, dir) = 0). Noise slid along the
+// wind shears without bound wherever the wind turns, since the slide grows
+// with time. So each train keeps a fixed direction and frequency, and the
+// wind only sets how much of each shows: trains whose direction across the
+// surface here is near the wind's get the weight (cos^2s spreading,
+// broad in light air, narrow in strong wind). The crests then lie across
+// the wind and turn with it. Longer waves run faster (deep water, ω = √(gk);
+// time is sped up like everything else on the globe).
+// slope: the gradient of the sea surface (normal = up − slope);
+// resolved: share of the slope the pixel can show (the rest is glint
+// roughness); crest: height of the resolved waves, about −1 … 1.
+// Option 3 (swell from distant storms) is in docs/sea-and-sky.md.
+struct Waves {
+    slope: vec3<f32>,
+    resolved: f32,
+    crest: f32,
+}
+
+const WAVE_TRAINS: i32 = 16;
+
+fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f32) -> Waves {
+    var out: Waves;
+    out.slope = vec3<f32>(0.0);
+    out.resolved = 0.0;
+    out.crest = 0.0;
+    // Calm air, gentle seas; gales, steep ones.
+    let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
+    let spread = mix(1.0, 4.0, smoothstep(2.0, 12.0, speed));
+    let grow = smoothstep(3.0, 15.0, speed);
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    // Wavelength in planet radii; ω in rad/s for the longest octave.
+    var wavelength = 1.0 / 500.0;
+    var omega = 6.2832 * 0.35;
+    var steep = 0.05 * sea_state;
+    var total = 0.0;
+    var crest_w = 0.0;
+    for (var k = 0; k < 5; k = k + 1) {
+        // Strong wind builds the long waves; light air leaves ripples.
+        let build = mix(0.35 + 0.65 * grow, 1.0, f32(k) / 4.0);
+        let amp = steep * build;
+        total += amp;
+        let fade = smoothstep(2.5, 6.0, wavelength / max(footprint, 1e-7));
+        if (fade > 0.0) {
+            let kw = 6.2832 / wavelength;
+            // Crests bend and break up: a slow phase warp shared by the
+            // octave's trains (its gradient goes into the slope too).
+            let wf = 0.23 / wavelength;
+            let wn = gnoise(up * wf + vec3<f32>(f32(k) * 3.7, 1.3, 0.0));
+            let warp = 5.0 * wn.x;
+            let warp_g = 5.0 * wf * (wn.yzw - up * dot(wn.yzw, up));
+            var acc = vec3<f32>(0.0);
+            var h = 0.0;
+            var wsq = 0.0;
+            for (var j = 0; j < WAVE_TRAINS; j = j + 1) {
+                // Directions on a golden spiral, rotated per octave.
+                let z = 1.0 - (2.0 * f32(j) + 1.0) / f32(WAVE_TRAINS);
+                let r = sqrt(1.0 - z * z);
+                let a = 2.39996 * f32(j);
+                let d = m * vec3<f32>(r * cos(a), z, r * sin(a));
+                let t = d - up * dot(d, up);
+                let len = length(t);
+                // Trains nearly normal to the surface here would stretch
+                // their crests: leave them out.
+                let c = dot(t, dir) / max(len, 1e-4);
+                let w = pow(0.5 + 0.5 * c, 2.0 * spread) * smoothstep(0.55, 0.85, len);
+                if (w > 0.02) {
+                    let ph = kw * dot(up, d) - omega * time + 6.2832 * hash(vec3<i32>(j, k, 77)) + warp;
+                    acc += w * cos(ph) * (t + warp_g / kw);
+                    h += w * sin(ph);
+                    wsq += w * w;
+                }
+            }
+            // Keep the sea's energy the same however many trains count.
+            let norm = inverseSqrt(max(wsq, 1e-6));
+            out.slope += acc * norm * amp * fade;
+            out.crest += h * norm * build * fade;
+            crest_w += build * fade;
+            out.resolved += amp * fade;
+        }
+        wavelength /= 2.4;
+        omega *= 1.549;
+        steep *= 0.75;
+        m = OCTAVE_ROT * m;
+    }
+    out.resolved = clamp(out.resolved / max(total, 1e-6), 0.0, 1.0);
+    out.crest = out.crest / max(crest_w, 1e-6);
+    return out;
+}
+
+// Still crests across `dir` (dune ripples): the same fixed-direction train
+// bank as `wind_waves`, with no time term. A train counts whichever way it
+// points along the wind (|cos θ|). `warp` (radians) bends the crests;
+// `bank` picks a different rotation of the bank. About −1 … 1.
+fn crests(up: vec3<f32>, dir: vec3<f32>, wavelength: f32, warp: f32, bank: i32) -> f32 {
+    let kw = 6.2832 / wavelength;
+    var m = OCTAVE_ROT;
+    if (bank == 1) {
+        m = transpose(OCTAVE_ROT);
+    }
+    var h = 0.0;
+    var wsq = 0.0;
+    for (var j = 0; j < WAVE_TRAINS; j = j + 1) {
+        let z = 1.0 - (2.0 * f32(j) + 1.0) / f32(WAVE_TRAINS);
+        let r = sqrt(1.0 - z * z);
+        let a = 2.39996 * f32(j);
+        let d = m * vec3<f32>(r * cos(a), z, r * sin(a));
+        let t = d - up * dot(d, up);
+        let len = length(t);
+        let c = dot(t, dir) / max(len, 1e-4);
+        let w = pow(abs(c), 8.0) * smoothstep(0.55, 0.85, len);
+        if (w > 0.02) {
+            h += w * sin(kw * dot(up, d) + 6.2832 * hash(vec3<i32>(j, bank, 91)) + warp);
+            wsq += w * w;
+        }
+    }
+    return h * inverseSqrt(max(wsq, 1e-6));
+}
+
+// Cloud field 0–1 at `q` on the sphere, for one generation of cloud
+// (`seed` picks its pattern). The finer layers are smeared along the wind
+// (`along`: the tap offset, radians, zero in calm air) into cloud streets
+// and cirrus streaks. `detail` off drops the wisps (for the shadow).
+fn cloud_field(q: vec3<f32>, seed: vec3<f32>, along: vec3<f32>, footprint: f32, detail: bool) -> f32 {
     // Domain warp curls the field into swirls and fronts.
-    let warp = vec3<f32>(fbm(q, 3.0, footprint, 0.0), fbm(q + vec3<f32>(5.1), 3.0, footprint, 0.0), 0.0) * 0.08;
-    let big = fbm(normalize(q + warp), 5.0, footprint, 0.0);
-    let fine = fbm(normalize(q + warp * 1.7), 40.0, footprint, 0.0);
-    let wisp = fbm(normalize(q - warp * 2.3), 160.0, footprint, 0.0);
+    let warp = vec3<f32>(fbm(q + seed, 3.0, footprint, 0.0), fbm(q + seed + vec3<f32>(5.1), 3.0, footprint, 0.0), 0.0) * 0.08;
+    let big = fbm(normalize(q + warp) + seed, 5.0, footprint, 0.0);
+    let qf = normalize(q + warp * 1.7) + seed;
+    // Two taps lose some contrast; 1.2 gives it back.
+    let fine = 0.6 * (fbm(qf - along, 40.0, footprint, 0.0) + fbm(qf + along, 40.0, footprint, 0.0));
+    var wisp = 0.0;
+    if (detail) {
+        let qw = normalize(q - warp * 2.3) + seed;
+        wisp = 0.45 * (fbm(qw - along * 0.5, 160.0, footprint, 0.0) + fbm(qw, 160.0, footprint, 0.0) + fbm(qw + along * 0.5, 160.0, footprint, 0.0));
+    }
     return clamp(0.5 + 0.5 * big + 0.3 * fine + 0.12 * wisp, 0.0, 1.0);
 }
 
+// Cumulus where the air is warm and wet: puffs on a jittered lattice, each
+// with its own birth and lifetime, so they bubble up fast, melt away more
+// slowly, and never in step. Like the cloud generations, two lattices half
+// a cycle apart hand over, each carried by the wind only through its own
+// cycle (so the drift stays bounded). Puffs gather in fields, not an
+// even scatter. Only drawn where a lattice cell spans 10+ pixels, so a puff
+// is never a speck, and edges stay at least a pixel soft.
+fn cumulus(up: vec3<f32>, wind: vec3<f32>, climate: vec4<f32>, footprint: f32) -> f32 {
+    let lattice = 260.0;
+    let px = max(lattice * footprint, 1e-7);
+    let near = smoothstep(10.0, 30.0, 1.0 / px);
+    // Rain code 0.4 is about 0.1 m/yr, 0.7 about 0.8 m/yr; temperature
+    // code 0.55 is about 4 °C, 0.8 about 24 °C.
+    let convect = smoothstep(0.4, 0.7, climate.z) * smoothstep(0.55, 0.8, climate.w);
+    if (near * convect <= 0.01) {
+        return 0.0;
+    }
+    let period = 40.0;
+    let tau = globals.time / period + vnoise(up * 1.5 + vec3<f32>(3.1));
+    var best = 0.0;
+    for (var i = 0; i < 2; i = i + 1) {
+        let x = tau + 0.5 * f32(i);
+        let ph = fract(x);
+        let gen = i32(floor(x)) * 2 + i;
+        let q = normalize(up - wind * CLOUD_DRIFT * period * (ph - 0.5)) * lattice;
+        let cell = vec3<i32>(floor(q));
+        let f = fract(q);
+        // Cauliflower edges.
+        let lumpy = 0.18 * (vnoise(q * 2.7 + vec3<f32>(f32(gen))) - 0.5);
+        // Cumulus fields: patches of puffs with clear air between.
+        let field = smoothstep(0.4, 0.7, vnoise(q * (30.0 / lattice) + vec3<f32>(f32(gen) * 1.7)));
+        let side = vec3<i32>(select(vec3<f32>(0.0), vec3<f32>(-1.0), f < vec3<f32>(0.5)));
+        for (var k = 0; k < 8; k = k + 1) {
+            let o = side + vec3<i32>(k & 1, (k >> 1u) & 1, (k >> 2u) & 1);
+            let hv = pcg3(bitcast<vec3<u32>>(cell + o + vec3<i32>(gen * 7919, gen * 31, 17)));
+            let jitter = 0.25 + 0.5 * vec3<f32>(hv & vec3<u32>(0xffffu)) / 65535.0;
+            let hb = vec3<f32>(hv >> vec3<u32>(16u)) / 65535.0;
+            // Fewer puffs in marginal air; each lives within its cycle,
+            // so none is cut off at a handover.
+            let exists = fract(hb.x * 97.0) < (0.25 + 0.55 * convect) * field;
+            let birth = 0.05 + 0.45 * hb.x;
+            let life = 0.25 + 0.2 * hb.y;
+            let age = (ph - birth) / life;
+            if (exists && age > 0.0 && age < 1.0) {
+                let size = 0.45 * sin(3.14159 * sqrt(age)) * (0.6 + 0.4 * hb.z);
+                if (size > 0.03) {
+                    let d = length(vec3<f32>(o) + jitter - f) + lumpy;
+                    let soft = max(size * 0.65, px);
+                    best = max(best, 1.0 - smoothstep(size - soft, size, d));
+                }
+            }
+        }
+    }
+    return best * near * convect;
+}
+
+// How fast clouds drift: radians per second per m/s of wind. Sped up
+// like the rest of the globe's motion (about 40× real).
+const CLOUD_DRIFT: f32 = 6e-5;
+
 // Clouds over the finished surface colour: cover from the climate's rain
-// (wet belts and storm tracks cloudy, deserts clear), shapes drifting with the wind (two phases crossfading, so
-// they never smear into streaks), sunlit by day and dark by night, with a
-// soft shadow on the ground. They thin out as the camera nears the ground.
+// (wet belts and storm tracks cloudy, deserts clear), sunlit by day and
+// dark by night, with a soft shadow on the ground. They thin out as the
+// camera nears the ground.
+//
+// Clouds live in generations: each has its own pattern, drifts with the
+// wind through its life (so wind shear stretches it) and fades as the
+// next one forms, half a life later, so clouds keep forming and
+// dissipating. The blend keeps the contrast steady (the sum of the two is
+// renormalised), and each place runs its own clock, offset by a slow
+// noise, so the globe never changes all at once: no beat.
 fn weather(rgb_in: vec3<f32>, climate: vec4<f32>, up: vec3<f32>, east: vec3<f32>, north: vec3<f32>, s: vec3<f32>, footprint: f32) -> vec3<f32> {
     let altitude = length(g.camera.xyz) - 1.0;
     let fade = smoothstep(0.01, 0.12, altitude);
@@ -834,24 +1021,41 @@ fn weather(rgb_in: vec3<f32>, climate: vec4<f32>, up: vec3<f32>, east: vec3<f32>
         return rgb_in;
     }
     let wind = east * (climate.x - 0.5) * 50.0 + north * (climate.y - 0.5) * 50.0;
-    let period = 60.0;
-    let t = globals.time / period;
-    let ph1 = fract(t);
-    let ph2 = fract(t + 0.5);
-    let w1 = 1.0 - abs(2.0 * ph1 - 1.0);
-    // Drift: about 0.0005 radians per (m/s) per period.
-    let k = 0.0005;
-    let f1 = cloud_field(normalize(up - wind * k * ph1), footprint);
-    let f2 = cloud_field(normalize(up - wind * k * ph2 + vec3<f32>(0.37)), footprint);
-    let field = f1 * w1 + f2 * (1.0 - w1);
-    let edge = 1.0 - cover;
-    let dens = smoothstep(edge - 0.18, edge + 0.32, field) * 0.82;
-
-    // Shadow: the field a little toward the sun, by day.
+    let speed = length(wind);
+    let wd = select(vec3<f32>(0.0), wind / max(speed, 1e-3), speed > 0.3);
+    let along = wd * 0.012 * smoothstep(2.0, 15.0, speed);
     let day = smoothstep(-0.12, 0.2, dot(up, s));
     let toward = s - up * dot(s, up);
-    let fs = cloud_field(normalize(up - wind * k * ph1 + toward * 0.006), footprint);
-    let shade = smoothstep(edge - 0.18, edge + 0.32, fs) * 0.35 * day;
+    let life = 90.0;
+    let tau = globals.time / life + vnoise(up * 1.5);
+    var acc = 0.0;
+    var acc_s = 0.0;
+    var wsq = 0.0;
+    for (var i = 0; i < 2; i = i + 1) {
+        let x = tau + 0.5 * f32(i);
+        let ph = fract(x);
+        let gen = i32(floor(x)) * 2 + i;
+        // sin² and cos²: the two weights always sum to one.
+        let sp = sin(3.14159 * ph);
+        let w = sp * sp;
+        let seed = 4.0 * vec3<f32>(hash(vec3<i32>(gen, 1, 9)), hash(vec3<i32>(gen, 2, 9)), hash(vec3<i32>(gen, 3, 9)));
+        // Centred on mid-life, where it shows most.
+        let q = normalize(up - wind * CLOUD_DRIFT * life * (ph - 0.5));
+        acc += w * (cloud_field(q, seed, along, footprint, true) - 0.5);
+        // Shadow: the field a little toward the sun, by day.
+        if (day > 0.0) {
+            acc_s += w * (cloud_field(normalize(q + toward * 0.006), seed, along, footprint, false) - 0.5);
+        }
+        wsq += w * w;
+    }
+    let norm = inverseSqrt(max(wsq, 1e-6));
+    let field = 0.5 + acc * norm;
+    let edge = 1.0 - cover;
+    let cu = cumulus(up, wind, climate, footprint) * fade;
+    let dens = max(smoothstep(edge - 0.18, edge + 0.32, field) * 0.82, cu * 0.85);
+
+    let fs = 0.5 + acc_s * norm;
+    let shade = max(smoothstep(edge - 0.18, edge + 0.32, fs), cu * 0.6) * 0.35 * day;
     var rgb = rgb_in * (1.0 - shade);
 
     // Sunlit tops, warm near the terminator; faint by night.

@@ -2116,6 +2116,13 @@ built* in their sections and are not repeated here.
     search typing); search over page text; range rings on the flat map;
     event lines link the first two words as the species name, which a
     differently worded event would get wrong.
+21. **Render rivers better** (owner, 2026-12-03). Today they are straight
+    lines from each river cell to the cell it drains into (`app/src/rivers.rs`),
+    floating above the ground. In the screenshots they read as zig-zag
+    polylines that cross the coast and don't sit in valleys. To do: draw them on the
+    surface (in the globe shader or as decals), meandering below cell size,
+    widening with discharge, ending at the coast, and matching the focus
+    patch's own rivers where it is shown.
 
 ### Open decisions (for the owner)
 

@@ -139,8 +139,9 @@ the handover measured those as costly.
 |---|---|
 | 0 | Gate weights, unorm8×4: folds, fault blocks, mesa/strata, volcanic |
 | 1 | Gate weights, unorm8×4: karst, transform, generic roughness scale, spare |
-| 2 | Strike, unit vector in the rest frame (snorm16×2 on the tangent plane, rebuilt to 3D in the shader) |
+| 2 | Strike, unit vector in the rest frame (snorm16×2 on the tangent plane, rebuilt to 3D in the shader). Strike is axial (v and −v are the same line), so the sign is fixed per plate before packing, or blending two cells can cancel it to zero |
 | 3 | Surface rock id (u8), second rock id (u8), rock mix (unorm8), plate id (u8) |
+| 4 | Drainage: downhill direction toward the cell's receiver (snorm8×2 on the tangent plane), log discharge (unorm8), incision/concavity (unorm8; see "Directional detail and cavity") |
 
 Plate rotations go in a small buffer (one mat3 per plate, updated each
 keyframe). Rock ids index a material buffer built once from `rocks.toml`:
@@ -208,6 +209,53 @@ vertices plus detail at the closest zoom. That is about 250–400 visible
 tiles × 1089 vertices, at roughly 20 displaced octaves plus gates. Check
 `slow_frames` in `out/viewer.jsonl` with a scripted zoom sweep before and
 after each phase.
+
+## Directional detail and cavity
+
+Three additions taken from an outside guide to detail driven by the
+simulation (owner, 2026-12-04). The rest of that guide was already here or
+didn't fit: it assumed 1–10 km cells (ours are ~110 km), shaded with
+screen-space `dpdx` normals (ours are analytic), and turned noise by a
+per-pixel angle, which breaks on the sphere.
+
+**1. Gullies and rills along the drainage.** `fbm_recipe`'s `erode` already
+gives gullied slopes with smooth floors, but the gullies have no direction.
+Band 2–3 adds rills that run downhill:
+- Direction from word 4 (toward the receiver), strength from log discharge ×
+  bedrock exposure (low regolith, from the ground words) × slope.
+- **Built the sphere-safe way** (`sea-and-sky.md`, "A trap on the sphere"):
+  the `crests` bank of fixed world-direction trains, weighted by how close
+  each lies to the downhill direction, with no time term. It does **not**
+  rotate the noise coordinates by a per-pixel angle (`rotate_2d(uv, θ)`):
+  where the angle bends, neighbouring pixels land far apart in noise space
+  and the pattern shears. Fold ridges along strike (phase 4) use the same
+  bank.
+- Fade by the length of the blended direction: across a divide two
+  receivers point apart, the blend goes to ~0, and the rills fade out
+  there instead of picking a random direction.
+- Zero mean and rule 6: rills cut in and the band stays zero-mean per cell,
+  so they never redirect a global river.
+
+**2. Cavity shading.** An ambient-only darkening term from incision and
+concavity (word 4, plus the local curvature of the displaced bands where
+the tile has them). Gorges keep their shadow contrast against bright ridges
+when seen from orbit. The sun term is untouched, so it can't double the
+shadows the relief already casts. It is cheap and needs no tiles: a first
+version can use today's per-vertex fields on the current mesh.
+
+**3. Roughness from exposure and age.** Fresh bedrock, scarps and young
+faults are less rough (sharper sun highlights). Deep regolith and old ground
+are rough and matte. This goes in the material roughness of phase 5, scaled
+by bedrock exposure and age, not as a separate rule. Rivers get a glint
+only from `sim::render::rivers` reaches, never from a discharge threshold
+on whole cells.
+
+Not taken: switching the globe to Bevy's `Atmosphere` and physical-unit
+lighting (sun in lux, `Exposure`). The globe and its atmosphere shell use
+their own materials, not `StandardMaterial`, so a Bevy environment light
+would not reach them. Moving to physical units would re-tune the bloom
+threshold and every brightness, so it would be its own decision, not part
+of this plan.
 
 ## The Rust twin
 
@@ -310,11 +358,17 @@ The order runs from best supported by today's state to least:
 5. karst;
 6. fault blocks (proxy first, then the B1 generator once tectonic-landforms
    A1–A2 land);
-7. transform valleys (after A1).
+7. transform valleys (after A1);
+8. drainage rills (word 4, the `crests` bank; see "Directional detail and
+   cavity"). Test: on a hillshade of a known slope, rills run within 20° of
+   the receiver direction, and none show across a divide.
 
 **5. Rock on screen.**
 - The outcrop rock id drives colour and roughness from the material table
   (rock-to-ground §4a, low sheen).
+- Roughness also scales with bedrock exposure and age: fresh rock is less
+  rough, old regolith matte ("Directional detail and cavity", item 3).
+- The cavity term on ambient light (item 2), unless it already landed early.
 - Strata bands on steep slopes from the column at that height.
 - Band 3 normal patterns per material: joint blocks, bedding grooves, scree
   speckle, karren.
@@ -378,3 +432,5 @@ The order runs from best supported by today's state to least:
    planetsim-24's viewer code.
 2. **Merge order.** Phase 3 wants `rock` phase 1 (`rocks.toml`) on master.
    Merge it first, or use the old `Props` table and switch later?
+3. **Cavity shading early?** It needs no tiles. Should a first version go on
+   today's globe mesh now, or wait for phase 5?
