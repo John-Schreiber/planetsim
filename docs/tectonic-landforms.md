@@ -278,8 +278,9 @@ are in `docs/landforms-status.md`.
   normal/shear split of plate velocities at plate edges, convergence and
   `tectonic_m`. Everything reads it through the `DeformationSource`
   trait, so A2/A3 can replace it without touching the generators.
-  Proxies: collapse above 45 km of `tectonic_m` with no convergence
-  within two rings; back-arc two to three rings behind a trench consuming
+  The owner accepts that the stand-in makes about 10 % of land cells wide
+  rifts (2026-12-03). Proxies: collapse above 45 km of `tectonic_m` with
+  no convergence within two rings; back-arc two to three rings behind a trench consuming
   >60 Myr ocean floor; total strain = rate × 5 Myr (`PROXY_ACTIVE_YR`);
   rate caps per regime.
 - **B1: built** (`sim::patch::faults`). Faults are owned by
@@ -287,17 +288,22 @@ are in `docs/landforms-status.md`.
   patches agree at shared edges bit for bit. Rules 1–4 hold (rule 1 to
   within the test's ±40 %, rule 2 per transect by construction).
   Accommodation zones are cell boundaries (polarity drawn per cell).
-- **B2: built**, minus the new `Setting`s. Fault uplift joins the patch
-  uplift while the regime is active; rock offset and block tilt come from
-  the rock frame rising with it (no separate `depth + throw` call needed).
-  Extensional patches use the Platform column instead of new `Rift` /
-  `BasinRange` settings (those would change `ground` and the viewer's
-  labels). Closed basins use the existing lakes and salt crusts.
-- **Strike-slip: proved on a test patch, not wired** (`sim::patch::shear`,
+- **B2: built.** Fault uplift joins the patch uplift while the regime is
+  active. Rock offset and block tilt come from the rock frame rising with
+  it (no separate `depth + throw` call needed).
+  - `Setting::{Rift, BasinRange, FoldThrust, Transform}` exist, and patches
+    pick them by regime (`patch_setting`). `setting_at`, and so the globe,
+    doesn't use them yet.
+  - `Alluvium` and `Evaporite` are full rocks.toml entries, and every rock
+    has a `solubility` (owner decision 2026-12-02).
+  - Closed basins use the existing lakes and salt crusts.
+- **Strike-slip: proved on a test patch, not wired; wiring is on hold at
+  the owner's request (2026-12-03)** (`sim::patch::shear`,
   whole-cell semi-Lagrangian shifts). Cheap; wiring it needs decisions,
   see the status doc.
 - **C1: built, derived not stored** (`landforms::karst_at`). No carbonate
-  stock yet; the lithology adapter reads `ground`'s bedrock mix. No globe
+  stock yet; `GroundLithology` weights `ground`'s bedrock mix by each
+  rock's solubility in rocks.toml. No globe
   feedback (denudation, underground runoff, fertility) yet.
 - **C2: built** (`sim::patch::karst`): dissolution, doline sinks on a joint
   lattice and fault traces, springs at soluble-over-insoluble contacts.

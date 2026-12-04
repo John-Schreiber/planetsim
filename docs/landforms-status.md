@@ -14,7 +14,9 @@ needed.
 |---|---|
 | `8734947` | B1/B2/C1/C2: regime proxy, sub-tile faults, karst per cell and in the patch, tests, `cargo ex landforms` |
 | `47da9a5` | Strike-slip in the patch by whole-cell shifts (a proof, not wired in) |
-| `2340c90` | This file, and a status section in `docs/tectonic-landforms.md` |
+| `2340c90`, `ac41c9c` | This file, and a status section in `docs/tectonic-landforms.md` |
+| `ad74dd8` | Owner follow-up: `Alluvium`, `Evaporite` and `solubility` in rocks.toml; `Setting::{Rift, BasinRange, FoldThrust, Transform}` for faulted patches; viewer labels |
+| (docs) | Status updated for the follow-up |
 
 ## What was built
 
@@ -76,8 +78,10 @@ never stored, so snapshots, plates and climate don't change.
   4). After a spin-up of 5 Myr or more, throw equals what was recorded.
   The rock frame (`lifted`) rises with the uplift, so strata step across
   faults and blocks tilt without a separate offset call.
-- Extensional patches use the Platform column (`patch_setting`). This
-  stands in for the plan's `Rift` / `BasinRange` settings.
+- Patches over deforming ground take a faulted setting by the centre's
+  regime (`patch_setting`, added in `ad74dd8`): NarrowRift → `Rift`,
+  WideRift → `BasinRange`, FoldThrust → `FoldThrust`, Transform →
+  `Transform`. Stable ground keeps what `setting_at` gives.
 
 **Karst in the patch (`crates/sim/src/patch/karst.rs`), C2.**
 
@@ -187,10 +191,55 @@ New tests (`crates/sim/tests/landforms.rs`):
   stock-and-flux balance.
 - The transform test in `edge_motion` repeats A1 locally; replace it with
   the stored normal/shear split and `Boundary::Transform`.
-- `patch_setting`: add `Setting::{Rift, BasinRange, FoldThrust,
-  Transform}` once `ground.rs` and `app/src/patchview.rs` (the setting
-  label) can take them. I didn't add them, to keep the diff away from
-  other branches.
+- `patch_setting` picks the faulted settings by regime for patches only.
+  When Part A exists, `setting_at` could pick them too, and the globe would
+  then use their `bedrock_parts`.
+
+## Follow-up (owner, 2026-12-03): rock data, settings, wide rifts
+
+The owner answered:
+- **Strike-slip wiring: on hold at the owner's request.** It stays a test
+  only (`patch::shear` and its test). Nothing was wired, so nothing had
+  to be reverted.
+- **Rock data and settings: done** (`ad74dd8`):
+  - `rocks.toml` gains a required `solubility` for every rock, and two new
+    rocks with full entries: `Alluvium` (basin fill, solubility 0.05) and
+    `Evaporite` (salt and gypsum, solubility 1.0, yield 0.1). `Props`
+    gains `solubility`.
+  - New settings and their rock columns:
+    - `Rift`: basalt flows over the platform strata, with a salt bed about
+      300 m down.
+    - `BasinRange`: 120–200 m of alluvium with evaporite lenses over the
+      strata. Footwalls bring the strata up on their crests.
+    - `FoldThrust`: the platform strata folded.
+    - `Transform`: steep, sheared bands of sandstone, shale and schist.
+  - `ground::bedrock_parts` gives each new setting a mix, and the globe's
+    ridge control gets values for them.
+  - The viewer labels them in `app/src/patchview.rs`.
+  - `landforms::solubility(rock)` and `GroundLithology` read rocks.toml:
+    the bedrock parts are weighted by each rock's solubility.
+- **Wide rifts: accepted.** The stand-in makes about 10 % of land cells
+  wide rifts (302 of 2915 at level 5). The owner accepts this until Part A
+  replaces the stand-in.
+
+**What changes in current results:**
+- Globe: no change. `setting_at` is unchanged, so `ground` and the globe
+  colours never see the new settings yet.
+- Existing rocks: no change in behaviour. Their solubility values equal
+  what the old mineral formula gave (CapLimestone 0.82, MassiveLimestone
+  0.75, Mudstone 0.10, the rest 0), and no erosion property changed.
+- Karst per cell: the same up to rounding. The summation order changed, so
+  the fraction differs in the 16th digit, which is enough for karst patch
+  runs to diverge in detail (cell 7330: 21 active sinks after 2 Myr instead
+  of 36; similar totals).
+- Patches cut from a world over deforming ground: different results. They
+  now use the new columns instead of Platform or Orogen. For example, the
+  wide-rift test patch erodes more in its soft alluvium (relief after 2 Myr
+  1934–2559 m, against 2005–2561 m before).
+- The test plateau: unchanged.
+- Tests: all existing tests still pass. `tests/landforms.rs` has 11 tests
+  now (new: rocks carry solubility, and the faulted settings show the new
+  rocks).
 
 ## Rock-to-ground wiring
 
@@ -201,10 +250,8 @@ ancestor of master (16c6cb0), so its material table (`data/rocks.toml`,
 What isn't in yet is the owner's decision that `Alluvium` and `Evaporite`
 get material entries with a solubility. Until then:
 
-- `landforms::solubility(&Composition)` derives solubility as carbonate +
-  3 × evaporite. When rocks.toml gains a `solubility` field, read it there.
-  This is the only adapter call site; `karst::rock_solubility` goes through
-  it.
+- Done in `ad74dd8`: `landforms::solubility` reads rocks.toml, and
+  `Alluvium` and `Evaporite` exist.
 - `landforms::GroundLithology` reads `ground::bedrock`, which I made
   `pub(crate)`. When tier 1 layer stacks or a carbonate stock exist,
   implement `Lithology` on them instead.
@@ -214,7 +261,8 @@ get material entries with a solubility. Until then:
 
 ## Strike-slip outcome
 
-**It works as a proof, it's cheap, and it is not wired in.**
+**It works as a proof, it's cheap, and it is not wired in. Wiring is on
+hold at the owner's request (2026-12-03); it stays a test.**
 
 What it does: `patch::shear::Shear` shifts per-cell state by whole cells,
 semi-Lagrangian, whenever a cell's rounded displacement changes.
@@ -252,12 +300,10 @@ these ways (a decision for the owner):
   not at mapped transfer zones.
 - Ocean floor gets no faults (no abyssal hills).
 
-## Owner decisions needed
+## Owner decisions
 
-1. Wire strike-slip into the patch now, with the caveats above, or keep it
-   as a proof until the patch moves sediment and karst sites too?
-2. Add the four new `Setting`s (this touches `ground.rs` and the viewer's
-   label), or keep the Platform stand-in?
-3. The proxy makes about 10 % of land cells wide rifts (crust over 45 km
-   with no convergence nearby). Is that too many while there is no real
-   collapse balance?
+All three are answered (2026-12-03):
+- Strike-slip wiring is on hold; it stays a test.
+- The new rocks and settings are built (`ad74dd8`).
+- About 10 % of land cells being wide rifts is accepted while the
+  stand-in is in use.
