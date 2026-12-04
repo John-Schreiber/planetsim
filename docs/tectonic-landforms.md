@@ -1,6 +1,8 @@
 # Tectonic landforms: faulting, horst and graben, basin and range, karst
 
-Status: plan only, no code (2026-12-02). Owner decisions are at the end. It builds on the tier 1/2/3 design
+Status: Parts B and C built on branch `landforms` (2026-12-03), Part A not
+built (a proxy stands in); see "Status (2026-12-03)" at the end and
+`docs/landforms-status.md`. Owner decisions are before it. It builds on the tier 1/2/3 design
 in `docs/rendering-and-lod.md` (geology record, generated geological map,
 focus patch) and on `docs/mesh-and-tectonics.md`. It does not change the
 order of the work queue.
@@ -264,3 +266,40 @@ they are not built twice.
   yes). Keep it last in the order. Prove horizontal advection on a test
   patch before committing to it, and come back to the owner if the cost
   is high.
+
+## Status (2026-12-03)
+
+Built on branch `landforms` (not merged). Details, numbers and open work
+are in `docs/landforms-status.md`.
+
+- **Part A: not built.** `sim::landforms::BoundaryProxy` guesses each
+  cell's regime (Stable, NarrowRift, WideRift, FoldThrust, Transform),
+  axis, strain rate and total strain from boundary classes, the
+  normal/shear split of plate velocities at plate edges, convergence and
+  `tectonic_m`. Everything reads it through the `DeformationSource`
+  trait, so A2/A3 can replace it without touching the generators.
+  Proxies: collapse above 45 km of `tectonic_m` with no convergence
+  within two rings; back-arc two to three rings behind a trench consuming
+  >60 Myr ocean floor; total strain = rate × 5 Myr (`PROXY_ACTIVE_YR`);
+  rate caps per regime.
+- **B1: built** (`sim::patch::faults`). Faults are owned by
+  (seed, plate, rest-frame cell), so they travel with the plate and
+  patches agree at shared edges bit for bit. Rules 1–4 hold (rule 1 to
+  within the test's ±40 %, rule 2 per transect by construction).
+  Accommodation zones are cell boundaries (polarity drawn per cell).
+- **B2: built**, minus the new `Setting`s. Fault uplift joins the patch
+  uplift while the regime is active; rock offset and block tilt come from
+  the rock frame rising with it (no separate `depth + throw` call needed).
+  Extensional patches use the Platform column instead of new `Rift` /
+  `BasinRange` settings (those would change `ground` and the viewer's
+  labels). Closed basins use the existing lakes and salt crusts.
+- **Strike-slip: proved on a test patch, not wired** (`sim::patch::shear`,
+  whole-cell semi-Lagrangian shifts). Cheap; wiring it needs decisions,
+  see the status doc.
+- **C1: built, derived not stored** (`landforms::karst_at`). No carbonate
+  stock yet; the lithology adapter reads `ground`'s bedrock mix. No globe
+  feedback (denudation, underground runoff, fertility) yet.
+- **C2: built** (`sim::patch::karst`): dissolution, doline sinks on a joint
+  lattice and fault traces, springs at soluble-over-insoluble contacts.
+  Poljes and towers are not coded and not yet seen to emerge.
+- Part D: not started.
