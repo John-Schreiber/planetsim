@@ -1,8 +1,11 @@
 # Frame bench: state and how to pick it up
 
-Status (planetsim-4f, 2026-12-04): wound up at the owner's request
-before it was finished. The code compiles and passes `cargo lint` but
-**has not been run yet**. This is item 1 of `docs/gpu-ports.md`.
+Status (planetsim-70, 2026-12-04, branch `frame`): **built and run.** Steps
+1–4 below are done: the `bench_world` example, `scripts/bench-frame.ps1`,
+the first runs and checks, and a screenshot per view. On top of the plan:
+triangle counts per part (from the render world), `PLANETSIM_BENCH_VIEWS`
+to pick views, and hiding that holds. Results and what they led to are in
+`docs/frame-4k.md`. The history below is kept for reference.
 
 ## What it is for
 

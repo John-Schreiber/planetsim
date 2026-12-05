@@ -44,6 +44,11 @@ struct Globe {
     // shader's: anchor direction, and the square on its tangent plane.
     near: vec4<f32>,
     near_box: vec4<f32>,
+    // The air for haze over the ground (effects.rs GlobeUniform::air): x
+    // column, y dust depth, z scale height, w shell (0 = none); air_color
+    // rgb Rayleigh colour, w twilight.
+    air: vec4<f32>,
+    air_color: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
@@ -54,28 +59,41 @@ struct Globe {
 // (m per radian, Bevy axes); mip levels hold it smoothed.
 @if(PATCH_OVERLAY)
 @group(3) @binding(2) var patch_relief: texture_2d<f32>;
+// The relief published before, which the new one morphs from (near.y).
+@if(PATCH_OVERLAY)
+@group(3) @binding(7) var patch_relief_prev: texture_2d<f32>;
 
 // The relief at `uv`, bilinear in mip level `l`.
 @if(PATCH_OVERLAY)
-fn relief_level(uv: vec2<f32>, l: i32) -> vec4<f32> {
-    let dim = vec2<i32>(textureDimensions(patch_relief, l));
+fn relief_level(tex: texture_2d<f32>, uv: vec2<f32>, l: i32) -> vec4<f32> {
+    let dim = vec2<i32>(textureDimensions(tex, l));
     let p = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dim - 1);
     let i = vec2<i32>(floor(p));
     let f = p - floor(p);
     let j = min(i + 1, dim - 1);
-    let a = mix(textureLoad(patch_relief, i, l), textureLoad(patch_relief, vec2<i32>(j.x, i.y), l), f.x);
-    let b = mix(textureLoad(patch_relief, vec2<i32>(i.x, j.y), l), textureLoad(patch_relief, j, l), f.x);
+    let a = mix(textureLoad(tex, i, l), textureLoad(tex, vec2<i32>(j.x, i.y), l), f.x);
+    let b = mix(textureLoad(tex, vec2<i32>(i.x, j.y), l), textureLoad(tex, j, l), f.x);
     return mix(a, b, f.y);
 }
 
 // The relief smoothed to mip level `lod` (fractional: two levels blended).
 @if(PATCH_OVERLAY)
-fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
-    let top = f32(textureNumLevels(patch_relief) - 1u);
+fn relief_of(tex: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let top = f32(textureNumLevels(tex) - 1u);
     let l = clamp(lod, 0.0, top);
     let l0 = i32(floor(l));
     let l1 = min(l0 + 1, i32(top));
-    return mix(relief_level(uv, l0), relief_level(uv, l1), l - floor(l));
+    return mix(relief_level(tex, uv, l0), relief_level(tex, uv, l1), l - floor(l));
+}
+
+// The relief shown: the one published before morphing into the latest.
+@if(PATCH_OVERLAY)
+fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let now = relief_of(patch_relief, uv, lod);
+    if (g.near.y >= 1.0) {
+        return now;
+    }
+    return mix(relief_of(patch_relief_prev, uv, lod), now, g.near.y);
 }
 
 const WORDS: u32 = 14u;
@@ -94,6 +112,10 @@ struct Vertex {
     // cells, x height m, yz slope east and north in metres per radian.
     @if(NEAR_FIELD)
     @location(4) detail: vec3<f32>,
+    // What the previous near-field mesh showed here: a new mesh morphs from
+    // it (near.y, 0 … 1 over 0.6 s), so rebuilds don't pop.
+    @if(NEAR_FIELD)
+    @location(5) detail_from: vec3<f32>,
     // The focus patch overlay only: where the vertex lies on the patch.
     @if(PATCH_OVERLAY)
     @location(4) uv: vec2<f32>,
@@ -195,8 +217,9 @@ fn vertex(v: Vertex) -> VertexOutput {
         let e0 = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up0) + vec3<f32>(1e-5, 0.0, 0.0));
         let n0 = cross(up0, e0);
         let on_land = smoothstep(0.0, 40.0, land);
-        land += v.detail.x * on_land * fine;
-        grad += (e0 * v.detail.y + n0 * v.detail.z) * on_land * fine;
+        let det = mix(v.detail_from, v.detail, g.near.y);
+        land += det.x * on_land * fine;
+        grad += (e0 * det.y + n0 * det.z) * on_land * fine;
     }
     // The focus patch: its relief over the same blend, the same way.
     // Smoothed to about the near field's own resolution (near.x, its finest

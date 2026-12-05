@@ -1,7 +1,7 @@
 //! Map furniture: the active layer's legend, bottom centre (continuous
 //! scales as gradient bars with ticks, categories as swatches), and the
 //! altimeter, bottom right: a log ladder of camera altitude from the
-//! farthest zoom to the lowest, with the band where clouds thin out, and a
+//! farthest zoom to the lowest, and a
 //! scale bar under it.
 //!
 //! The legend comes from `sim::render::legend`, built from the same colour
@@ -24,7 +24,7 @@ use crate::mapview::MapView;
 const LADDER_PX: f32 = 150.0;
 const LADDER_W: f32 = 140.0;
 /// Where the ladder's line runs, from the left, pixels: tick labels to the
-/// left of it, the cloud band to the right.
+/// left of it.
 const TRACK_X: f32 = 66.0;
 /// About how long the scale bar is drawn, pixels.
 const BAR_PX: f32 = 140.0;
@@ -44,7 +44,7 @@ pub(crate) struct ScaleBar;
 pub(crate) struct ScaleLabel;
 #[derive(Component)]
 pub(crate) struct AltLabel;
-/// The ladder's ticks and cloud band, rebuilt when the planet's size changes.
+/// The ladder's ticks, rebuilt when the planet's size changes.
 #[derive(Component)]
 pub(crate) struct AltMarks;
 /// Where the camera is on the ladder, and where it is easing to.
@@ -154,7 +154,7 @@ fn km_text(km: f32) -> String {
     }
 }
 
-/// Move the altimeter's markers; rebuild its ticks and cloud band when the
+/// Move the altimeter's markers; rebuild its ticks when the
 /// planet's size changes (ticks are round kilometres).
 pub(crate) fn update_altimeter(
     mut commands: Commands,
@@ -167,7 +167,7 @@ pub(crate) fn update_altimeter(
     mut target: Query<&mut Node, (With<AltTarget>, Without<AltNow>)>,
     mut label: Query<&mut Text, With<AltLabel>>,
 ) {
-    use crate::camera::{CLOUDS_FULL, CLOUDS_GONE, MAX_ALTITUDE, MIN_ALTITUDE};
+    use crate::camera::{MAX_ALTITUDE, MIN_ALTITUDE};
     let radius_km = globe.radius_m / 1000.0;
     if let Ok(mut n) = now.single_mut() {
         let top = Val::Px(ladder_y(orbit.altitude) - 1.0);
@@ -195,28 +195,6 @@ pub(crate) fn update_altimeter(
     let font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(10.0), ..default() };
     commands.entity(marks).despawn_related::<Children>();
     commands.entity(marks).with_children(|m| {
-        // The cloud band: slices fading from full cover at the top of the
-        // band to none at its foot, as the shader fades them.
-        let (y0, y1) = (ladder_y(CLOUDS_FULL), ladder_y(CLOUDS_GONE));
-        let n = 12;
-        for k in 0..n {
-            let a = y0 + (y1 - y0) * k as f32 / n as f32;
-            let b = y0 + (y1 - y0) * (k + 1) as f32 / n as f32;
-            // The shader's smoothstep, on altitude at the slice's middle.
-            let alt = (MAX_ALTITUDE.ln() - (a + b) * 0.5 / LADDER_PX * (MAX_ALTITUDE / MIN_ALTITUDE).ln()).exp();
-            let x = ((alt - CLOUDS_GONE) / (CLOUDS_FULL - CLOUDS_GONE)).clamp(0.0, 1.0);
-            let cover = x * x * (3.0 - 2.0 * x);
-            m.spawn((
-                Node { position_type: PositionType::Absolute, left: Val::Px(TRACK_X + 3.0), top: Val::Px(a), width: Val::Px(8.0), height: Val::Px(b - a + 0.5), ..default() },
-                BackgroundColor(crate::ui::fg().with_alpha(0.08 + 0.42 * cover)),
-            ));
-        }
-        m.spawn((
-            Text::new("clouds"),
-            font.clone(),
-            TextColor(crate::ui::dim()),
-            Node { position_type: PositionType::Absolute, left: Val::Px(TRACK_X + 15.0), top: Val::Px(0.5 * (y0 + y1) - 7.0), ..default() },
-        ));
         // Ticks at whole powers of ten km, labelled to the left.
         let lo = (MIN_ALTITUDE * radius_km).log10().ceil() as i32;
         let hi = (MAX_ALTITUDE * radius_km).log10().floor() as i32;

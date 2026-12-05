@@ -15,9 +15,7 @@
 //   it, grow with its speed and break into whitecaps in gales. Where the
 //   pixel can't show them they roughen the sun glint into a broad patch, as
 //   seen from orbit; calm seas keep a tight glint.
-// - Weather: clouds where the simulation's air is wet and rainy, drifting
-//   with its winds and shading the ground below. The shapes are decorative;
-//   where they gather is the climate's.
+// - No clouds: the owner had them removed (2026-12-04).
 
 // Bevy's per-frame globals (bevy_render::globals, view binding 11), for
 // animation.
@@ -93,11 +91,37 @@ struct Globe {
     // The square on the anchor's tangent plane: xy its centre, z half its
     // width (gnomonic units).
     near_box: vec4<f32>,
+    // The air for haze over the ground (effects.rs GlobeUniform::air): x
+    // column, y dust depth, z scale height, w shell (0 = none); air_color
+    // rgb Rayleigh colour, w twilight.
+    air: vec4<f32>,
+    air_color: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> g: Globe;
 
 // noise.wgsl is prepended when the app starts (effects::register_shaders).
+
+// Haze samples along the line of sight, and toward the sun from each (the
+// sky takes 16 and 4; the ground's shorter paths need fewer).
+const AIR_STEPS: i32 = 6;
+const AIR_SUN_STEPS: i32 = 2;
+// Sunlight in the air's units (atmosphere.wgsl SUN).
+const AIR_SUN: f32 = 9.0;
+
+// The gradient noise baked into a tileable texture (noisetex.rs): value and
+// gradient of `gnoise`, periodic over TN_PERIOD lattice cells at TN_TEXELS
+// texels a cell. One filtered read instead of eight hashes per octave.
+@group(3) @binding(3) var noise_tex: texture_3d<f32>;
+@group(3) @binding(4) var noise_samp: sampler;
+const TN_PERIOD: f32 = 16.0;
+const TN_TEXELS: f32 = 4.0;
+
+// `gnoise` from the texture: x value, yzw gradient (lattice units).
+fn tnoise(p: vec3<f32>) -> vec4<f32> {
+    let size = TN_PERIOD * TN_TEXELS;
+    return textureSampleLevel(noise_tex, noise_samp, (p * TN_TEXELS + vec3<f32>(0.5)) / size, 0.0);
+}
 
 // Fractal sum from `base` frequency up to what the pixel can show. `ridged`
 // turns valleys into sharp crests (mountains). x: value, roughly −1 … 1;
@@ -118,7 +142,7 @@ fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
             break;
         }
         let k = freq * GN_FREQ;
-        let nd = gnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
+        let nd = tnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
         // Back to p's frame: the chain rule through the rotation and scale.
         let dn = transpose(m) * nd.yzw * k;
         let s = select(1.0, -1.0, nd.x < 0.0);
@@ -208,7 +232,7 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
             break;
         }
         let k = freq * GN_FREQ;
-        let nd = gnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
+        let nd = tnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
         let dn = transpose(m) * nd.yzw * k;
         // Soft |n| for the ridge, so crests can be sharp or rounded.
         let an = sqrt(nd.x * nd.x + soft * soft);
@@ -286,14 +310,14 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
         let wl = length(wind);
         let wd = select(vec3<f32>(1.0, 0.0, 0.0), wind / max(wl, 1e-4), wl > 0.5);
         let aligned = smoothstep(0.5, 6.0, wl) * dry;
-        let n_loc = gnoise(up * 600.0 * GN_FREQ + seed).x * GN_GAIN;
+        let n_loc = tnoise(up * 600.0 * GN_FREQ + seed).x * GN_GAIN;
         var r_loc = 0.0;
         if (aligned > 0.01) {
             r_loc = crests(up, wd, 1.0 / 400.0, 4.0 * n_loc, 0);
         }
         hq = b_loc * mix(n_loc, 0.8 * r_loc + 0.3 * n_loc, aligned) * 1.6;
         if (b_near > 0.0) {
-            let n_near = gnoise(up * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
+            let n_near = tnoise(up * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
             var r_near = 0.0;
             if (aligned > 0.01) {
                 r_near = crests(up, wd, 1.0 / 4000.0, 4.0 * n_near, 1);
@@ -303,12 +327,12 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     }
     // Feldspar: a fine speckle (joints are too fine to draw).
     if (ff > 0.05 && b_near > 0.0) {
-        hf = b_near * gnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN * 0.6;
+        hf = b_near * tnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN * 0.6;
     }
     // Clay: soft swells; giant polygonal cracks up close where it is dry
     // and flat (cellular noise, ~100 m cells).
     if (fc > 0.05) {
-        hc = gnoise(up * 200.0 * GN_FREQ + seed).x * GN_GAIN * 1.5;
+        hc = tnoise(up * 200.0 * GN_FREQ + seed).x * GN_GAIN * 1.5;
         if (b_poly > 0.0 && flat * dry > 0.2) {
             let w = worley8(up * 60000.0 + seed);
             let cracks = 1.0 - smoothstep(0.0, 0.06, w.y - w.x);
@@ -317,7 +341,7 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     }
     // Carbonate: ridged pale pavement; karst dolines up close (~1 km cells).
     if (fk > 0.05 && b_loc > 0.0) {
-        let n = gnoise(up * 400.0 * GN_FREQ + seed).x * GN_GAIN;
+        let n = tnoise(up * 400.0 * GN_FREQ + seed).x * GN_GAIN;
         hk = b_loc * (0.6 - 2.0 * abs(n)) * 0.8;
         if (b_near > 0.0) {
             let pits = 1.0 - smoothstep(0.0, 0.35, worley8(up * 6000.0 + seed).x);
@@ -326,17 +350,17 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     }
     // Mafic: flow lobes, a domain-warped ridged field.
     if (fm > 0.05) {
-        let warp = gnoise(up * 90.0 * GN_FREQ + seed).yzw * 0.004;
-        let n1 = gnoise((up + warp) * 150.0 * GN_FREQ + seed).x * GN_GAIN;
+        let warp = tnoise(up * 90.0 * GN_FREQ + seed).yzw * 0.004;
+        let n1 = tnoise((up + warp) * 150.0 * GN_FREQ + seed).x * GN_GAIN;
         hm = 0.55 - 2.0 * abs(n1);
         if (b_loc > 0.0) {
-            let n2 = gnoise((up + warp) * 1200.0 * GN_FREQ + seed).x * GN_GAIN;
+            let n2 = tnoise((up + warp) * 1200.0 * GN_FREQ + seed).x * GN_GAIN;
             hm += b_loc * 0.5 * (0.55 - 2.0 * abs(n2));
         }
     }
     // Evaporite: a bright crust with polygon rims up close.
     if (fe > 0.05 && b_loc > 0.0) {
-        he = b_loc * gnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN;
+        he = b_loc * tnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN;
         if (b_poly > 0.0 && flat > 0.2) {
             let w = worley8(up * 60000.0 + seed + vec3<f32>(3.7));
             let rims = 1.0 - smoothstep(0.0, 0.07, w.y - w.x);
@@ -378,14 +402,14 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     // Iron tint in broad bands and patches: ochre to rust, zero-mean.
     let fe_ox = b.z * b.w;
     if (fe_ox > 0.02) {
-        let n = gnoise(up * 12.0 * GN_FREQ + seed).x * GN_GAIN * 1.3;
+        let n = tnoise(up * 12.0 * GN_FREQ + seed).x * GN_GAIN * 1.3;
         detail *= mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.88, 0.72), clamp(fe_ox * 0.8 * n, -0.6, 0.6));
     }
     // Organic carbon darkens along the clay's swells.
     detail *= 1.0 - 0.3 * c.x * hc;
     // Coarse grain: scree clasts and a gravel lag, up close.
     if (b_close > 0.0 && c.w > 0.3) {
-        let clasts = gnoise(up * 30000.0 * GN_FREQ + seed).x * GN_GAIN;
+        let clasts = tnoise(up * 30000.0 * GN_FREQ + seed).x * GN_GAIN;
         detail *= 1.0 + b_close * 0.25 * (c.w - 0.3) * clasts;
     }
     // Stronger close up, where it carries the view (close_up).
@@ -396,6 +420,10 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
 // Coastline noise (value noise; see fbm_v): domain-warped (so it curls into bays and headlands
 // rather than wobbling) with a slow amplitude falloff (rough at every
 // scale). Roughly −1 … 1.
+// The most coast_fbm can reach either way: its octaves' amplitudes, 0.45
+// falling by 0.6 each, sum to below 0.45 / 0.4.
+const COAST_MAX: f32 = 1.125;
+
 fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
     let fw = max(footprint, 0.004);
     let q = p + 0.016 * vec3<f32>(
@@ -556,9 +584,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // distance whether it is a cliff or a flat delta: steep coasts no longer
     // trace the cells, and flat shelves don't break into specks.
     let hc0 = in.color.a;
-    let coast_noise = coast_fbm(up, footprint);
     let slope = length(fwidth(hc0)) / max(length(fwidth(up)), 1e-7) * g.detail.x;
     let coast_amp = clamp(slope * 2.4, 0.003, 0.6);
+    // The coast noise is at most COAST_MAX either way, so a pixel further
+    // than that (times its amplitude) from the coast can't cross it: skip
+    // the noise there. It cost ~5 ms a 4K frame everywhere; now only near
+    // shores. (The sea's depth warp loses its coast share away from them.)
+    var coast_noise = 0.0;
+    if (abs(hc0 - 0.5) < coast_amp * COAST_MAX + 0.002) {
+        coast_noise = coast_fbm(up, footprint);
+    }
     let hc = hc0 + select(0.0, coast_amp * coast_noise, terrain);
     let land = hc > 0.5;
     let height = clamp((hc - 0.5) * 2.0, 0.0, 1.0); // 0 coast … 1 at 6 km
@@ -812,8 +847,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let night = (1.0 - smoothstep(-0.15, 0.02, dot(up, s))) * g.detail.z;
         rgb += wildfire(in.fire, in.climate, up, east, north, footprint) * g.detail.y * night;
     }
-    rgb = weather(rgb, in.climate, up, east, north, s, footprint);
     rgb = player_effects(rgb, up, footprint);
+    // Aerial perspective: the air between the camera and this point dims it
+    // and adds the light it scatters (air.wgsl), so distant ground fades
+    // into the sky's colour, bluer by day, warmer toward the sun, ochre
+    // with dust, and thick air hides the far hills. The sky (atmosphere
+    // shell) leaves the ground to this, so haze isn't counted twice.
+    if (g.air.w > 0.0 && map < 0.5) {
+        let cam = g.camera.xyz;
+        let to = p - cam;
+        let dist = length(to);
+        let ray = to / max(dist, 1e-9);
+        let span = air_sphere(cam, ray, g.air.w);
+        let t0 = max(span.x, 0.0);
+        let t1 = min(dist, span.y);
+        if (span.x <= span.y && t1 > t0) {
+            let air = air_make(normalize(g.sun.xyz), g.air.z, g.air.w, g.air_color.rgb, g.air.x, g.air.y);
+            let sc = air_scatter(air, cam, ray, t0, t1, AIR_STEPS, AIR_SUN_STEPS);
+            let rel = g.air_color.rgb / max(max(g.air_color.r, g.air_color.g), g.air_color.b);
+            // As the sky shader: the sun's brightness, its lit-mode glow
+            // and the twilight band (atmosphere.wgsl).
+            let fill = (1.0 - mix(0.7, 1.0, g.detail.z)) * 0.3 * (1.0 - sc.transmit) * rel;
+            let tw = g.air_color.w * 0.5 * sc.light.r * vec3<f32>(1.0, 0.4, 0.15);
+            let haze = (sc.light * AIR_SUN + fill + tw) * mix(1.0, 0.85, g.detail.z);
+            rgb = rgb * sc.transmit + haze * (1.0 - map);
+        }
+    }
     // The focus patch's own copy (focus.w < 0: minus its half width): its
     // rim fades out over the near field drawn under it outside 0.86 of the
     // half width (patchview.rs HOLE), so the two cross-fade.
@@ -890,9 +949,46 @@ struct Waves {
     crest: f32,
 }
 
-// Enough trains that a narrow spread always finds some near the wind.
-const WAVE_TRAINS: i32 = 48;
 const DUNE_TRAINS: i32 = 16;
+
+// The baked wave tile (noisetex.rs `wave_image`): one octave of trains
+// along +u, repeating in u and v, looping in w. x crest height, yz slope.
+@group(3) @binding(5) var wave_tex: texture_3d<f32>;
+@group(3) @binding(6) var wave_samp: sampler;
+// Wavelengths across the tile and cycles per loop at the octave's own
+// wavenumber (noisetex.rs TILE_WAVES, LOOP_CYCLES).
+const WAVE_TILE_WAVES: f32 = 8.0;
+const WAVE_LOOP_CYCLES: f32 = 6.0;
+// Wind directions the tile is laid along; a pixel blends the two nearest,
+// so its coordinates never shear where the wind turns.
+const WAVE_BINS: f32 = 16.0;
+
+// One octave on one projection plane: `q` the position in the plane's axes
+// (planet radii), `wd` the wind in them, `tile` the tile's size, `tt` the
+// loop time. x crest, yz slope in the plane's axes.
+fn wave_plane(q: vec2<f32>, wd: vec2<f32>, tile: f32, tt: f32, octave: i32) -> vec3<f32> {
+    let ang = atan2(wd.y, wd.x) / 6.2832 * WAVE_BINS;
+    let b0 = floor(ang);
+    let f = ang - b0;
+    var acc = vec3<f32>(0.0);
+    for (var i = 0; i < 2; i = i + 1) {
+        let bin = b0 + f32(i);
+        let w = select(1.0 - f, f, i == 1);
+        if (w < 0.01) {
+            continue;
+        }
+        let a = bin / WAVE_BINS * 6.2832;
+        let c = cos(a);
+        let s = sin(a);
+        // Each bin and octave its own part of the tile.
+        let off = vec2<f32>(fract(0.618034 * bin + 0.31 * f32(octave)), fract(0.414214 * bin + 0.77 * f32(octave)));
+        let uv = vec2<f32>(c * q.x + s * q.y, -s * q.x + c * q.y) / tile + off;
+        let t = textureSampleLevel(wave_tex, wave_samp, vec3<f32>(uv, tt), 0.0);
+        acc += w * vec3<f32>(t.x, c * t.y - s * t.z, s * t.y + c * t.z);
+    }
+    // Two independent fields blended keep the sea's energy.
+    return acc * inverseSqrt(max((1.0 - f) * (1.0 - f) + f * f, 1e-4));
+}
 
 fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f32) -> Waves {
     var out: Waves;
@@ -901,9 +997,14 @@ fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f
     out.crest = 0.0;
     // Calm air, gentle seas; gales, steep ones.
     let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
-    let spread = mix(8.0, 20.0, smoothstep(2.0, 12.0, speed));
     let grow = smoothstep(3.0, 15.0, speed);
-    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    // Projection planes (cube faces, blended where two meet): the plane
+    // across the axis the point lies most along.
+    let a = abs(up);
+    var wf = a * a * a * a;
+    wf = wf * wf;
+    wf = wf / (wf.x + wf.y + wf.z);
+    let wnorm = inverseSqrt(dot(wf, wf));
     // Wavelength in planet radii; ω in rad/s for the longest octave.
     var wavelength = 1.0 / 500.0;
     var omega = 6.2832 * 0.35;
@@ -917,46 +1018,31 @@ fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f
         total += amp;
         let fade = smoothstep(2.5, 6.0, wavelength / max(footprint, 1e-7));
         if (fade > 0.0) {
-            let kw = 6.2832 / wavelength;
-            // Crests bend gently: a slow phase warp shared by the
-            // octave's trains (its gradient goes into the slope too).
-            let wf = 0.08 / wavelength;
-            let wn = gnoise(up * wf + vec3<f32>(f32(k) * 3.7, 1.3, 0.0));
-            let warp = 2.0 * wn.x;
-            let warp_g = 2.0 * wf * (wn.yzw - up * dot(wn.yzw, up));
-            var acc = vec3<f32>(0.0);
+            let tile = wavelength * WAVE_TILE_WAVES;
+            let tt = time * omega / (6.2832 * WAVE_LOOP_CYCLES);
             var h = 0.0;
-            var wsq = 0.0;
-            for (var j = 0; j < WAVE_TRAINS; j = j + 1) {
-                // Directions on a golden spiral, rotated per octave.
-                let z = 1.0 - (2.0 * f32(j) + 1.0) / f32(WAVE_TRAINS);
-                let r = sqrt(1.0 - z * z);
-                let a = 2.39996 * f32(j);
-                let d = m * vec3<f32>(r * cos(a), z, r * sin(a));
-                let t = d - up * dot(d, up);
-                let len = length(t);
-                // Trains nearly normal to the surface here would stretch
-                // their crests: leave them out.
-                let c = dot(t, dir) / max(len, 1e-4);
-                let w = pow(0.5 + 0.5 * c, 2.0 * spread) * smoothstep(0.55, 0.85, len);
-                if (w > 0.02) {
-                    let ph = kw * dot(up, d) - omega * time + 6.2832 * hash(vec3<i32>(j, k, 77)) + warp;
-                    acc += w * cos(ph) * (t + warp_g / kw);
-                    h += w * sin(ph);
-                    wsq += w * w;
+            var g = vec3<f32>(0.0);
+            for (var p = 0; p < 3; p = p + 1) {
+                let w = wf[p];
+                if (w < 0.02) {
+                    continue;
                 }
+                // The plane's axes: the other two.
+                let e1 = vec3<f32>(f32(p == 2), f32(p == 0), f32(p == 1));
+                let e2 = vec3<f32>(f32(p == 1), f32(p == 2), f32(p == 0));
+                let r = wave_plane(vec2<f32>(dot(up, e1), dot(up, e2)), vec2<f32>(dot(dir, e1), dot(dir, e2)), tile, tt, k);
+                h += w * r.x;
+                g += w * (e1 * r.y + e2 * r.z);
             }
-            // Keep the sea's energy the same however many trains count.
-            let norm = inverseSqrt(max(wsq, 1e-6));
-            out.slope += acc * norm * amp * fade;
-            out.crest += h * norm * build * fade;
+            g = (g - up * dot(g, up)) * wnorm;
+            out.slope += g * amp * fade;
+            out.crest += h * wnorm * build * fade;
             crest_w += build * fade;
             out.resolved += amp * fade;
         }
         wavelength /= 2.4;
         omega *= 1.549;
         steep *= 0.75;
-        m = OCTAVE_ROT * m;
     }
     out.resolved = clamp(out.resolved / max(total, 1e-6), 0.0, 1.0);
     out.crest = out.crest / max(crest_w, 1e-6);
@@ -990,183 +1076,4 @@ fn crests(up: vec3<f32>, dir: vec3<f32>, wavelength: f32, warp: f32, bank: i32) 
         }
     }
     return h * inverseSqrt(max(wsq, 1e-6));
-}
-
-// Cloud field 0–1 at `q` on the sphere, for one generation of cloud
-// (`seed` picks its pattern). The finer layers are smeared along the wind
-// (`along`: the tap offset, radians, zero in calm air) into cloud streets
-// and cirrus streaks. `detail` off drops the wisps (for the shadow).
-fn cloud_field(q: vec3<f32>, seed: vec3<f32>, along: vec3<f32>, footprint: f32, detail: bool) -> f32 {
-    // Domain warp curls the field into swirls and fronts.
-    let warp = vec3<f32>(fbm(q + seed, 3.0, footprint, 0.0), fbm(q + seed + vec3<f32>(5.1), 3.0, footprint, 0.0), 0.0) * 0.08;
-    let big = fbm(normalize(q + warp) + seed, 5.0, footprint, 0.0);
-    let qf = normalize(q + warp * 1.7) + seed;
-    // Two taps lose some contrast; 1.2 gives it back.
-    let fine = 0.6 * (fbm(qf - along, 40.0, footprint, 0.0) + fbm(qf + along, 40.0, footprint, 0.0));
-    var wisp = 0.0;
-    if (detail) {
-        let qw = normalize(q - warp * 2.3) + seed;
-        wisp = 0.45 * (fbm(qw - along * 0.5, 160.0, footprint, 0.0) + fbm(qw, 160.0, footprint, 0.0) + fbm(qw + along * 0.5, 160.0, footprint, 0.0));
-    }
-    return clamp(0.5 + 0.5 * big + 0.3 * fine + 0.12 * wisp, 0.0, 1.0);
-}
-
-// Cumulus where the air is warm and wet: puffs on a jittered lattice, each
-// with its own birth and lifetime, so they bubble up fast, melt away more
-// slowly, and never in step. Like the cloud generations, two lattices half
-// a cycle apart hand over, each carried by the wind only through its own
-// cycle (so the drift stays bounded). Puffs gather in fields, not an
-// even scatter. Only drawn where a lattice cell spans 10+ pixels, so a puff
-// is never a speck, and edges stay at least a pixel soft.
-fn cumulus(up: vec3<f32>, wind: vec3<f32>, climate: vec4<f32>, footprint: f32) -> f32 {
-    let lattice = 260.0;
-    let px = max(lattice * footprint, 1e-7);
-    let near = smoothstep(10.0, 30.0, 1.0 / px);
-    // Rain code 0.4 is about 0.1 m/yr, 0.7 about 0.8 m/yr; temperature
-    // code 0.55 is about 4 °C, 0.8 about 24 °C.
-    let convect = smoothstep(0.4, 0.7, climate.z) * smoothstep(0.55, 0.8, climate.w);
-    if (near * convect <= 0.01) {
-        return 0.0;
-    }
-    let period = 40.0;
-    let tau = globals.time / period + vnoise(up * 1.5 + vec3<f32>(3.1));
-    var best = 0.0;
-    for (var i = 0; i < 2; i = i + 1) {
-        let x = tau + 0.5 * f32(i);
-        let ph = fract(x);
-        let gen = i32(floor(x)) * 2 + i;
-        let q = normalize(up - wind * CLOUD_DRIFT * period * (ph - 0.5)) * lattice;
-        let cell = vec3<i32>(floor(q));
-        let f = fract(q);
-        // Cauliflower edges.
-        let lumpy = 0.18 * (vnoise(q * 2.7 + vec3<f32>(f32(gen))) - 0.5);
-        // Cumulus fields: patches of puffs with clear air between.
-        let field = smoothstep(0.4, 0.7, vnoise(q * (30.0 / lattice) + vec3<f32>(f32(gen) * 1.7)));
-        let side = vec3<i32>(select(vec3<f32>(0.0), vec3<f32>(-1.0), f < vec3<f32>(0.5)));
-        for (var k = 0; k < 8; k = k + 1) {
-            let o = side + vec3<i32>(k & 1, (k >> 1u) & 1, (k >> 2u) & 1);
-            let hv = pcg3(bitcast<vec3<u32>>(cell + o + vec3<i32>(gen * 7919, gen * 31, 17)));
-            let jitter = 0.25 + 0.5 * vec3<f32>(hv & vec3<u32>(0xffffu)) / 65535.0;
-            let hb = vec3<f32>(hv >> vec3<u32>(16u)) / 65535.0;
-            // Fewer puffs in marginal air; each lives within its cycle,
-            // so none is cut off at a handover.
-            let exists = fract(hb.x * 97.0) < (0.25 + 0.55 * convect) * field;
-            let birth = 0.05 + 0.45 * hb.x;
-            let life = 0.25 + 0.2 * hb.y;
-            let age = (ph - birth) / life;
-            if (exists && age > 0.0 && age < 1.0) {
-                let size = 0.45 * sin(3.14159 * sqrt(age)) * (0.6 + 0.4 * hb.z);
-                if (size > 0.03) {
-                    let d = length(vec3<f32>(o) + jitter - f) + lumpy;
-                    let soft = max(size * 0.65, px);
-                    best = max(best, 1.0 - smoothstep(size - soft, size, d));
-                }
-            }
-        }
-    }
-    return best * near * convect;
-}
-
-// How fast clouds drift: radians per second per m/s of wind. Sped up
-// like the rest of the globe's motion (about 40× real).
-const CLOUD_DRIFT: f32 = 6e-5;
-
-// Clouds over the finished surface colour: cover from the climate's rain
-// (wet belts and storm tracks cloudy, deserts clear), sunlit by day and
-// dark by night, with a soft shadow on the ground. They thin out as the
-// camera nears the ground.
-//
-// Clouds live in generations: each has its own pattern, drifts with the
-// wind through its life (so wind shear stretches it) and fades as the
-// next one forms, half a life later, so clouds keep forming and
-// dissipating. The blend keeps the contrast steady (the sum of the two is
-// renormalised), and each place runs its own clock, offset by a slow
-// noise, so the globe never changes all at once: no beat.
-fn weather(rgb_in: vec3<f32>, climate: vec4<f32>, up: vec3<f32>, east: vec3<f32>, north: vec3<f32>, s: vec3<f32>, footprint: f32) -> vec3<f32> {
-    let altitude = length(g.camera.xyz) - 1.0;
-    // CLOUDS_GONE, CLOUDS_FULL in camera.rs (the altimeter's cloud band).
-    let fade = smoothstep(0.01, 0.12, altitude);
-    let cover = clamp(1.05 * climate.z - 0.32, 0.0, 0.85) * fade;
-    if (cover <= 0.01) {
-        return rgb_in;
-    }
-    let wind = east * (climate.x - 0.5) * 50.0 + north * (climate.y - 0.5) * 50.0;
-    let speed = length(wind);
-    let wd = select(vec3<f32>(0.0), wind / max(speed, 1e-3), speed > 0.3);
-    let along = wd * 0.012 * smoothstep(2.0, 15.0, speed);
-    let day = smoothstep(-0.12, 0.2, dot(up, s));
-    let toward = s - up * dot(s, up);
-    let life = 90.0;
-    let tau = globals.time / life + vnoise(up * 1.5);
-    var acc = 0.0;
-    var acc_s = 0.0;
-    var wsq = 0.0;
-    for (var i = 0; i < 2; i = i + 1) {
-        let x = tau + 0.5 * f32(i);
-        let ph = fract(x);
-        let gen = i32(floor(x)) * 2 + i;
-        // sin² and cos²: the two weights always sum to one.
-        let sp = sin(3.14159 * ph);
-        let w = sp * sp;
-        let seed = 4.0 * vec3<f32>(hash(vec3<i32>(gen, 1, 9)), hash(vec3<i32>(gen, 2, 9)), hash(vec3<i32>(gen, 3, 9)));
-        // Centred on mid-life, where it shows most.
-        let q = normalize(up - wind * CLOUD_DRIFT * life * (ph - 0.5));
-        acc += w * (cloud_field(q, seed, along, footprint, true) - 0.5);
-        // Shadow: the field a little toward the sun, by day.
-        if (day > 0.0) {
-            acc_s += w * (cloud_field(normalize(q + toward * 0.006), seed, along, footprint, false) - 0.5);
-        }
-        wsq += w * w;
-    }
-    let norm = inverseSqrt(max(wsq, 1e-6));
-    let field = 0.5 + acc * norm;
-    let edge = 1.0 - cover;
-    let cu = cumulus(up, wind, climate, footprint) * fade;
-    let dens = max(smoothstep(edge - 0.18, edge + 0.32, field) * 0.82, cu * 0.85);
-
-    let fs = 0.5 + acc_s * norm;
-    let shade = max(smoothstep(edge - 0.18, edge + 0.32, fs), cu * 0.6) * 0.35 * day;
-    var rgb = rgb_in * (1.0 - shade);
-
-    // Sunlit tops, warm near the terminator; faint by night.
-    let warm = smoothstep(0.0, 0.25, dot(up, s));
-    // Cold clouds (ice crystals) a touch bluer and brighter.
-    let cold = 1.0 - smoothstep(0.35, 0.55, climate.w);
-    let tint = mix(vec3<f32>(1.0, 0.72, 0.5), mix(vec3<f32>(0.95, 0.95, 0.96), vec3<f32>(0.97, 0.99, 1.04), cold), warm);
-    let lit = g.camera.w * 0.5 + g.sun.w * day;
-    var cloud = tint * lit * mix(0.85, 1.0, dens);
-    cloud += lightning(climate, up, s) * smoothstep(0.25, 0.7, dens);
-    return mix(rgb, cloud, dens);
-}
-
-// Lightning in warm, very wet storm belts, seen at night: each storm cell
-// flashes at random moments (never on a beat), a quick double strike that
-// lights the cloud from inside.
-fn lightning(climate: vec4<f32>, up: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
-    let night = 1.0 - smoothstep(-0.15, 0.05, dot(up, s));
-    // Rain code 0.6 is about 0.4 m/yr, 0.85 about 2 m/yr; temperature code
-    // 0.72 is about 18 °C, 0.82 about 26 °C.
-    let storm = smoothstep(0.6, 0.85, climate.z) * smoothstep(0.72, 0.82, climate.w) * night;
-    if (storm <= 0.0) {
-        return vec3<f32>(0.0);
-    }
-    // Storm cells about 1/80 of a radian across; each has its own clock.
-    let q = up * 80.0;
-    let id = vec3<i32>(floor(q));
-    let offset = hash(id + vec3<i32>(11, 3, 7));
-    let rate = 0.35 + 0.5 * hash(id + vec3<i32>(2, 19, 5));
-    let clock = globals.time * rate + offset * 50.0;
-    let slot = i32(floor(clock));
-    // Only some slots strike, more often in the stormiest air.
-    let strikes = hash(id + vec3<i32>(slot, slot * 7, 1)) < 0.05 * storm;
-    if (!strikes) {
-        return vec3<f32>(0.0);
-    }
-    let f = fract(clock);
-    let flash = exp(-f * 14.0) + 0.6 * exp(-max(f - 0.09, 0.0) * 30.0) * step(0.09, f);
-    // Brightest at the cell's heart, where the strike sits.
-    // Kept well inside the cell, so its glow fades out before the edge.
-    let centre = vec3<f32>(id) + 0.3 + 0.4 * vec3<f32>(hash(id), hash(id + vec3<i32>(5, 0, 0)), hash(id + vec3<i32>(0, 5, 0)));
-    let near = exp(-dot(q - centre, q - centre) * 30.0);
-    return vec3<f32>(0.75, 0.8, 1.0) * flash * near * 3.0 * storm;
 }
