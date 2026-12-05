@@ -12,6 +12,10 @@ thread-priority = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 
+[dev-dependencies]
+# Shader tests (effects.rs): the naga Bevy already uses, with its WGSL reader.
+naga = { version = "30", features = ["wgsl-in"] }
+
 [features]
 # Link Bevy as a shared library: much shorter links while iterating.
 # Never for shipped builds; the exe then needs Bevy's DLL beside it.
