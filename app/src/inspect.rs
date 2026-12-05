@@ -122,7 +122,7 @@ pub(crate) fn spawn_inspect_panel(mut commands: Commands, fonts: Res<crate::ui::
     commands
         .spawn((
             InspectPanel,
-            crate::windows::Win::new("place", crate::windows::Dock::Right, 2).toggled_by(crate::keys::Action::Close),
+            crate::windows::Win::new("place", crate::windows::Dock::Right, 0).toggled_by(crate::keys::Action::Close),
             Node { width: Val::Px(420.0), display: Display::None, ..default() },
         ))
         .with_children(|root| {

@@ -23,7 +23,8 @@ Commit messages carry the detail; design and plans are in `docs/`.
   point at it to see them all.
 - **Telemetry strip**: PLANET, FORECAST, the legend and the altimeter sit
   in a row along the bottom; the tools move to the left
-  (`telemetry_strip` in `app/assets/layout.toml`).
+  (`telemetry_strip` in `app/assets/layout.toml`). On the right, PLACE
+  sits on top and LIFE has two tabs: biosphere and events.
 - **Fly to places** (6e): C flies the camera to the place you clicked.
   Shift+Ctrl+1–4 store the view, Ctrl+1–4 fly back to it (for this
   session). Ctrl+Q and Ctrl+F roll the horizon. Z/Home levels it again.

@@ -96,6 +96,12 @@ altimeter have title bars now (their title rows), so they roll up when a
 small screen has no room, like the rest. `app/assets/layout.toml`
 (`telemetry_strip`) switches back to the old columns.
 
+### 5b. Right column
+
+PLACE (when a place is inspected) sits on top of the right column, and
+LIFE below it holds two tabs, biosphere and events, so EVENTS no longer
+disappears when a place is inspected.
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -202,6 +208,10 @@ Each: the choice, why, how to reverse it.
     KNOBS after (decision 17 waited for this).
 32. **The legend and altimeter roll up** to their titles when crowded,
     instead of overlapping (they had no title bar, so they couldn't).
+33. **LIFE opens on the biosphere tab** (`life_tab` in
+    `app/assets/layout.toml`; "events" opens on the news). The events
+    were always shown before, except while inspecting; now they're one
+    click away, and big ones still come as notices.
 
 ## Checks
 

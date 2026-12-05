@@ -87,6 +87,7 @@ pub(crate) enum Dock {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Layout {
     pub(crate) telemetry_strip: bool,
+    pub(crate) life_tab: crate::ui::LifeTab,
 }
 
 pub(crate) fn layout() -> &'static Layout {
