@@ -379,6 +379,11 @@ The order runs from best supported by today's state to least:
 - The seed comes from the twin, with the widened settings and fault uplift.
 - The cross-fade and edge blend.
 - The height texture replaces the separate patch mesh (with planetsim-24).
+- **Patch as a change from its seed** (from
+  [lod-optimization.md](lod-optimization.md)): the patch stores its erosion
+  as a delta on the heights it was seeded from, and land and sea are
+  decided on the final height against the live sea level, so the patch,
+  tiles and sea never disagree as isostasy and sea level move.
 - **Bigger patch (owner 2026-12-05, roadmap V3):** the patch size is a knob,
   default 102 km (512² × 200 m, up from 51 km). Spin-up is coarse to fine:
   seed from the twin at 256² × 400 m, spin up at today's cost, refine to

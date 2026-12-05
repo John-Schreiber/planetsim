@@ -309,6 +309,19 @@ in `interact.rs` (impacts plan step 1).
   (owner's call), shared plate motion (~15 %), the forecast thread budget
   as a pace-mode setting.
 
+**LoD as an optimization (DESIGN 31, [lod-optimization.md](lod-optimization.md))**,
+defaults taken:
+- **LD1.** Build phase 6 (patch inside the tiles, 102 km) before phases 3–5. *Default:* yes.
+- **LD2.** Retire the near field in phase 2 (slightly different noise). *Default:* yes.
+- **LD3.** Tile density a setting in pixels scaled by screen height. *Default:* 8 px edge at 4K.
+- **LD4.** Keep today's mesh for the flat map and the globe↔map blend. *Default:* yes.
+- **LD5.** Fix rough coasts now on today's code. *Default:* now (agent on `rough-coasts`).
+- **LD6.** Frame target: under 16.7 ms at the 99th percentile on every bench
+  view, 2.5 ms kept for landforms. *Default:* yes.
+- Found: the far globe's cost is mostly triangles (~2 ms per million; 2.95 M
+  today). `GlobeUniform` is declared three times by hand (one-source rule):
+  generate it or add a layout test before tiles add fields.
+
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
   N:P ratio? (Ocean transport is decided by DESIGN 29: full transport.)
