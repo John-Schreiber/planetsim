@@ -1980,11 +1980,13 @@ built* in their sections and are not repeated here.
    - the disease spike when a corridor joins two biotas (density-dependent
      disease itself is built);
    - per-world generated traits from the pressure × effect vocabulary;
-   - more authored landmark traits: *built on branch `life`* (57 from
+   - more authored landmark traits: *built, in master 2026-12-05* (57 from
      channels, including exoskeleton, backbone, nitrogen fixation, glass
      shells, venom, flowers, grass, farming; docs/life-expansion.md);
-   - per-world generated traits and `rules.discovery`: *built on `life`*;
+   - per-world generated traits and `rules.discovery`: *built, in master*;
      still to do: the `on_extinction` and `on_merge` callbacks;
+   - capabilities instead of Earth's order (procedural evolution phase 1):
+     *built, in master*; phases 2–4 in `docs/procedural-evolution.md`;
    - `describe()` and the starting biospheres in `seed()` still name
      innovations directly.
    Built so far: the table (`traits.rs`), pressures, gains, effects,
@@ -2046,10 +2048,12 @@ built* in their sections and are not repeated here.
 
 ### Game layer
 
-11. **Rules in Luau**: `crates/rules` is an empty stub. Needed: the Luau
-    host, credits and the cost formula with lead time ("Credits (working
-    proposal)", still only proposed), and the first actions (solar output,
-    outgassing, comet belt, bombardment rate, targeted impact).
+11. **Rules in Luau**: no longer a stub. `crates/rules` hosts Luau, and
+    `rules/` holds `actions.luau`, `credits.luau`, `life.luau` and
+    `bodies.luau`. Still to check against "Credits (working proposal)": the
+    cost formula with lead time, and which of the first actions (solar
+    output, outgassing, comet belt, bombardment rate, targeted impact) are
+    wired to play.
 12. **Forecasts**: the hidden-seed ensemble and fan panel exist. Still to
     do: the fragility layer, and forecast-ahead naming (for example
     "Proto-Panvashal, forecast to assemble in ~180 Myr", now possible
@@ -2148,10 +2152,8 @@ built* in their sections and are not repeated here.
     manual. Hash `World::snapshot_bytes()` instead of comparing printed
     output, and run it before pushes (a git hook or a scheduled run on the
     Linux box).
-18. **Small viewer debts**: the tree of life is a dense barcode once
-    hundreds of lineages are alive (the clade-width view in "Planned:
-    scientific names, milestones and an interactive tree" fixes this);
-    continental-shelf bands still trace cell outlines up close (data
+18. **Small viewer debts**: (the tree-of-life barcode is fixed by the
+    clade-width view, Tab twice); continental-shelf bands still trace cell outlines up close (data
     resolution: the focus patch is the fix); the Monaspace OFL licence
     text should ship beside the bundled fonts.
 19. **Fullscreen 4K and a second screen** ("Planned: fullscreen 4K and a
@@ -2166,7 +2168,9 @@ built* in their sections and are not repeated here.
     search typing); search over page text; range rings on the flat map;
     event lines link the first two words as the species name, which a
     differently worded event would get wrong.
-21. **Render rivers better** (owner, 2026-12-03). Today they are straight
+21. **Render rivers better** (owner, 2026-12-03). *Planned in full as
+    phase 3 of `docs/light-weather-water.md` (ribbons, width exaggerated
+    with altitude); build it there.* Today they are straight
     lines from each river cell to the cell it drains into (`app/src/rivers.rs`),
     floating above the ground. In the screenshots they read as zig-zag
     polylines that cross the coast and don't sit in valleys. To do: draw them on the
@@ -2182,8 +2186,9 @@ built* in their sections and are not repeated here.
     and derive the rest through `build.rs`, load-time reading or injection
     into shaders and scripts; (c) where two copies must stay, add a test
     or build check that fails when they differ; (d) add a lint or CI check
-    so new hand-synced copies are caught. Overlaps the data-tables plan
-    (`docs/data-tables.md`).
+    so new hand-synced copies are caught. *Do it as part of the data-tables
+    plan* (`docs/data-tables.md`, steps F–I). Item 25's key table is one
+    such table.
 23. **Moon: a lunar texture, and maybe phases** (owner, 2026-12-05). Today
     the moon (`app/src/moon.rs`) is an ico-6 sphere with vertex colours and
     displaced craters: 260 craters and 7 maria from a fixed seed, under a
@@ -2200,9 +2205,20 @@ built* in their sections and are not repeated here.
     and perhaps a small phase readout in the HUD. Orbit and month stay
     shortened for viewing.
 24. **Aliasing at the horizon** (owner, 2026-12-05: "the horizon has some
-    aliasing, or something"). Not diagnosed yet. First capture it: a
-    screenshot or short clip at 4K, at the zoom and view where it shows.
-    Then find which edge it is. Candidates:
+    aliasing, or something"). *Screenshot 2026-12-05, low view over the
+    sea at dusk:* a dashed dark line along the horizon, dashes evenly
+    spaced. Likely cause, not yet confirmed: `atmosphere.wgsl` discards
+    every ray that hits the analytic unit sphere (`air_sphere(cam, ray,
+    1.0)`), but the globe and near-field meshes are faceted. Each
+    silhouette edge is a chord that dips inside that sphere, so in the
+    sliver between them neither the sky nor the ground draws and the clear
+    colour shows: one dash per mesh edge, with gaps at the vertices. Fix to
+    try first: discard against a slightly smaller radius (1 minus the
+    mesh's chord sag and any sea-surface or relief offset at the limb), so
+    the sky fills the sliver and the depth test hides it behind real
+    ground. Alternatively, make the globe's silhouette analytic. Check with
+    a PLANETSIM_DEMO screenshot at this view. If the cause is something
+    else, the earlier candidates:
     - the planet's silhouette against the sky or atmosphere shell (no MSAA
       or a hard alpha edge);
     - the near-field or patch overlay meeting the globe;
@@ -2265,6 +2281,61 @@ built* in their sections and are not repeated here.
     Hold it to the look in DESIGN's feel notes: CAD meets RTS tools, and
     Grafana meets vintage natural-science plates. Write up the findings and
     a proposed layout for the owner before building.
+28. **Water levels along coasts: a visible waterline, and tides** (owner,
+    2026-12-05, from a screenshot of an icy coast at a low sun: the sea
+    runs into the land through haze, with no edge where they meet). Light-
+    weather-water phase 2 covers shallow-water colour and foam, but not the
+    line itself. To do, with that phase:
+    - *The waterline:* where the sea surface meets the ground, a crisp
+      edge. Water goes clear right at the edge (depth → 0); there's a
+      darker wet band just above it and a thin swash or foam line along it,
+      at every zoom. It's a strong cue to read where land starts.
+    - *Tide marks:* the wet band's height comes from the coast's tide
+      range, already in the sim (`coast.tide` and `coast.big_tide` knobs,
+      amplified on wide shelves; `coast.rs`). Big-tide coasts show wide
+      wet flats and a strandline; narrow-tide coasts a thin line. Maybe
+      the water level itself rises and falls with the moon's phase and
+      the visual day (pairs with 23's moon). Shown exaggerated like
+      relief, so it reads from height.
+    - *Ice coasts* (as in the screenshot): an ice-foot edge or tide crack
+      where sea ice or shelf ice meets land, instead of a beach.
+
+    Check at the same low view as the screenshot and at regional zoom.
+    Also look at how the near-field or patch ground meets the globe's sea
+    at the coast (close-up-look step 4).
+29. **Rivers into the sea: salinity and fertility from physics** (owner,
+    2026-12-05). Today `sea_fertility` (`World::update_fertility`) is an
+    index per cell, 1 − exp(−(upwelling + dust + river)). The river term
+    counts only discharge in that same cell. Nothing is carried along the
+    coast or offshore, nothing is used up, and there is no salinity. Make
+    both stocks moved by fluxes (as in 7a: no set
+    points):
+    - *Salinity* per sea cell, as a salt-and-freshwater balance:
+      evaporation raises it; rain, river discharge at the mouth and ice
+      melt lower it; ocean currents (the gyre solve) and mixing carry it
+      between cells. A total salt stock is conserved, apart from evaporite
+      burial in closed basins and hydrothermal input. Brackish river
+      plumes, salty enclosed seas and fresh polar surface water come out
+      of it.
+    - *Nutrients* (N, P, silica) as stocks: weathering on land, washed out
+      by runoff (reusing the soil-fertility terms), delivered at river
+      mouths with the sediment load (`erosion.rs`); plus upwelling and
+      dust. Carried by the same currents, drawn down by marine production
+      (life), returned by remineralization, and buried with organic
+      sediment. Sea fertility becomes what's there, not an index.
+    - *Feeds:* salinity niches for life (6) and brackish mouths (Coasts,
+      "River mouths are brackish"); eutrophication and shelf anoxia (2);
+      sea-ice freezing point and density; the shown water colour. Light-
+      weather-water phase 2 takes silt and plankton from the sim (`mud`,
+      `life.z`), so plumes show where the physics puts them.
+    - *Rules:* deterministic (DetMath, no parallel float sums), snapshot
+      FORMAT bump, every coefficient a knob. Calibrate to Earth today
+      (mean ~35 g/kg; the Amazon plume, the Baltic and the Red Sea as
+      checks).
+
+    Do it with nutrient cycles (2), which already plans N/P stocks and an
+    ocean transport choice (deep pool or full transport). This item
+    decides that choice: full transport by the existing current field.
 
 ### Open decisions (for the owner)
 
@@ -2281,17 +2352,28 @@ built* in their sections and are not repeated here.
   it with plant cover in place (next).
 - **Pushing.** Sessions commit locally; the owner decides when to push.
 
-### Suggested order
+### Suggested order (reviewed 2026-12-05)
 
-1. Rules in Luau with credits and the first actions (11): the game loop
-   everything else is judged against.
-2. Earth-today calibration (8) and the default-world cooling decision, so
-   the starting worlds are stable.
-3. The Shore habitat and coastal feedbacks (9), then nutrient cycles (2).
-4. GPU frame blending (14) and the focus patch (13) for close-up play.
-   The patch's first viewer is built (2026-12-02); next are LoD tiles
-   around it and the shelf-edge stair-steps, both in the shared render
-   path, so together with its owner.
-4a. Units as types (17a step 2: `uom` in the core, `iridium-units` at the
-   edges), and climate speed (about 60 % of a step at level 6).
-5. Mesh and tectonics research (10) only after the game loop exists.
+Three tracks run side by side. Each has one owner, so files don't collide.
+
+**Interactive / UI shell** (one agent, in this order):
+1. Save- and load-scenario menu (26): self-contained, playable at once.
+2. UI review (27): a write-up and proposed layout for the owner, no code.
+3. Camera controls and the key table (25), after branch `light` lands,
+   because `light` is editing `camera.rs` and `main.rs`.
+4. Then the menu and window chrome from 27 as approved, with 19.
+
+**Optimization** (one agent, bit-identical results):
+1. Cross-platform check by snapshot hash (17), the gate for everything after.
+2. `docs/optimization-plan.md`, then hot paths (16) and forecast cost (15).
+   Time measurements under the build-queue bench hold (see the build skill).
+
+**Light, weather and water** (branch `light`, `docs/light-weather-water.md`):
+phase 0 is in progress. It also owns horizon aliasing (24), coast waterlines and tides (28, with phase 2), moonlight and
+earthshine (23's phase part) and rivers (21, its phase 3). The moon texture
+(23) goes to whoever is free after that.
+
+**After these:** the rules game loop check (11), Earth-today calibration
+(8), the Shore habitat and coastal feedbacks (9), nutrient cycles (2), the
+data-tables plan with 22, procedural evolution phases 2–4 (3), and river salinity and nutrients by physics (29, with 2). Mesh and
+tectonics research (10) waits until the game loop exists.
