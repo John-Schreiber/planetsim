@@ -842,7 +842,8 @@ pub(crate) fn old_look() -> bool {
 
 /// The focus patch drawn with the globe's own shaders, as part of the near
 /// field (docs/patch-overlay.md): the near field's surface there, plus the
-/// patch's relief over the cells' blend (`relief`), so lighting, colour,
+/// near field's detail and the patch's change since its seed over the live
+/// cells (`relief`, `shore`), so lighting, colour,
 /// snow and rock follow the same rules on both sides of its rim.
 #[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Clone, Debug)]
 pub(crate) struct OverlayMaterial {
@@ -850,8 +851,9 @@ pub(crate) struct OverlayMaterial {
     pub(crate) data: crate::effects::GlobeUniform,
     #[storage(1, read_only)]
     pub(crate) cells: Handle<bevy::render::storage::ShaderBuffer>,
-    /// Per mesh node: x relief over the cells' blend (m), yzw its gradient
-    /// (m per radian, Bevy axes). Rgba32Float.
+    /// Per mesh node (`relief_map`): x the near field's detail at the cut (m),
+    /// y the patch's change since its seed (m), zw their gradient
+    /// (m per radian along the patch's east and north). Rgba32Float.
     #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
     pub(crate) relief: Handle<Image>,
     /// The relief published before: the shader blends from it to `relief`
