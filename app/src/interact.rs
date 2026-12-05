@@ -128,10 +128,32 @@ impl Tool {
         matches!(self, Tool::Raise | Tool::Lower | Tool::Cull | Tool::Ignite | Tool::Shower | Tool::Carry)
     }
 
+    /// The key action that uses this tool, and whether with Shift.
+    pub(crate) fn key(self) -> (crate::keys::Action, bool) {
+        use crate::keys::Action as A;
+        match self {
+            Tool::Impact => (A::Impact, false),
+            Tool::Comet => (A::Impact, true),
+            Tool::Shower => (A::Shower, false),
+            Tool::Raise => (A::Raise, false),
+            Tool::Lower => (A::Raise, true),
+            Tool::Plume => (A::Plume, false),
+            Tool::Cull => (A::Cull, false),
+            Tool::Ignite => (A::Ignite, false),
+            Tool::Carry => (A::Carry, false),
+        }
+    }
+
     fn step(self, by: i32) -> Tool {
         let i = Tool::ALL.iter().position(|&t| t == self).unwrap_or(0) as i32;
         Tool::ALL[(i + by).rem_euclid(Tool::ALL.len() as i32) as usize]
     }
+}
+
+/// The tool an action (with Shift or not) uses, if it is a tool's key.
+/// Shift+carry drops what is carried: not a tool.
+pub(crate) fn tool_for(a: crate::keys::Action, shift: bool) -> Option<Tool> {
+    Tool::ALL.into_iter().find(|t| t.key() == (a, shift))
 }
 
 /// Ring colours the shader knows (`cursor_params.w`).
@@ -817,22 +839,62 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
                     TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
                     bright(),
                 );
-                p.spawn((
-                    ToolText,
-                    Text::new(""),
-                    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                    TextColor(fg()),
-                ));
+                // The palette: a row per tool, the one on right-click lit.
+                let f = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() };
+                for tool in Tool::ALL {
+                    let (a, shift) = tool.key();
+                    let k = crate::keys::key_label(a);
+                    let k = if shift && !k.is_empty() { format!("Shift+{k}") } else { k };
+                    p.spawn((
+                        PaletteRow(tool),
+                        bevy::picking::hover::Hovered::default(),
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            column_gap: Val::Px(18.0),
+                            padding: UiRect::axes(Val::Px(6.0), Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::NONE),
+                    ))
+                    .with_children(|r| {
+                        r.spawn((Text::new(tool.name()), f.clone(), TextColor(fg())));
+                        r.spawn((Text::new(k), f.clone(), TextColor(crate::ui::dim())));
+                    })
+                    .observe(move |mut ev: On<bevy::picking::events::PointerClick>, mut state: ResMut<Interact>, time: Res<Time>| {
+                        ev.propagate(false);
+                        state.tool = tool;
+                        state.ring_until = time.elapsed_secs() + 1.5;
+                    });
+                }
+                p.spawn((Node { height: Val::Px(1.0), margin: UiRect::vertical(Val::Px(2.0)), ..default() }, BackgroundColor(line())));
+                p.spawn((ToolText, Text::new(""), f, TextColor(fg())));
             });
         });
 }
 
-pub(crate) fn update_tool_panel(time: Res<Time>, state: Res<Interact>, mut text: Query<&mut Text, With<ToolText>>) {
+/// A row of the tool palette.
+#[derive(Component)]
+pub(crate) struct PaletteRow(Tool);
+
+pub(crate) fn update_tool_panel(
+    time: Res<Time>,
+    state: Res<Interact>,
+    mut text: Query<&mut Text, With<ToolText>>,
+    mut rows: Query<(&PaletteRow, &bevy::picking::hover::Hovered, &mut BackgroundColor)>,
+) {
+    let (lit, hover) = (crate::ui::line(), crate::ui::line().with_alpha(0.4));
+    for (row, h, mut bg) in &mut rows {
+        let want = if row.0 == state.tool { lit } else if h.get() { hover } else { Color::NONE };
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
     let Ok(mut text) = text.single_mut() else { return };
     let carrying = crate::simthread::CARRYING.lock().ok().and_then(|c| c.clone());
     use crate::keys::{Action as A, key_label};
     let mut s = format!(
-        "{:<14} right-click · {} next\nbrush {:>5.0} km    {} {} size",
+        "right-click: {} ({} next)\nbrush {:>5.0} km    {} {} size",
         state.tool.name(),
         key_label(A::NextTool),
         state.brush_km,
@@ -853,7 +915,8 @@ pub(crate) fn update_tool_panel(time: Res<Time>, state: Res<Interact>, mut text:
         s += &format!("\n{p}");
     }
     if let Some(name) = carrying {
-        s += &format!("\ncarrying {name}\n  J plants it · Shift+J puts it down");
+        let j = key_label(A::Carry);
+        s += &format!("\ncarrying {name}\n  {j} plants it · Shift+{j} puts it down");
     }
     if text.0 != s {
         text.0 = s;

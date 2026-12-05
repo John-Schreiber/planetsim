@@ -106,7 +106,6 @@ pub enum Body {
     FanRow(u8),
     FanStatus,
     Planet,
-    Knobs,
     Life,
     Help,
     TreeAxis,
@@ -120,6 +119,10 @@ pub struct KnobsPanel;
 
 #[derive(Component)]
 pub struct TreePanel;
+
+/// Where the knobs panel's rows go (`knobpanel.rs`).
+#[derive(Component)]
+pub struct KnobsBody;
 
 /// Hidden while a place is inspected (the inspect panel takes its turn).
 #[derive(Component)]
@@ -207,8 +210,9 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         });
         p.spawn(body(Body::FanStatus));
     });
-    let knobs = window("knobs", Dock::Left, 2, 350.0, "KNOBS", &|p| {
-        p.spawn(body(Body::Knobs));
+    // Rows filled by `knobpanel.rs`.
+    let knobs = window("knobs", Dock::Left, 2, 420.0, "KNOBS", &|p| {
+        p.spawn((KnobsBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }));
     });
 
     // Right column (the inspect panel joins it, see `inspect.rs`).
@@ -271,7 +275,7 @@ fn short(x: f64) -> String {
     }
 }
 
-fn sig(x: f64) -> String {
+pub(crate) fn sig(x: f64) -> String {
     let a = x.abs();
     if a >= 100.0 {
         format!("{x:.0}")
@@ -397,17 +401,6 @@ pub fn update_ui(
                 }
                 if f.forecasting {
                     sp.push(("   computing…".into(), fg()));
-                }
-            }
-            Body::Knobs => {
-                for (k, v) in &f.knobs {
-                    let knob = sim::knobs::all_knobs().find(|x| x.key == *k);
-                    let name = knob.map_or_else(|| k.to_string(), |x| x.name());
-                    // Shown in the unit of its family that reads best (3.2e7 yr → 32 Myr).
-                    let (v, units) = sim::units::edge::display_scaled(*v, knob.map_or("", |x| x.units));
-                    sp.push((format!("{name:<16}"), dim()));
-                    sp.push((sig(v), fg()));
-                    sp.push((if units.is_empty() { "\n".into() } else { format!(" {units}\n") }, dim()));
                 }
             }
             Body::Life => {

@@ -65,6 +65,12 @@ fn action(id: &str) -> Result<Action, String> {
     Action::ALL.iter().copied().find(|a| a.id() == id).ok_or_else(|| format!("unknown action {id:?}"))
 }
 
+/// A tool's own name for a tool key (`interact::Tool::name`), else the
+/// key table's label.
+fn default_label(a: Action, shift: bool) -> String {
+    crate::interact::tool_for(a, shift).map_or_else(|| crate::keys::label(a).to_string(), |t| t.name().to_string())
+}
+
 /// Parse the menus: known actions, and every action in a menu or in
 /// `not_in_menus` (not both).
 fn parse(text: &str) -> Result<Vec<Menu>, String> {
@@ -78,11 +84,11 @@ fn parse(text: &str) -> Result<Vec<Menu>, String> {
                 RawItem::Id(s) if s == "-" => Item::Separator,
                 RawItem::Id(s) => {
                     let a = action(&s)?;
-                    Item::Do { action: a, shift: false, label: crate::keys::label(a).to_string() }
+                    Item::Do { action: a, shift: false, label: default_label(a, false) }
                 }
                 RawItem::Full { action: s, shift, label } => {
                     let a = action(&s)?;
-                    Item::Do { action: a, shift, label: label.unwrap_or_else(|| crate::keys::label(a).to_string()) }
+                    Item::Do { action: a, shift, label: label.unwrap_or_else(|| default_label(a, shift)) }
                 }
             };
             if let Item::Do { action, .. } = &item {
