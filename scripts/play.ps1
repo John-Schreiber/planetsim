@@ -9,9 +9,19 @@
 # there are more than -Keep of them, so a build you liked is still there
 # while newer ones are made. The binary carries its shaders and fonts, so
 # it runs from any folder.
+#
+# Before building, scenarios.ps1 rebuilds any scenario in scenarios/ that no
+# longer loads or whose generator changed (-SkipScenarios to leave them). The
+# release build waits for a build slot (cargo-queue.ps1).
+#
+# After the build, docs.ps1 builds the book and API reference into
+# play/docs/ (index.html), matching the newest copy (-SkipDocs to leave it).
+# A docs failure only warns; the exe is still kept.
 
 param(
     [switch]$Run,
+    [switch]$SkipScenarios,
+    [switch]$SkipDocs,
     [int]$Keep = 8
 )
 
@@ -23,7 +33,12 @@ Set-Location $root
 & (Join-Path $PSScriptRoot 'cache-check.ps1') -Prune -Quiet
 if ($LASTEXITCODE -eq 1) { Write-Warning 'D: is still low on space; the build may fail.' }
 
-cargo build --release -p app
+if (-not $SkipScenarios) {
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'scenarios.ps1')
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'scenario rebuild failed; building anyway (F3 may open a stale scenario).' }
+}
+
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'cargo-queue.ps1') build --release -p app
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $sha = (git rev-parse --short HEAD).Trim()
@@ -46,6 +61,18 @@ Get-ChildItem $dir -Filter 'planetsim-*.exe' |
     Sort-Object LastWriteTime -Descending |
     Select-Object -Skip $Keep |
     ForEach-Object { try { Remove-Item $_.FullName -ErrorAction Stop } catch {} }
+
+if (-not $SkipDocs) {
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'docs.ps1')
+    if ($LASTEXITCODE -eq 0) {
+        $docs = Join-Path $dir 'docs'
+        if (Test-Path $docs) { Remove-Item -Recurse -Force $docs }
+        Copy-Item -Recurse (Join-Path $root 'target/book') $docs
+        Write-Host 'play/docs/index.html'
+    } else {
+        Write-Warning 'docs build failed; play/docs is unchanged.'
+    }
+}
 
 Write-Host "play/$name"
 if ($Run) { Start-Process $dest }
