@@ -12,7 +12,7 @@
 //! table has exactly those. The README's key tables are generated from the
 //! same rows (`readme_matches_the_table`; `PLANETSIM_BLESS=1` rewrites them).
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use bevy::prelude::*;
 
@@ -45,7 +45,8 @@ actions! {
     KnobRotation = "knob_rotation", KnobCo2 = "knob_co2", KnobObliquity = "knob_obliquity", KnobSolar = "knob_solar",
     KnobPlumes = "knob_plumes", KnobOcean = "knob_ocean", KnobImpacts = "knob_impacts", KnobVigor = "knob_vigor",
     KnobN2 = "knob_n2", KnobsPanel = "knobs_panel",
-    Tree = "tree", Search = "search", Scenarios = "scenarios", QuickSave = "quick_save", QuickLoad = "quick_load",
+    Tree = "tree", Search = "search", Scenarios = "scenarios", SaveScenario = "save_scenario",
+    QuickSave = "quick_save", QuickLoad = "quick_load",
     Close = "close", Help = "help",
     Restart = "restart", NewSeed = "new_seed", OpenScenario = "open_scenario",
 }
@@ -111,8 +112,6 @@ pub(crate) struct Bound {
     pub(crate) action: Action,
     bindings: Vec<Binding>,
     names: Vec<String>,
-    /// For item 27's menus and the key sheet; read by tests today.
-    #[allow(dead_code)]
     pub(crate) label: String,
     help: String,
     #[allow(dead_code)]
@@ -258,26 +257,60 @@ fn mods_match(b: &Binding, keys: &ButtonInput<KeyCode>) -> bool {
     b.alt == alt && b.ctrl == ctrl
 }
 
-/// The action's key went down this frame.
+// Presses from the menus (`menus.rs`): queued by a click, live for the
+// whole of the next frame (`advance_presses` runs in `First`), so every
+// system that answers the key answers the menu, wherever it runs.
+static QUEUED: Mutex<Vec<(Action, bool)>> = Mutex::new(Vec::new());
+static NOW: Mutex<Vec<(Action, bool)>> = Mutex::new(Vec::new());
+
+/// Press `a` (with Shift or not) for one frame, as a menu does.
+pub(crate) fn press(a: Action, shift: bool) {
+    QUEUED.lock().unwrap().push((a, shift));
+}
+
+/// Make the queued presses this frame's (a `First` system).
+pub(crate) fn advance_presses() {
+    let queued = std::mem::take(&mut *QUEUED.lock().unwrap());
+    *NOW.lock().unwrap() = queued;
+}
+
+/// The menu pressed `a` this frame.
+pub(crate) fn from_menu(a: Action) -> bool {
+    NOW.lock().unwrap().iter().any(|(x, _)| *x == a)
+}
+
+/// A menu pressed anything this frame.
+pub(crate) fn from_menu_any() -> bool {
+    !NOW.lock().unwrap().is_empty()
+}
+
+/// The action's key went down this frame, or a menu pressed it.
 pub(crate) fn just(a: Action, keys: &ButtonInput<KeyCode>) -> bool {
-    controls().row(a).bindings.iter().any(|b| keys.just_pressed(b.code) && mods_match(b, keys))
+    from_menu(a) || controls().row(a).bindings.iter().any(|b| keys.just_pressed(b.code) && mods_match(b, keys))
 }
 
-/// The action's key is held.
+/// The action's key is held (a menu press holds it for one frame).
 pub(crate) fn held(a: Action, keys: &ButtonInput<KeyCode>) -> bool {
-    controls().row(a).bindings.iter().any(|b| keys.pressed(b.code) && mods_match(b, keys))
+    from_menu(a) || controls().row(a).bindings.iter().any(|b| keys.pressed(b.code) && mods_match(b, keys))
 }
 
-/// Use up the action's key press, so later systems don't see it.
+/// Use up the action's press, so later systems don't see it.
 pub(crate) fn consume(a: Action, keys: &mut ButtonInput<KeyCode>) {
+    NOW.lock().unwrap().retain(|(x, _)| *x != a);
     for b in &controls().row(a).bindings {
         keys.clear_just_pressed(b.code);
     }
 }
 
-/// Shift is down (the variant most actions offer).
+/// Shift is down (the variant most actions offer), or a menu pressed an
+/// action's Shift variant this frame.
 pub(crate) fn shift(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || NOW.lock().unwrap().iter().any(|(_, s)| *s)
+}
+
+/// The action's label from the table.
+pub(crate) fn label(a: Action) -> &'static str {
+    &controls().row(a).label
 }
 
 /// The camera's feel.
@@ -329,7 +362,7 @@ fn section_table(c: &Controls, section: &str) -> String {
         s += &format!("| {} | {} |\n", p.input, p.label);
     }
     for r in c.rows.iter().filter(|r| r.section == section) {
-        let keys = if r.menu_only { "menu".to_string() } else { r.names.join(" / ") };
+        let keys = if r.menu_only || r.names.is_empty() { "menu".to_string() } else { r.names.join(" / ") };
         s += &format!("| {} | {} |\n", keys.replace('|', "\\|"), r.label);
     }
     s
@@ -396,7 +429,6 @@ mod tests {
         let help = help_line();
         assert!(help.iter().any(|(k, w)| k == "1-7" && w == "layers"), "{help:?}");
         assert!(help.iter().any(|(k, _)| k == "WARS"), "{help:?}");
-        assert!(help.iter().any(|(k, _)| k == "Alt+RCTSPWBVN"), "{help:?}");
         assert_eq!(key_label(Action::QuickSave), "F5");
         // Nothing that discards the world has a key.
         for a in [Action::Restart, Action::NewSeed, Action::OpenScenario] {

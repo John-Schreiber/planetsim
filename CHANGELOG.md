@@ -5,6 +5,11 @@ Commit messages carry the detail; design and plans are in `docs/`.
 
 ## 2026-12-05 (branch `ui-shell`)
 
+- **A menu bar** (6e): Planet, Time, View, Tools, Life, Knobs and Help
+  at the top hold every command, each with its key. Picking a tool there
+  puts it on the right mouse button. The knobs have no keys any more:
+  raise and lower them from the Knobs menu (keys can be given back in
+  `app/assets/controls.toml`).
 - **Fly to places** (6e): C flies the camera to the place you clicked.
   Shift+Ctrl+1–4 store the view, Ctrl+1–4 fly back to it (for this
   session). Ctrl+Q and Ctrl+F roll the horizon. Z/Home levels it again.

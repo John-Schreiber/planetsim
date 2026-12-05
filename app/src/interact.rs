@@ -369,6 +369,12 @@ pub(crate) fn interact_controls(
             uses.push((Tool::Carry, true));
         }
     }
+    // From the menu bar, a tool goes on the right mouse button: the
+    // pointer is on the menu, not the globe.
+    for (tool, _) in uses.drain(..).filter(|_| crate::keys::from_menu_any()) {
+        state.tool = tool;
+        state.ring_until = now + 1.5;
+    }
     // Right mouse: the selected tool.
     if buttons.pressed(MouseButton::Right) {
         uses.push((state.tool, buttons.just_pressed(MouseButton::Right)));

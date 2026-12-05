@@ -34,6 +34,7 @@ mod inspect;
 mod lore;
 mod interact;
 mod keys;
+mod menus;
 mod nearfield;
 mod noisetex;
 mod patchtex;
@@ -245,6 +246,7 @@ fn main() {
         .init_resource::<nearfield::NearField>()
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
+        .add_plugins(menus::MenuBarPlugin)
         .add_systems(Startup, effects::spawn_atmosphere)
         .add_systems(Update, camera::camera_keys.before(orbit_camera))
         .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
