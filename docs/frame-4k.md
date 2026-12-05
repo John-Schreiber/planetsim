@@ -169,12 +169,22 @@ holds it.
 - Release-build numbers and a fullscreen run, once D: has room
   (`scripts/cache-check.ps1`).
 - The frame-difference check of the morphs (above).
-- Headroom: p99 is 14.7–15.6 ms. Spending more (3D life, a bigger patch,
-  blur) should start from the bench. The cheapest wins left are mottle,
-  crowns and the snow line (three fbm calls, now on the texture, ~3 ms
-  together; one four-channel texture read per octave would serve all
-  three), and fewer haze samples (6 now; the air toward the sun is
-  analytic since the twilight banding fix).
+- Headroom: spending more (3D life, a bigger patch, blur) should start
+  from the bench. Done (2026-12-05): mottle, crowns and the snow line
+  share one octave loop over a texture of four independent noises
+  (`noisetex.rs` `noise4_image`, globe.wgsl `fbm3`). The sea's depth warp
+  and its bloom swirls' warp share one too, and the swirl runs only where
+  there is a bloom. Opaque pass at 4K, interleaved runs against master:
+  land 38 km 10.3 to 9.8 ms, lowest camera 11.4 to 10.8, sea 38 km 9.15
+  to 8.3, sea lowest 10.2 to 9.3; the overlay rim (transparent pass) 1.44
+  to 1.22. Frame time down about 0.6 ms on land and 1 ms at sea. The looks
+  match (crowns about 7 % finer, the swirl warp at 37 instead of 40).
+  Left: fewer haze samples (6 now; the air toward the sun is analytic
+  since the twilight banding fix).
+- A sharp-edged dark pit in the near distance at the lowest camera, on
+  master (the bench's `land-lowest` shot): shaded ground through a cut,
+  likely the sunk near field showing where the patch overlay doesn't cover
+  it.
 - **Humidity in the haze (todo).** The air has a fixed background haze
   plus the global dust; water vapour plays no part. Humid air swells haze
   droplets: larger, greyer, more forward-scattering than dust (Mie g ~0.8,

@@ -7,7 +7,7 @@ Status (2026-12-05): approved by the owner 2026-12-03.
 | 1, relief | Built (5651515; opaque inside, blended rim f250383). The relief morphs between publishes (b5b41ce). |
 | 2, the patch's ground | Built on branch `overlay-ground` from planetsim-24's unfinished patch (`docs/patches/overlay-step2-wip.patch`, kept for reference), with a fix for the empty square while the overlay builds. See "Step 2 as built" below. |
 | 3, retire the old patch mesh | Not started. `PLANETSIM_PATCH_OLD=1` still draws the old patch. |
-| Naming the ground in the inspect panel | Not started; needs `Patch::describe` from planetsim-dd. |
+| Naming the ground in the inspect panel | Done another way (5958fba): `sim::ground::describe(world, cell)` names the ground of any land cell ("red laterite over basalt") from the same derivation the globe colours it by, so it works everywhere, not only inside the patch. The `Patch::describe` interface below wasn't needed. |
 
 ## Step 2 as built
 

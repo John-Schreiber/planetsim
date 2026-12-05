@@ -987,6 +987,10 @@ pub(crate) struct OverlayMaterial {
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
     pub(crate) noise: Handle<Image>,
+    /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
+    /// `fbm_looks` (mottle, crowns, snow line in one octave loop).
+    #[texture(10, dimension = "3d")]
+    pub(crate) noise4: Handle<Image>,
     /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
     #[texture(5, dimension = "3d")]
     #[sampler(6)]
@@ -1139,7 +1143,7 @@ pub(crate) fn update_overlay(
             let ground = images.add(ground);
             for (rim, part) in parts.into_iter().enumerate() {
                 let rim = rim == 1;
-                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), ground: ground.clone(), ground_prev: ground.clone(), noise: crate::noisetex::NOISE_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
+                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), ground: ground.clone(), ground_prev: ground.clone(), noise: crate::noisetex::NOISE_TEXTURE, noise4: crate::noisetex::NOISE4_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
                 // Raised on the GPU, so its bounds don't hold it.
                 commands.spawn((
                     OverlayMesh(rim),

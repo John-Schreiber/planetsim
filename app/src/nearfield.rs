@@ -97,6 +97,10 @@ pub(crate) struct NearMaterial {
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
     pub(crate) noise: Handle<Image>,
+    /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
+    /// `fbm_looks` (mottle, crowns, snow line in one octave loop).
+    #[texture(10, dimension = "3d")]
+    pub(crate) noise4: Handle<Image>,
     /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
     #[texture(5, dimension = "3d")]
     #[sampler(6)]
@@ -421,6 +425,7 @@ pub(crate) fn update_near(
                             data: globe_materials.iter().next().map(|(_, g)| g.data.clone()).unwrap_or_else(|| GlobeMaterial::new(globe.cells.clone(), 0.0).data),
                             cells: globe.cells.clone(),
                             noise: crate::noisetex::NOISE_TEXTURE,
+                            noise4: crate::noisetex::NOISE4_TEXTURE,
                             waves: crate::noisetex::WAVE_TEXTURE,
                         });
                         commands.spawn((NearMesh, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default(), Visibility::Inherited));

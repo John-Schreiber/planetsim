@@ -160,6 +160,47 @@ fn fbm(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> f32 {
     return fbm_d(p, base, footprint, ridged).x;
 }
 
+// Four independent noises per texel (noisetex.rs `noise4_image`), on the
+// same lattice as `noise_tex` and read with its sampler.
+@group(3) @binding(10) var noise4_tex: texture_3d<f32>;
+
+// Up to three `fbm`s in one octave loop, one channel each of `noise4_tex`:
+// x from `base`, y joining at octave `y_from`, z at `z_from` (ridged by
+// `z_ridged`), each at amplitude 0.5 where it joins, as a loop of its own
+// starting there would be. The octaves step by 2.03, so a sum from base b
+// joining at octave k is an `fbm` from b * 2.03^k. One read per octave
+// serves all three; separate loops each read every octave up to the pixel.
+fn fbm3(p: vec3<f32>, base: f32, footprint: f32, y_from: i32, z_from: i32, z_ridged: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    var amp = vec3<f32>(0.5);
+    var freq = base;
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let limit = 0.25 / max(footprint, 1e-7);
+    let size = TN_PERIOD * TN_TEXELS;
+    for (var i = 0; i < 16; i = i + 1) {
+        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
+        if (fade <= 0.0) {
+            break;
+        }
+        let q = m * p * (freq * GN_FREQ) + vec3<f32>(f32(i) * 17.31 + g.params.w);
+        let n = textureSampleLevel(noise4_tex, noise_samp, (q * TN_TEXELS + vec3<f32>(0.5)) / size, 0.0).xyz * GN_GAIN;
+        let v = vec3<f32>(n.x, n.y, mix(n.z, 1.0 - abs(n.z) * 2.0, z_ridged));
+        let on = vec3<f32>(1.0, select(0.0, 1.0, i >= y_from), select(0.0, 1.0, i >= z_from));
+        sum += on * amp * fade * v;
+        // Each channel's amplitude halves from where it joined.
+        amp = mix(vec3<f32>(0.5), amp * 0.5, vec3<f32>(1.0, select(0.0, 1.0, i >= y_from), select(0.0, 1.0, i >= z_from)));
+        freq *= 2.03;
+        m = OCTAVE_ROT * m;
+    }
+    return sum;
+}
+
+// The ground's colour noises: x the snow line (~90), y mottle (~180), z tree
+// crowns (ridged, ~1500).
+fn fbm_looks(p: vec3<f32>, footprint: f32) -> vec3<f32> {
+    return fbm3(p, 88.7, footprint, 1, 4, 0.6);
+}
+
 // The old value-noise fractal sum (smooth only), kept for the coastline:
 // patchview.rs has a Rust copy of it and coast_fbm, so the focus patch's
 // coast lands where the globe draws it. Move both together or neither.
@@ -669,10 +710,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
-            let mottle = fbm(up, 180.0, footprint, 0.0);
+            let looks = fbm_looks(up, footprint);
+            let mottle = looks.y;
             base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * (1.0 + 0.5 * close_up(footprint)) * mottle;
             let canopy = in.life.y * in.life.x;
-            let crowns = fbm(up, 1400.0, footprint, 0.6);
+            let crowns = looks.z;
             base *= 1.0 + g.params.z * canopy * (0.45 * crowns - 0.12);
             // Rock on steep ground: the cell's own rock, darker and less
             // weathered than its soil (dark basalt, pale limestone), not a
@@ -681,7 +723,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let crag = mix(in.color.rgb * 0.55, vec3<f32>(0.04, 0.04, 0.045), mafic * 0.7) + vec3<f32>(0.03);
             base = mix(base, crag, smoothstep(0.25, 0.75, steep) * 0.8);
             // Patchy snow on high ground, more on gentle slopes.
-            let snow_line = 0.62 + 0.08 * fbm(up, 90.0, footprint, 0.0);
+            let snow_line = 0.62 + 0.08 * looks.x;
             let snow = smoothstep(snow_line, snow_line + 0.05, height + 0.04 * h0) * (1.0 - 0.6 * steep);
             base = mix(base, vec3<f32>(0.85, 0.87, 0.9), snow);
 
@@ -709,7 +751,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // keeps the simulation's colour.
             // Warp depth with noise too, so shelf edges don't trace the
             // simulation's cell outlines.
-            let warp = fbm(up, 9.0, footprint, 0.0) * 0.06 + coast_noise * 0.02;
+            // x the depth warp (~9), y the bloom swirls' own warp (~37).
+            let sea_n = fbm3(up, 9.0, footprint, 2, 99, 0.0);
+            let warp = sea_n.x * 0.06 + coast_noise * 0.02;
             let depth_m = clamp((0.5 - hc - warp) * 12000.0, 0.0, 6000.0);
             let shallow = vec3<f32>(0.035, 0.15, 0.32);
             let mid = vec3<f32>(0.017, 0.080, 0.262);
@@ -725,7 +769,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             sea = mix(sea, vec3<f32>(0.55, 0.62, 0.70), hug * shore_ice * 0.7);
             // Plankton blooms turn productive water green-teal, in swirls
             // that follow the currents' eddies rather than cell outlines.
-            let swirl = 0.6 + 0.4 * fbm(up + 0.02 * vec3<f32>(fbm(up, 40.0, footprint, 0.0)), 70.0, footprint, 0.0);
+            // Only where there is a bloom to swirl.
+            var swirl = 0.0;
+            if (in.life.z > 0.001) {
+                swirl = 0.6 + 0.4 * fbm(up + 0.02 * vec3<f32>(sea_n.y), 70.0, footprint, 0.0);
+            }
             let bloom = in.life.z * swirl * (1.0 - 0.5 * smoothstep(1000.0, 5000.0, depth_m));
             sea = mix(sea, vec3<f32>(0.05, 0.22, 0.20), clamp(bloom, 0.0, 1.0) * 0.55);
             // Ice is bright *and* white; desert sand dilated from the coast

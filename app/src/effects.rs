@@ -235,6 +235,10 @@ pub struct GlobeMaterial {
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
     pub noise: Handle<Image>,
+    /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
+    /// `fbm_looks` (mottle, crowns, snow line in one octave loop).
+    #[texture(10, dimension = "3d")]
+    pub noise4: Handle<Image>,
     /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
     #[texture(5, dimension = "3d")]
     #[sampler(6)]
@@ -265,6 +269,7 @@ impl GlobeMaterial {
                 air_color: Vec4::ZERO,
             },
             noise: crate::noisetex::NOISE_TEXTURE,
+            noise4: crate::noisetex::NOISE4_TEXTURE,
             waves: crate::noisetex::WAVE_TEXTURE,
             cells,
         }
