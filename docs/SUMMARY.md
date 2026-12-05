@@ -19,6 +19,7 @@
 - [Life expansion](life-expansion.md)
 - [Procedural evolution](procedural-evolution.md)
 - [Early Earth: crust, air and first life](early-earth.md)
+- [Genesis: the ways life can start](genesis.md)
 - [Aurora](aurora.md)
 - [Optimization](optimization-plan.md)
 - [Crate split and build times](crate-split-plan.md)

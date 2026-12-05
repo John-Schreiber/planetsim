@@ -351,7 +351,9 @@ different. It starts in one region, not everywhere, and spreads by the
 existing dispersal. The `first_life` milestone fires at that moment.
 Starting biospheres stay as shortcuts for scenarios that skip the dawn.
 
-**How life starts: three modes (owner, 2026-12-05).** A world setting,
+**How life starts: three modes (owner, 2026-12-05).** The full range of
+birthplaces, paths, aimed panspermia and weird outcomes is planned in
+[genesis.md](genesis.md). A world setting,
 chosen per scenario; abiogenesis and panspermia can both be on.
 - **Spontaneous:** life appears as soon as any region is habitable (or at
   the start, from a starting biosphere, as today's scenarios do). No wait,
@@ -363,7 +365,8 @@ chosen per scenario; abiogenesis and panspermia can both be on.
   slow, gentle deliveries survive); it lands at the impact site, and only
   takes if the site is habitable. Its frozen accidents (handedness,
   pigment) are drawn apart from home-grown life, so it can look alien.
-  It is natural, not a player action (decision 5 stands). Under
+  It also happens naturally; aiming one is a player action (decision 5,
+  [genesis.md](genesis.md)). Under
   "once, unless sterilized" it is another way life can return after a
   sterilizing impact.
 
@@ -650,8 +653,9 @@ Each has the default this plan takes until the owner says otherwise.
 4. **Origin rate default.** *Decided 2026-12-05 (owner): Earth-like.* Default: Earth-like (mean wait ~150 Myr after
    habitable). Lower makes sterile worlds common, which is weirder but
    may be dull to play.
-5. **Can the player seed life?** *Decided 2026-12-05 (owner): no, only
-   conditions.* Default: no. The player can only make
+5. **Can the player seed life?** *Decided 2026-12-05 (owner): no direct
+   placement; panspermia by an aimed impact is a player action (see
+   [genesis.md](genesis.md)).* Default: no. The player can only make
    conditions better. An expensive "panspermia" action is possible later
    if the owner wants it.
 6. **Credits before life.** Today a lifeless world earns only milestone

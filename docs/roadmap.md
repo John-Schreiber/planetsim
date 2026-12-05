@@ -242,7 +242,10 @@ the plan, not yet decided by the owner:
   conditions"; a new `generated-hadean` is the real start. *Default:* yes.
 - **E4.** Origin-of-life rate: Earth-like, mean wait ~150 Myr once the
   surface is habitable. *Decided 2026-12-05 (owner):* yes.
-- **E5.** Can the player place life? *Decided 2026-12-05 (owner):* no, only improve conditions.
+- **E5.** Can the player place life? *Decided 2026-12-05 (owner):* no
+  direct placement, but panspermia by an aimed impact is a player action:
+  choose where and how, the sim decides whether it carries life and
+  whether it takes ([genesis](genesis.md#panspermia-as-a-player-action-aimed-impacts)).
 - **E6.** Income before life from planet milestones (crust, ocean, craton,
   plates). *Default:* yes.
 - **E7.** `generated-lifeless` sets `life.origin_rate = 0`. *Decided 2026-12-05 (owner):* yes.
@@ -255,6 +258,14 @@ the plan, not yet decided by the owner:
   unattended): Hadean start = abiogenesis plus rare panspermia via impacts;
   starting-biosphere scenarios = spontaneous; lifeless = none.
   [early-earth](early-earth.md)
+- **G1–G4. Genesis** ([genesis.md](genesis.md#open-questions-defaults-taken)):
+  birthplace weights, shadow biosphere off in Earth scenarios, aimed
+  panspermia priced like a targeted asteroid plus cargo, return from the
+  Moon on. Owner liked all the ideas (2026-12-05); defaults unreviewed.
+- **E11. Game mode switch** (owner, 2026-12-05): snowglobe/toy (fast) vs
+  gameplay (paced for decisions), switchable at any time, never faster
+  than the physics can compute at full fidelity. Being planned in
+  `docs/timescales.md`.
 
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
