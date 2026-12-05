@@ -45,7 +45,7 @@ use rayon::prelude::*;
 use sim::dmath::DetMath;
 use sim::mesh::{V3, cross, dot, from_lon_lat, normalize, scale, sub};
 use sim::raster::Raster;
-use sim::scenario::{FieldFiles, KnobSetting, LifeSpec, LifeStart, MANIFEST, Manifest, PlatePole, RelaxSpec};
+use sim::scenario::{FieldFiles, KnobSetting, LifeSpec, MANIFEST, Manifest, PlatePole, RelaxSpec};
 
 /// The float32 array from a DAP2 `.dods` response holding one 2-D grid
 /// (`z[lat][lon]`), latitude ascending. Returns a north-up raster.
@@ -279,11 +279,11 @@ fn main() {
     r.write_tiff(out.join("elevation.tif")).unwrap();
 
     let (name, epoch_ma, start, knobs, conditions) = match preset {
-        "today" => ("Earth today", 0.0, LifeStart::Modern, BTreeMap::new(), "Earth-default knobs, a modern biosphere."),
+        "today" => ("Earth today", 0.0, "modern", BTreeMap::new(), "Earth-default knobs, a modern biosphere."),
         "primordial" => (
             "Primordial Earth",
             3800.0,
-            LifeStart::Primordial,
+            "primordial",
             BTreeMap::from([
                 ("planet.solar_constant".to_string(), 0.75 * 1361.0),
                 ("planet.rotation".to_string(), 14.0),
@@ -295,7 +295,7 @@ fn main() {
              0.3 bar CO2 and 10 mbar methane (enough to keep the faint-Sun world from \
              starting as a snowball), no oxygen, vent microbes.",
         ),
-        _ => ("Earth today (bare)", 0.0, LifeStart::None, BTreeMap::new(), "Earth-default knobs, no life."),
+        _ => ("Earth today (bare)", 0.0, "lifeless", BTreeMap::new(), "Earth-default knobs, no life."),
     };
     let mut description =
         format!("Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain). {conditions}");
@@ -328,8 +328,8 @@ fn main() {
         epoch_ma,
         relax: Some(RelaxSpec::default()),
         knobs: knobs.into_iter().map(|(k, v)| (k, KnobSetting::Number(v))).collect(),
-        life: LifeSpec { start },
-        fields,
+        life: LifeSpec { biosphere: start.into() },
+        fields: Some(fields),
         plates: poles,
         snapshot: None,
     };

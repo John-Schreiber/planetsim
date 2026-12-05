@@ -577,9 +577,10 @@ Evolution is mostly logic, not per-cell maths:
   milestone.
 - **Tool use** (land animals, rare): ×1.4 capacity (niche construction)
   and wider founder jumps. A seed for later civilization play.
-- **Starting biosphere** (`life.start`): 0 lifeless, 1 primordial (one vent
-  chemotroph in anoxic air), 2 modern (the default: plankton, land plants,
-  grazers, vent microbes).
+- **Starting biosphere** (a scenario's `[life] biosphere`, keys in
+  `biospheres.toml`): lifeless, primordial (one vent chemotroph in anoxic
+  air), modern (the default: plankton, land plants, grazers, vent
+  microbes).
 
   A primordial run (level 5, seed 1) reproduced Earth's early story on its
   own:
@@ -961,7 +962,7 @@ they stabilize:
   "Proto-Panvashal" until assembly completes. If it breaks up before then,
   the name is dropped with an event ("Proto-Panvashal never formed").
 - **Protocells and first life:** a lifeless world starting life
-  (`life.start` = 0 or 1) shows the first population as protocells before
+  (a lifeless or primordial start) shows the first population as protocells before
   it settles into a true lineage, then gives the founding lineage its name.
 - **Rifts that might fail:** a rift that has not yet opened an ocean is a
   "proto-sea". It becomes a named sea once it floods, or a failed-rift
@@ -2273,6 +2274,10 @@ built* in their sections and are not repeated here.
     names a key in `biospheres.toml`, and the `life.start` knob, `LifeStart`
     and the L key go. Old saves map their index to a key. Detail in
     `docs/biospheres.md`, "Folding into scenarios".
+    *Built* (branch `scenario-menu`, 2026-12-05): FILES buttons, the menu
+    (F3), the save form, the discard confirm, F9 twice, generated
+    scenarios and biospheres by key. Choices made unattended are in
+    `docs/scenario-menu-status.md`.
 27. **UI review: hierarchy, organization, menus, window chrome** (owner,
     2026-12-05). Audit every panel and overlay (HUD, knobs, tree of life,
     field guide, inspector, help, notices, the movable windows in

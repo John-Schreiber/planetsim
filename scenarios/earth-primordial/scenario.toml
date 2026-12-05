@@ -16,7 +16,7 @@ step_relaxation_times = 1.0
 "planet.solar_constant" = 1020.75
 
 [life]
-start = "primordial"
+biosphere = "primordial"
 
 [fields]
 elevation = "elevation.tif"

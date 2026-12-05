@@ -1,10 +1,10 @@
 # Starting biospheres: the founder lineages a new planet is seeded with.
 #
-# docs/data-tables.md, section G. The knob `life.start` indexes this list
-# (0 = the first biosphere), so the ORDER IS FIXED: append new biospheres
-# at the end, or existing seeds start with a different biosphere. Within a
-# biosphere, founders are seeded in order and each draws from the world's
-# random stream, so reordering founders changes every world started with it.
+# docs/data-tables.md, section G, and docs/biospheres.md. A scenario picks
+# one by key (`[life] biosphere = "primordial"` in scenario.toml); scenarios
+# are the only way to choose a start. Within a biosphere, founders are
+# seeded in order and each draws from the world's random stream, so
+# reordering founders changes every world started with it.
 #
 # Checked by crates/sim/tests/biospheres.rs.
 #

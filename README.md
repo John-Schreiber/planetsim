@@ -140,9 +140,6 @@ in `rules/*.luau`; edit and save one, and the game reloads it.
 
 | Key | Action |
 |-----|--------|
-| Backspace | restart this seed, keeping the knobs |
-| Enter | new planet with a new seed |
-| L | new planet with the next starting biosphere: lifeless, primordial, modern |
 
 **Saves and scenarios**
 
@@ -150,8 +147,18 @@ in `rules/*.luau`; edit and save one, and the game reloads it.
 |-----|--------|
 | F5 | quick save (`saves/quick.psnap`) |
 | Shift+F5 | a new named save (`saves/<seed>-<Myr>.psnap`) |
-| F9 | load the quick save |
-| F3 | open the next scenario in `scenarios/` |
+| F9, F9 | load the quick save (press twice within 1.5 s) |
+| F3 | the scenario menu: Restart, New seed, and every scenario and save |
+
+No single key throws the world away. Opening a scenario or save, Restart
+(this seed, same knobs) and New seed all ask "Discard the current world?"
+first, with Save first, Discard and Cancel. The FILES buttons (bottom
+left) are *Save scenario…*, which writes `scenarios/<name>/` with a name
+and description you give, and *Scenarios… (F3)*. A saved scenario opens
+exactly as it was on the same build, and from its maps (with new life) on
+later ones. Choosing a starting biosphere means choosing a scenario:
+`generated-lifeless`, `generated-primordial`, `generated-modern` or an
+Earth map.
 
 Notices (saved, loaded, a scenario's settling report, errors) appear under
 the time bar.

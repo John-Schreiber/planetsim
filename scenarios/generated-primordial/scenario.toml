@@ -1,0 +1,10 @@
+name = "Generated, primordial"
+description = "A new planet grown from noise, seeded with vent microbes in air without oxygen. Everything after them, from photosynthesis on, has to evolve."
+level = 6
+seed = 1
+
+[knobs]
+"planet.o2" = 0.0
+
+[life]
+biosphere = "primordial"

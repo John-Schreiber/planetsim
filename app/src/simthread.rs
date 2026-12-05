@@ -59,8 +59,8 @@ pub(crate) enum Command {
     ShowRange(Option<u32>),
     /// Cut a focus patch at a place (None: drop it; `patchview.rs`).
     FocusPatch(Option<crate::patchview::Focus>),
-    /// Cycle the starting biosphere and start a new planet.
-    CycleLife,
+    /// Show a notice (from the UI thread).
+    Notice(String),
     /// Draw the tree of life into each frame.
     ShowTree(bool),
     /// The tree as clade bands (true) or lineage rows.
@@ -72,8 +72,6 @@ pub(crate) enum Command {
     Save(bool),
     /// Load the quick save.
     LoadQuick,
-    /// Open the next scenario in `scenarios/`.
-    NextScenario,
     /// Save the planet as a scenario in `scenarios/<folder>/` (exact
     /// snapshot plus editable rasters): name, description.
     SaveScenario(String, String),
@@ -92,6 +90,9 @@ pub(crate) enum Start {
     Load(PathBuf),
 }
 
+/// The scenario a bare `app LEVEL SEED` starts, at that level and seed.
+pub(crate) const DEFAULT_SCENARIO: &str = "generated-modern";
+
 /// Repository folders for saves and scenarios.
 pub(crate) fn repo_dir(name: &str) -> PathBuf {
     let app = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -104,7 +105,17 @@ pub(crate) fn repo_dir(name: &str) -> PathBuf {
 fn open(start: &Start) -> Result<(World, String, bool), String> {
     use sim::scenario::Opened;
     match start {
-        Start::Generate(level, seed) => Ok((World::new(*level, *seed, Params::default()), String::new(), true)),
+        Start::Generate(level, seed) => {
+            // The default generated scenario at this level and seed; Earth
+            // defaults if it's missing.
+            let dir = repo_dir("scenarios").join(DEFAULT_SCENARIO);
+            let Ok(mut s) = sim::scenario::Scenario::read(&dir) else {
+                return Ok((World::new(*level, *seed, Params::default()), String::new(), true));
+            };
+            (s.manifest.level, s.manifest.seed) = (*level, *seed);
+            let (world, _) = s.build().map_err(|e| format!("scenario {}: {e}", dir.display()))?;
+            Ok((world, String::new(), true))
+        }
         Start::Scenario(dir) => {
             let scenario = sim::scenario::Scenario::read(dir).map_err(|e| format!("scenario: {e}"))?;
             let name = scenario.manifest.name.clone();
@@ -560,7 +571,6 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         world.ledger.credits = c;
     }
     let mut seed = world.seed;
-    let mut scenario_index = 0usize;
     if fresh {
         for n in new_life(&mut world, &rules) {
             notify(&mut notices, n);
@@ -812,21 +822,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             let note = save_scenario(&world, &name, &description);
                             notify(&mut notices, note);
                         }
-                        Command::LoadQuick | Command::NextScenario | Command::Open(_) => {
+                        Command::LoadQuick | Command::Open(_) => {
                             let start = if let Command::Open(start) = cmd {
                                 Some(start)
-                            } else if matches!(cmd, Command::LoadQuick) {
-                                Some(Start::Load(repo_dir("saves").join(format!("quick.{}", sim::snapshot::EXTENSION))))
                             } else {
-                                let dirs = scenario_dirs();
-                                if dirs.is_empty() {
-                                    notify(&mut notices, "no scenarios in scenarios/".into());
-                                    None
-                                } else {
-                                    let d = dirs[scenario_index % dirs.len()].clone();
-                                    scenario_index += 1;
-                                    Some(Start::Scenario(d))
-                                }
+                                Some(Start::Load(repo_dir("saves").join(format!("quick.{}", sim::snapshot::EXTENSION))))
                             };
                             if let Some(start) = start {
                                 notify(&mut notices, "loading…".into());
@@ -847,18 +847,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 }
                             }
                         }
-                        Command::CycleLife => {
-                            let mut params = world.params.clone();
-                            params.evolution.start = (params.evolution.start + 1) % 3;
-                            // The air is the biosphere's: start from Earth's again.
-                            params.climate = sim::climate::ClimateParams::default();
-                            seed = seed.wrapping_add(1);
-                            world = fresh_world(world.mesh.level, seed, params);
-                            for n in new_life(&mut world, &rules) {
-                                notify(&mut notices, n);
-                            }
-                            (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
-                        }
+                        Command::Notice(m) => notify(&mut notices, m),
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -1059,7 +1048,7 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
     let life = &world.life;
     let t = life.totals;
     ui::LifeData {
-        start: ["lifeless", "primordial", "modern"][world.params.evolution.start.min(2) as usize],
+        start: world.params.evolution.biosphere.clone(),
         alive: t.alive,
         ever: life.tree.len(),
         biomass: t.biomass,

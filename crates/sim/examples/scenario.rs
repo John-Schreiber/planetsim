@@ -3,6 +3,7 @@
 //!   cargo run --release -p sim --example scenario -- export <dir> [level] [seed] [myr]
 //!   cargo run --release -p sim --example scenario -- load <dir> [myr]
 //!   cargo ex scenario -- check <dir>...
+//!   cargo ex scenario -- list <dir>...
 //!
 //! `export` runs a fresh planet for `myr` and writes it out. `load` builds the
 //! scenario (settling it if the manifest asks), prints how far settling
@@ -10,6 +11,9 @@
 //! `check` reads each scenario as the app would (manifest, knobs, rasters on
 //! the mesh, plates) without building or settling the world, and exits 1 if
 //! any fails: the test `scripts/scenarios.ps1` uses to rebuild stale ones.
+//! `list` prints each scenario's name, key facts and description, as the
+//! app's scenario menu shows them (`Scenario::summary`;
+//! `scripts/scenarios.ps1 -List`).
 
 use sim::scenario::{self, Scenario};
 use sim::{Params, World};
@@ -67,6 +71,22 @@ fn main() {
                 stats(&w);
             }
         }
+        (Some("list"), Some(_)) => {
+            for dir in &args[1..] {
+                match Scenario::read(dir) {
+                    Ok(s) => {
+                        let m = s.summary();
+                        let when = match m.time_myr {
+                            Some(t) => format!("saved at {t:.1} Myr"),
+                            None if m.generated => "generated".into(),
+                            None => format!("starts {:.0} Ma", m.epoch_ma),
+                        };
+                        println!("{dir}\n  {}  ({when}, seed {}, level {}, life {})\n  {}\n", m.name, m.seed, m.level, m.life, m.description);
+                    }
+                    Err(e) => println!("{dir}\n  can't be read: {e}\n"),
+                }
+            }
+        }
         (Some("check"), Some(_)) => {
             let mut bad = 0;
             for dir in &args[1..] {
@@ -86,7 +106,7 @@ fn main() {
             std::process::exit(if bad > 0 { 1 } else { 0 });
         }
         _ => {
-            eprintln!("usage: scenario export <dir> [level] [seed] [myr] | scenario load <dir> [myr] | scenario check <dir>...");
+            eprintln!("usage: scenario export <dir> [level] [seed] [myr] | scenario load <dir> [myr] | scenario check <dir>... | scenario list <dir>...");
             std::process::exit(2);
         }
     }

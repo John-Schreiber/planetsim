@@ -11,7 +11,7 @@ step_relaxation_times = 1.0
 [knobs]
 
 [life]
-start = "none"
+biosphere = "lifeless"
 
 [fields]
 elevation = "elevation.tif"

@@ -45,23 +45,22 @@ generated genus and binomial name.
 
 ## How a planet gets one
 
-- **The knob `life.start`** (Life group, "Starting biosphere") is an index
-  into the list: 0 is the first biosphere, 1 the second, and so on. It
-  applies when a world is created. `by_start` clamps past the end to the
-  last biosphere, because `start >= 2` always meant "modern".
-- **Scenarios** pick one in the manifest:
+- **Only a scenario chooses one** (since 2026-12-05, below). The manifest
+  names it by key:
 
   ```toml
   [life]
-  start = "primordial"   # or "none", "modern"
+  biosphere = "primordial"   # any key in biospheres.toml
   ```
 
-  `scenario.rs` maps these names to the index (`LifeStart`).
-- **In the viewer**, `L` starts a new planet with the next biosphere (it
-  wraps around). The air is reset to Earth's defaults first, since the
-  previous air belonged to the previous biosphere. The world panel shows
-  the current one ("biosphere: … start").
-- **Saves and snapshots** store the index in `params.evolution.start`.
+  A manifest without `[life]` gets the file's first biosphere. An unknown
+  key is refused with the list of keys. Generated starts are scenarios too
+  (`scenarios/generated-*`, no field files), and a bare `app LEVEL SEED`
+  opens `generated-modern` at that level and seed.
+- **In the viewer**, the scenario menu (F3) lists every start. The world
+  panel shows the current one ("biosphere: … start").
+- **Saves and snapshots** store the key in `params.evolution.biosphere`.
+  `biospheres::DEFAULT` is what `Params::default` uses (examples, tests).
 
 ## What seeding does
 
@@ -80,17 +79,18 @@ replay "first photosynthesis".
 ## What else a start implies
 
 Some consequences are mechanism, not data, so they stay in Rust:
-- **Primordial air:** `World::new` sets O2 to 0 when `life.start == 1`.
-  Vent microbes live in anoxic air. Oxygen then rises only if life
-  evolves oxygenic photosynthesis.
+- **Primordial air:** a primordial scenario sets its own `"planet.o2" = 0`
+  knob (`scenarios/generated-primordial`, `earth-primordial`). Vent
+  microbes live in anoxic air; oxygen then rises only if life evolves
+  oxygenic photosynthesis. No Rust code tests for a biosphere any more.
 - **Credits:** income comes from the living biosphere (`rules/credits.luau`,
   DESIGN.md "Credits"): biomass times diversity. A lifeless world earns
   nothing per Myr, only milestone rewards.
 
 ## What reads it
 
-The Luau rules see the start's **key** as `ctx.world.biosphere` (set from
-`by_start(...).key` in `World::life_context`):
+The Luau rules see the start's **key** as `ctx.world.biosphere` (from
+`params.evolution.biosphere` in `World::life_context`):
 - `rules/life.luau`: a world that doesn't start `"modern"` gets mostly
   microbial traits, so plants and animals may never come.
 - `rules/bodies.luau`: a modern start weights animal and producer plates
@@ -98,38 +98,26 @@ The Luau rules see the start's **key** as `ctx.world.biosphere` (set from
 
 ## Adding a biosphere
 
-1. Append a `[[biosphere]]` block at the **end** of `biospheres.toml`.
-   Inserting or reordering changes which biosphere every saved `life.start`
-   index means, and reordering founders changes every world started with
-   that biosphere.
+1. Add a `[[biosphere]]` block to `biospheres.toml`. Scenarios name it by
+   key, so its place in the file only matters for the first one (the
+   default when a manifest has no `[life]`). Reordering founders within a
+   biosphere changes every world started with it.
 2. Give it a unique `key`, an `about` line, and its founders, using
    innovation slugs that exist in `traits.toml` (load fails with the
    biosphere, founder and slug otherwise).
 3. Run `cargo ftest --test biospheres` through the build queue.
-4. If it needs mechanism (special air, say), add it in Rust next to the
-   primordial air in `World::new`, keyed by the biosphere's `key` rather
-   than its index (see below).
+4. Give it a scenario (`scenarios/generated-<key>/scenario.toml`, with the
+   knobs its air needs) so players can choose it from the menu.
 
-## Known copies to fix
+## Known copies (fixed 2026-12-05, branch `scenario-menu`)
 
-The one-source rule (CLAUDE.md) isn't fully met yet. The biosphere names
-and their count are still copied by hand in these places:
-- `LifeStart` in `scenario.rs` (`None`, `Primordial`, `Modern`, with codes
-  0–2). Scenarios write `"none"` where the data file's key is
-  `"lifeless"`.
-- The `life.start` knob in `knobs.rs`: range `[0, 2]` and a description
-  that lists the three biospheres.
-- `simthread.rs` cycles with `% 3`; the `L` key help in `main.rs` and the
-  doc comment on `EvolutionParams::start` list the three by name.
-- `World::new` tests `start == 1` for primordial air, and the Luau rules
-  compare against the string `"modern"`.
-
-The fix: derive all of these from `biospheres()`. That means the knob
-range from the list length, scenario names as the biosphere keys (with
-`"none"` kept as an alias for `"lifeless"`), cycling by the list length,
-help text from the `about` lines, and mechanism keyed by `key`. Then a new
-biosphere needs only the data file. This belongs to the data-tables plan
-with DESIGN item 22.
+`LifeStart`, the `life.start` knob, the `% 3` cycling, the L key and the
+`start == 1` air are gone; scenarios name keys and `biospheres.toml` is
+the one list. What is left: `biospheres::DEFAULT` names `"modern"` for
+`Params::default` (a test checks the key exists), `simthread.rs` names the
+default scenario folder `generated-modern`, and the Luau rules compare
+`ctx.world.biosphere` with `"modern"`. A new biosphere needs only the data
+file and, to be chosen, a scenario.
 
 ## Folding into scenarios (decided 2026-12-05)
 

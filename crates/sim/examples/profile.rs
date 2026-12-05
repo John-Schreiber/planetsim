@@ -12,9 +12,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(6);
     let steps: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(30);
-    let start: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2);
     let mut p = Params::default();
-    p.evolution.start = start;
+    if let Some(key) = args.get(2) {
+        p.evolution.biosphere = key.clone();
+    }
     for kv in args.iter().skip(3) {
         let (k, v) = kv.split_once('=').expect("key=value");
         p.set_knob_text(k, v).unwrap_or_else(|e| panic!("{e}"));

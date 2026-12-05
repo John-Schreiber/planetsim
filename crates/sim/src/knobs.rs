@@ -342,7 +342,6 @@ knobs! {
     "numerics.climate_bands": climate.bands, "", [10.0, 720.0], Numerics, "Latitude bands in the energy balance.";
     "numerics.ebm_iterations": climate.ebm_iterations, "", [1.0, 50.0], Numerics, "Ice–albedo iterations per climate update.";
     // ------------------------------------------------------------------ Life
-    "life.start": evolution.start, "", [0.0, 2.0], Life, "Starting biosphere: 0 lifeless, 1 primordial vent microbes in anoxic air, 2 modern-style (at creation).";
     "life.regions_level": evolution.region_level, "", [1.0, 6.0], Life, "Ecoregion icosphere level (4 = 2562 regions; at creation).";
     "life.max_lineages": evolution.max_lineages, "", [1.0, 2000.0], Life, "Most lineages alive at once.";
     "life.growth": evolution.growth_per_myr, "1/Myr", [0.0, 1000.0], Life, "Population growth toward capacity.";
@@ -512,7 +511,6 @@ const NAMES: &[(&str, &str)] = &[
     ("interior.mantle_vigor", "Mantle vigour"),
     ("interior.volcanic_outgassing", "Volcanic outgassing"),
     ("interior.plate_count", "Plates"),
-    ("life.start", "Starting biosphere"),
     ("life.t_min", "Coldest life"),
     ("life.t_max", "Hottest life"),
     ("life.coupling", "Life's grip on the planet"),
