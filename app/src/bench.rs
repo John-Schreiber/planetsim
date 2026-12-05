@@ -24,7 +24,7 @@ use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
 
 use crate::camera::{DayNight, MIN_ALTITUDE, Orbit};
-use crate::effects::FlowMode;
+use crate::flow::FlowMode;
 
 /// Whether the bench runs (`PLANETSIM_BENCH` set to anything).
 pub(crate) fn active() -> bool {
@@ -270,7 +270,7 @@ pub(crate) fn run(
     mut day: ResMut<DayNight>,
     mut ui_state: ResMut<crate::ui::UiState>,
     camera: Query<&Transform, With<Camera3d>>,
-    mut flow: ResMut<crate::effects::FlowField>,
+    mut flow: ResMut<crate::flow::FlowField>,
     drawn: Query<(&Mesh3d, &ViewVisibility, Has<crate::nearfield::NearMesh>, Has<crate::patchview::OverlayMesh>, Has<crate::patchview::PatchMesh>)>,
     mut state: Local<State>,
 ) {

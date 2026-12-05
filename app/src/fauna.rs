@@ -237,11 +237,11 @@ pub(crate) fn update_fauna(
     map: Res<crate::mapview::MapView>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    mut glyphs: Query<(&FaunaGlyphs, &mut Visibility)>,
+    mut glyphs: Query<(&FaunaGlyphs, &mut Visibility, &mut Transform), Without<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     camera: Query<&Transform, With<Camera3d>>,
 ) {
-    let Ok((glyph_mesh, mut vis)) = glyphs.single_mut() else { return };
+    let Ok((glyph_mesh, mut vis, mut anchor)) = glyphs.single_mut() else { return };
     let Ok(cam) = camera.single() else { return };
     if crate::keys::just(crate::keys::Action::Animals, &keys) {
         fauna.on = !fauna.on;
@@ -311,6 +311,10 @@ pub(crate) fn update_fauna(
     let n = specks.len();
     let (mut pos, mut uv, mut col, mut idx) = (Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(6 * n));
     let (eye, right, upward) = (cam.translation, cam.right().as_vec3(), cam.up().as_vec3());
+    // The mesh sits at the camera, its vertices relative to it, so it draws
+    // after the blended patch and rim (at the globe's centre; blended meshes
+    // draw far to near by their origin). Depth still hides it behind hills.
+    anchor.translation = eye;
     for s in &specks {
         let e = (globe.elevation[s.cell as usize] - globe.sea_level).max(0.0);
         let (lift, g, wide) = match s.kind {
@@ -333,14 +337,14 @@ pub(crate) fn update_fauna(
         let c = ground + up * h;
         let k = pos.len() as u32;
         for (sx, sy, u, v) in [(-1.0, -1.0, 0.0, 1.0), (1.0, -1.0, 1.0, 1.0), (1.0, 1.0, 1.0, 0.0), (-1.0, 1.0, 0.0, 0.0)] {
-            pos.push((c + side * (sx * h * wide) + ahead * (sy * h)).to_array());
+            pos.push((c + side * (sx * h * wide) + ahead * (sy * h) - eye).to_array());
             uv.push([(g + u) / 3.0, v]);
             col.push(Color::srgba(s.colour[0], s.colour[1], s.colour[2], 0.95 * fade * shown).to_linear().to_f32_array());
         }
         idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
     }
     if let Some(mut mesh) = meshes.get_mut(&glyph_mesh.0) {
-        let normals: Vec<[f32; 3]> = pos.iter().map(|p| Vec3::from_array(*p).normalize_or_zero().to_array()).collect();
+        let normals: Vec<[f32; 3]> = pos.iter().map(|p| (Vec3::from_array(*p) + eye).normalize_or_zero().to_array()).collect();
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);

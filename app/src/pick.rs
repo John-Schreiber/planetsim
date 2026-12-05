@@ -36,7 +36,7 @@ pub(crate) fn to_sim(v: Vec3) -> [f64; 3] {
 }
 
 /// Where the ray first meets a sphere of radius `r` about the origin.
-fn ray_sphere(origin: Vec3, dir: Vec3, r: f32) -> Option<Vec3> {
+pub(crate) fn ray_sphere(origin: Vec3, dir: Vec3, r: f32) -> Option<Vec3> {
     let b = origin.dot(dir);
     let c = origin.length_squared() - r * r;
     let disc = b * b - c;

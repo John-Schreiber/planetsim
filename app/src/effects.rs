@@ -1,11 +1,11 @@
-//! Visual effects: the atmosphere shell, volcanic night glow, and wind /
-//! ocean-current flow particles.
+//! Visual effects: the atmosphere shell and the globe material (wind and
+//! current streaks are in `flow.rs`).
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
-use crate::{Globe, Sun, to_bevy};
+use crate::{Globe, Sun};
 
 // ---------------------------------------------------------------- shaders
 
@@ -381,130 +381,5 @@ pub fn update_globe_material(
             // w is the map copy's offset, fixed per material (see main.rs).
             m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, map.t, map.relief_t, m.data.relief.w);
         }
-    }
-}
-
-// ------------------------------------------------------------------- flow
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FlowMode {
-    #[default]
-    Off,
-    Wind,
-    Currents,
-}
-
-#[derive(Clone, Copy)]
-struct Particle {
-    /// Position on the unit sphere, simulation coordinates.
-    pos: [f64; 3],
-    cell: u32,
-    age: f32,
-    life: f32,
-}
-
-#[derive(Resource, Default)]
-pub struct FlowField {
-    pub mode: FlowMode,
-    /// Latest wind and current per cell, [east, north] m/s.
-    pub wind: Vec<[f32; 2]>,
-    pub current: Vec<[f32; 2]>,
-    /// Land mask per cell (currents only live at sea).
-    pub land: Vec<bool>,
-    particles: Vec<Particle>,
-    frames: Vec<([f64; 3], [f64; 3])>,
-    rng: u64,
-}
-
-impl FlowField {
-    fn random(&mut self) -> f64 {
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 7;
-        self.rng ^= self.rng << 17;
-        (self.rng >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    fn spawn(&mut self, topo: &sim::mesh::Mesh) -> Particle {
-        loop {
-            let z = 2.0 * self.random() - 1.0;
-            let a = 2.0 * std::f64::consts::PI * self.random();
-            let r = (1.0 - z * z).max(0.0).sqrt();
-            let pos = [r * a.cos(), r * a.sin(), z];
-            let cell = topo.nearest_fast(pos);
-            if self.mode == FlowMode::Currents && self.land.get(cell as usize).copied().unwrap_or(true) {
-                continue;
-            }
-            let life = 2.0 + 3.0 * self.random() as f32;
-            return Particle { pos, cell, age: 0.0, life };
-        }
-    }
-}
-
-const PARTICLES: usize = 4000;
-
-pub fn update_flow(
-    mut flow: ResMut<FlowField>,
-    globe: Res<Globe>,
-    time: Res<Time>,
-    map: Res<crate::mapview::MapView>,
-    mut gizmos: Gizmos,
-) {
-    // Particles ride on the sphere; the flat map doesn't show them.
-    if flow.mode == FlowMode::Off || map.t > 0.0 {
-        flow.particles.clear();
-        return;
-    }
-    let topo = &globe.topology;
-    if flow.frames.len() != topo.len() {
-        flow.frames = topo
-            .pos
-            .iter()
-            .map(|&p| {
-                sim::mesh::tangent_frame(p)
-            })
-            .collect();
-        flow.rng = 0x9e37_79b9_7f4a_7c15;
-    }
-    let field_len = match flow.mode {
-        FlowMode::Wind => flow.wind.len(),
-        _ => flow.current.len(),
-    };
-    if field_len != topo.len() {
-        return;
-    }
-    while flow.particles.len() < PARTICLES {
-        let p = flow.spawn(topo);
-        flow.particles.push(p);
-    }
-    // Angular speed per m/s, chosen so both fields read well on screen.
-    let (k, color) = match flow.mode {
-        FlowMode::Wind => (0.004, Color::srgba(1.0, 1.0, 1.0, 0.9)),
-        _ => (0.12, Color::srgba(0.4, 1.0, 1.0, 0.95)),
-    };
-    let dt = time.delta_secs().min(0.1) as f64;
-    // Particles skim just above the shown ground.
-    let relief = globe.shown_exaggeration / globe.radius_m;
-    let has_elevation = globe.elevation.len() == topo.len();
-    for idx in 0..flow.particles.len() {
-        let mut pt = flow.particles[idx];
-        pt.cell = topo.nearest(pt.pos, pt.cell);
-        let c = pt.cell as usize;
-        let v = match flow.mode {
-            FlowMode::Wind => flow.wind[c],
-            _ => flow.current[c],
-        };
-        let (e, n) = flow.frames[c];
-        let vel = [0, 1, 2].map(|d| e[d] * v[0] as f64 + n[d] * v[1] as f64);
-        let next = sim::mesh::normalize([0, 1, 2].map(|d| pt.pos[d] + vel[d] * k * dt));
-        // Streak along the flow, length ∝ speed.
-        let tail = sim::mesh::normalize([0, 1, 2].map(|d| pt.pos[d] - vel[d] * k * 0.6));
-        let fade = (1.0 - (2.0 * pt.age / pt.life - 1.0).abs()).clamp(0.0, 1.0);
-        let ground = if has_elevation { relief * (globe.elevation[c] - globe.sea_level).max(0.0) } else { 0.0 };
-        let radius = 1.003 + ground;
-        gizmos.line(to_bevy(tail) * radius, to_bevy(pt.pos) * radius, color.with_alpha(color.alpha() * fade));
-        pt.pos = next;
-        pt.age += dt as f32;
-        let dead = pt.age > pt.life || (flow.mode == FlowMode::Currents && flow.land[c]);
-        flow.particles[idx] = if dead { flow.spawn(topo) } else { pt };
     }
 }

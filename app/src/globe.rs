@@ -12,7 +12,8 @@ use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 
 use crate::camera::{DayNight, Orbit, shown_exaggeration};
-use crate::effects::{AtmosphereShell, FlowField};
+use crate::effects::AtmosphereShell;
+use crate::flow::FlowField;
 use crate::prep::PrepLink;
 use crate::{Exaggeration, refine, ui};
 

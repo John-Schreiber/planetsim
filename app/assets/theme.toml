@@ -32,3 +32,10 @@ trait = "#8fb4c2"
 word = "#d8ab6c"
 latin = "#b59468"
 hover = "#fff0c8"      # a link word under the cursor
+
+# Wind and current streaks on the globe (F key, flow.rs), by speed: slow
+# at calm, fast at twice the typical speed (8 m/s wind, 0.25 m/s current).
+wind_slow = "#cfd8dc"     # calm air: pale grey
+wind_fast = "#ffb347"     # gales: warm amber
+current_slow = "#7fd6d0"  # slack water: pale teal
+current_fast = "#e8f7a0"  # strong currents: pale yellow-green
