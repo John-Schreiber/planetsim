@@ -21,7 +21,7 @@
 
 use rayon::prelude::*;
 use sim::noise::{Noise, smoothstep};
-use sim::patch::{Patch, REGOLITH_ID, SALT_ID};
+use sim::patch::{Composition, Patch, REGOLITH_ID, SALT_ID};
 
 /// The baked surface: heights for the mesh (m above sea level, already
 /// shifted for display) on a `mesh_n`² grid spanning the patch, and an
@@ -36,6 +36,16 @@ pub(crate) struct Surface {
     /// Surface, linear: slope east and north at true scale (0.5 + slope / 4),
     /// roughness, water.
     pub(crate) surf: Vec<u8>,
+    /// Per mesh node, the ground for the overlay (docs/patch-overlay.md):
+    /// the globe's composition words A, B and C (`sim::ground::ground_words`:
+    /// quartz, feldspar, clay, carbonate; mafic, evaporite, fe, ox; corg,
+    /// regolith cover, wetness, grain) as this node's difference from the
+    /// patch's mean, plus 0.5; then its ground colour relative to the
+    /// patch's mean (each channel / 2) and its plant cover. Each packed as
+    /// unorm8x4. The cells' words stay the truth on average (the patch's
+    /// geology and the globe's estimate of the cell's rock differ, and the
+    /// square showed as a darker blob); the patch adds its own variation.
+    pub(crate) ground: Vec<[u32; 4]>,
 }
 
 /// Per-cell fields the samplers interpolate.
@@ -54,6 +64,8 @@ struct Fields {
     reg_col: Vec<[f32; 3]>,
     /// Regolith grain's material id.
     reg_id: Vec<u8>,
+    /// Regolith fractions: clay, sand, coarse, salt (`RegMix`; sum 1).
+    reg_frac: Vec<[f64; 4]>,
     /// PBR roughness of the ground (`Patch::surface`), >= 0.5.
     rough: Vec<f64>,
     /// Mean ground colour over the patch's land (`Patch::surface`), linear.
@@ -139,6 +151,7 @@ impl Fields {
                     None => 0,
                 })
                 .collect(),
+            reg_frac: (0..n * n).map(|i| p.mix.get(i).map_or([0.0, 1.0, 0.0, 0.0], |m| [m.clay, m.sand, m.coarse, m.salt])).collect(),
             rough: looks.iter().map(|l| l.roughness).collect(),
             mean_col,
         }
@@ -263,8 +276,9 @@ fn to_srgb8(v: f32) -> u8 {
 
 /// Bake the amplified surface. `shift` is subtracted from heights for
 /// display (the edges keep their starting level); `ground` is the globe's
-/// plant colour there (linear RGB).
-pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3]], tex_n: usize, seed: u32) -> Surface {
+/// plant colour there (linear RGB); `weathering` 0 (fresh, cold or dry) … 1
+/// (humid tropics), the climate's where the patch was cut.
+pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3]], tex_n: usize, seed: u32, weathering: f64) -> Surface {
     let f = Fields::new(p);
     let noise = Noise::new(seed ^ 0x007e_55a1);
     let n = f.n;
@@ -287,6 +301,7 @@ pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3
             (outer + (inner - outer) * w) as f32
         })
         .collect();
+    let ground = ground_words(p, &f, river_lnq, mesh_n, weathering);
 
     // Texture: heights first (for slopes and shading), then colour.
     let step = span / (tex_n - 1) as f64;
@@ -420,5 +435,73 @@ pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3
         .collect();
     let tex = texels.iter().flat_map(|t| t.0).collect();
     let surf = texels.iter().flat_map(|t| t.1).collect();
-    Surface { mesh_n, mesh_h, tex_n, tex, surf }
+    Surface { mesh_n, mesh_h, tex_n, tex, surf, ground }
+}
+
+/// unorm8x4, as WGSL's `unpack4x8unorm` reads it (first value lowest).
+fn pack4(v: [f64; 4]) -> u32 {
+    let b = v.map(|x| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+    b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)
+}
+
+/// The ground at each mesh node in the globe's words (see `Surface::ground`).
+/// What shows is the rock at that height (dd's geology), under the
+/// patch's regolith by its cover; the regolith is weathered from that rock
+/// (`Composition::of_regolith`, as the globe's cells: the same
+/// vocabulary on both sides of the patch's rim).
+fn ground_words(p: &Patch, f: &Fields, river_lnq: f64, mesh_n: usize, weathering: f64) -> Vec<[u32; 4]> {
+    // (composition, regolith cover, wetness, grain, plant cover)
+    #[allow(clippy::type_complexity)]
+    let nodes: Vec<(Option<(Composition, f64, f64, f64)>, f64)> = (0..mesh_n * mesh_n)
+        .into_par_iter()
+        .map(|k| {
+            let (fx, fy) = ((k % mesh_n) as f64 * 0.5, (k / mesh_n) as f64 * 0.5);
+            let cover = f.bil(&f.cover, fx, fy).clamp(0.0, 1.0);
+            let z = f.bil(&f.h, fx, fy);
+            if z <= 0.0 {
+                return (None, cover);
+            }
+            let (x, y) = (fx * f.dx, fy * f.dx);
+            let depth = p.params.datum + f.bil(&f.lifted, fx, fy) - z;
+            let rock = Composition::of_rock(p.geo.rock(x, y, depth));
+            let o = f.bil(&f.reg_o, fx, fy).clamp(0.0, 1.0);
+            let fr = f.reg_frac[f.cell(fx, fy)];
+            let reg = Composition::of_regolith(&rock, fr, weathering);
+            let comp = Composition::mix(&[(rock, 1.0 - o), (reg, o)]);
+            // Wet beside rivers, wettest in them.
+            let wet = smoothstep(river_lnq - 1.5, river_lnq + 0.4, f.bil(&f.logq, fx, fy));
+            // Coarseness as the globe's (`sim::ground`): sand 0.4, coarse 1.
+            let grain = 0.4 * fr[1] + fr[2];
+            (Some((comp, o, wet, grain)), cover)
+        })
+        .collect();
+    let colour = |c: &Composition| linear(c.colour());
+    let words = |c: &Composition, o: f64, wet: f64, grain: f64| -> [f64; 12] {
+        [c.quartz, c.feldspar, c.clay, c.carbonate, c.mafic, c.evaporite, c.fe, c.ox, c.corg, o, wet, grain]
+    };
+    let land: Vec<([f32; 3], [f64; 12])> = nodes.iter().filter_map(|n| n.0.as_ref().map(|g| (colour(&g.0), words(&g.0, g.1, g.2, g.3)))).collect();
+    let count = land.len().max(1) as f64;
+    let mean = [0, 1, 2].map(|k| (land.iter().map(|c| c.0[k] as f64).sum::<f64>() / count).max(0.01));
+    let mean_w: [f64; 12] = std::array::from_fn(|k| land.iter().map(|c| c.1[k]).sum::<f64>() / count);
+    nodes
+        .into_par_iter()
+        .map(|(g, cover)| match g {
+            Some((c, o, wet, grain)) => {
+                let col = colour(&c);
+                let rel = [0, 1, 2].map(|k| (col[k] as f64 / mean[k]).clamp(0.0, 2.0) / 2.0);
+                let w = words(&c, o, wet, grain);
+                let d: [f64; 12] = std::array::from_fn(|k| 0.5 + w[k] - mean_w[k]);
+                [
+                    pack4([d[0], d[1], d[2], d[3]]),
+                    pack4([d[4], d[5], d[6], d[7]]),
+                    pack4([d[8], d[9], d[10], d[11]]),
+                    pack4([rel[0], rel[1], rel[2], cover]),
+                ]
+            }
+            None => {
+                let mid = pack4([0.5; 4]);
+                [mid, mid, mid, pack4([0.5, 0.5, 0.5, cover])]
+            }
+        })
+        .collect()
 }

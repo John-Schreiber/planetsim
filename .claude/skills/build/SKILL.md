@@ -10,7 +10,28 @@ Use `--release` only when the result depends on release-only behaviour
 (list below). Release builds of the app take 5–6 minutes; the same rebuild
 takes 10–30 s with `fast`.
 
+## The build queue
+
+Builds from several sessions and worktrees used to run at once (six cargo
+processes on 8 cores) and all crawled. Run cargo through the queue, which
+lets `PLANETSIM_BUILD_SLOTS` builds (default 2) run machine-wide and makes
+the rest wait:
+
+    pwsh -File scripts/cargo-queue.ps1 -Brief fast-build
+    pwsh -File scripts/cargo-queue.ps1 -Brief lint
+    pwsh -File scripts/cargo-queue.ps1 ftest --test determinism
+
+Everything after `-Brief` goes to cargo. `-Brief` prints only errors and
+warnings (with their locations) and the result line, and keeps cargo's exit
+code. Use it instead of piping cargo into `grep -E "^(error|warning"`.
+Without `-Brief` the output is cargo's own. Call it with `pwsh -File` (from
+bash or PowerShell); `& scripts/cargo-queue.ps1` inside PowerShell drops a
+bare `--`. A killed build frees its slot. Editor checks (rust-analyzer)
+aren't queued.
+
 ## Day-to-day commands
+
+Run each of these through the queue: `pwsh -File scripts/cargo-queue.ps1 [-Brief] <args after cargo>`.
 
 | Task | Command |
 |------|---------|
@@ -20,7 +41,10 @@ takes 10–30 s with `fast`.
 | Sim tests | `cargo ftest` (filter: `cargo ftest -- name`) |
 | One test file | `cargo ftest --test determinism` |
 | Lint | `cargo lint` |
+| App tests (shader validation) | `cargo test --profile fast -p app --features dev -- shader_tests` |
+| Check scenarios load | `cargo ex scenario -- check scenarios/*` |
 | Type-check only | `cargo check -p sim` (fastest feedback; no codegen) |
+| API docs (rustdoc) | `cargo docs` (output `target/doc`) |
 
 `fast` is optimised (opt-level 3) like release, so simulation speed and
 frame rates are close to release. It drops LTO and the single codegen
@@ -34,6 +58,18 @@ Measured on this machine (Ryzen 7 5700X3D), rebuild after editing one file:
 | app, edit in `sim/` | ~30 s | ~390 s |
 | `life` example, edit in `sim/` | ~13 s | ~45 s |
 | sim tests, edit in `sim/` | ~20 s | ~72 s |
+
+## Documentation
+
+The book (mdBook) is `README.md`, `DESIGN.md`, `CHANGELOG.md` and
+`docs/*.md`, listed in `docs/SUMMARY.md`. `pwsh -File scripts/docs.ps1`
+builds it and the rustdoc API reference (`cargo docs`, through the queue)
+into one site at `target/book/index.html`. `-NoApi` skips rustdoc, `-Serve`
+live-reloads while you write, `-Open` opens the result. A new page in `docs/`
+must be added to `SUMMARY.md`; the script fails otherwise. The root files
+appear in the book through one-line `{{#include}}` wrappers in `docs/`, so
+edit the root file, not the wrapper. Needs `mdbook`
+(`cargo install mdbook --locked`).
 
 ## When release is the right choice
 
@@ -58,6 +94,23 @@ If you are unsure, use `fast`. Never switch to release "to be safe".
 When you ask the owner to try a change, give them the exact command for the
 build you made (normally `cargo fast -- …`). An older `target/release/app.exe`
 would show them stale code.
+
+## Play builds and scenarios
+
+`pwsh -File scripts/play.ps1 [-Run]` makes a release build to keep in
+`play/`. First it runs `scripts/scenarios.ps1`, which rebuilds the generated
+scenarios (`earth-today`, `earth-today-bare`, `earth-primordial`) when one
+fails `scenario check` (no longer loads the way the app reads it) or its
+generator changed (hash of `earth_import.rs`, `raster.rs` and its recipe,
+stored in `<dir>/.stamp`). Source data is downloaded into `data/` the first
+time it is needed. `scenarios.ps1 -CheckOnly` reports what is stale without
+changing anything; `-Force` rebuilds all. A new generated scenario needs a
+recipe line in `scenarios.ps1`.
+
+After the exe is copied, `play.ps1` runs `scripts/docs.ps1` and puts the book
+and API reference in `play/docs/index.html`, so the docs match the newest
+play build. `-SkipDocs` leaves `play/docs` as it was; a docs failure only
+warns.
 
 ## Rules that keep builds fast
 
@@ -104,6 +157,11 @@ would show them stale code.
   unseeded. Add `-Build` to run and time that build. D: is 51 GB: when you remove a worktree, delete its
   `D:\cargo-build` folder too (`scripts/cache-check.ps1` shows which folder
   belongs to which worktree and marks orphaned ones).
+- **Growing D:.** D: is `C:\Users\bzbb4\rusty.vhdx`, a ReFS Dev Drive
+  (51 GB as of 2026-12-04). The owner grows it from an administrator
+  PowerShell with `pwsh -File scripts/grow-build-drive.ps1 -SizeGB <n>` while
+  no build is running. Agents can't do this; suggest it when pruning keeps
+  coming up.
 - **Out of disk space.** If a build fails with "There is not enough space
   on the disk. (os error 112)", D: is full. Run
   `pwsh scripts/cache-check.ps1 -Prune`: it deletes orphaned and least

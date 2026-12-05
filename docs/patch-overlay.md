@@ -1,7 +1,55 @@
-# Focus patch as an overlay on the near field (proposal)
+# Focus patch as an overlay on the near field
 
-Status: proposed 2026-12-03 by planetsim-24, waiting on the owner's yes.
-Nothing here is built yet.
+Status (2026-12-05): approved by the owner 2026-12-03.
+
+| Step | State |
+|---|---|
+| 1, relief | Built (5651515; opaque inside, blended rim f250383). The relief morphs between publishes (b5b41ce). |
+| 2, the patch's ground | Built on branch `overlay-ground` from planetsim-24's unfinished patch (`docs/patches/overlay-step2-wip.patch`, kept for reference), with a fix for the empty square while the overlay builds. See "Step 2 as built" below. |
+| 3, retire the old patch mesh | Not started. `PLANETSIM_PATCH_OLD=1` still draws the old patch. |
+| Naming the ground in the inspect panel | Done another way (5958fba): `sim::ground::describe(world, cell)` names the ground of any land cell ("red laterite over basalt") from the same derivation the globe colours it by, so it works everywhere, not only inside the patch. The `Patch::describe` interface below wasn't needed. |
+
+## Step 2 as built
+
+- `patchtex::amplify` bakes `Surface::ground`: per mesh node, words A, B
+  and C (the table below) worked out from the rock at that depth
+  (`Composition::of_rock`) under its regolith (`Composition::of_regolith`,
+  weathered by the climate where the patch was cut). They are stored as
+  differences from the patch's mean, plus 0.5. A fourth word holds the
+  node's colour relative to the patch's mean, and its plant cover.
+- **The globe's cells stay right on average; the patch adds only its own
+  variation.** Absolute words showed the square as a darker blob, because
+  the patch's geology and the globe's estimate of the cell's rock differ.
+  That blob was what planetsim-24 was tracking down when they stopped.
+- `globe_vertex.wesl` adds the patch's words to the cells' words. The
+  effect fades out over the same rim as the relief. Word D's age and erosion
+  go to 0 inside, because the patch's real heights already carry them. Bare
+  ground takes the colour ratio, and the patch's plant cover replaces the
+  cells'.
+- The ground texture is an Rgba32Uint with averaged mips, at bindings 8 and
+  9. A copy of the previous publish stays bound, and the shader blends from
+  it as it does for the relief, so ground colours don't pop either.
+- The opaque interior runs one row of quads under the rim's first row.
+  Where the two meet edge to edge, pixels on the shared edge went to the
+  blended draw and showed as a dotted line.
+
+- **The holes follow the overlay on screen** (`patchview::on_screen`), not
+  the latest publish (`SHOWN`). The globe and near field cut their holes,
+  and the near field sank under the patch, as soon as the patch thread
+  published. The overlay is built on a worker thread and arrived later, so
+  for that time the square was empty: a black square at 38 km, and
+  slivers on master at the lowest camera. When the patch moved, the holes
+  jumped ahead of the overlay. The bench now waits for the overlay too.
+
+Checked with the frame bench (`-Fast`, 4K, `land-38km` and `land-lowest`,
+2026-12-05). The square doesn't show at either height. Frame time and the
+opaque pass match master's in the same session (10.3 against 10.3 ms
+opaque at 38 km, 11.6 against 11.2 at the lowest camera), so the ground
+texture costs nothing measurable. Screenshots:
+`out/bench/shots/overlay-{before,fixed}-land-*.png`.
+
+Seen on master too, not from this step: a thin black line on the horizon
+at the lowest camera (the far edge of the near field or of the sky shell).
 
 ## Why
 

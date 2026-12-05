@@ -27,25 +27,54 @@ const AIR_WGSL: &str = include_str!("../assets/shaders/air.wgsl");
 /// The shared lighting model (docs/globe-surface-texture.md §4).
 const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 
-pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
-    for (handle, body, path) in [
-        (GLOBE_SHADER, include_str!("../assets/shaders/globe.wgsl"), "shaders/globe.wgsl"),
-    ] {
-        let _ = shaders.insert(&handle, bevy::shader::Shader::from_wgsl(format!("{NOISE_WGSL}
+/// globe.wgsl with the shared sources it uses prepended, as registered.
+fn globe_wgsl() -> String {
+    format!("{NOISE_WGSL}
 {BRDF_WGSL}
 {AIR_WGSL}
-{body}"), path));
-    }
+{}", include_str!("../assets/shaders/globe.wgsl"))
+}
+
+/// atmosphere.wgsl with the air prepended, as registered.
+fn atmosphere_wgsl() -> String {
+    format!("{AIR_WGSL}
+{}", include_str!("../assets/shaders/atmosphere.wgsl"))
+}
+
+pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
+    let _ = shaders.insert(&GLOBE_SHADER, bevy::shader::Shader::from_wgsl(globe_wgsl(), "shaders/globe.wgsl"));
     let _ = shaders.insert(
         &GLOBE_VERTEX_SHADER,
         bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/globe_vertex.wesl"), "shaders/globe_vertex.wesl"),
     );
     let _ = shaders.insert(&PATCH_SHADER, bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/patch.wesl"), "shaders/patch.wesl"));
-    let _ = shaders.insert(
-        &ATMOSPHERE_SHADER,
-        bevy::shader::Shader::from_wgsl(format!("{AIR_WGSL}
-{}", include_str!("../assets/shaders/atmosphere.wgsl")), "shaders/atmosphere.wgsl"),
-    );
+    let _ = shaders.insert(&ATMOSPHERE_SHADER, bevy::shader::Shader::from_wgsl(atmosphere_wgsl(), "shaders/atmosphere.wgsl"));
+}
+
+#[cfg(test)]
+mod shader_tests {
+    /// Parses and validates a shader as Bevy would, so a WGSL mistake fails
+    /// here instead of as a pink globe or a panic at run time. The WESL
+    /// shaders import Bevy's modules and are not covered.
+    fn validate(name: &str, src: &str) {
+        let module = naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("{name}: parse error
+{}", e.emit_to_string(src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: validation error
+{}", e.emit_to_string(src)));
+    }
+
+    #[test]
+    fn globe_shader_validates() {
+        validate("globe.wgsl", &super::globe_wgsl());
+    }
+
+    #[test]
+    fn atmosphere_shader_validates() {
+        validate("atmosphere.wgsl", &super::atmosphere_wgsl());
+    }
 }
 
 // ------------------------------------------------------------- atmosphere
@@ -235,6 +264,10 @@ pub struct GlobeMaterial {
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
     pub noise: Handle<Image>,
+    /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
+    /// `fbm_looks` (mottle, crowns, snow line in one octave loop).
+    #[texture(10, dimension = "3d")]
+    pub noise4: Handle<Image>,
     /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
     #[texture(5, dimension = "3d")]
     #[sampler(6)]
@@ -265,6 +298,7 @@ impl GlobeMaterial {
                 air_color: Vec4::ZERO,
             },
             noise: crate::noisetex::NOISE_TEXTURE,
+            noise4: crate::noisetex::NOISE4_TEXTURE,
             waves: crate::noisetex::WAVE_TEXTURE,
             cells,
         }

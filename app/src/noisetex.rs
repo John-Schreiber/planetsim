@@ -41,10 +41,11 @@ fn pcg3(v: [u32; 3]) -> [u32; 3] {
     v
 }
 
-/// noise.wgsl `grad12`, on the lattice wrapped to the period.
-fn grad12(c: [i32; 3]) -> [f32; 3] {
+/// noise.wgsl `grad12`, on the lattice wrapped to the period; `salt` picks
+/// an independent lattice (0 is the shader's own).
+fn grad12(c: [i32; 3], salt: u32) -> [f32; 3] {
     let c = c.map(|x| x.rem_euclid(PERIOD) as u32);
-    let h = pcg3(c)[0] % 12;
+    let h = pcg3([c[0], c[1], c[2] ^ salt.wrapping_mul(0x9e37_79b9)])[0] % 12;
     let s1 = if h & 1 != 0 { -1.0 } else { 1.0 };
     let s2 = if h & 2 != 0 { -1.0 } else { 1.0 };
     match h >> 2 {
@@ -60,12 +61,17 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 /// noise.wgsl `gnoise`, periodic: value and gradient.
 fn gnoise(p: [f32; 3]) -> [f32; 4] {
+    gnoise_salted(p, 0)
+}
+
+/// `gnoise` on the lattice `salt` picks.
+fn gnoise_salted(p: [f32; 3], salt: u32) -> [f32; 4] {
     let i = p.map(|x| x.floor() as i32);
     let f = [p[0] - i[0] as f32, p[1] - i[1] as f32, p[2] - i[2] as f32];
     let u = f.map(|f| f * f * f * (f * (f * 6.0 - 15.0) + 10.0));
     let du = f.map(|f| 30.0 * f * f * (f * (f - 2.0) + 1.0));
     let corner = |dx: i32, dy: i32, dz: i32| {
-        let g = grad12([i[0] + dx, i[1] + dy, i[2] + dz]);
+        let g = grad12([i[0] + dx, i[1] + dy, i[2] + dz], salt);
         (g, dot(g, [f[0] - dx as f32, f[1] - dy as f32, f[2] - dz as f32]))
     };
     let (ga, va) = corner(0, 0, 0);
@@ -123,13 +129,28 @@ fn f16_bits(x: f32) -> u16 {
 /// The baked texture: texel `i` along each axis holds the noise at lattice
 /// coordinate `i / PER_CELL`, wrapping every `PERIOD` cells.
 pub fn noise_image() -> Image {
+    noise_texture(gnoise)
+}
+
+/// Four independent noises in one texture.
+pub const NOISE4_TEXTURE: Handle<Image> = bevy::asset::uuid_handle!("2b6f9e14-8c3a-4d71-9a52-e07c3d5b1f88");
+
+/// Four independent `gnoise` values per texel (no gradients), on the same
+/// lattice and period as `noise_image`: the colour noises (mottle, tree
+/// crowns, snow line) take one channel each, so one read per octave serves
+/// all three instead of three octave loops.
+pub fn noise4_image() -> Image {
+    noise_texture(|p| [1, 2, 3, 4].map(|salt| gnoise_salted(p, salt)[0]))
+}
+
+fn noise_texture(at: impl Fn([f32; 3]) -> [f32; 4] + Sync) -> Image {
     let n = PERIOD as usize * PER_CELL;
     let bytes: Vec<u8> = (0..n * n * n)
         .into_par_iter()
         .flat_map_iter(|k| {
             let (x, y, z) = (k % n, (k / n) % n, k / (n * n));
             let p = [x, y, z].map(|c| c as f32 / PER_CELL as f32);
-            gnoise(p).into_iter().flat_map(|v| f16_bits(v).to_le_bytes())
+            at(p).into_iter().flat_map(|v| f16_bits(v).to_le_bytes())
         })
         .collect();
     let mut image = Image::new(
@@ -254,6 +275,7 @@ pub fn wave_image() -> Image {
 /// Startup: bake the textures under their fixed handles.
 pub fn register(mut images: ResMut<Assets<Image>>) {
     let _ = images.insert(&NOISE_TEXTURE, noise_image());
+    let _ = images.insert(&NOISE4_TEXTURE, noise4_image());
     let _ = images.insert(&WAVE_TEXTURE, wave_image());
 }
 
@@ -274,6 +296,30 @@ mod tests {
         let e = 1e-3;
         let d = (gnoise([p[0] + e, p[1], p[2]])[0] - gnoise([p[0] - e, p[1], p[2]])[0]) / (2.0 * e);
         assert!((d - a[1]).abs() < 1e-2, "{d} vs {}", a[1]);
+    }
+
+    /// The four colour noises are independent of each other and of the
+    /// shader's own, and wrap like it.
+    #[test]
+    fn salted_independent() {
+        let pts: Vec<[f32; 3]> = (0..4000).map(|i| [i as f32 * 0.37 % 16.0, i as f32 * 0.113 % 16.0, i as f32 * 0.071 % 16.0]).collect();
+        let field = |salt| pts.iter().map(|&p| gnoise_salted(p, salt)[0]).collect::<Vec<f32>>();
+        let corr = |a: &[f32], b: &[f32]| {
+            let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+            let na: f32 = a.iter().map(|x| x * x).sum();
+            let nb: f32 = b.iter().map(|x| x * x).sum();
+            dot / (na * nb).sqrt()
+        };
+        let f: Vec<Vec<f32>> = (0..5).map(field).collect();
+        for i in 0..5 {
+            for j in i + 1..5 {
+                assert!(corr(&f[i], &f[j]).abs() < 0.1, "salts {i} and {j} correlate");
+            }
+        }
+        let p = [3.3f32, 7.1, 11.9];
+        let a = gnoise_salted(p, 3)[0];
+        let b = gnoise_salted([p[0] + PERIOD as f32, p[1], p[2]], 3)[0];
+        assert!((a - b).abs() < 1e-5);
     }
 
     #[test]

@@ -270,7 +270,7 @@ pub(crate) fn run(
         },
         std::sync::atomic::Ordering::Relaxed,
     );
-    let patch_shown = crate::patchview::SHOWN.lock().ok().is_some_and(|f| f.is_some());
+    let patch_shown = crate::patchview::on_screen().is_some();
 
     match state.phase {
         Phase::Start => {}

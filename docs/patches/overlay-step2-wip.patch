@@ -1,0 +1,485 @@
+diff --git a/app/assets/shaders/globe_vertex.wesl b/app/assets/shaders/globe_vertex.wesl
+index b532262..840a82c 100644
+--- a/app/assets/shaders/globe_vertex.wesl
++++ b/app/assets/shaders/globe_vertex.wesl
+@@ -54,6 +54,44 @@ struct Globe {
+ // (m per radian, Bevy axes); mip levels hold it smoothed.
+ @if(PATCH_OVERLAY)
+ @group(3) @binding(2) var patch_relief: texture_2d<f32>;
++// And its ground (patchtex.rs `Surface::ground`): per node the composition
++// words A, B, C (as the cells' words 9-11) as differences from the patch's
++// mean (+ 0.5), then its colour relative to the patch's mean (rgb / 2) and
++// its plant cover, each unorm8x4.
++@if(PATCH_OVERLAY)
++@group(3) @binding(3) var patch_ground: texture_2d<u32>;
++
++@if(PATCH_OVERLAY)
++struct PatchGround {
++    a: vec4<f32>,
++    b: vec4<f32>,
++    c: vec4<f32>,
++    e: vec4<f32>,
++};
++
++@if(PATCH_OVERLAY)
++fn ground_texel(i: vec2<i32>, l: i32) -> PatchGround {
++    let t = textureLoad(patch_ground, i, l);
++    return PatchGround(unpack4x8unorm(t.x), unpack4x8unorm(t.y), unpack4x8unorm(t.z), unpack4x8unorm(t.w));
++}
++
++@if(PATCH_OVERLAY)
++fn ground_mix(p: PatchGround, q: PatchGround, t: f32) -> PatchGround {
++    return PatchGround(mix(p.a, q.a, t), mix(p.b, q.b, t), mix(p.c, q.c, t), mix(p.e, q.e, t));
++}
++
++// The ground at `uv`, bilinear in mip level `l`.
++@if(PATCH_OVERLAY)
++fn ground_level(uv: vec2<f32>, l: i32) -> PatchGround {
++    let dim = vec2<i32>(textureDimensions(patch_ground, l));
++    let p = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dim - 1);
++    let i = vec2<i32>(floor(p));
++    let f = p - floor(p);
++    let j = min(i + 1, dim - 1);
++    let a = ground_mix(ground_texel(i, l), ground_texel(vec2<i32>(j.x, i.y), l), f.x);
++    let b = ground_mix(ground_texel(vec2<i32>(i.x, j.y), l), ground_texel(j, l), f.x);
++    return ground_mix(a, b, f.y);
++}
+ 
+ // The relief at `uv`, bilinear in mip level `l`.
+ @if(PATCH_OVERLAY)
+@@ -205,6 +243,26 @@ fn vertex(v: Vertex) -> VertexOutput {
+         let on_land = smoothstep(0.0, 40.0, land);
+         land += r.x * on_land;
+         grad += r.yzw * on_land;
++        // The patch's own ground as variation on the cells' (the cells stay
++        // the truth on average), in the same words, easing out toward the
++        // rim (where the overlay fades out over the near field). Its real
++        // heights carry its valleys, so the shader's faked age and erosion
++        // (word D's z, w) go to 0 inside.
++        let top = f32(textureNumLevels(patch_ground) - 1u);
++        let gl = clamp(lod, 0.0, top);
++        let g0 = i32(floor(gl));
++        let pg = ground_mix(ground_level(v.uv, g0), ground_level(v.uv, min(g0 + 1, i32(top))), gl - floor(gl));
++        let w = 1.0 - smoothstep(0.6, 0.87, rim);
++        let on = w * on_land;
++        ground_a = clamp(ground_a + (pg.a - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
++        ground_b = clamp(ground_b + (pg.b - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
++        ground_c = clamp(ground_c + (pg.c - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
++        ground_d = vec4<f32>(ground_d.xy, ground_d.zw * (1.0 - w));
++        // Its colour relative to its mean, on bare ground (plants keep the
++        // lineages' colour), and its plant cover.
++        let bare = 1.0 - 0.8 * clamp(pg.e.a, 0.0, 1.0);
++        rgb *= mix(vec3<f32>(1.0), pg.e.rgb * 2.0, on * bare);
++        life.x = mix(life.x, pg.e.a, on);
+     }
+ 
+     let k = g.relief.x;
+diff --git a/app/src/patchtex.rs b/app/src/patchtex.rs
+index 8b5d683..dbbe82a 100644
+--- a/app/src/patchtex.rs
++++ b/app/src/patchtex.rs
+@@ -21,7 +21,7 @@
+ 
+ use rayon::prelude::*;
+ use sim::noise::{Noise, smoothstep};
+-use sim::patch::{Patch, REGOLITH_ID, SALT_ID};
++use sim::patch::{Composition, Patch, REGOLITH_ID, SALT_ID};
+ 
+ /// The baked surface: heights for the mesh (m above sea level, already
+ /// shifted for display) on a `mesh_n`² grid spanning the patch, and an
+@@ -36,6 +36,16 @@ pub(crate) struct Surface {
+     /// Surface, linear: slope east and north at true scale (0.5 + slope / 4),
+     /// roughness, water.
+     pub(crate) surf: Vec<u8>,
++    /// Per mesh node, the ground for the overlay (docs/patch-overlay.md):
++    /// the globe's composition words A, B and C (`sim::ground::ground_words`:
++    /// quartz, feldspar, clay, carbonate; mafic, evaporite, fe, ox; corg,
++    /// regolith cover, wetness, grain) as this node's difference from the
++    /// patch's mean, plus 0.5; then its ground colour relative to the
++    /// patch's mean (each channel / 2) and its plant cover. Each packed as
++    /// unorm8x4. The cells' words stay the truth on average (the patch's
++    /// geology and the globe's estimate of the cell's rock differ, and the
++    /// square showed as a darker blob); the patch adds its own variation.
++    pub(crate) ground: Vec<[u32; 4]>,
+ }
+ 
+ /// Per-cell fields the samplers interpolate.
+@@ -54,6 +64,8 @@ struct Fields {
+     reg_col: Vec<[f32; 3]>,
+     /// Regolith grain's material id.
+     reg_id: Vec<u8>,
++    /// Regolith fractions: clay, sand, coarse, salt (`RegMix`; sum 1).
++    reg_frac: Vec<[f64; 4]>,
+     /// PBR roughness of the ground (`Patch::surface`), >= 0.5.
+     rough: Vec<f64>,
+     /// Mean ground colour over the patch's land (`Patch::surface`), linear.
+@@ -139,6 +151,7 @@ impl Fields {
+                     None => 0,
+                 })
+                 .collect(),
++            reg_frac: (0..n * n).map(|i| p.mix.get(i).map_or([0.0, 1.0, 0.0, 0.0], |m| [m.clay, m.sand, m.coarse, m.salt])).collect(),
+             rough: looks.iter().map(|l| l.roughness).collect(),
+             mean_col,
+         }
+@@ -263,8 +276,9 @@ fn to_srgb8(v: f32) -> u8 {
+ 
+ /// Bake the amplified surface. `shift` is subtracted from heights for
+ /// display (the edges keep their starting level); `ground` is the globe's
+-/// plant colour there (linear RGB).
+-pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3]], tex_n: usize, seed: u32) -> Surface {
++/// plant colour there (linear RGB); `weathering` 0 (fresh, cold or dry) … 1
++/// (humid tropics), the climate's where the patch was cut.
++pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3]], tex_n: usize, seed: u32, weathering: f64) -> Surface {
+     let f = Fields::new(p);
+     let noise = Noise::new(seed ^ 0x007e_55a1);
+     let n = f.n;
+@@ -287,6 +301,7 @@ pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3
+             (outer + (inner - outer) * w) as f32
+         })
+         .collect();
++    let ground = ground_words(p, &f, river_lnq, mesh_n, weathering);
+ 
+     // Texture: heights first (for slopes and shading), then colour.
+     let step = span / (tex_n - 1) as f64;
+@@ -420,5 +435,77 @@ pub(crate) fn amplify(p: &Patch, h0: &[f64], shift: f64, ground_field: &[[f32; 3
+         .collect();
+     let tex = texels.iter().flat_map(|t| t.0).collect();
+     let surf = texels.iter().flat_map(|t| t.1).collect();
+-    Surface { mesh_n, mesh_h, tex_n, tex, surf }
++    Surface { mesh_n, mesh_h, tex_n, tex, surf, ground }
++}
++
++/// unorm8x4, as WGSL's `unpack4x8unorm` reads it (first value lowest).
++fn pack4(v: [f64; 4]) -> u32 {
++    let b = v.map(|x| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
++    b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)
++}
++
++/// The ground at each mesh node in the globe's words (see `Surface::ground`).
++/// What shows is the rock at that height (dd's geology), under the
++/// patch's regolith by its cover; the regolith is weathered from that rock
++/// (`Composition::of_regolith`, as the globe's cells: the same
++/// vocabulary on both sides of the patch's rim).
++fn ground_words(p: &Patch, f: &Fields, river_lnq: f64, mesh_n: usize, weathering: f64) -> Vec<[u32; 4]> {
++    // (composition, regolith cover, wetness, grain, plant cover)
++    #[allow(clippy::type_complexity)]
++    let nodes: Vec<(Option<(Composition, f64, f64, f64)>, f64)> = (0..mesh_n * mesh_n)
++        .into_par_iter()
++        .map(|k| {
++            let (fx, fy) = ((k % mesh_n) as f64 * 0.5, (k / mesh_n) as f64 * 0.5);
++            let cover = f.bil(&f.cover, fx, fy).clamp(0.0, 1.0);
++            let z = f.bil(&f.h, fx, fy);
++            if z <= 0.0 {
++                return (None, cover);
++            }
++            let (x, y) = (fx * f.dx, fy * f.dx);
++            let depth = p.params.datum + f.bil(&f.lifted, fx, fy) - z;
++            let rock = Composition::of_rock(p.geo.rock(x, y, depth));
++            let o = f.bil(&f.reg_o, fx, fy).clamp(0.0, 1.0);
++            let fr = f.reg_frac[f.cell(fx, fy)];
++            let reg = Composition::of_regolith(&rock, fr, weathering);
++            let comp = Composition::mix(&[(rock, 1.0 - o), (reg, o)]);
++            // Wet beside rivers, wettest in them.
++            let wet = smoothstep(river_lnq - 1.5, river_lnq + 0.4, f.bil(&f.logq, fx, fy));
++            // Coarseness as the globe's (`sim::ground`): sand 0.4, coarse 1.
++            let grain = 0.4 * fr[1] + fr[2];
++            (Some((comp, o, wet, grain)), cover)
++        })
++        .collect();
++    let colour = |c: &Composition| linear(c.colour());
++    let words = |c: &Composition, o: f64, wet: f64, grain: f64| -> [f64; 12] {
++        [c.quartz, c.feldspar, c.clay, c.carbonate, c.mafic, c.evaporite, c.fe, c.ox, c.corg, o, wet, grain]
++    };
++    let land: Vec<([f32; 3], [f64; 12])> = nodes.iter().filter_map(|n| n.0.as_ref().map(|g| (colour(&g.0), words(&g.0, g.1, g.2, g.3)))).collect();
++    let count = land.len().max(1) as f64;
++    let mean = [0, 1, 2].map(|k| (land.iter().map(|c| c.0[k] as f64).sum::<f64>() / count).max(0.01));
++    let mean_w: [f64; 12] = std::array::from_fn(|k| land.iter().map(|c| c.1[k]).sum::<f64>() / count);
++    nodes
++        .into_par_iter()
++        .map(|(g, cover)| match g {
++            Some((c, o, wet, grain)) => {
++                let col = colour(&c);
++                let rel = [0, 1, 2].map(|k| (col[k] as f64 / mean[k]).clamp(0.0, 2.0) / 2.0);
++                let w = words(&c, o, wet, grain);
++                let d: [f64; 12] = std::array::from_fn(|k| 0.5 + w[k] - mean_w[k]);
++                // TMP bisect: TMP_GW lists parts to neutralise (a b c r).
++                let tmp = std::env::var("TMP_GW").unwrap_or_default();
++                let d: [f64; 12] = std::array::from_fn(|k| if tmp.contains(['a', 'b', 'c'][k / 4]) { 0.5 } else { d[k] });
++                let rel = if tmp.contains('r') { [0.5; 3] } else { rel };
++                [
++                    pack4([d[0], d[1], d[2], d[3]]),
++                    pack4([d[4], d[5], d[6], d[7]]),
++                    pack4([d[8], d[9], d[10], d[11]]),
++                    pack4([rel[0], rel[1], rel[2], cover]),
++                ]
++            }
++            None => {
++                let mid = pack4([0.5; 4]);
++                [mid, mid, mid, pack4([0.5, 0.5, 0.5, cover])]
++            }
++        })
++        .collect()
+ }
+diff --git a/app/src/patchview.rs b/app/src/patchview.rs
+index 14053b6..89bd2d5 100644
+--- a/app/src/patchview.rs
++++ b/app/src/patchview.rs
+@@ -79,6 +79,7 @@ struct Request {
+     center: [f64; 3],
+     ground: Vec<[f32; 3]>,
+     base: Arc<Vec<f64>>,
++    weathering: f64,
+     half: f64,
+ }
+ 
+@@ -92,6 +93,7 @@ struct Live {
+     h0: Vec<f64>,
+     ground: Vec<[f32; 3]>,
+     base: Arc<Vec<f64>>,
++    weathering: f64,
+     half: f64,
+ }
+ /// The latest published surface.
+@@ -127,7 +129,12 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
+             // The sea follows the heights as now shaped.
+             patch.reset_sea();
+             let half = 0.5 * PATCH_N as f64 * PATCH_DX / w.params.radius_m;
+-            Some(Request { patch, center: c, ground, base: Arc::new(base), half })
++            // Chemical weathering where it was cut: warm and wet, as
++            // `sim::ground::cell_ground` reckons it for the globe's cells.
++            let cell = w.mesh.nearest_fast(c) as usize;
++            let (temp, rain) = (w.climate.temperature_c[cell], w.climate.precip_m_yr[cell]);
++            let weathering = sim::noise::smoothstep(0.0, 28.0, temp) * sim::noise::smoothstep(0.2, 2.5, rain);
++            Some(Request { patch, center: c, ground, base: Arc::new(base), weathering, half })
+         }
+         _ => None,
+     };
+@@ -386,7 +393,7 @@ fn run_thread() {
+                     None => {
+                         let edge0 = edge_mean(&r.patch);
+                         let h0 = r.patch.h.clone();
+-                        Live { patch: r.patch, center: r.center, edge0, h0, ground: r.ground, base: r.base, half: r.half }
++                        Live { patch: r.patch, center: r.center, edge0, h0, ground: r.ground, base: r.base, weathering: r.weathering, half: r.half }
+                     }
+                 }
+             });
+@@ -397,7 +404,7 @@ fn run_thread() {
+             }
+             last_step = Instant::now();
+         }
+-        let Some(Live { patch, center, edge0, h0, ground, base, .. }) = current.as_mut() else {
++        let Some(Live { patch, center, edge0, h0, ground, base, weathering, .. }) = current.as_mut() else {
+             std::thread::sleep(Duration::from_millis(50));
+             continue;
+         };
+@@ -420,7 +427,7 @@ fn run_thread() {
+         let just_spun_up = myr < SPIN_UP_MYR && patch.t / 1e6 >= SPIN_UP_MYR;
+         if last_publish.elapsed() >= every || just_spun_up {
+             version += 1;
+-            let frame = publish(patch, h0, *center, *edge0, ground, base.clone(), version);
++            let frame = publish(patch, h0, *center, *edge0, ground, base.clone(), *weathering, version);
+             if let Ok(mut s) = SHOWN.lock() {
+                 *s = Some(Arc::new(frame));
+             }
+@@ -446,14 +453,15 @@ fn edge_mean(p: &Patch) -> f64 {
+ /// level (spin-up packs millions of years of uplift into seconds, and the
+ /// globe around already has its own), amplified below cell size and baked
+ /// into a texture (`patchtex`).
+-fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 3]], base: Arc<Vec<f64>>, version: u64) -> PatchFrame {
++#[allow(clippy::too_many_arguments)]
++fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 3]], base: Arc<Vec<f64>>, weathering: f64, version: u64) -> PatchFrame {
+     let shift = edge_mean(p) - edge0;
+     let spinning_up = p.t / 1e6 < SPIN_UP_MYR;
+     // Coarser while it grows (publishes come often then), full detail after.
+     let tex_n = if spinning_up { TEX_SPIN_UP } else { TEX_FULL };
+     // The detail is fixed to the place, so it doesn't shimmer between publishes.
+     let seed = (center[0] * 7.3e6) as i64 as u32 ^ (center[1] * 3.1e6) as i64 as u32 ^ (center[2] * 1.7e6) as i64 as u32;
+-    let surface = crate::patchtex::amplify(p, h0, shift, ground, tex_n, seed);
++    let surface = crate::patchtex::amplify(p, h0, shift, ground, tex_n, seed, weathering);
+     let (east, north) = sim::mesh::tangent_frame(center);
+     PatchFrame {
+         version,
+@@ -968,6 +976,9 @@ pub(crate) struct OverlayMaterial {
+     /// (m per radian, Bevy axes). Rgba32Float.
+     #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
+     pub(crate) relief: Handle<Image>,
++    /// Per mesh node, the ground (`patchtex::Surface::ground`), Rgba32Uint.
++    #[texture(3, sample_type = "u_int", visibility(vertex))]
++    pub(crate) ground: Handle<Image>,
+     /// The rim's copy: blended, to fade out over the near field. The inner
+     /// part is opaque, so it writes depth: its hills hide each other by
+     /// distance, not draw order, and hidden pixels skip the shader.
+@@ -1023,7 +1034,7 @@ pub(crate) struct OverlayBuild {
+     topology: Option<(Arc<sim::mesh::Mesh>, Arc<Vec<Vec<u32>>>)>,
+     shown: Option<(Placement, u64)>,
+     #[allow(clippy::type_complexity)]
+-    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<[Mesh; 2]>, Image)>>>)>,
++    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<[Mesh; 2]>, Image, Image)>>>)>,
+ }
+ 
+ /// Bring a newly published patch on screen as part of the near field.
+@@ -1049,30 +1060,32 @@ pub(crate) fn update_overlay(
+         return;
+     };
+     let done = state.pending.as_ref().and_then(|(_, slot)| slot.lock().ok().and_then(|mut m| m.take()));
+-    if let Some((mesh, relief)) = done
++    if let Some((mesh, relief, ground)) = done
+         && let Some((key, _)) = state.pending.take()
+     {
+         state.shown = Some(key);
+         if !shown.is_empty() {
+-            // Both parts share one relief image.
+-            let mut relief = Some(relief);
++            // Both parts share one relief image and one ground image.
++            let mut images_in = Some((relief, ground));
+             for (_, part, handle, material) in &shown {
+                 if let Some(parts) = &mesh {
+                     let _ = meshes.insert(&handle.0, parts[part.0 as usize].clone());
+                 }
+-                if let Some(r) = relief.take()
++                if let Some((r, gr)) = images_in.take()
+                     && let Some(m) = materials.get(&material.0)
+                 {
+                     let _ = images.insert(&m.relief, r);
++                    let _ = images.insert(&m.ground, gr);
+                 }
+             }
+         } else if let Some(parts) = mesh
+             && let Some((_, g)) = globe_materials.iter().next()
+         {
+             let relief = images.add(relief);
++            let ground = images.add(ground);
+             for (rim, part) in parts.into_iter().enumerate() {
+                 let rim = rim == 1;
+-                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), blend: rim });
++                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), ground: ground.clone(), blend: rim });
+                 // Raised on the GPU, so its bounds don't hold it.
+                 commands.spawn((
+                     OverlayMesh(rim),
+@@ -1118,8 +1131,9 @@ pub(crate) fn update_overlay(
+     std::thread::spawn(move || {
+         let mesh = with_mesh.then(|| overlay_mesh(&f, radius_m, &topology, &tris_of));
+         let relief = relief_map(&f, radius_m);
++        let ground = ground_map(&f);
+         if let Ok(mut m) = out.lock() {
+-            *m = Some((mesh, relief));
++            *m = Some((mesh, relief, ground));
+         }
+     });
+     state.pending = Some((key, slot));
+@@ -1159,14 +1173,24 @@ fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_
+         let [u, v] = uv(i);
+         (u - 0.5).abs().max((v - 0.5).abs()) * 2.0
+     };
++    // The opaque part runs one row of quads into the rim, under the rim's
++    // first row: meeting edge to edge, the pixels on the shared edge went
++    // to the blended draw and showed as a dotted line.
++    let overlap = OVERLAY_INNER + 2.0 / (m - 1) as f32;
+     let mut parts: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
+     for y in 0..m - 1 {
+         for x in 0..m - 1 {
+             let i = y * m + x;
+             let q = [i, i + 1, i + m + 1, i + m];
+-            let rim = q.iter().any(|&k| edge(k) > OVERLAY_INNER) as usize;
++            let far = q.iter().map(|&k| edge(k)).fold(0.0f32, f32::max);
+             let q = q.map(|k| k as u32);
+-            parts[rim].extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
++            let tris = [q[0], q[1], q[2], q[0], q[2], q[3]];
++            if far <= overlap {
++                parts[0].extend_from_slice(&tris);
++            }
++            if far > OVERLAY_INNER {
++                parts[1].extend_from_slice(&tris);
++            }
+         }
+     }
+     parts.map(|indices| {
+@@ -1229,17 +1253,33 @@ fn relief_map(f: &PatchFrame, radius_m: f64) -> Image {
+             [r[i] as f32, g.x, g.y, g.z]
+         })
+         .collect();
+-    // Smoothed copies, each half the size (m >> level, as wgpu sizes mips),
+-    // by a tent filter one coarse node wide.
++    let levels = mips(m, data);
++    let count = levels.len() as u32;
++    let bytes: Vec<u8> = levels.iter().flat_map(|(_, l)| l.iter().flatten().flat_map(|v| v.to_le_bytes())).collect();
++    let mut image = Image::new(
++        Extent3d { width: m as u32, height: m as u32, depth_or_array_layers: 1 },
++        TextureDimension::D2,
++        bytes,
++        TextureFormat::Rgba32Float,
++        RenderAssetUsages::RENDER_WORLD,
++    );
++    image.texture_descriptor.mip_level_count = count;
++    image
++}
++
++/// Smoothed copies of an `m`² grid of values, each half the size (m >>
++/// level, as wgpu sizes mips), by a tent filter one coarse node wide; level
++/// 0 is the grid itself.
++fn mips<const K: usize>(m: usize, data: Vec<[f32; K]>) -> Vec<(usize, Vec<[f32; K]>)> {
+     let mut levels = vec![(m, data)];
+     while levels.last().is_some_and(|l| l.0 > 2) {
+         let (mp, parent) = levels.last().expect("a level");
+         let (mp, mc) = (*mp, mp / 2);
+         let ratio = (mp - 1) as f64 / (mc - 1).max(1) as f64;
+-        let child: Vec<[f32; 4]> = (0..mc * mc)
++        let child: Vec<[f32; K]> = (0..mc * mc)
+             .map(|j| {
+                 let (cx, cy) = ((j % mc) as f64 * ratio, (j / mc) as f64 * ratio);
+-                let (mut sum, mut wsum) = ([0.0f64; 4], 0.0);
++                let (mut sum, mut wsum) = ([0.0f64; K], 0.0);
+                 let r = ratio.ceil() as i64;
+                 for ky in (cy.round() as i64 - r)..=(cy.round() as i64 + r) {
+                     for kx in (cx.round() as i64 - r)..=(cx.round() as i64 + r) {
+@@ -1249,7 +1289,7 @@ fn relief_map(f: &PatchFrame, radius_m: f64) -> Image {
+                         let w = (1.0 - (kx as f64 - cx).abs() / ratio).max(0.0) * (1.0 - (ky as f64 - cy).abs() / ratio).max(0.0);
+                         if w > 0.0 {
+                             let p = parent[ky as usize * mp + kx as usize];
+-                            for c in 0..4 {
++                            for c in 0..K {
+                                 sum[c] += w * p[c] as f64;
+                             }
+                             wsum += w;
+@@ -1261,13 +1301,39 @@ fn relief_map(f: &PatchFrame, radius_m: f64) -> Image {
+             .collect();
+         levels.push((mc, child));
+     }
++    levels
++}
++
++/// The ground per mesh node (`patchtex::Surface::ground`) as an Rgba32Uint
++/// texture, with mips of the unpacked values averaged and packed again.
++fn ground_map(f: &PatchFrame) -> Image {
++    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
++    let m = f.surface.mesh_n;
++    let unpack = |w: u32| [0, 8, 16, 24].map(|s| ((w >> s) & 0xff) as f32 / 255.0);
++    let pack = |v: &[f32]| v.iter().enumerate().fold(0u32, |acc, (i, x)| acc | (((x.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << (8 * i)));
++    let data: Vec<[f32; 16]> = f
++        .surface
++        .ground
++        .iter()
++        .map(|g| {
++            let mut v = [0.0f32; 16];
++            for (k, w) in g.iter().enumerate() {
++                v[4 * k..4 * k + 4].copy_from_slice(&unpack(*w));
++            }
++            v
++        })
++        .collect();
++    let levels = mips(m, data);
+     let count = levels.len() as u32;
+-    let bytes: Vec<u8> = levels.iter().flat_map(|(_, l)| l.iter().flatten().flat_map(|v| v.to_le_bytes())).collect();
++    let bytes: Vec<u8> = levels
++        .iter()
++        .flat_map(|(_, l)| l.iter().flat_map(|v| (0..4).flat_map(move |k| pack(&v[4 * k..4 * k + 4]).to_le_bytes())))
++        .collect();
+     let mut image = Image::new(
+         Extent3d { width: m as u32, height: m as u32, depth_or_array_layers: 1 },
+         TextureDimension::D2,
+         bytes,
+-        TextureFormat::Rgba32Float,
++        TextureFormat::Rgba32Uint,
+         RenderAssetUsages::RENDER_WORLD,
+     );
+     image.texture_descriptor.mip_level_count = count;

@@ -2173,6 +2173,98 @@ built* in their sections and are not repeated here.
     surface (in the globe shader or as decals), meandering below cell size,
     widening with discharge, ending at the coast, and matching the focus
     patch's own rivers where it is shown.
+22. **One source of truth for ids and tables** (owner, 2026-12-04; rule in
+    `CLAUDE.md`). Build and enforce it: (a) audit for hand-synced copies
+    — resource and buffer ids, binding indices, enum lists mirrored in
+    WGSL, Luau or scripts, index tables, names and palettes repeated in
+    docs; (b) give each one a single definition (TOML in
+    `crates/sim/data/` or `app/assets/`, or a Rust enum or const table)
+    and derive the rest through `build.rs`, load-time reading or injection
+    into shaders and scripts; (c) where two copies must stay, add a test
+    or build check that fails when they differ; (d) add a lint or CI check
+    so new hand-synced copies are caught. Overlaps the data-tables plan
+    (`docs/data-tables.md`).
+23. **Moon: a lunar texture, and maybe phases** (owner, 2026-12-05). Today
+    the moon (`app/src/moon.rs`) is an ico-6 sphere with vertex colours and
+    displaced craters: 260 craters and 7 maria from a fixed seed, under a
+    plain `StandardMaterial`. Close up it shows facets and smeared colour.
+    To do: bake a lunar albedo and normal (or height) texture once from the
+    same crater and mare model, rather than computing noise per pixel. Add
+    rays from young craters, mare/highland albedo contrast, and the
+    opposition surge from `brdf.wgsl`'s shadow-hiding term so the full moon
+    looks flat-bright.
+    *Phases, maybe:* the sun already lights it, so phases show geometrically.
+    What's missing: moonlight on the planet's night side scaled by the
+    phase (pairs with light-weather-water's optional moon glint),
+    earthshine on the moon's dark side from the planet's day-side albedo,
+    and perhaps a small phase readout in the HUD. Orbit and month stay
+    shortened for viewing.
+24. **Aliasing at the horizon** (owner, 2026-12-05: "the horizon has some
+    aliasing, or something"). Not diagnosed yet. First capture it: a
+    screenshot or short clip at 4K, at the zoom and view where it shows.
+    Then find which edge it is. Candidates:
+    - the planet's silhouette against the sky or atmosphere shell (no MSAA
+      or a hard alpha edge);
+    - the near-field or patch overlay meeting the globe;
+    - grazing-angle shimmer in the ground texture or noise (mip or
+      anisotropy at the limb);
+    - the analytic twilight/air column, which was just changed (37dda5d).
+
+    Fix it at its source, for example a coverage-based soft limb in the
+    shader or MSAA/FXAA priced with `scripts/bench-frame.ps1`, rather than
+    blurring everything. Pairs with light-weather-water phase 1 (terrain
+    horizon shadows) on branch `light`.
+25. **Camera controls: movement keys, mouselook, more control** (owner,
+    2026-12-05; owner types Colemak).
+    - *Movement on W A R S*: forward, left, back, right. The owner's Colemak
+      lives in keyboard firmware, so the OS and Bevy get Colemak codes.
+      Bind `KeyW/KeyA/KeyR/KeyS` literally; WASD codes would land on the
+      wrong keys. W, A, R and S are taken today (W ocean volume, A fauna,
+      R rotation, S solar constant; see `main.rs` and `fauna.rs`) and have
+      to move. That fits the knob keys moving behind a modifier or into the
+      knobs panel anyway.
+    - *Keys in one table* (per the one-source-of-truth rule): action →
+      key → label. The help overlay, tooltips and menus read it, and
+      rebinding later writes it, so QWERTY players can pick WASD.
+    - *Mouselook at full zoom*: at ground level, drag turns the view (yaw
+      and pitch about the eye) instead of orbiting the planet, and the move
+      keys walk or fly over the surface. Blend from orbit to look as you
+      zoom in, with no mode switch.
+    - *Middle mouse = freelook* (maybe): hold to look around from where you
+      are at any zoom, then release to snap back or stay. Left drag stays
+      orbit, right stays the interact tool (`interact.rs`).
+    - *More comprehensive*: Q/E (physical) to roll or turn, keys to raise
+      and lower altitude, smooth keyboard zoom, a focus-on-selection key,
+      bookmarked views, and inverted-y and sensitivity settings. Keep the
+      lag-not-beats feel (camera eases; no pulses).
+26. **Save- and load-scenario buttons, with a scenario menu** (owner, 2026-12-05). Saving exists only as
+    keys (F5 quick save, Shift+F5 named save, F3 next scenario). Add a
+    button that saves the current world as a scenario in `scenarios/<name>/`
+    (the same `scenario.toml` format `scripts/scenarios.ps1` and F3 read).
+    It asks for a name and a short description, and shows a note when
+    saved. Put it in the menu from item 27.
+    *Load scenario* goes next to it: a button that opens a scenario menu
+    listing everything in `scenarios/` (and saves). Each entry shows its
+    name, a one- or two-line description, and key facts: start age, seed,
+    level, and whether life is on. A thumbnail of the globe would help if
+    it's cheap. Pick one to load. The description lives in each
+    `scenario.toml` as a `description` field, the single source the menu,
+    `scripts/scenarios.ps1` and the docs all read. Add it to the three
+    existing scenarios. F3 (next scenario) stays as the quick key.
+27. **UI review: hierarchy, organization, menus, window chrome** (owner,
+    2026-12-05). Audit every panel and overlay (HUD, knobs, tree of life,
+    field guide, inspector, help, notices, the movable windows in
+    `windows.rs`) for:
+    - what is primary and what is secondary;
+    - grouping that matches the game's verbs (observe, meddle, time, files);
+    - a real menu bar or command menu that every key action is also
+      reachable from, labelled with its key from item 25's table;
+    - consistent window chrome (title bar, close, pin, drag, resize,
+      remembered places).
+
+    Hold it to the look in DESIGN's feel notes: CAD meets RTS tools, and
+    Grafana meets vintage natural-science plates. Write up the findings and
+    a proposed layout for the owner before building.
 
 ### Open decisions (for the owner)
 
