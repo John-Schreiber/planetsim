@@ -515,8 +515,8 @@ mod tests {
         let texels: usize = (0..levels).map(|l| (LIFE_N >> l) * (LIFE_N >> l)).sum();
         assert_eq!(data.len(), 4 * texels);
         let last = &data[data.len() - 4..];
-        for c in 0..2 {
-            assert!((last[c] as i32 - 128).abs() <= 2, "channel {c} averages {}", last[c]);
+        for (c, &mean) in last[..2].iter().enumerate() {
+            assert!((mean as i32 - 128).abs() <= 2, "channel {c} averages {mean}");
         }
         // Seams: the mean step across the tile's edge is no bigger than the
         // mean step between neighbours inside it.
