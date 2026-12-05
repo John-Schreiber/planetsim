@@ -2336,6 +2336,40 @@ built* in their sections and are not repeated here.
     Do it with nutrient cycles (2), which already plans N/P stocks and an
     ocean transport choice (deep pool or full transport). This item
     decides that choice: full transport by the existing current field.
+30. **Better stand-ins for life, wind and currents, and impacts** (owner,
+    2026-12-05). These are placeholders today and should get better ones,
+    still not final art. Follow "bake, don't compute per pixel" and
+    physical looks, keep motion eased (no pulses), and price each in
+    `scripts/bench-frame.ps1`.
+    - *Life on the globe* (`globe.wgsl` life marks: plant cover, canopy,
+      sea bloom, lights; `fauna.rs` animals as gizmo line specks): bloom
+      swirls and canopy from baked tiles, not more noise taps. Animals as
+      small instanced sprites or glyphs sized by density, in the
+      field-guide plate style, rather than gizmo lines. Lights for
+      societies, only where the sim has them.
+    - *Wind and currents* (`effects.rs` flow particles, F key; drawn as
+      gizmo lines from CPU particles): GPU-advected streaks or a
+      line-integral texture on the surface, coloured by speed, fading by
+      age, at a fixed density on screen at any zoom. Currents follow the
+      sea surface and wind sits at height with a little parallax.
+    - *Impacts and player effects* (`globe.wgsl` `player_effects`: glow,
+      flash, shockwave ring, dust pall, melt; plume heat rings; 8 slots):
+      a shockwave driven by size (a real expanding ring speed and an
+      ejecta curtain), the dust pall carried by the wind field, a melt sheet
+      cooling with a baked crack tile, and a sky flash that lights the
+      atmosphere shell. Impacts mark the ground through the sim's crater
+      state, not only for 14 s. Then the other effects (brush ring, plume)
+      in the same style.
+    Touches `globe.wgsl` and `effects.rs`, so do it after `light` lands.
+31. **Level of detail as an optimization** (owner, 2026-12-05). Plan:
+    `docs/fractal-lod-and-landforms.md` and `docs/rendering-and-lod.md`
+    (GPU fields and CDLOD tiles, a GPU shader with a Rust twin, no pops
+    at the patch hand-over). The aim here is frame time: fewer vertices
+    and fragments for the far globe, more near the camera, so a 4K frame
+    gets cheaper as you zoom in rather than dearer. Finer tiles at the
+    limb also help the horizon dashes (24). The plan's open decisions (the
+    patch hand-over, cavity shading on today's mesh) go to the owner
+    before building. Measure every step under the bench hold.
 
 ### Open decisions (for the owner)
 
@@ -2367,6 +2401,11 @@ Three tracks run side by side. Each has one owner, so files don't collide.
 1. Cross-platform check by snapshot hash (17), the gate for everything after.
 2. `docs/optimization-plan.md`, then hot paths (16) and forecast cost (15).
    Time measurements under the build-queue bench hold (see the build skill).
+3. Level of detail for frame time (31), after `light` lands: first a
+   write-up of the plan's open decisions for the owner, then build.
+
+**Viewer stand-ins** (whoever is free after `light` lands): better
+stand-ins for life, wind and currents, and impacts (30).
 
 **Light, weather and water** (branch `light`, `docs/light-weather-water.md`):
 phase 0 is in progress. It also owns horizon aliasing (24), coast waterlines and tides (28, with phase 2), moonlight and
