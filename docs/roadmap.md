@@ -238,7 +238,7 @@ be reversed.
   [CHANGELOG 2026-12-03](CHANGELOG.md)
 - **M3. Coast mix**: about 60 % of shore cells are beaches. Aim for about
   a third sandy, measured on Earth today. *Default:* aim for a third, as
-  chosen 2026-12-02. [DESIGN, open decisions](DESIGN.md#open-decisions-for-the-owner)
+  chosen 2026-12-02. [DESIGN 9](DESIGN.md#planet-physics)
 - **M4. Earth today runs about 5 °C cold.** *Default:* start it with plant
   cover in place (DESIGN 8). [overnight-2026-12-02](overnight-2026-12-02.md#4-earth-today-drift-measured-and-largely-explained-no-retuning)
 
