@@ -2397,6 +2397,9 @@ built* in their sections and are not repeated here.
       state, not only for 14 s. Then the other effects (brush ring, plume)
       in the same style.
     Touches `globe.wgsl` and `effects.rs`, so do it after `light` lands.
+    *Built* (2026-12-05, branch `standins`): animals as baked glyph
+    sprites, spawned in view; the rest is open, see
+    `docs/standins-status.md`.
 31. **Level of detail as an optimization** (owner, 2026-12-05). Plan:
     `docs/fractal-lod-and-landforms.md` and `docs/rendering-and-lod.md`
     (GPU fields and CDLOD tiles, a GPU shader with a Rust twin, no pops
