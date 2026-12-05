@@ -2216,16 +2216,16 @@ built* in their sections and are not repeated here.
     horizon shadows) on branch `light`.
 25. **Camera controls: movement keys, mouselook, more control** (owner,
     2026-12-05; owner types Colemak).
-    - *Movement on the WASD positions* (Colemak W A R S). Bevy's `KeyCode`
-      is the physical key, so binding `KeyW/KeyA/KeyS/KeyD` lands on W A R S
-      for the owner with no remapping. Those four physical keys are taken
-      today (W ocean volume, A fauna, S solar constant, D day/night; see
-      `main.rs` and `fauna.rs`) and have to move. That fits the knob keys
-      moving behind a modifier or into the knobs panel anyway.
+    - *Movement on W A R S*: forward, left, back, right. The owner's Colemak
+      lives in keyboard firmware, so the OS and Bevy get Colemak codes.
+      Bind `KeyW/KeyA/KeyR/KeyS` literally; WASD codes would land on the
+      wrong keys. W, A, R and S are taken today (W ocean volume, A fauna,
+      R rotation, S solar constant; see `main.rs` and `fauna.rs`) and have
+      to move. That fits the knob keys moving behind a modifier or into the
+      knobs panel anyway.
     - *Keys in one table* (per the one-source-of-truth rule): action →
-      physical key → label. The help overlay and tooltips show the key's
-      **logical** letter for the active layout, so a Colemak user sees "S",
-      not "D". Rebinding later reads and writes the same table.
+      key → label. The help overlay, tooltips and menus read it, and
+      rebinding later writes it, so QWERTY players can pick WASD.
     - *Mouselook at full zoom*: at ground level, drag turns the view (yaw
       and pitch about the eye) instead of orbiting the planet, and the move
       keys walk or fly over the surface. Blend from orbit to look as you
