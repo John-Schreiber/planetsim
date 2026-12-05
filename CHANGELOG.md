@@ -3,6 +3,14 @@
 What changed for someone playing or working on planetsim, newest first.
 Commit messages carry the detail; design and plans are in `docs/`.
 
+## 2026-12-05 (branch `standins`)
+
+- **Animals as glyphs** (6e): close to the ground, animals are small
+  field-guide glyphs in their lineage's colour (a grazer for herds, a bird
+  for flocks, a fish for shoals) pointing the way they move, instead of
+  coloured dashes. They keep the same size on screen at any height and
+  appear around where you look, so a low view is no longer nearly empty.
+
 ## 2026-12-05 (branch `ui-shell`)
 
 - **A menu bar** (6e): Planet, Time, View, Tools, Life, Knobs and Help
