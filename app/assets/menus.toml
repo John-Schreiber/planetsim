@@ -1,7 +1,8 @@
 # The menu bar (docs/ui-review.md, "Menus"). Read by app/src/menus.rs.
 #
 # Each [[menu]] has a title and items. An item is an action id from
-# controls.toml (its label and key come from there), "-" for a separator,
+# controls.toml (its label and key come from there; a tool's key is named
+# by the tool, as in the tool palette), "-" for a separator,
 # or a table { action, shift, label }: `shift = true` runs the action's
 # Shift variant (lowering a knob, a comet), and `label` replaces the
 # table's label.
@@ -50,15 +51,8 @@ items = [
 [[menu]]
 title = "Tools"
 items = [
-    { action = "impact", label = "impact" },
-    { action = "impact", shift = true, label = "comet" },
-    { action = "shower", label = "meteor shower" },
-    { action = "raise", label = "raise ground" },
-    { action = "raise", shift = true, label = "lower ground" },
-    { action = "plume", label = "hotspot plume" },
-    { action = "cull", label = "cull life" },
-    { action = "ignite", label = "set land alight" },
-    { action = "carry", label = "carry life" },
+    "impact", { action = "impact", shift = true }, "shower",
+    "raise", { action = "raise", shift = true }, "plume", "cull", "ignite", "carry",
     { action = "carry", shift = true, label = "drop carried life" }, "-",
     "brush_smaller", "brush_larger", "next_tool",
 ]

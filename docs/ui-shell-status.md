@@ -50,6 +50,13 @@ credits and income, fps, speed, layer, seed, lighting: `Body::TimeBar`,
 still filled by `ui.rs`). The separate time bar is gone. The bar wraps to
 a second row on narrow screens (seen at 1280×720).
 
+### 3c. Tool palette
+
+The TOOL window lists every tool with its key; the one on right-click is
+lit, and a click puts a tool there. Brush, cost and messages stay under
+it. Tool names come from `interact::Tool::name` for the palette and the
+Tools menu (`interact::tool_for`), not from labels in `menus.toml`.
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -107,6 +114,9 @@ Each: the choice, why, how to reverse it.
     ▶ ❚❚ glyphs: the UI font may not have them, and words match the
     menus. The Time menu stays (it lists the keys). Reverse: `time_label`
     in `menus.rs`.
+17. **The palette stays bottom left** (not the left edge, as the review
+    draws it) until the telemetry strip frees the left column (review
+    step 5). Reverse: its `Win::new("tool", Dock::BottomLeft, 0)`.
 16. **The bar keeps the whole time line**, fps and seed included, rather
     than trimming it to time and credits. Trimming is a choice for the
     status line (review step 6).
