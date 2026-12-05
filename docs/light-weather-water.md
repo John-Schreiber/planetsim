@@ -1,5 +1,7 @@
 # Light, weather and water: plan
 
+> **Now (2026-12-05):** Partly done: phase 0 is in master (a55e82d). Phases 1–7 and the horizon wedge (DESIGN 24) are queued. See the [roadmap](roadmap.md) for order and open decisions.
+
 Plan only, 2026-12-04. Asked for: cheap, physical-ish and representative
 weather and clouds, seen from the ground and from space; alpenglow; terrain
 shadows at sunrise and sunset; optical effects in the air (diffraction and

@@ -1,5 +1,7 @@
 # The close-up look below ~64 km (plan)
 
+> **Now (2026-12-05):** Partly done, paused: steps 1–2 and a first pass of step 3 are in master. The rest of step 3, and steps 4–5, are queued. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: 2026-12-04, work paused. Steps 1–2 done; step 3 first pass done;
 steps 3 (rest), 4 and 5 open. See "What is left".
 Owner decisions: hold ~3×, more dramatic lighting, go on steps 1–2.

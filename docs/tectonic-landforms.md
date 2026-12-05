@@ -1,5 +1,7 @@
 # Tectonic landforms: faulting, horst and graben, basin and range, karst
 
+> **Now (2026-12-05):** Partly done: B and C are in master. A, A4, C1 feedback and D are queued. Strike-slip is on hold. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: Parts B and C built on branch `landforms` (2026-12-03), Part A not
 built (a proxy stands in); see "Status (2026-12-03)" at the end and
 `docs/landforms-status.md`. Owner decisions are before it. It builds on the tier 1/2/3 design

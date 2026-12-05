@@ -1,5 +1,7 @@
 # Proposal: GPU and optimisation work for the quiet afternoon
 
+> **Now (2026-12-05):** Partly done: 1 (the bench) is built. 2 and 3 are candidates for DESIGN 31. 4 is in the optimization queue. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: proposal (planetsim-4f, 2026-12-04), for the owner via
 planetsim-24. Nothing is built.
 

@@ -1,5 +1,7 @@
 # Expanding evolution with the data tables and the Luau rules
 
+> **Now (2026-12-05):** Done: all four steps and plates as data are in master. The leftovers are under DESIGN 3. See the [roadmap](roadmap.md) for order and open decisions.
+
 Branch `life` (worktree `.claude/worktrees/life`), started 2026-12-04
 from master 81c6809 by planetsim-81. The owner asked: "use the new luau
 rules and data to vastly expand the breadth and depth of evolution and

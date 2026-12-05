@@ -1,5 +1,7 @@
 # Starting biospheres
 
+> **Now (2026-12-05):** Done: reference page. Starts are chosen by scenario (DESIGN 26, 5267f89). See the [roadmap](roadmap.md) for order and open decisions.
+
 A starting biosphere is the life a new planet begins with: a list of
 **founder lineages** that `Evolution::seed` plants when the world is made.
 From there, evolution takes over (DESIGN.md, "Evolution: fast, weird,

@@ -1,5 +1,7 @@
 # Variable-density mesh and particle (SPH) tectonics: an assessment
 
+> **Now (2026-12-05):** On hold: analysis only (DESIGN 10). It waits until the game loop exists. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: analysis only, no code yet (2026-12-01). Tectonics is being changed
 in parallel (`tectonics.rs`: separate tectonic thickness, counter-based RNG,
 arc emergence), so any of this would be coordinated with that work.

@@ -1,5 +1,7 @@
 # Plan: aurora, when the planet earns it
 
+> **Now (2026-12-05):** Open: plan only, nothing built. Decisions A1–A4 are in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: plan only, no code (2026-12-03). Owner decisions are at the end.
 
 Curtains of light that circle the magnetic poles on the night side. They

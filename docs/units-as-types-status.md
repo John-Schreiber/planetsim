@@ -1,5 +1,7 @@
 # Units as types (DESIGN.md 17a step 2): status
 
+> **Now (2026-12-05):** Partly done: layers 1–3 are in master. Typing the remaining fields is queued. See the [roadmap](roadmap.md) for order and open decisions.
+
 Branch `units` (worktree `.claude/worktrees/units`), from master 16c6cb0,
 2026-12-03; owner's decisions built 2026-12-04; master (1cf697d) merged
 in. Not pushed; master untouched.

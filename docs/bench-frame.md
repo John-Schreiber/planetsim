@@ -1,5 +1,7 @@
 # Frame bench: state and how to pick it up
 
+> **Now (2026-12-05):** Done: the bench is built and used (`scripts/bench-frame.ps1`). Results are in [4K frame](frame-4k.md). See the [roadmap](roadmap.md) for order and open decisions.
+
 Status (planetsim-70, 2026-12-04, branch `frame`): **built and run.** Steps
 1–4 below are done: the `bench_world` example, `scripts/bench-frame.ps1`,
 the first runs and checks, and a screenshot per view. On top of the plan:

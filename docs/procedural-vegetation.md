@@ -1,5 +1,7 @@
 # Procedural forests and grasslands from the lineages' adjectives
 
+> **Now (2026-12-05):** Partly done: Part A is in master. Parts B–E are queued. The former status page is folded in at the end. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: Part A (sim side: looks, habitus table, stands) built 2026-12-03 on
 branch `vegetation`; Parts B–E not started. See "Status (2026-12-03)" at
 the end. The owner's decisions are before it. It builds on "Life as things, not tints" (option 5 in
@@ -280,7 +282,7 @@ patch colours), so coordinate before starting.
 ## Status (2026-12-03)
 
 Part A is built in the sim crate on branch `vegetation` (commits and test
-results in `docs/vegetation-status.md`). Nothing in `app/` changed.
+results under "From the status page" below). Nothing in `app/` changed.
 
 ### What exists
 
@@ -364,3 +366,61 @@ it:
   every Latin diagnosis now uses the look's words. Old saves show new text
   (no state is stored, so nothing breaks).
 
+### From the status page (folded in 2026-12-05)
+
+The page `vegetation-status.md` (branch `vegetation`, from master 16c6cb0,
+sim crate only) was folded in here; its sections follow.
+
+#### Commits (Part A)
+
+| Step | What | Commit |
+|---|---|---|
+| A1 | `Look` (size, texture, shape, colour, habit words) stored per lineage; field guide reads it; text byte-identical | 0d028f0 |
+| A1b | The epithet wins its group; the Latin diagnosis uses the look's words (guide text changes on purpose) | 6931da1 |
+| A2–A4 | `data/habitus.toml`, `stand.rs` (habitus, stand-formers, stands per region), `stand_cells`, `Habitus::to_gpu`, `cargo ex stands` | e84528d |
+| docs | The status page (now folded in here) and this section | (next commit) |
+
+All commits were signed normally; nothing is left staged.
+
+#### Tests
+
+- `cargo ftest`: all pass (lib 60, adjectives 5, determinism 3, ground 2,
+  habitus 3, patch 13, player_hand 5, predictable_plates 1 (skipped by its
+  gate), rocks 2, shocks 2, snapshot 3).
+- New: `look::tests::look_is_stable_and_harmless` (cache = fresh draw,
+  unchanged survivors keep their look, the guide uses the look's words and
+  the epithet's, world bytes unchanged);
+  `stand::tests::words_shape_the_habitus` (ruber red, caeruleus blue,
+  conicus vs discoideus crowns, layers, movers/fliers/eaters/sea excluded);
+  `stand::tests::stands_follow_climate` (forest when wet, warm and wooded;
+  none in desert, cold or ice; grassland, savanna, bare, sea; wood-eater
+  gaps); `stand::tests::world_stands_are_deterministic_and_plausible`
+  (repeatable, harmless, and with trees planted everywhere: forest in every
+  wet warm region and never in deserts or on ice);
+  `tests/habitus.rs` (parses, only lexicon words, every lexicon group has a
+  rule, every lexicon word covered, every word the namer emits over 4000
+  random lineages covered).
+- `cargo lint`: no warnings in the new or changed code (the remaining
+  warnings are pre-existing, in other files).
+
+#### Left
+
+- **Part B (globe shader)**: two-layer stand texture, stochastic ecotones,
+  LOD; needs the hookup in the plan's status section (prep.rs `Looks` +
+  `stands`, habitus buffer, 10th cell word, colours in `plant_colours`).
+  Owned by the planetsim-24 session (`globe.wgsl`, `prep.rs`).
+- **Part C (focus patch)**: wetness, tree line, slope, stand choice;
+  needs a second canopy lineage per region (not computed yet).
+- **B3 swatch / contact sheet image**: `cargo ex stands` prints text only.
+- **Parts D, E**: as planned, after B and C.
+
+#### For the owner
+
+- Colour follows the colour word, so many grasslands are red, blue or
+  purple. Owner decided 2026-12-03: keep colours as they are for now (no
+  green lean in `names.rs`).
+- Guide text changed where the epithet is a look word, and all Latin
+  diagnoses now agree with the English description.
+- Pre-existing, not fixed: the guide's article before multi-word size
+  glosses reads "An of middle size spire" (`fieldguide.rs`,
+  `guide_appearance`).

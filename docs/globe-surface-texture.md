@@ -1,5 +1,7 @@
 # Plan: a globe surface textured by what the ground is made of
 
+> **Now (2026-12-05):** Done for phases 1–4, all in master (phase 4 a283e95). Phase 5 (tuning) and "Later" are open. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status (2026-12-03): phase 1 (gradient noise) merged into `interact`.
 Phase 2 (composition per cell) merged: `sim::ground`, the 13-word cell
 record, the Terrain colour from composition. Phase 3 (material layers)

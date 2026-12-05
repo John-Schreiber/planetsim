@@ -1,5 +1,7 @@
 # 4K at 60 fps, the sky, and the close-up: status and plans
 
+> **Now (2026-12-05):** Partly done: the 4K work is in master (c566a45). Its "Open" list feeds DESIGN 32 and the optimization track. See the [roadmap](roadmap.md) for order and open decisions.
+
 planetsim-70, 2026-12-04, branch `frame`. The owner asked for 60 fps at
 full screen, the pop-in fixed, a bigger focus patch, and an idea of how
 many triangles there are to spend on terrain and 3D life. During the work

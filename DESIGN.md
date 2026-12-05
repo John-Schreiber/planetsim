@@ -1928,6 +1928,12 @@ One list of what is planned or half-built, grouped by area. Each item
 points to the section with the detail. Done items are marked *Status:
 built* in their sections and are not repeated here.
 
+**Order, status and open owner decisions live in `docs/roadmap.md`**
+(the book's Roadmap page), the one queue and the one list of questions.
+Item numbers here stay fixed because agents, notes and docs cite them:
+an item that is merged into another says "→ see item N" instead of being
+renumbered or deleted.
+
 **Progress on 2026-12-02** (details and measurements in
 `docs/overnight-2026-12-02.md`):
 - *7a:* O2 is now a stock whose sinks follow volcanism and erosion,
@@ -1971,7 +1977,8 @@ built* in their sections and are not repeated here.
    eutrophication and shelf anoxia, a nutrient-demand trait, N fixation.
    Three choices still open: whether to include iron, a deep-pool or
    full-transport ocean, and one demand trait or an N:P ratio. (Same
-   section.)
+   section.) → Build it with item 29, which settles the ocean choice
+   (full transport by the current field).
 3. **Traits as data, remaining steps** ("Planned: data-driven traits"):
    - continuous trait axes (body size first: competition, slower
      speciation, extinction risk, O2-capped size, island dwarfs and
@@ -2009,7 +2016,8 @@ built* in their sections and are not repeated here.
    Reef life already feeds the coast classifier (`Evolution::reef_life`).
 6. **Viewer and play** ("Still to do" under "As built"): salinity niches,
    lineage-level forecasts, player actions on life ("Acting on life").
-   The tree-of-life view exists (`app/src/tree.rs`).
+   The tree-of-life view exists (`app/src/tree.rs`). Salinity niches →
+   see item 29, which makes salinity a stock.
 
 ### Planet physics
 
@@ -2060,7 +2068,10 @@ built* in their sections and are not repeated here.
     "Proto-Panvashal, forecast to assemble in ~180 Myr", now possible
     because plates are predictable).
 13. **Map**: the focus patch for close zoom ("Map: zoom from globe to
-    close-up").
+    close-up"). *Built:* `sim::patch` and `app/src/patchview.rs`, drawn
+    as an overlay on the near field (`docs/patch-overlay.md` steps 1–2,
+    5651515 and 711dda9). Left: retiring the old patch mesh (overlay
+    step 3) and the close-up look (`docs/close-up-look.md`).
 13a. **Real rock columns for the focus patch** (phase 8 of
     `docs/rock-to-ground.md`). The patch still invents its rock column: the
     test plateau's strata, or one of three settings (platform, orogen,
@@ -2152,18 +2163,23 @@ built* in their sections and are not repeated here.
 17. **Cross-platform check as a habit.** `scripts/crossplatform.ps1` is
     manual. Hash `World::snapshot_bytes()` instead of comparing printed
     output, and run it before pushes (a git hook or a scheduled run on the
-    Linux box).
+    Linux box). *Built* (8f77478, cf0261f): `world_hash`,
+    `scripts/crossplatform.ps1`, `scripts/linux-check.sh`, and an opt-in
+    pre-push hook in `scripts/hooks/` (turning it on is the owner's call).
 18. **Small viewer debts**: (the tree-of-life barcode is fixed by the
     clade-width view, Tab twice); continental-shelf bands still trace cell outlines up close (data
-    resolution: the focus patch is the fix); the Monaspace OFL licence
-    text should ship beside the bundled fonts.
+    resolution: the focus patch is the fix, → see item 13); the Monaspace OFL licence
+    text should ship beside the bundled fonts (still open).
 19. **Fullscreen 4K and a second screen** ("Planned: fullscreen 4K and a
     second screen"): fullscreen toggle, one UI-scale setting, docked
     layout, images sized in real pixels, 3D render scale if 4K is too
     slow, then a companion window for the second monitor with linked
     selection, and pop-out panels later. Movable, non-overlapping windows
     with remembered places are built (`windows.rs`, 2026-12-03);
-    `PLANETSIM_WINDOW=WxH` sets the window size for testing.
+    `PLANETSIM_WINDOW=WxH` sets the window size for testing. Fullscreen is
+    built too (F11, `PLANETSIM_FULLSCREEN=1`), and the docked layout came
+    with item 27. Left: the UI-scale setting, images sized in real pixels,
+    and the companion window.
 20. **Field guide, next** (built 2026-12-03, see "3. Generated field-guide
     entries"): not yet tried by hand beyond screenshots (drag, hover,
     search typing); search over page text; range rings on the flat map;
@@ -2189,7 +2205,11 @@ built* in their sections and are not repeated here.
     or build check that fails when they differ; (d) add a lint or CI check
     so new hand-synced copies are caught. *Do it as part of the data-tables
     plan* (`docs/data-tables.md`, steps F–I). Item 25's key table is one
-    such table.
+    such table. *Partly built:* data tables A–G (palettes, theme, name
+    parts, epithets, milestones, biospheres), `controls.toml` with the
+    README key tables generated from it, and the sky table's layout
+    injected into WGSL. Left: data tables H and I, the audit (a), and the
+    lint (d).
 23. **Moon: a lunar texture, and maybe phases** (owner, 2026-12-05). Today
     the moon (`app/src/moon.rs`) is an ico-6 sphere with vertex colours and
     displaced craters: 260 craters and 7 maria from a fixed seed, under a
@@ -2231,6 +2251,10 @@ built* in their sections and are not repeated here.
     shader or MSAA/FXAA priced with `scripts/bench-frame.ps1`, rather than
     blurring everything. Pairs with light-weather-water phase 1 (terrain
     horizon shadows) on branch `light`.
+    *Part built* (a55e82d): the sky now fills the sliver inside the
+    sphere (`LIMB_SLACK`), so the dashes are gone. Left: a dark wedge
+    inside the terrain at the far horizon in low dusk views
+    (`docs/light-weather-water.md`, "Left").
 25. **Camera controls: movement keys, mouselook, more control** (owner,
     2026-12-05; owner types Colemak).
     - *Movement on W A R S*: forward, left, back, right. The owner's Colemak
@@ -2317,6 +2341,11 @@ built* in their sections and are not repeated here.
     Hold it to the look in DESIGN's feel notes: CAD meets RTS tools, and
     Grafana meets vintage natural-science plates. Write up the findings and
     a proposed layout for the owner before building.
+    *Built:* the review (`docs/ui-review.md`, 5e02949) and all six of its
+    build steps with the defaults for its five decisions (branch
+    `ui-shell`, up to 1bcc3d7). Left: the status line, compact PLANET and
+    sparkline FORECAST, resizing, the show/hide list, and a command
+    palette if wanted (`docs/ui-shell-status.md`).
 28. **Water levels along coasts: a visible waterline, and tides** (owner,
     2026-12-05, from a screenshot of an icy coast at a low sun: the sea
     runs into the land through haze, with no edge where they meet). Light-
@@ -2428,20 +2457,17 @@ built* in their sections and are not repeated here.
 
 ### Open decisions (for the owner)
 
-- **Default-world cooling** (started 2026-12-02). Plants now weather less
-  as CO2 nears their growth floor (`surface.plant_co2_floor` 50 µbar,
-  `surface.plant_co2_half` 200 µbar). Re-measured with today's model
-  (level 5, seed 1, 300 Myr) the slide to ~100–130 ppm no longer happens
-  with or without it: CO2 stays at 370–470 ppm, 13.5–14 °C.
-- **Coast mix** (start chosen 2026-12-02). About 60 % of shore cells are
-  beaches; aim near a third sandy, measured on Earth today.
-- **Gyres** (decided 2026-12-02): solved every 3rd climate update.
-- **Kept as they are** (2026-12-02): focus-patch defaults, the primordial
-  greenhouse (0.3 bar CO2, 10 mbar CH4). Earth today's 5 °C cold: start
-  it with plant cover in place (next).
-- **Pushing.** Sessions commit locally; the owner decides when to push.
+Moved to `docs/roadmap.md`, "Open questions and decisions for the owner",
+which is the one list. Default-world cooling, gyres, the focus-patch
+defaults and the primordial greenhouse are under "Settled" there. The coast
+mix (M3), Earth today's cold start (M4) and pushing (B1) are still open.
 
 ### Suggested order (reviewed 2026-12-05)
+
+*Superseded by the queue in `docs/roadmap.md` (2026-12-05). It is kept
+here as the record of the tracks that ran overnight. Most of it is done:
+26, 27, 25 and the menu and chrome, 17, the climate speedups, and light
+phase 0.*
 
 Three tracks run side by side. Each has one owner, so files don't collide.
 

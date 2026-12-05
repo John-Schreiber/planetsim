@@ -1,5 +1,7 @@
 # Sea and sky: wind waves, swell and clouds on the globe
 
+> **Now (2026-12-05):** Archived, superseded in part: the clouds were removed by the 4K work, and the waves are now a baked tile. Swell and the fire-glow review are in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status 2026-12-03, branch `sea-sky`. All of it is in
 `app/assets/shaders/globe.wgsl` (`wind_waves`, `cloud_field`, `cumulus`,
 `weather`). The inputs are the climate's per-cell wind (east, north, ±25 m/s),
