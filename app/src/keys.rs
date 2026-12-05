@@ -9,7 +9,8 @@
 //! Alt+R (a knob) doesn't also move the camera back.
 //!
 //! The action ids are listed once in `actions!`; a test checks that the
-//! table has exactly those.
+//! table has exactly those. The README's key tables are generated from the
+//! same rows (`readme_matches_the_table`; `PLANETSIM_BLESS=1` rewrites them).
 
 use std::sync::OnceLock;
 
@@ -68,12 +69,28 @@ struct Row {
     help: String,
     #[serde(default)]
     menu_only: bool,
+    /// The README section; a row without one is in the previous row's.
+    #[serde(default)]
+    section: String,
+}
+
+/// A mouse input, listed for the docs only (the camera and tools read the
+/// mouse directly).
+#[allow(dead_code)]
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pointer {
+    pub(crate) input: String,
+    pub(crate) label: String,
+    pub(crate) section: String,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     camera: CameraFeel,
+    #[serde(default)]
+    pointer: Vec<Pointer>,
     key: Vec<Row>,
 }
 
@@ -96,12 +113,16 @@ pub(crate) struct Bound {
     help: String,
     #[allow(dead_code)]
     pub(crate) menu_only: bool,
+    #[allow(dead_code)]
+    pub(crate) section: String,
 }
 
 #[derive(Debug)]
 pub(crate) struct Controls {
     pub(crate) camera: CameraFeel,
     rows: Vec<Bound>,
+    #[allow(dead_code)]
+    pointers: Vec<Pointer>,
 }
 
 macro_rules! key_names {
@@ -189,7 +210,12 @@ fn parse(text: &str) -> Result<Controls, String> {
             bindings.push(b);
             names.push(shown);
         }
-        rows.push(Bound { action, bindings, names, label: r.label, help: r.help, menu_only: r.menu_only });
+        let section = if !r.section.is_empty() {
+            r.section
+        } else {
+            rows.last().map(|b: &Bound| b.section.clone()).ok_or_else(|| format!("{:?}: the first row needs a section", r.action))?
+        };
+        rows.push(Bound { action, bindings, names, label: r.label, help: r.help, menu_only: r.menu_only, section });
     }
     if let Some(missing) = Action::ALL.iter().find(|a| !rows.iter().any(|r| r.action == **a)) {
         return Err(format!("action {:?} has no row", missing.id()));
@@ -198,7 +224,10 @@ fn parse(text: &str) -> Result<Controls, String> {
     if !(c.look_sensitivity > 0.0 && c.move_speed > 0.0 && c.altitude_rate > 0.0 && (0.0..1.0).contains(&c.mouselook_from)) {
         return Err("[camera]: sensitivity, speeds must be positive and mouselook_from in 0..1".into());
     }
-    Ok(Controls { camera: file.camera, rows })
+    if let Some(p) = file.pointer.iter().find(|p| !rows.iter().any(|r| r.section == p.section)) {
+        return Err(format!("pointer {:?}: no key row is in section {:?}", p.input, p.section));
+    }
+    Ok(Controls { camera: file.camera, rows, pointers: file.pointer })
 }
 
 /// The shipped controls.
@@ -281,9 +310,74 @@ pub(crate) fn help_line() -> Vec<(String, String)> {
     out.into_iter().map(|(names, help)| (join_keys(&names), help)).collect()
 }
 
+/// A README table for one section: the mouse rows, then the key rows in
+/// table order. Menu-only actions show "menu".
+#[cfg(test)]
+fn section_table(c: &Controls, section: &str) -> String {
+    let mut s = String::from("| Key | Action |\n|-----|--------|\n");
+    for p in c.pointers.iter().filter(|p| p.section == section) {
+        s += &format!("| {} | {} |\n", p.input, p.label);
+    }
+    for r in c.rows.iter().filter(|r| r.section == section) {
+        let keys = if r.menu_only { "menu".to_string() } else { r.names.join(" / ") };
+        s += &format!("| {} | {} |\n", keys.replace('|', "\\|"), r.label);
+    }
+    s
+}
+
+/// The README with every `<!-- keys: <section> -->` … `<!-- end keys -->`
+/// block regenerated; errors on a section with no block or a block with no
+/// section.
+#[cfg(test)]
+fn readme_with_tables(c: &Controls, readme: &str) -> Result<String, String> {
+    const OPEN: &str = "<!-- keys: ";
+    const END: &str = "<!-- end keys -->";
+    let mut out = String::new();
+    let mut rest = readme;
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(i) = rest.find(OPEN) {
+        let head_end = rest[i..].find("-->").ok_or("unclosed keys marker")? + i + 3;
+        let section = rest[i + OPEN.len()..head_end - 3].trim().to_string();
+        let end = rest[head_end..].find(END).ok_or_else(|| format!("keys: {section} has no end marker"))? + head_end;
+        if !c.rows.iter().any(|r| r.section == section) {
+            return Err(format!("README block for section {section:?}, which controls.toml doesn't have"));
+        }
+        out += &rest[..head_end];
+        out += "\n";
+        out += &section_table(c, &section);
+        out += END;
+        rest = &rest[end + END.len()..];
+        seen.push(section);
+    }
+    out += rest;
+    if let Some(r) = c.rows.iter().find(|r| !seen.contains(&r.section)) {
+        return Err(format!("README has no <!-- keys: {} --> block", r.section));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The README's key tables are generated from controls.toml. Run with
+    /// `PLANETSIM_BLESS=1` to rewrite them after changing the table.
+    #[test]
+    fn readme_matches_the_table() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../README.md");
+        let raw = std::fs::read_to_string(path).unwrap();
+        let crlf = raw.contains("\r\n");
+        let readme = raw.replace("\r\n", "\n");
+        let want = readme_with_tables(controls(), &readme).unwrap();
+        if want == readme {
+            return;
+        }
+        if std::env::var_os("PLANETSIM_BLESS").is_some() {
+            std::fs::write(path, if crlf { want.replace('\n', "\r\n") } else { want }).unwrap();
+            return;
+        }
+        panic!("README.md's key tables differ from app/assets/controls.toml; rerun this test with PLANETSIM_BLESS=1 to regenerate them");
+    }
 
     #[test]
     fn shipped_controls_parse() {
@@ -309,5 +403,9 @@ mod tests {
         assert!(parse(&unknown).unwrap_err().contains("no key named"));
         let missing = ok.replace("action = \"spin\"", "action = \"spinn\"");
         assert!(parse(&missing).unwrap_err().contains("unknown action"));
+        // A README missing a section's block, or with a block for no section.
+        assert!(readme_with_tables(controls(), "no tables").unwrap_err().contains("no <!-- keys:"));
+        let stray = "<!-- keys: nowhere -->\n<!-- end keys -->";
+        assert!(readme_with_tables(controls(), stray).unwrap_err().contains("doesn't have"));
     }
 }
