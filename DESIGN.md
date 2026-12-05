@@ -2184,6 +2184,21 @@ built* in their sections and are not repeated here.
     or build check that fails when they differ; (d) add a lint or CI check
     so new hand-synced copies are caught. Overlaps the data-tables plan
     (`docs/data-tables.md`).
+23. **Moon: a lunar texture, and maybe phases** (owner, 2026-12-05). Today
+    the moon (`app/src/moon.rs`) is an ico-6 sphere with vertex colours and
+    displaced craters: 260 craters and 7 maria from a fixed seed, under a
+    plain `StandardMaterial`. Close up it shows facets and smeared colour.
+    To do: bake a lunar albedo and normal (or height) texture once from the
+    same crater and mare model, rather than computing noise per pixel. Add
+    rays from young craters, mare/highland albedo contrast, and the
+    opposition surge from `brdf.wgsl`'s shadow-hiding term so the full moon
+    looks flat-bright.
+    *Phases, maybe:* the sun already lights it, so phases show geometrically.
+    What's missing: moonlight on the planet's night side scaled by the
+    phase (pairs with light-weather-water's optional moon glint),
+    earthshine on the moon's dark side from the planet's day-side albedo,
+    and perhaps a small phase readout in the HUD. Orbit and month stay
+    shortened for viewing.
 
 ### Open decisions (for the owner)
 
