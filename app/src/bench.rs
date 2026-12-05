@@ -24,6 +24,7 @@ use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
 
 use crate::camera::{DayNight, MIN_ALTITUDE, Orbit};
+use crate::effects::FlowMode;
 
 /// Whether the bench runs (`PLANETSIM_BENCH` set to anything).
 pub(crate) fn active() -> bool {
@@ -98,6 +99,8 @@ enum Site {
     Rugged,
     /// The open sea farthest from land: waves and sea glint.
     Sea,
+    /// The greenest land: forest canopy (the crown tile only runs there).
+    Green,
 }
 
 /// What a view hides, to price one part by difference.
@@ -123,6 +126,8 @@ struct View {
     /// the camera's forward), degrees; `None`: lit mode, light over the
     /// shoulder, as the bench always had.
     sun: Option<(f32, f32)>,
+    /// Wind or current streaks shown (F key; `flow.rs`), to price them.
+    flow: FlowMode,
 }
 
 /// Seconds each view is measured for, after skipping the first `SKIP_S`.
@@ -136,26 +141,33 @@ const PATCH_WAIT_S: f32 = 30.0;
 const PATCH_ALTITUDE: f32 = 0.015;
 
 const VIEWS: &[View] = &[
-    View { name: "globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
-    View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
-    View { name: "land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
-    View { name: "land-38km-no-overlay", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None },
-    View { name: "land-38km-no-near", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::NearField, settle: 1.0, sun: None },
-    View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
-    View { name: "land-lowest-no-overlay", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None },
-    View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, hide: Hide::Nothing, settle: 2.0, sun: None },
-    View { name: "sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
-    View { name: "sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
+    View { name: "globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
+    View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
+    View { name: "land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
+    View { name: "land-38km-no-overlay", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None, flow: FlowMode::Off },
+    View { name: "land-38km-no-near", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::NearField, settle: 1.0, sun: None, flow: FlowMode::Off },
+    View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
+    View { name: "land-lowest-no-overlay", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None, flow: FlowMode::Off },
+    View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, hide: Hide::Nothing, settle: 2.0, sun: None, flow: FlowMode::Off },
+    View { name: "sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
+    View { name: "sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
     // Day and night on, the sun held (docs/light-weather-water.md): noon
     // prices the real-sky path against the lit-mode views above; the rest
     // are for looks at sunset.
-    View { name: "day-globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((6.0, 60.0)) },
-    View { name: "noon-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((60.0, 150.0)) },
-    View { name: "dusk-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((4.0, 30.0)) },
-    View { name: "dusk-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((2.0, 150.0)) },
-    View { name: "afterglow-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((-1.0, 150.0)) },
-    View { name: "noon-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((50.0, 180.0)) },
-    View { name: "dusk-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((3.0, 0.0)) },
+    View { name: "day-globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((6.0, 60.0)), flow: FlowMode::Off },
+    View { name: "noon-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((60.0, 150.0)), flow: FlowMode::Off },
+    View { name: "dusk-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((4.0, 30.0)), flow: FlowMode::Off },
+    View { name: "dusk-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((2.0, 150.0)), flow: FlowMode::Off },
+    View { name: "afterglow-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((-1.0, 150.0)), flow: FlowMode::Off },
+    View { name: "noon-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((50.0, 180.0)), flow: FlowMode::Off },
+    View { name: "dusk-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((3.0, 0.0)), flow: FlowMode::Off },
+    // Stand-ins (DESIGN item 30): forest canopy (the crown tile), and wind
+    // and current streaks, priced against the same views without them.
+    View { name: "wind-globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Wind },
+    View { name: "wind-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Wind },
+    View { name: "forest-38km", site: Site::Green, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
+    View { name: "forest-lowest", site: Site::Green, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off },
+    View { name: "currents-sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Currents },
 ];
 
 #[derive(Default)]
@@ -172,7 +184,7 @@ pub(crate) struct State {
     phase: Phase,
     view: usize,
     /// (pitch, yaw) of each site, found once.
-    sites: Option<[(f32, f32); 3]>,
+    sites: Option<[(f32, f32); 4]>,
     frame_ms: Vec<f32>,
     /// GPU (and CPU) ms per pass, one sample per new measurement.
     passes: BTreeMap<String, Vec<f64>>,
@@ -185,6 +197,7 @@ fn site_index(s: Site) -> usize {
         Site::Home => 0,
         Site::Rugged => 1,
         Site::Sea => 2,
+        Site::Green => 3,
     }
 }
 
@@ -195,10 +208,11 @@ fn aim(d: Vec3) -> (f32, f32) {
 
 /// The sites, from the world's elevations: the highest land, and the sea
 /// cell farthest from any land (sampled, so it costs a few ms once).
-fn find_sites(globe: &crate::globe::Globe) -> Option<[(f32, f32); 3]> {
+fn find_sites(globe: &crate::globe::Globe) -> Option<[(f32, f32); 4]> {
     let t = &globe.topology;
     let n = t.len().min(globe.elevation.len());
-    if n == 0 {
+    // The green site needs the shown colours (sent with every terrain frame).
+    if n == 0 || globe.terrain_colors.len() < n {
         return None;
     }
     let sea = globe.sea_level;
@@ -215,7 +229,25 @@ fn find_sites(globe: &crate::globe::Globe) -> Option<[(f32, f32); 3]> {
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(high, |(i, _)| i);
-    Some([(crate::camera::HOME_PITCH, 0.0), aim(dir(high)), aim(dir(far))])
+    // Greenest country: green over the mean of red and blue in the shown
+    // colour, summed over a cell and two rings of neighbours, all land (so
+    // not a green sliver of coast, where the view would look out to sea).
+    let green = |i: usize| match globe.terrain_colors.get(i) {
+        Some(c) if globe.elevation[i] > sea => c[1] - 0.5 * (c[0] + c[2]),
+        _ => f32::NEG_INFINITY,
+    };
+    let country = |i: usize| {
+        let mut sum = green(i);
+        for &j in t.neighbors(i) {
+            sum += green(j as usize);
+            for &k in t.neighbors(j as usize) {
+                sum += green(k as usize);
+            }
+        }
+        sum
+    };
+    let lush = (0..n).filter(|&i| globe.elevation[i] > sea).max_by(|&a, &b| country(a).total_cmp(&country(b))).unwrap_or(high);
+    Some([(crate::camera::HOME_PITCH, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush))])
 }
 
 fn percentile(sorted: &[f32], p: f32) -> f32 {
@@ -238,6 +270,7 @@ pub(crate) fn run(
     mut day: ResMut<DayNight>,
     mut ui_state: ResMut<crate::ui::UiState>,
     camera: Query<&Transform, With<Camera3d>>,
+    mut flow: ResMut<crate::effects::FlowField>,
     drawn: Query<(&Mesh3d, &ViewVisibility, Has<crate::nearfield::NearMesh>, Has<crate::patchview::OverlayMesh>, Has<crate::patchview::PatchMesh>)>,
     mut state: Local<State>,
 ) {
@@ -288,6 +321,9 @@ pub(crate) fn run(
             day.on = false;
             day.fixed = None;
         }
+    }
+    if flow.mode != view.flow {
+        flow.mode = view.flow;
     }
     // Hold the camera on the view (a pan turns it steadily).
     orbit.spin = false;
@@ -364,7 +400,7 @@ pub(crate) fn run(
 
 /// Move the camera to a view's site (changing site drops any focus patch:
 /// the trigger follows the camera).
-fn enter(view: &View, sites: &[(f32, f32); 3], orbit: &mut Orbit) {
+fn enter(view: &View, sites: &[(f32, f32); 4], orbit: &mut Orbit) {
     let (pitch, yaw) = sites[site_index(view.site)];
     orbit.pitch = pitch;
     orbit.yaw = yaw;
