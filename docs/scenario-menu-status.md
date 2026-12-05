@@ -1,5 +1,7 @@
 # Scenario menu: status
 
+> **Now (2026-12-05):** Archived: DESIGN 25 and 26 are done and in master (5267f89, 3b477d7). Its decisions for review are listed in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+
 DESIGN item 26 (save and load scenarios, a scenario menu), with the two
 owner rules added to it on 2026-12-05: biospheres fold into scenarios
 (`docs/biospheres.md`, "Folding into scenarios"), and no key throws the

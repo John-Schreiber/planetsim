@@ -1,5 +1,7 @@
 # UI review: hierarchy, menus and window chrome
 
+> **Now (2026-12-05):** Done: the review and all six build steps are in master (to 1bcc3d7). The five owner decisions were built with their defaults (U1–U5 in the roadmap). See the [roadmap](roadmap.md) for order and open decisions.
+
 DESIGN item 27, for the owner, 2026-12-05. A review of every panel and
 overlay in the viewer, then a proposed layout, menu and window chrome.
 Nothing here is built yet. The decisions at the end need your call before

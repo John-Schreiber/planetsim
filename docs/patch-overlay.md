@@ -1,5 +1,7 @@
 # Focus patch as an overlay on the near field
 
+> **Now (2026-12-05):** Partly done: steps 1–2 are in master (5651515, 711dda9). Step 3, retiring the old patch mesh, is queued. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status (2026-12-05): approved by the owner 2026-12-03.
 
 | Step | State |

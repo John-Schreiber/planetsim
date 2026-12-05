@@ -1,5 +1,7 @@
 # Overnight and daytime work, 2026-12-02 (planetsim-24)
 
+> **Now (2026-12-05):** Archived: a report from one night. Its decisions are settled or listed in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+
 ## Start here
 
 **State.** Item 1 (impacts kill life) is on master (1168d3d). Patches

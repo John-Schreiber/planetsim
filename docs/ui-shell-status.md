@@ -1,5 +1,7 @@
 # UI shell: status (branch `ui-shell`, planetsim-6e)
 
+> **Now (2026-12-05):** Partly done: steps 1–6 are in master. The leftovers are the feature queue's item 2. See the [roadmap](roadmap.md) for order and open decisions.
+
 Work list from planetsim-43, 2026-12-05, in order:
 
 1. README key tables generated from `app/assets/controls.toml`.

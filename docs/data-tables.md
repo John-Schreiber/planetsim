@@ -1,5 +1,7 @@
 # Plan: move content tables out of Rust and into data
 
+> **Now (2026-12-05):** Partly done: steps A–G are in master. H and I are open (roadmap decision V1). See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: plan approved 2026-12-04; the owner took every recommendation
 (see the end).
 

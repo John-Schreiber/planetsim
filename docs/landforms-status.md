@@ -1,5 +1,7 @@
 # Tectonic landforms: status (2026-12-03)
 
+> **Now (2026-12-05):** Partly done: B and C are in master. Part A (proxy), A4, C1 feedback and D are open. Strike-slip is on hold. See the [roadmap](roadmap.md) for order and open decisions.
+
 Branch `landforms` (from master 16c6cb0), worktree
 `.claude/worktrees/landforms`. It builds Parts B and C of
 `docs/tectonic-landforms.md`. Part A is skipped on purpose, because it

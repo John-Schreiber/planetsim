@@ -1,5 +1,7 @@
 # planetsim-73: what's done and what's left (2026-12-04)
 
+> **Now (2026-12-05):** Archived: a wind-up note. Biospheres are done; the open fire items are in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+
 Wind-up note at the owner's request. Branch `biospheres`, off interact 92a0e4a.
 
 ## Done on this branch: data-tables step G (starting biospheres)

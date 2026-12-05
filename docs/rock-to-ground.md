@@ -1,5 +1,7 @@
 # Plan: from rock layers to ground you believe
 
+> **Now (2026-12-05):** Partly done: phases 1–5 and 7 are in master (the "none of it in master yet" below is history). Phase 6 is partly done. Phase 8 waits for tier 1. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status (2026-12-03): phases 1–5 and 7 are built. Phase 3 is in the viewer,
 by planetsim-24, on `interact`; the rest is on branch `rock`, all of it
 merged into `interact` (b095e09), none of it in `master` yet. Phases 6 and 8

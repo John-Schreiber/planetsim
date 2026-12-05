@@ -1,5 +1,7 @@
 # Rendering and level of detail: alternatives, including voxels
 
+> **Now (2026-12-05):** Done (analysis). It feeds fractal LOD, rock to ground and the tier 1 record (DESIGN 13a). See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: analysis only, no code yet (2026-12-01). It sits alongside
 `docs/mesh-and-tectonics.md`, which covers the simulation mesh. This document
 covers what the player sees, and which data structures would make the

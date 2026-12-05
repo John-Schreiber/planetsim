@@ -1,5 +1,7 @@
 # Crate split and build times
 
+> **Now (2026-12-05):** Partly done: the cache decisions are built. The first split, codegen units and remote builds are open. See the [roadmap](roadmap.md) for order and open decisions.
+
 Decisions from 2026-12-04 on build times, caching and remote builds, and
 the standing plan to split the workspace into more crates.
 

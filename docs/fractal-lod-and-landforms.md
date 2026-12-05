@@ -1,5 +1,7 @@
 # Fractal level of detail, with landforms from rock and tectonics
 
+> **Now (2026-12-05):** Open: plan only. It is DESIGN 31's route; its open decisions are L1–L2 in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+
 Status: plan only, no code (2026-12-02). Owner decisions are at the end.
 It joins three earlier plans into one path from the globe down to the focus
 patch:

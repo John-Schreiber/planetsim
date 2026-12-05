@@ -1,5 +1,7 @@
 # Procedural evolution
 
+> **Now (2026-12-05):** Partly done: phase 1 is in master (1817f0c, 2fccf25). Phases 2–4 are queued under DESIGN 3. See the [roadmap](roadmap.md) for order and open decisions.
+
 The owner, 2026-12-04: "I want evolution to be fully procedural"; "rules
 should make sense, but not be too limiting"; it should "allow combinations
 that make sense by the rules and the sim, but don't/didn't happen on

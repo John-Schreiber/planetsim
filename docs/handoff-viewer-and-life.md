@@ -1,5 +1,7 @@
 # Handover: viewer motion, GPU path, life visuals, map (paused 2026-12-01)
 
+> **Now (2026-12-05):** Archived: a handover from 2026-12-01. Interactivity, picking and the Luau host have since been built. Its leftovers are in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+
 Where the viewer and "life-centred play" work stands, and how to pick it
 up. All of it is committed on `master` (commits `c235a15` … `e78a7a3`).
 
