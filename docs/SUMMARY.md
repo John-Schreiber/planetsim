@@ -17,6 +17,7 @@
 - [Procedural vegetation](procedural-vegetation.md)
 - [Life expansion](life-expansion.md)
 - [Procedural evolution](procedural-evolution.md)
+- [Early Earth: crust, air and first life](early-earth.md)
 - [Aurora](aurora.md)
 - [Sea and sky](sea-and-sky.md)
 - [Optimization](optimization-plan.md)
