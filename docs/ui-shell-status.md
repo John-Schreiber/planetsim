@@ -31,6 +31,17 @@ the keys. Focus (C) flies to the inspected place (`inspect::Inspecting`)
 at `focus_altitude`, standing back so the place sits mid-screen under the
 automatic tilt (`view_of`; test `focus_puts_the_place_mid_screen`).
 
+### 3a. The menu bar
+
+`menus.rs` and `assets/menus.toml`: a bar at the top (Planet, Time, View,
+Tools, Life, Knobs, Help) whose items are action ids. Labels and keys come
+from `controls.toml`. A click presses the action for one frame
+(`keys::press`, made live in `First` by `advance_presses`), so the systems
+that answer the key answer the menu. A test checks every action is in a
+menu or in `not_in_menus`. `PLANETSIM_MENU=<title>` opens a menu at start.
+The knobs have no keys now (decision 9). Save scenario, Restart and New
+seed are actions too, with no keys.
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -65,9 +76,31 @@ Each: the choice, why, how to reverse it.
    still follow the heading, not the roll. Home levels it. Reverse: the
    `roll_*` rows and the `Quat::from_axis_angle` line in `orbit_camera`.
 8. **Auto-spin pauses during a flight**, so the flight can arrive.
+9. **Knobs have no keys** (the review's default for owner decision 1):
+   the Knobs menu raises and lowers each one; the panel with typed values
+   comes later in step 3. The keys are a setting: put
+   `keys = ["Alt+KeyR"]` (etc.) back on the `knob_*` rows in
+   `controls.toml`.
+10. **A menu bar, no command palette yet** (default for owner decision
+    2). A palette could read the same `menus()`.
+11. **A Time menu** (pause, slower, faster) until the time controls move
+    onto the bar as buttons (review step 2); the review's menu list has
+    none. Reverse: drop it from `menus.toml` (and the test asks where
+    those actions went).
+12. **Tools from the menu go on the right mouse button**, not used: the
+    pointer is on the menu, not the globe (the review's palette works
+    this way).
+13. **Quick load from the menu asks "Discard the current world?"** like
+    any other open; the key keeps its double tap.
+14. **A menu press is a one-frame key press** for every system, including
+    `held` (a raise from the menu would be one stroke, but tools only
+    select from the menu).
 
 ## Checks
 
-- `cargo test -p app --features dev` (22 tests), lint with no new warnings,
-  a `PLANETSIM_DEMO` run (no panic). Focus, views and roll have not been
+- `cargo test -p app --features dev` (24 tests), lint with no new warnings,
+  `PLANETSIM_DEMO` runs (no panic). Focus, views and roll have not been
   tried by hand.
+- Menu bar: a 2400×1350 demo shot with `PLANETSIM_MENU=knobs` shows the
+  bar over the time bar and the open Knobs menu over the milestones.
+  Clicking items has not been tried by hand.

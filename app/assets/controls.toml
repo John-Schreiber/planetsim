@@ -288,51 +288,52 @@ label = "tool on right-click (Shift: back)"
 help = "tool on right-click"
 
 # ------------------------------------------------------------------ knobs
-# Behind Alt, so W A R S are free for moving (docs/ui-review.md).
+# No keys by default (docs/ui-review.md, decision 1): the Knobs menu and
+# panel change them. To have keys again, e.g. keys = ["Alt+KeyR"].
 [[key]]
 action = "knob_rotation"
 section = "planet"
-keys = ["Alt+KeyR"]
+keys = []
 label = "day length (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_co2"
-keys = ["Alt+KeyC"]
+keys = []
 label = "CO2 (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_obliquity"
-keys = ["Alt+KeyT"]
+keys = []
 label = "axial tilt (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_solar"
-keys = ["Alt+KeyS"]
+keys = []
 label = "sunlight (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_plumes"
-keys = ["Alt+KeyP"]
+keys = []
 label = "plume rate (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_ocean"
-keys = ["Alt+KeyW"]
+keys = []
 label = "ocean water (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_impacts"
-keys = ["Alt+KeyB"]
+keys = []
 label = "bombardment (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_vigor"
-keys = ["Alt+KeyV"]
+keys = []
 label = "mantle vigour (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_n2"
-keys = ["Alt+KeyN"]
+keys = []
 label = "nitrogen, air pressure (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
@@ -359,6 +360,11 @@ section = "files"
 keys = ["F3"]
 label = "scenario menu"
 help = "scenarios"
+[[key]]
+action = "save_scenario"
+keys = []
+label = "save scenario…"
+help = ""
 [[key]]
 action = "quick_save"
 keys = ["F5"]

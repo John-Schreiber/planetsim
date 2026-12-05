@@ -393,6 +393,24 @@ fn menu_keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut files: ResMut<Files>, l
         let on = !files.menu;
         open_menu(&mut files, on);
     }
+    // Menu-bar items (no keys: they discard the world, or open the form).
+    if just(A::SaveScenario, &keys) {
+        open_menu(&mut files, false);
+        files.form = Some(Form::default());
+    }
+    if just(A::Restart, &keys) {
+        ask(&mut files, Discard::Restart(false));
+    }
+    if just(A::NewSeed, &keys) {
+        ask(&mut files, Discard::Restart(true));
+    }
+    // From the menu, quick load asks like any other open; the key takes
+    // a double tap instead.
+    if crate::keys::from_menu(A::QuickLoad) {
+        let quick = repo_dir("saves").join(format!("quick.{}", sim::snapshot::EXTENSION));
+        ask(&mut files, Discard::Open(Start::Load(quick), "the quick save".into()));
+        crate::keys::consume(A::QuickLoad, &mut keys);
+    }
     if just(A::Close, &keys) && (files.confirm.is_some() || files.menu) {
         if files.confirm.is_some() {
             files.confirm = None;

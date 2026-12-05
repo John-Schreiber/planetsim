@@ -180,7 +180,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     };
 
     // Time bar, top centre.
-    window("time", Dock::Top, 0, 700.0, "", &|p| {
+    window("time", Dock::Top, 1, 700.0, "", &|p| {
         p.spawn(body(Body::TimeBar));
     });
 

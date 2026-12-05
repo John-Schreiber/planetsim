@@ -144,15 +144,15 @@ The tables below are generated from that file (a test checks them).
 <!-- keys: planet -->
 | Key | Action |
 |-----|--------|
-| Alt+R | day length (Shift lowers) |
-| Alt+C | CO2 (Shift lowers) |
-| Alt+T | axial tilt (Shift lowers) |
-| Alt+S | sunlight (Shift lowers) |
-| Alt+P | plume rate (Shift lowers) |
-| Alt+W | ocean water (Shift lowers) |
-| Alt+B | bombardment (Shift lowers) |
-| Alt+V | mantle vigour (Shift lowers) |
-| Alt+N | nitrogen, air pressure (Shift lowers) |
+| menu | day length (Shift lowers) |
+| menu | CO2 (Shift lowers) |
+| menu | axial tilt (Shift lowers) |
+| menu | sunlight (Shift lowers) |
+| menu | plume rate (Shift lowers) |
+| menu | ocean water (Shift lowers) |
+| menu | bombardment (Shift lowers) |
+| menu | mantle vigour (Shift lowers) |
+| menu | nitrogen, air pressure (Shift lowers) |
 | K | knobs panel |
 <!-- end keys -->
 
@@ -199,6 +199,7 @@ refused in thin air.
 | Key | Action |
 |-----|--------|
 | F3 | scenario menu |
+| menu | save scenario… |
 | F5 | quick save (Shift: a new named save) |
 | F9 | quick load (press twice) |
 | menu | restart this seed, same knobs |

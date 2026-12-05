@@ -1,0 +1,96 @@
+# The menu bar (docs/ui-review.md, "Menus"). Read by app/src/menus.rs.
+#
+# Each [[menu]] has a title and items. An item is an action id from
+# controls.toml (its label and key come from there), "-" for a separator,
+# or a table { action, shift, label }: `shift = true` runs the action's
+# Shift variant (lowering a knob, a comet), and `label` replaces the
+# table's label.
+#
+# A menu item does what the key does, on the next frame. Tool items put
+# the tool on the right mouse button instead of using it, since the
+# pointer is on the menu, not the globe.
+#
+# Every action is in a menu or in `not_in_menus` (a test checks):
+# those are held keys or work only as keys.
+
+not_in_menus = [
+    "move_forward", "move_left", "move_back", "move_right",
+    "altitude_up", "altitude_down", "roll_left", "roll_right",
+    "close", "open_scenario",
+]
+
+[[menu]]
+title = "Planet"
+items = [
+    "scenarios", "save_scenario", "-",
+    "quick_save", { action = "quick_save", shift = true, label = "new named save" }, "quick_load", "-",
+    "restart", "new_seed",
+]
+
+[[menu]]
+title = "Time"
+items = ["pause", "slower", "faster"]
+
+[[menu]]
+title = "View"
+items = [
+    "layer_terrain", "layer_precipitation", "layer_temperature", "layer_plates",
+    "layer_fertility", "layer_life", "layer_coast", "-",
+    "map", { action = "map", shift = true, label = "relief on the map" }, "relief_down", "relief_up", "-",
+    "day_night", "flow", "animals", "-",
+    "spin", "home_view", "focus", "-",
+    "view_1", "view_2", "view_3", "view_4",
+    { action = "view_1", shift = true, label = "store this view as 1" },
+    { action = "view_2", shift = true, label = "store this view as 2" },
+    { action = "view_3", shift = true, label = "store this view as 3" },
+    { action = "view_4", shift = true, label = "store this view as 4" }, "-",
+    "fullscreen",
+]
+
+[[menu]]
+title = "Tools"
+items = [
+    { action = "impact", label = "impact" },
+    { action = "impact", shift = true, label = "comet" },
+    { action = "shower", label = "meteor shower" },
+    { action = "raise", label = "raise ground" },
+    { action = "raise", shift = true, label = "lower ground" },
+    { action = "plume", label = "hotspot plume" },
+    { action = "cull", label = "cull life" },
+    { action = "ignite", label = "set land alight" },
+    { action = "carry", label = "carry life" },
+    { action = "carry", shift = true, label = "drop carried life" }, "-",
+    "brush_smaller", "brush_larger", "next_tool",
+]
+
+[[menu]]
+title = "Life"
+items = ["tree", "search"]
+
+[[menu]]
+title = "Knobs"
+items = [
+    "knobs_panel", "-",
+    { action = "knob_rotation", label = "day length up" },
+    { action = "knob_rotation", shift = true, label = "day length down" },
+    { action = "knob_co2", label = "CO2 up" },
+    { action = "knob_co2", shift = true, label = "CO2 down" },
+    { action = "knob_obliquity", label = "axial tilt up" },
+    { action = "knob_obliquity", shift = true, label = "axial tilt down" },
+    { action = "knob_solar", label = "sunlight up" },
+    { action = "knob_solar", shift = true, label = "sunlight down" },
+    { action = "knob_plumes", label = "plume rate up" },
+    { action = "knob_plumes", shift = true, label = "plume rate down" },
+    { action = "knob_ocean", label = "ocean water up" },
+    { action = "knob_ocean", shift = true, label = "ocean water down" },
+    { action = "knob_impacts", label = "bombardment up" },
+    { action = "knob_impacts", shift = true, label = "bombardment down" },
+    { action = "knob_vigor", label = "mantle vigour up" },
+    { action = "knob_vigor", shift = true, label = "mantle vigour down" },
+    { action = "knob_n2", label = "nitrogen up" },
+    { action = "knob_n2", shift = true, label = "nitrogen down" },
+]
+
+[[menu]]
+title = "Help"
+items = ["help"]
