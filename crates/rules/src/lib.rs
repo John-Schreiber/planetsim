@@ -70,6 +70,17 @@ pub struct Milestone {
     pub myr: f64,
 }
 
+/// A trait's first appearance on a world, for `rules.discovery`.
+#[derive(Clone, Debug, Default)]
+pub struct Discovery {
+    pub slug: String,
+    pub name: String,
+    /// Made for this world by `rules.traits`.
+    pub generated: bool,
+    /// When, Myr.
+    pub myr: f64,
+}
+
 pub struct Rules {
     lua: Lua,
     dir: PathBuf,
@@ -159,6 +170,52 @@ impl Rules {
     pub fn income(&self, w: &World) -> f64 {
         let Some(f) = self.rules().and_then(|r| r.get::<Function>("income").ok()) else { return 0.0 };
         let Ok(t) = self.world_table(w) else { return 0.0 };
+        number(f.call::<Value>(t)).max(0.0)
+    }
+
+    /// Call `rules.<name>(ctx)` once, for rare events like making a world:
+    /// `ctx` is any serialisable context, given a `ctx.random()` that draws
+    /// 0–1 from `seed` (so the same world always gets the same answer;
+    /// Luau's own `math.random` is not seeded by the world). The result
+    /// is deserialised into `T`. `Ok(None)` when the rules don't define
+    /// `name`; `Err` says what went wrong in the script or its result.
+    pub fn generate<C: serde::Serialize, T: serde::de::DeserializeOwned>(&self, name: &str, ctx: &C, seed: u64) -> Result<Option<T>, String> {
+        use mlua::LuaSerdeExt;
+        let Some(f) = self.rules().and_then(|r| r.get::<Function>(name).ok()) else { return Ok(None) };
+        let options = mlua::serde::SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false);
+        let value = self.lua.to_value_with(ctx, options).map_err(|e| format!("rules.{name}: context: {e}"))?;
+        let Value::Table(t) = value else { return Err(format!("rules.{name}: context must be a table")) };
+        let state = std::cell::Cell::new(seed ^ 0x9e37_79b9_7f4a_7c15);
+        let random = self
+            .lua
+            .create_function(move |_, ()| {
+                // splitmix64
+                let mut z = state.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+                state.set(z);
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                z ^= z >> 31;
+                Ok((z >> 11) as f64 / (1u64 << 53) as f64)
+            })
+            .map_err(|e| e.to_string())?;
+        t.set("random", random).map_err(|e| e.to_string())?;
+        let out: Value = f.call(t).map_err(|e| format!("rules.{name}: {e}"))?;
+        if out.is_nil() {
+            return Ok(None);
+        }
+        let options = mlua::serde::DeserializeOptions::new().deny_unsupported_types(false);
+        self.lua.from_value_with(out, options).map(Some).map_err(|e| format!("rules.{name}: result: {e}"))
+    }
+
+    /// Credits for a trait's first appearance (`rules.discovery`; 0 when
+    /// the rules don't define it).
+    pub fn discovery(&self, d: &Discovery) -> f64 {
+        let Some(f) = self.rules().and_then(|r| r.get::<Function>("discovery").ok()) else { return 0.0 };
+        let Ok(t) = self.lua.create_table() else { return 0.0 };
+        let _ = t.set("slug", d.slug.as_str());
+        let _ = t.set("name", d.name.as_str());
+        let _ = t.set("generated", d.generated);
+        let _ = t.set("myr", d.myr);
         number(f.call::<Value>(t)).max(0.0)
     }
 
@@ -257,6 +314,43 @@ mod tests {
         assert_eq!(r.cost(&fire, &World { o2_bar: 0.1, ..lush }), None, "too little oxygen to burn");
         let c = r.cost(&fire, &lush).unwrap();
         assert!(c > 20.0 && c < 100.0, "{c}");
+    }
+
+    /// The shipped `rules.traits` makes rows the sim accepts as they are:
+    /// adaptive, without hooks, and paying for themselves; the same seed
+    /// makes the same rows. Across seeds and climates.
+    #[test]
+    fn shipped_world_traits_pass_the_sim_checks() {
+        use sim::traits::{LifeContext, TraitName, TraitRow, WorldAtBirth, authored, check_generated, resolve};
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        let mut made = 0;
+        for seed in 0..40u64 {
+            let ctx = LifeContext {
+                seed,
+                count: 6,
+                world: WorldAtBirth { temperature_c: -10.0 + seed as f64, o2_bar: if seed % 3 == 0 { 0.0 } else { 0.21 }, co2_ppm: 280.0, land: 0.3, biosphere: if seed % 2 == 0 { "modern".into() } else { "primordial".into() } },
+                traits: authored().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone() }).collect(),
+            };
+            let rows: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().expect("rules.traits is defined");
+            let again: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().unwrap();
+            assert_eq!(format!("{rows:?}"), format!("{again:?}"), "seed {seed}: not deterministic");
+            assert!(!rows.is_empty() && rows.len() <= 6, "seed {seed}: {} rows", rows.len());
+            let mut known: Vec<String> = ctx.traits.iter().map(|t| t.slug.clone()).collect();
+            for row in &rows {
+                assert!(!known.contains(&row.slug), "seed {seed}: slug {} repeats", row.slug);
+                known.push(row.slug.clone());
+                let names: Vec<&str> = known.iter().map(|s| s.as_str()).collect();
+                let mut spec = resolve(row, &names).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+                let note = check_generated(&mut spec, 0.15).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+                assert_eq!(note, None, "seed {seed}: the script should price its rows itself");
+                made += 1;
+            }
+        }
+        assert!(made > 150, "{made}");
+        // Discoveries pay, a world's own traits more.
+        let own = Discovery { slug: "w_x".into(), name: "x".into(), generated: true, myr: 1.0 };
+        assert!(r.discovery(&own) > r.discovery(&Discovery { generated: false, ..own.clone() }));
     }
 
     #[test]

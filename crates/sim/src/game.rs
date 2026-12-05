@@ -14,6 +14,8 @@ pub struct Ledger {
     pub spent: f64,
     /// Milestones already paid for (count of `life.milestones` seen).
     pub milestones_paid: u32,
+    /// Traits whose first appearance has been paid for (`rules.discovery`).
+    pub discoveries_paid: crate::traits::Mask,
     /// Latest entries, oldest first.
     pub entries: Vec<Entry>,
 }
@@ -28,7 +30,7 @@ pub struct Entry {
 
 impl Default for Ledger {
     fn default() -> Self {
-        Ledger { credits: START_CREDITS, earned: 0.0, spent: 0.0, milestones_paid: 0, entries: Vec::new() }
+        Ledger { credits: START_CREDITS, earned: 0.0, spent: 0.0, milestones_paid: 0, discoveries_paid: 0, entries: Vec::new() }
     }
 }
 

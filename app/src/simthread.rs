@@ -189,7 +189,48 @@ fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<Str
         }
         world.ledger.milestones_paid += 1;
     }
+    // First appearances of any trait (`rules.discovery`), in table order.
+    let new = world.life.discovered & !world.ledger.discoveries_paid;
+    if new != 0 {
+        let myr = world.time_yr / 1e6;
+        for k in 0..world.life.table().len() {
+            if new & sim::traits::bit(k) == 0 {
+                continue;
+            }
+            let spec = world.life.spec(k);
+            let d = rules::Discovery { slug: spec.slug.clone(), name: spec.name.clone(), generated: spec.generated, myr };
+            let pay = rules.discovery(&d);
+            if pay > 0.0 {
+                let what = format!("first {}", spec.name);
+                world.ledger.reward(myr, pay, &what);
+                notes.push(format!("{what}: +{pay:.0} credits"));
+            }
+        }
+        world.ledger.discoveries_paid |= new;
+    }
     (rate, notes)
+}
+
+/// How many traits the rules make for a new world.
+const WORLD_TRAITS: u32 = 6;
+
+/// Give a newly made world its own traits (`rules.traits` in
+/// rules/life.luau), once. Saves already carry theirs, so this is never
+/// called on a loaded world. Returns notes for the player.
+fn new_life(world: &mut World, rules: &rules::Rules) -> Vec<String> {
+    let ctx = world.life_context(WORLD_TRAITS);
+    match rules.generate::<_, Vec<sim::traits::TraitRow>>("traits", &ctx, world.seed as u64 ^ 0x7ea1_7500) {
+        Ok(None) => Vec::new(),
+        Ok(Some(rows)) => {
+            let mut notes = world.add_generated_traits(&rows);
+            let made: Vec<String> = world.life.generated.iter().map(|t| t.name.clone()).collect();
+            if !made.is_empty() {
+                notes.insert(0, format!("this world's own traits: {}", made.join(", ")));
+            }
+            notes
+        }
+        Err(e) => vec![format!("rules: {e}")],
+    }
 }
 
 /// Scenario folders (those with a manifest), sorted by name.
@@ -450,6 +491,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             notices.remove(0);
         }
     };
+    // The game's rules (rules/*.luau), reloaded when a file changes. Loaded
+    // first: a new world asks them for its own traits.
+    let mut rules = rules::Rules::load(repo_dir("rules"));
     let (mut world, note) = match open(&start) {
         Ok(w) => w,
         Err(e) => {
@@ -466,8 +510,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     }
     let mut seed = world.seed;
     let mut scenario_index = 0usize;
-    // The game's rules (rules/*.luau), reloaded when a file changes.
-    let mut rules = rules::Rules::load(repo_dir("rules"));
+    if !matches!(start, Start::Load(_)) {
+        for n in new_life(&mut world, &rules) {
+            notify(&mut notices, n);
+        }
+    }
     let mut rules_clock = Instant::now();
     let mut refusal: Option<String> = None;
     let mut income_myr = 0.0f64;
@@ -560,6 +607,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 seed = seed.wrapping_add(1);
                             }
                             world = fresh_world(world.mesh.level, seed, world.params.clone());
+                            for n in new_life(&mut world, &rules) {
+                                notify(&mut notices, n);
+                            }
                             (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
                         Command::Strike(pos, d, comet, true) => world.strike(pos, d, comet),
@@ -727,6 +777,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 match open(&start) {
                                     Ok((w, note)) => {
                                         world = w;
+                                        if !matches!(start, Start::Load(_)) {
+                                            for n in new_life(&mut world, &rules) {
+                                                notify(&mut notices, n);
+                                            }
+                                        }
                                         seed = world.seed;
                                         (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                                         notify(&mut notices, note);
@@ -742,6 +797,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             params.climate = sim::climate::ClimateParams::default();
                             seed = seed.wrapping_add(1);
                             world = fresh_world(world.mesh.level, seed, params);
+                            for n in new_life(&mut world, &rules) {
+                                notify(&mut notices, n);
+                            }
                             (generation, forecast, history) = (generation + 1, None, vec![world.probe()]);
                         }
                     }

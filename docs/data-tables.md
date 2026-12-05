@@ -179,7 +179,10 @@ fractions per rock. Check whether they can be derived from
 `rocks.toml` (`grain`, `comp`) now that composition exists; if so, derive
 and delete, otherwise add the columns to `rocks.toml`.
 
-### Not now: the innovation tree (`traits.rs:257`)
+### Done later: the innovation tree (`traits.rs:257`)
+
+*Moved to `crates/sim/data/traits.toml` on branch `life` (2026-12-04),
+bit for bit on two reference runs; see docs/life-expansion.md.*
 
 `TREE` is already data in Rust syntax, built from vocabularies. A TOML
 copy would work, but its gates and pressure formulas use many types and

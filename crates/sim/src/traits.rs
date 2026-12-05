@@ -968,6 +968,38 @@ pub fn index(slug: &str) -> Option<usize> {
 
 // ------------------------------------------------------- generated traits
 
+/// What the Luau rules see when they make a world's traits
+/// (`rules.traits(ctx)` in rules/life.luau). Plain data: the sim runs no
+/// script; the app passes this to the rules and the rows back to
+/// `Evolution::add_generated`.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct LifeContext {
+    pub seed: u64,
+    /// How many traits to make (a suggestion).
+    pub count: u32,
+    pub world: WorldAtBirth,
+    /// The table so far, so rows can require its traits.
+    pub traits: Vec<TraitName>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct WorldAtBirth {
+    pub temperature_c: f64,
+    pub o2_bar: f64,
+    pub co2_ppm: f64,
+    /// Land share of the surface.
+    pub land: f64,
+    /// The starting biosphere's key (`biospheres.toml`: "lifeless",
+    /// "primordial", "modern" …).
+    pub biosphere: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct TraitName {
+    pub slug: String,
+    pub name: String,
+}
+
 /// What a generated trait gives, for its price: the helpful size of each
 /// channel (a signal-scaled capacity term counts half, since the signal
 /// is rarely 1 everywhere; size counts a quarter per order of magnitude).

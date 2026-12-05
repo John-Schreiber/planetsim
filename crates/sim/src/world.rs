@@ -450,6 +450,8 @@ impl World {
             let env = environment!(world, &vent, &plumes, &omega);
             world.life.seed(&ep, &env);
         }
+        // The founders' traits were never "discovered" here: no reward.
+        world.ledger.discoveries_paid = world.life.discovered;
         world.apply_life();
         world.update_climate((spinup / 4).max(1));
         world.update_fertility();
@@ -1151,6 +1153,30 @@ impl World {
             elevation[i] += tp.isostatic_elevation(after_t, cont[i], sea) - before;
             thick[i] = after_t;
         }
+    }
+
+    /// What the rules see when making this world's own traits.
+    pub fn life_context(&self, count: u32) -> crate::traits::LifeContext {
+        use crate::traits::{LifeContext, TraitName, WorldAtBirth};
+        LifeContext {
+            seed: self.seed as u64,
+            count,
+            world: WorldAtBirth {
+                temperature_c: self.climate.global_mean_c,
+                o2_bar: self.params.climate.o2_bar.get(),
+                co2_ppm: self.params.climate.co2_ppm(),
+                land: self.stats().land_fraction,
+                biosphere: crate::biospheres::by_start(self.params.evolution.start).key.clone(),
+            },
+            traits: self.life.table().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone() }).collect(),
+        }
+    }
+
+    /// Add traits the rules made for this world (once, when it is made);
+    /// returns notes on rows refused or repriced (`Evolution::add_generated`).
+    pub fn add_generated_traits(&mut self, rows: &[crate::traits::TraitRow]) -> Vec<String> {
+        let p = self.params.evolution.clone();
+        self.life.add_generated(&p, rows)
     }
 
     pub fn stats(&self) -> Stats {

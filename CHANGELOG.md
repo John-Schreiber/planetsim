@@ -3,6 +3,25 @@
 What changed for someone playing or working on planetsim, newest first.
 Commit messages carry the detail; design and plans are in `docs/`.
 
+## 2026-12-04 (evening, branch `life`, not merged)
+
+- **Far more evolution** (81): traits are data (`crates/sim/data/traits.toml`),
+  and 57 new ones join the 24 landmarks: nitrogen fixation, sulfur and
+  sulfate microbes, glass and chalk shells, root fungi, lichens,
+  carbon-concentrating leaves, succulents, needles, thick bark, fire-opened
+  seeds, flowers, fruit, grass, toxins, kelp, reefs, filter feeders, living
+  light, schooling, jointed armour, backbones, lungs, shelled eggs, fur and
+  feathers, metamorphosis, venom, camouflage, migration, fermenting guts
+  (methane), parasites, immunity, castes, farming, metalwork, writing,
+  medicine. Nine new milestones with bonuses. *Sim change:* every seed's
+  history changes; worlds end about 0–20 % richer in biomass.
+- **Each world grows traits of its own** (81): `rules/life.luau` makes about
+  six per new planet ("gloom night eyes", "starveling iron-gathering
+  molecules"); the sim refuses any that don't answer their pressure or don't
+  pay for themselves. Each first appearance of a trait pays credits
+  (`rules.discovery`). Try `cargo run --profile fast -p rules --example
+  world_life -- 5 1 300`.
+
 ## 2026-12-04 (overnight, unattended)
 
 Merged from five sessions. **Needs your judgement:** two simulation

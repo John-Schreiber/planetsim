@@ -692,7 +692,25 @@ demand trait versus an N:P ratio).
 
 ### Planned: data-driven traits
 
-*Status: step 1 built on 2026-12-01 (`traits.rs`). Prerequisites, upkeep, transfer, the rank founded, pressure (gate plus weighted signals), effects on gain, transfer pigment, jumps and milestones are all data. Effects moved to data as well: each innovation lists `Effect`s (`traits.rs`), and `capacity()`, `feedbacks()` and `transfer()` check effects, not innovation names (13 effects; oxygenic, methane, wood and wood-eating are hooks). Still coded by name: `describe()` (to be replaced by bestiary text fragments). The starting biospheres moved to `data/biospheres.toml` (data-tables step G). The rewrite reproduced three reference runs byte for byte.*
+*Status (2026-12-04, branch `life`; docs/life-expansion.md): the table is
+data, `crates/sim/data/traits.toml` (81 rows: the 24 landmarks plus 57
+built only from channels). Trait sets are 128-bit masks. Effects are hooks
+(the Rust mechanisms below) plus generic channels (capacity, optionally
+scaled by a regional signal; cold and heat tolerance; predation; hunting;
+disease; niche overlap; speciation; fire loss; photorespiration; size cap;
+and the footprints weathering, bioturbation, carbonate, cover, albedo and
+methane), folded once per lineage per step (`traits::Fold`). A channel acts
+only where its trait's gate holds. New signals: dark, vent, dominance.
+**Generated traits per world are built:** `rules/life.luau` makes about six
+per new planet from the pressure × channel vocabulary, and
+`traits::check_generated` enforces "adaptive and paid for" (no hooks, no
+habitat or energy change, at least one channel relieving a signal the
+pressure reads, upkeep at most 1 − `life.generated_price` × benefit).
+`rules.discovery` pays credits for first appearances. Still open: axes
+other than body size, mergers, per-world variants of authored traits, and
+`on_extinction`/`on_merge` callbacks.*
+
+*Earlier status: step 1 built on 2026-12-01 (`traits.rs`). Prerequisites, upkeep, transfer, the rank founded, pressure (gate plus weighted signals), effects on gain, transfer pigment, jumps and milestones are all data. Effects moved to data as well: each innovation lists `Effect`s (`traits.rs`), and `capacity()`, `feedbacks()` and `transfer()` check effects, not innovation names (13 effects; oxygenic, methane, wood and wood-eating are hooks). Still coded by name: `describe()` (to be replaced by bestiary text fragments). The starting biospheres moved to `data/biospheres.toml` (data-tables step G). The rewrite reproduced three reference runs byte for byte.*
 
 Today each innovation is wired in by hand: an index in `innov`, an arm in
 the `innovate()` pressure match and special cases in `capacity()` and
@@ -1962,11 +1980,11 @@ built* in their sections and are not repeated here.
    - the disease spike when a corridor joins two biotas (density-dependent
      disease itself is built);
    - per-world generated traits from the pressure × effect vocabulary;
-   - more authored landmark traits (exoskeleton, endothermy, eyes, seeds,
-     nitrogen fixation, silica shells, venom, sociality), each a test case
-     for the effect vocabulary;
-   - Luau loading of the trait table and rare-event callbacks
-     (`on_innovation_discovered`, `on_extinction`, `on_merge`);
+   - more authored landmark traits: *built on branch `life`* (57 from
+     channels, including exoskeleton, backbone, nitrogen fixation, glass
+     shells, venom, flowers, grass, farming; docs/life-expansion.md);
+   - per-world generated traits and `rules.discovery`: *built on `life`*;
+     still to do: the `on_extinction` and `on_merge` callbacks;
    - `describe()` and the starting biospheres in `seed()` still name
      innovations directly.
    Built so far: the table (`traits.rs`), pressures, gains, effects,

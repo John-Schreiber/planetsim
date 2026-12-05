@@ -4,4 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mlua = { version = "0.12", features = ["luau"] }
+mlua = { version = "0.12", features = ["luau", "serialize"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+sim = { path = "../sim" }
