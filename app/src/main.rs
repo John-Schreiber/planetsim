@@ -100,6 +100,8 @@ Environment:
   PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)
   PLANETSIM_MAP=1       start on the flat map (M toggles it)
   PLANETSIM_WINDOW=WxH  open the window at this size (e.g. 2560x1440)
+  PLANETSIM_RUN=NAME    show NAME in the window title (test runs; dev builds
+                        show their checkout's folder name without it)
   PLANETSIM_FULLSCREEN=1  start borderless fullscreen on the main screen (F11 toggles)
   PLANETSIM_DEMO=1      try the player's tools at the screen centre, save
                         screenshots to out/demo-*.png, then quit";
@@ -143,6 +145,25 @@ fn parse_args() -> (Start, u32) {
     (Start::Generate(level, number(1, "SEED", 1)), level)
 }
 
+/// The window title: "planetsim", plus a run name so test windows can be told
+/// apart. `PLANETSIM_RUN` names the run. Without it, a dev build (the fast
+/// profile's `dev` feature) names the checkout it was built from, e.g. the
+/// worktree folder `scenario-menu`. The play build stays plain.
+fn window_title() -> String {
+    let run = std::env::var("PLANETSIM_RUN").ok().filter(|s| !s.trim().is_empty());
+    #[cfg(feature = "dev")]
+    let run = run.or_else(|| {
+        // CARGO_MANIFEST_DIR is <checkout>/app; the checkout's folder name is
+        // the worktree (or "planetsim" for the main checkout).
+        let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.file_name()?.to_string_lossy().into_owned();
+        Some(format!("{checkout} (dev)"))
+    });
+    match run {
+        Some(r) => format!("planetsim — {}", r.trim()),
+        None => "planetsim".into(),
+    }
+}
+
 fn main() {
     let (start, level) = parse_args();
 
@@ -159,7 +180,7 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "planetsim".into(),
+                title: window_title(),
                 resolution: std::env::var("PLANETSIM_WINDOW")
                     .ok()
                     .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))))

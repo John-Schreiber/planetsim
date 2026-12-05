@@ -75,6 +75,13 @@ Run each of these through the queue: `pwsh -File scripts/cargo-queue.ps1 [-Brief
 | Type-check only | `cargo check -p sim` (fastest feedback; no codegen) |
 | API docs (rustdoc) | `cargo docs` (output `target/doc`) |
 
+**Name test runs.** When you open the app window for testing, set
+`PLANETSIM_RUN` to your session and what you're testing, for example
+`$env:PLANETSIM_RUN = "6e scenario-menu save test"`. The title then reads
+"planetsim — 6e scenario-menu save test", so the owner can tell windows
+apart. Without it, a fast (dev) build shows its checkout folder, such as
+"planetsim — scenario-menu (dev)". The play build has no run name.
+
 `fast` is optimised (opt-level 3) like release, so simulation speed and
 frame rates are close to release. It drops LTO and the single codegen
 unit, keeps incremental builds, and links Bevy as a DLL (`--features dev`).
