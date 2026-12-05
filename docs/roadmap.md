@@ -247,7 +247,8 @@ be reversed.
 **Viewer**:
 - **V1. Data tables H and I**: platform strata and regolith mixes, in
   `patch/geology.rs` and `patch/landscape.rs`, waited for planetsim-dd or
-  the owner. *Default proposed:* go ahead, since dd's session has ended.
+  the owner. *Decided 2026-12-05 (owner):* go ahead; queued first in
+  the Data and tooling track.
   [data-tables](data-tables.md)
 - **V2. Distance blur**: none (the haze does it), a haze-weighted blur, or
   depth of field? *Default:* none. [frame-4k](frame-4k.md#distance-blur)
