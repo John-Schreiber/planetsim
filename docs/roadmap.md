@@ -212,8 +212,8 @@ be reversed.
 
 **Level of detail (DESIGN 31)**:
 - **L1. Patch hand-over.** Should the cross-fade, and the patch drawn
-  inside the tiles, replace today's pop and separate mesh? *Default:* yes,
-  as planned. *Reverse:* keep the overlay as it is.
+  inside the tiles, replace today's pop and separate mesh? *Decided 2026-12-05 (owner):*
+  yes, try replacing the pop with the LoD hand-over. *Reverse:* keep the overlay as it is.
   [fractal-lod](fractal-lod-and-landforms.md#still-open)
 - **L2. Cavity shading early**, on today's mesh, or wait for phase 5?
   *Default:* wait. [fractal-lod](fractal-lod-and-landforms.md#still-open)
@@ -221,20 +221,22 @@ be reversed.
 
 **Aurora** ([aurora.md](aurora.md#owner-decisions)):
 - **A1. Field as a plain knob in phase 1**, or wait for the sim stock?
-  *Default:* a knob (recommended).
+  *Decided 2026-12-05 (owner):* a knob.
 - **A2. Star activity**: a knob only, or driven by a star-age model?
-  *Default:* a knob.
-- **A3. CO2 worlds**: a faint glow or nothing? *Default:* a faint glow (honest).
-- **A4. Storms**: visible and schedulable, or ambience only? *Default:* ambience.
+  *Decided 2026-12-05 (owner):* a knob.
+- **A3. CO2 worlds**: a faint glow or nothing? *Decided 2026-12-05 (owner):* a faint glow.
+- **A4. Storms**: visible and schedulable, or ambience only? *Decided 2026-12-05 (owner):* ambience only.
 
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
   N:P ratio? (Ocean transport is decided by DESIGN 29: full transport.)
-  *Default:* N and P without iron, one demand trait.
+  *Decided 2026-12-05 (owner):* N:P:K plus trace nutrients (iron among them), with demand as
+  ratios. The nutrient list and ratios live in data (TOML), rules in Luau where
+  they don't need Rust speed.
   [DESIGN 2](DESIGN.md#life-and-evolution)
 - **M2. Fertility from parent rock** raised CO2 27 % (seed 1) and 47 %
-  (seed 2) over 200 Myr. Keep it and re-tune? *Default:* kept, on by
-  default (as rock-to-ground decision 4 asks). *Reverse:* its coefficient.
+  (seed 2) over 200 Myr. Keep it and re-tune? *Decided 2026-12-05 (owner):* keep it, on by
+  default, and re-tune the carbon cycle back toward the earlier CO2. *Reverse:* its coefficient.
   [CHANGELOG 2026-12-03](CHANGELOG.md)
 - **M3. Coast mix**: about 60 % of shore cells are beaches. Aim for about
   a third sandy, measured on Earth today. *Default:* aim for a third, as

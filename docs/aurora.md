@@ -2,7 +2,7 @@
 
 > **Now (2026-12-05):** Open: plan only, nothing built. Decisions A1–A4 are in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
 
-Status: plan only, no code (2026-12-03). Owner decisions are at the end.
+Status: plan only, no code (2026-12-03). Owner decisions are at the end (decided 2026-12-05).
 
 Curtains of light that circle the magnetic poles on the night side. They
 appear only when the planet meets the physical conditions for them. If the
@@ -255,3 +255,6 @@ branch from master and merge after `sea-sky` lands.
 4. **Storm control.** Should the player be able to see or schedule storms
    (a space-weather panel in the dashboard style), or should storms stay
    pure ambience?
+
+**Decided 2026-12-05 (owner):** the defaults: 1 a plain knob, 2 a knob
+only, 3 a faint glow, 4 pure ambience.
