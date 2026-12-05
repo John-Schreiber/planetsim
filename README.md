@@ -81,48 +81,73 @@ movement keys W A R S sit where W A S D do on a Colemak keyboard. On
 QWERTY, set them to `KeyW KeyA KeyS KeyD` in the table (and give day/night
 another key; the table refuses a key bound twice).
 
+The tables below are generated from that file (a test checks them).
+
 **Camera**
 
+<!-- keys: camera -->
 | Key | Action |
 |-----|--------|
-| left drag | rotate the globe; near the ground it turns into looking around |
+| left drag | rotate the globe; near the ground, look around |
 | middle drag | look around from where you are, at any height |
 | scroll | zoom |
-| W / A / R / S | move forward / left / back / right over the ground |
-| PageUp / PageDown | climb / descend |
-| Z / Home | home view: north up, level, whole globe |
-| O | auto-rotate on/off |
-| D | day/night lighting on/off |
-| − / = | less / more relief exaggeration |
-| 1–7 | layer: terrain, rain, temperature, plates, fertility, life, coasts |
-| M | flat map (Shift+M: relief on the map on/off) |
-| L | animals as moving specks, up close |
-| F | flow particles: off → wind → ocean currents |
-| Tab | tree of life |
-| K | knobs panel |
-| / | field guide search |
-| H | key help |
+| W | move forward |
+| A | move left |
+| R | move back |
+| S | move right |
+| PgUp | climb |
+| PgDn | descend |
+| Z / Home | home view (north up) |
+| O | spin the globe |
+<!-- end keys -->
 
-**Time**
+**View**
 
+<!-- keys: view -->
 | Key | Action |
 |-----|--------|
-| space | pause / resume |
-| [ / ] | halve / double game speed (starts at 1 Myr/s) |
+| 1 | terrain layer |
+| 2 | rain layer |
+| 3 | temperature layer |
+| 4 | plates layer |
+| 5 | fertility layer |
+| 6 | life layer |
+| 7 | coast layer |
+| M | flat map (Shift: relief) |
+| - | less relief |
+| = | more relief |
+| D | day and night |
+| F | wind, then ocean currents |
+| L | animals |
+| F11 | fullscreen |
+<!-- end keys -->
 
-**Planet** (each key raises the knob; hold **Shift** too to lower it)
+**Time** (the game starts at 1 Myr per second)
 
-| Key | Knob |
-|-----|------|
-| Alt+R | rotation rate |
-| Alt+C | CO₂ |
-| Alt+T | axial tilt |
-| Alt+S | sunlight (solar constant) |
-| Alt+P | mantle plume rate |
-| Alt+W | ocean water volume |
-| Alt+B | bombardment (impact) rate |
-| Alt+V | mantle vigor |
-| Alt+N | nitrogen (air pressure) |
+<!-- keys: time -->
+| Key | Action |
+|-----|--------|
+| space | pause |
+| [ | slower |
+| ] | faster |
+<!-- end keys -->
+
+**Planet** (each knob key raises the knob)
+
+<!-- keys: planet -->
+| Key | Action |
+|-----|--------|
+| Alt+R | day length (Shift lowers) |
+| Alt+C | CO2 (Shift lowers) |
+| Alt+T | axial tilt (Shift lowers) |
+| Alt+S | sunlight (Shift lowers) |
+| Alt+P | plume rate (Shift lowers) |
+| Alt+W | ocean water (Shift lowers) |
+| Alt+B | bombardment (Shift lowers) |
+| Alt+V | mantle vigour (Shift lowers) |
+| Alt+N | nitrogen, air pressure (Shift lowers) |
+| K | knobs panel |
+<!-- end keys -->
 
 **The player's hand**
 
@@ -130,34 +155,52 @@ The tools act at the cursor, and each use costs credits. The planet pays
 credits as it lives: more for a lush, varied biosphere, plus a one-off
 bonus for each milestone. The time bar shows your credits, and the tool
 panel shows the current tool and its price. Prices and income are rules
-in `rules/*.luau`; edit and save one, and the game reloads it.
+in `rules/*.luau`; edit and save one, and the game reloads it. Fire is
+refused in thin air.
 
+<!-- keys: hand -->
 | Key | Action |
 |-----|--------|
-| I | asteroid impact (Shift+I: comet) |
-| Y | meteor shower |
-| U (hold) | raise the ground (Shift: lower it) |
-| , / . | smaller / larger brush |
-| G | hotspot plume |
-| X (hold) | cull life |
-| E | set the land alight (refused in thin air) |
-| J | pick up life under the brush (Shift+J: drop it at the cursor) |
-| Q | change the tool on the right mouse button (Shift+Q: back) |
 | click | inspect a place: its ground, climate and the life there |
+| right click | use the tool shown in the tool panel |
+| I | impact at the cursor (Shift: a comet) |
+| Y | meteor shower at the cursor |
+| U | raise ground, held (Shift lowers) |
+| G | hotspot plume at the cursor |
+| X | cull life, held |
+| E | set land alight |
+| J | carry life (Shift drops) |
+| , | smaller brush |
+| . | larger brush |
+| Q | tool on right-click (Shift: back) |
+<!-- end keys -->
 
-**Restarts**
+**Panels**
 
+<!-- keys: panels -->
 | Key | Action |
 |-----|--------|
+| Tab | tree of life: rows, clades, off |
+| / | search the field guide |
+| Esc | close the dialog, page or panel |
+| H | show or hide this help |
+<!-- end keys -->
 
 **Saves and scenarios**
 
+<!-- keys: files -->
 | Key | Action |
 |-----|--------|
-| F5 | quick save (`saves/quick.psnap`) |
-| Shift+F5 | a new named save (`saves/<seed>-<Myr>.psnap`) |
-| F9, F9 | load the quick save (press twice within 1.5 s) |
-| F3 | the scenario menu: Restart, New seed, and every scenario and save |
+| F3 | scenario menu |
+| F5 | quick save (Shift: a new named save) |
+| F9 | quick load (press twice) |
+| menu | restart this seed, same knobs |
+| menu | a new planet with the same knobs |
+| menu | open a scenario or save |
+<!-- end keys -->
+
+Quick save writes `saves/quick.psnap`; Shift+F5 writes a new named save,
+`saves/<seed>-<Myr>.psnap`. Quick load needs a second press within 1.5 s.
 
 No single key throws the world away. Opening a scenario or save, Restart
 (this seed, same knobs) and New seed all ask "Discard the current world?"

@@ -17,6 +17,11 @@
 #            same group joined ("1-7 layers"). Empty: not in the help bar.
 #   menu_only  true for actions that discard the world: no key may do them
 #            (DESIGN item 26); listed so menus and the key sheet show them.
+#   section  the README table the row is listed in (a `<!-- keys: <section>
+#            -->` block there); a row without one is in the previous row's.
+#
+# [[pointer]]  mouse inputs, for the README tables only: input, label,
+#              section.
 #
 # [camera]
 #   look_sensitivity  radians per pixel of drag when looking around
@@ -33,9 +38,31 @@ move_speed = 0.8
 altitude_rate = 1.5
 mouselook_from = 0.6
 
+[[pointer]]
+input = "left drag"
+label = "rotate the globe; near the ground, look around"
+section = "camera"
+[[pointer]]
+input = "middle drag"
+label = "look around from where you are, at any height"
+section = "camera"
+[[pointer]]
+input = "scroll"
+label = "zoom"
+section = "camera"
+[[pointer]]
+input = "click"
+label = "inspect a place: its ground, climate and the life there"
+section = "hand"
+[[pointer]]
+input = "right click"
+label = "use the tool shown in the tool panel"
+section = "hand"
+
 # ------------------------------------------------------------------- time
 [[key]]
 action = "pause"
+section = "time"
 keys = ["Space"]
 label = "pause"
 help = "pause"
@@ -53,6 +80,7 @@ help = "speed"
 # ----------------------------------------------------------------- camera
 [[key]]
 action = "move_forward"
+section = "camera"
 keys = ["KeyW"]
 label = "move forward"
 help = "move"
@@ -95,6 +123,7 @@ help = "spin"
 # ------------------------------------------------------------------- view
 [[key]]
 action = "layer_terrain"
+section = "view"
 keys = ["Digit1"]
 label = "terrain layer"
 help = "layers"
@@ -167,6 +196,7 @@ help = "fullscreen"
 # ------------------------------------------------------------------ tools
 [[key]]
 action = "impact"
+section = "hand"
 keys = ["KeyI"]
 label = "impact at the cursor (Shift: a comet)"
 help = "impact (Shift comet)"
@@ -220,6 +250,7 @@ help = "tool on right-click"
 # Behind Alt, so W A R S are free for moving (docs/ui-review.md).
 [[key]]
 action = "knob_rotation"
+section = "planet"
 keys = ["Alt+KeyR"]
 label = "day length (Shift lowers)"
 help = "knobs (Shift lowers)"
@@ -272,6 +303,7 @@ help = "knobs panel"
 # ------------------------------------------------------------- life, files
 [[key]]
 action = "tree"
+section = "panels"
 keys = ["Tab"]
 label = "tree of life: rows, clades, off"
 help = "tree of life"
@@ -282,6 +314,7 @@ label = "search the field guide"
 help = "field guide search"
 [[key]]
 action = "scenarios"
+section = "files"
 keys = ["F3"]
 label = "scenario menu"
 help = "scenarios"
@@ -297,6 +330,7 @@ label = "quick load (press twice)"
 help = "quick load (twice)"
 [[key]]
 action = "close"
+section = "panels"
 keys = ["Escape"]
 label = "close the dialog, page or panel"
 help = ""
@@ -309,6 +343,7 @@ help = "hide help"
 # Menu only: these discard the running world, so no key does them.
 [[key]]
 action = "restart"
+section = "files"
 keys = []
 label = "restart this seed, same knobs"
 help = ""
