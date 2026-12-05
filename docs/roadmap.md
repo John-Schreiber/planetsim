@@ -252,8 +252,12 @@ be reversed.
 - **V2. Distance blur**: none (the haze does it), a haze-weighted blur, or
   depth of field? *Default:* none. [frame-4k](frame-4k.md#distance-blur)
 - **V3. Bigger focus patch** (102 km): coarse-to-fine spin-up
-  (recommended), a longer spin-up, 384², or a 2 Myr spin-up? *Default:*
-  not built. [frame-4k](frame-4k.md#bigger-focus-patch-documented-not-built-owner-2026-12-04)
+  (recommended), a longer spin-up, 384², or a 2 Myr spin-up? *Decided
+  2026-12-05 (owner):* it must work with the LoD plan, so it is built as
+  part of LoD phase 6 (patch hand-over), not before: patch size a knob
+  (default 102 km, 512² × 200 m), coarse-to-fine spin-up seeded from the
+  twin's heights. [fractal-lod phase 6](fractal-lod-and-landforms.md#phases),
+  [frame-4k](frame-4k.md#bigger-focus-patch-documented-not-built-owner-2026-12-04)
 - **V4. Globe texture phase 5**: an owner pass on colours and strengths.
   [globe-surface-texture](globe-surface-texture.md#phases)
 

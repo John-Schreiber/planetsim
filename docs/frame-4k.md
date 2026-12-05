@@ -86,6 +86,10 @@ building.
 
 ## Bigger focus patch (documented, not built; owner 2026-12-04)
 
+*Decided 2026-12-05 (owner): build it with the LoD plan's phase 6 patch
+hand-over, using option 1 seeded from the LoD twin; see
+[fractal-lod](fractal-lod-and-landforms.md#phases).*
+
 Wanted: 102 km instead of 51 km at the same 200 m detail (512² cells).
 Measured patch step (all cores, `cargo ex patch_bench`): 256² 14 ms,
 512² 66 ms (4.7×). The 6 Myr spin-up is 3000 steps; in the app the patch

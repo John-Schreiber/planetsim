@@ -379,6 +379,14 @@ The order runs from best supported by today's state to least:
 - The seed comes from the twin, with the widened settings and fault uplift.
 - The cross-fade and edge blend.
 - The height texture replaces the separate patch mesh (with planetsim-24).
+- **Bigger patch (owner 2026-12-05, roadmap V3):** the patch size is a knob,
+  default 102 km (512² × 200 m, up from 51 km). Spin-up is coarse to fine:
+  seed from the twin at 256² × 400 m, spin up at today's cost, refine to
+  512² × 200 m (`Patch::refine`) and run the last ~1 Myr at full detail.
+  Because the seed already matches the tiles, the coarse stage only has to
+  carve, not build relief. The cross-fade and edge blend are shares of the
+  half width, so they scale with the knob. Costs and the other options are
+  in [frame-4k](frame-4k.md#bigger-focus-patch-documented-not-built-owner-2026-12-04).
 
 **7. Later, from other plans:**
 - tier 1 layer stacks replace the setting columns, behind the same outcrop
@@ -431,7 +439,8 @@ The order runs from best supported by today's state to least:
 
 1. **Patch hand-over.** Should the cross-fade and the patch drawn inside the
    tiles replace today's pop and separate mesh (phase 6)? This touches
-   planetsim-24's viewer code.
+   planetsim-24's viewer code. *Decided 2026-12-05 (owner): yes, and the
+   bigger patch is built with it (phase 6).*
 2. **Merge order.** Phase 3 wants `rock` phase 1 (`rocks.toml`) on master.
    Merge it first, or use the old `Props` table and switch later?
 3. **Cavity shading early?** It needs no tiles. Should a first version go on
