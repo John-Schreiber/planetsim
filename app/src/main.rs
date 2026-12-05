@@ -206,7 +206,8 @@ fn main() {
             altitude: HOME_ALTITUDE,
             target_altitude: HOME_ALTITUDE,
             spin: true,
-            resetting: false,
+            flying: None,
+            roll: 0.0,
             heading: 0.0,
             look_pitch: 0.0,
         })
@@ -245,6 +246,7 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_systems(Startup, effects::spawn_atmosphere)
+        .add_systems(Update, camera::camera_keys.before(orbit_camera))
         .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
         .add_systems(
             Update,
@@ -450,8 +452,7 @@ fn controls(
     }
     // Home view: north up, level, whole globe (keeps the longitude you are over).
     if just(A::HomeView, &keys) {
-        orbit.resetting = true;
-        orbit.target_altitude = HOME_ALTITUDE;
+        orbit.flying = Some(orbit.home());
     }
     if just(A::ReliefUp, &keys) {
         exaggeration.0 = (exaggeration.0 * 1.5).min(200.0);

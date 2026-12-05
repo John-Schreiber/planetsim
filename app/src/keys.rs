@@ -34,6 +34,8 @@ actions! {
     Pause = "pause", Slower = "slower", Faster = "faster",
     MoveForward = "move_forward", MoveLeft = "move_left", MoveBack = "move_back", MoveRight = "move_right",
     AltitudeUp = "altitude_up", AltitudeDown = "altitude_down", HomeView = "home_view", Spin = "spin",
+    Focus = "focus", RollLeft = "roll_left", RollRight = "roll_right",
+    View1 = "view_1", View2 = "view_2", View3 = "view_3", View4 = "view_4",
     LayerTerrain = "layer_terrain", LayerPrecipitation = "layer_precipitation", LayerTemperature = "layer_temperature",
     LayerPlates = "layer_plates", LayerFertility = "layer_fertility", LayerLife = "layer_life", LayerCoast = "layer_coast",
     Map = "map", ReliefDown = "relief_down", ReliefUp = "relief_up", DayNight = "day_night", Flow = "flow",
@@ -57,6 +59,8 @@ pub(crate) struct CameraFeel {
     pub(crate) move_speed: f32,
     pub(crate) altitude_rate: f32,
     pub(crate) mouselook_from: f32,
+    pub(crate) roll_rate: f32,
+    pub(crate) focus_altitude: f32,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -221,8 +225,14 @@ fn parse(text: &str) -> Result<Controls, String> {
         return Err(format!("action {:?} has no row", missing.id()));
     }
     let c = &file.camera;
-    if !(c.look_sensitivity > 0.0 && c.move_speed > 0.0 && c.altitude_rate > 0.0 && (0.0..1.0).contains(&c.mouselook_from)) {
-        return Err("[camera]: sensitivity, speeds must be positive and mouselook_from in 0..1".into());
+    if !(c.look_sensitivity > 0.0
+        && c.move_speed > 0.0
+        && c.altitude_rate > 0.0
+        && c.roll_rate > 0.0
+        && c.focus_altitude > 0.0
+        && (0.0..1.0).contains(&c.mouselook_from))
+    {
+        return Err("[camera]: sensitivity, rates and focus_altitude must be positive and mouselook_from in 0..1".into());
     }
     if let Some(p) = file.pointer.iter().find(|p| !rows.iter().any(|r| r.section == p.section)) {
         return Err(format!("pointer {:?}: no key row is in section {:?}", p.input, p.section));

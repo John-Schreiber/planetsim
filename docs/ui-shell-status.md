@@ -22,6 +22,15 @@ fails when the README differs; `PLANETSIM_BLESS=1` with the same test
 rewrites the blocks. It also fails when a section has no block or a block
 names no section. The in-game help bar already read the table (item 25).
 
+### 2. Focus, bookmarked views, roll
+
+`camera.rs`: a `View` (yaw, pitch, altitude, heading, look, roll) and
+`Orbit::flying`, the view the camera eases to; it replaces the home-view
+flag, so Home, focus and bookmarks share one easing. `camera_keys` reads
+the keys. Focus (C) flies to the inspected place (`inspect::Inspecting`)
+at `focus_altitude`, standing back so the place sits mid-screen under the
+automatic tilt (`view_of`; test `focus_puts_the_place_mid_screen`).
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -36,7 +45,29 @@ Each: the choice, why, how to reverse it.
    Reverse: merge rows by `help` group in `section_table`.
 3. **In-game rebinding waits** (43's call). The table and its checks are
    the base for it: a rebinding screen writes `controls.toml`.
+4. **Focus is C** ("centre"; free since the knobs moved behind Alt). It
+   flies to the place last clicked (the inspect marker), keeps the
+   heading, and comes down to `focus_altitude` = 0.15 radii (about
+   950 km on Earth, regional) unless already lower. With nothing
+   inspected it shows a notice. Reverse: the `focus` row and `[camera]`
+   value.
+5. **Views are Ctrl+1–4, stored with Shift+Ctrl+1–4.** The digits are the
+   layers, and Shift is the table's variant modifier, so storing is the
+   variant of going. RTS games often store with Ctrl+digit and go with the
+   digit; that would take the layer keys. Reverse: the `view_*` rows.
+6. **Views last for the session**, not saved with the world or in a file:
+   a view is a place on one world, and saves are exact snapshots of the
+   sim, not the viewer. Reverse: write `views` (a `Local` in
+   `camera_keys`) to a file beside the save.
+7. **Roll is Ctrl+Q / Ctrl+F** (the physical Q and E keys on the owner's
+   Colemak; bare Q is the tool key, bare F wind), at `roll_rate` 0.8 rad/s.
+   It turns the picture about the line of sight; moving and dragging
+   still follow the heading, not the roll. Home levels it. Reverse: the
+   `roll_*` rows and the `Quat::from_axis_angle` line in `orbit_camera`.
+8. **Auto-spin pauses during a flight**, so the flight can arrive.
 
 ## Checks
 
-- `cargo test -p app --features dev` (21 tests), lint with no new warnings.
+- `cargo test -p app --features dev` (22 tests), lint with no new warnings,
+  a `PLANETSIM_DEMO` run (no panic). Focus, views and roll have not been
+  tried by hand.

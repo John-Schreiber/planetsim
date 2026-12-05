@@ -99,6 +99,13 @@ The tables below are generated from that file (a test checks them).
 | PgDn | descend |
 | Z / Home | home view (north up) |
 | O | spin the globe |
+| C | fly to the inspected place |
+| Ctrl+1 | fly to view 1 (Shift: store this view) |
+| Ctrl+2 | fly to view 2 (Shift: store this view) |
+| Ctrl+3 | fly to view 3 (Shift: store this view) |
+| Ctrl+4 | fly to view 4 (Shift: store this view) |
+| Ctrl+Q | roll left |
+| Ctrl+F | roll right |
 <!-- end keys -->
 
 **View**

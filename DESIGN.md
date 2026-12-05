@@ -2260,9 +2260,11 @@ built* in their sections and are not repeated here.
     move along the ground, PageUp/PageDown climb and descend, left drag
     blends into looking around near the ground, middle drag looks around
     at any height, and the home view eases heading and look back. The knobs
-    moved behind Alt and animals to L. Roll, focus-on-selection, bookmarks
-    and in-game rebinding are not built yet. Choices made unattended are
-    in `docs/scenario-menu-status.md`.
+    moved behind Alt and animals to L. Choices made unattended are in
+    `docs/scenario-menu-status.md`. Then (branch `ui-shell`): C flies to
+    the inspected place, Ctrl+1–4 fly to views stored with Shift+Ctrl+1–4,
+    and Ctrl+Q / Ctrl+F roll; choices in `docs/ui-shell-status.md`.
+    In-game rebinding is not built yet.
 26. **Save- and load-scenario buttons, with a scenario menu** (owner, 2026-12-05). Saving exists only as
     keys (F5 quick save, Shift+F5 named save, F3 next scenario). Add a
     button that saves the current world as a scenario in `scenarios/<name>/`
