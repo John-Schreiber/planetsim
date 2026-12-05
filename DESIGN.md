@@ -2377,7 +2377,8 @@ built* in their sections and are not repeated here.
       likely the near field sunk under the patch showing where the patch
       overlay doesn't cover it.
     - A thin black line on the horizon at the lowest camera: the far
-      edge of the near field or of the sky shell.
+      edge of the near field or of the sky shell. Likely the same as the
+      dashed horizon in 24 (sky discards on the analytic sphere); fix there.
     - Measure that the morphs don't pop: a bench view that descends from
       0.02 to the lowest camera and logs the change per frame (the
       owner's motion checks, `out/viewer.jsonl`).
