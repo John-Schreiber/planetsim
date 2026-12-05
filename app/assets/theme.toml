@@ -9,7 +9,7 @@
 
 # Panels and text
 panel_bg = "#20190f"   # panel background
-panel_alpha = 0.86     # its opacity
+panel_alpha = 1.0      # its opacity (1: opaque, docs/ui-review.md decision 5)
 line = "#33281a"       # borders, rules, grid lines
 fg = "#c79a5b"         # ordinary text
 dim = "#80653f"        # labels, secondary text

@@ -45,6 +45,7 @@ actions! {
     KnobRotation = "knob_rotation", KnobCo2 = "knob_co2", KnobObliquity = "knob_obliquity", KnobSolar = "knob_solar",
     KnobPlumes = "knob_plumes", KnobOcean = "knob_ocean", KnobImpacts = "knob_impacts", KnobVigor = "knob_vigor",
     KnobN2 = "knob_n2", KnobsPanel = "knobs_panel",
+    ShowPanels = "show_panels", ResetLayout = "reset_layout",
     Tree = "tree", Search = "search", Scenarios = "scenarios", SaveScenario = "save_scenario",
     QuickSave = "quick_save", QuickLoad = "quick_load",
     Close = "close", Help = "help",

@@ -14,6 +14,9 @@ Commit messages carry the detail; design and plans are in `docs/`.
   The TOOL window lists every tool: click one to put it on right-click.
   The KNOBS panel (K) has − and + for each knob, and you can click a value
   and type a new one, with a unit if you like ("400 µbar").
+- **Window chrome**: every titled window has − (roll up), pin and × in
+  its title; Window → show closed panels, reset window layout. Panels are
+  opaque now (`panel_alpha` in `app/assets/theme.toml`).
 - **Fly to places** (6e): C flies the camera to the place you clicked.
   Shift+Ctrl+1–4 store the view, Ctrl+1–4 fly back to it (for this
   session). Ctrl+Q and Ctrl+F roll the horizon. Z/Home levels it again.

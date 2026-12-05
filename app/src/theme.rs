@@ -233,7 +233,7 @@ mod tests {
         for (i, (got, want)) in roles.iter().enumerate() {
             assert_eq!(got.0, *want, "role {i}");
         }
-        assert_eq!(t.panel_alpha, 0.86);
+        assert_eq!(t.panel_alpha, 1.0);
     }
 
     #[test]

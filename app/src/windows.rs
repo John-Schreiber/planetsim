@@ -35,6 +35,14 @@
 //! stays there when the screen size changes. Double-clicking a title
 //! sends the window home and forgets its place.
 //!
+//! Chrome (docs/ui-review.md, "Window chrome"): a titled window has three
+//! buttons at the right of its title: **−** rolls it up by hand (**+**
+//! unrolls), **pin** keeps it placed before every other window so they
+//! move around it, and **×** closes it: by its own toggle (`Win::toggle`,
+//! the same as its key) or, for panels that are always shown, by shutting
+//! it until Window → show closed panels. Window → reset window layout
+//! sends every window home and forgets the remembered places.
+//!
 //! `Tip` puts a hover tip on any node (the field guide's words and links).
 
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerDragStart};
@@ -117,6 +125,14 @@ pub(crate) struct Win {
     width: Option<Val>,
     /// `placed` as last written to `Places`.
     remembered: Option<Vec2>,
+    /// Rolled up by hand (the − button).
+    shade: bool,
+    /// Placed before every other window (the pin button).
+    pinned: bool,
+    /// Closed by its × (windows without a toggle).
+    shut: bool,
+    /// The action that shows and hides it, for its × button.
+    toggle: Option<crate::keys::Action>,
 }
 
 impl Win {
@@ -126,7 +142,29 @@ impl Win {
     }
 
     pub(crate) fn new(key: &'static str, dock: Dock, order: u8) -> Self {
-        Win { key, dock, order, placed: None, focus: 0, at: None, seen: false, rolled: false, full: Vec2::ZERO, width: None, remembered: None }
+        Win {
+            key,
+            dock,
+            order,
+            placed: None,
+            focus: 0,
+            at: None,
+            seen: false,
+            rolled: false,
+            full: Vec2::ZERO,
+            width: None,
+            remembered: None,
+            shade: false,
+            pinned: false,
+            shut: false,
+            toggle: None,
+        }
+    }
+
+    /// The action its × presses (else × shuts it).
+    pub(crate) fn toggled_by(mut self, a: crate::keys::Action) -> Self {
+        self.toggle = Some(a);
+        self
     }
 }
 
@@ -273,7 +311,7 @@ impl Plugin for WindowsPlugin {
             .init_resource::<UiGrab>()
             .insert_resource(Places::load())
             .add_systems(Startup, spawn_tip.after(crate::ui::spawn_ui))
-            .add_systems(Update, (track_grab.before(crate::camera::orbit_camera), arrange, save_places.after(arrange), show_tip, title_cursor));
+            .add_systems(Update, (track_grab.before(crate::camera::orbit_camera), (window_actions, arrange).chain(), save_places.after(arrange), show_tip, title_cursor, chrome_labels));
     }
 }
 
@@ -346,9 +384,107 @@ pub(crate) fn handle(e: &mut EntityCommands) {
     e.insert(TitleBar).observe(on_drag_start).observe(on_drag).observe(on_drag_end).observe(on_title_click);
 }
 
-/// A title bar: a full-width row holding `title`, draggable. Add buttons
-/// to the returned row.
+/// A title bar with the window chrome (−, pin, ×) at its right.
 pub(crate) fn title_bar<'a>(p: &'a mut ChildSpawnerCommands, title: &str, font: TextFont, colour: Color) -> EntityCommands<'a> {
+    let mut row = plain_title_bar(p, title, font.clone(), colour);
+    row.with_children(|r| {
+        r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(4.0), ..default() }).with_children(|c| {
+            for which in [Chrome::Roll, Chrome::Pin, Chrome::Close] {
+                c.spawn((which, Hovered::default(), Node { padding: UiRect::horizontal(Val::Px(4.0)), ..default() }))
+                    .with_children(|b| {
+                        b.spawn((Text::new(""), font.clone(), TextColor(crate::ui::dim())));
+                    })
+                    .observe(move |mut ev: On<PointerClick>, mut wins: Query<&mut Win>, parents: Query<&ChildOf>| {
+                        if ev.button != PointerButton::Primary {
+                            return;
+                        }
+                        ev.propagate(false);
+                        let Some(w) = window_of(ev.event_target(), &wins, &parents) else { return };
+                        let Ok(mut win) = wins.get_mut(w) else { return };
+                        match which {
+                            Chrome::Roll => win.shade = !win.shade,
+                            Chrome::Pin => win.pinned = !win.pinned,
+                            Chrome::Close => match win.toggle {
+                                Some(a) => crate::keys::press(a, false),
+                                None => win.shut = true,
+                            },
+                        }
+                    });
+            }
+        });
+    });
+    row
+}
+
+/// A title-bar button.
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Chrome {
+    Roll,
+    Pin,
+    Close,
+}
+
+/// The chrome buttons' labels: − or +, pin lit when pinned, ×.
+fn chrome_labels(
+    buttons: Query<(Entity, &Chrome, &Hovered, &Children)>,
+    wins: Query<&Win>,
+    parents: Query<&ChildOf>,
+    mut texts: Query<(&mut Text, &mut TextColor)>,
+) {
+    for (e, which, hovered, kids) in &buttons {
+        let mut w = e;
+        let mut win = None;
+        for _ in 0..8 {
+            if let Ok(x) = wins.get(w) {
+                win = Some(x);
+                break;
+            }
+            let Ok(p) = parents.get(w) else { break };
+            w = p.parent();
+        }
+        let Some(win) = win else { continue };
+        let (label, lit) = match which {
+            Chrome::Roll => (if win.shade { "+" } else { "−" }, false),
+            Chrome::Pin => ("pin", win.pinned),
+            Chrome::Close => ("×", false),
+        };
+        let colour = if lit || hovered.get() { crate::ui::bright() } else { crate::ui::dim() };
+        for k in kids {
+            if let Ok((mut t, mut c)) = texts.get_mut(*k) {
+                if t.0 != label {
+                    t.0 = label.to_string();
+                }
+                if c.0 != colour {
+                    c.0 = colour;
+                }
+            }
+        }
+    }
+}
+
+/// Window menu actions: show closed panels; reset the layout.
+fn window_actions(keys: Res<ButtonInput<KeyCode>>, mut wins: Query<&mut Win>, mut places: ResMut<Places>) {
+    use crate::keys::{Action as A, just};
+    if just(A::ShowPanels, &keys) {
+        for mut w in &mut wins {
+            w.shut = false;
+        }
+    }
+    if just(A::ResetLayout, &keys) {
+        for mut w in &mut wins {
+            places.set(w.key, None);
+            w.placed = None;
+            w.remembered = None;
+            w.shade = false;
+            w.pinned = false;
+            w.shut = false;
+        }
+    }
+}
+
+/// A title bar without chrome (the field guide has its own buttons). Add
+/// buttons to the returned row.
+pub(crate) fn plain_title_bar<'a>(p: &'a mut ChildSpawnerCommands, title: &str, font: TextFont, colour: Color) -> EntityCommands<'a> {
     let mut row = p.spawn(Node {
         width: Val::Percent(100.0),
         flex_direction: FlexDirection::Row,
@@ -584,6 +720,14 @@ fn arrange(
     }
     let mut items: Vec<Item> = Vec::new();
     for (e, mut win, mut node, computed, at, mut vis) in &mut wins {
+        if win.shut {
+            // Closed by its ×: hidden, and out of everyone's way.
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            win.at = None;
+            continue;
+        }
         if node.display == Display::None {
             if win.at.is_some() {
                 win.at = None;
@@ -645,11 +789,13 @@ fn arrange(
         let it = items[k];
         let Ok((_, win, ..)) = wins.get(it.e) else { return (9, std::cmp::Reverse(0), 0, 0) };
         let bucket = if drag.win == Some(it.e) {
-            2
+            3
         } else if it.dock.is_bar() {
             0
-        } else {
+        } else if win.pinned {
             1
+        } else {
+            2
         };
         (bucket, std::cmp::Reverse(win.focus), it.dock.group(), it.order)
     };
@@ -667,7 +813,8 @@ fn arrange(
         }
         // Unrolled if it fits anywhere, else rolled up, else (bars, the
         // dragged window) where it overlaps least.
-        let (target, size, rolled) = match free_spot(want, it.full, &taken, screen) {
+        let shaded = win.shade && !dragged && it.rolled.is_some();
+        let (target, size, rolled) = match free_spot(want, it.full, &taken, screen).filter(|_| !shaded) {
             Some(p) => (p, it.full, false),
             None => match it.rolled.filter(|_| !dragged) {
                 Some(small) => (free_spot(want, small, &taken, screen).unwrap_or_else(|| least_overlap(want, small, &taken, screen)), small, true),
