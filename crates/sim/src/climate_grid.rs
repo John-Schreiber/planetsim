@@ -100,28 +100,28 @@ impl ClimateGrid {
         m
     }
 
-    fn up(&self, c: &[f64]) -> Vec<f64> {
-        self.stencil.par_iter().map(|(t, w)| (0..3).map(|k| w[k] * c[t[k] as usize]).sum()).collect()
+    /// A climate field at fine cell `i` (its triangle's weights).
+    #[inline]
+    fn up_at(&self, i: usize, c: &[f64]) -> f64 {
+        let (t, w) = &self.stencil[i];
+        (0..3).map(|k| w[k] * c[t[k] as usize]).sum()
     }
 
-    /// Interpolate a vector field (local east/north) through 3D.
-    fn up_vec(&self, c: &[[f64; 2]]) -> Vec<[f64; 2]> {
-        self.stencil
-            .par_iter()
-            .enumerate()
-            .map(|(i, (t, w))| {
-                let mut v = [0.0; 3];
-                for k in 0..3 {
-                    let j = t[k] as usize;
-                    let (e, n) = self.coarse_frame[j];
-                    for d in 0..3 {
-                        v[d] += w[k] * (e[d] * c[j][0] + n[d] * c[j][1]);
-                    }
-                }
-                let (e, n) = self.fine_frame[i];
-                [dot(v, e), dot(v, n)]
-            })
-            .collect()
+    /// A vector field (local east/north) at fine cell `i`, interpolated
+    /// through 3D.
+    #[inline]
+    fn up_vec_at(&self, i: usize, c: &[[f64; 2]]) -> [f64; 2] {
+        let (t, w) = &self.stencil[i];
+        let mut v = [0.0; 3];
+        for k in 0..3 {
+            let j = t[k] as usize;
+            let (e, n) = self.coarse_frame[j];
+            for d in 0..3 {
+                v[d] += w[k] * (e[d] * c[j][0] + n[d] * c[j][1]);
+            }
+        }
+        let (e, n) = self.fine_frame[i];
+        [dot(v, e), dot(v, n)]
     }
 
     /// Run the climate on the coarse mesh and return fields on the fine one.
@@ -141,72 +141,71 @@ impl ClimateGrid {
         self.climate.update(p, &self.mesh, &h_c, sea, radius_m, iterations, Some(&basin_c));
         let c = &self.climate;
 
-        // Lapse-rate correction from the climate cell's mean surface to each
-        // fine cell's own surface.
+        // Back to the fine mesh in one parallel pass (each output was its
+        // own pass, and with this little work per cell the passes' start-up
+        // was most of the time). Every value is the same expression as
+        // before, per cell, so the results are bit-identical.
+        let n = fine.len();
+        let mut temperature_c = vec![0.0; n];
+        let mut precip_m_yr = vec![0.0; n];
+        let mut runoff_m_yr = vec![0.0; n];
+        let mut vegetation = vec![0.0; n];
+        let mut wind = vec![[0.0; 2]; n];
+        let mut current = vec![[0.0; 2]; n];
+        let mut gyre_current = vec![[0.0; 2]; n];
+        let mut sst_anomaly = vec![0.0; n];
+        let mut upwelling_k = vec![0.0; n];
+        let mut dust_source_m_yr = vec![0.0; n];
+        let mut dust_deposition_m_yr = vec![0.0; n];
         let surf_c: Vec<f64> = h_c.iter().map(|&x| x.max(sea)).collect();
-        let surf_interp = self.up(&surf_c);
-        let mut temperature_c = self.up(&c.temperature_c);
-        temperature_c
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(i, t)| *t -= p.lapse_k_per_km * (h[i].max(sea) - surf_interp[i]) / 1000.0);
-
-        // Land-only fields are zero at sea; recompute runoff on the fine
-        // mesh so coastlines are sharp.
-        let precip_m_yr = self.up(&c.precip_m_yr);
-        let mut vegetation = self.up(&c.vegetation);
-        let runoff_m_yr: Vec<f64> = (0..fine.len())
+        (
+            temperature_c.par_iter_mut(),
+            precip_m_yr.par_iter_mut(),
+            runoff_m_yr.par_iter_mut(),
+            vegetation.par_iter_mut(),
+            wind.par_iter_mut(),
+            current.par_iter_mut(),
+            gyre_current.par_iter_mut(),
+            sst_anomaly.par_iter_mut(),
+            upwelling_k.par_iter_mut(),
+            dust_source_m_yr.par_iter_mut(),
+            dust_deposition_m_yr.par_iter_mut(),
+        )
             .into_par_iter()
-            .map(|i| {
-                if h[i] > sea {
-                    precip_m_yr[i] * (1.0 - p.et_fraction(precip_m_yr[i], temperature_c[i], vegetation[i]))
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-        vegetation.par_iter_mut().enumerate().for_each(|(i, v)| {
-            if h[i] <= sea || temperature_c[i] < p.ice_temp_c {
-                *v = 0.0;
-            }
-        });
-        let ocean_only = |mut f: Vec<f64>| {
-            f.par_iter_mut().enumerate().for_each(|(i, x)| {
-                if h[i] > sea {
-                    *x = 0.0;
-                }
+            .enumerate()
+            .for_each(|(i, (temp, precip, runoff, veg, wind, cur, gyre, sst, upw, dsrc, ddep))| {
+                let land = h[i] > sea;
+                // Lapse-rate correction from the climate cell's mean surface
+                // to the fine cell's own surface.
+                *temp = self.up_at(i, &c.temperature_c);
+                *temp -= p.lapse_k_per_km * (h[i].max(sea) - self.up_at(i, &surf_c)) / 1000.0;
+                // Land-only fields are zero at sea; runoff is recomputed on
+                // the fine mesh so coastlines are sharp.
+                *precip = self.up_at(i, &c.precip_m_yr);
+                let v = self.up_at(i, &c.vegetation);
+                *runoff = if land { *precip * (1.0 - p.et_fraction(*precip, *temp, v)) } else { 0.0 };
+                *veg = if h[i] <= sea || *temp < p.ice_temp_c { 0.0 } else { v };
+                *wind = self.up_vec_at(i, &c.wind);
+                *cur = if land { [0.0; 2] } else { self.up_vec_at(i, &c.current) };
+                *gyre = if land { [0.0; 2] } else { self.up_vec_at(i, &c.gyre_current) };
+                *sst = if land { 0.0 } else { self.up_at(i, &c.sst_anomaly) };
+                *upw = if land { 0.0 } else { self.up_at(i, &c.upwelling_k) };
+                *dsrc = if h[i] <= sea { 0.0 } else { self.up_at(i, &c.dust_source_m_yr) };
+                *ddep = self.up_at(i, &c.dust_deposition_m_yr);
             });
-            f
-        };
-        let land_only = |mut f: Vec<f64>| {
-            f.par_iter_mut().enumerate().for_each(|(i, x)| {
-                if h[i] <= sea {
-                    *x = 0.0;
-                }
-            });
-            f
-        };
-        let mut current = self.up_vec(&c.current);
-        let mut gyre_current = self.up_vec(&c.gyre_current);
-        for i in 0..fine.len() {
-            if h[i] > sea {
-                current[i] = [0.0; 2];
-                gyre_current[i] = [0.0; 2];
-            }
-        }
 
         ClimateFields {
             temperature_c,
             precip_m_yr,
             runoff_m_yr,
             vegetation,
-            wind: self.up_vec(&c.wind),
+            wind,
             current,
             gyre_current,
-            sst_anomaly: ocean_only(self.up(&c.sst_anomaly)),
-            upwelling_k: ocean_only(self.up(&c.upwelling_k)),
-            dust_source_m_yr: land_only(self.up(&c.dust_source_m_yr)),
-            dust_deposition_m_yr: self.up(&c.dust_deposition_m_yr),
+            sst_anomaly,
+            upwelling_k,
+            dust_source_m_yr,
+            dust_deposition_m_yr,
             global_mean_c: c.global_mean_c,
             itcz_deg: c.itcz_deg,
         }

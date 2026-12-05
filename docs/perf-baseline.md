@@ -1,74 +1,90 @@
 # Performance baseline (step 0 of docs/optimization-plan.md)
 
-planetsim-e3, 2026-12-04, branch `perf` (from `interact` eda9a6f, plus the
-plan cherry-picked from 3d85b4d).
+Started by planetsim-e3 (2026-12-04, stub, no numbers); measured and
+continued by planetsim-5a (2026-12-05, branch `opt`).
 
-**No numbers yet.** The owner asked for all agents to wind down before the
-first release build finished, so nothing was measured. Every cell below is
-missing.
+Measured 2026-12-05 by planetsim-5a (branch `opt`), release build,
+`scripts/cargo-queue.ps1 -Hold` around each timed run. The machine was
+busy throughout (other sessions' builds and app runs; CPU load 40–100 %
+before runs), so each number is the **minimum of 3** runs; the spread is
+in the notes.
 
-Machine: owner's Windows box (Ryzen 7 5700X3D, per the build skill). Slot:
-heavy slot 2 of 2. Another session was benchmarking in slot 1, so expect
-noise when this is re-run; note what else was running.
+Machine: owner's Windows box (Ryzen 7 5700X3D).
 
-## Step-0 table (to fill)
+## Step-0 table
 
-ms per step, two runs each so noise is visible.
+ms per step, min of 3 (spread across the three runs in brackets).
 
 | run | total | crust | surface | isostasy | tectonics | climate | life | routing |
 |---|---|---|---|---|---|---|---|---|
-| `profile 6 30 2` #1 / #2 | missing | | | | | | | |
-| `profile 6 30 1` #1 / #2 | missing | | | | | | | |
-| `profile 7 30 2` #1 / #2 | missing | | | | | | | |
-| `profile 7 30 1` #1 / #2 | missing | | | | | | | |
+| `profile 6 30 2` | 26.3 (26.3–31.9) | 0.33 | 1.74 | 0.71 | 0.85 | 15.7 | 5.0 | 1.95 |
+| `profile 6 30 1` | 26.0 (26.0–27.0) | 0.30 | 1.80 | 0.73 | 0.76 | 16.4 | 4.0 | 1.98 |
+| `profile 7 30 2` | 69.0 (69.0–75.9) | 1.08 | 8.07 | 1.84 | 3.03 | 38.9 | 8.9 | 7.15 |
+| `profile 7 30 1` | 68.7 (68.7–77.0) | 1.23 | 8.55 | 1.93 | 3.06 | 38.5 | 8.0 | 7.38 |
 
-Climate phases, ms per step:
+Climate phases, ms per step (same runs):
 
 | run | energy | terrain | circulation | gyres | ocean | moisture | veg+dust |
 |---|---|---|---|---|---|---|---|
-| each run above | missing | | | | | | |
+| `profile 6 30 2` | 2.59 | 0.13 | 0.75 | 1.64 | 1.92 | 2.09 | 1.37 |
+| `profile 7 30 2` | 4.95 | 0.39 | 2.51 | 1.45 | 4.99 | 4.71 | 3.21 |
+
+The climate total holds more than those phases. `profile` now breaks
+out the rest (`Timings::climate_parts`); at level 6 (min of 3): carbon
+cycle and sea level 1.14, basins 0.06, **regrid 2.78**, fine-mesh water
+fields 0.26, fertility 0.79.
 
 Other timings:
 
 | job | result |
 |---|---|
-| forecast ensemble, level 6 (`forecast -- 6 1`; DESIGN.md item 15 says ~9 s) | missing |
-| `patch_bench` (defaults: 256², 1 Myr) | missing |
+| forecast ensemble, level 6 (`forecast -- 6 1`) | **3.8 s** (3.76–4.35); DESIGN.md item 15 said ~9 s |
+| `patch_bench` (256², 1 Myr) | 12.0 ms/step (11.96–13.15): sediment 3.1, route 1.7, hillslope 1.7, slopes 1.4 |
+
+## Bit-identity baseline
+
+`world_hash` (FNV-1a of `World::snapshot_bytes()`), 400 steps, hash
+every 100, on master after the step-0 timers (752a99f). Every change
+below must print these exactly:
+
+    5 2 40 4:  54e788033e48e10f a9ff2ba539d98bbc 2ed8f24626a41a9c 22d75bd4031a863f fa0b55a9413202cd
+    6 1 40 4:  0badafb2e6a5f584 7c356da66dfa4139 91c04f42551bfe73 80013a4a47ed6fcd 77a0d1e4a5bfbf4d
+    6 2 40 4:  2a05beac195748d1 272366e584f45a34 6642eb2e18db87b9 ee6914774db6c5b7 326edaeceff829fa
+
+## Changes
+
+| change | commit | proof | effect (level 6, min of 3) |
+|---|---|---|---|
+| Regrid back to the fine mesh in one parallel pass (was ~15 passes of a few flops per cell; rayon start-up dominated) | fb8456d | hashes match; sim tests; app builds; Linux check pending (see below) | regrid 2.78 → 1.70 ms, step 26.3 → 24.7 ms |
 
 ## Status and how to pick it up
 
-**Done**
+planetsim-5a, branch `opt`, optimization track (assigned by planetsim-43,
+who merges). Rules: CLAUDE.md "Unattended runs" and the build skill.
 
-- `docs/optimization-plan.md` is on this branch (cherry-pick of 3d85b4d).
-- The `fast` build folder for this worktree is already seeded.
-- Code read for candidates 1 and 2 (notes below). No code was changed.
+**Done:** step 0 (above); the cross-platform hash check (DESIGN item 17,
+in master); the regrid fusion.
 
-**Remaining** (granted scope, in order)
+**Waiting:** the Linux half of the cross-platform check for fb8456d. The
+1Password SSH agent stopped signing while the owner is away ("signing
+failed ... communication with agent failed"). Decision: carry on, because
+the change only regroups passes and every value keeps its expression, and
+run `pwsh scripts/crossplatform.ps1` once the agent is unlocked.
 
-1. Step-0 numbers above.
-2. Candidate 1, climate, bit-identical.
-3. `powf_d` cache in stream-power erosion, bit-identical.
+**Next, in order:**
 
-**Next steps and commands** (run from this worktree, one heavy job at a time)
+1. The rest of the climate: energy balance (2.6 ms), moisture (2.1),
+   ocean (1.9), gyres (1.6), the carbon cycle (1.1). Look for the same
+   pattern first: many small parallel passes, and allocations per update.
+2. `powf_d` cache in stream-power erosion (notes below).
+3. DESIGN item 16 (hot paths) and 15 (forecast: already 3.8 s, not 9).
 
-1. Build once:
-   `cargo build --release -p sim --example profile --example forecast --example patch_bench`
-2. Profiles, each twice:
-   `cargo run --release -p sim --example profile -- 6 30 2`, then `-- 6 30 1`,
-   `-- 7 30 2`, `-- 7 30 1`.
-3. `cargo run --release -p sim --example forecast -- 6 1` and
-   `cargo run --release -p sim --example patch_bench`.
-   Note: `forecast.rs` uses `sim::milestones::MILESTONES`; after a merge of
-   `interact` with the milestones API change it becomes `milestones()`.
-4. Write a snapshot-hash example (scratch or `crates/sim/examples/`): hash
-   `World::snapshot_bytes()` every 100 steps over three 400-step runs
-   (different levels and starts, e.g. 5/2, 6/1, 6/2), and save the hashes
-   from the unchanged code before touching anything.
-5. Make each change, then `cargo ftest` (determinism tests unchanged), the
-   hash run (all hashes must match), release re-time with the same profile
-   commands, and the Linux check (`scripts/linux-check.sh` over Windows
-   OpenSSH, `bash` explicitly since the login shell is fish) if arithmetic
-   moved.
+**How to measure:** build first (`cargo-queue.ps1 -Brief build --release
+-p sim --example profile --example world_hash`), then each timed run
+under its own hold (`cargo-queue.ps1 -Hold 5a-opt-profile -- <exe> 6 30
+2`), three runs, take the minimum and note the load. Proof: `world_hash`
+for the three baseline worlds (through the queue, no hold), sim tests
+(`ftest`), the app (`fast-build`), then the cross-platform check.
 
 **Notes from reading the code** (for picking targets once numbers exist)
 
