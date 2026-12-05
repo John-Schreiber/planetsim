@@ -9,7 +9,7 @@
 
 use rayon::prelude::*;
 
-use crate::world::World;
+use crate::world::{Timings, World};
 
 /// One sample of the planet's vital signs.
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,9 +43,17 @@ pub const SERIES: [Series; 6] = [
     Series { name: "lineages", units: "", log: false, get: |p| p.lineages },
 ];
 
+/// The forecast's settings. Each is a knob (`ForecastParams::set`), so pace
+/// modes can choose them.
 #[derive(Clone, Debug)]
 pub struct ForecastParams {
+    /// Branches per ensemble, at most (see `branches_at`).
     pub branches: usize,
+    /// Fewest branches `branches_at` drops to when the game runs fast.
+    pub min_branches: usize,
+    /// Fresh ensembles wanted while the horizon passes at the achieved
+    /// pace; `branches_at` drops branches until one ensemble fits.
+    pub ensembles_per_horizon: f64,
     pub horizon_myr: f64,
     /// Sample spacing, Myr.
     pub sample_myr: f64,
@@ -53,13 +61,65 @@ pub struct ForecastParams {
     pub dt_yr: f64,
     /// Steps between climate and life updates in the branches. Coarser than
     /// the live planet's: a forecast is an ensemble of guesses, and updating
-    /// life every step would make each one several times slower.
+    /// life every step would make each one several times slower. Kept at 5:
+    /// 10 saves ~25 % but moves the fan's median CO2 by 25–50 ppm and O2 by
+    /// ~0.015 bar, 5–10 times the spread between two forecast seeds
+    /// (perf-baseline.md, 2026-12-05); docs/timescales.md T2/T4 are the
+    /// owner's.
     pub climate_every_steps: u32,
 }
 
 impl Default for ForecastParams {
     fn default() -> Self {
-        ForecastParams { branches: 6, horizon_myr: 20.0, sample_myr: 0.5, dt_yr: 1e5, climate_every_steps: 5 }
+        ForecastParams {
+            branches: 6,
+            min_branches: 4,
+            ensembles_per_horizon: 3.0,
+            horizon_myr: 20.0,
+            sample_myr: 0.5,
+            dt_yr: 1e5,
+            climate_every_steps: 5,
+        }
+    }
+}
+
+impl ForecastParams {
+    /// Set one field by name from text (tools, pace modes).
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let num = || value.parse::<f64>().map_err(|e| format!("forecast.{key}={value}: {e}"));
+        let int = || value.parse::<u32>().map_err(|e| format!("forecast.{key}={value}: {e}"));
+        match key {
+            "branches" => self.branches = int()? as usize,
+            "min_branches" => self.min_branches = int()? as usize,
+            "ensembles_per_horizon" => self.ensembles_per_horizon = num()?,
+            "horizon_myr" => self.horizon_myr = num()?,
+            "sample_myr" => self.sample_myr = num()?,
+            "dt_yr" => self.dt_yr = num()?,
+            "climate_every_steps" => self.climate_every_steps = int()?,
+            _ => return Err(format!("no forecast setting {key}")),
+        }
+        Ok(())
+    }
+
+    /// Branches for the next ensemble at the achieved pace (Myr per wall
+    /// second), given the wall time one branch took last time: as many as
+    /// fit `ensembles_per_horizon` ensembles into the time the horizon
+    /// takes to pass, between `min_branches` and `branches`. The cost is
+    /// close to linear in branches on the app's forecast pool (4 threads:
+    /// 0.67 s per branch with 4, 0.71 with 6, level 6). Branch `b`'s seed
+    /// depends only on `b`, so fewer branches are the first of the full
+    /// set, not a different sample.
+    pub fn branches_at(&self, pace_myr_s: f64, secs_per_branch: Option<f64>) -> usize {
+        let most = self.branches.max(1);
+        let least = self.min_branches.clamp(1, most);
+        let Some(per) = secs_per_branch.filter(|s| *s > 0.0) else {
+            return most;
+        };
+        if pace_myr_s.is_nan() || pace_myr_s <= 0.0 {
+            return most;
+        }
+        let budget = self.horizon_myr / pace_myr_s / self.ensembles_per_horizon.max(1e-9);
+        ((budget / per).floor() as usize).clamp(least, most)
     }
 }
 
@@ -72,6 +132,9 @@ pub struct Forecast {
     /// Per branch, the milestones it reached that the real world had not
     /// yet: (index into `milestones::milestones()`, time in Myr).
     pub milestones: Vec<Vec<(u16, f64)>>,
+    /// Per branch, wall time by step phase (`World::timings` accumulated
+    /// over the branch's run), for profiling.
+    pub timings: Vec<Timings>,
 }
 
 /// How likely a milestone is within the forecast: the share of branches
@@ -101,11 +164,21 @@ impl World {
     }
 }
 
-/// One branch's samples and the milestones it reached.
-type BranchRun = (Vec<Probe>, Vec<(u16, f64)>);
+/// One branch's samples, the milestones it reached, and its phase timings.
+type BranchRun = (Vec<Probe>, Vec<(u16, f64)>, Timings);
 
-/// Run the ensemble from `world`. `seed` only picks the branches' seeds; it
-/// must not come from the world's own random stream.
+/// Run the ensemble from `world`, in the current rayon pool. `seed` only
+/// picks the branches' seeds; it must not come from the world's own random
+/// stream.
+///
+/// The branches and their steps' per-cell loops share the pool, so idle
+/// threads steal work from any branch. Measured 2026-12-05 at level 6
+/// (`examples/forecast.rs`), that keeps 4 threads busy: the ensemble costs
+/// what its branch steps cost run one after another. Giving each branch
+/// its own small pool instead was 10 % faster on 16 threads but 20 %
+/// slower on the app's 4 (two rounds for six branches), so it was dropped.
+/// The pool size never changes the result: the step has no parallel float
+/// reductions.
 pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
     let steps_per_sample = ((p.sample_myr * 1e6 / p.dt_yr).round() as usize).max(1);
     let samples = (p.horizon_myr / p.sample_myr).ceil() as usize;
@@ -118,6 +191,7 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
             w.skip_coast = true;
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));
             w.params.climate_every_steps = p.climate_every_steps;
+            w.timings = Timings::default();
             let mut out = Vec::with_capacity(samples + 1);
             out.push(w.probe());
             for _ in 0..samples {
@@ -127,11 +201,16 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
                 out.push(w.probe());
             }
             let reached = w.life.reached[before..].iter().map(|r| (r.milestone, r.time_myr)).collect();
-            (out, reached)
+            (out, reached, w.timings)
         })
         .collect();
-    let (branches, milestones) = runs.into_iter().unzip();
-    Forecast { start_myr: world.time_yr / 1e6, branches, milestones }
+    let mut f = Forecast { start_myr: world.time_yr / 1e6, ..Default::default() };
+    for (out, reached, t) in runs {
+        f.branches.push(out);
+        f.milestones.push(reached);
+        f.timings.push(t);
+    }
+    f
 }
 
 impl Forecast {
@@ -178,6 +257,29 @@ impl Forecast {
 
 #[cfg(test)]
 mod tests {
+    /// Fewer branches are the first branches of the full ensemble, bit for
+    /// bit; the count follows the pace.
+    #[test]
+    fn fewer_branches_are_a_prefix() {
+        let mut w = World::new(4, 3, Params::default());
+        for _ in 0..10 {
+            w.step(1e5);
+        }
+        let p = ForecastParams { branches: 3, horizon_myr: 2.0, sample_myr: 1.0, ..Default::default() };
+        let full = run(&w, &p, 9);
+        let few = run(&w, &ForecastParams { branches: 2, ..p.clone() }, 9);
+        for (a, b) in few.branches.iter().zip(&full.branches) {
+            let bits = |v: &Vec<Probe>| v.iter().map(|x| (x.temp_c.to_bits(), x.co2_ppm.to_bits(), x.lineages.to_bits())).collect::<Vec<_>>();
+            assert_eq!(bits(a), bits(b));
+        }
+        let d = ForecastParams::default();
+        assert_eq!(d.branches_at(0.2, Some(0.7)), 6, "slow pace: all branches");
+        assert_eq!(d.branches_at(4.0, Some(0.7)), 4, "fast pace: the fewest");
+        assert_eq!(d.branches_at(1.5, Some(0.7)), 6);
+        assert_eq!(d.branches_at(2.0, Some(0.7)), 4);
+        assert_eq!(d.branches_at(4.0, None), 6, "no timing yet: all");
+    }
+
     use super::*;
     use crate::Params;
 

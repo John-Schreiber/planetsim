@@ -608,15 +608,16 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     // planet keeps its pace. Each request carries a generation so results
     // from before a restart are dropped.
     let fparams = sim::forecast::ForecastParams::default();
-    let (req_tx, req_rx) = mpsc::channel::<(World, u64, u64)>();
+    // Each request carries its own settings: the branch count follows the
+    // achieved pace (`ForecastParams::branches_at`).
+    let (req_tx, req_rx) = mpsc::channel::<(World, sim::forecast::ForecastParams, u64, u64)>();
     let (res_tx, res_rx) = mpsc::channel::<(sim::forecast::Forecast, u64, f64)>();
     {
-        let fparams = fparams.clone();
         thread::spawn(move || {
             let threads = (cores() / 4).max(2);
             lower_priority(Background::Forecast);
             let pool = background_pool(threads, Background::Forecast);
-            while let Ok((w, seed, generation)) = req_rx.recv() {
+            while let Ok((w, fparams, seed, generation)) = req_rx.recv() {
                 let t = Instant::now();
                 let f = pool.install(|| sim::forecast::run(&w, &fparams, seed));
                 if res_tx.send((f, generation, t.elapsed().as_secs_f64())).is_err() {
@@ -629,6 +630,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let mut forecast: Option<sim::forecast::Forecast> = None;
     let mut forecasting = false;
     let mut forecast_secs: Option<f64> = None;
+    // Wall time per branch of the last ensemble, s.
+    let mut secs_per_branch: Option<f64> = None;
     // Per-step cost between frames, from the world's accumulated timings.
     let (mut last_timings, mut steps_since_frame) = (world.timings, 0u32);
     let mut step_ms = sim::world::Timings::default();
@@ -927,6 +930,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         // (and right after a change), one at a time.
         while let Ok((f, g, secs)) = res_rx.try_recv() {
             forecast_secs = Some(secs);
+            secs_per_branch = Some(secs / f.branches.len().max(1) as f64);
             forecasting = false;
             if g == generation {
                 forecast = Some(f);
@@ -937,7 +941,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         }
         if !forecasting && !paused && last_request.elapsed() >= FORECAST_EVERY {
             forecast_seed = forecast_seed.wrapping_add(0x9e37_79b9);
-            if req_tx.send((world.clone(), forecast_seed, generation)).is_ok() {
+            let mut fp = fparams.clone();
+            fp.branches = fparams.branches_at(steps_per_sec * dt / 1e6, secs_per_branch);
+            if req_tx.send((world.clone(), fp, forecast_seed, generation)).is_ok() {
                 forecasting = true;
                 last_request = Instant::now();
             }

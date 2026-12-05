@@ -126,8 +126,10 @@ compares in the pair loop) was tried; no measurable gain, dropped. Other
 life parts at L6 (240 lineages, load ~58 %): `update_env` ~0.55,
 `ride_plates` ~0.64, `feedbacks` ~0.77 ms: candidates if life matters.
 
-**Next:** DESIGN item 15 (forecast: 3.8 s per ensemble at step 0;
-re-measure first), then 31 (LoD write-up).
+**DESIGN item 15 done** (planetsim opt-forecast, 2026-12-05, branch
+`opt-forecast`, 066b03a and a38881e); see "Forecast (item 15)" below.
+
+**Next:** DESIGN item 31 (LoD write-up).
 
 What is left in the climate is mostly real arithmetic: the carbon
 cycle's per-cell `powf_d`/`exp_d` weathering (~0.7 ms), the serial
@@ -168,3 +170,64 @@ for the three baseline worlds (through the queue, no hold), sim tests
   be stored on `Flow` at the end of `route` (keyed on `m`) and read back in
   `stream_power`. Same function, same inputs, so same bits. Check whether
   `route` runs every step or not before estimating the saving.
+
+## Forecast (item 15)
+
+Measured 2026-12-05 (planetsim opt-forecast), release,
+`examples/forecast.rs` under `cargo-queue.ps1 -Hold`, one run per cell
+unless noted; load from other sessions varied (one 16-thread run hit
+7.9 s while another process held the CPU at 100 %).
+
+Ensemble, 6 branches × 20 Myr at L6, seed 1 after 50 steps: **2.75 s on
+16 threads, 5.29 s on 4** (the app's forecast pool, `cores / 4`). The 3.8 s
+of step 0 was on all cores. At 4 threads the ensemble costs what its 1200
+branch steps cost one after another, ~17.5 ms each (serial, per branch
+step, climate and life every 5th step):
+
+| world | crust | surface | isostasy | tectonics | climate (grid) | life | routing |
+|---|---|---|---|---|---|---|---|
+| seed 1, 5 Myr, 27 lineages | 0.61 | 2.48 | 1.52 | 2.58 | 6.61 (5.19) | 1.90 | 1.85 |
+| seed 1, 30 Myr, 145 lineages | 0.55 | 2.25 | 1.38 | 2.34 | 5.76 (4.58) | 6.06 | 1.75 |
+
+So per update (every 5 steps) the climate grid is ~25 ms and life 10–30
+ms serial; in a mature world life is the biggest single part.
+
+Tried, same bits: each branch in its own small pool (`threads / branches`
+threads) instead of one shared pool: 2.48 s on 16 threads (−10 %) but
+6.45 s on 4 (+22 %: two rounds of branches). Dropped; the shared pool's
+work stealing already keeps 4 threads busy.
+
+Options that change the fan, at 4 threads, against the current settings
+(time; largest shift of the fan's median over the 20 Myr in the four
+worlds seed 1/2/3 at 5 Myr and seed 1 at 30 Myr). The yardstick is
+sampling noise: the same settings with another forecast seed.
+
+| option | time vs 6 branches | temp °C | CO2 ppm | O2 bar | sea level m |
+|---|---|---|---|---|---|
+| another forecast seed (noise) | — | 0.015–0.091 | 1.3–7.7 | 0.0007–0.0036 | 0.16–0.44 |
+| **4 branches** (prefix of the 6) | **−36 to −40 %** | 0.004–0.042 | 0.4–1.7 | 0.0003–0.0011 | 0.08–0.28 |
+| climate every 10 steps | −22 to −28 % | 0.07–0.32 | 25–50 | 0.007–0.016 | 6.6–13.9 |
+| dt 0.2 Myr, climate every 3 (0.6 Myr) | −22 to −27 % | 0.07–0.28 | 7.9–30 | 0.003–0.008 | 15–21 |
+| dt 0.2 Myr, climate every 5 (1 Myr) | −40 to −44 % | 0.08–0.25 | 24–39 | 0.008–0.019 | 1.8–5.4 |
+
+Times, 6 branches → option (s): seed 1 young 4.26 → 2.69 (4 branches),
+3.33 (cadence 10), 3.18, 2.55; seed 2 4.09 → 2.61, 3.16, 3.19, 2.42;
+seed 3 5.07 → 3.05, 3.97, 3.79, 2.83; seed 1 at 30 Myr 6.72 → 4.29, 4.82, 4.92, 3.83.
+
+Taken: **4 branches at high game speed** (a38881e). Fewer branches are
+exactly the first of the six (branch seeds depend only on the branch
+index), so its shifts are inside the noise; milestone odds lose
+resolution (quarters instead of sixths). `ForecastParams::branches_at`
+drops to `min_branches` (4) when one ensemble no longer fits
+`ensembles_per_horizon` (3) times into the horizon's wall time; with
+~0.7 s per branch that is from ~1.9 Myr/s up. Cadence and dt options
+move CO2 and O2 by 5–10× the noise (a bias, the carbon cycle's interval,
+as docs/timescales.md says), so they stay knobs at today's values
+(`forecast.climate_every_steps`, `forecast.dt_yr`) for the owner
+(timescales T2/T4).
+
+Not done: a coarser forecast mesh (no resampling between levels exists
+yet; a feature, not a tweak); sharing plate kinematics between branches
+(plate decisions read only `tectonic_m`, so they agree across branches,
+but the plate step also resamples every branch's own fields; ~15 % of a
+branch step); the Linux box (outward-facing, excluded).

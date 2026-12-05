@@ -2115,6 +2115,11 @@ renumbered or deleted.
     high game speed, a coarser forecast mesh once a world can be resampled
     between levels (snapshots make this feasible), or running branches on
     the Linux box.
+    *Status (2026-12-05, branch `opt-forecast`):* re-measured 2.75 s on
+    16 threads, 5.3 s on the app's 4. Branches drop to 4 at high game
+    speed (−37 %, a38881e). Coarser cadence or dt in branches bias the
+    fan (CO2 25–50 ppm); knobs only. Mesh and Linux options open; see
+    `docs/perf-baseline.md` "Forecast (item 15)".
 16. **Hot paths.** Stream-power erosion's `powf_d` per cell (the bulk of the
     4 % libm cost) could be cached per routing; drainage routing (~1.7 ms)
     is still serial; the evolution competition loop is O(n²) per region.
