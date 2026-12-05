@@ -22,7 +22,7 @@ fn main() {
         panic!("rules: {e}");
     }
     let rows: Vec<sim::traits::TraitRow> =
-        rules.generate("traits", &world.life_context(6), world.seed as u64 ^ 0x7ea1_7500).expect("rules.traits").unwrap_or_default();
+        rules.generate("traits", &world.life_context(16), world.seed as u64 ^ 0x7ea1_7500).expect("rules.traits").unwrap_or_default();
     let mut notes = world.add_generated_traits(&rows);
     let bodies: sim::bodies::WorldBodies =
         rules.generate("bodies", &world.body_context(6), world.seed as u64 ^ 0xb0d1_e500).expect("rules.bodies").unwrap_or_default();

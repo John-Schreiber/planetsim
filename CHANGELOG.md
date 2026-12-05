@@ -3,6 +3,16 @@
 What changed for someone playing or working on planetsim, newest first.
 Commit messages carry the detail; design and plans are in `docs/`.
 
+## 2026-12-05 (branch `life`)
+
+- **Evolution follows capabilities, not Earth's order** (81): traits now
+  provide and need capabilities (manipulator, skeleton, sensor, lung,
+  covering). Tool use needs something to grasp with, which tentacles,
+  hands or a jointed shell can give, not a backbone line; each world's
+  rules make some capabilities of their own (a world's own manipulator or
+  sense) that open the same doors. Worlds with a given seed tell new
+  histories. Plan in `docs/procedural-evolution.md`.
+
 ## 2026-12-04 (night, branch `life`)
 
 - **Specimen plates come from data and rules** (81): 29 drawing frames

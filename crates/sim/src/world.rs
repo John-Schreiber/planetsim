@@ -1168,7 +1168,7 @@ impl World {
                 land: self.stats().land_fraction,
                 biosphere: crate::biospheres::by_start(self.params.evolution.start).key.clone(),
             },
-            traits: self.life.table().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone() }).collect(),
+            traits: self.life.table().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
         }
     }
 
@@ -1187,7 +1187,7 @@ impl World {
             life: self.life_context(count),
             frames: crate::bodies::frame_infos(),
             marks: crate::bodies::MARKS.iter().map(|m| m.0.to_string()).collect(),
-            own_traits: self.life.generated.iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone() }).collect(),
+            own_traits: self.life.generated.iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
             plans: crate::bodies::plans().iter().map(|p| p.slug.clone()).collect(),
         }
     }

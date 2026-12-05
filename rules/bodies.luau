@@ -16,7 +16,7 @@
 --   seed, count, world, traits, random    (as for rules.traits)
 --   frames = { { name, kind, habitat, note, params = { name = { lo, hi } } } },
 --   marks = { "eyes", "fur", ... },
---   own_traits = { { slug, name } },       (made by rules.traits)
+--   own_traits = { { slug, name, provides } },  (made by rules.traits)
 --   plans = { slug, ... },                 (the authored plans)
 -- }
 --
@@ -90,13 +90,22 @@ end
 
 -- Own traits are named w_<group>_...: their group says what they grow on.
 local function kind_of_trait(slug: string): string
-	if string.find(slug, "^w_plants_") then
+	if string.find(slug, "_plants_") then
 		return "producer"
-	elseif string.find(slug, "^w_sea_animals_") or string.find(slug, "^w_land_animals_") then
+	elseif string.find(slug, "_sea_animals_") or string.find(slug, "_land_animals_") then
 		return "animal"
 	end
 	return "microbe"
 end
+
+-- How a world's own capability shows on a plate.
+local capability_marks = {
+	manipulator = { "tentacles", "claw", "hands" },
+	skeleton = { "armour", "veins", "spines" },
+	sensor = { "many_eyes", "stalk_eyes", "ears", "big_eyes" },
+	lung = { "veins", "mouths" },
+	covering = { "fur", "feathers" },
+}
 
 local function sorted_keys(t: { [string]: any }): { string }
 	local keys = {}
@@ -210,6 +219,10 @@ rules.bodies = function(ctx: any): any
 	for _, t in ctx.own_traits do
 		local kind = kind_of_trait(t.slug)
 		local m = mark_for(ctx, kind)
+		local cap = t.provides and t.provides[1]
+		if cap and capability_marks[cap] then
+			m = pick(ctx, capability_marks[cap])
+		end
 		if contains(ctx.marks, m) then
 			table.insert(marks, { trait = t.slug, mark = m, kinds = { kind } })
 		end

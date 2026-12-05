@@ -17,7 +17,14 @@
 # phrase        what a carrier "has", for the field guide ("It has venom,
 #               a backbone and lungs."); without it the guide leaves the
 #               trait out (the first 24 have their wording in Rust).
-# requires      slugs it needs first, and needs to keep.
+# requires      slugs it needs first, and needs to keep. Use it for what
+#               a trait physically builds on (oxygenic on photosynthesis),
+#               not for Earth's order of events.
+# provides      capabilities it gives (`traits::TAGS`: manipulator,
+#               skeleton, sensor, lung, covering).
+# needs         capabilities it needs first: each met by ANY trait that
+#               provides it, including a world's own. Tool use needs a
+#               manipulator, whether hands, tentacles or claws.
 # upkeep        capacity multiplier paid for carrying it (default 1). Also
 #               the knob's default.
 # rarity        relative chance it appears under a given pressure
@@ -136,6 +143,7 @@ slug = "hard_parts"
 name = "hard parts"
 note = "A mineral shell or skeleton: armour in life, reefs and limestone after death."
 requires = ["multicellularity"]
+provides = ["skeleton"]
 upkeep = 0.9
 hooks = ["armor"]
 pressure = { terms = [["predation", 2.0]] }
@@ -262,14 +270,15 @@ pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["wood", 6
 slug = "tool_use"
 name = "tool use"
 note = "Shaping and using objects to get food."
-requires = ["multicellularity", "desiccation"]
+requires = ["multicellularity"]
+needs = ["manipulator"]
 upkeep = 0.85
 transferable = false
 founds = "order"
 # Rare: big brains are a long shot even under pressure.
 rarity = 0.08
 hooks = ["niche_construction"]
-pressure = { gate = { habitat = "land", energy = "hetero", has = ["multicellularity"] }, terms = [["crowd", 1.0], ["predation", 1.0], ["cold", 0.5]] }
+pressure = { gate = { energy = "hetero", has = ["multicellularity"] }, terms = [["crowd", 1.0], ["predation", 1.0], ["cold", 0.5]] }
 gain = { dispersal = 2.0 }
 jumps = 3.0
 
@@ -294,6 +303,7 @@ slug = "eyes"
 name = "eyes"
 note = "Eyes that form images, for hunting and escape."
 requires = ["multicellularity"]
+provides = ["sensor"]
 upkeep = 0.97
 transferable = false
 rarity = 0.5
@@ -324,7 +334,7 @@ founds = "order"
 # The rarest step of all.
 rarity = 0.05
 hooks = ["niche_construction", "culture"]
-pressure = { gate = { habitat = "land", energy = "hetero", has = ["multicellularity"] }, terms = [["crowd", 1.0], ["cold", 0.5]] }
+pressure = { gate = { energy = "hetero", has = ["multicellularity"] }, terms = [["crowd", 1.0], ["cold", 0.5]] }
 gain = { dispersal = 2.0 }
 jumps = 3.0
 
@@ -653,7 +663,7 @@ slug = "photosymbiosis"
 name = "algae within"
 note = "Algae living inside its tissues, feeding it sugar in clear, poor water: the partnership behind reefs."
 phrase = "algae living in its tissues"
-requires = ["hard_parts"]
+requires = ["multicellularity"]
 upkeep = 0.94
 transferable = false
 founds = "order"
@@ -679,7 +689,8 @@ slug = "schooling"
 name = "schooling"
 note = "Moving as a shoal or herd: hard to pick off, easy for disease to spread through."
 phrase = "the habit of moving in shoals"
-requires = ["eyes"]
+requires = ["multicellularity"]
+needs = ["sensor"]
 upkeep = 0.99
 rarity = 0.35
 theme = "many"
@@ -691,7 +702,7 @@ slug = "deep_diving"
 name = "deep diving"
 note = "Lungs, blood and muscle that hold breath through long dives into cold, dark water."
 phrase = "the lungs of a diver"
-requires = ["endothermy"]
+requires = ["multicellularity"]
 upkeep = 0.96
 rarity = 0.35
 theme = "sea"
@@ -706,6 +717,7 @@ name = "jointed armour"
 note = "An outer skeleton of hinged plates: armour and levers, but a body that must moult to grow and stays small."
 phrase = "jointed armour"
 requires = ["multicellularity"]
+provides = ["manipulator", "skeleton"]
 upkeep = 0.95
 rarity = 0.35
 transferable = false
@@ -720,6 +732,7 @@ name = "backbone"
 note = "A skeleton inside the body that grows with it: the frame for the largest animals."
 phrase = "a backbone"
 requires = ["hard_parts"]
+provides = ["skeleton"]
 upkeep = 0.95
 transferable = false
 founds = "class"
@@ -734,6 +747,7 @@ name = "lungs"
 note = "Air sacs that draw oxygen from the air, for bodies too big to breathe through their skin."
 phrase = "lungs"
 requires = ["desiccation", "multicellularity"]
+provides = ["lung"]
 upkeep = 0.97
 rarity = 0.35
 theme = "land"
@@ -745,7 +759,7 @@ slug = "shelled_eggs"
 name = "shelled eggs"
 note = "Eggs with their own pond inside, laid on dry land far from water."
 phrase = "eggs with shells"
-requires = ["lungs"]
+requires = ["desiccation", "multicellularity"]
 upkeep = 0.97
 transferable = false
 founds = "order"
@@ -774,6 +788,7 @@ name = "fur and feathers"
 note = "A coat that holds the body's own heat in: warm blood made cheap in the cold."
 phrase = "a coat of fur or feathers"
 requires = ["endothermy"]
+provides = ["covering"]
 upkeep = 0.98
 rarity = 0.35
 transferable = false
@@ -798,7 +813,7 @@ slug = "metamorphosis"
 name = "metamorphosis"
 note = "Young and adult as two different animals, eating different food, so a species never competes with its own children."
 phrase = "young unlike the adults"
-requires = ["exoskeleton"]
+requires = ["multicellularity"]
 upkeep = 0.95
 transferable = false
 founds = "order"
@@ -841,7 +856,7 @@ slug = "camouflage"
 name = "camouflage"
 note = "Colours and shapes that melt into the background."
 phrase = "camouflage"
-requires = ["eyes"]
+requires = ["multicellularity"]
 upkeep = 0.99
 rarity = 0.35
 transferable = false
@@ -867,7 +882,8 @@ slug = "echolocation"
 name = "echolocation"
 note = "Seeing by sound: hunting in the dark of night, caves and deep water."
 phrase = "the sense of echoes"
-requires = ["endothermy"]
+requires = ["multicellularity"]
+provides = ["sensor"]
 upkeep = 0.97
 transferable = false
 rarity = 0.175
@@ -880,7 +896,8 @@ slug = "nocturnality"
 name = "night life"
 note = "Living by night: out of the heat of the day, and away from the day's hunters."
 phrase = "eyes for the night"
-requires = ["eyes"]
+requires = ["multicellularity"]
+needs = ["sensor"]
 upkeep = 0.99
 rarity = 0.35
 theme = "dark"
@@ -931,7 +948,8 @@ slug = "grinding_teeth"
 name = "grinding teeth"
 note = "Ridged teeth that wear down grass and grit: grazers for the plains."
 phrase = "grinding teeth"
-requires = ["gut_flora"]
+requires = ["multicellularity"]
+needs = ["skeleton"]
 upkeep = 0.98
 rarity = 0.35
 transferable = false
@@ -1118,10 +1136,11 @@ name = "tentacles"
 note = "Long muscular arms that reach, grip and sting."
 phrase = "tentacles"
 requires = ["multicellularity"]
+provides = ["manipulator"]
 upkeep = 0.97
 rarity = 0.35
 theme = "hunter"
-pressure = { gate = { habitat = "sea", energy = "hetero" }, terms = [["crowd", 1.0], ["dark", 0.5]] }
+pressure = { gate = { energy = "hetero" }, terms = [["crowd", 1.0], ["dark", 0.5]] }
 effect = [{ channel = "hunting", k = 0.12 }]
 
 [[trait]]
@@ -1129,11 +1148,13 @@ slug = "grasping_hands"
 name = "grasping hands"
 note = "Fingers that close round a branch, a fruit or a stone."
 phrase = "grasping hands"
-requires = ["endoskeleton"]
+requires = ["multicellularity"]
+needs = ["skeleton"]
+provides = ["manipulator"]
 upkeep = 0.98
 rarity = 0.35
 theme = "hand"
-pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["wood", 1.5], ["crowd", 0.5]] }
+pressure = { gate = { energy = "hetero" }, terms = [["wood", 1.5], ["crowd", 0.5]] }
 effect = [{ channel = "capacity", k = 0.2, signal = "wood" }, { channel = "hunting", k = 0.05 }]
 
 [[trait]]
@@ -1154,6 +1175,7 @@ name = "feathers"
 note = "Feathers: warmth first, then display, and only sometimes flight."
 phrase = "a coat of feathers"
 requires = ["insulation"]
+provides = ["covering"]
 upkeep = 0.97
 transferable = false
 rarity = 0.35

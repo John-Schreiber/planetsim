@@ -212,7 +212,7 @@ fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<Str
 }
 
 /// How many traits the rules make for a new world.
-const WORLD_TRAITS: u32 = 6;
+const WORLD_TRAITS: u32 = 16;
 
 /// Give a newly made world its own traits (`rules.traits` in
 /// rules/life.luau), once. Saves already carry theirs, so this is never
