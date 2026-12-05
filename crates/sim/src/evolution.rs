@@ -1467,14 +1467,12 @@ impl Evolution {
     fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64) -> Vec<Pressures> {
         let n = self.mesh.len();
         let count = self.lineages.len();
-        let mut present: Vec<Vec<u16>> = vec![Vec::new(); n];
-        for (li, l) in self.lineages.iter().enumerate() {
-            for r in 0..n {
-                if l.pop[r] > 0.0 {
-                    present[r].push(li as u16);
-                }
-            }
-        }
+        // Each region lists its lineages in index order, on its own, in
+        // parallel.
+        let present: Vec<Vec<u16>> = (0..n)
+            .into_par_iter()
+            .map(|r| (0..count).filter(|&li| self.lineages[li].pop[r] > 0.0).map(|li| li as u16).collect())
+            .collect();
         let phi = 1.0 - (-p.growth_per_myr * dt).exp_d();
         let lineages = &self.lineages;
         let envs = &self.env;
@@ -1484,6 +1482,27 @@ impl Evolution {
         let area = &self.area;
         let folds: Vec<Fold> = self.lineages.iter().map(|l| self.fold(p, l)).collect();
         let folds = &folds;
+        // How much of a resource two lineages of one guild (habitat and
+        // energy source) share depends only on the pair, not the region, so
+        // it is worked out once per step: row `a`, column `b` is the share
+        // `a` takes in `b`'s demand. Each entry on its own, in parallel.
+        let s = p.shared_resource.clamp(0.0, 1.0);
+        let mut share = vec![0.0f64; count * count];
+        if count > 0 {
+            share.par_chunks_mut(count).enumerate().for_each(|(a, row)| {
+                let l = &lineages[a];
+                for (b, c) in row.iter_mut().enumerate() {
+                    let m = &lineages[b];
+                    if m.habitat == l.habitat && m.energy == l.energy {
+                        // A narrower niche (the overlap channel) shares less
+                        // with the rest of its guild.
+                        let o = if a == b { overlap(l, m) } else { overlap(l, m) * folds[a].overlap };
+                        *c = s + (1.0 - s) * o;
+                    }
+                }
+            });
+        }
+        let share = &share;
         // Per region: (lineage, new density, pressure sample).
         let results: Vec<Vec<(u16, f32, Sample)>> = present
             .par_iter()
@@ -1499,6 +1518,8 @@ impl Evolution {
                         _ => prod[l.habitat as usize] += x,
                     }
                 }
+                // Dryness depends only on the region.
+                let arid = (-e.precip_m_yr / p.land_water_m_yr.max(1e-6)).exp_d();
                 let local = Local { wood: wood[r], undecayed: undecayed[r], fire: fire.get(r).copied().unwrap_or(0.0) };
                 let k: Vec<f64> = list
                     .iter()
@@ -1510,14 +1531,11 @@ impl Evolution {
                         let l = &lineages[li as usize];
                         let f = &folds[li as usize];
                         let mut demand = 0.0;
-                        let s = p.shared_resource.clamp(0.0, 1.0);
+                        let row = &share[li as usize * count..(li as usize + 1) * count];
                         for &lj in list {
                             let m = &lineages[lj as usize];
                             if m.habitat == l.habitat && m.energy == l.energy {
-                                // A narrower niche (the overlap channel)
-                                // shares less with the rest of its guild.
-                                let o = if lj == li { overlap(l, m) } else { overlap(l, m) * f.overlap };
-                                demand += (s + (1.0 - s) * o) * m.pop[r] as f64;
+                                demand += row[lj as usize] * m.pop[r] as f64;
                             }
                         }
                         let x = l.pop[r] as f64;
@@ -1544,7 +1562,7 @@ impl Evolution {
                             crowd,
                             cold: ((5.0 - t) / 15.0).max(0.0),
                             heat: ((t - 28.0) / 10.0).max(0.0),
-                            arid: (-e.precip_m_yr / p.land_water_m_yr.max(1e-6)).exp_d(),
+                            arid,
                             infertile: 1.0
                                 - if l.habitat == Habitat::Land { e.soil_fertility } else { e.sea_fertility },
                             coast: (2.0 * e.land.min(1.0 - e.land)).clamp(0.0, 1.0),
