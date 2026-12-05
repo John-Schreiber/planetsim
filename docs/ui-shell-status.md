@@ -42,6 +42,14 @@ menu or in `not_in_menus`. `PLANETSIM_MENU=<title>` opens a menu at start.
 The knobs have no keys now (decision 9). Save scenario, Restart and New
 seed are actions too, with no keys.
 
+### 3b. Time on the bar
+
+The time controls (pause/run, slower, faster) are buttons on the menu
+bar, with tips giving their keys, followed by the time line (time, era,
+credits and income, fps, speed, layer, seed, lighting: `Body::TimeBar`,
+still filled by `ui.rs`). The separate time bar is gone. The bar wraps to
+a second row on narrow screens (seen at 1280×720).
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -95,6 +103,13 @@ Each: the choice, why, how to reverse it.
 14. **A menu press is a one-frame key press** for every system, including
     `held` (a raise from the menu would be one stroke, but tools only
     select from the menu).
+15. **Word buttons for time** ("pause"/"run", "slower", "faster"), not
+    ▶ ❚❚ glyphs: the UI font may not have them, and words match the
+    menus. The Time menu stays (it lists the keys). Reverse: `time_label`
+    in `menus.rs`.
+16. **The bar keeps the whole time line**, fps and seed included, rather
+    than trimming it to time and credits. Trimming is a choice for the
+    status line (review step 6).
 
 ## Checks
 
