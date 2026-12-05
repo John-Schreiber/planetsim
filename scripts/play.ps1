@@ -1,11 +1,14 @@
 # Build the release viewer and keep a copy to play with.
 #
-#   pwsh scripts/play.ps1          build, copy, and print the path
-#   pwsh scripts/play.ps1 -Run     ... and start it
+#   pwsh scripts/play.ps1                  build, copy, and print the path
+#   pwsh scripts/play.ps1 -Name standins   ... with a label in the name
+#   pwsh scripts/play.ps1 -Run             ... and start it
 #
 # Windows won't let cargo overwrite target/release/app.exe while it is
-# running, so play from the copy instead: play/planetsim-<commit>.exe (with
-# "-dirty" when there are uncommitted changes). Older copies stay until
+# running, so play from the copy instead:
+# play/planetsim-<yyyy-MM-dd-HHmm>[-<name>].exe ("-dirty" when there are
+# uncommitted changes). Names sort by time; play/builds.txt records each
+# build's time, name and commit. Older copies stay until
 # there are more than -Keep of them, so a build you liked is still there
 # while newer ones are made. The binary carries its shaders and fonts, so
 # it runs from any folder.
@@ -22,6 +25,8 @@ param(
     [switch]$Run,
     [switch]$SkipScenarios,
     [switch]$SkipDocs,
+    # A short label for this build (e.g. what's new in it).
+    [string]$Name = '',
     [int]$Keep = 8
 )
 
@@ -45,16 +50,20 @@ $sha = (git rev-parse --short HEAD).Trim()
 $dirty = if (git status --porcelain --untracked-files=no -- app crates) { '-dirty' } else { '' }
 $dir = Join-Path $root 'play'
 New-Item -ItemType Directory -Force $dir | Out-Null
-$name = "planetsim-$sha$dirty.exe"
+$stamp = Get-Date -Format 'yyyy-MM-dd-HHmm'
+$label = ($Name.Trim() -replace '[^\w-]+', '-').Trim('-')
+$tag = if ($label) { "-$label" } else { '' }
+$name = "planetsim-$stamp$tag$dirty.exe"
 $dest = Join-Path $dir $name
 try {
     Copy-Item 'target/release/app.exe' $dest -Force
 } catch {
-    # The copy with this name is running: keep it, write a timestamped one.
-    $name = "planetsim-$sha$dirty-$(Get-Date -Format 'HHmmss').exe"
+    # The copy with this name is running: keep it, write one with seconds.
+    $name = "planetsim-$stamp$(Get-Date -Format 'ss')$tag$dirty.exe"
     $dest = Join-Path $dir $name
     Copy-Item 'target/release/app.exe' $dest
 }
+Add-Content (Join-Path $dir 'builds.txt') "$(Get-Date -Format 'yyyy-MM-dd HH:mm')  $name  $sha$dirty  $((git log -1 --format=%s).Trim())"
 
 # Keep the newest few; skip any that are running (locked).
 Get-ChildItem $dir -Filter 'planetsim-*.exe' |

@@ -99,7 +99,7 @@ Check that branch's state first, merge or rebase it, then build on it:
   Running `target/fast/app.exe` directly needs `target/fast/deps` and the
   toolchain `bin` on `PATH` (it is linked against Bevy's DLL).
 - **Playing while building**: `pwsh scripts/play.ps1 [-Run]` copies each
-  release build to `play/planetsim-<commit>.exe`.
+  release build to `play/planetsim-<date-time>[-<name>].exe` (see `play/builds.txt` for commits).
 - **Measuring**: `out/viewer.jsonl` has `fps`, `slow_frames` (frames over
   20 ms) and `step_ms`. Several instances may write to it; filter by the
   run's `{"start":true,"pid":N}` line. The owner notices rhythmic
