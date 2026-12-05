@@ -9,7 +9,8 @@ Commit messages carry the detail; design and plans are in `docs/`.
   at the top hold every command, each with its key. Picking a tool there
   puts it on the right mouse button. The knobs have no keys any more:
   raise and lower them from the Knobs menu (keys can be given back in
-  `app/assets/controls.toml`).
+  `app/assets/controls.toml`). Pause, slower and faster are buttons on
+  the bar, beside the time and credits; the separate time bar is gone.
 - **Fly to places** (6e): C flies the camera to the place you clicked.
   Shift+Ctrl+1–4 store the view, Ctrl+1–4 fly back to it (for this
   session). Ctrl+Q and Ctrl+F roll the horizon. Z/Home levels it again.

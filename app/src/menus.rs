@@ -3,6 +3,10 @@
 //! keys come from the key table (`assets/controls.toml`), so menus, the
 //! help bar and the README can't drift.
 //!
+//! Right of the menus sit the time controls (pause, slower, faster) as
+//! buttons, then the time, era, credits and speed (`ui::Body::TimeBar`,
+//! filled by `ui.rs`): the bar replaces the old time bar.
+//!
 //! A click on an item presses the action for one frame (`keys::press`), so
 //! the systems that answer the key answer the menu too. Tool items put the
 //! tool on the right mouse button instead (`interact.rs`), and quick load
@@ -135,7 +139,7 @@ impl Plugin for MenuBarPlugin {
             .add_systems(Startup, spawn.after(crate::ui::spawn_ui))
             .add_systems(First, crate::keys::advance_presses)
             .add_systems(PreUpdate, menu_close.after(bevy::input::InputSystems).before(crate::search::search_keys))
-            .add_systems(Update, (switch_on_hover, show).chain());
+            .add_systems(Update, ((switch_on_hover, show).chain(), time_buttons));
     }
 }
 
@@ -150,6 +154,9 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
         Win::new("menubar", Dock::Top, 0),
         Node {
             flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Center,
+            max_width: Val::Percent(96.0),
             column_gap: Val::Px(2.0),
             padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
             border: UiRect::all(Val::Px(1.0)),
@@ -229,7 +236,68 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
                     open.0 = if open.0 == Some(i) { None } else { Some(i) };
                 });
         }
+        // The time controls, then the time line.
+        p.spawn(Node { width: Val::Px(1.0), height: Val::Px(16.0), margin: UiRect::horizontal(Val::Px(6.0)), ..default() })
+            .insert(BackgroundColor(line()));
+        for a in [Action::Pause, Action::Slower, Action::Faster] {
+            p.spawn((
+                TimeButton(a),
+                Hovered::default(),
+                MenuLine,
+                Node {
+                    padding: UiRect::axes(Val::Px(7.0), Val::Px(1.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::px(3.0, 3.0, 3.0, 3.0),
+                    ..default()
+                },
+                BorderColor::all(line()),
+                BackgroundColor(Color::NONE),
+            ))
+            .with_children(|b| {
+                b.spawn((Text::new(time_label(a, false)), f.clone(), TextColor(fg())));
+            })
+            .insert(crate::windows::Tip(format!("{} ({})", crate::keys::label(a), key_label(a))))
+            .observe(move |mut ev: On<PointerClick>| {
+                ev.propagate(false);
+                crate::keys::press(a, false);
+            });
+        }
+        p.spawn((
+            crate::ui::Body::TimeBar,
+            Text::new(""),
+            f.clone(),
+            TextColor(fg()),
+            Node { margin: UiRect::left(Val::Px(8.0)), ..default() },
+        ));
     });
+}
+
+/// A time control on the bar.
+#[derive(Component)]
+struct TimeButton(Action);
+
+fn time_label(a: Action, paused: bool) -> &'static str {
+    match a {
+        Action::Pause if paused => "run",
+        Action::Pause => "pause",
+        Action::Slower => "slower",
+        _ => "faster",
+    }
+}
+
+/// The pause button says what it will do.
+fn time_buttons(latest: Res<crate::ui::Latest>, buttons: Query<(&TimeButton, &Children)>, mut texts: Query<&mut Text>) {
+    let paused = latest.0.as_ref().is_some_and(|f| f.paused);
+    for (b, children) in &buttons {
+        let want = time_label(b.0, paused);
+        for c in children {
+            if let Ok(mut t) = texts.get_mut(*c)
+                && t.0 != want
+            {
+                t.0 = want.to_string();
+            }
+        }
+    }
 }
 
 #[derive(Component)]

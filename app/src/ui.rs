@@ -179,10 +179,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         e.id()
     };
 
-    // Time bar, top centre.
-    window("time", Dock::Top, 1, 700.0, "", &|p| {
-        p.spawn(body(Body::TimeBar));
-    });
+    // The time line is on the menu bar (`menus.rs`).
 
     // Left column.
     window("planet", Dock::Left, 0, 350.0, "PLANET", &|p| {
