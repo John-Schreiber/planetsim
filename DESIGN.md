@@ -2425,6 +2425,14 @@ built* in their sections and are not repeated here.
       The last runs were on a busy machine, and the CPU side of the frame
       looked 1–3 ms slower after `life` merged. The GPU passes were
       unchanged.
+34. **Early Earth: a cooling world, its first air and oceans, and the
+    dawn of life** (owner, 2026-12-05). Plan in `docs/early-earth.md`:
+    planet age as state (Sun, radiogenic heat, impact flux), an early
+    carbon cycle without the start-in-balance calibration, a magma-ocean
+    box model handing over to the mesh, lid regimes from mantle heat, life
+    starting by an origin rate rather than a seeded biosphere, and the
+    oxygen rise from stocks of reductants. Seven phases; open questions
+    for the owner at the end. Not started.
 
 ### Open decisions (for the owner)
 
