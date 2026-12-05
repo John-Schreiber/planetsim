@@ -107,6 +107,24 @@ fn main() {
     let producers = ranked.iter().filter(|l| l.energy != Energy::Hetero).count();
     println!("  producers {producers}, consumers {}", ranked.len() - producers);
 
+    // Which traits carry the living world: share of biomass and lineages.
+    let table = world.life.table();
+    let total: f64 = ranked.iter().map(|l| l.biomass).sum::<f64>().max(1e-12);
+    let mut carried: Vec<(f64, usize, usize)> = (0..table.len())
+        .map(|k| {
+            let with: Vec<_> = ranked.iter().filter(|l| l.has(k)).collect();
+            (with.iter().map(|l| l.biomass).sum::<f64>() / total, with.len(), k)
+        })
+        .filter(|c| c.1 > 0)
+        .collect();
+    carried.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!("\ntraits by share of living biomass ({} of {} carried):", carried.len(), table.len());
+    for (share, n, k) in carried {
+        let s = table.get(k);
+        let tag = if s.generated { "  [this world]" } else { "" };
+        println!("  {:5.1} %  {n:>3} lineages  {}{tag}", 100.0 * share, s.name);
+    }
+
     let life = &world.life;
     println!("\nmilestones ({} of {}):", life.reached.len(), sim::milestones::milestones().len());
     for m in sim::milestones::milestones() {

@@ -537,8 +537,19 @@ impl<'a> Table<'a> {
             if k >= self.len() {
                 continue;
             }
-            for c in &self.get(k).channels {
-                if c.habitat.is_some_and(|h| h != habitat) || c.energy.is_some_and(|e| e != energy) {
+            let spec = self.get(k);
+            // Channels act where the trait makes sense: in the habitat and
+            // way of life its gate names, unless a channel names its own.
+            // (A trait gained by transfer, or kept after moving, can be
+            // carried where it does nothing: lungs back in the sea.)
+            let g = &spec.pressure.gate;
+            for c in &spec.channels {
+                let h = c.habitat.or(g.habitat);
+                let fits_energy = match c.energy {
+                    Some(e) => e == energy,
+                    None => g.energy.is_none_or(|e| e == energy) && g.not_energy.is_none_or(|e| e != energy),
+                };
+                if h.is_some_and(|h| h != habitat) || !fits_energy {
                     continue;
                 }
                 let m = 1.0 + c.k;

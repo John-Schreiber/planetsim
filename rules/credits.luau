@@ -40,6 +40,15 @@ local bonuses = {
 	tool_users = 200,
 	societies = 200,
 	language = 400,
+	flowers = 120,
+	backbones = 150,
+	eggs_on_land = 100,
+	reefs = 100,
+	grasslands = 100,
+	colonies = 120,
+	farmers = 400,
+	metal = 400,
+	writing = 500,
 }
 
 -- m = { slug, myr }

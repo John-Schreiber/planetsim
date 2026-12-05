@@ -164,3 +164,48 @@ test = { fire_above = 0.01 }
 key = "fire_makers"
 title = "first fire-makers"
 test = { first = "fire_use" }
+
+[[milestone]]
+key = "flowers"
+title = "first flowers"
+test = { first = "flowers" }
+
+[[milestone]]
+key = "backbones"
+title = "first backbones"
+test = { first = "endoskeleton" }
+
+[[milestone]]
+key = "eggs_on_land"
+title = "first eggs laid on dry land"
+test = { first = "shelled_eggs" }
+
+[[milestone]]
+key = "reefs"
+title = "first reef builders"
+test = { first = "reef_building" }
+
+[[milestone]]
+key = "grasslands"
+title = "first grasses"
+test = { first = "grass" }
+
+[[milestone]]
+key = "colonies"
+title = "first colonies of castes"
+test = { first = "eusociality" }
+
+[[milestone]]
+key = "farmers"
+title = "first farmers"
+test = { first = "agriculture" }
+
+[[milestone]]
+key = "metal"
+title = "first metalworkers"
+test = { first = "metalwork" }
+
+[[milestone]]
+key = "writing"
+title = "first writing"
+test = { first = "writing" }

@@ -75,6 +75,9 @@
 #              arid, infertile, coast, ice, predation, wood, fire, oxygen,
 #              anoxia, dark, vent).
 #   habitat, energy   apply only to carriers living there / living so.
+#              Without them a channel acts only where the trait's gate
+#              (habitat, energy, not_energy) holds: a trait carried
+#              elsewhere, by transfer or after a move, does nothing there.
 
 # ------------------------------------------------------------ the first 24
 # Earth's landmark innovations, with named indices in Rust.
@@ -336,3 +339,686 @@ hooks = ["fire_making"]
 # never teaches it.
 pressure = { gate = { habitat = "land", energy = "hetero", has = ["multicellularity"] }, times = "fire", bias = 0.5, terms = [["cold", 1.0], ["crowd", 0.5]], scale = 4.0 }
 gain = { tolerance = 1.2 }
+
+# ----------------------------------------------------- built from channels
+# Everything below uses channels only: no Rust per trait. Each relieves
+# the pressure that makes it appear, and pays upkeep for it. Their rarity
+# is about a third of the landmarks' so that, with fifty more choices,
+# a world still takes hundreds of Myr to try them.
+
+# --- microbes and chemistry
+
+[[trait]]
+slug = "nitrogen_fixation"
+name = "nitrogen fixation"
+note = "Pulling nitrogen straight from the air, so starved water and soil can still feed growth."
+# Earth's calibration already assumes some fixed nitrogen, so this is only
+# an edge on starved ground (a loss on rich ground, where it isn't worth
+# its cost).
+upkeep = 0.95
+rarity = 0.35
+theme = "rock"
+pressure = { gate = { not_energy = "hetero" }, terms = [["infertile", 2.0]] }
+effect = [{ channel = "capacity", k = 0.12, signal = "infertile" }]
+
+[[trait]]
+slug = "thermophily"
+name = "heat-proof enzymes"
+note = "Proteins that hold their shape near boiling: life in hot springs and around vents."
+upkeep = 0.97
+rarity = 0.35
+theme = "hot"
+pressure = { terms = [["heat", 2.0], ["vent", 1.0]] }
+effect = [{ channel = "heat_tolerance", k = 0.5 }]
+
+[[trait]]
+slug = "sulfur_oxidation"
+name = "sulfur oxidation"
+note = "Burning the hydrogen sulfide that seeps from vents: food in the dark."
+upkeep = 0.97
+rarity = 0.35
+theme = "vent"
+pressure = { gate = { energy = "chemo", habitat = "sea" }, terms = [["vent", 2.5], ["crowd", 0.5]] }
+effect = [{ channel = "capacity", k = 0.6, signal = "vent" }]
+
+[[trait]]
+slug = "endospores"
+name = "endospores"
+note = "A dormant inner cell, walled against heat, cold and drought, that waits for better days."
+upkeep = 0.97
+rarity = 0.35
+founds = "family"
+theme = "seed"
+pressure = { gate = { lacks = ["multicellularity"] }, terms = [["cold", 1.0], ["arid", 1.0], ["fire", 1.5]] }
+effect = [{ channel = "cold_tolerance", k = 0.25 }, { channel = "heat_tolerance", k = 0.25 }, { channel = "fire_loss", k = -0.3 }]
+
+[[trait]]
+slug = "gas_vesicles"
+name = "gas vesicles"
+note = "Floats of protein that hold a cell up in the sunlit water."
+upkeep = 0.98
+rarity = 0.35
+theme = "light"
+pressure = { gate = { habitat = "sea", energy = "photo", lacks = ["multicellularity"] }, terms = [["crowd", 1.5], ["infertile", 0.5]] }
+effect = [{ channel = "capacity", k = 0.12 }, { channel = "overlap", k = -0.15 }]
+
+[[trait]]
+slug = "sulfate_reduction"
+name = "sulfate breathing"
+note = "Breathing sulfate instead of oxygen in still, airless mud."
+upkeep = 0.97
+rarity = 0.35
+theme = "marsh"
+pressure = { gate = { not_energy = "photo", habitat = "sea" }, times = "anoxia", bias = 0.3, terms = [["crowd", 1.0]] }
+effect = [{ channel = "capacity", k = 0.4, signal = "anoxia" }]
+
+[[trait]]
+slug = "silica_shells"
+name = "glass shells"
+note = "Lacy cases of silica: armour for drifting cells, and a rain of glass to the sea floor that buries carbon."
+upkeep = 0.95
+rarity = 0.35
+theme = "shell"
+pressure = { gate = { habitat = "sea", energy = "photo" }, terms = [["predation", 2.0], ["infertile", 0.5]] }
+effect = [{ channel = "predation", k = -0.35 }, { channel = "carbonate", k = 0.4 }]
+
+[[trait]]
+slug = "chalk_plates"
+name = "chalk plates"
+note = "Tiny scales of calcite on a floating cell; when it dies they settle into chalk."
+upkeep = 0.96
+rarity = 0.35
+theme = "pale"
+pressure = { gate = { habitat = "sea", energy = "photo" }, terms = [["predation", 1.0], ["heat", 1.0]] }
+effect = [{ channel = "predation", k = -0.2 }, { channel = "carbonate", k = 0.8 }, { channel = "albedo", k = 0.15 }]
+
+# --- plants and producers
+
+[[trait]]
+slug = "mycorrhizae"
+name = "root fungi"
+note = "Fungal threads that trade minerals for sugar with roots, reaching where roots can't."
+requires = ["roots"]
+upkeep = 0.96
+rarity = 0.35
+transferable = false
+theme = "root"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["infertile", 2.0], ["arid", 0.5]] }
+effect = [{ channel = "capacity", k = 0.4, signal = "infertile" }, { channel = "weathering", k = 0.3 }]
+
+[[trait]]
+slug = "lichen"
+name = "lichen partnership"
+note = "A fungus and an alga living as one, crusting bare rock in cold and drought where nothing else grows."
+requires = ["photosynthesis"]
+upkeep = 0.95
+rarity = 0.35
+transferable = false
+founds = "order"
+theme = "rock"
+pressure = { gate = { habitat = "land", energy = "photo", lacks = ["roots"] }, terms = [["cold", 1.0], ["arid", 1.0], ["infertile", 1.0]] }
+effect = [{ channel = "cold_tolerance", k = 0.3 }, { channel = "capacity", k = 0.3, signal = "arid" }, { channel = "weathering", k = 0.6 }, { channel = "cover", k = 0.2 }]
+
+[[trait]]
+slug = "carbon_pump"
+name = "carbon-concentrating leaves"
+note = "Leaves that pack carbon dioxide around their enzymes, so heat and oxygen waste less of the day's work."
+requires = ["roots", "oxygenic"]
+upkeep = 0.96
+rarity = 0.35
+theme = "hot"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["heat", 2.0], ["arid", 1.0], ["oxygen", 1.0]] }
+effect = [{ channel = "photorespiration", k = -0.6 }, { channel = "capacity", k = 0.25, signal = "heat" }]
+
+[[trait]]
+slug = "succulence"
+name = "water-storing flesh"
+note = "Swollen stems that store water and open their pores only at night."
+requires = ["roots"]
+upkeep = 0.94
+rarity = 0.35
+theme = "dry"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["arid", 3.0], ["heat", 0.5]] }
+effect = [{ channel = "capacity", k = 0.5, signal = "arid" }, { channel = "heat_tolerance", k = 0.15 }]
+gain = { water_need = 0.6 }
+
+[[trait]]
+slug = "deciduous"
+name = "shedding leaves"
+note = "Dropping its leaves before winter and growing them again in spring."
+requires = ["roots"]
+upkeep = 0.97
+rarity = 0.35
+theme = "cold"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["cold", 2.0], ["dark", 1.0], ["ice", 0.5]] }
+effect = [{ channel = "cold_tolerance", k = 0.35 }]
+
+[[trait]]
+slug = "needles"
+name = "needle leaves"
+note = "Narrow waxy leaves kept all year, made for short summers and long winters."
+requires = ["lignin"]
+upkeep = 0.97
+rarity = 0.35
+theme = "cold"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["cold", 1.5], ["dark", 1.5], ["infertile", 0.5]] }
+effect = [{ channel = "capacity", k = 0.3, signal = "dark" }, { channel = "cold_tolerance", k = 0.2 }, { channel = "albedo", k = -0.1 }]
+
+[[trait]]
+slug = "thick_bark"
+name = "thick bark"
+note = "A corky skin that lets a tree stand through the fires that sweep the ground."
+requires = ["lignin"]
+upkeep = 0.96
+rarity = 0.35
+theme = "wood"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["fire", 4.0], ["oxygen", 0.5]] }
+effect = [{ channel = "fire_loss", k = -0.5 }, { channel = "capacity", k = 0.2, signal = "fire" }]
+
+[[trait]]
+slug = "fire_seeds"
+name = "fire-opened seeds"
+note = "Seeds sealed until a fire passes, so the young grow up in the ash with no rivals."
+requires = ["spores"]
+upkeep = 0.97
+rarity = 0.35
+theme = "hearth"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["fire", 3.0], ["crowd", 0.5]] }
+effect = [{ channel = "capacity", k = 0.45, signal = "fire" }, { channel = "fire_loss", k = -0.2 }]
+
+[[trait]]
+slug = "flowers"
+name = "flowers"
+note = "Bright lures that get animals to carry pollen: plants that court, and split into new species fast."
+requires = ["spores"]
+upkeep = 0.95
+transferable = false
+founds = "class"
+rarity = 0.14
+theme = "bright"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["crowd", 2.0], ["arid", 0.5]] }
+effect = [{ channel = "speciation", k = 0.7 }, { channel = "capacity", k = 0.1 }, { channel = "overlap", k = -0.2 }]
+
+[[trait]]
+slug = "fruit"
+name = "fruit"
+note = "Sweet flesh around the seed, paid to the animals that carry it away."
+requires = ["flowers"]
+upkeep = 0.97
+rarity = 0.35
+theme = "seed"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["crowd", 2.0], ["predation", 0.5]] }
+effect = [{ channel = "overlap", k = -0.15 }, { channel = "predation", k = -0.1 }]
+gain = { dispersal = 2.0 }
+jumps = 2.0
+
+[[trait]]
+slug = "grass"
+name = "grass habit"
+note = "Growing from the base, so grazing and fire only trim it: the plant that made the plains."
+requires = ["roots"]
+upkeep = 0.97
+founds = "order"
+rarity = 0.175
+theme = "dry"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["predation", 1.5], ["arid", 1.0], ["fire", 1.0]] }
+effect = [{ channel = "predation", k = -0.35 }, { channel = "fire_loss", k = -0.3 }, { channel = "cover", k = 0.2 }, { channel = "albedo", k = 0.05 }]
+
+[[trait]]
+slug = "plant_toxins"
+name = "bitter toxins"
+note = "Poisons in leaf and stem that make it a bad meal."
+upkeep = 0.95
+rarity = 0.35
+theme = "dark"
+pressure = { gate = { not_energy = "hetero", has = ["multicellularity"] }, terms = [["predation", 2.5]] }
+effect = [{ channel = "predation", k = -0.4 }]
+
+[[trait]]
+slug = "carnivorous_leaves"
+name = "carnivorous leaves"
+note = "Traps of leaf that catch and digest small animals for the nitrogen the soil lacks."
+requires = ["roots"]
+upkeep = 0.95
+rarity = 0.175
+theme = "hunter"
+pressure = { gate = { habitat = "land", energy = "photo" }, terms = [["infertile", 2.0], ["predation", 0.5]] }
+effect = [{ channel = "capacity", k = 0.35, signal = "infertile" }, { channel = "capacity", k = 0.15, signal = "predation" }]
+
+[[trait]]
+slug = "kelp"
+name = "kelp fronds"
+note = "Giant seaweed anchored to the bottom, growing up to the light: forests in cold, rich water."
+requires = ["oxygenic"]
+upkeep = 0.95
+rarity = 0.35
+founds = "order"
+theme = "sea"
+pressure = { gate = { habitat = "sea", energy = "photo", has = ["multicellularity"] }, terms = [["crowd", 1.5], ["cold", 1.0]] }
+effect = [{ channel = "size_cap", k = 1.5 }, { channel = "capacity", k = 0.35, signal = "cold" }]
+
+[[trait]]
+slug = "sea_grass"
+name = "sea meadows"
+note = "Flowering plants gone back to the shallows, holding mud and feeding grazers."
+requires = ["roots"]
+upkeep = 0.96
+rarity = 0.35
+theme = "sea"
+pressure = { gate = { habitat = "sea", energy = "photo" }, terms = [["coast", 2.0], ["crowd", 1.0]] }
+effect = [{ channel = "capacity", k = 0.4, signal = "coast" }, { channel = "carbonate", k = 0.2 }]
+
+# --- life in the sea
+
+[[trait]]
+slug = "filter_feeding"
+name = "filter feeding"
+note = "Sieving drifting food from the water: whole reefs and beds of animals that never hunt."
+requires = ["multicellularity"]
+upkeep = 0.97
+rarity = 0.35
+theme = "sea"
+pressure = { gate = { habitat = "sea", energy = "hetero" }, terms = [["crowd", 1.5], ["coast", 0.5]] }
+effect = [{ channel = "overlap", k = -0.35 }, { channel = "hunting", k = 0.15 }]
+
+[[trait]]
+slug = "photosymbiosis"
+name = "algae within"
+note = "Algae living inside its tissues, feeding it sugar in clear, poor water: the partnership behind reefs."
+requires = ["hard_parts"]
+upkeep = 0.94
+transferable = false
+founds = "order"
+rarity = 0.175
+theme = "light"
+pressure = { gate = { habitat = "sea", energy = "hetero" }, terms = [["infertile", 2.0], ["heat", 0.5]] }
+effect = [{ channel = "capacity", k = 0.6, signal = "infertile" }, { channel = "carbonate", k = 1.0 }, { channel = "heat_tolerance", k = -0.1 }]
+
+[[trait]]
+slug = "bioluminescence"
+name = "living light"
+note = "Making light in the dark: lures, signals and blinding flashes."
+requires = ["multicellularity"]
+upkeep = 0.97
+rarity = 0.35
+theme = "bright"
+pressure = { gate = { habitat = "sea" }, terms = [["dark", 2.0], ["predation", 1.0]] }
+effect = [{ channel = "hunting", k = 0.15 }, { channel = "predation", k = -0.15 }, { channel = "capacity", k = 0.15, signal = "dark" }]
+
+[[trait]]
+slug = "schooling"
+name = "schooling"
+note = "Moving as a shoal or herd: hard to pick off, easy for disease to spread through."
+requires = ["eyes"]
+upkeep = 0.99
+rarity = 0.35
+theme = "many"
+pressure = { gate = { has = ["multicellularity"] }, terms = [["predation", 2.5]] }
+effect = [{ channel = "predation", k = -0.3 }, { channel = "disease", k = 0.4 }]
+
+[[trait]]
+slug = "deep_diving"
+name = "deep diving"
+note = "Lungs, blood and muscle that hold breath through long dives into cold, dark water."
+requires = ["endothermy"]
+upkeep = 0.96
+rarity = 0.35
+theme = "sea"
+pressure = { gate = { habitat = "sea", energy = "hetero" }, terms = [["dark", 1.5], ["cold", 1.0], ["crowd", 1.0]] }
+effect = [{ channel = "hunting", k = 0.2 }, { channel = "size_cap", k = 1.0 }, { channel = "cold_tolerance", k = 0.2 }]
+
+# --- bodies
+
+[[trait]]
+slug = "exoskeleton"
+name = "jointed armour"
+note = "An outer skeleton of hinged plates: armour and levers, but a body that must moult to grow and stays small."
+requires = ["multicellularity"]
+upkeep = 0.95
+rarity = 0.35
+transferable = false
+founds = "order"
+theme = "shell"
+pressure = { gate = { has = ["multicellularity"] }, terms = [["predation", 1.5], ["arid", 1.0]] }
+effect = [{ channel = "predation", k = -0.3 }, { channel = "size_cap", k = -1.5 }, { channel = "capacity", k = 0.15, signal = "arid" }]
+
+[[trait]]
+slug = "endoskeleton"
+name = "backbone"
+note = "A skeleton inside the body that grows with it: the frame for the largest animals."
+requires = ["hard_parts"]
+upkeep = 0.95
+transferable = false
+founds = "class"
+rarity = 0.14
+theme = "many"
+pressure = { gate = { energy = "hetero", has = ["multicellularity"] }, terms = [["predation", 1.0], ["crowd", 1.0]] }
+effect = [{ channel = "size_cap", k = 2.0 }, { channel = "hunting", k = 0.1 }, { channel = "speciation", k = -0.1 }]
+
+[[trait]]
+slug = "lungs"
+name = "lungs"
+note = "Air sacs that draw oxygen from the air, for bodies too big to breathe through their skin."
+requires = ["desiccation", "multicellularity"]
+upkeep = 0.97
+rarity = 0.35
+theme = "land"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["oxygen", 1.0], ["arid", 0.5], ["crowd", 0.5]] }
+effect = [{ channel = "size_cap", k = 1.0 }, { channel = "capacity", k = 0.15, signal = "oxygen" }]
+
+[[trait]]
+slug = "shelled_eggs"
+name = "shelled eggs"
+note = "Eggs with their own pond inside, laid on dry land far from water."
+requires = ["lungs"]
+upkeep = 0.97
+transferable = false
+founds = "order"
+rarity = 0.175
+theme = "dry"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["arid", 2.5]] }
+effect = [{ channel = "capacity", k = 0.35, signal = "arid" }]
+gain = { water_need = 0.6 }
+
+[[trait]]
+slug = "live_birth"
+name = "live birth"
+note = "Young carried inside and born ready: fewer young, but far more of them live."
+requires = ["multicellularity"]
+upkeep = 0.96
+rarity = 0.35
+transferable = false
+theme = "many"
+pressure = { gate = { energy = "hetero", has = ["multicellularity"] }, terms = [["cold", 1.0], ["predation", 1.0]] }
+effect = [{ channel = "cold_tolerance", k = 0.15 }, { channel = "predation", k = -0.15 }, { channel = "speciation", k = -0.1 }]
+
+[[trait]]
+slug = "insulation"
+name = "fur and feathers"
+note = "A coat that holds the body's own heat in: warm blood made cheap in the cold."
+requires = ["endothermy"]
+upkeep = 0.98
+rarity = 0.35
+transferable = false
+theme = "cold"
+pressure = { gate = { has = ["endothermy"] }, terms = [["cold", 2.5], ["ice", 1.0]] }
+effect = [{ channel = "cold_tolerance", k = 0.4 }]
+
+[[trait]]
+slug = "sweat"
+name = "cooling skin"
+note = "Shedding heat by sweating or panting, for long work under a hot sun."
+requires = ["endothermy"]
+upkeep = 0.98
+rarity = 0.35
+theme = "hot"
+pressure = { gate = { habitat = "land", has = ["endothermy"] }, terms = [["heat", 2.5], ["arid", 0.5]] }
+effect = [{ channel = "heat_tolerance", k = 0.4 }]
+
+[[trait]]
+slug = "metamorphosis"
+name = "metamorphosis"
+note = "Young and adult as two different animals, eating different food, so a species never competes with its own children."
+requires = ["exoskeleton"]
+upkeep = 0.95
+transferable = false
+founds = "order"
+rarity = 0.175
+theme = "wing"
+pressure = { gate = { has = ["multicellularity"] }, terms = [["crowd", 2.5]] }
+effect = [{ channel = "overlap", k = -0.4 }, { channel = "speciation", k = 0.3 }]
+
+[[trait]]
+slug = "gliding"
+name = "gliding"
+note = "Flaps of skin or fin for sailing between trees, cliffs and waves."
+requires = ["multicellularity"]
+upkeep = 0.98
+rarity = 0.35
+transferable = false
+theme = "wing"
+pressure = { gate = { habitat = "land", has = ["multicellularity"] }, terms = [["predation", 1.5], ["wood", 0.5]] }
+effect = [{ channel = "predation", k = -0.15 }]
+gain = { dispersal = 1.5 }
+jumps = 1.5
+
+# --- ways of living
+
+[[trait]]
+slug = "venom"
+name = "venom"
+note = "Poison delivered by fang or sting, for prey bigger than the hunter."
+requires = ["multicellularity"]
+upkeep = 0.97
+rarity = 0.35
+theme = "hunter"
+pressure = { gate = { energy = "hetero", has = ["multicellularity"] }, terms = [["crowd", 1.0], ["predation", 1.0]] }
+effect = [{ channel = "hunting", k = 0.25 }, { channel = "predation", k = -0.15 }]
+
+[[trait]]
+slug = "camouflage"
+name = "camouflage"
+note = "Colours and shapes that melt into the background."
+requires = ["eyes"]
+upkeep = 0.99
+rarity = 0.35
+transferable = false
+theme = "pale"
+pressure = { gate = { has = ["multicellularity"] }, terms = [["predation", 2.0]] }
+effect = [{ channel = "predation", k = -0.2 }, { channel = "hunting", k = 0.05 }]
+
+[[trait]]
+slug = "mimicry"
+name = "mimicry"
+note = "Wearing another species' warning colours: a bluff hunters learn to believe."
+requires = ["camouflage"]
+upkeep = 0.99
+rarity = 0.35
+transferable = false
+theme = "red"
+pressure = { gate = { has = ["multicellularity"] }, terms = [["predation", 2.0], ["crowd", 0.5]] }
+effect = [{ channel = "predation", k = -0.2 }, { channel = "speciation", k = 0.2 }]
+
+[[trait]]
+slug = "echolocation"
+name = "echolocation"
+note = "Seeing by sound: hunting in the dark of night, caves and deep water."
+requires = ["endothermy"]
+upkeep = 0.97
+transferable = false
+rarity = 0.175
+theme = "dark"
+pressure = { gate = { energy = "hetero" }, terms = [["dark", 2.0], ["crowd", 1.0]] }
+effect = [{ channel = "hunting", k = 0.25 }, { channel = "capacity", k = 0.2, signal = "dark" }]
+
+[[trait]]
+slug = "nocturnality"
+name = "night life"
+note = "Living by night: out of the heat of the day, and away from the day's hunters."
+requires = ["eyes"]
+upkeep = 0.99
+rarity = 0.35
+theme = "dark"
+pressure = { gate = { energy = "hetero" }, terms = [["heat", 1.0], ["predation", 1.0], ["crowd", 0.5]] }
+effect = [{ channel = "heat_tolerance", k = 0.15 }, { channel = "overlap", k = -0.2 }]
+
+[[trait]]
+slug = "hibernation"
+name = "hibernation"
+note = "Sleeping through the winter on stored fat."
+requires = ["multicellularity"]
+upkeep = 0.97
+rarity = 0.35
+theme = "cold"
+pressure = { gate = { habitat = "land", has = ["multicellularity"] }, terms = [["cold", 2.0], ["ice", 1.0], ["dark", 0.5]] }
+effect = [{ channel = "cold_tolerance", k = 0.3 }, { channel = "capacity", k = 0.15, signal = "ice" }]
+
+[[trait]]
+slug = "migration"
+name = "migration"
+note = "Long journeys between summer and winter grounds."
+requires = ["multicellularity"]
+upkeep = 0.96
+rarity = 0.35
+theme = "wing"
+pressure = { gate = { energy = "hetero", has = ["multicellularity"] }, terms = [["cold", 1.0], ["arid", 1.0], ["crowd", 0.5]] }
+effect = [{ channel = "capacity", k = 0.25, signal = "cold" }, { channel = "capacity", k = 0.15, signal = "arid" }]
+gain = { dispersal = 2.0 }
+jumps = 2.0
+
+[[trait]]
+slug = "gut_flora"
+name = "fermenting gut"
+note = "Microbes in a long gut that break down tough leaves, and breathe out methane."
+requires = ["multicellularity"]
+upkeep = 0.96
+rarity = 0.35
+transferable = false
+theme = "eater"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["crowd", 1.5], ["wood", 1.0]] }
+effect = [{ channel = "hunting", k = 0.3 }, { channel = "methane", k = 0.15 }]
+
+[[trait]]
+slug = "grinding_teeth"
+name = "grinding teeth"
+note = "Ridged teeth that wear down grass and grit: grazers for the plains."
+requires = ["gut_flora"]
+upkeep = 0.98
+rarity = 0.35
+transferable = false
+theme = "eater"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["arid", 1.0], ["crowd", 1.0]] }
+effect = [{ channel = "hunting", k = 0.2 }, { channel = "capacity", k = 0.15, signal = "arid" }]
+
+[[trait]]
+slug = "scavenging"
+name = "scavenging"
+note = "Living on the dead: a meal nobody else is fighting for."
+upkeep = 0.98
+rarity = 0.35
+theme = "eater"
+pressure = { gate = { energy = "hetero" }, terms = [["crowd", 2.0]] }
+effect = [{ channel = "overlap", k = -0.3 }, { channel = "disease", k = -0.2 }]
+
+[[trait]]
+slug = "parasitism"
+name = "parasitism"
+note = "Living on or inside a host: small, specialised, and fed by another."
+upkeep = 0.99
+transferable = false
+founds = "order"
+rarity = 0.175
+theme = "small"
+pressure = { gate = { energy = "hetero" }, terms = [["crowd", 2.0], ["dominance", 1.0]] }
+effect = [{ channel = "overlap", k = -0.5 }, { channel = "hunting", k = 0.1 }, { channel = "size_cap", k = -2.0 }]
+
+[[trait]]
+slug = "immunity"
+name = "immune memory"
+note = "Remembering each infection, so the second one is beaten before it starts."
+requires = ["multicellularity"]
+upkeep = 0.96
+rarity = 0.35
+transferable = false
+theme = "many"
+pressure = { gate = { has = ["multicellularity"] }, terms = [["dominance", 4.0]] }
+effect = [{ channel = "disease", k = -0.5 }]
+
+[[trait]]
+slug = "reef_building"
+name = "reef building"
+note = "Colonies that cement their skeletons into reefs, shelter for half the sea."
+requires = ["hard_parts"]
+upkeep = 0.96
+rarity = 0.35
+theme = "shell"
+pressure = { gate = { habitat = "sea" }, terms = [["coast", 1.5], ["predation", 1.0]] }
+effect = [{ channel = "predation", k = -0.2 }, { channel = "carbonate", k = 0.8 }, { channel = "capacity", k = 0.25, signal = "coast" }]
+
+[[trait]]
+slug = "burrow_networks"
+name = "burrow towns"
+note = "Shared tunnels dug and kept by generations, which turn the soil over."
+requires = ["burrowing", "sociality"]
+upkeep = 0.97
+rarity = 0.35
+theme = "burrow"
+pressure = { gate = { habitat = "land" }, terms = [["predation", 1.5], ["cold", 0.5], ["arid", 0.5]] }
+effect = [{ channel = "predation", k = -0.3 }, { channel = "bioturbation", k = 0.5 }, { channel = "cold_tolerance", k = 0.1 }]
+
+# --- minds and makers
+
+[[trait]]
+slug = "eusociality"
+name = "colonies of castes"
+note = "A colony of sterile workers and a few breeders that lives as one body."
+requires = ["sociality"]
+upkeep = 0.93
+transferable = false
+founds = "order"
+rarity = 0.105
+theme = "many"
+pressure = { gate = { has = ["multicellularity"] }, terms = [["predation", 1.0], ["crowd", 1.5]] }
+effect = [{ channel = "capacity", k = 0.25 }, { channel = "predation", k = -0.3 }, { channel = "disease", k = 0.3 }]
+
+[[trait]]
+slug = "fungus_farming"
+name = "fungus gardens"
+note = "Colonies that grow fungus on cut leaves in their nests: farming before farmers."
+requires = ["eusociality"]
+upkeep = 0.96
+transferable = false
+rarity = 0.175
+theme = "marsh"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["crowd", 2.0], ["infertile", 0.5]] }
+effect = [{ channel = "capacity", k = 0.3 }, { channel = "overlap", k = -0.2 }]
+
+[[trait]]
+slug = "agriculture"
+name = "farming"
+note = "Sowing, herding and storing food: land cleared and remade to feed one species."
+requires = ["language"]
+upkeep = 0.9
+transferable = false
+founds = "order"
+rarity = 0.105
+theme = "seed"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["crowd", 2.0], ["infertile", 0.5], ["cold", 0.5]] }
+effect = [{ channel = "capacity", k = 0.6 }, { channel = "disease", k = 0.3 }, { channel = "weathering", k = 0.3 }, { channel = "albedo", k = 0.05 }, { channel = "methane", k = 0.1 }]
+
+[[trait]]
+slug = "metalwork"
+name = "metalwork"
+note = "Smelting ore in fire into tools and weapons."
+requires = ["agriculture", "fire_use"]
+upkeep = 0.92
+transferable = false
+founds = "order"
+rarity = 0.105
+theme = "hearth"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["crowd", 2.0], ["predation", 0.5]] }
+effect = [{ channel = "capacity", k = 0.3 }, { channel = "hunting", k = 0.2 }, { channel = "weathering", k = 0.3 }]
+
+[[trait]]
+slug = "writing"
+name = "writing"
+note = "Marks that keep words: knowledge that outlives the ones who knew it."
+requires = ["agriculture"]
+upkeep = 0.95
+transferable = false
+rarity = 0.105
+theme = "hand"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["crowd", 2.0], ["dominance", 1.0]] }
+effect = [{ channel = "capacity", k = 0.2 }, { channel = "disease", k = -0.2 }]
+
+[[trait]]
+slug = "medicine"
+name = "medicine"
+note = "Herbs, care and learning that turn back disease."
+requires = ["writing"]
+upkeep = 0.96
+transferable = false
+rarity = 0.175
+theme = "hand"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["dominance", 3.0], ["crowd", 0.5]] }
+effect = [{ channel = "disease", k = -0.6 }]

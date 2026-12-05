@@ -20,7 +20,10 @@ const DATA: &str = include_str!("../data/roots.toml");
 /// merged (owner-approved name change): a 24th innovation (FIRE_USE, which
 /// shifts the keys this loops over), the Hearth theme and four Hearth roots
 /// appended to the table.
-const FINGERPRINT: u64 = 0xa4ed_6677_4757_e12f;
+/// Updated on branch `life` (2026-12-04): 57 traits appended to traits.toml,
+/// so the loop draws wider trait sets and the new traits' themes steer
+/// names. With the first 24 alone the old value still held.
+const FINGERPRINT: u64 = 0xc43a_aa44_e5b8_eae4;
 
 fn fnv(h: &mut u64, s: &str) {
     for b in s.bytes().chain([0u8]) {
