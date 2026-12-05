@@ -61,9 +61,10 @@ $env:CARGO_TARGET_DIR = $target
 Push-Location $src
 try {
     if (-not $Quick) {
-        $tests = pwsh -NoProfile -File $queue test --release -p sim 2>&1 | Select-String "test result|FAILED|panicked"
+        $tests = pwsh -NoProfile -File $queue test --release -p sim 2>&1 | Select-String -CaseSensitive "test result|FAILED|^error"
         $tests | ForEach-Object { "windows: $_" }
-        if ($tests -match "FAILED|panicked") { $failed = $true }
+        # Case-sensitive: "0 failed" in every summary line is not a failure.
+        if ($tests -cmatch "test result: FAILED|^error") { $failed = $true }
     }
     pwsh -NoProfile -File $queue -Brief build --release -p sim --example world_hash | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "world_hash build failed" }
@@ -80,8 +81,8 @@ $wd = @(Compare-Object $w1 $w2).Count
 if ($wd) { $failed = $true }
 
 $linux = Receive-Job $job -Wait
-$linux | Where-Object { $_ -match "test result|FAILED|panicked|differing|^error" } | ForEach-Object { "linux: $_" }
-if ($linux -match "FAILED|panicked|^error|differing checkpoints: [1-9]") { $failed = $true }
+$linux | Where-Object { $_ -cmatch "test result|FAILED|differing|^error" } | ForEach-Object { "linux: $_" }
+if ($linux -cmatch "test result: FAILED|^error|differing checkpoints: [1-9]") { $failed = $true }
 $lin = @($linux | Where-Object { $_ -match "^\s*[\d.]+ Myr\s+[0-9a-f]{16}" })
 if ($lin.Count -eq 0) {
     "linux: no checkpoints (build or run failed)"
