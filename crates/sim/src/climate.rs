@@ -947,21 +947,35 @@ impl Climate {
             b[j] = p.olr_b + km + kp;
         }
 
-        for _ in 0..p.ebm_iterations.max(1) {
-            let (mut asum, mut wsum) = (vec![0.0; bands], vec![0.0; bands]);
+        // Each cell's albedo-weighted area is computed on its own (in
+        // parallel); the band sums stay serial, in cell order, so they are
+        // bit-identical to one serial loop. A cell's albedo depends only on
+        // its own temperature, so the temperature pass also prepares the
+        // next iteration's albedo.
+        let (veg, life_alb) = (&self.vegetation, &self.life_albedo);
+        let albedo_area = |i: usize, t: f64| {
+            let alb = if t < p.ice_temp_c {
+                p.albedo_ice
+            } else if h[i] > sea {
+                let v = veg[i];
+                p.albedo_land * (1.0 - v) + p.albedo_vegetation * v
+            } else {
+                p.albedo_ocean
+            } + life_alb.get(i).copied().unwrap_or(0.0);
+            alb.clamp(0.02, 0.95) * mesh.area[i]
+        };
+        let band: Vec<usize> = mesh.pos[..n].iter().map(|q| band_of(q[2])).collect();
+        let mut wsum = vec![0.0; bands];
+        for i in 0..n {
+            wsum[band[i]] += mesh.area[i];
+        }
+        let mut alb_area: Vec<f64> =
+            self.temperature_c[..n].par_iter().enumerate().map(|(i, &t)| albedo_area(i, t)).collect();
+        let iterations = p.ebm_iterations.max(1);
+        for it in 0..iterations {
+            let mut asum = vec![0.0; bands];
             for i in 0..n {
-                let alb = if self.temperature_c[i] < p.ice_temp_c {
-                    p.albedo_ice
-                } else if h[i] > sea {
-                    let v = self.vegetation[i];
-                    p.albedo_land * (1.0 - v) + p.albedo_vegetation * v
-                } else {
-                    p.albedo_ocean
-                } + self.life_albedo.get(i).copied().unwrap_or(0.0);
-                let alb = alb.clamp(0.02, 0.95);
-                let bnd = band_of(mesh.pos[i][2]);
-                asum[bnd] += alb * mesh.area[i];
-                wsum[bnd] += mesh.area[i];
+                asum[band[i]] += alb_area[i];
             }
             let mut rhs: Vec<f64> = (0..bands)
                 .map(|j| {
@@ -974,13 +988,17 @@ impl Climate {
             self.band_temp_c = rhs;
 
             let bt = &self.band_temp_c;
-            self.temperature_c.par_iter_mut().enumerate().for_each(|(i, t)| {
+            let next = it + 1 < iterations;
+            (&mut self.temperature_c, &mut alb_area).into_par_iter().enumerate().for_each(|(i, (t, aa))| {
                 let z = mesh.pos[i][2];
                 let f = ((z + 1.0) / dx - 0.5).clamp(0.0, (bands - 1) as f64);
                 let j0 = (f as usize).min(bands - 2);
                 let fr = f - j0 as f64;
                 let zonal = bt[j0] * (1.0 - fr) + bt[j0 + 1] * fr;
                 *t = zonal - p.lapse_k_per_km * (h[i] - sea).max(0.0) / 1000.0;
+                if next {
+                    *aa = albedo_area(i, *t);
+                }
             });
         }
 
