@@ -48,6 +48,28 @@ if (-not $NoApi) {
     $api = Join-Path $root 'target/book/api'
     if (Test-Path $api) { Remove-Item -Recurse -Force $api }
     Copy-Item -Recurse (Join-Path $root 'target/doc') $api
+
+    # rustdoc (stable) writes no front page. Give api/ one listing the
+    # crates it documented (read from its folders, so it never goes stale),
+    # and point the raw target/doc/ at the book.
+    $crates = Get-ChildItem $api -Directory | Where-Object {
+        Test-Path (Join-Path $_.FullName 'index.html')
+    } | ForEach-Object Name
+    $items = ($crates | ForEach-Object { "<li><a href=""$_/index.html"">$_</a></li>" }) -join "`n"
+    Set-Content (Join-Path $api 'index.html') @"
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>planetsim API</title></head>
+<body style="font-family:sans-serif;max-width:40em;margin:2em auto">
+<h1>planetsim API reference</h1>
+<p><a href="../index.html">&larr; Back to the book (plans, design, status)</a></p>
+<ul>
+$items
+</ul></body></html>
+"@
+    Set-Content (Join-Path $root 'target/doc/index.html') @"
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url=../book/index.html"><title>planetsim docs</title></head>
+<body><a href="../book/index.html">planetsim docs</a></body></html>
+"@
 }
 
 $index = Join-Path $root 'target/book/index.html'
