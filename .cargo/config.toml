@@ -18,3 +18,6 @@ fast-build = "build --profile fast -p app --features dev"
 ex = "run --profile fast -p sim --example"
 ftest = "test --profile fast -p sim"
 lint = "clippy --profile fast -p sim -p app --all-targets --features app/dev"
+# API docs for all crates, private items included (it is an app, not a
+# library). scripts/docs.ps1 builds these together with the mdBook.
+docs = "doc --profile fast --no-deps --document-private-items -p sim -p rules -p app --features app/dev"

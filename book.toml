@@ -1,0 +1,18 @@
+# The planetsim book: README, DESIGN.md, CHANGELOG and docs/ as one site.
+# Build with `pwsh -File scripts/docs.ps1` (also builds the rustdoc API
+# reference into the book's api/ folder). Output: target/book/index.html.
+
+[book]
+title = "planetsim"
+src = "docs"
+language = "en"
+
+[build]
+build-dir = "target/book"
+# Every page must already exist; a typo in SUMMARY.md is an error, not a
+# new empty file.
+create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "ayu"

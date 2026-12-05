@@ -5,7 +5,7 @@
 //! is one mesh built from the simulation's own triangles; each frame updates
 //! its vertex positions and colours.
 //!
-//!   cargo run --release -p app -- [level] [seed]
+//!   cargo run --release -p app -- \[level\] \[seed\]
 //!
 //! Controls
 //!   drag: rotate · scroll: zoom · Z/Home: reset view · O: auto-rotate · D: day/night · H: help · Tab: tree of life

@@ -35,7 +35,7 @@ pub enum Test {
 pub struct Milestone {
     /// Stable id, for saves and rules.
     pub key: String,
-    /// Event text ("first life on land: <lineage>").
+    /// Event text (`"first life on land: <lineage>"`).
     pub title: String,
     pub test: Test,
 }
