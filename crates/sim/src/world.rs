@@ -1114,23 +1114,48 @@ impl World {
     /// that rises (plumes, young ocean floor, sediment) pushes the sea up;
     /// basins that deepen let it fall.
     fn update_sea_level(&mut self) {
-        let target = self.ocean_water_m3();
+        self.params.sea_level_m = self.sea_level_for(self.ocean_water_m3());
+    }
+
+    /// The sea level at which the oceans hold `target` m³.
+    fn sea_level_for(&self, target: f64) -> f64 {
         let (mut lo, mut hi) = self.elevation.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
         if target <= 0.0 {
-            self.params.sea_level_m = lo;
-            return;
+            return lo;
         }
         // Enough water to drown everything: raise the sea above the peak.
         let total: f64 = self.area_m2.iter().sum();
         if self.ocean_volume_at(hi) < target {
-            self.params.sea_level_m = hi + (target - self.ocean_volume_at(hi)) / total;
-            return;
+            return hi + (target - self.ocean_volume_at(hi)) / total;
         }
+        // Bisection on the exact volume (`ocean_volume_at`). Most steps are
+        // decided from a histogram that bounds the volume, with room for the
+        // rounding of both sums; the exact sum runs only where the bounds
+        // can't tell, so every step goes the same way as with the exact sum.
+        let margin = {
+            let mag: f64 = self.elevation.iter().zip(&self.area_m2).map(|(&h, &a)| h.abs() * a).sum();
+            let terms = (self.elevation.len() + VolumeBounds::BUCKETS + 16) as f64;
+            move |s: f64| 8.0 * terms * f64::EPSILON * (s.abs() * total + mag)
+        };
+        let mut bounds = VolumeBounds::new(&self.elevation, &self.area_m2, lo, hi);
         for _ in 0..40 {
             let mid = 0.5 * (lo + hi);
-            if self.ocean_volume_at(mid) < target { lo = mid } else { hi = mid }
+            let e = margin(mid);
+            let (mut l, mut u) = bounds.at(mid);
+            if l - e < target && target <= u + e && u - l > e && hi - lo < bounds.width / 4.0 {
+                bounds = VolumeBounds::new(&self.elevation, &self.area_m2, lo, hi);
+                (l, u) = bounds.at(mid);
+            }
+            let below = if u + e < target {
+                true
+            } else if l - e >= target {
+                false
+            } else {
+                self.ocean_volume_at(mid) < target
+            };
+            if below { lo = mid } else { hi = mid }
         }
-        self.params.sea_level_m = 0.5 * (lo + hi);
+        0.5 * (lo + hi)
     }
 
     /// Lower-crustal flow: crust above the maximum thickness spreads to
@@ -1253,9 +1278,104 @@ impl World {
     }
 }
 
+/// Lower and upper bounds on the water below a level, for the sea-level
+/// bisection: the cells between `lo` and `hi` in buckets, each with its
+/// area, Σ h·a, and lowest and highest ground. Cells at or below `lo` are
+/// one sum. The bounds are exact in real arithmetic; the caller allows for
+/// rounding. Which bucket a cell lands in doesn't matter for correctness:
+/// each bucket's own lowest and highest ground decide how it counts.
+struct VolumeBounds {
+    width: f64,
+    below_a: f64,
+    below_ha: f64,
+    buckets: Vec<VolumeBucket>,
+}
+
+#[derive(Clone, Copy)]
+struct VolumeBucket {
+    a: f64,
+    ha: f64,
+    min: f64,
+    max: f64,
+}
+
+impl VolumeBounds {
+    const BUCKETS: usize = 1024;
+
+    fn new(elevation: &[f64], area: &[f64], lo: f64, hi: f64) -> Self {
+        let width = hi - lo;
+        let empty = VolumeBucket { a: 0.0, ha: 0.0, min: f64::INFINITY, max: f64::NEG_INFINITY };
+        let mut b = VolumeBounds { width, below_a: 0.0, below_ha: 0.0, buckets: vec![empty; Self::BUCKETS] };
+        let per = Self::BUCKETS as f64 / width.max(f64::MIN_POSITIVE);
+        for (&h, &a) in elevation.iter().zip(area) {
+            if h <= lo {
+                b.below_a += a;
+                b.below_ha += h * a;
+            } else if h < hi {
+                let k = (((h - lo) * per) as usize).min(Self::BUCKETS - 1);
+                let q = &mut b.buckets[k];
+                q.a += a;
+                q.ha += h * a;
+                q.min = q.min.min(h);
+                q.max = q.max.max(h);
+            }
+            // Ground at or above `hi` holds no water below any level the
+            // bisection still tries.
+        }
+        b
+    }
+
+    /// (lower, upper) bounds on Σ max(s − h, 0)·a, for lo ≤ s ≤ hi.
+    fn at(&self, s: f64) -> (f64, f64) {
+        let full = s * self.below_a - self.below_ha;
+        let (mut l, mut u) = (full, full);
+        for q in &self.buckets {
+            if q.max <= s {
+                let v = s * q.a - q.ha;
+                l += v;
+                u += v;
+            } else if q.min < s {
+                u += (s - q.min) * q.a;
+            }
+        }
+        (l, u)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sea-level solve, which decides most bisection steps from bounds,
+    /// lands on exactly the level that bisecting on the exact volume does.
+    #[test]
+    fn sea_level_matches_exact_bisection() {
+        let mut w = World::new(4, 5, Params::default());
+        for _ in 0..30 {
+            w.step(1e5);
+        }
+        let exact = |w: &World, target: f64| {
+            let (mut lo, mut hi) = w.elevation.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+            for _ in 0..40 {
+                let mid = 0.5 * (lo + hi);
+                if w.ocean_volume_at(mid) < target { lo = mid } else { hi = mid }
+            }
+            0.5 * (lo + hi)
+        };
+        let now = w.ocean_water_m3();
+        // Shallow to nearly drowned, plus the world's own water.
+        for f in [1e-6, 0.01, 0.1, 0.37, 0.5, 0.8, 0.99, 1.0, 1.3, 2.0] {
+            let target = now * f;
+            if w.ocean_volume_at(w.elevation.iter().cloned().fold(f64::MIN, f64::max)) < target {
+                continue;
+            }
+            let (got, want) = (w.sea_level_for(target), exact(&w, target));
+            assert_eq!(got.to_bits(), want.to_bits(), "target ×{f}: {got} vs {want}");
+        }
+        // A target exactly at a reachable volume (ties go the same way).
+        let at = w.ocean_volume_at(w.params.sea_level_m);
+        assert_eq!(w.sea_level_for(at).to_bits(), exact(&w, at).to_bits());
+    }
 
     /// The silicate-weathering thermostat pulls a CO2 spike back toward
     /// balance within a few carbon timescales.

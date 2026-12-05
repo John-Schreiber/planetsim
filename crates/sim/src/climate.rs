@@ -809,7 +809,7 @@ impl Climate {
                 p.upwelling_k_per_m_s * offshore
             })
             .collect();
-        let teq: Vec<f64> = (0..n).map(|i| self.temperature_c[i] - self.upwelling_k[i]).collect();
+        let teq: Vec<f64> = (&self.temperature_c[..n], &self.upwelling_k[..n]).into_par_iter().map(|(t, u)| t - u).collect();
 
         // Carry SST along the currents, relaxing toward equilibrium.
         let dt = p.ocean_step_days * 86400.0;
@@ -832,34 +832,33 @@ impl Climate {
                 if s > 1e-9 { (t, w.map(|x| x / s)) } else { (t, [0.0; 3]) }
             })
             .collect();
+        // Each iteration reads the last one's SST and writes a second buffer
+        // (reused across iterations).
+        let mut next = vec![0.0; n];
         for _ in 0..iterations {
             let src = &self.sst;
-            let next: Vec<f64> = (0..n)
-                .into_par_iter()
-                .map(|i| {
-                    let s = &stencil[i];
-                    if h[i] > sea || s.1 == [0.0; 3] {
-                        return teq[i];
-                    }
-                    teq[i] + (sample(s, src) - teq[i]) * keep
-                })
-                .collect();
-            self.sst = next;
+            next.par_iter_mut().enumerate().for_each(|(i, o)| {
+                let s = &stencil[i];
+                *o = if h[i] > sea || s.1 == [0.0; 3] { teq[i] } else { teq[i] + (sample(s, src) - teq[i]) * keep };
+            });
+            std::mem::swap(&mut self.sst, &mut next);
         }
 
-        // Apply: the ocean takes its SST; coastal land feels part of the anomaly.
-        for i in 0..n {
-            self.sst_anomaly[i] = if h[i] <= sea { self.sst[i] - self.temperature_c[i] } else { 0.0 };
-        }
+        // Apply: the ocean takes its SST; coastal land feels part of the
+        // anomaly. Every cell on its own.
+        let (sst, temp) = (&self.sst, &self.temperature_c);
+        self.sst_anomaly[..n].par_iter_mut().enumerate().for_each(|(i, a)| {
+            *a = if h[i] <= sea { sst[i] - temp[i] } else { 0.0 };
+        });
         let mut spread = self.sst_anomaly.clone();
         smooth(mesh, &mut spread, p.maritime_passes, &mut self.scratch_w);
-        for i in 0..n {
+        self.temperature_c[..n].par_iter_mut().enumerate().for_each(|(i, t)| {
             if h[i] <= sea {
-                self.temperature_c[i] = self.sst[i];
+                *t = sst[i];
             } else {
-                self.temperature_c[i] += p.maritime_influence * spread[i];
+                *t += p.maritime_influence * spread[i];
             }
-        }
+        });
         self.current = cur;
     }
 
@@ -947,21 +946,35 @@ impl Climate {
             b[j] = p.olr_b + km + kp;
         }
 
-        for _ in 0..p.ebm_iterations.max(1) {
-            let (mut asum, mut wsum) = (vec![0.0; bands], vec![0.0; bands]);
+        // Each cell's albedo-weighted area is computed on its own (in
+        // parallel); the band sums stay serial, in cell order, so they are
+        // bit-identical to one serial loop. A cell's albedo depends only on
+        // its own temperature, so the temperature pass also prepares the
+        // next iteration's albedo.
+        let (veg, life_alb) = (&self.vegetation, &self.life_albedo);
+        let albedo_area = |i: usize, t: f64| {
+            let alb = if t < p.ice_temp_c {
+                p.albedo_ice
+            } else if h[i] > sea {
+                let v = veg[i];
+                p.albedo_land * (1.0 - v) + p.albedo_vegetation * v
+            } else {
+                p.albedo_ocean
+            } + life_alb.get(i).copied().unwrap_or(0.0);
+            alb.clamp(0.02, 0.95) * mesh.area[i]
+        };
+        let band: Vec<usize> = mesh.pos[..n].iter().map(|q| band_of(q[2])).collect();
+        let mut wsum = vec![0.0; bands];
+        for i in 0..n {
+            wsum[band[i]] += mesh.area[i];
+        }
+        let mut alb_area: Vec<f64> =
+            self.temperature_c[..n].par_iter().enumerate().map(|(i, &t)| albedo_area(i, t)).collect();
+        let iterations = p.ebm_iterations.max(1);
+        for it in 0..iterations {
+            let mut asum = vec![0.0; bands];
             for i in 0..n {
-                let alb = if self.temperature_c[i] < p.ice_temp_c {
-                    p.albedo_ice
-                } else if h[i] > sea {
-                    let v = self.vegetation[i];
-                    p.albedo_land * (1.0 - v) + p.albedo_vegetation * v
-                } else {
-                    p.albedo_ocean
-                } + self.life_albedo.get(i).copied().unwrap_or(0.0);
-                let alb = alb.clamp(0.02, 0.95);
-                let bnd = band_of(mesh.pos[i][2]);
-                asum[bnd] += alb * mesh.area[i];
-                wsum[bnd] += mesh.area[i];
+                asum[band[i]] += alb_area[i];
             }
             let mut rhs: Vec<f64> = (0..bands)
                 .map(|j| {
@@ -974,13 +987,17 @@ impl Climate {
             self.band_temp_c = rhs;
 
             let bt = &self.band_temp_c;
-            self.temperature_c.par_iter_mut().enumerate().for_each(|(i, t)| {
+            let next = it + 1 < iterations;
+            (&mut self.temperature_c, &mut alb_area).into_par_iter().enumerate().for_each(|(i, (t, aa))| {
                 let z = mesh.pos[i][2];
                 let f = ((z + 1.0) / dx - 0.5).clamp(0.0, (bands - 1) as f64);
                 let j0 = (f as usize).min(bands - 2);
                 let fr = f - j0 as f64;
                 let zonal = bt[j0] * (1.0 - fr) + bt[j0 + 1] * fr;
                 *t = zonal - p.lapse_k_per_km * (h[i] - sea).max(0.0) / 1000.0;
+                if next {
+                    *aa = albedo_area(i, *t);
+                }
             });
         }
 
@@ -1134,42 +1151,40 @@ impl Climate {
         let _ = (mesh, radius_m);
         // Saturation is fixed within the update; compute it once.
         let saturation: Vec<f64> = self.temperature_c.par_iter().map(|&t| p.saturation_kg_m2(t)).collect();
+        // Upslope wind lifts air (rain); cold sea surface stabilizes it
+        // (dry). Also fixed within the update.
+        let oro: Vec<f64> = (&self.upslope_m_s, &self.sst_anomaly)
+            .into_par_iter()
+            .map(|(&up, &anom)| {
+                let lift = p.orographic * up + p.sst_rain_sensitivity_per_k * anom;
+                lift.clamp(-p.orographic_limit, p.orographic_limit).exp_d()
+            })
+            .collect();
+        let relax = p.precip_relaxation.clamp(0.0, 1.0);
         for _ in 0..iterations {
+            // One pass per iteration. Each cell reads its neighbours' moisture
+            // (the previous iteration's, in `src`) and only its own land
+            // evaporation, so updating its precipitation and land evaporation
+            // in the same pass gives the same values as two passes.
             let (src, stencil) = (&self.moisture, &self.wind_stencil);
-            let (circ, up, land_evap, sst_anom) = (&self.circulation, &self.upslope_m_s, &self.land_evap, &self.sst_anomaly);
-            let saturation = &saturation;
-            self.scratch_w
-                .par_iter_mut()
-                .zip(self.scratch_p.par_iter_mut())
+            let (circ, temp, veg) = (&self.circulation, &self.temperature_c, &self.vegetation);
+            let (saturation, oro) = (&saturation, &oro);
+            (&mut self.scratch_w, &mut self.scratch_p, &mut self.precip_m_yr, &mut self.land_evap)
+                .into_par_iter()
                 .enumerate()
-                .for_each(|(i, (w_out, p_out))| {
+                .for_each(|(i, (w_out, p_out, pm, le))| {
                     let w_adv = sample(&stencil[i], src);
                     let sat = saturation[i];
-                    let evap = if h[i] > sea {
-                        land_evap[i]
-                    } else {
-                        (p.ocean_rel_humidity * sat - w_adv).max(0.0) / tau_e
-                    };
-                    // Upslope wind lifts air (rain); cold sea surface stabilizes it (dry).
-                    let lift = p.orographic * up[i] + p.sst_rain_sensitivity_per_k * sst_anom[i];
-                    let oro = lift.clamp(-p.orographic_limit, p.orographic_limit).exp_d();
-                    let rain = (w_adv * circ[i] * oro / tau_r + (w_adv - sat).max(0.0) / tau_c)
+                    let evap = if h[i] > sea { *le } else { (p.ocean_rel_humidity * sat - w_adv).max(0.0) / tau_e };
+                    let rain = (w_adv * circ[i] * oro[i] / tau_r + (w_adv - sat).max(0.0) / tau_c)
                         .min((w_adv + evap * dt) / dt);
                     *w_out = (w_adv + dt * (evap - rain)).max(0.0);
                     *p_out = rain;
-                });
-            std::mem::swap(&mut self.moisture, &mut self.scratch_w);
 
-            // Relax the precipitation estimate toward this iteration, then let
-            // land recycle part of it (Budyko evapotranspiration).
-            let (rate, temp, veg) = (&self.scratch_p, &self.temperature_c, &self.vegetation);
-            let relax = p.precip_relaxation.clamp(0.0, 1.0);
-            self.precip_m_yr
-                .par_iter_mut()
-                .zip(self.land_evap.par_iter_mut())
-                .enumerate()
-                .for_each(|(i, (pm, le))| {
-                    let now = rate[i] * SECONDS_PER_YEAR / 1000.0;
+                    // Relax the precipitation estimate toward this iteration,
+                    // then let land recycle part of it (Budyko
+                    // evapotranspiration).
+                    let now = rain * SECONDS_PER_YEAR / 1000.0;
                     *pm += relax * (now - *pm);
                     *le = if h[i] > sea {
                         *pm * p.et_fraction(*pm, temp[i], veg[i]) * 1000.0 / SECONDS_PER_YEAR
@@ -1177,6 +1192,7 @@ impl Climate {
                         0.0
                     };
                 });
+            std::mem::swap(&mut self.moisture, &mut self.scratch_w);
         }
 
         let (precip, temp, veg) = (&self.precip_m_yr, &self.temperature_c, &self.vegetation);
