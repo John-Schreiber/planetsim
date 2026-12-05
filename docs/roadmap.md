@@ -270,7 +270,10 @@ the plan, not yet decided by the owner:
 - **V1. Data tables H and I**: platform strata and regolith mixes, in
   `patch/geology.rs` and `patch/landscape.rs`, waited for planetsim-dd or
   the owner. *Decided 2026-12-05 (owner):* go ahead; queued first in
-  the Data and tooling track.
+  the Data and tooling track. H becomes a generator: rock layering per
+  plate at least (finer by region), built at run time from the sim's state,
+  with its rules as data, until the Hadean work lands
+  ([data-tables H](data-tables.md#h-platform-strata-patchgeologyrs230)).
   [data-tables](data-tables.md)
 - **V2. Distance blur**: none (the haze does it), a haze-weighted blur, or
   depth of field? *Default:* none. [frame-4k](frame-4k.md#distance-blur)

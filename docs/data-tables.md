@@ -169,10 +169,33 @@ Scenarios could later name a biosphere by key.
 
 ### H. Platform strata (`patch/geology.rs:230`)
 
-`STRATA` is the default rock column with thicknesses. It belongs in
-`rocks.toml` as a `[[strata]]` array next to the rocks it names. The
-setting functions (`rift`, `orogen` …) stay in Rust: they mix noise and
-depth, which is mechanism.
+`STRATA` is one fixed rock column (the canyon test plateau) used on every
+platform on the planet.
+
+**Owner, 2026-12-05: generate it, don't just move it.** Until the Hadean
+work (`early-earth.md`) and tier 1 layer stacks give each place a real
+history, the layering is generated per plate at least, and finer where
+cheap:
+- **Key:** the plate, plus a region within it fixed in the plate's rest
+  frame (a few hundred km, so it moves with the plate and neighbouring
+  regions differ). Deterministic from the world seed, plate and region;
+  no side RNG stream.
+- **Generator, not table:** the column is built at run time from rules
+  and the sim's state: crust age (older platforms have thicker, more
+  complete sequences and deeper unconformities), latitude and climate
+  (carbonates warm and wet, red beds and evaporites arid, tillites cold),
+  shelf or interior, and life (no carbonate reefs or coal before the
+  lineages that make them). It uses the rocks in `rocks.toml`.
+- **Data:** the rules (rock suites, thickness ranges, the odds of each
+  unit, unconformities) go in TOML (e.g. `strata.toml`), with logic in
+  Luau where it doesn't need Rust speed. Today's column stays as a named
+  column for the canyon example and tests.
+- The globe ground (`ground.rs` `bedrock`) and the patch use the same
+  column, so the close-up and the globe agree.
+
+The setting functions (`rift`, `orogen` …) stay in Rust: they mix noise
+and depth, which is mechanism. They take the generated column in place of
+`STRATA`.
 
 ### I. Regolith mixes (`patch/landscape.rs:207-256`)
 
