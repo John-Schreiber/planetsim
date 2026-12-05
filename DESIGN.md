@@ -2205,9 +2205,20 @@ built* in their sections and are not repeated here.
     and perhaps a small phase readout in the HUD. Orbit and month stay
     shortened for viewing.
 24. **Aliasing at the horizon** (owner, 2026-12-05: "the horizon has some
-    aliasing, or something"). Not diagnosed yet. First capture it: a
-    screenshot or short clip at 4K, at the zoom and view where it shows.
-    Then find which edge it is. Candidates:
+    aliasing, or something"). *Screenshot 2026-12-05, low view over the
+    sea at dusk:* a dashed dark line along the horizon, dashes evenly
+    spaced. Likely cause, not yet confirmed: `atmosphere.wgsl` discards
+    every ray that hits the analytic unit sphere (`air_sphere(cam, ray,
+    1.0)`), but the globe and near-field meshes are faceted. Each
+    silhouette edge is a chord that dips inside that sphere, so in the
+    sliver between them neither the sky nor the ground draws and the clear
+    colour shows: one dash per mesh edge, with gaps at the vertices. Fix to
+    try first: discard against a slightly smaller radius (1 minus the
+    mesh's chord sag and any sea-surface or relief offset at the limb), so
+    the sky fills the sliver and the depth test hides it behind real
+    ground. Alternatively, make the globe's silhouette analytic. Check with
+    a PLANETSIM_DEMO screenshot at this view. If the cause is something
+    else, the earlier candidates:
     - the planet's silhouette against the sky or atmosphere shell (no MSAA
       or a hard alpha edge);
     - the near-field or patch overlay meeting the globe;
