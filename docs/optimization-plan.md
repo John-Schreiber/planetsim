@@ -1,5 +1,13 @@
 # Optimization plan: faster steps, same bits
 
+> **Rule change (owner, 2026-12-05):** speedups may now change sim results
+> slightly. Determinism still holds (same seed → same result on every run
+> and on Windows and Linux). A change that alters results must state its
+> drift, measured on several seeds and levels (mean temperature, sea level,
+> O2/CO2, land fraction, living lineages, milestones), in its commit and in
+> `perf-baseline.md`. Prefer the bit-identical version when the gain is
+> similar.
+
 Proposal by planetsim-e3, 2026-12-04, for the quiet daytime slot. Doc only:
 nothing here has been measured yet, and no heavy job runs until
 planetsim-24 grants a slot.
