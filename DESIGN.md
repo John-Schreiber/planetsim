@@ -2474,6 +2474,15 @@ renumbered or deleted.
       The last runs were on a busy machine, and the CPU side of the frame
       looked 1–3 ms slower after `life` merged. The GPU passes were
       unchanged.
+33. **Timescales and pace: the step, climate cadence and game modes**
+    (owner, 2026-12-05: "are we running climate too frequently?").
+    Plan in `docs/timescales.md`: keep the 0.1 Myr step, run climate,
+    carbon and life every 2 steps (no measurable drift, 34–40 % cheaper
+    steps), and move the pace per phase into data with two modes:
+    gameplay, paced by the player's decisions (~2 h from the Hadean to
+    tool users), and snowglobe, capped for smooth motion (~20 min).
+    The pace never outruns the physics, and the display's delay is
+    capped at slow pace. Open questions at the end. Not started.
 34. **Early Earth: a cooling world, its first air and oceans, and the
     dawn of life** (owner, 2026-12-05). Plan in `docs/early-earth.md`:
     planet age as state (Sun, radiogenic heat, impact flux), an early
