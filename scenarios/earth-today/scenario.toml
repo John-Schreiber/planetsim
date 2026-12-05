@@ -1,0 +1,330 @@
+name = "Earth today"
+description = "Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain). Earth-default knobs, a modern biosphere. Plates and Euler poles from Bird (2003) PB2002, shifted to no net rotation."
+level = 6
+seed = 1
+epoch_ma = 0.0
+
+[relax]
+steps = 20
+step_relaxation_times = 1.0
+
+[knobs]
+
+[life]
+start = "modern"
+
+[fields]
+elevation = "elevation.tif"
+plate_id = "plate_id.tif"
+
+[plates.0]
+name = "AF"
+lat = 49.7802649717283
+lon = -74.552562136864
+deg_per_myr = 0.28339980636405465
+
+[plates.1]
+name = "AN"
+lat = 62.06703670503019
+lon = -117.12000123271713
+deg_per_myr = 0.23096592451346032
+
+[plates.10]
+name = "AR"
+lat = 46.27846826673032
+lon = -6.0680125444957005
+deg_per_myr = 0.5852475529333943
+
+[plates.11]
+name = "SU"
+lat = 44.60709252060337
+lon = -73.5196253754385
+deg_per_myr = 0.46828735822319023
+
+[plates.12]
+name = "TI"
+lat = -2.4505620386875693
+lon = 111.41271321153852
+deg_per_myr = 1.7200855346632153
+
+[plates.13]
+name = "KE"
+lat = 39.519973458392016
+lon = 5.479247475566315
+deg_per_myr = 2.370412637642884
+
+[plates.14]
+name = "TO"
+lat = 25.785943524193247
+lon = 4.262434270699756
+deg_per_myr = 8.969392197465094
+
+[plates.15]
+name = "NI"
+lat = -3.322366733943905
+lon = -173.95060696676902
+deg_per_myr = 3.283429440483544
+
+[plates.16]
+name = "WL"
+lat = 0.0998054336990741
+lon = 128.22409681795972
+deg_per_myr = 1.7021293736107581
+
+[plates.17]
+name = "MO"
+lat = 14.771800489268365
+lon = 90.13219004737986
+deg_per_myr = 0.7465649871668945
+
+[plates.18]
+name = "SB"
+lat = 6.883818292513902
+lon = -31.675087499496687
+deg_per_myr = 8.13030610154647
+
+[plates.19]
+name = "SS"
+lat = -2.950330824306852
+lon = 130.374828262469
+deg_per_myr = 1.6602989602092997
+
+[plates.2]
+name = "SO"
+lat = 48.997986841540055
+lon = -93.86888068427197
+deg_per_myr = 0.34077449353575506
+
+[plates.20]
+name = "NB"
+lat = -45.19160923739173
+lon = 124.29742953218381
+deg_per_myr = 0.8492950405820712
+
+[plates.21]
+name = "NH"
+lat = 0.6382908370660006
+lon = -6.167714269949745
+deg_per_myr = 2.4991118643810024
+
+[plates.22]
+name = "CA"
+lat = 32.802324175952315
+lon = -88.11186642591376
+deg_per_myr = 0.2855888366951072
+
+[plates.23]
+name = "CO"
+lat = 24.199412583246154
+lon = -115.865395712467
+deg_per_myr = 1.5068147463568062
+
+[plates.24]
+name = "OK"
+lat = 30.216898063478027
+lon = -98.41623294634411
+deg_per_myr = 0.2308846393045637
+
+[plates.25]
+name = "JF"
+lat = -28.089914597695966
+lon = 58.30746513479781
+deg_per_myr = 0.6134332356801149
+
+[plates.26]
+name = "AP"
+lat = -8.6145733079375
+lon = -86.60875116220994
+deg_per_myr = 0.48136244860073657
+
+[plates.27]
+name = "ND"
+lat = 9.124431781348553
+lon = -133.81357305263793
+deg_per_myr = 0.1206568871029677
+
+[plates.28]
+name = "ON"
+lat = 35.92179077656916
+lon = 137.9579750969702
+deg_per_myr = 2.6459374614067594
+
+[plates.29]
+name = "PS"
+lat = -38.69470639644335
+lon = -35.776548892805806
+deg_per_myr = 0.9604899746416662
+
+[plates.3]
+name = "IN"
+lat = 45.06458263109073
+lon = 0.5224647472294595
+deg_per_myr = 0.5378784215401543
+
+[plates.30]
+name = "AM"
+lat = 43.307627723581426
+lon = -99.03505462221767
+deg_per_myr = 0.3015660617938704
+
+[plates.31]
+name = "CL"
+lat = -75.23453912895705
+lon = 26.27194397639577
+deg_per_myr = 0.5431152137191021
+
+[plates.32]
+name = "MA"
+lat = 14.740529832790926
+lon = 139.57293302252054
+deg_per_myr = 1.197368650611849
+
+[plates.33]
+name = "FT"
+lat = -16.44295955997606
+lon = 178.3809118459125
+deg_per_myr = 5.067947713111524
+
+[plates.34]
+name = "SC"
+lat = -31.207344298530895
+lon = -99.55440725229043
+deg_per_myr = 0.17479419495311438
+
+[plates.35]
+name = "SL"
+lat = 46.814162738565635
+lon = -142.3139604234271
+deg_per_myr = 0.2520985189624213
+
+[plates.36]
+name = "AS"
+lat = 19.386479653567704
+lon = 128.05597526013864
+deg_per_myr = 0.1381473544523781
+
+[plates.37]
+name = "AT"
+lat = 40.68188113656094
+lon = 27.383934182115752
+deg_per_myr = 1.2036460989109292
+
+[plates.38]
+name = "YA"
+lat = 66.16280571743188
+lon = -151.26816929691978
+deg_per_myr = 0.38579249070292543
+
+[plates.39]
+name = "BU"
+lat = -4.081336830624708
+lon = -75.90999704472628
+deg_per_myr = 2.3490934971991435
+
+[plates.4]
+name = "AU"
+lat = 33.3035021444437
+lon = 33.41302116593702
+deg_per_myr = 0.6404952616905634
+
+[plates.40]
+name = "RI"
+lat = 21.159951291285616
+lon = -107.50317712384323
+deg_per_myr = 4.235255104078604
+
+[plates.41]
+name = "BH"
+lat = -41.56498079649227
+lon = 97.76632119578044
+deg_per_myr = 0.7742088299449934
+
+[plates.42]
+name = "MS"
+lat = 3.1485205638137845
+lon = -55.53557941105054
+deg_per_myr = 3.7186733716108353
+
+[plates.43]
+name = "BS"
+lat = 0.1588808908138761
+lon = 120.60846680861106
+deg_per_myr = 2.3264814498520594
+
+[plates.44]
+name = "MN"
+lat = -3.6675895280682864
+lon = 150.2349343315676
+deg_per_myr = 51.54849660085611
+
+[plates.45]
+name = "CR"
+lat = -20.592796845173766
+lon = 170.87409807580576
+deg_per_myr = 3.8884277385125587
+
+[plates.46]
+name = "BR"
+lat = -65.00336775771356
+lon = 133.03533004411034
+deg_per_myr = 0.480951863285276
+
+[plates.47]
+name = "EA"
+lat = 25.189067352020917
+lon = 67.47730617427764
+deg_per_myr = 11.33694257236145
+
+[plates.48]
+name = "JZ"
+lat = 34.358508254466926
+lon = 70.71822832487183
+deg_per_myr = 22.376767695102206
+
+[plates.49]
+name = "GP"
+lat = 2.953669762554814
+lon = 81.12910909691603
+deg_per_myr = 5.471270593285085
+
+[plates.5]
+name = "EU"
+lat = 49.32730927240786
+lon = -113.27407915780962
+deg_per_myr = 0.22722468441817165
+
+[plates.50]
+name = "SW"
+lat = -38.13737032429353
+lon = -33.60889695781284
+deg_per_myr = 1.909402979072306
+
+[plates.51]
+name = "PM"
+lat = 29.841538203002155
+lon = -109.7459481455096
+deg_per_myr = 0.3109087841217643
+
+[plates.6]
+name = "NA"
+lat = -4.7465934221411015
+lon = -86.51647960510736
+deg_per_myr = 0.20608951432143224
+
+[plates.7]
+name = "SA"
+lat = -28.8460604690505
+lon = -125.81677101985245
+deg_per_myr = 0.12051561427559247
+
+[plates.8]
+name = "NZ"
+lat = 47.40982007250182
+lon = -100.4146998455306
+deg_per_myr = 0.7365382959409209
+
+[plates.9]
+name = "PA"
+lat = -63.23403507327601
+lon = 107.68898588758603
+deg_per_myr = 0.6490735931846208
