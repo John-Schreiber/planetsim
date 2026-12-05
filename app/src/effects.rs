@@ -34,7 +34,8 @@ fn globe_wgsl() -> String {
 {BRDF_WGSL}
 {AIR_WGSL}
 {}
-{}", crate::skylut::wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
+{}
+{}", crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
 }
 
 /// atmosphere.wgsl with the air prepended, as registered.
@@ -267,7 +268,7 @@ pub struct GlobeMaterial {
     #[sampler(4)]
     pub noise: Handle<Image>,
     /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
-    /// `fbm_looks` (mottle, crowns, snow line in one octave loop).
+    /// `fbm_looks` (mottle and snow line in one octave loop).
     #[texture(10, dimension = "3d")]
     pub noise4: Handle<Image>,
     /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
@@ -279,6 +280,10 @@ pub struct GlobeMaterial {
     #[texture(11, dimension = "3d")]
     #[sampler(12)]
     pub sky: Handle<Image>,
+    /// The baked life tiles (`noisetex.rs`): bloom swirls and tree crowns.
+    #[texture(13)]
+    #[sampler(14)]
+    pub life: Handle<Image>,
 }
 
 impl GlobeMaterial {
@@ -308,6 +313,7 @@ impl GlobeMaterial {
             noise4: crate::noisetex::NOISE4_TEXTURE,
             waves: crate::noisetex::WAVE_TEXTURE,
             sky: crate::skylut::SKY_TABLE,
+            life: crate::noisetex::LIFE_TEXTURE,
             cells,
         }
     }

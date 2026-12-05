@@ -261,10 +261,38 @@ fn fbm3(p: vec3<f32>, base: f32, footprint: f32, y_from: i32, z_from: i32, z_rid
     return sum;
 }
 
-// The ground's colour noises: x the snow line (~90), y mottle (~180), z tree
-// crowns (ridged, ~1500).
+// The ground's colour noises: x the snow line (~90), y mottle (~180). (z is
+// unused: tree crowns come from the baked life tile, `life_tile`.)
 fn fbm_looks(p: vec3<f32>, footprint: f32) -> vec3<f32> {
-    return fbm3(p, 88.7, footprint, 1, 4, 0.6);
+    return fbm3(p, 88.7, footprint, 1, 99, 0.0);
+}
+
+// The baked life tiles (noisetex.rs `life_image`): r plankton bloom swirls,
+// g tree crowns, each about 0.5 on average, with a full mip chain. Their
+// layout constants (LIFE_TEXELS, BLOOM_PERIOD, …) come from noisetex.rs.
+@group(3) @binding(13) var life_tex: texture_2d<f32>;
+@group(3) @binding(14) var life_samp: sampler;
+
+// A life tile laid on the sphere, `period` radii a tile: projected along the
+// axis `p` points most nearly along (one read; two or three blended near the
+// cube's edges and corners), at the mip the pixel's footprint asks for, so
+// a pattern finer than the pixel averages out instead of shimmering.
+fn life_tile(p: vec3<f32>, period: f32, footprint: f32) -> vec4<f32> {
+    var w = max(abs(p) - vec3<f32>(0.55), vec3<f32>(0.0));
+    w = w * w;
+    w = w / max(w.x + w.y + w.z, 1e-6);
+    let lod = log2(max(footprint * LIFE_TEXELS / period, 1e-6));
+    var s = vec4<f32>(0.0);
+    if (w.x > 0.0) {
+        s += w.x * textureSampleLevel(life_tex, life_samp, p.yz / period, lod);
+    }
+    if (w.y > 0.0) {
+        s += w.y * textureSampleLevel(life_tex, life_samp, p.zx / period, lod);
+    }
+    if (w.z > 0.0) {
+        s += w.z * textureSampleLevel(life_tex, life_samp, p.xy / period, lod);
+    }
+    return s;
 }
 
 // The old value-noise fractal sum (smooth only), kept for the coastline:
@@ -785,7 +813,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let mottle = looks.y;
             base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * (1.0 + 0.5 * close_up(footprint)) * mottle;
             let canopy = in.life.y * in.life.x;
-            let crowns = looks.z;
+            // Groves and the gaps between them, and finer, single crowns
+            // (two scales of the baked crown tile, the fine one turned so
+            // the two never line up); zero on average.
+            var crowns = 0.0;
+            if (canopy > 0.005) {
+                crowns = 2.0 * (0.6 * life_tile(up, CANOPY_PERIOD, footprint).g + 0.4 * life_tile(OCTAVE_ROT * up, CANOPY_FINE, footprint).g) - 1.0;
+            }
             base *= 1.0 + g.params.z * canopy * (0.45 * crowns - 0.12);
             // Rock on steep ground: the cell's own rock, darker and less
             // weathered than its soil (dark basalt, pale limestone), not a
@@ -839,11 +873,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             sea = mix(sea, vec3<f32>(0.10, 0.08, 0.04), plume * 0.6);
             sea = mix(sea, vec3<f32>(0.55, 0.62, 0.70), hug * shore_ice * 0.7);
             // Plankton blooms turn productive water green-teal, in swirls
-            // that follow the currents' eddies rather than cell outlines.
-            // Only where there is a bloom to swirl.
+            // that follow the currents' eddies rather than cell outlines:
+            // the baked marbled tile at two scales, gently warped. Only
+            // where there is a bloom to swirl.
             var swirl = 0.0;
             if (in.life.z > 0.001) {
-                swirl = 0.6 + 0.4 * fbm(up + 0.02 * vec3<f32>(sea_n.y), 70.0, footprint, 0.0);
+                let q = up + 0.02 * vec3<f32>(sea_n.y);
+                let t = 0.6 * life_tile(q, BLOOM_PERIOD, footprint).r + 0.4 * life_tile(OCTAVE_ROT * q, BLOOM_FINE, footprint).r;
+                swirl = 0.6 + 0.8 * (t - 0.5);
             }
             let bloom = in.life.z * swirl * (1.0 - 0.5 * smoothstep(1000.0, 5000.0, depth_m));
             sea = mix(sea, vec3<f32>(0.05, 0.22, 0.20), clamp(bloom, 0.0, 1.0) * 0.55);
