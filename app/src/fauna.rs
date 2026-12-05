@@ -1,4 +1,5 @@
-//! Animals as moving specks on the globe (A toggles them).
+//! Animals as moving glyphs on the globe (DESIGN item 30; the key is in
+//! the key table).
 //!
 //! The simulation tracks animal (consumer) lineages as densities per life
 //! region, not as individuals, so these are symbols of that life, not
@@ -9,8 +10,22 @@
 //! the picture follows the simulation as ranges shift. They fade in as the
 //! camera comes down (at globe scale they would only be noise) and hide on
 //! the flat map.
+//!
+//! Each speck is drawn as a small glyph in the field guide's plate style
+//! (a pale body with an ink rim, tinted by its lineage): a grazer's oval
+//! body and head for herds, a chevron of wings for flocks, a fish for
+//! shoals. The glyphs are baked once into a small atlas (`glyph_atlas`)
+//! and drawn as sprites facing the camera, turned so the glyph points the
+//! way the speck heads on screen, all in one mesh rebuilt each frame (a
+//! few thousand quads). A sprite's size follows its distance from the
+//! camera, so glyphs keep about the same size on screen at any height
+//! (flat on the ground they shrank to slivers in the low, oblique views),
+//! and are larger where animals are denser.
 
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::render::FaunaSpot;
 
 use crate::camera::Orbit;
@@ -19,8 +34,10 @@ use crate::to_bevy;
 
 /// Most specks at once.
 const MAX_SPECKS: usize = 3000;
-/// Specks per unit of summed density over all regions.
-const SPECKS_PER_DENSITY: f32 = 6.0;
+/// Specks in view where every region in view is at full animal density.
+/// Specks spawn only in the regions the camera can see (out to the
+/// horizon), so a low view is as lively as a high one.
+const SPECKS_IN_VIEW: f32 = 900.0;
 /// Speeds over the ground, radians per second, by kind.
 const WALK: f64 = 0.0012;
 const FLY: f64 = 0.0045;
@@ -45,13 +62,16 @@ struct Speck {
     cell: u32,
     age: f32,
     life: f32,
+    /// Glyph size factor, from the region's animal density.
+    size: f32,
 }
 
 #[derive(Resource)]
 pub(crate) struct Fauna {
     pub(crate) on: bool,
     spots: Vec<FaunaSpot>,
-    /// Cumulative spawn weight over `spots`.
+    /// The spots in view, and the cumulative spawn weight over them.
+    near: Vec<u32>,
     cumulative: Vec<f32>,
     specks: Vec<Speck>,
     rng: u64,
@@ -59,22 +79,31 @@ pub(crate) struct Fauna {
 
 impl Default for Fauna {
     fn default() -> Self {
-        Fauna { on: true, spots: Vec::new(), cumulative: Vec::new(), specks: Vec::new(), rng: 0x5eed_fa0a }
+        Fauna { on: true, spots: Vec::new(), near: Vec::new(), cumulative: Vec::new(), specks: Vec::new(), rng: 0x5eed_fa0a }
     }
 }
 
 impl Fauna {
     /// New per-region animal data from a frame.
     pub(crate) fn set_spots(&mut self, spots: Vec<FaunaSpot>) {
-        let mut acc = 0.0;
-        self.cumulative = spots
-            .iter()
-            .map(|s| {
-                acc += s.land_density + 0.5 * s.sea_density;
-                acc
-            })
-            .collect();
         self.spots = spots;
+    }
+
+    /// The spots within `reach` (radians) of `below`, with their spawn
+    /// weights; returns the mean weight over them.
+    fn look_near(&mut self, below: [f64; 3], reach: f64) -> f32 {
+        let cos = reach.min(std::f64::consts::PI).cos();
+        let mut acc = 0.0;
+        self.near.clear();
+        self.cumulative.clear();
+        for (i, s) in self.spots.iter().enumerate() {
+            if s.dir[0] * below[0] + s.dir[1] * below[1] + s.dir[2] * below[2] >= cos {
+                acc += s.land_density + 0.5 * s.sea_density;
+                self.near.push(i as u32);
+                self.cumulative.push(acc);
+            }
+        }
+        if self.near.is_empty() { 0.0 } else { acc / self.near.len() as f32 }
     }
 
     fn random(&mut self) -> f64 {
@@ -100,8 +129,8 @@ impl Fauna {
             return;
         }
         let x = self.random() as f32 * total;
-        let r = self.cumulative.partition_point(|&c| c < x).min(self.spots.len() - 1);
-        let spot = self.spots[r];
+        let r = self.cumulative.partition_point(|&c| c < x).min(self.near.len() - 1);
+        let spot = self.spots[self.near[r] as usize];
         let off = self.tangent(spot.dir);
         let reach = spacing * 0.6 * self.random().sqrt();
         let centre = sim::mesh::normalize([0, 1, 2].map(|d| spot.dir[d] + off[d] * reach));
@@ -124,12 +153,83 @@ impl Fauna {
             let spread = spacing * 0.04 * self.random();
             let pos = sim::mesh::normalize([0, 1, 2].map(|d| centre[d] + o[d] * spread));
             let life = life * (0.8 + 0.4 * self.random() as f32);
-            self.specks.push(Speck { pos, heading, kind, colour, cell, age: 0.0, life });
+            let size = 0.75 + 0.5 * density.min(1.0);
+            self.specks.push(Speck { pos, heading, kind, colour, cell, age: 0.0, life, size });
         }
     }
 }
 
+/// Glyph texels a side; the atlas is three glyphs in a row.
+const GLYPH_PX: usize = 32;
+/// Glyph size as an angle seen from the camera (radians; about 30 px
+/// across a 4K view), and its limits in radii.
+const GLYPH_ANGLE: f32 = 0.016;
+const GLYPH_MIN: f32 = 0.00002;
+const GLYPH_MAX: f32 = 0.003;
+
+/// The glyphs' mesh and material.
+#[derive(Component)]
+pub(crate) struct FaunaGlyphs(Handle<Mesh>);
+
+/// The glyph atlas: herd, flock, shoal, each a signed-distance shape
+/// (negative inside, in glyph half-widths; the glyph's forward is +y).
+fn glyph_atlas() -> Image {
+    let capsule = |p: Vec2, a: Vec2, b: Vec2, r: f32| {
+        let pa = p - a;
+        let ba = b - a;
+        let h = (pa.dot(ba) / ba.dot(ba)).clamp(0.0, 1.0);
+        (pa - ba * h).length() - r
+    };
+    let ellipse = |p: Vec2, c: Vec2, r: Vec2| ((p - c) / r).length() * r.min_element() - r.min_element();
+    let shapes: [&dyn Fn(Vec2) -> f32; 3] = [
+        // Herd: an oval body and a head in front.
+        &|p| ellipse(p, Vec2::new(0.0, -0.12), Vec2::new(0.38, 0.62)).min(ellipse(p, Vec2::new(0.0, 0.62), Vec2::splat(0.22))),
+        // Flock: a bird from above, wings swept back.
+        &|p| capsule(p, Vec2::new(0.0, 0.3), Vec2::new(-0.78, -0.35), 0.13).min(capsule(p, Vec2::new(0.0, 0.3), Vec2::new(0.78, -0.35), 0.13)),
+        // Shoal: a fish, body and tail.
+        &|p| ellipse(p, Vec2::new(0.0, 0.15), Vec2::new(0.28, 0.6)).min(capsule(p, Vec2::new(0.0, -0.45), Vec2::new(-0.3, -0.85), 0.1).min(capsule(p, Vec2::new(0.0, -0.45), Vec2::new(0.3, -0.85), 0.1))),
+    ];
+    let w = GLYPH_PX * 3;
+    let mut px = vec![0u8; w * GLYPH_PX * 4];
+    for (g, shape) in shapes.iter().enumerate() {
+        for y in 0..GLYPH_PX {
+            for x in 0..GLYPH_PX {
+                // Texel centre in [-1, 1], +y up the glyph (forward).
+                let p = Vec2::new((x as f32 + 0.5) / GLYPH_PX as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / GLYPH_PX as f32 * 2.0);
+                let d = shape(p);
+                // Ink rim, pale body; soft edge over about a texel.
+                let alpha = 1.0 - smooth(-0.04, 0.04, d);
+                let shade = 0.3 + 0.7 * smooth(-0.2, -0.1, -d);
+                let i = (y * w + g * GLYPH_PX + x) * 4;
+                let v = (shade * 255.0) as u8;
+                px[i..i + 4].copy_from_slice(&[v, v, v, (alpha * 255.0) as u8]);
+            }
+        }
+    }
+    Image::new(Extent3d { width: w as u32, height: GLYPH_PX as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The glyph mesh (empty until there are specks) and its unlit, blended
+/// material.
+pub(crate) fn spawn_glyphs(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
+    let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
+    let material = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(glyph_atlas())),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        ..default()
+    });
+    commands.spawn((FaunaGlyphs(mesh.clone()), Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, bevy::camera::visibility::NoFrustumCulling));
+}
+
 /// Move, respawn and draw the specks.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_fauna(
     mut fauna: ResMut<Fauna>,
     globe: Res<Globe>,
@@ -137,8 +237,12 @@ pub(crate) fn update_fauna(
     map: Res<crate::mapview::MapView>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    mut gizmos: Gizmos,
+    mut glyphs: Query<(&FaunaGlyphs, &mut Visibility)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    camera: Query<&Transform, With<Camera3d>>,
 ) {
+    let Ok((glyph_mesh, mut vis)) = glyphs.single_mut() else { return };
+    let Ok(cam) = camera.single() else { return };
     if crate::keys::just(crate::keys::Action::Animals, &keys) {
         fauna.on = !fauna.on;
     }
@@ -147,11 +251,24 @@ pub(crate) fn update_fauna(
     let shown = 1.0 - t * t * (3.0 - 2.0 * t);
     if !fauna.on || map.t > 0.0 || shown <= 0.0 || globe.elevation.len() != globe.topology.len() || fauna.spots.is_empty() {
         fauna.specks.clear();
+        if *vis != Visibility::Hidden {
+            *vis = Visibility::Hidden;
+        }
         return;
     }
+    if *vis != Visibility::Inherited {
+        *vis = Visibility::Inherited;
+    }
     let spacing = (4.0 * std::f64::consts::PI / fauna.spots.len() as f64).sqrt();
-    let total = fauna.cumulative.last().copied().unwrap_or(0.0);
-    let target = ((total * SPECKS_PER_DENSITY) as usize).min(MAX_SPECKS);
+    // What the camera can see: out to the horizon, and a region beyond.
+    let below = crate::pick::to_sim(cam.translation.normalize_or_zero());
+    let horizon = (1.0 / (1.0 + orbit.altitude.max(0.0) as f64)).acos();
+    let reach = horizon + spacing;
+    let mean = fauna.look_near(below, reach);
+    let target = ((mean.min(1.0) * SPECKS_IN_VIEW) as usize).min(MAX_SPECKS);
+    // Specks left behind out of view make way for new ones in view.
+    let far = (1.5 * reach).min(std::f64::consts::PI).cos();
+    fauna.specks.retain(|s| s.pos[0] * below[0] + s.pos[1] * below[1] + s.pos[2] * below[2] >= far);
     // A few groups per frame, so the specks build up rather than pop in.
     for _ in 0..8 {
         if fauna.specks.len() >= target {
@@ -190,21 +307,45 @@ pub(crate) fn update_fauna(
         s.heading = sim::mesh::normalize([0, 1, 2].map(|d| s.heading[d] - along * up[d]));
         true
     });
+    // One camera-facing quad per speck, turned to its heading on screen.
+    let n = specks.len();
+    let (mut pos, mut uv, mut col, mut idx) = (Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(6 * n));
+    let (eye, right, upward) = (cam.translation, cam.right().as_vec3(), cam.up().as_vec3());
     for s in &specks {
         let e = (globe.elevation[s.cell as usize] - globe.sea_level).max(0.0);
-        let lift = match s.kind {
-            Kind::Flock => 0.0015,
-            _ => 0.0002,
+        let (lift, g, wide) = match s.kind {
+            Kind::Herd => (0.0002, 0.0, 1.0),
+            Kind::Flock => (0.0015, 1.0, 1.3),
+            Kind::Shoal => (0.0001, 2.0, 1.0),
         };
         let r = 1.0 + relief * e + lift;
         let fade = (s.age / 0.6).min(1.0) * ((s.life - s.age) / 0.8).clamp(0.0, 1.0);
-        let len = match s.kind {
-            Kind::Flock => 0.0012,
-            _ => 0.0006,
-        };
-        let tail = sim::mesh::normalize([0, 1, 2].map(|d| s.pos[d] - s.heading[d] * len));
-        let c = Color::srgba(s.colour[0], s.colour[1], s.colour[2], 0.95 * fade * shown);
-        gizmos.line(to_bevy(tail) * r, to_bevy(s.pos) * r, c);
+        let up = to_bevy(s.pos);
+        let ground = up * r;
+        let h = 0.5 * (GLYPH_ANGLE * ground.distance(eye)).clamp(GLYPH_MIN, GLYPH_MAX) * s.size;
+        // The heading as seen on screen (straight up the screen if it
+        // points at the camera), and the sprite's axes from it.
+        let fwd = to_bevy(s.heading);
+        let on_screen = Vec2::new(fwd.dot(right), fwd.dot(upward)).try_normalize().unwrap_or(Vec2::Y);
+        let ahead = right * on_screen.x + upward * on_screen.y;
+        let side = right * on_screen.y - upward * on_screen.x;
+        // Lifted by half a glyph so it sits on the ground, not in it.
+        let c = ground + up * h;
+        let k = pos.len() as u32;
+        for (sx, sy, u, v) in [(-1.0, -1.0, 0.0, 1.0), (1.0, -1.0, 1.0, 1.0), (1.0, 1.0, 1.0, 0.0), (-1.0, 1.0, 0.0, 0.0)] {
+            pos.push((c + side * (sx * h * wide) + ahead * (sy * h)).to_array());
+            uv.push([(g + u) / 3.0, v]);
+            col.push(Color::srgba(s.colour[0], s.colour[1], s.colour[2], 0.95 * fade * shown).to_linear().to_f32_array());
+        }
+        idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
+    }
+    if let Some(mut mesh) = meshes.get_mut(&glyph_mesh.0) {
+        let normals: Vec<[f32; 3]> = pos.iter().map(|p| Vec3::from_array(*p).normalize_or_zero().to_array()).collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
+        mesh.insert_indices(Indices::U32(idx));
     }
     fauna.specks = specks;
 }
