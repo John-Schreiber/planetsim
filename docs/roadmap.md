@@ -250,6 +250,11 @@ the plan, not yet decided by the owner:
 - **E9.** Several origins of life? *Decided 2026-12-05 (owner):* once, unless
   sterilized: the rate is off while anything lives and returns if all
   life dies.
+- **E10.** Origin modes: *Decided 2026-12-05 (owner):* spontaneous,
+  abiogenesis and panspermia, a per-scenario setting. Defaults (taken
+  unattended): Hadean start = abiogenesis plus rare panspermia via impacts;
+  starting-biosphere scenarios = spontaneous; lifeless = none.
+  [early-earth](early-earth.md)
 
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an

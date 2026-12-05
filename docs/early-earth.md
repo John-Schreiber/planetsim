@@ -351,6 +351,25 @@ different. It starts in one region, not everywhere, and spreads by the
 existing dispersal. The `first_life` milestone fires at that moment.
 Starting biospheres stay as shortcuts for scenarios that skip the dawn.
 
+**How life starts: three modes (owner, 2026-12-05).** A world setting,
+chosen per scenario; abiogenesis and panspermia can both be on.
+- **Spontaneous:** life appears as soon as any region is habitable (or at
+  the start, from a starting biosphere, as today's scenarios do). No wait,
+  no luck: the shortcut for scenarios that skip the dawn.
+- **Abiogenesis:** the rate per region from water, energy, chemistry and
+  temperature described above (the default, Earth-like ~150 Myr).
+- **Panspermia:** life arrives on impactors or dust from elsewhere. Each
+  impact carries life with a small chance (a knob, scaled by impact speed:
+  slow, gentle deliveries survive); it lands at the impact site, and only
+  takes if the site is habitable. Its frozen accidents (handedness,
+  pigment) are drawn apart from home-grown life, so it can look alien.
+  It is natural, not a player action (decision 5 stands). Under
+  "once, unless sterilized" it is another way life can return after a
+  sterilizing impact.
+
+The mode and its knobs live in `origins.toml` (with the rate's settings);
+Luau draws the quirks of origin.
+
 **Weird outcomes on purpose.**
 - **One origin, unless sterilized** (owner, 2026-12-05). After the first
   origin the rate is off while anything lives, so the tree of life has one
@@ -647,6 +666,12 @@ Each has the default this plan takes until the owner says otherwise.
    sterilized.* While anything lives the origin rate is off; if all life
    dies it comes back, and the new start is a new root. The tree view and
    names still need to cope with a second root after a re-start.
+
+10. **Origin modes.** *Decided 2026-12-05 (owner):* spontaneous,
+    abiogenesis and panspermia are all available as a per-scenario setting
+    (see "How life starts" above). Defaults: `generated-hadean` uses
+    abiogenesis plus rare panspermia; scenarios with a starting biosphere
+    are spontaneous; `generated-lifeless` has all three off.
 
 ## References
 
