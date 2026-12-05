@@ -55,4 +55,16 @@ fn main() {
         ms(c[5]),
         ms(c[6])
     );
+    // The climate total's other parts: the grid's update less
+    // `Climate::update`'s phases is the regridding.
+    let cp = t.climate_parts;
+    let phases: std::time::Duration = c.iter().sum();
+    println!(
+        "  climate parts: carbon+sea {:.2}  basins {:.2}  regrid {:.2}  water fields {:.2}  fertility {:.2}",
+        ms(cp.carbon),
+        ms(cp.basin),
+        ms(cp.grid.saturating_sub(phases)),
+        ms(cp.water),
+        ms(cp.fertility)
+    );
 }

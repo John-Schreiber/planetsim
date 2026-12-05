@@ -178,6 +178,21 @@ pub struct Timings {
     pub climate: Duration,
     pub life: Duration,
     pub routing: Duration,
+    /// Parts of `climate` (wall time, accumulated): the carbon cycle, sea
+    /// level and impact dust; closed-basin depths for dust; the climate
+    /// grid's update (regridding plus `Climate::update`, whose own phases
+    /// are in `Climate::timings`); fine-mesh water fields; fertility.
+    pub climate_parts: ClimateParts,
+}
+
+/// See `Timings::climate_parts`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClimateParts {
+    pub carbon: Duration,
+    pub basin: Duration,
+    pub grid: Duration,
+    pub water: Duration,
+    pub fertility: Duration,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -554,14 +569,19 @@ impl World {
         });
     }
 
-    fn update_climate(&mut self, iterations: usize) {
+    /// Returns the wall time of its parts (basin depths, the grid's update,
+    /// the fine-mesh water fields) for `Timings::climate_parts`.
+    fn update_climate(&mut self, iterations: usize) -> (Duration, Duration, Duration) {
+        let t0 = Instant::now();
         let p = &self.params;
         let sea = p.sea_level_m;
         let basin: Vec<f64> = (0..self.mesh.len())
             .map(|i| if self.elevation[i] > sea { self.flow.basin_depth(i, &self.elevation) } else { 0.0 })
             .collect();
+        let t1 = Instant::now();
         self.climate =
             self.climate_grid.update(&p.climate, &self.mesh, &self.elevation, &basin, sea, p.radius_m, iterations);
+        let t2 = Instant::now();
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
         self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
         let elev = &self.elevation;
@@ -574,6 +594,7 @@ impl World {
             .par_iter_mut()
             .enumerate()
             .for_each(|(i, e)| *e = p.climate.lake_evaporation_m_yr(temp[i]) * area[i]);
+        (t1 - t0, t2 - t1, t2.elapsed())
     }
 
     fn route(&mut self) {
@@ -780,6 +801,7 @@ impl World {
         let every = self.params.climate_every_steps.max(1);
         if self.steps % every as u64 == 0 {
             let interval_yr = every as f64 * dt;
+            let t_carbon = Instant::now();
             self.carbon_cycle(interval_yr);
             self.update_sea_level();
             // Impact dust: a veil that hangs for its residence time, then
@@ -796,8 +818,14 @@ impl World {
             self.climate_grid.climate.impact_dust_g_m2 = veil * aloft / k;
             self.impact_dust_kg = 0.0;
             let iterations = self.params.climate.iterations_per_step;
-            self.update_climate(iterations);
+            timings.climate_parts.carbon += t_carbon.elapsed();
+            let (basin, grid, water) = self.update_climate(iterations);
+            timings.climate_parts.basin += basin;
+            timings.climate_parts.grid += grid;
+            timings.climate_parts.water += water;
+            let t_fert = Instant::now();
             self.update_fertility();
+            timings.climate_parts.fertility += t_fert.elapsed();
             lap(&mut timings.climate);
             self.evolve(interval_yr);
             // Coasts are only drawn, never fed back, so they are classified
