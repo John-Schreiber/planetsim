@@ -75,6 +75,13 @@ show closed panels. Window → reset window layout sends every window home
 and forgets `saves/windows.txt` places. Panels are opaque. The field
 guide keeps its own bar (`plain_title_bar`).
 
+### 6a. Key sheet
+
+H opens a KEYS window in the centre: every key by section (titles in
+`controls.toml`'s `[[section]]` list), mouse inputs first. It starts
+closed, and the help bar along the bottom is gone (a setting brings it
+back). `PLANETSIM_MENU=keys` opens the sheet at start.
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -161,6 +168,12 @@ Each: the choice, why, how to reverse it.
     key is pressed; not built.
 24. **No resizing yet.** Long windows still scroll with the wheel.
 25. **Chrome labels are text** (− / + / pin / ×), not icons.
+26. **No help bar** (the review's default for owner decision 3): the
+    menus and the H key sheet show the keys, and nothing about keys is on
+    screen at start. The old bar is the setting `hint_strip = true` in
+    `controls.toml`.
+27. **The key sheet is a centre window** (it may cover the globe while
+    open, like the field guide); H, × or the Help menu close it.
 
 ## Checks
 

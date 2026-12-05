@@ -38,6 +38,34 @@
 #                     0.15 is about 950 km on an Earth-sized world), or
 #                     stays lower if the camera already is
 
+# The old help bar: one line of keys along the bottom, from the `help`
+# groups below (docs/ui-review.md decision 3: off; the menus and the key
+# sheet, H, show the keys).
+hint_strip = false
+
+# Section titles, for the key sheet (H), in the order shown there.
+[[section]]
+id = "camera"
+title = "Camera"
+[[section]]
+id = "view"
+title = "View"
+[[section]]
+id = "time"
+title = "Time"
+[[section]]
+id = "hand"
+title = "The player's hand"
+[[section]]
+id = "planet"
+title = "Planet"
+[[section]]
+id = "panels"
+title = "Panels"
+[[section]]
+id = "files"
+title = "Saves and scenarios"
+
 [camera]
 look_sensitivity = 0.004
 invert_y = false

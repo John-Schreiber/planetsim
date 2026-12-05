@@ -98,10 +98,13 @@ fn fill(mut commands: Commands, fonts: Res<crate::ui::UiFonts>, panel: Query<Ent
     });
 }
 
-/// `PLANETSIM_MENU=knobs-panel` opens the panel at start, for screenshots.
+/// `PLANETSIM_MENU=knobs-panel` (or `keys`, the key sheet) opens that
+/// panel at start, for screenshots.
 fn open_from_env(mut ui: ResMut<crate::ui::UiState>) {
-    if std::env::var("PLANETSIM_MENU").is_ok_and(|v| v == "knobs-panel") {
-        ui.knobs = true;
+    match std::env::var("PLANETSIM_MENU").as_deref() {
+        Ok("knobs-panel") => ui.knobs = true,
+        Ok("keys") => ui.help = true,
+        _ => {}
     }
 }
 

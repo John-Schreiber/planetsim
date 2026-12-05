@@ -107,8 +107,9 @@ pub enum Body {
     FanStatus,
     Planet,
     Life,
-    Help,
     TreeAxis,
+    /// The one-line hint strip.
+    Hints,
 }
 
 #[derive(Component)]
@@ -166,6 +167,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
 
     use crate::windows::{Dock, Win, handle, title_bar};
     let title_font = TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() };
+    let small_font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() };
     // A window with a draggable title.
     let mut window = |key: &'static str, dock: Dock, order: u8, width: f32, title: &str, fill: &dyn Fn(&mut ChildSpawnerCommands)| -> Entity {
         let mut win = Win::new(key, dock, order);
@@ -173,6 +175,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         let toggle = match key {
             "knobs" => Some(crate::keys::Action::KnobsPanel),
             "tree" => Some(crate::keys::Action::Tree),
+            "help" => Some(crate::keys::Action::Help),
             _ => None,
         };
         if let Some(a) = toggle {
@@ -245,15 +248,36 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     });
 
     // Key help, bottom (H).
-    let help = window("help", Dock::Bottom, 0, 1180.0, "", &|p| {
-        p.spawn(body(Body::Help));
+    // The hint strip, if the key table asks for it (`hint_strip`).
+    if crate::keys::controls().hint_strip {
+        window("hints", Dock::Bottom, 0, 1180.0, "", &|p| {
+            p.spawn(body(Body::Hints));
+        });
+    }
+
+    // The key sheet (H): every key by section, from the key table.
+    let help = window("help", Dock::Centre, 0, 1100.0, "KEYS", &|p| {
+        p.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(28.0), row_gap: Val::Px(10.0), ..default() })
+            .with_children(|cols| {
+                for (title, rows) in crate::keys::sheet() {
+                    cols.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(330.0), ..default() }).with_children(|col| {
+                        col.spawn((Text::new(title), title_font.clone(), TextColor(bright())));
+                        for (k, what) in rows {
+                            col.spawn((Text::new(format!("{k:<12}")), small_font.clone(), TextColor(bright()))).with_children(|t| {
+                                t.spawn((TextSpan::new(what), small_font.clone(), TextColor(dim())));
+                            });
+                        }
+                    });
+                }
+            });
     });
     commands.entity(knobs).insert(KnobsPanel);
     commands.entity(events).insert(EventsPanel);
     commands.entity(tree).insert(TreePanel);
     commands.entity(help).insert(HelpPanel);
 
-    commands.insert_resource(UiState { help: true, tree: false, knobs: false, tree_image, fan_image });
+    // The key sheet starts closed (docs/ui-review.md decision 3); H opens it.
+    commands.insert_resource(UiState { help: false, tree: false, knobs: false, tree_image, fan_image });
     commands.insert_resource(fonts);
 }
 
@@ -426,8 +450,7 @@ pub fn update_ui(
                     sp.push((top.clone(), ok()));
                 }
             }
-            Body::Help => {
-                // From the key table (assets/controls.toml).
+            Body::Hints => {
                 for (k, what) in crate::keys::help_line() {
                     sp.push((k, bright()));
                     sp.push((format!(" {what}   "), dim()));
