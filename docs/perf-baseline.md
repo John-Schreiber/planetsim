@@ -72,6 +72,8 @@ unchanged through 0f33011:
 
 | Stream power (world and patch): `powf_d` of the discharge, and in the patch the whole incision coefficient, computed in parallel before the serial stack loop (no stored cache) | 6e5c6a3 | world hashes match parent; `patch_bench` state fingerprint (new) matches parent at 128²/0.2 Myr and 256²/0.1 Myr | world surface 1.41 → 1.23 ms; patch incise 1.00 → 0.48 ms, patch step 11.96 → 10.61 ms (load 21–79 %) |
 | Coast classification: per-shore-cell work (fetch search, scores) and the river-mouth sediment in parallel | 89d7456 | world hashes match parent; coast fields (`#[serde(skip)]`, so not in the snapshot) hashed by a temporary `world_hash` patch at 5/2 and 6/2, identical | coast 1.60 → 0.40 ms per step on average, about 8 → 2 ms per coast update (temporary timers, one run, load 57 %; the 3-run timing was dropped at handover) |
+| Routing: the flood's height buckets as last-in-first-out lists threaded through one `next` array (same pop order, no per-bucket vectors); the flood's and donor lists' buffers kept between calls in a `#[serde(skip)]` scratch on `Flow`. All serial, same order | c8cc3a8 | world hashes match parent; `Flow` compared bitwise with the old `route` at 4 checkpoints at L6 and L7 (temporary bench); sim tests | `route` L6 1.54 → 1.19 ms, L7 5.75 → 5.31 ms (fast build, min of 4, load ~50 %) |
+| Evolution competition: the guild share `s + (1 − s)·overlap·fold.overlap` computed once per step into a lineage × lineage matrix (parallel by row) instead of per pair per region (~1.4M `overlap` calls, each 2 `ln_d` + 2 `exp_d`, at L6 with 240 lineages); presence lists per region in parallel; dryness `exp_d` once per region | 4676559 | world hashes match parent; a 150 Myr L6 world (240 lineages) stepped 30 more steps hashes the same old and new; sim tests | `ecology` 5.3–5.7 → 4.2–4.3 ms per step at L6, 240 lineages (temporary timers, load ~58 %); life phase min 21.4 → 19.8 ms at load 100 % |
 
 Whole step at L6 after 0f33011: **17.6 ms** (was 26.3 at step 0; load
 28 %). Tried and dropped: summing the 90 albedo bands on separate threads
@@ -102,14 +104,30 @@ failed ... communication with agent failed"). Decision: carry on, because
 the change only regroups passes and every value keeps its expression, and
 run `pwsh scripts/crossplatform.ps1` once the agent is unlocked.
 
-**Next, in order:** the rest of DESIGN item 16 (routing, evolution
-competition), then 15 (forecast: 3.8 s at step 0, not 9; re-measure),
-then 31 (LoD write-up). Details in optimization-plan.md.
+**DESIGN item 16 done** (planetsim opt2, 2026-12-05, branch `opt2`,
+c8cc3a8 and 4676559, both bit-identical; table above).
 
-Routing (~1.7 ms) is mostly order-dependent: the flood's pop order sets
-the filled levels, and discharge accumulates along the stack. Open: the
-seed scan and the bucket allocation per call (small), and accumulation
-level by level with a fixed donor order (the plan's idea).
+Routing: what is left is order-dependent and serial. The flood's pop
+order sets the filled levels, and the stack (serialized in the snapshot)
+is breadth-first. Tried and dropped, all bit-identical but slower on
+this (busy) machine: parallel seed scan and donor lists (each rayon pass
+over ~40k cells costs ~0.05–0.15 ms here, more than the work), and
+accumulation level by level in stack order with the outlet level (~70 %
+of cells, 41–48 levels at L6) in parallel (0.13 → 0.4 ms at L6, the extra
+passes cost more than the parallel level saves). Remaining at L6 per
+call (fast build): seeds 0.2, flood 0.3, receivers 0.2 (parallel), stack
+0.15, accumulation 0.15 ms.
+
+Evolution: with the overlap matrix the O(k²) part is a multiply-add per
+pair. What is left in `ecology` is per lineage × region (about 54k a
+step at 240 lineages): `capacity`, the growth `powf_d`, the disease
+`exp_d`/`powf_d`. Grouping each region's lineages by guild (fewer
+compares in the pair loop) was tried; no measurable gain, dropped. Other
+life parts at L6 (240 lineages, load ~58 %): `update_env` ~0.55,
+`ride_plates` ~0.64, `feedbacks` ~0.77 ms: candidates if life matters.
+
+**Next:** DESIGN item 15 (forecast: 3.8 s per ensemble at step 0;
+re-measure first), then 31 (LoD write-up).
 
 What is left in the climate is mostly real arithmetic: the carbon
 cycle's per-cell `powf_d`/`exp_d` weathering (~0.7 ms), the serial
