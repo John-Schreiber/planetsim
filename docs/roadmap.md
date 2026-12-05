@@ -267,6 +267,12 @@ the plan, not yet decided by the owner:
   than the physics can compute at full fidelity. Being planned in
   `docs/timescales.md`.
 
+**Optimization (opt2, DESIGN 16; [worklog](../worklogs/2026-12-05-opt2.md))**, unattended:
+- **O1.** Kept routing and competition bit-identical though drift is allowed;
+  a parallel lake fill might save ~0.3 ms at L6 but changes results.
+- **O2.** Routing buffers start empty in cloned worlds (forecast branches).
+  *Reverse:* copy them on clone.
+
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
   N:P ratio? (Ocean transport is decided by DESIGN 29: full transport.)
