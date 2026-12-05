@@ -1,7 +1,5 @@
 name = "Primordial Earth"
-description = """
-Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain). Early-Earth conditions on today's map: a faint young Sun (75 %), a 14-hour day, 0.3 bar CO2 and 10 mbar methane (enough to keep the faint-Sun world from 
-             starting as a snowball), no oxygen, vent microbes. Plates and Euler poles from Bird (2003) PB2002, shifted to no net rotation."""
+description = "Present-day surface elevation (ice sheets included) from ETOPO 2022 (NOAA NCEI, public domain). Early-Earth conditions on today's map: a faint young Sun (75 %), a 14-hour day, 0.3 bar CO2 and 10 mbar methane (enough to keep the faint-Sun world from starting as a snowball), no oxygen, vent microbes. Plates and Euler poles from Bird (2003) PB2002, shifted to no net rotation."
 level = 6
 seed = 1
 epoch_ma = 3800.0
@@ -18,7 +16,7 @@ step_relaxation_times = 1.0
 "planet.solar_constant" = 1020.75
 
 [life]
-start = "primordial"
+biosphere = "primordial"
 
 [fields]
 elevation = "elevation.tif"

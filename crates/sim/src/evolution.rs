@@ -35,10 +35,9 @@ use crate::rng::Rng;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EvolutionParams {
-    /// Starting biosphere: 0 lifeless, 1 primordial vent microbes in anoxic
-    /// air, 2 a modern-style biosphere (oxygenic plankton, land plants,
-    /// grazers). Used when a planet is created.
-    pub start: u32,
+    /// Starting biosphere: a key in `data/biospheres.toml`, chosen by the
+    /// scenario (`[life] biosphere`). Used when a planet is created.
+    pub biosphere: String,
     /// Ecoregion icosphere level (level 4 = 2562 regions). Fixed at creation.
     pub region_level: u32,
     pub max_lineages: u32,
@@ -265,7 +264,7 @@ pub struct EvolutionParams {
 impl Default for EvolutionParams {
     fn default() -> Self {
         EvolutionParams {
-            start: 2,
+            biosphere: crate::biospheres::DEFAULT.into(),
             region_level: 4,
             max_lineages: 240,
             growth_per_myr: 4.0,
@@ -849,7 +848,7 @@ impl Evolution {
     /// Seed the starting biosphere and settle populations to capacity.
     pub fn seed(&mut self, p: &EvolutionParams, env: &Environment) {
         self.update_env(env);
-        let founders = &crate::biospheres::by_start(p.start).founders;
+        let founders = crate::biospheres::by_key(&p.biosphere).map_or(&[][..], |b| &b.founders[..]);
         for &crate::biospheres::Founder { habitat, energy, innov, t_opt } in founders {
             let node = self.tree.len() as u32;
             let form = [0; 4].map(|_| self.rng.range(-1.0, 1.0));

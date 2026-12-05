@@ -9,6 +9,11 @@
 //!
 //! `export` writes a world back out as a scenario, for round-trip tests,
 //! hand editing (repaint a raster, load it again) and regression worlds.
+//! `save` (the app's Save scenario) exports and also writes an exact
+//! snapshot beside the rasters, named by the manifest's `snapshot`: `open`
+//! loads that when this build can read it, so a saved world comes back
+//! exactly, and builds from the rasters when it can't (a newer build).
+//! `summary` gives what a scenario menu lists.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -52,11 +57,18 @@ pub struct Manifest {
     pub knobs: BTreeMap<String, KnobSetting>,
     #[serde(default)]
     pub life: LifeSpec,
-    pub fields: FieldFiles,
+    /// The maps to load. Without them the planet is generated from the
+    /// level and seed, as a bare `app LEVEL SEED` does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<FieldFiles>,
     /// Euler pole of each plate, keyed by its id in the `plate_id` raster.
     /// Required for every id when `plate_id` is given; not allowed without it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plates: BTreeMap<String, PlatePole>,
+    /// An exact snapshot of the world (`.psnap`, written by `save`), loaded
+    /// in place of the rasters when this build can read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<PathBuf>,
 }
 
 /// A knob override in a manifest: a plain number in the knob's unit, or a
@@ -131,42 +143,18 @@ pub struct FieldFiles {
     pub thickness: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LifeStart {
-    /// Lifeless.
-    #[default]
-    None,
-    /// Vent microbes in anoxic air.
-    Primordial,
-    /// A modern-style biosphere: oxygenic plankton, land plants, grazers.
-    Modern,
-}
-
-impl LifeStart {
-    /// `EvolutionParams::start` code.
-    fn code(self) -> u32 {
-        match self {
-            LifeStart::None => 0,
-            LifeStart::Primordial => 1,
-            LifeStart::Modern => 2,
-        }
-    }
-
-    fn from_code(c: u32) -> Self {
-        match c {
-            0 => LifeStart::None,
-            1 => LifeStart::Primordial,
-            _ => LifeStart::Modern,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LifeSpec {
-    #[serde(default)]
-    pub start: LifeStart,
+    /// The starting biosphere: a key in `data/biospheres.toml`. Without a
+    /// `[life]` table, the file's first (lifeless).
+    pub biosphere: String,
+}
+
+impl Default for LifeSpec {
+    fn default() -> Self {
+        LifeSpec { biosphere: crate::biospheres::biospheres()[0].key.clone() }
+    }
 }
 
 /// Settling before play: plates, rivers, hillslopes and impacts are held
@@ -263,9 +251,16 @@ impl Scenario {
             }
             .map_err(ScenarioError::Knob)?;
         }
-        p.evolution.start = self.manifest.life.start.code();
-        // Scenario elevations are relative to their own sea level.
-        p.sea_level_m = 0.0;
+        let key = &self.manifest.life.biosphere;
+        if crate::biospheres::by_key(key).is_none() {
+            let all: Vec<&str> = crate::biospheres::biospheres().iter().map(|b| b.key.as_str()).collect();
+            return Err(ScenarioError::Invalid(format!("[life] biosphere {key:?} is not one of {}", all.join(", "))));
+        }
+        p.evolution.biosphere = key.clone();
+        if self.manifest.fields.is_some() {
+            // Scenario elevations are relative to their own sea level.
+            p.sea_level_m = 0.0;
+        }
         Ok(p)
     }
 
@@ -276,7 +271,9 @@ impl Scenario {
 
     /// The manifest's rasters on `mesh`.
     pub fn fields(&self, mesh: &Mesh, params: &Params) -> Result<InitialFields, ScenarioError> {
-        let f = &self.manifest.fields;
+        let Some(f) = &self.manifest.fields else {
+            return Ok(World::noise_fields(mesh, self.manifest.seed, params));
+        };
         let elevation = self.raster(&f.elevation)?.to_mesh(mesh, Kind::Continuous);
         let uplift = match &f.uplift {
             Some(file) => self.raster(file)?.to_mesh(mesh, Kind::Continuous),
@@ -333,12 +330,125 @@ impl Scenario {
     /// Build the planet, then settle it if the manifest asks.
     pub fn build(&self) -> Result<(World, Option<RelaxReport>), ScenarioError> {
         let params = self.params()?;
+        if self.manifest.fields.is_none() {
+            // Generated: exactly what `World::new` makes from level and seed.
+            let mut world = World::new(self.manifest.level, self.manifest.seed, params);
+            let report = self.manifest.relax.as_ref().map(|spec| relax(&mut world, spec));
+            return Ok((world, report));
+        }
         let mesh = Mesh::icosphere(self.manifest.level);
         let fields = self.fields(&mesh, &params)?;
         let mut world = World::assemble(mesh, fields, self.manifest.seed, params);
         let report = self.manifest.relax.as_ref().map(|spec| relax(&mut world, spec));
         Ok((world, report))
     }
+
+    /// The world: the exact snapshot if there is one this build reads,
+    /// else built from the rasters (`build`).
+    pub fn open(&self) -> Result<(World, Opened), ScenarioError> {
+        if let Some(file) = &self.manifest.snapshot {
+            let path = self.dir.join(file);
+            match World::load(&path) {
+                Ok(world) => return Ok((world, Opened::Exact)),
+                Err(e) => {
+                    let (world, report) = self.build()?;
+                    return Ok((world, Opened::Rebuilt(e.to_string(), report)));
+                }
+            }
+        }
+        let (world, report) = self.build()?;
+        Ok((world, Opened::Built(report)))
+    }
+
+    /// What a menu shows: name, description and key facts. Reads the
+    /// manifest and, if any, the snapshot's header; nothing else.
+    pub fn summary(&self) -> Summary {
+        let m = &self.manifest;
+        let snap = m.snapshot.as_ref().map(|f| crate::snapshot::peek(self.dir.join(f)));
+        let (time_myr, life) = match &snap {
+            Some(Ok(h)) => (Some(h.time_yr / 1e6), if h.lineages > 0 { "alive".to_string() } else { "none".to_string() }),
+            _ => (None, m.life.biosphere.clone()),
+        };
+        Summary {
+            name: m.name.clone(),
+            description: m.description.clone(),
+            level: m.level,
+            seed: m.seed,
+            epoch_ma: m.epoch_ma,
+            time_myr,
+            life,
+            exact: matches!(snap, Some(Ok(_))),
+            generated: m.fields.is_none(),
+        }
+    }
+}
+
+/// How `Scenario::open` made the world.
+#[derive(Debug)]
+pub enum Opened {
+    /// From the snapshot, exactly as saved.
+    Exact,
+    /// From the rasters (and settled, if the manifest asks).
+    Built(Option<RelaxReport>),
+    /// From the rasters because the snapshot couldn't be read (why).
+    Rebuilt(String, Option<RelaxReport>),
+}
+
+/// A scenario as a menu lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Summary {
+    pub name: String,
+    pub description: String,
+    pub level: u32,
+    pub seed: u32,
+    /// The age it depicts, Ma before present (a label).
+    pub epoch_ma: f64,
+    /// Simulated time when saved, Myr (scenarios saved from play).
+    pub time_myr: Option<f64>,
+    /// The starting biosphere's key (`biospheres.toml`), or "alive" or
+    /// "none" for a saved world.
+    pub life: String,
+    /// Opens exactly as saved (a snapshot this build reads).
+    pub exact: bool,
+    /// Grown from the level and seed (no field files).
+    pub generated: bool,
+}
+
+/// A folder name for a scenario called `name`: lower case letters and
+/// digits, the rest as single dashes ("Ice world 2" → "ice-world-2").
+pub fn folder_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() { "scenario".into() } else { out }
+}
+
+/// Save a played world as a scenario in `dir`: `export`'s rasters and
+/// manifest (editable, and readable by later builds) plus an exact
+/// snapshot, `world.psnap`, which `open` prefers.
+pub fn save(world: &World, dir: impl AsRef<Path>, name: &str, description: &str) -> Result<Manifest, ScenarioError> {
+    let dir = dir.as_ref();
+    let mut manifest = export(world, dir, name, description, default_width(world.mesh.level))?;
+    let file = format!("world.{}", crate::snapshot::EXTENSION);
+    let path = dir.join(&file);
+    world.save(&path).map_err(|e| ScenarioError::Invalid(format!("{}: {e}", path.display())))?;
+    manifest.snapshot = Some(file.into());
+    write_manifest(dir, &manifest)?;
+    Ok(manifest)
+}
+
+fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), ScenarioError> {
+    let text = toml::to_string_pretty(manifest).map_err(ScenarioError::Write)?;
+    let path = dir.join(MANIFEST);
+    std::fs::write(&path, text).map_err(|e| ScenarioError::Io(path, e))
 }
 
 /// Hold plates, rivers, hillslopes, landslides and impacts still and step,
@@ -394,7 +504,7 @@ pub fn default_width(level: u32) -> usize {
 /// Not carried: living lineages, plate rotation history, and the split of
 /// thickness into tectonic crust and surface load (all of it loads as
 /// tectonic crust). For an exact copy, use a snapshot.
-pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, width: usize) -> Result<Manifest, ScenarioError> {
+pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, description: &str, width: usize) -> Result<Manifest, ScenarioError> {
     let dir = dir.as_ref();
     std::fs::create_dir_all(dir).map_err(|e| ScenarioError::Io(dir.to_path_buf(), e))?;
     let height = (width / 2).max(1);
@@ -431,26 +541,29 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, width: usize) ->
         .collect();
     let manifest = Manifest {
         name: name.to_string(),
-        description: format!("Exported at {:.2} Myr from seed {}.", world.time_yr / 1e6, world.seed),
+        description: if description.is_empty() {
+            format!("Exported at {:.2} Myr from seed {}.", world.time_yr / 1e6, world.seed)
+        } else {
+            description.to_string()
+        },
         level: world.mesh.level,
         seed: world.seed,
         epoch_ma: 0.0,
         relax: None,
         knobs,
-        life: LifeSpec { start: LifeStart::from_code(world.params.evolution.start) },
-        fields: FieldFiles {
+        life: LifeSpec { biosphere: world.params.evolution.biosphere.clone() },
+        fields: Some(FieldFiles {
             elevation: "elevation.tif".into(),
             uplift: Some("uplift.tif".into()),
             plate_id: Some("plate_id.tif".into()),
             crust_age: Some("crust_age.tif".into()),
             continental: Some("continental.tif".into()),
             thickness: Some("thickness.tif".into()),
-        },
+        }),
         plates,
+        snapshot: None,
     };
-    let text = toml::to_string_pretty(&manifest).map_err(ScenarioError::Write)?;
-    let path = dir.join(MANIFEST);
-    std::fs::write(&path, text).map_err(|e| ScenarioError::Io(path, e))?;
+    write_manifest(dir, &manifest)?;
     Ok(manifest)
 }
 
@@ -472,13 +585,13 @@ mod tests {
             [knobs]
             "planet.obliquity" = 30
             [life]
-            start = "primordial"
+            biosphere = "primordial"
             [fields]
             elevation = "e.tif"
         "#;
         let m: Manifest = toml::from_str(ok).unwrap();
         assert_eq!(m.knobs["planet.obliquity"], KnobSetting::Number(30.0));
-        assert_eq!(m.life.start, LifeStart::Primordial);
+        assert_eq!(m.life.biosphere, "primordial");
         let misspelt = format!("{ok}plate_ids = \"p.tif\"\n");
         assert!(toml::from_str::<Manifest>(&misspelt).is_err());
     }
@@ -500,14 +613,14 @@ mod tests {
         let level = 5;
         let mut params = Params::default();
         params.set_knob("planet.obliquity", 31.0).unwrap();
-        params.evolution.start = 0;
+        params.evolution.biosphere = "lifeless".into();
         let mut w = World::new(level, 11, params);
         // Past a plate step, so plates have moved and rest frames rebuilt.
         for _ in 0..15 {
             w.step(1e5);
         }
         let dir = tmp("roundtrip");
-        let m = export(&w, &dir, "round trip", default_width(level)).unwrap();
+        let m = export(&w, &dir, "round trip", "", default_width(level)).unwrap();
         assert_eq!(m.knobs.get("planet.obliquity").and_then(KnobSetting::number), Some(31.0));
         assert!(!m.knobs.contains_key("planet.ocean_volume"));
 
@@ -590,7 +703,7 @@ mod tests {
     #[test]
     fn relax_holds_plates_and_restores_knobs() {
         let mut params = Params::default();
-        params.evolution.start = 0;
+        params.evolution.biosphere = "lifeless".into();
         let mut w = World::new(4, 5, params);
         let plates = w.plates.plate.clone();
         let before = w.params.clone();
@@ -600,5 +713,54 @@ mod tests {
         assert_eq!(w.params.k_fluvial, before.k_fluvial);
         assert_eq!(w.params.threshold_slope, before.threshold_slope);
         assert!(r.years > 0.0 && r.rms_elevation_change_m.is_finite());
+    }
+
+    /// A saved scenario opens exactly from its snapshot, lists its facts,
+    /// and builds from its rasters when the snapshot can't be read.
+    #[test]
+    fn saved_scenario_opens_exactly() {
+        let dir = tmp("save");
+        let mut w = World::new(3, 9, Params::default());
+        for _ in 0..3 {
+            w.step(1e5);
+        }
+        let m = save(&w, &dir, "Ice world 2", "A test world.").unwrap();
+        assert_eq!(m.snapshot.as_deref(), Some(Path::new("world.psnap")));
+        let s = Scenario::read(&dir).unwrap();
+        let sum = s.summary();
+        assert!(sum.exact && sum.name == "Ice world 2" && sum.description == "A test world.", "{sum:?}");
+        assert_eq!((sum.level, sum.seed), (3, 9));
+        assert!((sum.time_myr.unwrap() - w.time_yr / 1e6).abs() < 1e-9);
+        let (back, how) = s.open().unwrap();
+        assert!(matches!(how, Opened::Exact), "{how:?}");
+        assert_eq!(back.snapshot_bytes().unwrap(), w.snapshot_bytes().unwrap());
+        // An unreadable snapshot (another build's) falls back to the rasters.
+        std::fs::write(dir.join("world.psnap"), b"not a snapshot").unwrap();
+        let s = Scenario::read(&dir).unwrap();
+        assert!(!s.summary().exact);
+        let (_, how) = s.open().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(matches!(how, Opened::Rebuilt(..)), "{how:?}");
+    }
+
+    #[test]
+    fn folder_names_are_plain() {
+        assert_eq!(folder_name("Ice world 2"), "ice-world-2");
+        assert_eq!(folder_name("  Pangaea: at 250 Ma! "), "pangaea-at-250-ma");
+        assert_eq!(folder_name("??"), "scenario");
+    }
+    /// A scenario without field files is the generated planet `World::new`
+    /// makes at its level and seed, with its biosphere.
+    #[test]
+    fn generated_scenario_is_world_new() {
+        let toml = "name='g'\nlevel=3\nseed=4\n[life]\nbiosphere='primordial'\n";
+        let s = Scenario { dir: PathBuf::new(), manifest: toml::from_str(toml).unwrap() };
+        let (w, how) = s.open().unwrap();
+        assert!(matches!(how, Opened::Built(None)));
+        let mut p = Params::default();
+        p.evolution.biosphere = "primordial".into();
+        assert_eq!(w.snapshot_bytes().unwrap(), World::new(3, 4, p).snapshot_bytes().unwrap());
+        let bad = Scenario { dir: PathBuf::new(), manifest: toml::from_str("name='g'\nlevel=3\nseed=4\n[life]\nbiosphere='none'\n").unwrap() };
+        assert!(matches!(bad.open(), Err(ScenarioError::Invalid(_))));
     }
 }

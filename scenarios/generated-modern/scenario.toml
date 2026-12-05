@@ -1,0 +1,7 @@
+name = "Generated, modern"
+description = "A new planet grown from noise, with Earth-default knobs and a modern-style biosphere: oxygen-making plankton, land plants and grazers. The default start (app LEVEL SEED)."
+level = 6
+seed = 1
+
+[life]
+biosphere = "modern"

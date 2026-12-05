@@ -99,9 +99,11 @@ pub fn biospheres() -> &'static [Biosphere] {
     LIST.get_or_init(|| parse(include_str!("../data/biospheres.toml")).unwrap_or_else(|e| panic!("data/biospheres.toml: {e}")))
 }
 
-/// The biosphere `life.start` picks. Past the end of the list means the
-/// last one, as `start >= 2` always meant "modern".
-pub fn by_start(start: u32) -> &'static Biosphere {
-    let list = biospheres();
-    &list[(start as usize).min(list.len() - 1)]
+/// The biosphere with this key (a scenario's `[life] biosphere`).
+pub fn by_key(key: &str) -> Option<&'static Biosphere> {
+    biospheres().iter().find(|b| b.key == key)
 }
+
+/// The biosphere a planet gets when nothing chooses one (`Params::default`,
+/// examples and tests). Scenarios always name theirs.
+pub const DEFAULT: &str = "modern";

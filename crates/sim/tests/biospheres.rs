@@ -1,6 +1,6 @@
 //! Checks `data/biospheres.toml` (docs/data-tables.md section G): the file
-//! parses, its order is the one `life.start` has always meant, and the
-//! founders are exactly the ones `Evolution::seed` used to write in Rust.
+//! parses, the keys scenarios name are there, and the founders are exactly
+//! the ones `Evolution::seed` used to write in Rust.
 
 use sim::biospheres::{self, Founder};
 use sim::evolution::innov::*;
@@ -14,10 +14,10 @@ fn f(habitat: Habitat, energy: Energy, innov: sim::traits::Mask, t_opt: f64) -> 
 #[test]
 fn order_is_frozen() {
     let keys: Vec<&str> = biospheres::biospheres().iter().map(|b| b.key.as_str()).collect();
-    // Append only: `life.start` indexes this list in saved scenarios and seeds.
+    // Scenarios name these keys; founders are seeded in file order.
     assert_eq!(keys[..3], ["lifeless", "primordial", "modern"]);
-    assert_eq!(biospheres::by_start(2).key, "modern");
-    assert_eq!(biospheres::by_start(99).key, keys[keys.len() - 1]);
+    assert!(biospheres::by_key(biospheres::DEFAULT).is_some());
+    assert!(biospheres::by_key("none").is_none());
 }
 
 #[test]
@@ -35,9 +35,10 @@ fn founders_match_the_old_code() {
         f(Land, Photo, plants | bit(ANTIFREEZE), 5.0),
         f(Land, Hetero, bit(RESPIRATION) | bit(PREDATION) | bit(MULTICELLULAR) | bit(DESICCATION), 15.0),
     ];
-    assert!(biospheres::by_start(0).founders.is_empty());
-    assert_eq!(biospheres::by_start(1).founders, vec![f(Sea, Chemo, 0, 30.0)]);
-    assert_eq!(biospheres::by_start(2).founders, modern);
+    let by = |k: &str| &biospheres::by_key(k).unwrap().founders;
+    assert!(by("lifeless").is_empty());
+    assert_eq!(*by("primordial"), vec![f(Sea, Chemo, 0, 30.0)]);
+    assert_eq!(*by("modern"), modern);
 }
 
 #[test]
