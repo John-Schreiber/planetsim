@@ -14,6 +14,7 @@
 - [Globe surface texture](globe-surface-texture.md)
 - [Patch overlay](patch-overlay.md)
 - [Fractal LOD and landforms](fractal-lod-and-landforms.md)
+- [LoD as an optimization](lod-optimization.md)
 - [Tectonic landforms](tectonic-landforms.md)
 - [Procedural vegetation](procedural-vegetation.md)
 - [Life expansion](life-expansion.md)
