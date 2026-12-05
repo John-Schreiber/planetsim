@@ -4,6 +4,43 @@ Proposal by planetsim-e3, 2026-12-04, for the quiet daytime slot. Doc only:
 nothing here has been measured yet, and no heavy job runs until
 planetsim-24 grants a slot.
 
+## Status (handover, 2026-12-05, planetsim-5a)
+
+The numbers, proofs and how to measure are in
+[perf-baseline.md](perf-baseline.md); this is the summary for the next
+session.
+
+**Done** (all bit-identical, in master up to fa1bcbe unless noted; ready on `opt`: 6e5c6a3, 89d7456 and this doc):
+
+- Step 0, measured: level 6 step 26.3 ms, climate 15.7 ms.
+- Candidate 1, climate: regrid fused, energy balance, moisture, ocean,
+  gyres and the sea-level solve. Level 6 step 26.3 → 17.6 ms.
+- Candidate 2, first half: the `powf_d` term, computed in parallel
+  before the serial incision instead of cached (no new state), world and
+  patch. World surface 1.41 → 1.23 ms, patch step 11.96 → 10.61 ms.
+  Commit 6e5c6a3, on `opt`.
+- Coast classification (a hot path found while splitting the life
+  timer): per-shore-cell work in parallel; a coast update drops from
+  about 8 ms to about 2 ms (every 5th climate update). Commit 89d7456, on `opt`.
+- Proof tools: `world_hash` (and `scripts/crossplatform.ps1`, item 17),
+  and a state fingerprint at the end of `patch_bench`.
+
+**Pending:** the Linux half of the cross-platform check for everything
+from fb8456d on. The 1Password SSH agent stopped signing while the owner
+was away; run `pwsh scripts/crossplatform.ps1` once it is unlocked.
+
+**Next, in order:**
+
+1. The rest of DESIGN item 16: drainage routing (~1.7 ms; the flood and
+   the accumulation are order-dependent, so only the level-by-level
+   accumulation below is open) and the evolution competition loop
+   (candidate 3; `life.step` is ~1.2 ms at level 6 with the modern
+   biosphere).
+2. DESIGN item 15, forecast: 3.8 s per ensemble at step 0 (not 9 s);
+   re-measure after the climate work before proposing anything to the
+   owner.
+3. DESIGN item 31: the LoD write-up of the open decisions for the owner.
+
 ## Rules every item follows
 
 1. **Results stay bit-identical.** Proof for each change:

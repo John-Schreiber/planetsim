@@ -70,6 +70,9 @@ unchanged through 0f33011:
 | Gyres: stress, forcing, β and velocity in parallel; Gauss–Seidel stays serial, ocean cells only | a1a36a1 | same | gyres 1.30 → 1.11 ms (load 25–85 %) |
 | Sea level: most bisection steps decided from rigorous volume bounds; exact sum only when they can't tell (test compares `to_bits`) | 0f33011 | same, plus `sea_level_matches_exact_bisection` | carbon+sea 1.04 → 0.87 ms (load 28–50 %) |
 
+| Stream power (world and patch): `powf_d` of the discharge, and in the patch the whole incision coefficient, computed in parallel before the serial stack loop (no stored cache) | 6e5c6a3 | world hashes match parent; `patch_bench` state fingerprint (new) matches parent at 128²/0.2 Myr and 256²/0.1 Myr | world surface 1.41 → 1.23 ms; patch incise 1.00 → 0.48 ms, patch step 11.96 → 10.61 ms (load 21–79 %) |
+| Coast classification: per-shore-cell work (fetch search, scores) and the river-mouth sediment in parallel | 89d7456 | world hashes match parent; coast fields (`#[serde(skip)]`, so not in the snapshot) hashed by a temporary `world_hash` patch at 5/2 and 6/2, identical | coast 1.60 → 0.40 ms per step on average, about 8 → 2 ms per coast update (temporary timers, one run, load 57 %; the 3-run timing was dropped at handover) |
+
 Whole step at L6 after 0f33011: **17.6 ms** (was 26.3 at step 0; load
 28 %). Tried and dropped: summing the 90 albedo bands on separate threads
 (same bits, but no gain; 90 tiny tasks cost what they save).
@@ -79,19 +82,34 @@ Whole step at L6 after 0f33011: **17.6 ms** (was 26.3 at step 0; load
 planetsim-5a, branch `opt`, optimization track (assigned by planetsim-43,
 who merges). Rules: CLAUDE.md "Unattended runs" and the build skill.
 
-**Done:** step 0 (above); the cross-platform hash check (DESIGN item 17,
-in master); the regrid fusion; the rest of the climate (table above).
+This track is handed over: each next task starts in a fresh session.
+The summary and the order of what's next are in
+[optimization-plan.md](optimization-plan.md), "Status".
 
-**Waiting:** the Linux half of the cross-platform check for fb8456d. The
+**Done:** step 0 (above); the cross-platform hash check (DESIGN item 17,
+in master); the regrid fusion; the rest of the climate; the `powf_d`
+term in stream power; the coast classification (table above).
+
+Life at level 6 (temporary timers, one run, not committed): inputs 0.05,
+`life.step` 1.2, apply + erodibility 0.2, coast 1.6 ms per step before
+the coast change. So the evolution loop is ~1.2 ms, not the 13 ms of
+2026-12-01.
+
+**Waiting:** the Linux half of the cross-platform check for every change
+from fb8456d on. The
 1Password SSH agent stopped signing while the owner is away ("signing
 failed ... communication with agent failed"). Decision: carry on, because
 the change only regroups passes and every value keeps its expression, and
 run `pwsh scripts/crossplatform.ps1` once the agent is unlocked.
 
-**Next, in order:**
+**Next, in order:** the rest of DESIGN item 16 (routing, evolution
+competition), then 15 (forecast: 3.8 s at step 0, not 9; re-measure),
+then 31 (LoD write-up). Details in optimization-plan.md.
 
-1. `powf_d` cache in stream-power erosion (notes below).
-2. DESIGN item 16 (hot paths) and 15 (forecast: already 3.8 s, not 9).
+Routing (~1.7 ms) is mostly order-dependent: the flood's pop order sets
+the filled levels, and discharge accumulates along the stack. Open: the
+seed scan and the bucket allocation per call (small), and accumulation
+level by level with a fixed donor order (the plan's idea).
 
 What is left in the climate is mostly real arithmetic: the carbon
 cycle's per-cell `powf_d`/`exp_d` weathering (~0.7 ms), the serial
@@ -125,7 +143,8 @@ for the three baseline worlds (through the queue, no hold), sim tests
 - `climate_grid.rs`: `down_mean` and `down_max` are serial scatters (they
   must stay serial, since they sum into shared cells). The current/gyre
   land mask loop is a per-cell candidate.
-- `powf_d` cache: `erosion::stream_power` (erosion.rs, around line 237)
+- (Done in 6e5c6a3, by computing in parallel instead of caching.)
+  `powf_d` cache: `erosion::stream_power` (erosion.rs, around line 237)
   computes `flow.erosive_discharge[i].powf_d(m)` for every stack cell each
   step. `erosive_discharge` changes only in `erosion::route`, so the term can
   be stored on `Flow` at the end of `route` (keyed on `m`) and read back in
