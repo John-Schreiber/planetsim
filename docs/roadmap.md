@@ -233,6 +233,22 @@ be reversed.
 - **A3. CO2 worlds**: a faint glow or nothing? *Decided 2026-12-05 (owner):* a faint glow.
 - **A4. Storms**: visible and schedulable, or ambience only? *Decided 2026-12-05 (owner):* ambience only.
 
+**Early Earth (DESIGN 34, [early-earth.md](early-earth.md))**: defaults in
+the plan, not yet decided by the owner:
+- **E1.** Magma ocean as a box model, not on the mesh. *Default:* yes.
+- **E2.** Lid regime set by mantle temperature alone (keeps continents
+  predictable). *Default:* yes.
+- **E3.** Earth before ~3 Ga: `earth-primordial` stays "today's map, early
+  conditions"; a new `generated-hadean` is the real start. *Default:* yes.
+- **E4.** Origin-of-life rate: Earth-like, mean wait ~150 Myr once the
+  surface is habitable. *Default:* yes.
+- **E5.** Can the player place life? *Default:* no, only improve conditions.
+- **E6.** Income before life from planet milestones (crust, ocean, craton,
+  plates). *Default:* yes.
+- **E7.** `generated-lifeless` sets `life.origin_rate = 0`. *Default:* yes.
+- **E8.** Starting water: 2 ocean masses in total. *Default:* yes.
+- **E9.** Several origins of life, each its own root. *Default:* allowed.
+
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
   N:P ratio? (Ocean transport is decided by DESIGN 29: full transport.)
