@@ -2237,12 +2237,20 @@ built* in their sections and are not repeated here.
       and lower altitude, smooth keyboard zoom, a focus-on-selection key,
       bookmarked views, and inverted-y and sensitivity settings. Keep the
       lag-not-beats feel (camera eases; no pulses).
-26. **Save-scenario button** (owner, 2026-12-05). Saving exists only as
+26. **Save- and load-scenario buttons, with a scenario menu** (owner, 2026-12-05). Saving exists only as
     keys (F5 quick save, Shift+F5 named save, F3 next scenario). Add a
     button that saves the current world as a scenario in `scenarios/<name>/`
     (the same `scenario.toml` format `scripts/scenarios.ps1` and F3 read).
-    It asks for a name and shows a note when saved. Put it in the menu from
-    item 27.
+    It asks for a name and a short description, and shows a note when
+    saved. Put it in the menu from item 27.
+    *Load scenario* goes next to it: a button that opens a scenario menu
+    listing everything in `scenarios/` (and saves). Each entry shows its
+    name, a one- or two-line description, and key facts: start age, seed,
+    level, and whether life is on. A thumbnail of the globe would help if
+    it's cheap. Pick one to load. The description lives in each
+    `scenario.toml` as a `description` field, the single source the menu,
+    `scripts/scenarios.ps1` and the docs all read. Add it to the three
+    existing scenarios. F3 (next scenario) stays as the quick key.
 27. **UI review: hierarchy, organization, menus, window chrome** (owner,
     2026-12-05). Audit every panel and overlay (HUD, knobs, tree of life,
     field guide, inspector, help, notices, the movable windows in
