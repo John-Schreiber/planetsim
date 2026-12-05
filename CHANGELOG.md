@@ -12,6 +12,8 @@ Commit messages carry the detail; design and plans are in `docs/`.
   `app/assets/controls.toml`). Pause, slower and faster are buttons on
   the bar, beside the time and credits; the separate time bar is gone.
   The TOOL window lists every tool: click one to put it on right-click.
+  The KNOBS panel (K) has − and + for each knob, and you can click a value
+  and type a new one, with a unit if you like ("400 µbar").
 - **Fly to places** (6e): C flies the camera to the place you clicked.
   Shift+Ctrl+1–4 store the view, Ctrl+1–4 fly back to it (for this
   session). Ctrl+Q and Ctrl+F roll the horizon. Z/Home levels it again.

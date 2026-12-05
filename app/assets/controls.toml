@@ -17,6 +17,9 @@
 #            same group joined ("1-7 layers"). Empty: not in the help bar.
 #   menu_only  true for actions that discard the world: no key may do them
 #            (DESIGN item 26); listed so menus and the key sheet show them.
+#   knob, nudge  for knob actions: the sim knob (`sim::knobs`) and its step,
+#            "*1.25" (times; Shift divides) or "+3" (plus; Shift minus).
+#            The knobs panel shows these knobs, in this order.
 #   section  the README table the row is listed in (a `<!-- keys: <section>
 #            -->` block there); a row without one is in the previous row's.
 #
@@ -292,47 +295,65 @@ help = "tool on right-click"
 # panel change them. To have keys again, e.g. keys = ["Alt+KeyR"].
 [[key]]
 action = "knob_rotation"
+knob = "planet.rotation"
+nudge = "*1.25"
 section = "planet"
 keys = []
 label = "day length (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_co2"
+knob = "planet.co2"
+nudge = "*1.25"
 keys = []
 label = "CO2 (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_obliquity"
+knob = "planet.obliquity"
+nudge = "+3"
 keys = []
 label = "axial tilt (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_solar"
+knob = "planet.solar_constant"
+nudge = "*1.01"
 keys = []
 label = "sunlight (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_plumes"
+knob = "interior.plume_rate"
+nudge = "*1.5"
 keys = []
 label = "plume rate (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_ocean"
+knob = "planet.ocean_volume"
+nudge = "+0.05"
 keys = []
 label = "ocean water (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_impacts"
+knob = "planet.impact_rate"
+nudge = "*4"
 keys = []
 label = "bombardment (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_vigor"
+knob = "interior.mantle_vigor"
+nudge = "*1.25"
 keys = []
 label = "mantle vigour (Shift lowers)"
 help = "knobs (Shift lowers)"
 [[key]]
 action = "knob_n2"
+knob = "planet.n2"
+nudge = "*1.5"
 keys = []
 label = "nitrogen, air pressure (Shift lowers)"
 help = "knobs (Shift lowers)"

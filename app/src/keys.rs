@@ -77,6 +77,36 @@ struct Row {
     /// The README section; a row without one is in the previous row's.
     #[serde(default)]
     section: String,
+    /// A knob action's sim knob and step ("*1.25", "+3").
+    #[serde(default)]
+    knob: Option<String>,
+    #[serde(default)]
+    nudge: Option<String>,
+}
+
+/// How a knob action moves its knob; Shift goes the other way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Nudge {
+    Times(f64),
+    Plus(f64),
+}
+
+/// A knob action: which knob, by how much.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KnobNudge {
+    pub(crate) action: Action,
+    pub(crate) knob: &'static str,
+    pub(crate) nudge: Nudge,
+}
+
+fn parse_nudge(s: &str) -> Option<Nudge> {
+    let s = s.trim();
+    let n = |t: &str| t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    if let Some(t) = s.strip_prefix('*') {
+        n(t).filter(|v| *v > 0.0 && *v != 1.0).map(Nudge::Times)
+    } else {
+        s.strip_prefix('+').and_then(n).filter(|v| *v != 0.0).map(Nudge::Plus)
+    }
 }
 
 /// A mouse input, listed for the docs only (the camera and tools read the
@@ -126,6 +156,7 @@ pub(crate) struct Controls {
     rows: Vec<Bound>,
     #[allow(dead_code)]
     pointers: Vec<Pointer>,
+    nudges: Vec<KnobNudge>,
 }
 
 macro_rules! key_names {
@@ -195,6 +226,7 @@ fn parse_binding(s: &str) -> Result<(Binding, String), String> {
 fn parse(text: &str) -> Result<Controls, String> {
     let file: File = toml::from_str(text).map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
+    let mut nudges = Vec::new();
     for r in file.key {
         let action = Action::ALL.iter().copied().find(|a| a.id() == r.action).ok_or_else(|| format!("unknown action {:?}", r.action))?;
         if rows.iter().any(|b: &Bound| b.action == action) {
@@ -212,6 +244,15 @@ fn parse(text: &str) -> Result<Controls, String> {
             }
             bindings.push(b);
             names.push(shown);
+        }
+        match (&r.knob, &r.nudge) {
+            (None, None) => {}
+            (Some(k), Some(n)) => {
+                let knob = sim::knobs::all_knobs().find(|x| x.key == k).ok_or_else(|| format!("{:?}: no knob {k:?}", r.action))?;
+                let nudge = parse_nudge(n).ok_or_else(|| format!("{:?}: nudge {n:?} is not \"*factor\" or \"+step\"", r.action))?;
+                nudges.push(KnobNudge { action, knob: knob.key, nudge });
+            }
+            _ => return Err(format!("{:?}: knob and nudge go together", r.action)),
         }
         let section = if !r.section.is_empty() {
             r.section
@@ -236,7 +277,7 @@ fn parse(text: &str) -> Result<Controls, String> {
     if let Some(p) = file.pointer.iter().find(|p| !rows.iter().any(|r| r.section == p.section)) {
         return Err(format!("pointer {:?}: no key row is in section {:?}", p.input, p.section));
     }
-    Ok(Controls { camera: file.camera, rows, pointers: file.pointer })
+    Ok(Controls { camera: file.camera, rows, pointers: file.pointer, nudges })
 }
 
 /// The shipped controls.
@@ -306,6 +347,11 @@ pub(crate) fn consume(a: Action, keys: &mut ButtonInput<KeyCode>) {
 /// action's Shift variant this frame.
 pub(crate) fn shift(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || NOW.lock().unwrap().iter().any(|(_, s)| *s)
+}
+
+/// The knob actions, in table order: the knobs panel and the knob keys.
+pub(crate) fn knob_nudges() -> &'static [KnobNudge] {
+    &controls().nudges
 }
 
 /// The action's label from the table.
@@ -445,6 +491,11 @@ mod tests {
         assert!(parse(&unknown).unwrap_err().contains("no key named"));
         let missing = ok.replace("action = \"spin\"", "action = \"spinn\"");
         assert!(parse(&missing).unwrap_err().contains("unknown action"));
+        let knob = ok.replace("knob = \"planet.co2\"", "knob = \"planet.co3\"");
+        assert!(parse(&knob).unwrap_err().contains("no knob"));
+        let nudge = ok.replace("nudge = \"+3\"", "nudge = \"3\"");
+        assert!(parse(&nudge).unwrap_err().contains("is not"));
+        assert_eq!(knob_nudges().len(), 9);
         // A README missing a section's block, or with a block for no section.
         assert!(readme_with_tables(controls(), "no tables").unwrap_err().contains("no <!-- keys:"));
         let stray = "<!-- keys: nowhere -->\n<!-- end keys -->";

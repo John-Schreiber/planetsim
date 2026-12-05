@@ -34,6 +34,7 @@ mod inspect;
 mod lore;
 mod interact;
 mod keys;
+mod knobpanel;
 mod menus;
 mod nearfield;
 mod noisetex;
@@ -247,6 +248,7 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_plugins(menus::MenuBarPlugin)
+        .add_plugins(knobpanel::KnobPanelPlugin)
         .add_systems(Startup, effects::spawn_atmosphere)
         .add_systems(Update, camera::camera_keys.before(orbit_camera))
         .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
@@ -476,21 +478,14 @@ fn controls(
             send(Command::Layer(layer));
         }
     }
-    let scale = |up: f64| if lower { 1.0 / up } else { up };
-    let add = |d: f64| if lower { -d } else { d };
-    for (action, knob, op) in [
-        (A::KnobRotation, "planet.rotation", KnobOp::Scale(scale(1.25))),
-        (A::KnobCo2, "planet.co2", KnobOp::Scale(scale(1.25))),
-        (A::KnobObliquity, "planet.obliquity", KnobOp::Add(add(3.0))),
-        (A::KnobSolar, "planet.solar_constant", KnobOp::Scale(scale(1.01))),
-        (A::KnobPlumes, "interior.plume_rate", KnobOp::Scale(scale(1.5))),
-        (A::KnobOcean, "planet.ocean_volume", KnobOp::Add(add(0.05))),
-        (A::KnobImpacts, "planet.impact_rate", KnobOp::Scale(scale(4.0))),
-        (A::KnobVigor, "interior.mantle_vigor", KnobOp::Scale(scale(1.25))),
-        (A::KnobN2, "planet.n2", KnobOp::Scale(scale(1.5))),
-    ] {
-        if just(action, &keys) {
-            send(Command::Knob(knob, op));
+    // Knob nudges: the knob and step are in the key table.
+    for k in keys::knob_nudges() {
+        if just(k.action, &keys) {
+            let op = match k.nudge {
+                keys::Nudge::Times(f) => KnobOp::Scale(if lower { 1.0 / f } else { f }),
+                keys::Nudge::Plus(d) => KnobOp::Add(if lower { -d } else { d }),
+            };
+            send(Command::Knob(k.knob, op));
         }
     }
 }

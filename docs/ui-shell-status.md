@@ -57,6 +57,14 @@ lit, and a click puts a tool there. Brush, cost and messages stay under
 it. Tool names come from `interact::Tool::name` for the palette and the
 Tools menu (`interact::tool_for`), not from labels in `menus.toml`.
 
+### 3d. Knobs panel
+
+`knobpanel.rs` fills the KNOBS window (K, or Knobs → knobs panel): a row
+per knob with its value and − / + buttons. Click a value to type one
+(Enter sets, Esc or a click elsewhere cancels). Test
+`shown_values_type_back` checks every shown value parses back.
+`PLANETSIM_MENU=knobs-panel` opens it at start.
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -114,12 +122,24 @@ Each: the choice, why, how to reverse it.
     ▶ ❚❚ glyphs: the UI font may not have them, and words match the
     menus. The Time menu stays (it lists the keys). Reverse: `time_label`
     in `menus.rs`.
-17. **The palette stays bottom left** (not the left edge, as the review
-    draws it) until the telemetry strip frees the left column (review
-    step 5). Reverse: its `Win::new("tool", Dock::BottomLeft, 0)`.
 16. **The bar keeps the whole time line**, fps and seed included, rather
     than trimming it to time and credits. Trimming is a choice for the
     status line (review step 6).
+17. **The palette stays bottom left** (not the left edge, as the review
+    draws it) until the telemetry strip frees the left column (review
+    step 5). Reverse: its `Win::new("tool", Dock::BottomLeft, 0)`.
+18. **The knobs panel shows the nine knobs the Knobs menu nudges**
+    (day length … nitrogen), in the key table's order; it showed seven
+    before (no vigour or nitrogen). Each knob's sim key and step now live
+    on its `knob_*` row in `controls.toml` (`knob`, `nudge`), read by the
+    key handler, the panel and the sim thread's frame; `SHOWN_KNOBS` and
+    main.rs's table are gone. Reverse: drop rows from the table.
+19. **Typed values, no drag on the value.** Click a value, type a number
+    with or without a unit, Enter. The text goes to the sim thread's
+    `Params::set_knob_text` (the scenario files' parsing), and a bad value
+    comes back as a notice. Dragging to change a value is not built.
+20. **Registry knobs** (the rest of `sim::knobs`, by group) are not in the
+    panel or menu yet; a knob is shown when it has a nudge row.
 
 ## Checks
 
