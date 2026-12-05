@@ -50,6 +50,8 @@ Each wakeup adds a dated entry below. Wakeups run at 00:25, 05:30, then every 5 
 
 - 2026-12-05 10:48: play build play/planetsim-942a5b6.exe (standins merged). Started docs-pass (docs/roadmap.md consolidation) and timescales (docs/timescales.md plan) agents.
 
+- 2026-12-05 12:04: frame pacing (owner: vsync on, unfocused as a switch). Unattended choice: background rate default 30 fps (watchable on a second screen, frees GPU for builds); reverse with PLANETSIM_UNFOCUSED_FPS=full or change the default in main.rs winit_settings.
+
 ## Decisions for review
 
 Unattended choices made under the owner's rule (2026-12-05): when in doubt, use an Earth- or design-based default as a setting; if that would be a lot of work, make one clear choice; otherwise document and bypass. Each entry gives the choice, why, and how to reverse it.
