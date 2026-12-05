@@ -566,6 +566,29 @@ const FOCUS_DEMO: &[(f32, &str)] = &[
     (36.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=coast`: a steep shore (as `PLANETSIM_DEMO_SITE=coast`),
+/// patch and all, shot low over a minute while the land and sea move, to
+/// see the coast change (DESIGN 28, rough coasts).
+const COAST_DEMO: &[(f32, &str)] = &[
+    (5.0, "rugged"),
+    (5.5, "zoom"),
+    (5.6, "alt=0.03"),
+    (5.7, "look=-0.45"),
+    (5.8, "uninspect"),
+    (5.9, "bare"),
+    (9.0, "shot"),
+    (9.1, "alt=0.006"),
+    (12.0, "shot"),
+    (12.5, "focus"),
+    (18.0, "shot"),
+    (20.0, "alt=0.0045"),
+    (26.0, "shot"),
+    (34.0, "shot"),
+    (42.0, "shot"),
+    (50.0, "shot"),
+    (60.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=descend`: the most rugged land, shot at a ladder of
 /// camera heights (globe radii) on the way down, to compare the look
 /// through the close-up range.
@@ -646,6 +669,7 @@ pub(crate) fn demo(
         Ok("focus") => FOCUS_DEMO,
         Ok("fire") => FIRE_DEMO,
         Ok("descend") => DESCEND_DEMO,
+        Ok("coast") => COAST_DEMO,
         _ => DEMO,
     };
     while let Some(&(at, what)) = script.get(*step) {
@@ -701,7 +725,23 @@ pub(crate) fn demo(
                 // of the equator, mostly below the snow, to see rock colours.
                 let tropics = std::env::var("PLANETSIM_DEMO_SITE").is_ok_and(|v| v == "tropics");
                 let warm = |i: usize| !tropics || crate::to_bevy(t.pos[i]).normalize().y.abs() < 0.42;
-                let best = (0..t.len().min(globe.elevation.len())).filter(|&i| globe.elevation[i] > sea && warm(i)).max_by(|&a, &b| globe.elevation[a].total_cmp(&globe.elevation[b]));
+                // PLANETSIM_DEMO_SITE=coast: a low shore cell (land with sea
+                // beside it) under the highest land, to see the coast.
+                let coast = std::env::var("PLANETSIM_DEMO_SITE").is_ok_and(|v| v == "coast") || std::env::var("PLANETSIM_DEMO").is_ok_and(|v| v == "coast");
+                let e = &globe.elevation;
+                let n = t.len().min(e.len());
+                let score = |i: usize| -> f32 {
+                    if !coast {
+                        return e[i];
+                    }
+                    let nb = t.neighbors(i);
+                    // A low shore (within 300 m of the sea), backed by hills.
+                    if e[i] > sea + 300.0 || !nb.iter().any(|&j| (j as usize) < n && e[j as usize] < sea) {
+                        return f32::MIN;
+                    }
+                    nb.iter().filter(|&&j| (j as usize) < n).map(|&j| e[j as usize]).fold(e[i], f32::max)
+                };
+                let best = (0..n).filter(|&i| e[i] > sea && warm(i)).max_by(|&a, &b| score(a).total_cmp(&score(b)));
                 if let Some(i) = best {
                     *inspected = Some(crate::to_bevy(t.pos[i]).normalize());
                 }
@@ -742,6 +782,9 @@ pub(crate) fn demo(
             }
             "uninspect" => {
                 let _ = link.tx.send(Command::Inspect(None));
+            }
+            _ if what.starts_with("look=") => {
+                orbit.look_pitch = what[5..].parse().unwrap_or(orbit.look_pitch);
             }
             _ if what.starts_with("alt=") => {
                 orbit.spin = false;
