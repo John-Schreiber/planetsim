@@ -131,7 +131,9 @@ impl GyreSolver {
 
         let ocean: Vec<bool> = self.coarse_to_fine.iter().map(|&f| fine_h[f as usize] <= sea).collect();
         // Wind stress, rotated from the fine cell's frame to the coarse one.
+        // Every coarse cell's stress, forcing and β on its own (in parallel).
         let tau: Vec<[f64; 2]> = (0..n)
+            .into_par_iter()
             .map(|i| {
                 let f = self.coarse_to_fine[i] as usize;
                 let w3 = [0, 1, 2].map(|k| fine_east[f][k] * wind[f][0] + fine_north[f][k] * wind[f][1]);
@@ -142,6 +144,7 @@ impl GyreSolver {
             .collect();
         let (tx, ty): (Vec<f64>, Vec<f64>) = tau.iter().map(|t| (t[0], t[1])).unzip();
         let forcing: Vec<f64> = (0..n)
+            .into_par_iter()
             .map(|i| {
                 if !ocean[i] {
                     return 0.0;
@@ -151,6 +154,7 @@ impl GyreSolver {
             })
             .collect();
         let beta: Vec<f64> = (0..n)
+            .into_par_iter()
             .map(|i| 2.0 * omega * self.coarse.pos[i][2].clamp(-1.0, 1.0).asin_d().cos_d() / r_m)
             .collect();
 
@@ -183,13 +187,13 @@ impl GyreSolver {
         }
         start.push(cols.len());
         // Gauss–Seidel in place, under-relaxed: converges about twice as fast
-        // per sweep as Jacobi and needs no second buffer.
+        // per sweep as Jacobi and needs no second buffer. Serial, in cell
+        // order (the order is part of the result); it visits only the cells
+        // it updates.
+        let active: Vec<usize> = (0..n).filter(|&i| inv_diag[i] != 0.0).collect();
         let psi = &mut self.psi;
         for _ in 0..iterations {
-            for i in 0..n {
-                if inv_diag[i] == 0.0 {
-                    continue;
-                }
+            for &i in &active {
                 let mut off = 0.0;
                 for k in start[i]..start[i + 1] {
                     off += coef[k] * psi[cols[k] as usize];
@@ -201,6 +205,7 @@ impl GyreSolver {
 
         // Velocity on coarse cells: u = −∂ψ/∂y, v = ∂ψ/∂x.
         let vel: Vec<V3> = (0..n)
+            .into_par_iter()
             .map(|i| {
                 if !ocean[i] {
                     return [0.0; 3];
