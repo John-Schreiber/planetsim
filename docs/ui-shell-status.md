@@ -87,6 +87,15 @@ back). `PLANETSIM_MENU=keys` opens the sheet at start.
 The milestone strip is one row under the menu bar, clipped at its width;
 pointing at it shows every chip (`lore::expand_track`).
 
+### 5a. Telemetry strip
+
+A new dock, `Dock::Strip`, lays windows left to right along the bottom:
+PLANET, FORECAST, the legend and the altimeter. The tool palette and
+FILES move up to the left column, above KNOBS. The legend and the
+altimeter have title bars now (their title rows), so they roll up when a
+small screen has no room, like the rest. `app/assets/layout.toml`
+(`telemetry_strip`) switches back to the old columns.
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -184,6 +193,15 @@ Each: the choice, why, how to reverse it.
     under the menu bar; clicking a place shows it in PLACE.
 29. **The milestone strip shows the count and the latest milestones
     first**; odds and "?"s are seen on hover (or on a wide screen).
+30. **Telemetry strip at the bottom** (the review's default for owner
+    decision 4), as the setting `telemetry_strip = true` in
+    `app/assets/layout.toml`; `false` is the old left column. The strip
+    holds the panels as they are: PLANET is not yet a compact table and
+    FORECAST not yet sparklines that open into fans.
+31. **The tool palette moves to the left column** (top), FILES under it,
+    KNOBS after (decision 17 waited for this).
+32. **The legend and altimeter roll up** to their titles when crowded,
+    instead of overlapping (they had no title bar, so they couldn't).
 
 ## Checks
 

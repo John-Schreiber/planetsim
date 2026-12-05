@@ -198,10 +198,12 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     // The time line is on the menu bar (`menus.rs`).
 
     // Left column.
-    window("planet", Dock::Left, 0, 350.0, "PLANET", &|p| {
+    let (dock, order) = crate::windows::telemetry(0, (Dock::Left, 0));
+    window("planet", dock, order, 350.0, "PLANET", &|p| {
         p.spawn(body(Body::Planet));
     });
-    window("forecast", Dock::Left, 1, 350.0 + 120.0, "FORECAST", &|p| {
+    let (dock, order) = crate::windows::telemetry(1, (Dock::Left, 1));
+    window("forecast", dock, order, 350.0 + 120.0, "FORECAST", &|p| {
         p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
             row.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(150.0), ..default() }).with_children(|labels| {
                 for k in 0..crate::fan::ROWS.len() {

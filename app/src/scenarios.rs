@@ -247,7 +247,10 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     node.display = Display::Flex;
     node.flex_direction = FlexDirection::Row;
     node.column_gap = Val::Px(6.0);
-    let mut bar = commands.spawn((Win::new("files", Dock::BottomLeft, 1), node, bg, border));
+    let mut bar = commands.spawn(({
+        let (dock, order) = crate::windows::beside_strip((Dock::Left, 1), (Dock::BottomLeft, 1));
+        Win::new("files", dock, order)
+    }, node, bg, border));
     crate::windows::handle(&mut bar);
     bar.with_children(|p| {
         button(p, "Save scenario…", body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
