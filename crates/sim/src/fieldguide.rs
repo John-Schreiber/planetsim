@@ -12,6 +12,7 @@
 use crate::dmath::DetMath;
 use crate::evolution::innov::*;
 use crate::encyclopedia::{Rich, Style, Topic, list, trait_link, word_link};
+use crate::traits as sim_traits;
 use crate::evolution::{Energy, Evolution, Habitat, Lineage, ROOT, article};
 use crate::look::Look;
 use crate::names::{self, Gender, Group, View};
@@ -202,6 +203,20 @@ impl Evolution {
         .filter(|(k, _)| l.has(*k))
         .map(|&(k, p)| trait_link(k, p))
         .collect();
+        // Later traits bring their own wording; a world's own use their
+        // name. A long list reads as a catalogue, so the guide stops at six.
+        let mut parts = parts;
+        let table = self.table();
+        for k in sim_traits::NAMED..table.len() {
+            if parts.len() >= 6 {
+                break;
+            }
+            let t = table.get(k);
+            let phrase = if t.generated { t.name.as_str() } else { t.phrase.as_str() };
+            if l.has(k) && !phrase.is_empty() {
+                parts.push(self.trait_link(k, phrase));
+            }
+        }
         if !parts.is_empty() {
             s.push(" It has ");
             s.append(list(parts));

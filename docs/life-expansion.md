@@ -31,14 +31,8 @@ life". This builds DESIGN.md's "Planned: data-driven traits" and the
 
 ## Status
 
-All four steps are built and staged on `life`. Nothing is committed:
-signing needs the owner. Patches (cumulative, against master 81c6809):
-
-| patch | what |
-|---|---|
-| `docs/patches/life-01-traits-as-data.patch` | steps 1–2: traits.toml, masks, channels; bit-identical |
-| `docs/patches/life-02-authored-traits.patch` | step 3: 57 new traits, 9 milestones |
-| `docs/patches/life-03-world-traits.patch` | step 4: rules/life.luau, discoveries, tests, docs |
+All four steps are committed on `life` (2026-12-04), one commit per step,
+with the messages below.
 
 ### Checks
 
@@ -72,19 +66,38 @@ signing needs the owner. Patches (cumulative, against master 81c6809):
   `cargo run --profile fast -p rules --example world_life -- 5 1 300`.
   The `life` example now lists traits by share of living biomass.
 
-### Not done
+### App check (2026-12-04 evening, `PLANETSIM_DEMO=1`)
 
-- **Not tried in the app's UI.** The app compiles and new worlds get
-  their traits, with a notice listing them. Not checked on screen: the
-  notices, discovery credits in the ledger panel, and the trait pages.
-- **Not covered:** names for generated traits' carriers (only authored
-  themes steer genus names); per-world variants of authored traits; the
+- **Working on screen.** The Life panel reads "innovated 8 of 87": 81
+  shipped traits plus 6 of the world's own. Discovery credits show as
+  notices ("first hibernation: +20 credits").
+- **Rerun at master's window size** (`PLANETSIM_WINDOW=1600x1000`, on
+  planetsim-70's suggestion):
+  - The field guide shows a full page: plate, appearance, traits, range,
+    ecology and history.
+  - The inspector lists the place and its species.
+  - So the header-only panels at 1280×720 are the docks clipping at a
+    small window. That's a layout matter outside this branch, worth
+    noting for the owner.
+  - One difference from master's run remains: when the guide opens at
+    57 s, the inspector folds to its header. That's docking, which this
+    branch doesn't touch.
+- On the sim side, `tests/traits.rs::field_guide_pages_write_out` builds
+  every page (indexes, all lineages, all traits, a world's own included).
+
+### Not done
+- **Not covered:** per-world variants of authored traits; the
   `on_extinction` and `on_merge` callbacks; axes other than body size;
   mergers.
 - **Headless runs have no Luau,** so the sim examples and tests never get
   generated traits. The `world_life` example in `crates/rules` does.
-- **`fieldguide.rs` prose** names only the original 24 traits. The
-  encyclopedia lists every trait a lineage carries.
+- **Done since:**
+  - Field-guide prose names later traits through a `phrase` column ("It
+    has venom, a backbone and lungs."; at most six), and a world's own
+    traits by name.
+  - A world's own traits steer genus names through their theme
+    (`View::own_themes`, `key_theme`). Names without such traits are
+    unchanged: the roots fingerprint holds.
 
 ### Commit messages
 
@@ -123,3 +136,12 @@ Patch 03 (on top of 02):
     generate calls Luau with a seeded ctx.random. rules.discovery pays for
     first appearances (Ledger::discoveries_paid). tests/traits.rs; rules
     test over 40 seeds; world_life example; docs.
+
+Patch 04 (on top of 03):
+
+    Life: field-guide wording for new traits; a world's own traits steer names
+
+    traits.toml gains `phrase` (what a carrier "has"); the field guide
+    lists up to six. names::View carries the themes of a world's own traits
+    (own_themes, key_theme), so they lean genus names as shipped traits do.
+    tests: every field-guide page writes out on a world with its own traits.

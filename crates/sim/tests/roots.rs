@@ -56,6 +56,8 @@ fn views() -> Vec<View> {
             pigment: r.f64(),
             form: [2.0 * r.f64() - 1.0, 2.0 * r.f64() - 1.0, 2.0 * r.f64() - 1.0, 2.0 * r.f64() - 1.0],
             size: -12.0 + 16.0 * r.f64(),
+            own_themes: 0,
+            key_theme: 0,
         });
     }
     out

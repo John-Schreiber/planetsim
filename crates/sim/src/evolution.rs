@@ -915,6 +915,21 @@ impl Evolution {
         self.table().get(k)
     }
 
+    /// A lineage as naming sees it, with the themes of this world's own
+    /// traits it carries.
+    pub fn view_of(&self, l: &Lineage) -> names::View {
+        let mut v = names::View::of(l);
+        let n = crate::traits::authored().len();
+        for (i, t) in self.generated.iter().enumerate() {
+            if l.has(n + i)
+                && let Some(th) = &t.theme
+            {
+                v.own_themes |= names::theme_bit(th);
+            }
+        }
+        v
+    }
+
     /// Everything a lineage's traits do, folded (see `traits::Fold`).
     pub fn fold(&self, p: &EvolutionParams, l: &Lineage) -> Fold {
         self.table().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep)
@@ -1302,7 +1317,7 @@ impl Evolution {
     /// lineage dominating now (fixed when a mass extinction closes it).
     pub fn current_era(&self) -> Era {
         let start_myr = self.eras.last().map_or(0.0, |e| e.end_myr);
-        let dominant = self.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)).map(names::View::of);
+        let dominant = self.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)).map(|l| self.view_of(l));
         let taken: Vec<String> = self.eras.iter().map(|e| e.name.clone()).collect();
         let (name, etymology) = names::era(dominant.as_ref(), &taken, self.name_style);
         Era { start_myr, end_myr: self.time_myr, name, etymology }
@@ -1705,7 +1720,7 @@ impl Evolution {
             Rank::Family => Some(self.taxon_at(self.lineages[li].genus, Rank::Order)),
             Rank::Genus => Some(self.taxon_at(self.lineages[li].genus, Rank::Family)),
         };
-        let view = names::View::of(&self.lineages[li]).gained(k, &gain);
+        let view = self.view_of(&self.lineages[li]).gained(k, &gain).founding_on(self.spec(k));
         let genus = self.found_taxa(p, founds, parent, &view, Some(k));
         let founded = self.taxa[self.taxon_at(genus, founds) as usize].name.clone();
         let mut d = self.daughter_in(p, li, region, 0.3, Some((genus, k)));
@@ -1802,14 +1817,14 @@ impl Evolution {
         let mut size_rng = Rng::new((node as u64 + 1).wrapping_mul(0x5851_f42d_4c95_7f2d) ^ 0x51ce);
         let cap = if d.has(MULTICELLULAR) { MAX_LOG_KG } else { UNICELL_MAX_LOG_KG };
         d.size = (d.size + p.size_drift * gaussian(&mut size_rng) + p.size_trend).clamp(UNICELL_LOG_KG - 3.0, cap);
-        let parent_view = names::View::of(&self.lineages[li]);
+        let parent_view = self.view_of(&self.lineages[li]);
         let key = founding.map(|f| f.1);
         let view = match key {
             Some(k) => {
                 let gain = self.spec(k).gain;
-                names::View::of(&d).gained(k, &gain)
+                self.view_of(&d).gained(k, &gain).founding_on(self.spec(k))
             }
-            None => names::View::of(&d),
+            None => self.view_of(&d),
         };
         d.genus = match founding {
             Some((g, _)) => g,
@@ -2031,7 +2046,7 @@ impl Evolution {
     fn extinguish(&mut self, p: &EvolutionParams) {
         let before = self.lineages.len();
         let now = self.time_myr;
-        let dominant = self.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)).map(names::View::of);
+        let dominant = self.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)).map(|l| self.view_of(l));
         let mut lost = Vec::new();
         self.lineages.retain(|l| {
             let alive = l.biomass >= p.extinction_biomass && l.pop.iter().any(|&x| x as f64 > p.occupancy);
@@ -2820,6 +2835,8 @@ mod tests {
             pigment: 0.0,
             form: [0.0; 4],
             size: if innov & bit(MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
+            own_themes: 0,
+            key_theme: 0,
         };
         let genus = evo.found_taxa(&EvolutionParams::default(), Rank::Class, None, &view, None);
         evo.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: "Test".into(), genus });

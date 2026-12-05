@@ -82,6 +82,8 @@ fn every_emitted_look_word_is_covered() {
             pigment: rng.range(-1.0, 1.0),
             form: [0; 4].map(|_| rng.range(-1.5, 1.5)),
             size: rng.range(-12.0, 5.0),
+            own_themes: 0,
+            key_theme: 0,
         };
         for g in LOOK_GROUPS.into_iter().chain([Group::Climate, Group::Substrate, Group::Place]) {
             if let Some(i) = names::word_index(g, &v, &mut rng) {

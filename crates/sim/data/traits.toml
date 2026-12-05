@@ -14,6 +14,9 @@
 #               rules, saves.
 # name          what the player reads ("oxygenic photosynthesis").
 # note          one sentence: what it is (hover text, encyclopedia).
+# phrase        what a carrier "has", for the field guide ("It has venom,
+#               a backbone and lungs."); without it the guide leaves the
+#               trait out (the first 24 have their wording in Rust).
 # requires      slugs it needs first, and needs to keep.
 # upkeep        capacity multiplier paid for carrying it (default 1). Also
 #               the knob's default.
@@ -352,6 +355,7 @@ gain = { tolerance = 1.2 }
 slug = "nitrogen_fixation"
 name = "nitrogen fixation"
 note = "Pulling nitrogen straight from the air, so starved water and soil can still feed growth."
+phrase = "nitrogen-fixing cells"
 # Earth's calibration already assumes some fixed nitrogen, so this is only
 # an edge on starved ground (a loss on rich ground, where it isn't worth
 # its cost).
@@ -365,6 +369,7 @@ effect = [{ channel = "capacity", k = 0.12, signal = "infertile" }]
 slug = "thermophily"
 name = "heat-proof enzymes"
 note = "Proteins that hold their shape near boiling: life in hot springs and around vents."
+phrase = "heat-proof enzymes"
 upkeep = 0.97
 rarity = 0.35
 theme = "hot"
@@ -375,6 +380,7 @@ effect = [{ channel = "heat_tolerance", k = 0.5 }]
 slug = "sulfur_oxidation"
 name = "sulfur oxidation"
 note = "Burning the hydrogen sulfide that seeps from vents: food in the dark."
+phrase = "sulfur-burning chemistry"
 upkeep = 0.97
 rarity = 0.35
 theme = "vent"
@@ -385,6 +391,7 @@ effect = [{ channel = "capacity", k = 0.6, signal = "vent" }]
 slug = "endospores"
 name = "endospores"
 note = "A dormant inner cell, walled against heat, cold and drought, that waits for better days."
+phrase = "tough resting spores"
 upkeep = 0.97
 rarity = 0.35
 founds = "family"
@@ -396,6 +403,7 @@ effect = [{ channel = "cold_tolerance", k = 0.25 }, { channel = "heat_tolerance"
 slug = "gas_vesicles"
 name = "gas vesicles"
 note = "Floats of protein that hold a cell up in the sunlit water."
+phrase = "floats of gas"
 upkeep = 0.98
 rarity = 0.35
 theme = "light"
@@ -406,6 +414,7 @@ effect = [{ channel = "capacity", k = 0.12 }, { channel = "overlap", k = -0.15 }
 slug = "sulfate_reduction"
 name = "sulfate breathing"
 note = "Breathing sulfate instead of oxygen in still, airless mud."
+phrase = "sulfate-breathing chemistry"
 upkeep = 0.97
 rarity = 0.35
 theme = "marsh"
@@ -416,6 +425,7 @@ effect = [{ channel = "capacity", k = 0.4, signal = "anoxia" }]
 slug = "silica_shells"
 name = "glass shells"
 note = "Lacy cases of silica: armour for drifting cells, and a rain of glass to the sea floor that buries carbon."
+phrase = "a shell of glass"
 upkeep = 0.95
 rarity = 0.35
 theme = "shell"
@@ -426,6 +436,7 @@ effect = [{ channel = "predation", k = -0.35 }, { channel = "carbonate", k = 0.4
 slug = "chalk_plates"
 name = "chalk plates"
 note = "Tiny scales of calcite on a floating cell; when it dies they settle into chalk."
+phrase = "scales of chalk"
 upkeep = 0.96
 rarity = 0.35
 theme = "pale"
@@ -438,6 +449,7 @@ effect = [{ channel = "predation", k = -0.2 }, { channel = "carbonate", k = 0.8 
 slug = "mycorrhizae"
 name = "root fungi"
 note = "Fungal threads that trade minerals for sugar with roots, reaching where roots can't."
+phrase = "fungal partners at its roots"
 requires = ["roots"]
 upkeep = 0.96
 rarity = 0.35
@@ -450,6 +462,7 @@ effect = [{ channel = "capacity", k = 0.4, signal = "infertile" }, { channel = "
 slug = "lichen"
 name = "lichen partnership"
 note = "A fungus and an alga living as one, crusting bare rock in cold and drought where nothing else grows."
+phrase = "an alga living in its tissues"
 requires = ["photosynthesis"]
 upkeep = 0.95
 rarity = 0.35
@@ -463,6 +476,7 @@ effect = [{ channel = "cold_tolerance", k = 0.3 }, { channel = "capacity", k = 0
 slug = "carbon_pump"
 name = "carbon-concentrating leaves"
 note = "Leaves that pack carbon dioxide around their enzymes, so heat and oxygen waste less of the day's work."
+phrase = "carbon-concentrating leaves"
 requires = ["roots", "oxygenic"]
 upkeep = 0.96
 rarity = 0.35
@@ -474,6 +488,7 @@ effect = [{ channel = "photorespiration", k = -0.6 }, { channel = "capacity", k 
 slug = "succulence"
 name = "water-storing flesh"
 note = "Swollen stems that store water and open their pores only at night."
+phrase = "water-storing flesh"
 requires = ["roots"]
 upkeep = 0.94
 rarity = 0.35
@@ -486,6 +501,7 @@ gain = { water_need = 0.6 }
 slug = "deciduous"
 name = "shedding leaves"
 note = "Dropping its leaves before winter and growing them again in spring."
+phrase = "leaves it sheds each winter"
 requires = ["roots"]
 upkeep = 0.97
 rarity = 0.35
@@ -497,6 +513,7 @@ effect = [{ channel = "cold_tolerance", k = 0.35 }]
 slug = "needles"
 name = "needle leaves"
 note = "Narrow waxy leaves kept all year, made for short summers and long winters."
+phrase = "needle leaves"
 requires = ["lignin"]
 upkeep = 0.97
 rarity = 0.35
@@ -508,6 +525,7 @@ effect = [{ channel = "capacity", k = 0.3, signal = "dark" }, { channel = "cold_
 slug = "thick_bark"
 name = "thick bark"
 note = "A corky skin that lets a tree stand through the fires that sweep the ground."
+phrase = "a thick fire-proof bark"
 requires = ["lignin"]
 upkeep = 0.96
 rarity = 0.35
@@ -519,6 +537,7 @@ effect = [{ channel = "fire_loss", k = -0.5 }, { channel = "capacity", k = 0.2, 
 slug = "fire_seeds"
 name = "fire-opened seeds"
 note = "Seeds sealed until a fire passes, so the young grow up in the ash with no rivals."
+phrase = "seeds that open after fire"
 requires = ["spores"]
 upkeep = 0.97
 rarity = 0.35
@@ -530,6 +549,7 @@ effect = [{ channel = "capacity", k = 0.45, signal = "fire" }, { channel = "fire
 slug = "flowers"
 name = "flowers"
 note = "Bright lures that get animals to carry pollen: plants that court, and split into new species fast."
+phrase = "flowers"
 requires = ["spores"]
 upkeep = 0.95
 transferable = false
@@ -543,6 +563,7 @@ effect = [{ channel = "speciation", k = 0.7 }, { channel = "capacity", k = 0.1 }
 slug = "fruit"
 name = "fruit"
 note = "Sweet flesh around the seed, paid to the animals that carry it away."
+phrase = "sweet fruit"
 requires = ["flowers"]
 upkeep = 0.97
 rarity = 0.35
@@ -556,6 +577,7 @@ jumps = 2.0
 slug = "grass"
 name = "grass habit"
 note = "Growing from the base, so grazing and fire only trim it: the plant that made the plains."
+phrase = "leaves that grow from the base"
 requires = ["roots"]
 upkeep = 0.97
 founds = "order"
@@ -568,6 +590,7 @@ effect = [{ channel = "predation", k = -0.35 }, { channel = "fire_loss", k = -0.
 slug = "plant_toxins"
 name = "bitter toxins"
 note = "Poisons in leaf and stem that make it a bad meal."
+phrase = "bitter toxins"
 upkeep = 0.95
 rarity = 0.35
 theme = "dark"
@@ -578,6 +601,7 @@ effect = [{ channel = "predation", k = -0.4 }]
 slug = "carnivorous_leaves"
 name = "carnivorous leaves"
 note = "Traps of leaf that catch and digest small animals for the nitrogen the soil lacks."
+phrase = "traps for small animals"
 requires = ["roots"]
 upkeep = 0.95
 rarity = 0.175
@@ -589,6 +613,7 @@ effect = [{ channel = "capacity", k = 0.35, signal = "infertile" }, { channel = 
 slug = "kelp"
 name = "kelp fronds"
 note = "Giant seaweed anchored to the bottom, growing up to the light: forests in cold, rich water."
+phrase = "long fronds and a holdfast"
 requires = ["oxygenic"]
 upkeep = 0.95
 rarity = 0.35
@@ -601,6 +626,7 @@ effect = [{ channel = "size_cap", k = 1.5 }, { channel = "capacity", k = 0.35, s
 slug = "sea_grass"
 name = "sea meadows"
 note = "Flowering plants gone back to the shallows, holding mud and feeding grazers."
+phrase = "roots in the sea floor"
 requires = ["roots"]
 upkeep = 0.96
 rarity = 0.35
@@ -614,6 +640,7 @@ effect = [{ channel = "capacity", k = 0.4, signal = "coast" }, { channel = "carb
 slug = "filter_feeding"
 name = "filter feeding"
 note = "Sieving drifting food from the water: whole reefs and beds of animals that never hunt."
+phrase = "a filtering sieve"
 requires = ["multicellularity"]
 upkeep = 0.97
 rarity = 0.35
@@ -625,6 +652,7 @@ effect = [{ channel = "overlap", k = -0.35 }, { channel = "hunting", k = 0.15 }]
 slug = "photosymbiosis"
 name = "algae within"
 note = "Algae living inside its tissues, feeding it sugar in clear, poor water: the partnership behind reefs."
+phrase = "algae living in its tissues"
 requires = ["hard_parts"]
 upkeep = 0.94
 transferable = false
@@ -638,6 +666,7 @@ effect = [{ channel = "capacity", k = 0.6, signal = "infertile" }, { channel = "
 slug = "bioluminescence"
 name = "living light"
 note = "Making light in the dark: lures, signals and blinding flashes."
+phrase = "organs that glow"
 requires = ["multicellularity"]
 upkeep = 0.97
 rarity = 0.35
@@ -649,6 +678,7 @@ effect = [{ channel = "hunting", k = 0.15 }, { channel = "predation", k = -0.15 
 slug = "schooling"
 name = "schooling"
 note = "Moving as a shoal or herd: hard to pick off, easy for disease to spread through."
+phrase = "the habit of moving in shoals"
 requires = ["eyes"]
 upkeep = 0.99
 rarity = 0.35
@@ -660,6 +690,7 @@ effect = [{ channel = "predation", k = -0.3 }, { channel = "disease", k = 0.4 }]
 slug = "deep_diving"
 name = "deep diving"
 note = "Lungs, blood and muscle that hold breath through long dives into cold, dark water."
+phrase = "the lungs of a diver"
 requires = ["endothermy"]
 upkeep = 0.96
 rarity = 0.35
@@ -673,6 +704,7 @@ effect = [{ channel = "hunting", k = 0.2 }, { channel = "size_cap", k = 1.0 }, {
 slug = "exoskeleton"
 name = "jointed armour"
 note = "An outer skeleton of hinged plates: armour and levers, but a body that must moult to grow and stays small."
+phrase = "jointed armour"
 requires = ["multicellularity"]
 upkeep = 0.95
 rarity = 0.35
@@ -686,6 +718,7 @@ effect = [{ channel = "predation", k = -0.3 }, { channel = "size_cap", k = -1.5 
 slug = "endoskeleton"
 name = "backbone"
 note = "A skeleton inside the body that grows with it: the frame for the largest animals."
+phrase = "a backbone"
 requires = ["hard_parts"]
 upkeep = 0.95
 transferable = false
@@ -699,6 +732,7 @@ effect = [{ channel = "size_cap", k = 2.0 }, { channel = "hunting", k = 0.1 }, {
 slug = "lungs"
 name = "lungs"
 note = "Air sacs that draw oxygen from the air, for bodies too big to breathe through their skin."
+phrase = "lungs"
 requires = ["desiccation", "multicellularity"]
 upkeep = 0.97
 rarity = 0.35
@@ -710,6 +744,7 @@ effect = [{ channel = "size_cap", k = 1.0 }, { channel = "capacity", k = 0.15, s
 slug = "shelled_eggs"
 name = "shelled eggs"
 note = "Eggs with their own pond inside, laid on dry land far from water."
+phrase = "eggs with shells"
 requires = ["lungs"]
 upkeep = 0.97
 transferable = false
@@ -724,6 +759,7 @@ gain = { water_need = 0.6 }
 slug = "live_birth"
 name = "live birth"
 note = "Young carried inside and born ready: fewer young, but far more of them live."
+phrase = "live young"
 requires = ["multicellularity"]
 upkeep = 0.96
 rarity = 0.35
@@ -736,6 +772,7 @@ effect = [{ channel = "cold_tolerance", k = 0.15 }, { channel = "predation", k =
 slug = "insulation"
 name = "fur and feathers"
 note = "A coat that holds the body's own heat in: warm blood made cheap in the cold."
+phrase = "a coat of fur or feathers"
 requires = ["endothermy"]
 upkeep = 0.98
 rarity = 0.35
@@ -748,6 +785,7 @@ effect = [{ channel = "cold_tolerance", k = 0.4 }]
 slug = "sweat"
 name = "cooling skin"
 note = "Shedding heat by sweating or panting, for long work under a hot sun."
+phrase = "skin that sweats"
 requires = ["endothermy"]
 upkeep = 0.98
 rarity = 0.35
@@ -759,6 +797,7 @@ effect = [{ channel = "heat_tolerance", k = 0.4 }]
 slug = "metamorphosis"
 name = "metamorphosis"
 note = "Young and adult as two different animals, eating different food, so a species never competes with its own children."
+phrase = "young unlike the adults"
 requires = ["exoskeleton"]
 upkeep = 0.95
 transferable = false
@@ -772,6 +811,7 @@ effect = [{ channel = "overlap", k = -0.4 }, { channel = "speciation", k = 0.3 }
 slug = "gliding"
 name = "gliding"
 note = "Flaps of skin or fin for sailing between trees, cliffs and waves."
+phrase = "flaps for gliding"
 requires = ["multicellularity"]
 upkeep = 0.98
 rarity = 0.35
@@ -788,6 +828,7 @@ jumps = 1.5
 slug = "venom"
 name = "venom"
 note = "Poison delivered by fang or sting, for prey bigger than the hunter."
+phrase = "venom"
 requires = ["multicellularity"]
 upkeep = 0.97
 rarity = 0.35
@@ -799,6 +840,7 @@ effect = [{ channel = "hunting", k = 0.25 }, { channel = "predation", k = -0.15 
 slug = "camouflage"
 name = "camouflage"
 note = "Colours and shapes that melt into the background."
+phrase = "camouflage"
 requires = ["eyes"]
 upkeep = 0.99
 rarity = 0.35
@@ -811,6 +853,7 @@ effect = [{ channel = "predation", k = -0.2 }, { channel = "hunting", k = 0.05 }
 slug = "mimicry"
 name = "mimicry"
 note = "Wearing another species' warning colours: a bluff hunters learn to believe."
+phrase = "another species' warning colours"
 requires = ["camouflage"]
 upkeep = 0.99
 rarity = 0.35
@@ -823,6 +866,7 @@ effect = [{ channel = "predation", k = -0.2 }, { channel = "speciation", k = 0.2
 slug = "echolocation"
 name = "echolocation"
 note = "Seeing by sound: hunting in the dark of night, caves and deep water."
+phrase = "the sense of echoes"
 requires = ["endothermy"]
 upkeep = 0.97
 transferable = false
@@ -835,6 +879,7 @@ effect = [{ channel = "hunting", k = 0.25 }, { channel = "capacity", k = 0.2, si
 slug = "nocturnality"
 name = "night life"
 note = "Living by night: out of the heat of the day, and away from the day's hunters."
+phrase = "eyes for the night"
 requires = ["eyes"]
 upkeep = 0.99
 rarity = 0.35
@@ -846,6 +891,7 @@ effect = [{ channel = "heat_tolerance", k = 0.15 }, { channel = "overlap", k = -
 slug = "hibernation"
 name = "hibernation"
 note = "Sleeping through the winter on stored fat."
+phrase = "a winter sleep"
 requires = ["multicellularity"]
 upkeep = 0.97
 rarity = 0.35
@@ -857,6 +903,7 @@ effect = [{ channel = "cold_tolerance", k = 0.3 }, { channel = "capacity", k = 0
 slug = "migration"
 name = "migration"
 note = "Long journeys between summer and winter grounds."
+phrase = "long seasonal journeys"
 requires = ["multicellularity"]
 upkeep = 0.96
 rarity = 0.35
@@ -870,6 +917,7 @@ jumps = 2.0
 slug = "gut_flora"
 name = "fermenting gut"
 note = "Microbes in a long gut that break down tough leaves, and breathe out methane."
+phrase = "a fermenting gut"
 requires = ["multicellularity"]
 upkeep = 0.96
 rarity = 0.35
@@ -882,6 +930,7 @@ effect = [{ channel = "hunting", k = 0.3 }, { channel = "methane", k = 0.15 }]
 slug = "grinding_teeth"
 name = "grinding teeth"
 note = "Ridged teeth that wear down grass and grit: grazers for the plains."
+phrase = "grinding teeth"
 requires = ["gut_flora"]
 upkeep = 0.98
 rarity = 0.35
@@ -894,6 +943,7 @@ effect = [{ channel = "hunting", k = 0.2 }, { channel = "capacity", k = 0.15, si
 slug = "scavenging"
 name = "scavenging"
 note = "Living on the dead: a meal nobody else is fighting for."
+phrase = "a taste for carrion"
 upkeep = 0.98
 rarity = 0.35
 theme = "eater"
@@ -904,6 +954,7 @@ effect = [{ channel = "overlap", k = -0.3 }, { channel = "disease", k = -0.2 }]
 slug = "parasitism"
 name = "parasitism"
 note = "Living on or inside a host: small, specialised, and fed by another."
+phrase = "a host it lives on"
 upkeep = 0.99
 transferable = false
 founds = "order"
@@ -916,6 +967,7 @@ effect = [{ channel = "overlap", k = -0.5 }, { channel = "hunting", k = 0.1 }, {
 slug = "immunity"
 name = "immune memory"
 note = "Remembering each infection, so the second one is beaten before it starts."
+phrase = "an immune memory"
 requires = ["multicellularity"]
 upkeep = 0.96
 rarity = 0.35
@@ -928,6 +980,7 @@ effect = [{ channel = "disease", k = -0.5 }]
 slug = "reef_building"
 name = "reef building"
 note = "Colonies that cement their skeletons into reefs, shelter for half the sea."
+phrase = "a reef-building skeleton"
 requires = ["hard_parts"]
 upkeep = 0.96
 rarity = 0.35
@@ -939,6 +992,7 @@ effect = [{ channel = "predation", k = -0.2 }, { channel = "carbonate", k = 0.8 
 slug = "burrow_networks"
 name = "burrow towns"
 note = "Shared tunnels dug and kept by generations, which turn the soil over."
+phrase = "shared burrows"
 requires = ["burrowing", "sociality"]
 upkeep = 0.97
 rarity = 0.35
@@ -952,6 +1006,7 @@ effect = [{ channel = "predation", k = -0.3 }, { channel = "bioturbation", k = 0
 slug = "eusociality"
 name = "colonies of castes"
 note = "A colony of sterile workers and a few breeders that lives as one body."
+phrase = "castes of workers and breeders"
 requires = ["sociality"]
 upkeep = 0.93
 transferable = false
@@ -965,6 +1020,7 @@ effect = [{ channel = "capacity", k = 0.25 }, { channel = "predation", k = -0.3 
 slug = "fungus_farming"
 name = "fungus gardens"
 note = "Colonies that grow fungus on cut leaves in their nests: farming before farmers."
+phrase = "fungus gardens"
 requires = ["eusociality"]
 upkeep = 0.96
 transferable = false
@@ -977,6 +1033,7 @@ effect = [{ channel = "capacity", k = 0.3 }, { channel = "overlap", k = -0.2 }]
 slug = "agriculture"
 name = "farming"
 note = "Sowing, herding and storing food: land cleared and remade to feed one species."
+phrase = "fields and herds"
 requires = ["language"]
 upkeep = 0.9
 transferable = false
@@ -990,6 +1047,7 @@ effect = [{ channel = "capacity", k = 0.6 }, { channel = "disease", k = 0.3 }, {
 slug = "metalwork"
 name = "metalwork"
 note = "Smelting ore in fire into tools and weapons."
+phrase = "tools of metal"
 requires = ["agriculture", "fire_use"]
 upkeep = 0.92
 transferable = false
@@ -1003,6 +1061,7 @@ effect = [{ channel = "capacity", k = 0.3 }, { channel = "hunting", k = 0.2 }, {
 slug = "writing"
 name = "writing"
 note = "Marks that keep words: knowledge that outlives the ones who knew it."
+phrase = "writing"
 requires = ["agriculture"]
 upkeep = 0.95
 transferable = false
@@ -1015,6 +1074,7 @@ effect = [{ channel = "capacity", k = 0.2 }, { channel = "disease", k = -0.2 }]
 slug = "medicine"
 name = "medicine"
 note = "Herbs, care and learning that turn back disease."
+phrase = "medicine"
 requires = ["writing"]
 upkeep = 0.96
 transferable = false

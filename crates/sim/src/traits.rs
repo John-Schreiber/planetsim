@@ -439,6 +439,8 @@ pub struct TraitSpec {
     pub slug: String,
     /// What it is, in a sentence.
     pub note: String,
+    /// What a carrier "has", for the field guide; empty to leave it out.
+    pub phrase: String,
     /// Traits needed first.
     pub requires: Mask,
     /// Capacity multiplier paid for carrying it (default for the knob).
@@ -670,6 +672,8 @@ pub struct TraitRow {
     #[serde(default)]
     pub note: String,
     #[serde(default)]
+    pub phrase: String,
+    #[serde(default)]
     pub requires: Vec<String>,
     pub upkeep: Option<f64>,
     pub rarity: Option<f64>,
@@ -891,6 +895,7 @@ pub fn resolve(row: &TraitRow, known: &[&str]) -> Result<TraitSpec, String> {
         name: row.name.clone(),
         slug: row.slug.clone(),
         note: row.note.clone(),
+        phrase: row.phrase.clone(),
         requires,
         upkeep,
         rarity,

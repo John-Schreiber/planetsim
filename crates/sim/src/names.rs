@@ -55,6 +55,11 @@ pub struct View {
     pub form: [f64; 4],
     /// Body mass, log10 kg.
     pub size: f64,
+    /// Naming themes of the world's own (generated) traits it carries, and
+    /// of the one it is being founded on, as bits (`theme_bit`); the
+    /// shipped traits' themes are read from the table.
+    pub own_themes: u32,
+    pub key_theme: u32,
 }
 
 impl View {
@@ -69,6 +74,8 @@ impl View {
             pigment: l.pigment,
             form: l.form,
             size: l.size,
+            own_themes: 0,
+            key_theme: 0,
         }
     }
 
@@ -92,6 +99,17 @@ impl View {
     pub fn has(&self, k: usize) -> bool {
         self.innov & bit(k) != 0
     }
+
+    /// Being founded on trait `t`: a world's own trait lends its theme
+    /// (shipped traits' themes come from the table).
+    pub fn founding_on(mut self, t: &crate::traits::TraitSpec) -> Self {
+        if t.generated
+            && let Some(th) = &t.theme
+        {
+            self.key_theme = theme_bit(th);
+        }
+        self
+    }
 }
 
 /// Where a species split off, for place epithets.
@@ -113,6 +131,17 @@ pub struct Place {
 /// roots.toml), for trait rows that name one.
 pub fn is_theme(name: &str) -> bool {
     theme_by_name(name).is_some()
+}
+
+/// Every theme, in declaration order (bit `i` of `View::own_themes`).
+const THEMES: [Theme; 25] = [
+    Sea, Vent, Land, Cold, Hot, Dry, Light, Rock, Eater, Hunter, Dark, Bright, Red, Pale, Shell, Root, Wood, Wing, Burrow, Hand, Seed,
+    Marsh, Small, Many, Hearth,
+];
+
+/// A theme as a bit for `View::own_themes` (0 for an unknown name).
+pub fn theme_bit(name: &str) -> u32 {
+    theme_by_name(name).and_then(|t| THEMES.iter().position(|&x| x == t)).map_or(0, |i| 1 << i)
 }
 
 fn theme_by_name(name: &str) -> Option<Theme> {
@@ -456,6 +485,11 @@ fn themes(v: &View, key: Option<usize>) -> Vec<(Theme, f64)> {
             add(th, 0.8);
         }
     }
+    let mut own = v.own_themes;
+    while own != 0 {
+        add(THEMES[own.trailing_zeros() as usize], 0.8);
+        own &= own - 1;
+    }
     if v.has(MULTICELLULAR) {
         if v.energy == Energy::Photo && v.habitat == Habitat::Sea {
             add(Many, 0.3);
@@ -475,7 +509,11 @@ fn themes(v: &View, key: Option<usize>) -> Vec<(Theme, f64)> {
             ROCK_DISSOLVING => Some(Rock),
             LIGNIN_DECAY => Some(Eater),
             MULTICELLULAR => Some(Many),
-            _ => table.get(k).and_then(|s| s.theme.as_deref()).and_then(theme_by_name),
+            _ => table
+                .get(k)
+                .and_then(|s| s.theme.as_deref())
+                .and_then(theme_by_name)
+                .or((v.key_theme != 0).then(|| THEMES[v.key_theme.trailing_zeros() as usize])),
         });
         if let Some(th) = th {
             match t.iter_mut().find(|x| x.0 == th) {
@@ -1172,9 +1210,27 @@ pub fn epithet(
 mod tests {
     use super::*;
 
+    /// A world's own trait steers names through its theme, like a
+    /// shipped one; without one, nothing changes.
+    #[test]
+    fn own_traits_lend_their_theme() {
+        assert_eq!(theme_bit("no such theme"), 0);
+        let mut v = view(Habitat::Sea, Energy::Photo, bit(PHOTOSYNTHESIS));
+        v.t_opt = 30.0;
+        let plain = themes(&v, None);
+        assert!(plain.iter().all(|t| t.0 != Hearth));
+        v.own_themes = theme_bit("hearth");
+        assert!(themes(&v, None).iter().any(|t| t.0 == Hearth));
+        // Founded on it: a strong lean, as a key innovation gives.
+        v.own_themes = 0;
+        v.key_theme = theme_bit("hearth");
+        let w = themes(&v, Some(crate::traits::MAX_TRAITS - 1)).into_iter().find(|t| t.0 == Hearth).map(|t| t.1);
+        assert_eq!(w, Some(2.0));
+    }
+
     fn view(habitat: Habitat, energy: Energy, innov: crate::traits::Mask) -> View {
         let size = if innov & bit(MULTICELLULAR) != 0 { -1.0 } else { crate::evolution::UNICELL_LOG_KG };
-        View { habitat, energy, innov, t_opt: 15.0, water_need: 1.0, dispersal: 1.0, pigment: 0.0, form: [0.0; 4], size }
+        View { habitat, energy, innov, t_opt: 15.0, water_need: 1.0, dispersal: 1.0, pigment: 0.0, form: [0.0; 4], size, own_themes: 0, key_theme: 0 }
     }
 
     #[test]

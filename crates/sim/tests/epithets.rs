@@ -10,7 +10,7 @@ use sim::rng::Rng;
 
 /// A plain many-celled lineage with innovations `innov`.
 fn view(habitat: Habitat, energy: Energy, innov: sim::traits::Mask) -> View {
-    View { habitat, energy, innov, t_opt: 15.0, water_need: 1.0, dispersal: 1.0, pigment: 0.0, form: [0.0; 4], size: 0.0 }
+    View { habitat, energy, innov, t_opt: 15.0, water_need: 1.0, dispersal: 1.0, pigment: 0.0, form: [0.0; 4], size: 0.0, own_themes: 0, key_theme: 0 }
 }
 
 #[test]
