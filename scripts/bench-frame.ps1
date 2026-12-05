@@ -47,6 +47,8 @@ $before = if (Test-Path $out) { (Get-Content $out).Count } else { 0 }
 
 $env:PLANETSIM_BENCH = $Label
 $env:PLANETSIM_FPS = "0"
+# Full rate even if another window takes focus during the run.
+$env:PLANETSIM_UNFOCUSED_FPS = "full"
 if ($Vsync) { Remove-Item Env:PLANETSIM_NOVSYNC -ErrorAction SilentlyContinue } else { $env:PLANETSIM_NOVSYNC = "1" }
 $sizes = if ($Fullscreen) { @("fullscreen") } else { $Size }
 $hold = $null
@@ -71,7 +73,7 @@ try {
 } finally {
     Exit-QueueHold $hold
 }
-Remove-Item Env:PLANETSIM_BENCH, Env:PLANETSIM_FPS, Env:PLANETSIM_NOVSYNC, Env:PLANETSIM_WINDOW, Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
+Remove-Item Env:PLANETSIM_BENCH, Env:PLANETSIM_FPS, Env:PLANETSIM_UNFOCUSED_FPS, Env:PLANETSIM_NOVSYNC, Env:PLANETSIM_WINDOW, Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
 
 if (-not (Test-Path $out)) { throw "no $out written" }
 $lines = Get-Content $out | Select-Object -Skip $before

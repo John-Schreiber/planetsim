@@ -291,7 +291,9 @@ Where windows sit until you move them:
 
 `PLANETSIM_WINDOW=2560x1440` opens the window at that size (default
 1280×720). `PLANETSIM_NOVSYNC=1` renders without vsync, for profiling. `PLANETSIM_FPS=N`
-caps the frame rate at N (default 60; `0` for no cap).
+caps the frame rate at N (default none: vsync paces frames to the screen).
+`PLANETSIM_UNFOCUSED_FPS=N` sets the frame rate while the window is in the
+background (default 30); `full` keeps the full rate, as the frame bench does.
 
 For checking the close-up view:
 

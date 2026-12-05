@@ -92,7 +92,10 @@ menu; nothing that discards the world is a single key.
 
 Environment:
   PLANETSIM_NOVSYNC=1   render without vsync (profiling)
-  PLANETSIM_FPS=N       cap the frame rate at N (default 60; 0 = no cap)
+  PLANETSIM_FPS=N       cap the frame rate at N (default: none; vsync paces
+                        frames to the screen's own refresh)
+  PLANETSIM_UNFOCUSED_FPS=N  frame rate while the window is in the background
+                        (default 30); `full` keeps full rate (benchmarks)
   PLANETSIM_MAP=1       start on the flat map (M toggles it)
   PLANETSIM_WINDOW=WxH  open the window at this size (e.g. 2560x1440)
   PLANETSIM_RUN=NAME    show NAME in the window title (test runs; dev builds
@@ -218,6 +221,7 @@ fn main() {
         .init_resource::<mapview::MapView>()
         .init_resource::<fauna::Fauna>()
         .insert_resource(FrameCap::from_env())
+        .insert_resource(winit_settings())
         .add_systems(Last, cap_frame_rate)
         .add_systems(Startup, (effects::register_shaders, noisetex::register, skylut::register, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
         .init_resource::<ui::Latest>()
@@ -494,8 +498,30 @@ fn controls(
 }
 
 
-/// Render frame-rate cap: `PLANETSIM_FPS` frames per second (default 60;
-/// 0 = no cap). Vsync still applies on top.
+/// How often to redraw. Focused: every frame, paced by vsync to the screen's
+/// own refresh (nothing hard-coded). In the background (unfocused or
+/// minimized): `PLANETSIM_UNFOCUSED_FPS` frames per second (default 30,
+/// smooth enough to watch on a second screen, and it frees GPU and CPU for
+/// builds), or `full` to keep the full rate, which benchmarks set so a run
+/// doesn't change speed when another window takes focus.
+fn winit_settings() -> bevy::winit::WinitSettings {
+    use bevy::winit::{UpdateMode, WinitSettings};
+    let v = std::env::var("PLANETSIM_UNFOCUSED_FPS").unwrap_or_default();
+    // A frame bench always runs at full rate.
+    let unfocused = match v.trim() {
+        _ if bench::active() => UpdateMode::Continuous,
+        "full" | "0" => UpdateMode::Continuous,
+        s => {
+            let fps = s.parse::<f64>().ok().filter(|f| *f > 0.0).unwrap_or(30.0);
+            UpdateMode::reactive_low_power(Duration::from_secs_f64(1.0 / fps))
+        }
+    };
+    WinitSettings { focused_mode: UpdateMode::Continuous, unfocused_mode: unfocused }
+}
+
+/// Optional render frame-rate cap: `PLANETSIM_FPS` frames per second. Off by
+/// default: vsync already paces frames, and a second 60 Hz clock on top of it
+/// can beat against the screen's (a frame now and then shown twice).
 #[derive(Resource)]
 struct FrameCap {
     interval: Option<Duration>,
@@ -504,7 +530,7 @@ struct FrameCap {
 
 impl FrameCap {
     fn from_env() -> Self {
-        let fps = std::env::var("PLANETSIM_FPS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(60.0);
+        let fps = std::env::var("PLANETSIM_FPS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
         let interval = (fps > 0.0).then(|| Duration::from_secs_f64(1.0 / fps));
         FrameCap { interval, next: Instant::now() }
     }

@@ -66,7 +66,7 @@ so the sea views matter.
 2. **`scripts/bench-frame.ps1`.** It should:
    - make the world file if it's missing;
    - run the app with `PLANETSIM_BENCH=<label>`, `PLANETSIM_NOVSYNC=1`,
-     `PLANETSIM_FPS=0`, `PLANETSIM_WINDOW=3840x2160` (and 2560x1440),
+     `PLANETSIM_FPS=0`, `PLANETSIM_UNFOCUSED_FPS=full`, `PLANETSIM_WINDOW=3840x2160` (and 2560x1440),
      and `-- --load <file>`;
    - print the new lines of `out/bench.jsonl` as a table: view, mean,
      p99, and the main passes (`main_opaque_pass_3d`,
