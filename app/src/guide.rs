@@ -521,7 +521,7 @@ pub(crate) fn update_card(
     mut shown: Local<u64>,
 ) {
     let open_now = card_open();
-    if open_now && keys.just_pressed(KeyCode::Escape) {
+    if open_now && crate::keys::just(crate::keys::Action::Close, &keys) {
         close(&mut book, &mut range, &link);
     }
     if open_now && mouse.just_pressed(MouseButton::Back) {

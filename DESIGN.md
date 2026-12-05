@@ -2254,6 +2254,15 @@ built* in their sections and are not repeated here.
       and lower altitude, smooth keyboard zoom, a focus-on-selection key,
       bookmarked views, and inverted-y and sensitivity settings. Keep the
       lag-not-beats feel (camera eases; no pulses).
+    *Built* (branch `scenario-menu`, 2026-12-05): one key table,
+    `app/assets/controls.toml` (keys, labels, help groups, menu-only rows
+    and the camera's feel), read by every system and the help bar. W A R S
+    move along the ground, PageUp/PageDown climb and descend, left drag
+    blends into looking around near the ground, middle drag looks around
+    at any height, and the home view eases heading and look back. The knobs
+    moved behind Alt and animals to L. Roll, focus-on-selection, bookmarks
+    and in-game rebinding are not built yet. Choices made unattended are
+    in `docs/scenario-menu-status.md`.
 26. **Save- and load-scenario buttons, with a scenario menu** (owner, 2026-12-05). Saving exists only as
     keys (F5 quick save, Shift+F5 named save, F3 next scenario). Add a
     button that saves the current world as a scenario in `scenarios/<name>/`

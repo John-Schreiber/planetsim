@@ -7,23 +7,12 @@
 //!
 //!   cargo run --release -p app -- \[level\] \[seed\]
 //!
-//! Controls
-//!   drag: rotate · scroll: zoom · Z/Home: reset view · O: auto-rotate · D: day/night · H: help · Tab: tree of life
-//!   space: pause · [ ]: halve / double game speed (the pace follows life:
-//!   fast while the planet is barren, slowing as life spreads; past ×64 = max)
-//!   1 terrain · 2 rain · 3 temperature · 4 plates · 5 fertility · 6 life
-//!   knobs (hold Shift to lower): R rotation · C CO2 · T tilt · S sunlight ·
-//!   P plume rate · W ocean water · B bombardment rate · V mantle vigor ·
-//!   N nitrogen (air pressure)
-//!   I: a 10 km impact at the cursor (Shift: a comet) · Y: meteor shower
-//!   U (hold): raise ground under the cursor (Shift: lower) · , .: brush size
-//!   G: mantle plume (hotspot) under the cursor · X (hold): cull life
-//!   J: pick up the species under the cursor, J again to plant it (Shift: drop)
-//!   Q: choose the tool on the right mouse button (see interact.rs)
-//!   click (no drag): inspect the place and the life there · Esc closes
-//!   F3: the scenario menu (open a scenario or save, restart, new seed: each
-//!   asks before it discards the world; see scenarios.rs) · F5 quick save ·
-//!   F9 twice: quick load · - =: relief exaggeration
+//! Controls: every key is bound in `assets/controls.toml` (`keys.rs`),
+//! which the help bar (H) shows. The mouse: left drag orbits (and looks
+//! around near the ground), middle drag looks around, the wheel zooms, a
+//! click without a drag inspects the place, right-click uses the tool
+//! (`interact.rs`). Nothing that discards the world is a single key
+//! (`scenarios.rs`).
 
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -44,6 +33,7 @@ mod mapview;
 mod inspect;
 mod lore;
 mod interact;
+mod keys;
 mod nearfield;
 mod noisetex;
 mod patchtex;
@@ -94,9 +84,9 @@ Usage: app [LEVEL] [SEED]   the default generated scenario at this level and see
   SEED   world seed (default 1). Same level and seed give the same planet,
          on any platform.
 
-In the window: H shows the key list. F5 quick-saves (Shift+F5 a new named
-save in saves/), F9 twice loads the quick save, F3 opens the scenario menu
-(Save scenario, Open, Restart, New seed), F11 toggles fullscreen.
+In the window, the help bar lists the keys (app/assets/controls.toml, where
+they are bound). Scenarios, saves, Restart and New seed are in the scenario
+menu; nothing that discards the world is a single key.
 
 Environment:
   PLANETSIM_NOVSYNC=1   render without vsync (profiling)
@@ -217,6 +207,8 @@ fn main() {
             target_altitude: HOME_ALTITUDE,
             spin: true,
             resetting: false,
+            heading: 0.0,
+            look_pitch: 0.0,
         })
         .insert_resource(Exaggeration(15.0))
         .insert_resource(DayNight::default())
@@ -383,7 +375,7 @@ fn setup(
 /// F11: borderless fullscreen on the window's current screen, or back to
 /// a window.
 fn toggle_fullscreen(keys: Res<ButtonInput<KeyCode>>, mut window: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
-    if !keys.just_pressed(KeyCode::F11) {
+    if !keys::just(keys::Action::Fullscreen, &keys) {
         return;
     }
     if let Ok(mut w) = window.single_mut() {
@@ -405,23 +397,23 @@ fn controls(
     mut tree_clades: Local<bool>,
 ) {
     // D: day/night with a real sun, or light from over the shoulder.
-    if keys.just_pressed(KeyCode::KeyD) {
+    use keys::{Action as A, just};
+    if just(A::DayNight, &keys) {
         day.on = !day.on;
     }
-    if keys.just_pressed(KeyCode::KeyH) {
+    if just(A::Help, &keys) {
         ui_state.help = !ui_state.help;
     }
-    // F5 quick save (Shift: a new named save). Keys that would discard
-    // the world (F3, F9, Backspace, Enter) are in scenarios.rs.
-    if keys.just_pressed(KeyCode::F5) {
-        let named = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-        let _ = link.tx.send(Command::Save(named));
+    // Quick save (Shift: a new named save). Opening, quick load and the
+    // scenario menu are in scenarios.rs.
+    if just(A::QuickSave, &keys) {
+        let _ = link.tx.send(Command::Save(keys::shift(&keys)));
     }
-    if keys.just_pressed(KeyCode::KeyK) {
+    if just(A::KnobsPanel, &keys) {
         ui_state.knobs = !ui_state.knobs;
     }
     // Tab: tree of life off → lineage rows → clade bands → off.
-    if keys.just_pressed(KeyCode::Tab) {
+    if just(A::Tree, &keys) {
         let (tree, clades) = match (ui_state.tree, *tree_clades) {
             (false, _) => (true, false),
             (true, false) => (true, true),
@@ -433,7 +425,7 @@ fn controls(
         let _ = link.tx.send(Command::TreeClades(clades));
     }
     // F: flow particles off → wind → ocean currents.
-    if keys.just_pressed(KeyCode::KeyF) {
+    if just(A::Flow, &keys) {
         flow.mode = match flow.mode {
             FlowMode::Off => FlowMode::Wind,
             FlowMode::Wind => FlowMode::Currents,
@@ -443,58 +435,58 @@ fn controls(
     let send = |c: Command| {
         let _ = link.tx.send(c);
     };
-    let lower = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    if keys.just_pressed(KeyCode::Space) {
+    let lower = keys::shift(&keys);
+    if just(A::Pause, &keys) {
         send(Command::TogglePause);
     }
-    if keys.just_pressed(KeyCode::BracketRight) {
+    if just(A::Faster, &keys) {
         send(Command::Speed(2.0));
     }
-    if keys.just_pressed(KeyCode::BracketLeft) {
+    if just(A::Slower, &keys) {
         send(Command::Speed(0.5));
     }
-    if keys.just_pressed(KeyCode::KeyO) {
+    if just(A::Spin, &keys) {
         orbit.spin = !orbit.spin;
     }
-    // Z / Home: back to the home view (keeps the longitude you are over).
-    if keys.just_pressed(KeyCode::KeyZ) || keys.just_pressed(KeyCode::Home) {
+    // Home view: north up, level, whole globe (keeps the longitude you are over).
+    if just(A::HomeView, &keys) {
         orbit.resetting = true;
         orbit.target_altitude = HOME_ALTITUDE;
     }
-    if keys.just_pressed(KeyCode::Equal) {
+    if just(A::ReliefUp, &keys) {
         exaggeration.0 = (exaggeration.0 * 1.5).min(200.0);
     }
-    if keys.just_pressed(KeyCode::Minus) {
+    if just(A::ReliefDown, &keys) {
         exaggeration.0 = (exaggeration.0 / 1.5).max(1.0);
     }
-    // I, M, U, G and the brush keys: see interact.rs.
-    for (key, layer) in [
-        (KeyCode::Digit1, Layer::Terrain),
-        (KeyCode::Digit2, Layer::Precipitation),
-        (KeyCode::Digit3, Layer::Temperature),
-        (KeyCode::Digit4, Layer::Plates),
-        (KeyCode::Digit5, Layer::Fertility),
-        (KeyCode::Digit6, Layer::Life),
-        (KeyCode::Digit7, Layer::Coast),
+    // Tools and the brush: see interact.rs; moving the camera: camera.rs.
+    for (action, layer) in [
+        (A::LayerTerrain, Layer::Terrain),
+        (A::LayerPrecipitation, Layer::Precipitation),
+        (A::LayerTemperature, Layer::Temperature),
+        (A::LayerPlates, Layer::Plates),
+        (A::LayerFertility, Layer::Fertility),
+        (A::LayerLife, Layer::Life),
+        (A::LayerCoast, Layer::Coast),
     ] {
-        if keys.just_pressed(key) {
+        if just(action, &keys) {
             send(Command::Layer(layer));
         }
     }
     let scale = |up: f64| if lower { 1.0 / up } else { up };
     let add = |d: f64| if lower { -d } else { d };
-    for (key, knob, op) in [
-        (KeyCode::KeyR, "planet.rotation", KnobOp::Scale(scale(1.25))),
-        (KeyCode::KeyC, "planet.co2", KnobOp::Scale(scale(1.25))),
-        (KeyCode::KeyT, "planet.obliquity", KnobOp::Add(add(3.0))),
-        (KeyCode::KeyS, "planet.solar_constant", KnobOp::Scale(scale(1.01))),
-        (KeyCode::KeyP, "interior.plume_rate", KnobOp::Scale(scale(1.5))),
-        (KeyCode::KeyW, "planet.ocean_volume", KnobOp::Add(add(0.05))),
-        (KeyCode::KeyB, "planet.impact_rate", KnobOp::Scale(scale(4.0))),
-        (KeyCode::KeyV, "interior.mantle_vigor", KnobOp::Scale(scale(1.25))),
-        (KeyCode::KeyN, "planet.n2", KnobOp::Scale(scale(1.5))),
+    for (action, knob, op) in [
+        (A::KnobRotation, "planet.rotation", KnobOp::Scale(scale(1.25))),
+        (A::KnobCo2, "planet.co2", KnobOp::Scale(scale(1.25))),
+        (A::KnobObliquity, "planet.obliquity", KnobOp::Add(add(3.0))),
+        (A::KnobSolar, "planet.solar_constant", KnobOp::Scale(scale(1.01))),
+        (A::KnobPlumes, "interior.plume_rate", KnobOp::Scale(scale(1.5))),
+        (A::KnobOcean, "planet.ocean_volume", KnobOp::Add(add(0.05))),
+        (A::KnobImpacts, "planet.impact_rate", KnobOp::Scale(scale(4.0))),
+        (A::KnobVigor, "interior.mantle_vigor", KnobOp::Scale(scale(1.25))),
+        (A::KnobN2, "planet.n2", KnobOp::Scale(scale(1.5))),
     ] {
-        if keys.just_pressed(key) {
+        if just(action, &keys) {
             send(Command::Knob(knob, op));
         }
     }

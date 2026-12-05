@@ -5,6 +5,14 @@ Commit messages carry the detail; design and plans are in `docs/`.
 
 ## 2026-12-05 (branch `scenario-menu`)
 
+- **Walk the ground** (6e): W A R S (key positions, so Colemak's WASD)
+  move over the ground the way the view faces, PageUp/PageDown climb and
+  descend. Near the ground, dragging looks around instead of orbiting;
+  middle drag looks around at any height. Z/Home turns north up again.
+- **One key table**: every key is in `app/assets/controls.toml`, with
+  the look sensitivity, inverted y and move speed; the help bar reads it.
+  Knobs moved to **Alt**+R C T S P W B V N (Shift still lowers), animals
+  to **L**.
 - **Scenarios from buttons** (6e): *Save scenario…* (bottom left) saves
   the world under a name and description, exactly as it is, in
   `scenarios/`. F3 opens the scenario menu: every scenario and save with

@@ -1,22 +1,22 @@
 //! The player's hand on the planet: aimed events and brushes.
 //!
-//! Every tool has its own key, and one tool at a time is also on the right
-//! mouse button (Q / Shift+Q choose it; the panel bottom right shows it):
+//! Every tool has its own key (bound in `assets/controls.toml`), and one
+//! tool at a time is also on the right mouse button (the next-tool key, with
+//! Shift going back, chooses it; the TOOL panel shows it):
 //!
-//!   I          impact at the cursor (10 km asteroid, Chicxulub-class; Shift:
-//!              a comet)
-//!   Y          meteor shower: a scatter of small impacts around the cursor
-//!   U (hold)   raise the ground under the cursor (Shift: lower it)
-//!   G          start a mantle plume (hotspot) under the cursor
-//!   X (hold)   cull: thin out life under the cursor
-//!   E          set the land under the brush alight: plants burn where the
-//!              air holds enough oxygen and the country is dry enough
-//!   J          carry life: pick up the species most abundant under the
-//!              cursor, then J again to plant it somewhere else (Shift+J
-//!              puts it down); the place decides whether it takes
-//!   , .        brush size smaller / larger
+//! - impact at the cursor (10 km asteroid, Chicxulub-class; Shift: a comet)
+//! - meteor shower: a scatter of small impacts around the cursor
+//! - raise the ground under the cursor while held (Shift: lower it)
+//! - start a mantle plume (hotspot) under the cursor
+//! - cull: thin out life under the cursor while held
+//! - set the land under the brush alight: plants burn where the air holds
+//!   enough oxygen and the country is dry enough
+//! - carry life: pick up the species most abundant under the cursor, then
+//!   the same key plants it somewhere else (Shift puts it down); the place
+//!   decides whether it takes
+//! - brush size smaller and larger
 //!
-//! With the cursor off the globe, I strikes a random place. The simulation
+//! With the cursor off the globe, an impact strikes a random place. The simulation
 //! does the physics (craters, ejecta, water, dust, isostasy, growth and
 //! starvation); this module aims, sends the commands, and animates the
 //! moment on the globe: the bolide falls in for `FALL_S`, then a flash, a
@@ -331,39 +331,38 @@ pub(crate) fn interact_controls(
     let now = time.elapsed_secs();
     let credits = latest.0.as_ref().map_or(f64::INFINITY, |f| f.credits);
     let dt = time.delta_secs().min(0.1);
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    use crate::keys::{Action as A, held, just};
+    let shift = crate::keys::shift(&keys);
     let at = hit.0;
     state.brushing = 0.0;
     state.ring_kind = RING_PLAIN;
 
-    // Q / Shift+Q: the tool on the right mouse button.
-    if keys.just_pressed(KeyCode::KeyQ) {
+    // Next tool (Shift: back): the tool on the right mouse button.
+    if just(A::NextTool, &keys) {
         state.tool = state.tool.step(if shift { -1 } else { 1 });
         state.ring_until = now + 1.5;
     }
     // Each tool's own key.
-    let pressed = |k: KeyCode| keys.pressed(k);
-    let just = |k: KeyCode| keys.just_pressed(k);
     let mut uses: Vec<(Tool, bool)> = Vec::new();
-    if just(KeyCode::KeyI) {
+    if just(A::Impact, &keys) {
         uses.push((if shift { Tool::Comet } else { Tool::Impact }, true));
     }
-    if just(KeyCode::KeyY) {
+    if just(A::Shower, &keys) {
         uses.push((Tool::Shower, true));
     }
-    if pressed(KeyCode::KeyU) {
-        uses.push((if shift { Tool::Lower } else { Tool::Raise }, just(KeyCode::KeyU)));
+    if held(A::Raise, &keys) {
+        uses.push((if shift { Tool::Lower } else { Tool::Raise }, just(A::Raise, &keys)));
     }
-    if just(KeyCode::KeyG) {
+    if just(A::Plume, &keys) {
         uses.push((Tool::Plume, true));
     }
-    if pressed(KeyCode::KeyX) {
-        uses.push((Tool::Cull, just(KeyCode::KeyX)));
+    if held(A::Cull, &keys) {
+        uses.push((Tool::Cull, just(A::Cull, &keys)));
     }
-    if just(KeyCode::KeyE) {
+    if just(A::Ignite, &keys) {
         uses.push((Tool::Ignite, true));
     }
-    if just(KeyCode::KeyJ) {
+    if just(A::Carry, &keys) {
         if shift {
             let _ = link.tx.send(Command::Drop);
         } else {
@@ -415,11 +414,11 @@ pub(crate) fn interact_controls(
     }
 
     // , and .: brush size.
-    if keys.just_pressed(KeyCode::Comma) {
+    if just(A::BrushSmaller, &keys) {
         state.brush_km = (state.brush_km / 1.25).max(100.0);
         state.ring_until = now + 1.5;
     }
-    if keys.just_pressed(KeyCode::Period) {
+    if just(A::BrushLarger, &keys) {
         state.brush_km = (state.brush_km * 1.25).min(3000.0);
         state.ring_until = now + 1.5;
     }
@@ -825,7 +824,15 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
 pub(crate) fn update_tool_panel(time: Res<Time>, state: Res<Interact>, mut text: Query<&mut Text, With<ToolText>>) {
     let Ok(mut text) = text.single_mut() else { return };
     let carrying = crate::simthread::CARRYING.lock().ok().and_then(|c| c.clone());
-    let mut s = format!("{:<14} right-click · Q next\nbrush {:>5.0} km    , . size", state.tool.name(), state.brush_km);
+    use crate::keys::{Action as A, key_label};
+    let mut s = format!(
+        "{:<14} right-click · {} next\nbrush {:>5.0} km    {} {} size",
+        state.tool.name(),
+        key_label(A::NextTool),
+        state.brush_km,
+        key_label(A::BrushSmaller),
+        key_label(A::BrushLarger)
+    );
     let per = if matches!(state.tool, Tool::Raise | Tool::Lower | Tool::Cull) { "/s" } else { "" };
     s += &match price(&state.tool.action(&state)) {
         Some(c) => format!("\ncost  {c:>5.0}{per} credits"),

@@ -188,7 +188,7 @@ pub(crate) fn inspect_controls(
     {
         pick = Some(hit.0);
     }
-    if keys.just_pressed(KeyCode::Escape) && !crate::guide::card_open() {
+    if crate::keys::just(crate::keys::Action::Close, &keys) && !crate::guide::card_open() {
         pick = Some(None);
     }
     if let Some(h) = pick {

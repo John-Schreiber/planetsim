@@ -1,5 +1,16 @@
 //! The orbit camera (log-altitude zoom, horizon tilt near the ground, home
 //! view) and the visual day/night cycle that places the sun.
+//!
+//! Controls (DESIGN item 25; keys and feel in `assets/controls.toml`):
+//! - **Left drag** orbits the globe. Near the ground it turns, by degrees,
+//!   into looking around: from `mouselook_from` closeness to the ground the
+//!   drag turns the view (heading and pitch about the eye) instead of
+//!   moving it, with no mode switch.
+//! - **Middle drag** looks around at any height.
+//! - **W A R S** (key positions; the owner's Colemak) move forward, left,
+//!   back and right along the ground in the direction the view faces, at a
+//!   speed that follows altitude. **PageUp/PageDown** climb and descend.
+//! - **Home view** (Z, Home) eases back to north up, level, whole globe.
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
@@ -19,6 +30,11 @@ pub(crate) struct Orbit {
     pub(crate) spin: bool,
     /// Easing back to the home view (Z or Home); any drag or scroll cancels.
     pub(crate) resetting: bool,
+    /// Which way the view faces along the ground, radians clockwise from
+    /// north (0: north up, as the globe view always was).
+    pub(crate) heading: f32,
+    /// Looking up (+) or down (−) from the automatic horizon tilt, radians.
+    pub(crate) look_pitch: f32,
 }
 
 /// The starting view: tilted a little north, the whole globe in frame.
@@ -116,9 +132,11 @@ pub(crate) fn lit_ambient(orbit: &Orbit) -> f32 {
     AMBIENT_FAR + (AMBIENT_CLOSE - AMBIENT_FAR) * t * t
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn orbit_camera(
     mut orbit: ResMut<Orbit>,
     buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
@@ -138,20 +156,55 @@ pub(crate) fn orbit_camera(
     // A press that began on a window, or the wheel over one, belongs to the
     // UI (`windows.rs`).
     let dragging = buttons.pressed(MouseButton::Left) && !grab.pressed;
+    let looking = buttons.pressed(MouseButton::Middle) && !grab.pressed;
     let wheel = if grab.hovering { 0.0 } else { scroll.delta.y };
-    if dragging || wheel != 0.0 {
+    let feel = crate::keys::camera();
+    use crate::keys::{Action as A, held};
+    // W A R S: forward, left, back, right, relative to the heading.
+    let walk = Vec2::new(
+        (held(A::MoveRight, &keys) as i32 - held(A::MoveLeft, &keys) as i32) as f32,
+        (held(A::MoveForward, &keys) as i32 - held(A::MoveBack, &keys) as i32) as f32,
+    );
+    let climb = held(A::AltitudeUp, &keys) as i32 - held(A::AltitudeDown, &keys) as i32;
+    if dragging || looking || wheel != 0.0 || walk != Vec2::ZERO || climb != 0 {
         orbit.resetting = false;
     }
     if orbit.resetting {
         *fling = Vec2::ZERO;
         let ease = 1.0 - (-dt * HOME_EASE).exp();
         orbit.pitch += (HOME_PITCH - orbit.pitch) * ease;
-        if (orbit.pitch - HOME_PITCH).abs() < 1e-3 && (orbit.altitude / HOME_ALTITUDE - 1.0).abs() < 1e-3 {
+        // North up and level again, the short way round.
+        let h = (orbit.heading + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        orbit.heading = h * (1.0 - ease);
+        orbit.look_pitch *= 1.0 - ease;
+        if (orbit.pitch - HOME_PITCH).abs() < 1e-3 && (orbit.altitude / HOME_ALTITUDE - 1.0).abs() < 1e-3 && orbit.heading.abs() < 1e-3 {
             orbit.resetting = false;
         }
     }
-    if dragging {
-        let step = Vec2::new(-motion.delta.x * pan, motion.delta.y * pan);
+    // Near the ground, left drag looks around instead of orbiting.
+    let c = orbit.closeness();
+    let w = ((c - feel.mouselook_from) / (1.0 - feel.mouselook_from)).clamp(0.0, 1.0);
+    let look_share = if looking { 1.0 } else if dragging { w * w * (3.0 - 2.0 * w) } else { 0.0 };
+    if (dragging || looking) && look_share > 0.0 {
+        let y = if feel.invert_y { -1.0 } else { 1.0 };
+        orbit.heading += motion.delta.x * feel.look_sensitivity * look_share;
+        orbit.look_pitch = (orbit.look_pitch + y * -motion.delta.y * feel.look_sensitivity * look_share).clamp(-1.2, 1.2);
+    }
+    // Ground motion in the view's frame (x right, y forward) to the
+    // globe's (yaw east, pitch north).
+    let (sh, ch) = orbit.heading.sin_cos();
+    let to_globe = |m: Vec2| Vec2::new(m.x * ch + m.y * sh, -m.x * sh + m.y * ch);
+    if walk != Vec2::ZERO {
+        let speed = feel.move_speed * orbit.altitude.min(1.0) * dt;
+        let m = to_globe(walk.normalize() * speed);
+        orbit.yaw += m.x / orbit.pitch.cos().max(0.05);
+        orbit.pitch = (orbit.pitch + m.y).clamp(-1.55, 1.55);
+    }
+    if climb != 0 {
+        orbit.target_altitude = (orbit.target_altitude * (climb as f32 * feel.altitude_rate * dt).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+    }
+    if dragging && look_share < 1.0 {
+        let step = to_globe(Vec2::new(-motion.delta.x * pan, motion.delta.y * pan) * (1.0 - look_share));
         orbit.yaw += step.x;
         orbit.pitch = (orbit.pitch + step.y).clamp(-1.55, 1.55);
         if dt > 0.0 {
@@ -188,10 +241,13 @@ pub(crate) fn orbit_camera(
         globe.shown_exaggeration / globe.radius_m * (globe.elevation[c] - globe.sea_level).max(0.0)
     };
     let eye = out * (1.0 + ground + orbit.altitude);
-    // Close to the ground the view tilts up toward the horizon.
-    let tilt = 1.2 * orbit.closeness().powf(1.5);
-    let look = -out * tilt.cos() + north * tilt.sin();
-    let up = north * tilt.cos() + out * tilt.sin();
+    // Close to the ground the view tilts up toward the horizon, plus where
+    // the player looks; it faces along the heading.
+    let east = north.cross(out);
+    let ahead = north * orbit.heading.cos() + east * orbit.heading.sin();
+    let tilt = (1.2 * orbit.closeness().powf(1.5) + orbit.look_pitch).clamp(0.0, 1.55);
+    let look = -out * tilt.cos() + ahead * tilt.sin();
+    let up = ahead * tilt.cos() + out * tilt.sin();
     if let Ok((mut t, mut projection)) = camera.single_mut() {
         let globe_view = Transform::from_translation(eye).looking_to(look, up);
         *t = if map.t > 0.0 {
