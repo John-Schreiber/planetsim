@@ -2368,6 +2368,22 @@ renumbered or deleted.
     Check at the same low view as the screenshot and at regional zoom.
     Also look at how the near-field or patch ground meets the globe's sea
     at the coast (close-up-look step 4).
+    - *Rough coasts as the land moves (owner, 2026-12-05,
+      screenshot `docs/shots/coast-rough-2026-12-05.png`):* as isostasy
+      and sea level shift the coast, it changes in rough, blocky steps.
+      Up close, rectangular blocks of land and sea sit at different water
+      levels, with flat tan plains just above the sea and square holes
+      where the patch, near field and globe disagree. To check:
+      - whether the patch and near field use an older sea level or older
+        heights than the globe (spun up once and not re-levelled as the
+        sim moves on);
+      - whether whole cells flip between land and sea in one step, rather
+        than the shore moving smoothly (interpolate in time; the owner
+        prefers lag to beats);
+      - the low flats that the marine fill or lake fill leave at sea level.
+
+      This goes first in item 28, before the waterline look. It also
+      touches item 32 and the LoD plan's phase 6 hand-over.
 29. **Rivers into the sea: salinity and fertility from physics** (owner,
     2026-12-05). Today `sea_fertility` (`World::update_fertility`) is an
     index per cell, 1 − exp(−(upwelling + dust + river)). The river term

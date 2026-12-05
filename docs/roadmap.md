@@ -74,7 +74,13 @@ owner-set order (2026-12-05). The rest is placed by these rules:
    The canopy tile is the same work as procedural vegetation Part B1, so
    build it to that plan's stand format
    ([standins-status.md](standins-status.md#open-where-to-start)).
-2. **UI shell leftovers** (DESIGN 27, 25, 19; [ui-shell-status.md](ui-shell-status.md#decisions-for-review)):
+2. **Rough coasts as isostasy and sea level move** (owner screenshot
+   2026-12-05, DESIGN 28 first bullet): blocky land and sea steps, flat
+   plains at sea level, and holes where the patch, near field and globe
+   disagree. A bug the owner sees, so it comes before the UI work; it
+   starts item 28, and the waterline look follows in item 5 below.
+   ([shot](shots/coast-rough-2026-12-05.png))
+3. **UI shell leftovers** (DESIGN 27, 25, 19; [ui-shell-status.md](ui-shell-status.md#decisions-for-review)):
    - the status line (cursor place, hints);
    - PLANET as a compact table and FORECAST as sparklines that open into fans;
    - window resizing, and a show/hide list in the Window menu;
@@ -84,41 +90,41 @@ owner-set order (2026-12-05). The rest is placed by these rules:
    - a command palette, if the owner wants one (decision U2);
    - scenario thumbnails;
    - then DESIGN 19's rest: UI scale, real-pixel images, the companion window.
-3. **DESIGN 23, moon texture**: a baked albedo and normal map, rays and
+4. **DESIGN 23, moon texture**: a baked albedo and normal map, rays and
    the opposition surge. Its phases part (moonlight, earthshine) goes with
    light-weather-water.
-4. **DESIGN 28, waterline and tides**, together with light-weather-water
+5. **DESIGN 28, waterline and tides**, together with light-weather-water
    phase 2 (water light), which it pairs with.
-5. **DESIGN 24, dark wedge** at the far horizon (`dusk-land-lowest`; the
+6. **DESIGN 24, dark wedge** at the far horizon (`dusk-land-lowest`; the
    sliver part is fixed in a55e82d). It goes with DESIGN 32's close-up
    glitches: the dark pit at the lowest camera, the thin black line, and a
    morph-pop check.
 
 Then (placed by this pass):
 
-6. **Light-weather-water phase 1**: horizon shadows and alpenglow. It also
+7. **Light-weather-water phase 1**: horizon shadows and alpenglow. It also
    covers close-up look step 2's optional horizon shadows.
-7. **Light-weather-water phase 3: river ribbons** (DESIGN 21), then
+8. **Light-weather-water phase 3: river ribbons** (DESIGN 21), then
    **phase 4: fire, lava and light glow**. Stop and look before phases 5–7
    (clouds, lightning, optics; approved with a feel-and-budget gate).
-8. **Procedural vegetation Part B** (globe hookup: the 10th cell word, the
+9. **Procedural vegetation Part B** (globe hookup: the 10th cell word, the
    habitus buffer, colours in `plant_colours`), then **Part C** (patch).
-9. **Close-up look**: the rest of step 3 (A/B gains, 4K footprints), step 4
+10. **Close-up look**: the rest of step 3 (A/B gains, 4K footprints), step 4
    (patch seam), step 5 (numbers in `viewer.jsonl`). Then **patch overlay
    step 3** (retire the old patch mesh and `patch.wesl`), and a **bigger
    focus patch** once the owner picks an option (decision V3).
-10. **Game layer**:
+11. **Game layer**:
     - DESIGN 11, the Luau game loop: check the cost formula with lead time
       and which first actions reach play;
     - DESIGN 12, the fragility layer and forecast-ahead naming;
     - DESIGN 6, actions on life;
     - DESIGN 20, field-guide leftovers;
     - DESIGN 4, lore leftovers.
-11. **Aurora phase 1** (knobs and look), once decisions A1–A4 are answered
+12. **Aurora phase 1** (knobs and look), once decisions A1–A4 are answered
     or defaulted.
-12. **Haze from humidity** and **dust and smoke coloured by their source**
+13. **Haze from humidity** and **dust and smoke coloured by their source**
     ([frame-4k.md](frame-4k.md#open)). Viewer only.
-13. **Sound** (DESIGN, sound design), when the owner picks it up.
+14. **Sound** (DESIGN, sound design), when the owner picks it up.
 
 ### Optimization
 
