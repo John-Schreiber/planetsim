@@ -148,6 +148,11 @@ fn fingerprint(l: &Lineage) -> u64 {
     eat(l.habitat as u64);
     eat(l.energy as u64);
     eat(l.innov as u64);
+    // Traits past the first 64 only count when present, so looks keyed
+    // on the older traits stay as they were.
+    if l.innov >> 64 != 0 {
+        eat((l.innov >> 64) as u64);
+    }
     eat(l.pigment.to_bits());
     eat(l.size.to_bits());
     for f in l.form {

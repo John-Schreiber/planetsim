@@ -41,3 +41,13 @@ impl Rng {
         }
     }
 }
+
+/// A stable 64-bit hash of a string (FNV-1a), for seeding by name.
+pub fn hash_str(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}

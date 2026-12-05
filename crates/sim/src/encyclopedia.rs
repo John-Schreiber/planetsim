@@ -20,7 +20,7 @@
 
 use crate::evolution::{Evolution, Rank, ROOT};
 use crate::names;
-use crate::traits::{INNOVATIONS, TREE};
+use crate::traits::{TraitSpec, bit};
 
 /// What a page is about, and what a link opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -196,38 +196,20 @@ impl Page {
     }
 }
 
-/// What each trait does, in a sentence (hover text and trait pages).
-pub const TRAIT_NOTES: [&str; INNOVATIONS] = [
-    "Making food from sunlight and carbon dioxide.",
-    "Photosynthesis that splits water and gives off oxygen: the source of free oxygen in the air.",
-    "Burning food with oxygen, which yields far more energy than living without it.",
-    "Eating other living things instead of making food.",
-    "A body of many cells that share the work: the way to large size.",
-    "A mineral shell or skeleton: armour in life, reefs and limestone after death.",
-    "Surviving drying out, which lets sea life live on land.",
-    "Anchors that draw water and nutrients from the ground and break rock into soil.",
-    "Acids that free nutrients from bare rock, speeding its weathering.",
-    "Proteins that stop ice forming in tissues, opening up cold places.",
-    "A dark sunscreen against harsh light; it darkens and warms the ground it covers.",
-    "A pale, mirror-bright surface that sheds sunlight; it brightens and cools the ground.",
-    "Making methane from hydrogen and carbon dioxide: a greenhouse gas made by life.",
-    "Wings that carry it over seas and mountains to new ground.",
-    "Digging into the ground, which stirs and loosens the soil.",
-    "Tough, drifting offspring that wait out bad times and travel far.",
-    "Woody tissue that lets plants stand tall; wood that does not rot buries carbon.",
-    "Enzymes that rot wood, returning its carbon to the air.",
-    "Shaping and using objects to get food.",
-    "Making its own body heat, so it stays active in the cold.",
-    "Eyes that form images, for hunting and escape.",
-    "Living in cooperating groups that share work and defence.",
-    "Speech: knowledge passed between individuals and down generations.",
-    "Making and keeping fire: cooked food and warmth, and fires set across the land it lives on.",
-];
 
 /// A trait's name, linked to its page, with its definition on hover.
+/// (An authored trait; `Evolution::trait_link` also knows the world's
+/// generated ones.)
 pub fn trait_link(k: usize, text: impl Into<String>) -> Rich {
+    match crate::traits::authored().get(k) {
+        Some(spec) => spec_link(k, spec, text),
+        None => Rich::text(text),
+    }
+}
+
+fn spec_link(k: usize, spec: &TraitSpec, text: impl Into<String>) -> Rich {
     let mut r = Rich::new();
-    r.link(text, Style::Trait, Some(Topic::Trait(k as u8)), Some(format!("{}: {}", TREE[k].name, TRAIT_NOTES[k])));
+    r.link(text, Style::Trait, Some(Topic::Trait(k as u8)), Some(format!("{}: {}", spec.name, spec.note)));
     r
 }
 
@@ -263,6 +245,11 @@ pub struct Hit {
 }
 
 impl Evolution {
+    /// A trait of this world's table, linked to its page.
+    pub fn trait_link(&self, k: usize, text: impl Into<String>) -> Rich {
+        spec_link(k, self.spec(k), text)
+    }
+
     /// A lineage by tree node, linked, styled by whether it lives, with its
     /// one-line description (or dates) on hover.
     pub fn lineage_link(&self, node: u32) -> Rich {
@@ -363,11 +350,11 @@ impl Evolution {
                 hits.push((r, 0, Hit { topic: Topic::Taxon(k as u32), line }));
             }
         }
-        for (k, spec) in TREE.iter().enumerate() {
-            if self.discovered & (1 << k) != 0
-                && let Some(r) = rank(spec.name)
+        for (k, spec) in self.table().iter().enumerate() {
+            if self.discovered & bit(k) != 0
+                && let Some(r) = rank(&spec.name)
             {
-                let mut line = trait_link(k, spec.name);
+                let mut line = self.trait_link(k, spec.name.clone());
                 line.styled("  trait", Style::Dim);
                 hits.push((r, 1, Hit { topic: Topic::Trait(k as u8), line }));
             }
@@ -427,7 +414,7 @@ impl Evolution {
                 "Traits",
                 Topic::Traits,
                 Style::Trait,
-                format!("{} of {INNOVATIONS} discovered", self.discovered.count_ones()),
+                format!("{} of {} discovered", self.discovered.count_ones(), self.table().len()),
             ),
             entry("Glossary", Topic::Glossary, Style::Word, format!("{words} descriptive words in use")),
             entry("Fossils", Topic::Fossils, Style::Extinct, format!("{extinct} extinct species")),
@@ -629,15 +616,15 @@ impl Evolution {
 
     fn page_traits(&self) -> Page {
         let mut found: Vec<Rich> = Vec::new();
-        for (k, spec) in TREE.iter().enumerate() {
-            if self.discovered & (1 << k) != 0 {
+        for (k, spec) in self.table().iter().enumerate() {
+            if self.discovered & bit(k) != 0 {
                 let carriers = self.lineages.iter().filter(|l| l.has(k)).count();
-                let mut r = trait_link(k, spec.name);
+                let mut r = self.trait_link(k, spec.name.clone());
                 r.styled(format!("  {carriers} living, {} origin(s)", self.origins[k]), Style::Dim);
                 found.push(r);
             }
         }
-        let unknown = INNOVATIONS - found.len();
+        let unknown = self.table().len() - found.len();
         let mut paras = found;
         if unknown > 0 {
             paras.push(Rich::text(format!("{unknown} more {} not evolved here yet.", if unknown == 1 { "is" } else { "are" })));
@@ -645,7 +632,7 @@ impl Evolution {
         Page {
             time_myr: self.time_myr, topic: Topic::Traits,
             title: "Traits".into(),
-            subtitle: Rich::text(format!("{} of {INNOVATIONS} discovered", self.discovered.count_ones())),
+            subtitle: Rich::text(format!("{} of {} discovered", self.discovered.count_ones(), self.table().len())),
             sections: vec![Section { gallery: Vec::new(), heading: "Discovered".into(), paras }],
             plate: None,
         }
@@ -667,7 +654,7 @@ impl Evolution {
             .filter(|(_, r)| !r.is_empty())
             .map(|(h, r)| Section { gallery: Vec::new(), heading: h.into(), paras: vec![r] })
             .collect();
-            let carried: Vec<Rich> = (0..INNOVATIONS).filter(|&k| l.has(k)).map(|k| trait_link(k, TREE[k].name)).collect();
+            let carried: Vec<Rich> = (0..self.table().len()).filter(|&k| l.has(k)).map(|k| self.trait_link(k, self.spec(k).name.clone())).collect();
             if !carried.is_empty() {
                 sections.insert(1, Section { gallery: Vec::new(), heading: "Traits".into(), paras: vec![list(carried)] });
             }
@@ -800,11 +787,19 @@ impl Evolution {
     }
 
     fn page_trait(&self, k: usize) -> Option<Page> {
-        let spec = TREE.get(k)?;
-        let mut sections = vec![Section { gallery: Vec::new(), heading: "What it is".into(), paras: vec![Rich::text(TRAIT_NOTES[k])] }];
-        let needs: Vec<Rich> = (0..INNOVATIONS).filter(|&j| spec.requires & (1 << j) != 0).map(|j| trait_link(j, TREE[j].name)).collect();
+        if k >= self.table().len() {
+            return None;
+        }
+        let spec = self.spec(k);
+        let n = self.table().len();
+        let mut about = spec.note.clone();
+        if spec.generated {
+            about.push_str(" (A trait of this world alone.)");
+        }
+        let mut sections = vec![Section { gallery: Vec::new(), heading: "What it is".into(), paras: vec![Rich::text(about)] }];
+        let needs: Vec<Rich> = (0..n).filter(|&j| spec.requires & bit(j) != 0).map(|j| self.trait_link(j, self.spec(j).name.clone())).collect();
         let enables: Vec<Rich> =
-            (0..INNOVATIONS).filter(|&j| TREE[j].requires & (1 << k) != 0).map(|j| trait_link(j, TREE[j].name)).collect();
+            (0..n).filter(|&j| self.spec(j).requires & bit(k) != 0).map(|j| self.trait_link(j, self.spec(j).name.clone())).collect();
         let mut deps = Vec::new();
         if !needs.is_empty() {
             let mut r = Rich::text("Needs ");
@@ -821,7 +816,7 @@ impl Evolution {
         if !deps.is_empty() {
             sections.push(Section { gallery: Vec::new(), heading: "Prerequisites".into(), paras: deps });
         }
-        if self.discovered & (1 << k) == 0 {
+        if self.discovered & bit(k) == 0 {
             sections.push(Section { gallery: Vec::new(), heading: "On this world".into(), paras: vec![Rich::text("Not evolved here yet.")] });
         } else {
             let mut hist = Rich::new();

@@ -344,7 +344,7 @@ pub(crate) fn life_pace(world: &World) -> f64 {
     if t.alive == 0 || t.biomass <= 0.0 {
         return 4.0;
     }
-    let share_with = |b: u32| life.lineages.iter().filter(|l| l.innov & b != 0).map(|l| l.biomass).sum::<f64>() / t.biomass;
+    let share_with = |b: sim::traits::Mask| life.lineages.iter().filter(|l| l.innov & b != 0).map(|l| l.biomass).sum::<f64>() / t.biomass;
     // (share of biomass, share at which the milestone counts fully, factor)
     let milestones = [
         (t.oxygenic / t.biomass, 0.2, 0.5),
@@ -949,6 +949,7 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
         biomass: t.biomass,
         land: t.land_biomass,
         discovered: t.discovered,
+        traits: life.table().len(),
         o2_bar: world.params.climate.o2_bar.get(),
         ch4_ppm: world.params.climate.ch4_ppm(),
         top: life

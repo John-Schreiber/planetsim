@@ -7,7 +7,7 @@ use sim::evolution::innov::*;
 use sim::evolution::{Energy, Habitat};
 use sim::traits::bit;
 
-fn f(habitat: Habitat, energy: Energy, innov: u32, t_opt: f64) -> Founder {
+fn f(habitat: Habitat, energy: Energy, innov: sim::traits::Mask, t_opt: f64) -> Founder {
     Founder { habitat, energy, innov, t_opt }
 }
 

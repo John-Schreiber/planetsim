@@ -24,7 +24,7 @@ use crate::dmath::DetMath;
 use crate::evolution::innov::*;
 use crate::evolution::{Energy, Habitat, Lineage};
 use crate::rng::Rng;
-use crate::traits::{TREE, bit};
+use crate::traits::{Mask, OnGain, bit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Gender {
@@ -47,7 +47,7 @@ pub enum Register {
 pub struct View {
     pub habitat: Habitat,
     pub energy: Energy,
-    pub innov: u32,
+    pub innov: Mask,
     pub t_opt: f64,
     pub water_need: f64,
     pub dispersal: f64,
@@ -72,9 +72,8 @@ impl View {
         }
     }
 
-    /// As it will be once it gains innovation `k` (see `OnGain`).
-    pub fn gained(mut self, k: usize) -> Self {
-        let g = &TREE[k].gain;
+    /// As it will be once it gains innovation `k`, which changes it by `g`.
+    pub fn gained(mut self, k: usize, g: &OnGain) -> Self {
         self.innov |= bit(k);
         if let Some(e) = g.energy {
             self.energy = e;
@@ -109,6 +108,19 @@ pub struct Place {
 }
 
 // ------------------------------------------------------------------ roots
+
+/// Whether `name` is a naming theme (a lower-case `Theme`, as written in
+/// roots.toml), for trait rows that name one.
+pub fn is_theme(name: &str) -> bool {
+    theme_by_name(name).is_some()
+}
+
+fn theme_by_name(name: &str) -> Option<Theme> {
+    use serde::Deserialize;
+    use serde::de::IntoDeserializer;
+    let d: serde::de::value::StrDeserializer<'_, serde::de::value::Error> = name.into_deserializer();
+    Theme::deserialize(d).ok()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -435,6 +447,15 @@ fn themes(v: &View, key: Option<usize>) -> Vec<(Theme, f64)> {
             add(th, w);
         }
     }
+    // Later authored traits name their theme in traits.toml.
+    let table = crate::traits::authored();
+    for (k, spec) in table.iter().enumerate().skip(crate::traits::NAMED) {
+        if v.has(k)
+            && let Some(th) = spec.theme.as_deref().and_then(theme_by_name)
+        {
+            add(th, 0.8);
+        }
+    }
     if v.has(MULTICELLULAR) {
         if v.energy == Energy::Photo && v.habitat == Habitat::Sea {
             add(Many, 0.3);
@@ -454,7 +475,7 @@ fn themes(v: &View, key: Option<usize>) -> Vec<(Theme, f64)> {
             ROCK_DISSOLVING => Some(Rock),
             LIGNIN_DECAY => Some(Eater),
             MULTICELLULAR => Some(Many),
-            _ => None,
+            _ => table.get(k).and_then(|s| s.theme.as_deref()).and_then(theme_by_name),
         });
         if let Some(th) = th {
             match t.iter_mut().find(|x| x.0 == th) {
@@ -1151,7 +1172,7 @@ pub fn epithet(
 mod tests {
     use super::*;
 
-    fn view(habitat: Habitat, energy: Energy, innov: u32) -> View {
+    fn view(habitat: Habitat, energy: Energy, innov: crate::traits::Mask) -> View {
         let size = if innov & bit(MULTICELLULAR) != 0 { -1.0 } else { crate::evolution::UNICELL_LOG_KG };
         View { habitat, energy, innov, t_opt: 15.0, water_need: 1.0, dispersal: 1.0, pigment: 0.0, form: [0.0; 4], size }
     }

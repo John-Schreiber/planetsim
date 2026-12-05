@@ -628,7 +628,7 @@ mod tests {
 
     /// A many-celled land producer with `innov` added, from the world's
     /// first lineage (so its other traits are real ones).
-    fn producer(w: &World, innov: u32, node: u32) -> Lineage {
+    fn producer(w: &World, innov: crate::traits::Mask, node: u32) -> Lineage {
         let mut l = w.life.lineages[0].clone();
         l.node = node;
         l.name = "Testus testus".into();

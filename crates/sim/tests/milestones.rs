@@ -56,7 +56,7 @@ fn keys_unique_and_titles_present() {
 fn tests_are_sensible() {
     for m in milestones() {
         match m.test {
-            Test::First(k) => assert!(k < sim::evolution::INNOVATIONS, "{}: innovation {k}", m.key),
+            Test::First(k) => assert!(k < sim::traits::authored().len(), "{}: innovation {k}", m.key),
             Test::O2Above(x) | Test::CoalAbove(x) | Test::FireAbove(x) => assert!(x > 0.0 && x < 1.0, "{}: threshold {x}", m.key),
             Test::Alive(n) | Test::Ever(n) => assert!(n > 1, "{}: count {n}", m.key),
             Test::Moment | Test::LandOverSea => {}

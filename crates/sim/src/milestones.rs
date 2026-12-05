@@ -78,7 +78,7 @@ pub fn parse(text: &str) -> Result<Vec<Milestone>, String> {
         .map(|r| {
             let test = match r.test {
                 TestRow::First(slug) => Test::First(
-                    crate::traits::TREE.iter().position(|t| t.slug == slug).ok_or_else(|| format!("milestone {}: unknown innovation {slug:?}", r.key))?,
+                    crate::traits::index(&slug).ok_or_else(|| format!("milestone {}: unknown innovation {slug:?}", r.key))?,
                 ),
                 TestRow::Moment => Test::Moment,
                 TestRow::O2Above(x) => Test::O2Above(x),

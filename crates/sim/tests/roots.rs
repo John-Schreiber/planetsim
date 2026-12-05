@@ -11,7 +11,7 @@
 use sim::evolution::{Energy, Habitat};
 use sim::names::{self, View};
 use sim::rng::Rng;
-use sim::traits::INNOVATIONS;
+use sim::traits::Mask;
 
 const DATA: &str = include_str!("../data/roots.toml");
 
@@ -35,10 +35,13 @@ fn views() -> Vec<View> {
     let mut out = Vec::new();
     let mut r = Rng::new(0x5eed_d00d);
     for i in 0..600 {
-        let innov = if i < INNOVATIONS {
-            1u32 << i
+        let n = sim::traits::authored().len();
+        let innov: Mask = if i < n {
+            1 << i
         } else {
-            (r.f64() * u32::MAX as f64) as u32 & ((1u64 << INNOVATIONS) - 1) as u32
+            let all: Mask = if n >= 128 { Mask::MAX } else { (1 << n) - 1 };
+            // One 32-bit draw per 32 traits (one draw while there were 24).
+            (0..n.div_ceil(32)).fold(0, |m: Mask, j| m | ((r.f64() * u32::MAX as f64) as u32 as Mask) << (32 * j)) & all
         };
         out.push(View {
             habitat: if i % 2 == 0 { Habitat::Sea } else { Habitat::Land },
@@ -63,7 +66,7 @@ fn fingerprint() -> u64 {
         let mut forms: Vec<String> = Vec::new();
         let mut eras: Vec<String> = Vec::new();
         for (i, v) in vs.iter().enumerate() {
-            let key = if i % 4 == 0 { None } else { Some(i % INNOVATIONS) };
+            let key = if i % 4 == 0 { None } else { Some(i % sim::traits::authored().len()) };
             let coined = (i % 9 == 0).then(|| "quor".to_string());
             let g = names::genus(v, key, style_seed, coined, &mut rng);
             for s in [&g.class, &g.class_long, &g.genus, &g.family, &g.order, &g.etymology] {

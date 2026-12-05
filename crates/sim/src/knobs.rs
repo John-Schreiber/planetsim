@@ -362,6 +362,7 @@ knobs! {
     "life.innovation": evolution.innovation_per_myr, "1/Myr", [0.0, 10.0], Life, "Innovation chance per lineage at full pressure.";
     "life.innovation_lock": evolution.innovation_lock_chance, "", [0.0, 1.0], Life, "Chance each innovation is locked out on a world (at creation).";
     "life.innovation_spread": evolution.innovation_weight_sigma, "", [0.0, 5.0], Life, "How unevenly a world favors innovations (at creation).";
+    "life.generated_price": evolution.generated_price, "", [0.0, 1.0], Life, "What a trait the rules generate must pay: upkeep at most 1 − this × its benefit.";
     "life.transfer": evolution.transfer_per_myr, "1/Myr", [0.0, 100.0], Life, "Innovation sharing between newly split relatives.";
     "life.transfer_distance": evolution.transfer_distance_myr, "Myr", [0.01, 1.0e4], Life, "Sharing falls e-fold per this time since relatives split.";
     "life.complex_transfer": evolution.complex_transfer, "×", [0.0, 1.0], Life, "Sharing by multicellular life, relative to microbes.";
@@ -473,7 +474,7 @@ pub fn trait_knobs() -> &'static [Knob] {
     static LIST: OnceLock<Vec<Knob>> = OnceLock::new();
     LIST.get_or_init(|| {
         let mut v = Vec::new();
-        for spec in crate::traits::TREE.iter() {
+        for spec in crate::traits::authored().iter() {
             for (field, units, min, max, doc) in TRAIT_FIELDS {
                 let key: &'static str = Box::leak(format!("life.trait.{}.{field}", spec.slug).into_boxed_str());
                 v.push(Knob { key, units, si: Times::si, min, max, category: Category::Life, doc });
@@ -537,7 +538,7 @@ pub fn name_for(key: &str) -> String {
     }
     if let Some(rest) = key.strip_prefix("life.trait.")
         && let Some((slug, field)) = rest.rsplit_once('.')
-        && let Some(spec) = crate::traits::TREE.iter().find(|s| s.slug == slug)
+        && let Some(spec) = crate::traits::authored().iter().find(|s| s.slug == slug)
     {
         let mut n = spec.name.to_string();
         if let Some(c) = n.get_mut(0..1) {
@@ -587,7 +588,7 @@ impl Params {
     fn parse_trait_key(key: &str) -> Option<(usize, &str)> {
         let rest = key.strip_prefix("life.trait.")?;
         let (slug, field) = rest.rsplit_once('.')?;
-        let k = crate::traits::TREE.iter().position(|s| s.slug == slug)?;
+        let k = crate::traits::index(slug)?;
         Some((k, field))
     }
 

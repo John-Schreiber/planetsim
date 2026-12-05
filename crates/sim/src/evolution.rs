@@ -231,8 +231,11 @@ pub struct EvolutionParams {
     pub reef_cover: f64,
     /// Per-innovation upkeep and rarity (knobs `life.trait.<slug>.*`),
     /// defaulting to the innovation table.
-    pub trait_upkeep: [f64; INNOVATIONS],
-    pub trait_rarity: [f64; INNOVATIONS],
+    pub trait_upkeep: Vec<f64>,
+    pub trait_rarity: Vec<f64>,
+    /// What a generated trait must pay: its upkeep is at most
+    /// 1 − this × its benefit (`traits::check_generated`).
+    pub generated_price: f64,
     /// Warm blood widens the thermal niche on both sides by this factor.
     pub endotherm_tolerance: f64,
     /// Eyes: hunters catch this much more; prey are eaten this much less.
@@ -347,8 +350,9 @@ impl Default for EvolutionParams {
             disease_per_myr: 0.5,
             disease_exponent: 2.0,
             reef_cover: 4.0,
-            trait_upkeep: std::array::from_fn(|k| TREE[k].upkeep),
-            trait_rarity: std::array::from_fn(|k| TREE[k].rarity),
+            trait_upkeep: crate::traits::authored().iter().map(|t| t.upkeep).collect(),
+            trait_rarity: crate::traits::authored().iter().map(|t| t.rarity).collect(),
+            generated_price: 0.15,
             endotherm_tolerance: 2.0,
             vision_hunt: 1.25,
             vision_defense: 0.8,
@@ -367,8 +371,8 @@ impl Default for EvolutionParams {
 
 // ------------------------------------------------------------ innovations
 
-pub use crate::traits::{INNOVATIONS, InnovationSpec, TREE, bit};
-use crate::traits::{Effect, Jumps, Pressure, Signal, effects_of};
+pub use crate::traits::{Mask, TraitSpec, bit};
+use crate::traits::{Effect, Fold, Jumps, Pressure, Signal, Table};
 
 /// Indices into the hidden innovation tree.
 pub mod innov {
@@ -457,8 +461,8 @@ pub struct Lineage {
     pub node: u32,
     pub habitat: Habitat,
     pub energy: Energy,
-    /// Innovation bits.
-    pub innov: u32,
+    /// Trait bits (rows of the world's trait table).
+    pub innov: Mask,
     /// Thermal optimum and tolerance (°C, K).
     pub t_opt: f64,
     pub t_tol: f64,
@@ -574,7 +578,7 @@ pub const ROOT: u32 = u32::MAX;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Attractor {
     pub form: [f64; 4],
-    pub requires: u32,
+    pub requires: Mask,
     pub name: String,
     /// Independent arrivals so far.
     pub arrivals: u32,
@@ -705,12 +709,15 @@ pub struct Evolution {
     pub events: Vec<Event>,
     pub attractors: Vec<Attractor>,
     /// Per-world innovation weights; 0 = locked.
-    weights: [f64; INNOVATIONS],
-    /// Innovations that have appeared, and independent origins of each.
-    pub discovered: u32,
-    pub origins: [u32; INNOVATIONS],
-    /// Innovations some lineage has lost, and how many times.
-    pub losses: [u32; INNOVATIONS],
+    weights: Vec<f64>,
+    /// Traits that have appeared, and independent origins of each.
+    pub discovered: Mask,
+    pub origins: Vec<u32>,
+    /// Traits some lineage has lost, and how many times.
+    pub losses: Vec<u32>,
+    /// Traits made for this world by the rules (`rules/life.luau`), after
+    /// the authored ones in the table (`Evolution::table`).
+    pub generated: Vec<TraitSpec>,
     pub time_myr: f64,
     pub totals: LifeTotals,
     /// Per region, 0–1: producer cover on land, rock-dissolving cover,
@@ -769,13 +776,14 @@ impl Evolution {
         shuffle(&mut vowels, &mut name_rng);
         consonants.truncate(9);
         vowels.truncate(4);
-        let mut weights = [1.0; INNOVATIONS];
+        let mut weights = vec![1.0; crate::traits::authored().len()];
         for w in &mut weights {
             *w = (p.innovation_weight_sigma * gaussian(&mut rng)).exp_d();
             if rng.f64() < p.innovation_lock_chance {
                 *w = 0.0;
             }
         }
+        let nt = weights.len();
         let n = mesh.len();
         let area = mesh.area.clone();
         let mut evo = Evolution {
@@ -788,8 +796,9 @@ impl Evolution {
             attractors: Vec::new(),
             weights,
             discovered: 0,
-            losses: [0; INNOVATIONS],
-            origins: [0; INNOVATIONS],
+            losses: vec![0; nt],
+            origins: vec![0; nt],
+            generated: Vec::new(),
             time_myr: 0.0,
             totals: LifeTotals::default(),
             cover: vec![0.0; n],
@@ -855,7 +864,7 @@ impl Evolution {
             l.genus = self.found_taxa(p, Rank::Class, None, &view, None);
             l.name = self.binomial(l.genus, &view, None, None, None);
             self.tree.push(Node { parent: ROOT, born_myr: 0.0, died_myr: None, name: l.name.clone(), genus: l.genus });
-            for k in 0..INNOVATIONS {
+            for k in 0..self.table().len() {
                 if innov & bit(k) != 0 && self.discovered & bit(k) == 0 {
                     self.origins[k] += 1;
                 }
@@ -864,7 +873,8 @@ impl Evolution {
             // Start at capacity alone; competition settles the rest.
             let food = [1.0, 0.5];
             for r in 0..self.mesh.len() {
-                l.pop[r] = capacity(p, &l, &self.env[r], env.o2_bar, food, [0.0; 2], 0.0) as f32;
+                let fold = self.fold(p, &l);
+                l.pop[r] = capacity(p, &l, &fold, &self.env[r], env.o2_bar, food, [0.0; 2], Local::default()) as f32;
             }
             self.lineages.push(l);
         }
@@ -876,7 +886,7 @@ impl Evolution {
             let node = first.node;
             self.mark(milestones::index("first_life"), Some(node));
         }
-        for k in 0..INNOVATIONS {
+        for k in 0..self.table().len() {
             if let Some(mi) = milestones::for_innovation(k)
                 && let Some(l) = self.lineages.iter().find(|l| l.has(k))
             {
@@ -893,6 +903,67 @@ impl Evolution {
     pub fn reseed(&mut self, seed: u64) {
         self.rng = Rng::new(seed ^ 0x11fe_5eed);
         self.name_rng = Rng::new(seed ^ 0x7a40_0a3e);
+    }
+
+    /// This world's trait table: the authored rows, then its generated ones.
+    pub fn table(&self) -> Table<'_> {
+        Table { authored: crate::traits::authored(), extra: &self.generated }
+    }
+
+    /// Row `k` of this world's trait table.
+    pub fn spec(&self, k: usize) -> &TraitSpec {
+        self.table().get(k)
+    }
+
+    /// Everything a lineage's traits do, folded (see `traits::Fold`).
+    pub fn fold(&self, p: &EvolutionParams, l: &Lineage) -> Fold {
+        self.table().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep)
+    }
+
+    /// Add traits generated for this world (by the Luau rules, once, when
+    /// the world is made). Each is checked (`traits::check_generated`):
+    /// rows that break the rules are refused with a reason, and rows that
+    /// ask too little upkeep are made to pay. A row may require authored
+    /// traits and earlier generated ones. Returns notes for the player.
+    pub fn add_generated(&mut self, p: &EvolutionParams, rows: &[crate::traits::TraitRow]) -> Vec<String> {
+        let mut notes = Vec::new();
+        for row in rows {
+            if self.table().len() >= crate::traits::MAX_TRAITS {
+                notes.push(format!("generated trait `{}`: the table is full", row.slug));
+                break;
+            }
+            let known: Vec<&str> = self.table().iter().map(|s| s.slug.as_str()).collect();
+            if known.contains(&row.slug.as_str()) {
+                notes.push(format!("generated trait `{}`: that slug is taken", row.slug));
+                continue;
+            }
+            let mut spec = match crate::traits::resolve(row, &known) {
+                Ok(s) => s,
+                Err(e) => {
+                    notes.push(format!("generated {e}"));
+                    continue;
+                }
+            };
+            match crate::traits::check_generated(&mut spec, p.generated_price) {
+                Ok(note) => notes.extend(note),
+                Err(e) => {
+                    notes.push(e);
+                    continue;
+                }
+            }
+            // Its weight on this world comes from the slug, so it doesn't
+            // disturb the evolution's random stream.
+            let mut r = Rng::new(self.name_style ^ crate::rng::hash_str(&spec.slug));
+            let mut w = (p.innovation_weight_sigma * gaussian(&mut r)).exp_d();
+            if r.f64() < p.innovation_lock_chance {
+                w = 0.0;
+            }
+            self.weights.push(w);
+            self.origins.push(0);
+            self.losses.push(0);
+            self.generated.push(spec);
+        }
+        notes
     }
 
     /// A generated word in this world's phonology, capitalized.
@@ -1052,7 +1123,7 @@ impl Evolution {
     pub fn reef_life(&self, p: &EvolutionParams) -> Vec<f64> {
         let mut density = vec![0.0; self.mesh.len()];
         for l in &self.lineages {
-            if l.habitat != Habitat::Sea || effects_of(l.innov) & Effect::Armor.bit() == 0 {
+            if l.habitat != Habitat::Sea || self.table().hooks(l.innov) & Effect::Armor.bit() == 0 {
                 continue;
             }
             for (d, &x) in density.iter_mut().zip(&l.pop) {
@@ -1313,7 +1384,8 @@ impl Evolution {
         for li in 0..count {
             let l = &self.lineages[li];
             let mut rate = p.jump_per_myr * l.dispersal;
-            for (k, spec) in TREE.iter().enumerate() {
+            let table = Table { authored: crate::traits::authored(), extra: &self.generated };
+            for (k, spec) in table.iter().enumerate() {
                 if l.has(k) {
                     match spec.jumps {
                         Jumps::Normal => {}
@@ -1378,6 +1450,8 @@ impl Evolution {
         let undecayed = &self.undecayed;
         let fire = &self.fire;
         let area = &self.area;
+        let folds: Vec<Fold> = self.lineages.iter().map(|l| self.fold(p, l)).collect();
+        let folds = &folds;
         // Per region: (lineage, new density, pressure sample).
         let results: Vec<Vec<(u16, f32, Sample)>> = present
             .par_iter()
@@ -1393,17 +1467,25 @@ impl Evolution {
                         _ => prod[l.habitat as usize] += x,
                     }
                 }
-                let k: Vec<f64> = list.iter().map(|&li| capacity(p, &lineages[li as usize], e, o2, prod, het, wood[r])).collect();
+                let local = Local { wood: wood[r], undecayed: undecayed[r], fire: fire.get(r).copied().unwrap_or(0.0) };
+                let k: Vec<f64> = list
+                    .iter()
+                    .map(|&li| capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, prod, het, local))
+                    .collect();
                 list.iter()
                     .enumerate()
                     .map(|(a, &li)| {
                         let l = &lineages[li as usize];
+                        let f = &folds[li as usize];
                         let mut demand = 0.0;
                         let s = p.shared_resource.clamp(0.0, 1.0);
                         for &lj in list {
                             let m = &lineages[lj as usize];
                             if m.habitat == l.habitat && m.energy == l.energy {
-                                demand += (s + (1.0 - s) * overlap(l, m)) * m.pop[r] as f64;
+                                // A narrower niche (the overlap channel)
+                                // shares less with the rest of its guild.
+                                let o = if lj == li { overlap(l, m) } else { overlap(l, m) * f.overlap };
+                                demand += (s + (1.0 - s) * o) * m.pop[r] as f64;
                             }
                         }
                         let x = l.pop[r] as f64;
@@ -1411,9 +1493,9 @@ impl Evolution {
                         let mut next = x * ratio.powf_d(phi);
                         // Disease spreads best through a dominant host.
                         let total = prod[l.habitat as usize] + het[l.habitat as usize];
+                        let dominance = if total > 0.0 { (x / total).min(1.0) } else { 0.0 };
                         if p.disease_per_myr > 0.0 && total > 0.0 {
-                            let dominance = (x / total).min(1.0);
-                            next *= (-p.disease_per_myr * dt * dominance.powf_d(p.disease_exponent)).exp_d();
+                            next *= (-p.disease_per_myr * f.disease * dt * dominance.powf_d(p.disease_exponent)).exp_d();
                         }
                         if next < p.occupancy * 0.01 {
                             next = 0.0;
@@ -1436,6 +1518,9 @@ impl Evolution {
                             coast: (2.0 * e.land.min(1.0 - e.land)).clamp(0.0, 1.0),
                             ice: e.ice,
                             predation: share(l.habitat as usize),
+                            dark: 1.0 - e.light,
+                            vent: e.vent,
+                            dominance,
                         };
                         (li, next as f32, sample)
                     })
@@ -1471,13 +1556,14 @@ impl Evolution {
                 continue;
             }
             let mut candidates: Vec<(usize, f64)> = Vec::new();
-            for (k, spec) in TREE.iter().enumerate() {
+            let table = self.table();
+            for (k, spec) in table.iter().enumerate() {
                 if l.has(k) || l.innov & spec.requires != spec.requires || self.weights[k] == 0.0 {
                     continue;
                 }
                 let pressure = pressure_on(&spec.pressure, l, s, o2, o2_ratio, p);
                 if pressure > 0.0 {
-                    candidates.push((k, pressure * self.weights[k] * p.trait_rarity[k]));
+                    candidates.push((k, pressure * self.weights[k] * table.rarity(k, &p.trait_rarity)));
                 }
             }
             let total: f64 = candidates.iter().map(|c| c.1).sum();
@@ -1519,10 +1605,11 @@ impl Evolution {
             if s.w <= 0.0 {
                 continue;
             }
-            let needed: u32 = TREE.iter().enumerate().filter(|&(k, _)| l.has(k)).fold(0, |m, (_, t)| m | t.requires);
+            let table = self.table();
+            let needed: Mask = table.iter().enumerate().filter(|&(k, _)| l.has(k)).fold(0, |m, (_, t)| m | t.requires);
             let mut candidates: Vec<(usize, f64)> = Vec::new();
-            for (k, spec) in TREE.iter().enumerate() {
-                let cost = 1.0 - p.trait_upkeep[k];
+            for (k, spec) in table.iter().enumerate() {
+                let cost = 1.0 - table.upkeep(k, &p.trait_upkeep);
                 if !l.has(k) || needed & bit(k) != 0 || spec.gain.energy.is_some() || cost <= 0.0 {
                     continue;
                 }
@@ -1549,8 +1636,7 @@ impl Evolution {
     /// A daughter lineage that has lost innovation `k`, undoing what gaining
     /// it did.
     fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize) {
-        let spec = &TREE[k];
-        let gain = spec.gain;
+        let gain = self.spec(k).gain;
         // A lineage returning to the sea starts where land meets water.
         let back = gain.habitat.is_some();
         let region = if back {
@@ -1582,7 +1668,7 @@ impl Evolution {
         }
         let first = self.losses[k] == 0;
         self.losses[k] += 1;
-        let what = spec.name;
+        let what = self.spec(k).name.clone();
         if self.losses[k] <= 3 {
             let text = if back {
                 format!("{} lost {what} and returned to the sea", d.name)
@@ -1599,8 +1685,7 @@ impl Evolution {
 
     /// A daughter lineage carrying innovation `k`.
     fn found_with(&mut self, p: &EvolutionParams, li: usize, k: usize) {
-        let spec = &TREE[k];
-        let gain = spec.gain;
+        let (gain, founds) = (self.spec(k).gain, self.spec(k).founds);
         // Land founders start on the most coastal occupied region.
         let region = if gain.at_coast {
             let l = &self.lineages[li];
@@ -1614,14 +1699,13 @@ impl Evolution {
         // A key innovation founds a new order or family, named for the
         // energy source the founder will have.
         let energy = gain.energy.unwrap_or(self.lineages[li].energy);
-        let founds = spec.founds;
         let parent = match founds {
             Rank::Class => None,
             Rank::Order => Some(self.taxon_at(self.lineages[li].genus, Rank::Class)),
             Rank::Family => Some(self.taxon_at(self.lineages[li].genus, Rank::Order)),
             Rank::Genus => Some(self.taxon_at(self.lineages[li].genus, Rank::Family)),
         };
-        let view = names::View::of(&self.lineages[li]).gained(k);
+        let view = names::View::of(&self.lineages[li]).gained(k, &gain);
         let genus = self.found_taxa(p, founds, parent, &view, Some(k));
         let founded = self.taxa[self.taxon_at(genus, founds) as usize].name.clone();
         let mut d = self.daughter_in(p, li, region, 0.3, Some((genus, k)));
@@ -1651,7 +1735,7 @@ impl Evolution {
         let first = self.discovered & bit(k) == 0;
         self.discovered |= bit(k);
         self.origins[k] += 1;
-        let what = spec.name;
+        let what = self.spec(k).name.clone();
         let rank = match founds {
             Rank::Class => "class",
             Rank::Order => "order",
@@ -1721,7 +1805,10 @@ impl Evolution {
         let parent_view = names::View::of(&self.lineages[li]);
         let key = founding.map(|f| f.1);
         let view = match key {
-            Some(k) => names::View::of(&d).gained(k),
+            Some(k) => {
+                let gain = self.spec(k).gain;
+                names::View::of(&d).gained(k, &gain)
+            }
             None => names::View::of(&d),
         };
         d.genus = match founding {
@@ -1800,21 +1887,22 @@ impl Evolution {
                 continue;
             }
             let split = self.time_myr - self.divergence(a.node, b.node);
-            let complex = if (effects_of(a.innov) | effects_of(b.innov)) & Effect::Complex.bit() != 0 {
+            let complex = if (self.table().hooks(a.innov) | self.table().hooks(b.innov)) & Effect::Complex.bit() != 0 {
                 p.complex_transfer
             } else {
                 1.0
             };
             let rate = p.transfer_per_myr * complex * (-split / p.transfer_distance_myr.max(1e-6)).exp_d();
-            for k in 0..INNOVATIONS {
-                let spec = &TREE[k];
+            for k in 0..self.table().len() {
+                let spec = self.spec(k);
                 if novel & bit(k) == 0 || !spec.transferable || a_innov & spec.requires != spec.requires {
                     continue;
                 }
+                let transfer_pigment = spec.transfer_pigment;
                 if self.rng.f64() < 1.0 - (-rate * dt).exp_d() {
                     let a = &mut self.lineages[li];
                     a.innov |= bit(k);
-                    match spec.transfer_pigment {
+                    match transfer_pigment {
                         Some(x) if x < 0.0 => a.pigment = a.pigment.min(x),
                         Some(x) => a.pigment = a.pigment.max(x),
                         None => {}
@@ -1918,7 +2006,8 @@ impl Evolution {
             // Big bodies breed slowly (generation time grows about as
             // mass^¼), so they split into new species more slowly too.
             let generations = 10f64.powf_d(-p.size_speciation_exponent * l.size.max(0.0));
-            let rate = p.speciation_per_myr * (1.0 + p.radiation_boost * l.radiation) * room * generations;
+            let speciation = self.fold(p, l).speciation;
+            let rate = p.speciation_per_myr * speciation * (1.0 + p.radiation_boost * l.radiation) * room * generations;
             if self.rng.f64() >= 1.0 - (-rate * dt).exp_d() {
                 continue;
             }
@@ -1979,8 +2068,8 @@ impl Evolution {
         let mut t = LifeTotals::default();
         let total_area = 4.0 * std::f64::consts::PI;
         for l in &self.lineages {
-            let fx = effects_of(l.innov);
-            let has = |e: Effect| fx & e.bit() != 0;
+            let f = self.fold(p, l);
+            let has = |e: Effect| f.has(e);
             let photo = l.energy == Energy::Photo;
             let land = l.habitat == Habitat::Land;
             for r in 0..n {
@@ -2023,13 +2112,32 @@ impl Evolution {
                 if has(Effect::Burrowing) {
                     burrow[r] += x;
                 }
+                // Channel footprints, beside the hooks' own.
+                if f.weathering != 0.0 && land {
+                    rock[r] += x * f.weathering;
+                }
+                if f.bioturbation != 0.0 {
+                    burrow[r] += x * f.bioturbation;
+                }
+                if f.carbonate != 0.0 && !land {
+                    t.shells += x * a * f.carbonate;
+                }
+                if f.cover != 0.0 && land {
+                    cover[r] += x * f.cover;
+                }
+                if f.albedo != 0.0 {
+                    albedo[r] += x * f.albedo;
+                }
+                if f.methane != 0.0 {
+                    t.methanogens += x * a * f.methane;
+                }
             }
         }
         for r in 0..n {
             let land = self.env[r].land.max(0.05);
-            cover[r] = 1.0 - (-p.cover_per_density * cover[r] / land).exp_d();
-            rock[r] = 1.0 - (-2.0 * rock[r] / land).exp_d();
-            burrow[r] = 1.0 - (-2.0 * burrow[r]).exp_d();
+            cover[r] = 1.0 - (-p.cover_per_density * cover[r].max(0.0) / land).exp_d();
+            rock[r] = 1.0 - (-2.0 * rock[r].max(0.0) / land).exp_d();
+            burrow[r] = 1.0 - (-2.0 * burrow[r].max(0.0)).exp_d();
             albedo[r] = (p.pigment_albedo * albedo[r]).clamp(-0.2, 0.2);
         }
         // Wood nobody can digest is buried: coal.
@@ -2047,6 +2155,8 @@ impl Evolution {
         self.undecayed = undecayed;
         t.alive = self.lineages.len();
         t.discovered = self.discovered.count_ones();
+        t.shells = t.shells.max(0.0);
+        t.methanogens = t.methanogens.max(0.0);
         self.cover = cover;
         self.rock = rock;
         self.burrow = burrow;
@@ -2080,7 +2190,7 @@ impl Evolution {
         let n = self.mesh.len();
         let mut makers = vec![0.0; n];
         for l in &self.lineages {
-            if effects_of(l.innov) & Effect::FireMaking.bit() != 0 {
+            if self.table().hooks(l.innov) & Effect::FireMaking.bit() != 0 {
                 for (r, &x) in l.pop.iter().enumerate() {
                     makers[r] += x as f64;
                 }
@@ -2378,10 +2488,50 @@ impl Evolution {
 /// Carrying capacity of lineage `l` in a region with producer and consumer
 /// densities `prod`, `het` (by habitat).
 #[allow(clippy::too_many_arguments)]
-fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
+/// Per-region state besides `RegionEnv` that capacity reads: wood
+/// density, its undecayed share, and wildfire activity.
+#[derive(Clone, Copy, Default)]
+struct Local {
+    wood: f64,
+    undecayed: f64,
+    fire: f64,
+}
+
+/// A pressure signal's value in one region, for capacity channels that
+/// scale with it. The formulas are the ones `ecology` samples.
+#[allow(clippy::too_many_arguments)]
+fn regional_signal(x: Signal, p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2_ratio: f64, prod: [f64; 2], het: [f64; 2], local: Local) -> f64 {
     let h = l.habitat as usize;
-    let fx = effects_of(l.innov);
-    let has = |e: Effect| fx & e.bit() != 0;
+    let t = e.temp_for(l.habitat, p);
+    match x {
+        Signal::Cold => ((5.0 - t) / 15.0).max(0.0),
+        Signal::Heat => ((t - 28.0) / 10.0).max(0.0),
+        Signal::Arid => (-e.precip_m_yr / p.land_water_m_yr.max(1e-6)).exp_d(),
+        Signal::Infertile => 1.0 - if l.habitat == Habitat::Land { e.soil_fertility } else { e.sea_fertility },
+        Signal::Coast => (2.0 * e.land.min(1.0 - e.land)).clamp(0.0, 1.0),
+        Signal::Ice => e.ice,
+        Signal::Predation => {
+            if prod[h] + het[h] > 0.0 {
+                het[h] / (prod[h] + het[h])
+            } else {
+                0.0
+            }
+        }
+        Signal::Wood => local.undecayed,
+        Signal::Fire => local.fire,
+        Signal::Oxygen => o2_ratio,
+        Signal::Anoxia => 1.0 - o2_ratio,
+        Signal::Dark => 1.0 - e.light,
+        Signal::Vent => e.vent,
+        Signal::Crowd | Signal::Dominance => 0.0,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capacity(p: &EvolutionParams, l: &Lineage, f: &Fold, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], local: Local) -> f64 {
+    let h = l.habitat as usize;
+    let wood = local.wood;
+    let has = |e: Effect| f.has(e);
     let room = match l.habitat {
         Habitat::Sea => 1.0 - e.land,
         Habitat::Land => e.land,
@@ -2415,10 +2565,10 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
             let mut y = e.light * (p.photo_floor + fert) * water * (1.0 - ice * e.ice);
             if has(Effect::Oxygenic) {
                 // Oxygen competes with CO2 at the carbon-fixing enzyme.
-                y *= p.oxygenic_gain / (1.0 + o2 / p.photorespiration_bar.max(1e-9));
+                y *= p.oxygenic_gain / (1.0 + f.photorespiration * o2 / p.photorespiration_bar.max(1e-9));
             }
             if l.habitat == Habitat::Land {
-                y *= (-(o2 - p.fire_o2_bar).max(0.0) / p.fire_scale_bar.max(1e-9)).exp_d();
+                y *= (-f.fire_loss * (o2 - p.fire_o2_bar).max(0.0) / p.fire_scale_bar.max(1e-9)).exp_d();
             }
             if l.habitat == Habitat::Land && !has(Effect::Rooted) {
                 y *= p.mat_yield;
@@ -2434,7 +2584,7 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
             // Decomposers that can break down lignin also eat wood.
             let rot = if l.habitat == Habitat::Land && has(Effect::WoodEating) { p.wood_food * wood } else { 0.0 };
             let sight = if has(Effect::Vision) { p.vision_hunt } else { 1.0 };
-            p.trophic_efficiency * (prod[h] + rot) * breath * soil * sight
+            p.trophic_efficiency * (prod[h] + rot) * breath * soil * sight * f.hunting
         }
     };
     let rock = if has(Effect::RockMining) { 1.0 + p.rock_mining * (1.0 - fert) } else { 1.0 };
@@ -2445,6 +2595,8 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
     if has(Effect::Endothermy) {
         tol *= p.endotherm_tolerance;
     }
+    // Channels widen one side of the niche.
+    tol *= if dt < 0.0 { f.cold_tolerance } else { f.heat_tolerance };
     let thermal = (-0.5 * (dt / tol).powi(2)).exp_d()
         * (p.reference_tolerance_k / l.t_tol.max(1e-6)).powf_d(p.generalist_cost).min(1.5);
     let poison = if has(Effect::Respiration) { 1.0 } else { 1.0 / (1.0 + o2 / p.o2_poison_bar.max(1e-9)) };
@@ -2454,16 +2606,11 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
         if has(Effect::Vision) {
             defense *= p.vision_defense;
         }
-        1.0 - p.predation * defense * het[h] / (prod[h] + het[h])
+        1.0 - p.predation * defense * f.predation * het[h] / (prod[h] + het[h])
     } else {
         1.0
     };
-    let mut upkeep = 1.0;
-    for (k, &u) in p.trait_upkeep.iter().enumerate() {
-        if l.has(k) {
-            upkeep *= u;
-        }
-    }
+    let upkeep = f.upkeep;
     let form = if l.converged.is_some() { 1.0 + p.attractor_bonus } else { 1.0 };
     let tools = if has(Effect::NicheConstruction) { p.tool_gain } else { 1.0 };
     let social = if has(Effect::Cooperation) { p.social_gain } else { 1.0 };
@@ -2471,14 +2618,21 @@ fn capacity(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64
     // each order of magnitude past the cap costs a factor e. (Single cells
     // don't depend on oxygen reaching tissues.)
     let oversize = if l.has(MULTICELLULAR) {
-        let size_cap = p.size_cap_log_kg + p.size_o2_slope * (o2 / 0.21).max(1e-6).log10_d();
+        let size_cap = p.size_cap_log_kg + p.size_o2_slope * (o2 / 0.21).max(1e-6).log10_d() + f.size_cap;
         (-(l.size - size_cap).max(0.0)).exp_d()
     } else {
         1.0
     };
     let culture = if has(Effect::Culture) { p.culture_gain } else { 1.0 };
     let hearth = if has(Effect::FireMaking) { p.fire_use_gain } else { 1.0 };
-    (tools * social * culture * hearth * oversize * resource * rock * thermal * poison * complex * eaten * upkeep * form * room).max(0.0)
+    let base = tools * social * culture * hearth * oversize * resource * rock * thermal * poison * complex * eaten * upkeep * form * room;
+    // Channel capacity: a constant factor, and terms that scale with where
+    // it lives (nitrogen fixers gain most on poor ground).
+    let mut chan = f.capacity;
+    for &(x, k) in &f.cap {
+        chan *= 1.0 + k * regional_signal(x, p, l, e, o2_ratio, prod, het, local);
+    }
+    (base * chan).max(0.0)
 }
 
 /// Niche overlap: thermal niches compared as Gaussians.
@@ -2504,6 +2658,9 @@ struct Sample {
     coast: f64,
     ice: f64,
     predation: f64,
+    dark: f64,
+    vent: f64,
+    dominance: f64,
 }
 
 /// Biomass-weighted pressures across a lineage's range.
@@ -2521,6 +2678,9 @@ struct Pressures {
     coast: f64,
     ice: f64,
     predation: f64,
+    dark: f64,
+    vent: f64,
+    dominance: f64,
 }
 
 impl Pressures {
@@ -2538,6 +2698,9 @@ impl Pressures {
         self.coast += w * s.coast;
         self.ice += w * s.ice;
         self.predation += w * s.predation;
+        self.dark += w * s.dark;
+        self.vent += w * s.vent;
+        self.dominance += w * s.dominance;
     }
 
     fn finish(&mut self) {
@@ -2557,6 +2720,9 @@ impl Pressures {
             &mut self.coast,
             &mut self.ice,
             &mut self.predation,
+            &mut self.dark,
+            &mut self.vent,
+            &mut self.dominance,
         ] {
             *x /= w;
         }
@@ -2590,9 +2756,12 @@ fn pressure_on(pr: &Pressure, l: &Lineage, s: &Pressures, o2: f64, o2_ratio: f64
         Signal::Fire => s.fire,
         Signal::Oxygen => o2_ratio,
         Signal::Anoxia => 1.0 - o2_ratio,
+        Signal::Dark => s.dark,
+        Signal::Vent => s.vent,
+        Signal::Dominance => s.dominance,
     };
     let mut inner = pr.bias;
-    for &(x, w) in pr.terms {
+    for &(x, w) in &pr.terms {
         inner += w * signal(x);
     }
     let times = pr.times.map_or(1.0, signal);
@@ -2633,7 +2802,13 @@ mod tests {
         (fine, evo)
     }
 
-    fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: u32) -> Lineage {
+    /// Capacity with the shipped table and no wood or fire.
+    fn cap(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
+        let f = crate::traits::base().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep);
+        capacity(p, l, &f, e, o2, prod, het, Local { wood, ..Local::default() })
+    }
+
+    fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: Mask) -> Lineage {
         let node = evo.tree.len() as u32;
         let view = names::View {
             habitat,
@@ -2818,18 +2993,18 @@ mod tests {
         evo.cover.iter_mut().for_each(|c| *c = 0.3);
         let hands = bit(MULTICELLULAR) | bit(DESICCATION) | bit(TOOL_USE);
         let mut l = lineage(&mut evo, Habitat::Land, Energy::Hetero, hands);
-        let spec = &TREE[FIRE_USE].pressure;
+        let spec = &crate::traits::authored()[FIRE_USE].pressure;
         let calm = Pressures::default();
         let burning = Pressures { fire: 0.5, ..Default::default() };
         assert_eq!(pressure_on(spec, &l, &calm, 0.21, 1.0, &p), 0.0, "no wildfire, nothing to learn from");
         assert!(pressure_on(spec, &l, &burning, 0.21, 1.0, &p) > 0.0);
         // Prerequisites are checked by the caller (`innovate`).
-        assert_eq!(TREE[FIRE_USE].requires & bit(TOOL_USE), bit(TOOL_USE), "needs tools");
+        assert_eq!(crate::traits::authored()[FIRE_USE].requires & bit(TOOL_USE), bit(TOOL_USE), "needs tools");
 
         let e = evo.env[0];
-        let before = capacity(&p, &l, &e, 0.21, [1.0, 1.0], [0.0; 2], 0.0);
+        let before = cap(&p, &l, &e, 0.21, [1.0, 1.0], [0.0; 2], 0.0);
         l.innov |= bit(FIRE_USE);
-        assert!(capacity(&p, &l, &e, 0.21, [1.0, 1.0], [0.0; 2], 0.0) > before);
+        assert!(cap(&p, &l, &e, 0.21, [1.0, 1.0], [0.0; 2], 0.0) > before);
 
         let r = 4;
         evo.fires(&p, 0.21, 0.0);
@@ -2940,7 +3115,7 @@ mod tests {
         land.t_opt = 0.0;
         let k = |l: &Lineage, land_share: f64, t: f64| {
             let e = RegionEnv { land: land_share, temp_c: t, vent: 0.5, soil_fertility: 0.5, sea_fertility: 0.5, ..Default::default() };
-            capacity(&p, l, &e, 0.0, [0.0; 2], [0.0; 2], 0.0)
+            cap(&p, l, &e, 0.0, [0.0; 2], [0.0; 2], 0.0)
         };
         assert!(k(&land, 1.0, -10.0) > 0.0);
         assert_eq!(k(&land, 1.0, p.t_min_c - 1.0), 0.0, "frozen land is dead");
@@ -2958,7 +3133,7 @@ mod tests {
         let anaerobe = lineage(&mut evo, Habitat::Sea, Energy::Chemo, 0);
         let aerobe = lineage(&mut evo, Habitat::Sea, Energy::Chemo, bit(RESPIRATION));
         let complex = lineage(&mut evo, Habitat::Sea, Energy::Chemo, bit(RESPIRATION) | bit(MULTICELLULAR));
-        let k = |l: &Lineage, o2| capacity(&p, l, &e, o2, [0.0; 2], [0.0; 2], 0.0);
+        let k = |l: &Lineage, o2| cap(&p, l, &e, o2, [0.0; 2], [0.0; 2], 0.0);
         assert!(k(&anaerobe, 0.21) < 0.3 * k(&anaerobe, 0.0));
         assert!(k(&aerobe, 0.21) > 0.9 * k(&aerobe, 0.0));
         assert!(k(&complex, 0.0) == 0.0 && k(&complex, 0.21) > 0.0);

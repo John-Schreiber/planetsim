@@ -5,15 +5,15 @@
 use std::sync::OnceLock;
 
 use crate::evolution::{Energy, Habitat};
-use crate::traits::{TREE, bit};
+use crate::traits::{Mask, authored, bit};
 
 /// One founder lineage, as resolved from the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Founder {
     pub habitat: Habitat,
     pub energy: Energy,
-    /// Innovation bitmask.
-    pub innov: u32,
+    /// Trait bitmask.
+    pub innov: Mask,
     pub t_opt: f64,
 }
 
@@ -74,9 +74,9 @@ pub fn parse(text: &str) -> Result<Vec<Biosphere>, String> {
             };
             let mut innov = 0;
             for slug in &f.innovations {
-                let k = TREE
+                let k = authored()
                     .iter()
-                    .position(|s| !s.slug.is_empty() && s.slug == slug)
+                    .position(|s| !s.slug.is_empty() && &s.slug == slug)
                     .ok_or_else(|| at(format!("no innovation with slug `{slug}`")))?;
                 innov |= bit(k);
             }

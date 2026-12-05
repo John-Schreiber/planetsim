@@ -77,6 +77,8 @@ pub struct LifeData {
     pub biomass: f64,
     pub land: f64,
     pub discovered: u32,
+    /// Rows in the world's trait table (authored and generated).
+    pub traits: usize,
     pub o2_bar: f64,
     pub ch4_ppm: f64,
     pub top: Option<String>,
@@ -415,7 +417,7 @@ pub fn update_ui(
                 kv(&mut sp, "biosphere", format!("{} start", l.start));
                 kv(&mut sp, "lineages", format!("{} alive   {} ever", l.alive, l.ever));
                 kv(&mut sp, "biomass", format!("{:.2}   land {:.2}", l.biomass, l.land));
-                kv(&mut sp, "innovated", format!("{} of {}", l.discovered, sim::evolution::INNOVATIONS));
+                kv(&mut sp, "innovated", format!("{} of {}", l.discovered, l.traits));
                 kv(&mut sp, "O2", format!("{:.3} bar", l.o2_bar));
                 kv(&mut sp, "CH4", format!("{} ppm", sig(l.ch4_ppm)));
                 if let Some(top) = &l.top {

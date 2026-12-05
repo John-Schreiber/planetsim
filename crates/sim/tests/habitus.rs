@@ -66,7 +66,7 @@ fn every_emitted_look_word_is_covered() {
     let mut rng = Rng::new(42);
     let mut seen = BTreeSet::new();
     for _ in 0..4000 {
-        let mut innov = 0u32;
+        let mut innov: sim::traits::Mask = 0;
         for k in [MULTICELLULAR, ROOTS, LIGNIN, HARD_PARTS, REFLECTIVE, FLIGHT, BURROWING, PREDATION, TOOL_USE, LIGNIN_DECAY] {
             if rng.f64() < 0.4 {
                 innov |= 1 << k;
