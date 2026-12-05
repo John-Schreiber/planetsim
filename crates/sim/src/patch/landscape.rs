@@ -1237,7 +1237,13 @@ impl Patch {
         if p.plants && p.regolith {
             self.grow(dt);
         }
-        let kf: Vec<f64> = (0..n2).into_par_iter().map(|i| self.erodibility(i, top[i])).collect();
+        // Each cell's incision coefficient on its own, in parallel; only the
+        // implicit update below must run in stack order.
+        let f = &self.flow;
+        let coef: Vec<f64> = (0..n2)
+            .into_par_iter()
+            .map(|i| p.k0 * self.erodibility(i, top[i]) * dt * f.q[i].powf_d(p.m) / f.dist[i])
+            .collect();
         lap(&mut tm.regolith);
 
         // Incision, implicit, receivers first. What the rivers cut becomes
@@ -1261,7 +1267,7 @@ impl Patch {
             if self.h[i] <= base {
                 continue;
             }
-            let c = p.k0 * kf[i] * dt * f.q[i].powf_d(p.m) / f.dist[i];
+            let c = coef[i];
             let new = (self.h[i] + c * base) / (1.0 + c);
             let (a, b) = self.take(i, self.h[i] - new);
             if transport {

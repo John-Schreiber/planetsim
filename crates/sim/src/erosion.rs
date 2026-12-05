@@ -223,6 +223,10 @@ pub fn route(
 /// stable, so time steps of 10–100 kyr are fine. Cells draining to the ocean
 /// use sea level as their base level. Cells in lakes are not incised.
 pub fn stream_power(h: &mut [f64], flow: &Flow, sea: f64, k: f64, erodibility: &[f64], m: f64, dt: f64) {
+    // The incision itself is serial (each cell lowers toward its receiver's
+    // new height, in stack order); the discharge powers don't depend on it,
+    // so they are computed first, each cell on its own, in parallel.
+    let qm: Vec<f64> = flow.erosive_discharge.par_iter().map(|q| q.powf_d(m)).collect();
     for &i in &flow.stack {
         let i = i as usize;
         let r = flow.receiver[i] as usize;
@@ -234,7 +238,7 @@ pub fn stream_power(h: &mut [f64], flow: &Flow, sea: f64, k: f64, erodibility: &
             continue;
         }
         let k = k * erodibility.get(i).copied().unwrap_or(1.0);
-        let f = k * dt * flow.erosive_discharge[i].powf_d(m) / flow.receiver_dist_m[i];
+        let f = k * dt * qm[i] / flow.receiver_dist_m[i];
         h[i] = (h[i] + f * base) / (1.0 + f);
     }
 }

@@ -1,5 +1,9 @@
 //! Time the focus patch's step by phase:
 //! `cargo run --release -p sim --example patch_bench -- [n] [myr] [nowind] [nosalt]`.
+//!
+//! The last line is a fingerprint of the patch's state (FNV-1a of the
+//! heights, regolith, cover and sediment load bits): a speed-up must leave
+//! it unchanged.
 
 use std::time::Instant;
 
@@ -25,4 +29,13 @@ fn main() {
     println!("phases (ms/step): {}", p.timings.report(steps));
     let ms = |d: std::time::Duration| 1000.0 * d.as_secs_f64() / steps as f64;
     println!("route parts (ms/step): fill {:.2}  receivers {:.2}  order+accumulate {:.2}", ms(p.flow.parts[0]), ms(p.flow.parts[1]), ms(p.flow.parts[2]));
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for v in [&p.h, &p.reg, &p.cover, &p.qs] {
+        for x in v.iter() {
+            for b in x.to_bits().to_le_bytes() {
+                hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    println!("state {hash:016x}");
 }
