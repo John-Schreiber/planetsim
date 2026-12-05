@@ -2214,6 +2214,49 @@ built* in their sections and are not repeated here.
     shader or MSAA/FXAA priced with `scripts/bench-frame.ps1`, rather than
     blurring everything. Pairs with light-weather-water phase 1 (terrain
     horizon shadows) on branch `light`.
+25. **Camera controls: movement keys, mouselook, more control** (owner,
+    2026-12-05; owner types Colemak).
+    - *Movement on the WASD positions* (Colemak W A R S). Bevy's `KeyCode`
+      is the physical key, so binding `KeyW/KeyA/KeyS/KeyD` lands on W A R S
+      for the owner with no remapping. Those four physical keys are taken
+      today (W ocean volume, A fauna, S solar constant, D day/night; see
+      `main.rs` and `fauna.rs`) and have to move. That fits the knob keys
+      moving behind a modifier or into the knobs panel anyway.
+    - *Keys in one table* (per the one-source-of-truth rule): action →
+      physical key → label. The help overlay and tooltips show the key's
+      **logical** letter for the active layout, so a Colemak user sees "S",
+      not "D". Rebinding later reads and writes the same table.
+    - *Mouselook at full zoom*: at ground level, drag turns the view (yaw
+      and pitch about the eye) instead of orbiting the planet, and the move
+      keys walk or fly over the surface. Blend from orbit to look as you
+      zoom in, with no mode switch.
+    - *Middle mouse = freelook* (maybe): hold to look around from where you
+      are at any zoom, then release to snap back or stay. Left drag stays
+      orbit, right stays the interact tool (`interact.rs`).
+    - *More comprehensive*: Q/E (physical) to roll or turn, keys to raise
+      and lower altitude, smooth keyboard zoom, a focus-on-selection key,
+      bookmarked views, and inverted-y and sensitivity settings. Keep the
+      lag-not-beats feel (camera eases; no pulses).
+26. **Save-scenario button** (owner, 2026-12-05). Saving exists only as
+    keys (F5 quick save, Shift+F5 named save, F3 next scenario). Add a
+    button that saves the current world as a scenario in `scenarios/<name>/`
+    (the same `scenario.toml` format `scripts/scenarios.ps1` and F3 read).
+    It asks for a name and shows a note when saved. Put it in the menu from
+    item 27.
+27. **UI review: hierarchy, organization, menus, window chrome** (owner,
+    2026-12-05). Audit every panel and overlay (HUD, knobs, tree of life,
+    field guide, inspector, help, notices, the movable windows in
+    `windows.rs`) for:
+    - what is primary and what is secondary;
+    - grouping that matches the game's verbs (observe, meddle, time, files);
+    - a real menu bar or command menu that every key action is also
+      reachable from, labelled with its key from item 25's table;
+    - consistent window chrome (title bar, close, pin, drag, resize,
+      remembered places).
+
+    Hold it to the look in DESIGN's feel notes: CAD meets RTS tools, and
+    Grafana meets vintage natural-science plates. Write up the findings and
+    a proposed layout for the owner before building.
 
 ### Open decisions (for the owner)
 
