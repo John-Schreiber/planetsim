@@ -179,8 +179,18 @@ holds it.
   to 8.3, sea lowest 10.2 to 9.3; the overlay rim (transparent pass) 1.44
   to 1.22. Frame time down about 0.6 ms on land and 1 ms at sea. The looks
   match (crowns about 7 % finer, the swirl warp at 37 instead of 40).
-  Left: fewer haze samples (6 now; the air toward the sun is analytic
-  since the twilight banding fix).
+- Haze samples: measured, kept at 6 (2026-12-05). Each sample costs about
+  0.14 ms of GPU at 4K (bench with 32 against 6), so 4 would save 0.3 ms
+  and 3 about 0.45. Against a 256-sample reference of the same march
+  (camera 25–150 km, sun from 60° to just below the horizon, ground 20–600
+  km away), the worst colour error is 4–5 % at 6 samples, 7–11 % at 4, and
+  12–17 % at 3, all at the far horizon with a low sun, where the haze
+  matters most. The median case is off by under 1 % even at 3. The error
+  comes from the sunlight and shadow changing along long low-sun paths:
+  integrating each step's in-scattering exactly against its extinction
+  (Hillaire's energy-conserving form) barely helps (16 % at 3 samples).
+  Fewer samples would need non-uniform steps placed by where the sun
+  column changes; not worth it for 0.3–0.45 ms.
 - A sharp-edged dark pit in the near distance at the lowest camera, on
   master (the bench's `land-lowest` shot): shaded ground through a cut,
   likely the sunk near field showing where the patch overlay doesn't cover

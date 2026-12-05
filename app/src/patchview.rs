@@ -1001,6 +1001,11 @@ pub(crate) struct OverlayMaterial {
     pub(crate) ground: Handle<Image>,
     #[texture(9, sample_type = "u_int", visibility(vertex))]
     pub(crate) ground_prev: Handle<Image>,
+    /// The sky seen from the ground (`skylut.rs`): ambient light and the
+    /// sea's reflection.
+    #[texture(11, dimension = "3d")]
+    #[sampler(12)]
+    pub(crate) sky: Handle<Image>,
     /// The rim's copy: blended, to fade out over the near field. The inner
     /// part is opaque, so it writes depth: its hills hide each other by
     /// distance, not draw order, and hidden pixels skip the shader.
@@ -1143,7 +1148,7 @@ pub(crate) fn update_overlay(
             let ground = images.add(ground);
             for (rim, part) in parts.into_iter().enumerate() {
                 let rim = rim == 1;
-                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), ground: ground.clone(), ground_prev: ground.clone(), noise: crate::noisetex::NOISE_TEXTURE, noise4: crate::noisetex::NOISE4_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
+                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), ground: ground.clone(), ground_prev: ground.clone(), noise: crate::noisetex::NOISE_TEXTURE, noise4: crate::noisetex::NOISE4_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, sky: crate::skylut::SKY_TABLE, blend: rim });
                 // Raised on the GPU, so its bounds don't hold it.
                 commands.spawn((
                     OverlayMesh(rim),

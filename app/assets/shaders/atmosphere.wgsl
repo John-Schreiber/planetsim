@@ -37,6 +37,10 @@ struct Atmosphere {
 @group(3) @binding(0) var<uniform> atmo: Atmosphere;
 
 const STEPS: i32 = 16;
+// How far inside the unit sphere a ray must reach before the sky leaves it
+// to the ground, radii (~1.3 km): more than the meshes' chord sag and the
+// sea and relief offsets at the limb.
+const LIMB_SLACK: f32 = 2e-4;
 // Brightness of sunlight in the shader's units (matches the globe's lit
 // surface, about 1).
 const SUN: f32 = 9.0;
@@ -58,12 +62,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     if (span.x > span.y || span.y < 0.0) {
         discard;
     }
-    let ground = air_sphere(cam, ray, 1.0);
-    if (ground.x <= ground.y && ground.y > 0.0) {
+    // Rays that clearly hit the planet are the ground's. Rays that only
+    // graze the unit sphere still draw, stopping at it: the globe and near
+    // field are faceted, so a silhouette edge is a chord inside the sphere,
+    // and a hard test left a sliver where neither drew (dashes along the
+    // horizon, DESIGN item 24). Where real ground is in front, the depth
+    // test hides this.
+    let core = air_sphere(cam, ray, 1.0 - LIMB_SLACK);
+    if (core.x <= core.y && core.y > 0.0) {
         discard;
     }
+    let ground = air_sphere(cam, ray, 1.0);
     let t0 = max(span.x, 0.0);
-    let t1 = span.y;
+    var t1 = span.y;
+    if (ground.x <= ground.y && ground.x > 0.0) {
+        t1 = min(t1, ground.x);
+    }
     if (t1 <= t0) {
         discard;
     }

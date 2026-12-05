@@ -2370,6 +2370,22 @@ built* in their sections and are not repeated here.
     limb also help the horizon dashes (24). The plan's open decisions (the
     patch hand-over, cavity shading on today's mesh) go to the owner
     before building. Measure every step under the bench hold.
+32. **Close-up glitches and frame-time checks** (left from the 4K work,
+    2026-12-05; detail in `docs/frame-4k.md` "Open"):
+    - A sharp-edged dark pit in the near distance at the lowest camera
+      (the bench's `land-lowest` shot): shaded ground seen through a cut,
+      likely the near field sunk under the patch showing where the patch
+      overlay doesn't cover it.
+    - A thin black line on the horizon at the lowest camera: the far
+      edge of the near field or of the sky shell. Likely the same as the
+      dashed horizon in 24 (sky discards on the analytic sphere); fix there.
+    - Measure that the morphs don't pop: a bench view that descends from
+      0.02 to the lowest camera and logs the change per frame (the
+      owner's motion checks, `out/viewer.jsonl`).
+    - Frame times on a quiet machine, in a release build and fullscreen.
+      The last runs were on a busy machine, and the CPU side of the frame
+      looked 1–3 ms slower after `life` merged. The GPU passes were
+      unchanged.
 
 ### Open decisions (for the owner)
 

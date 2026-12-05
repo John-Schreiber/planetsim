@@ -16,3 +16,26 @@ enum or const table) and derive the rest: generate it in `build.rs`, read it at
 load time, or inject it into shaders and scripts from that one definition. If
 two copies must exist, add a test or build check that fails when they differ.
 When you find an existing hand-synced copy, fix it or note it to the owner.
+
+## Unattended runs (owner away)
+
+- Never stop to wait for the owner. When in doubt: if it can be a setting,
+  pick a sensible default from Earth and DESIGN.md's guidelines and make it
+  a knob. If that would be a lot of extra work, make one clear choice and
+  document it. Otherwise document the question, bypass it, and take the next
+  item.
+- Log every such decision (the choice, why, how to reverse it) in your
+  branch's status doc and under "Decisions for review" in
+  `thoughts/overnight-status.md` (main checkout).
+- Work on your own branch and worktree, in small signed commits (planetsim
+  signs with a repo-local agent key, so it works unattended; never turn
+  signing off). Don't merge to master yourself: report the commits to the
+  session that merges.
+- Never force-push, reset or delete others' work, and do nothing
+  outward-facing (no pushes, posts or external services).
+- Launch the app only through cargo (`cargo-queue.ps1 fast -- …`,
+  `PLANETSIM_DEMO=1` for a run that quits by itself); never start
+  `target/fast/app.exe` directly or kill `app` processes by name. Set
+  `PLANETSIM_RUN` so test windows are labelled.
+- If a usage limit stops you, a scheduled wakeup will nudge you after the
+  reset: pick up from your status doc and git log.
