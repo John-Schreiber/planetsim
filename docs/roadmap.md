@@ -264,14 +264,33 @@ the plan, not yet decided by the owner:
   Moon on. Owner liked all the ideas (2026-12-05); defaults unreviewed.
 - **E11. Game mode switch** (owner, 2026-12-05): snowglobe/toy (fast) vs
   gameplay (paced for decisions), switchable at any time, never faster
-  than the physics can compute at full fidelity. Being planned in
-  `docs/timescales.md`.
+  than the physics can compute at full fidelity. Planned in
+  [timescales.md](timescales.md) (section 9).
+- **T1–T13. Timescales** ([timescales.md](timescales.md)), defaults taken:
+  T1 wall time per era from decision density (Hadean ~16 min, full game
+  ~2 h in gameplay); T2 climate every 2 steps (no measurable drift, 34–40 %
+  cheaper); T3 life on the climate's cadence; T4 forecasts keep every 5;
+  T5 snowglobe by default until early actions exist; T6 `Backslash` plus a
+  Time menu toggle, 5 s ease; T7 snowglobe caps 4, 4, 3, 2, 1.5, 1 Myr/s;
+  T8 display delay cap 3 s; T9 zoom slow-down floor 0.03; T10 no automatic
+  speed-up for stalled worlds; T11 no tighter cadence after shocks; T12
+  clock in Ga, display only; T13 if the carbon thermostat is retuned
+  faster, the cadence follows (at most τ/5).
 
 **Optimization (opt2, DESIGN 16; [worklog](../worklogs/2026-12-05-opt2.md))**, unattended:
 - **O1.** Kept routing and competition bit-identical though drift is allowed;
   a parallel lake fill might save ~0.3 ms at L6 but changes results.
 - **O2.** Routing buffers start empty in cloned worlds (forecast branches).
   *Reverse:* copy them on clone.
+
+**Found while measuring (timescales, 2026-12-05)**, not yet queued:
+- All three primordial seeds freeze over (−25 to −39 °C) at ~1.75–2.25 Gyr
+  and stay frozen; modern starts cool ~10 °C per Gyr. Belongs with M2's
+  carbon re-tune and the early-Earth phase 1.
+- `generated-lifeless` starts with 0.21 bar O2, so it records the Great
+  Oxidation at 0 Myr.
+- Life is 5–20× faster than Earth's (oxygen-makers at 23–224 Myr), so pace
+  by world state, not by Earth's eras.
 
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
