@@ -3,7 +3,35 @@
 What changed for someone playing or working on planetsim, newest first.
 Commit messages carry the detail; design and plans are in `docs/`.
 
-## 2026-12-04 (evening, branch `life`, not merged)
+## 2026-12-05 (branch `life`)
+
+- **Evolution follows capabilities, not Earth's order** (81): traits now
+  provide and need capabilities (manipulator, skeleton, sensor, lung,
+  covering). Tool use needs something to grasp with, which tentacles,
+  hands or a jointed shell can give, not a backbone line; each world's
+  rules make some capabilities of their own (a world's own manipulator or
+  sense) that open the same doors. Worlds with a given seed tell new
+  histories. Plan in `docs/procedural-evolution.md`.
+
+## 2026-12-04 (night, branch `life`)
+
+- **Specimen plates come from data and rules** (81): 29 drawing frames
+  (bells, sea lilies, sponges, fish, rays, squid, arthropods, four- and
+  two-legged walkers, birds, serpents, palms, conifers, cacti, ferns, kelp,
+  grass, diatoms, chalk-plated cells …) instead of three. Which one a genus
+  gets is chosen in `crates/sim/data/bodies.toml` from its traits, habitat
+  and form; traits add marks (eyes, fur, feathers, armour, hands and
+  thumbs, a sting, flowers, fruit, cones, a school or a clutch of eggs).
+  Each new world adds plans of its own from `rules/bodies.luau`, leaning
+  strange: eyes everywhere, second heads, mouths along the flank, bells
+  over land. The field guide names the body plan. Plates only: life evolves
+  as before. Try `cargo ex plate_gallery` or `cargo run --profile fast -p
+  rules --example world_plates -- 4 3 400`.
+- **Six new traits** (81): radial body, sessile life, tentacles, grasping
+  hands, opposable thumbs, and feathers (apart from flight, so feathered
+  runners exist). *Sim change:* seeds' histories shift again.
+
+## 2026-12-04 (evening, branch `life`, merged)
 
 - **Far more evolution** (81): traits are data (`crates/sim/data/traits.toml`),
   and 57 new ones join the 24 landmarks: nitrogen fixation, sulfur and

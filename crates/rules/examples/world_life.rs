@@ -23,7 +23,7 @@ fn main() {
     if let Some(e) = &rules.error {
         panic!("rules: {e}");
     }
-    let ctx = world.life_context(6);
+    let ctx = world.life_context(16);
     let rows: Vec<sim::traits::TraitRow> =
         rules.generate("traits", &ctx, world.seed as u64 ^ 0x7ea1_7500).expect("rules.traits").unwrap_or_default();
     for note in world.add_generated_traits(&rows) {

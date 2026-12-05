@@ -9,3 +9,4 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 sim = { path = "../sim" }
+image = { version = "0.25", default-features = false, features = ["png"] }

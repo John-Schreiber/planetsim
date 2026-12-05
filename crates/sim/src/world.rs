@@ -1168,7 +1168,7 @@ impl World {
                 land: self.stats().land_fraction,
                 biosphere: crate::biospheres::by_start(self.params.evolution.start).key.clone(),
             },
-            traits: self.life.table().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone() }).collect(),
+            traits: self.life.table().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
         }
     }
 
@@ -1177,6 +1177,25 @@ impl World {
     pub fn add_generated_traits(&mut self, rows: &[crate::traits::TraitRow]) -> Vec<String> {
         let p = self.params.evolution.clone();
         self.life.add_generated(&p, rows)
+    }
+
+    /// What `rules.bodies` is told: the life context, the frames and
+    /// marks plates can draw, and this world's own traits.
+    pub fn body_context(&self, count: u32) -> crate::bodies::BodyContext {
+        use crate::traits::TraitName;
+        crate::bodies::BodyContext {
+            life: self.life_context(count),
+            frames: crate::bodies::frame_infos(),
+            marks: crate::bodies::MARKS.iter().map(|m| m.0.to_string()).collect(),
+            own_traits: self.life.generated.iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
+            plans: crate::bodies::plans().iter().map(|p| p.slug.clone()).collect(),
+        }
+    }
+
+    /// Add body plans and marks the rules made for this world (once, when it
+    /// is made); returns notes on those refused.
+    pub fn add_bodies(&mut self, b: crate::bodies::WorldBodies) -> Vec<String> {
+        self.life.add_bodies(b)
     }
 
     pub fn stats(&self) -> Stats {

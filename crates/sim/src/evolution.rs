@@ -718,6 +718,15 @@ pub struct Evolution {
     /// Traits made for this world by the rules (`rules/life.luau`), after
     /// the authored ones in the table (`Evolution::table`).
     pub generated: Vec<TraitSpec>,
+    /// Body plans and trait marks made for this world by the rules
+    /// (`rules/bodies.luau`), after the authored ones (`sim::bodies`).
+    /// Plates read them; the simulation does not.
+    pub bodies: Vec<crate::bodies::Plan>,
+    pub body_marks: Vec<crate::bodies::MarkRow>,
+    /// Per trait, the traits that meet each capability it needs
+    /// (`traits::need_masks`); rebuilt on demand, never saved.
+    #[serde(skip)]
+    need_cache: std::sync::OnceLock<Vec<Vec<Mask>>>,
     pub time_myr: f64,
     pub totals: LifeTotals,
     /// Per region, 0–1: producer cover on land, rock-dissolving cover,
@@ -799,6 +808,9 @@ impl Evolution {
             losses: vec![0; nt],
             origins: vec![0; nt],
             generated: Vec::new(),
+            bodies: Vec::new(),
+            body_marks: Vec::new(),
+            need_cache: std::sync::OnceLock::new(),
             time_myr: 0.0,
             totals: LifeTotals::default(),
             cover: vec![0.0; n],
@@ -906,6 +918,11 @@ impl Evolution {
     }
 
     /// This world's trait table: the authored rows, then its generated ones.
+    /// Per trait, the traits meeting each capability it needs.
+    pub fn needs(&self) -> &[Vec<Mask>] {
+        self.need_cache.get_or_init(|| crate::traits::need_masks(&self.table()))
+    }
+
     pub fn table(&self) -> Table<'_> {
         Table { authored: crate::traits::authored(), extra: &self.generated }
     }
@@ -978,6 +995,7 @@ impl Evolution {
             self.losses.push(0);
             self.generated.push(spec);
         }
+        self.need_cache = std::sync::OnceLock::new();
         notes
     }
 
@@ -1572,8 +1590,9 @@ impl Evolution {
             }
             let mut candidates: Vec<(usize, f64)> = Vec::new();
             let table = self.table();
+            let needs = self.needs();
             for (k, spec) in table.iter().enumerate() {
-                if l.has(k) || l.innov & spec.requires != spec.requires || self.weights[k] == 0.0 {
+                if l.has(k) || !crate::traits::ready(l.innov, spec.requires, &needs[k]) || self.weights[k] == 0.0 {
                     continue;
                 }
                 let pressure = pressure_on(&spec.pressure, l, s, o2, o2_ratio, p);
@@ -1621,7 +1640,20 @@ impl Evolution {
                 continue;
             }
             let table = self.table();
-            let needed: Mask = table.iter().enumerate().filter(|&(k, _)| l.has(k)).fold(0, |m, (_, t)| m | t.requires);
+            // Needed: what a carried trait requires, and the only carrier of
+            // a capability a carried trait needs.
+            let needs = self.needs();
+            let mut needed: Mask = table.iter().enumerate().filter(|&(k, _)| l.has(k)).fold(0, |m, (_, t)| m | t.requires);
+            for (k, ms) in needs.iter().enumerate() {
+                if l.has(k) {
+                    for &m in ms {
+                        let have = l.innov & m;
+                        if have.count_ones() == 1 {
+                            needed |= have;
+                        }
+                    }
+                }
+            }
             let mut candidates: Vec<(usize, f64)> = Vec::new();
             for (k, spec) in table.iter().enumerate() {
                 let cost = 1.0 - table.upkeep(k, &p.trait_upkeep);
@@ -1910,7 +1942,7 @@ impl Evolution {
             let rate = p.transfer_per_myr * complex * (-split / p.transfer_distance_myr.max(1e-6)).exp_d();
             for k in 0..self.table().len() {
                 let spec = self.spec(k);
-                if novel & bit(k) == 0 || !spec.transferable || a_innov & spec.requires != spec.requires {
+                if novel & bit(k) == 0 || !spec.transferable || !crate::traits::ready(a_innov, spec.requires, &self.needs()[k]) {
                     continue;
                 }
                 let transfer_pigment = spec.transfer_pigment;

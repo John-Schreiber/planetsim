@@ -443,6 +443,11 @@ pub struct TraitSpec {
     pub phrase: String,
     /// Traits needed first.
     pub requires: Mask,
+    /// Capabilities it provides (`TAGS`), so other traits' needs can be met
+    /// by any trait that has them: tentacles serve tool use as well as hands.
+    pub provides: Vec<String>,
+    /// Capabilities it needs: each met by any trait providing it.
+    pub needs: Vec<String>,
     /// Capacity multiplier paid for carrying it (default for the knob).
     pub upkeep: f64,
     /// Relative chance it appears under a given pressure (default for the
@@ -472,7 +477,7 @@ pub struct TraitSpec {
 /// A world's table: the authored rows, then the world's generated ones.
 #[derive(Clone, Copy)]
 pub struct Table<'a> {
-    pub authored: &'static [TraitSpec],
+    pub authored: &'a [TraitSpec],
     pub extra: &'a [TraitSpec],
 }
 
@@ -675,6 +680,10 @@ pub struct TraitRow {
     pub phrase: String,
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub provides: Vec<String>,
+    #[serde(default)]
+    pub needs: Vec<String>,
     pub upkeep: Option<f64>,
     pub rarity: Option<f64>,
     pub transferable: Option<bool>,
@@ -887,6 +896,15 @@ pub fn resolve(row: &TraitRow, known: &[&str]) -> Result<TraitSpec, String> {
         return Err(at("upkeep must be in 0–2 and rarity in 0–100".into()));
     }
     let requires = mask(&row.requires)?;
+    for t in row.provides.iter().chain(&row.needs) {
+        if !TAGS.iter().any(|(k, _)| k == t) {
+            let all: Vec<&str> = TAGS.iter().map(|t| t.0).collect();
+            return Err(at(format!("capability `{t}` (one of {})", all.join(", "))));
+        }
+    }
+    if row.needs.iter().any(|t| row.provides.contains(t)) {
+        return Err(at("needs a capability it provides itself".into()));
+    }
     let me = known.iter().position(|x| *x == row.slug);
     if me.is_some_and(|k| requires & bit(k) != 0) {
         return Err(at("requires itself".into()));
@@ -897,6 +915,8 @@ pub fn resolve(row: &TraitRow, known: &[&str]) -> Result<TraitSpec, String> {
         note: row.note.clone(),
         phrase: row.phrase.clone(),
         requires,
+        provides: row.provides.clone(),
+        needs: row.needs.clone(),
         upkeep,
         rarity,
         transferable: row.transferable.unwrap_or(true),
@@ -936,14 +956,39 @@ pub fn parse(text: &str) -> Result<Vec<TraitSpec>, String> {
     Ok(specs)
 }
 
-/// Every row can be reached from nothing: no cycles in `requires`.
+/// Capabilities traits provide and need (`TraitSpec::provides`, `needs`):
+/// what a trait physically depends on, met by whichever trait has it, so
+/// prerequisites follow sense rather than Earth's order.
+pub const TAGS: &[(&str, &str)] = &[
+    ("manipulator", "something to hold and shape things with: hands, tentacles, claws, a prehensile lip"),
+    ("skeleton", "a frame that bears weight and anchors muscle: mineral, internal, external or fluid"),
+    ("sensor", "a sense that finds things at a distance: eyes, sonar, electric or chemical"),
+    ("lung", "a way to breathe air"),
+    ("covering", "a warm covering: fur, feathers, fat"),
+];
+
+/// For each trait, one mask per capability it needs: the traits providing it.
+pub fn need_masks(t: &Table) -> Vec<Vec<Mask>> {
+    let providers = |tag: &str| t.iter().enumerate().filter(|(_, s)| s.provides.iter().any(|p| p == tag)).fold(0, |m, (k, _)| m | bit(k));
+    t.iter().map(|s| s.needs.iter().map(|n| providers(n)).collect()).collect()
+}
+
+/// Whether a lineage carrying `innov` can gain a trait: all its required
+/// traits, and something for each capability it needs.
+pub fn ready(innov: Mask, requires: Mask, needs: &[Mask]) -> bool {
+    innov & requires == requires && needs.iter().all(|&m| innov & m != 0)
+}
+
+/// Every row can be reached from nothing: no cycles in `requires`, and
+/// every capability needed is provided by a reachable row.
 pub fn check_reachable(specs: &[TraitSpec]) -> Result<(), String> {
     let all: Mask = if specs.len() >= MAX_TRAITS { Mask::MAX } else { bit(specs.len()) - 1 };
+    let needs = need_masks(&Table { authored: specs, extra: &[] });
     let mut reachable: Mask = 0;
     loop {
         let before = reachable;
         for (k, s) in specs.iter().enumerate() {
-            if reachable & s.requires == s.requires {
+            if ready(reachable, s.requires, &needs[k]) {
                 reachable |= bit(k);
             }
         }
@@ -952,7 +997,7 @@ pub fn check_reachable(specs: &[TraitSpec]) -> Result<(), String> {
         }
     }
     let stuck: Vec<&str> = specs.iter().enumerate().filter(|(k, _)| (all & !reachable) & bit(*k) != 0).map(|(_, s)| s.slug.as_str()).collect();
-    if stuck.is_empty() { Ok(()) } else { Err(format!("can never be reached (a cycle in requires): {}", stuck.join(", "))) }
+    if stuck.is_empty() { Ok(()) } else { Err(format!("can never be reached (a cycle in requires, or a capability nothing provides): {}", stuck.join(", "))) }
 }
 
 /// The shipped traits (`data/traits.toml`), parsed once.
@@ -1003,6 +1048,8 @@ pub struct WorldAtBirth {
 pub struct TraitName {
     pub slug: String,
     pub name: String,
+    /// Capabilities it provides (`TAGS`).
+    pub provides: Vec<String>,
 }
 
 /// What a generated trait gives, for its price: the helpful size of each

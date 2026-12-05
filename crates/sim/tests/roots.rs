@@ -23,7 +23,12 @@ const DATA: &str = include_str!("../data/roots.toml");
 /// Updated on branch `life` (2026-12-04): 57 traits appended to traits.toml,
 /// so the loop draws wider trait sets and the new traits' themes steer
 /// names. With the first 24 alone the old value still held.
-const FINGERPRINT: u64 = 0xc43a_aa44_e5b8_eae4;
+/// Updated again (2026-12-04): five body-plan traits appended (radial body,
+/// sessile life, tentacles, grasping hands, opposable thumbs).
+/// Updated again (2026-12-05): plumage appended, capability tags (provides
+/// and needs) and loosened Earth-order prerequisites change which traits a
+/// lineage can gain, so names change.
+const FINGERPRINT: u64 = 0xbf01_07d8_831e_bf3c;
 
 fn fnv(h: &mut u64, s: &str) {
     for b in s.bytes().chain([0u8]) {

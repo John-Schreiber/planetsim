@@ -1,0 +1,721 @@
+# Body plans and trait marks: what a specimen plate draws (`sim::bodies`,
+# `sim::plate`). Plates only: the simulation never reads this file.
+#
+# [[plan]] — when a drawing frame is used, and how.
+#   slug, name   key, and what the field guide calls it ("sea lily").
+#   note         one sentence (optional).
+#   kind         "microbe" | "producer" | "animal" (from multicellularity
+#                and energy: photo is a producer, the rest animals).
+#   frame        a drawing routine in plate.rs; its parameters and bounds
+#                are listed in bodies.rs (FRAMES), e.g.
+#                  microbe: cells, filaments, spirals, colony, diatoms,
+#                           coccoliths
+#                  producer: branching, palm, conifer, rosette, grass, kelp,
+#                           cushion, column, fern
+#                  animal: chain, worm, radial, shell, bell, stalk, vase,
+#                           fish, ray, quadruped, biped, cephalopod,
+#                           serpent, arthropod
+#   habitat      "sea" | "land"; some frames require one.
+#   requires     trait slugs it needs, all of them.
+#   any          trait slugs, at least one of which it needs.
+#   lacks        trait slugs that rule it out.
+#   form         body-form axes a..d (−1.5..1.5): { b = [-1.5, -0.3] }.
+#   weight       how strongly it is preferred among the plans a lineage
+#                fits (default 1). One plan is chosen per genus.
+#   params       frame parameters as [lo, hi], inside the frame's bounds;
+#                each genus draws its own value. Unlisted: full bounds.
+#   marks        marks every lineage with this plan gets.
+#
+# [[mark]] — a trait's mark on whatever frame is drawn.
+#   trait, mark  the trait slug and the mark (bodies.rs, MARKS).
+#   kinds        only on these kinds (default: any).
+#   with         other traits it also needs (default: none).
+#   replaces     marks it takes the place of (feathers replace fur).
+#   (feathers on a flier draw feathered wings; without flight, a feathered
+#   body, crest and tail fan.)
+#
+# A world adds its own plans and marks from rules/bodies.luau, after these.
+
+# ------------------------------------------------------------ microbes
+
+[[plan]]
+slug = "loose_cells"
+name = "loose cells"
+kind = "microbe"
+frame = "cells"
+weight = 2.0
+
+[[plan]]
+slug = "threads"
+name = "threads of cells"
+kind = "microbe"
+frame = "filaments"
+
+[[plan]]
+slug = "corkscrews"
+name = "corkscrew cells"
+kind = "microbe"
+frame = "spirals"
+lacks = ["photosynthesis"]
+weight = 0.7
+
+[[plan]]
+slug = "cell_balls"
+name = "colonial balls"
+kind = "microbe"
+frame = "colony"
+requires = ["photosynthesis"]
+weight = 0.8
+
+[[plan]]
+slug = "glass_boxes"
+name = "glass-shelled cells"
+kind = "microbe"
+frame = "diatoms"
+requires = ["silica_shells"]
+weight = 6.0
+
+[[plan]]
+slug = "chalk_armour"
+name = "chalk-plated cells"
+kind = "microbe"
+frame = "coccoliths"
+requires = ["chalk_plates"]
+weight = 6.0
+
+# ------------------------------------------------------------ producers
+
+[[plan]]
+slug = "branching"
+name = "branching body"
+kind = "producer"
+frame = "branching"
+
+[[plan]]
+slug = "shrub"
+name = "shrub"
+kind = "producer"
+frame = "branching"
+habitat = "land"
+requires = ["lignin"]
+params = { depth = [0.0, 0.3], spread = [0.05, 0.1] }
+weight = 0.8
+
+[[plan]]
+slug = "palm"
+name = "crowned stem"
+kind = "producer"
+frame = "palm"
+habitat = "land"
+requires = ["lignin"]
+lacks = ["needles"]
+form = { a = [0.0, 1.5] }
+weight = 1.2
+
+[[plan]]
+slug = "conifer"
+name = "spire of needles"
+kind = "producer"
+frame = "conifer"
+habitat = "land"
+requires = ["needles"]
+weight = 5.0
+
+[[plan]]
+slug = "rosette"
+name = "rosette"
+kind = "producer"
+frame = "rosette"
+habitat = "land"
+lacks = ["lignin"]
+weight = 1.2
+
+[[plan]]
+slug = "sea_lettuce"
+name = "sea lettuce"
+kind = "producer"
+frame = "rosette"
+habitat = "sea"
+lacks = ["kelp", "sea_grass"]
+params = { width = [0.4, 0.5] }
+weight = 0.7
+
+[[plan]]
+slug = "grass"
+name = "tufted grass"
+kind = "producer"
+frame = "grass"
+habitat = "land"
+requires = ["grass"]
+weight = 6.0
+
+[[plan]]
+slug = "sea_meadow"
+name = "sea meadow"
+kind = "producer"
+frame = "grass"
+habitat = "sea"
+requires = ["sea_grass"]
+weight = 6.0
+
+[[plan]]
+slug = "kelp"
+name = "kelp forest"
+kind = "producer"
+frame = "kelp"
+habitat = "sea"
+requires = ["kelp"]
+weight = 6.0
+
+[[plan]]
+slug = "moss"
+name = "moss cushion"
+kind = "producer"
+frame = "cushion"
+habitat = "land"
+lacks = ["roots", "lignin"]
+weight = 2.0
+
+[[plan]]
+slug = "cactus"
+name = "water column"
+kind = "producer"
+frame = "column"
+habitat = "land"
+requires = ["succulence"]
+weight = 5.0
+
+[[plan]]
+slug = "fern"
+name = "fern"
+kind = "producer"
+frame = "fern"
+habitat = "land"
+requires = ["spores"]
+lacks = ["flowers"]
+params = { trunk = [0.0, 0.05] }
+weight = 1.5
+
+[[plan]]
+slug = "tree_fern"
+name = "tree fern"
+kind = "producer"
+frame = "fern"
+habitat = "land"
+requires = ["spores", "lignin"]
+lacks = ["flowers"]
+params = { trunk = [0.2, 0.35] }
+weight = 1.0
+
+[[plan]]
+slug = "sea_fan"
+name = "sea fronds"
+kind = "producer"
+frame = "fern"
+habitat = "sea"
+lacks = ["kelp", "sea_grass"]
+params = { trunk = [0.0, 0.1] }
+weight = 0.8
+
+# ------------------------------------------------------------ animals
+
+[[plan]]
+slug = "crawler"
+name = "segmented crawler"
+kind = "animal"
+frame = "chain"
+
+[[plan]]
+slug = "velvet_walker"
+name = "many-legged crawler"
+note = "Soft-bodied, on many short legs."
+kind = "animal"
+frame = "arthropod"
+lacks = ["exoskeleton", "endoskeleton", "hard_parts"]
+params = { girth = [0.085, 0.11], antennae = [0.2, 0.3] }
+weight = 1.0
+
+[[plan]]
+slug = "ribbon"
+name = "ribbon worm"
+kind = "animal"
+frame = "worm"
+lacks = ["endoskeleton", "exoskeleton", "flight"]
+params = { wave = [0.04, 0.07] }
+weight = 0.7
+
+[[plan]]
+slug = "worm"
+name = "worm"
+kind = "animal"
+frame = "worm"
+any = ["burrowing", "parasitism"]
+lacks = ["flight", "endoskeleton"]
+weight = 4.0
+
+[[plan]]
+slug = "star"
+name = "star"
+kind = "animal"
+frame = "radial"
+habitat = "sea"
+lacks = ["flight", "burrowing", "endoskeleton"]
+form = { b = [-1.5, -0.3] }
+weight = 1.0
+
+[[plan]]
+slug = "radial_star"
+name = "many-armed star"
+kind = "animal"
+frame = "radial"
+requires = ["radial_body"]
+lacks = ["sessile"]
+weight = 4.0
+
+[[plan]]
+slug = "snail"
+name = "coiled shell"
+kind = "animal"
+frame = "shell"
+requires = ["hard_parts"]
+lacks = ["flight", "endoskeleton", "exoskeleton"]
+form = { a = [0.0, 1.5] }
+weight = 1.5
+
+[[plan]]
+slug = "land_snail"
+name = "land snail"
+kind = "animal"
+frame = "shell"
+habitat = "land"
+requires = ["hard_parts"]
+lacks = ["flight", "endoskeleton", "exoskeleton"]
+params = { foot = [0.7, 1.0] }
+weight = 2.0
+
+[[plan]]
+slug = "jelly"
+name = "drifting bell"
+kind = "animal"
+frame = "bell"
+habitat = "sea"
+lacks = ["hard_parts", "sessile"]
+weight = 1.0
+
+[[plan]]
+slug = "stinging_bell"
+name = "stinging bell"
+kind = "animal"
+frame = "bell"
+habitat = "sea"
+any = ["radial_body", "tentacles"]
+lacks = ["hard_parts", "sessile", "endoskeleton"]
+params = { tentacles = [9.0, 14.0], length = [0.4, 0.55] }
+weight = 3.0
+
+[[plan]]
+slug = "sponge"
+name = "sponge"
+kind = "animal"
+frame = "vase"
+habitat = "sea"
+lacks = ["eyes", "endoskeleton", "exoskeleton"]
+weight = 0.8
+
+[[plan]]
+slug = "filter_vase"
+name = "filtering vase"
+kind = "animal"
+frame = "vase"
+habitat = "sea"
+any = ["filter_feeding", "sessile"]
+lacks = ["endoskeleton", "radial_body"]
+weight = 2.0
+
+[[plan]]
+slug = "sea_lily"
+name = "sea lily"
+kind = "animal"
+frame = "stalk"
+habitat = "sea"
+requires = ["sessile"]
+params = { feathery = [0.6, 1.0] }
+weight = 4.0
+
+[[plan]]
+slug = "polyp"
+name = "polyp"
+kind = "animal"
+frame = "stalk"
+habitat = "sea"
+any = ["sessile", "reef_building", "photosymbiosis"]
+lacks = ["endoskeleton"]
+params = { feathery = [0.0, 0.3], height = [0.3, 0.4] }
+weight = 3.0
+
+[[plan]]
+slug = "fish"
+name = "finned swimmer"
+kind = "animal"
+frame = "fish"
+habitat = "sea"
+requires = ["endoskeleton"]
+lacks = ["lungs"]
+weight = 5.0
+
+[[plan]]
+slug = "lunged_swimmer"
+name = "air-breathing swimmer"
+kind = "animal"
+frame = "fish"
+habitat = "sea"
+requires = ["endoskeleton", "lungs"]
+params = { depth = [0.25, 0.35], fork = [0.0, 0.3] }
+weight = 3.0
+
+[[plan]]
+slug = "ray"
+name = "ray"
+kind = "animal"
+frame = "ray"
+habitat = "sea"
+requires = ["endoskeleton"]
+weight = 1.2
+
+[[plan]]
+slug = "squid"
+name = "many-armed swimmer"
+kind = "animal"
+frame = "cephalopod"
+habitat = "sea"
+any = ["tentacles", "eyes"]
+lacks = ["endoskeleton", "exoskeleton", "sessile"]
+weight = 2.0
+
+[[plan]]
+slug = "arthropod"
+name = "jointed walker"
+kind = "animal"
+frame = "arthropod"
+requires = ["exoskeleton"]
+weight = 5.0
+
+[[plan]]
+slug = "four_legs"
+name = "four-legged walker"
+kind = "animal"
+frame = "quadruped"
+habitat = "land"
+requires = ["endoskeleton"]
+weight = 5.0
+
+[[plan]]
+slug = "long_neck"
+name = "long-necked browser"
+kind = "animal"
+frame = "quadruped"
+habitat = "land"
+requires = ["endoskeleton", "grinding_teeth"]
+params = { neck = [0.4, 0.6], legs = [1.1, 1.6] }
+weight = 2.0
+
+[[plan]]
+slug = "two_legs"
+name = "two-legged runner"
+kind = "animal"
+frame = "biped"
+habitat = "land"
+requires = ["endoskeleton"]
+params = { lean = [0.4, 0.7] }
+weight = 1.5
+
+[[plan]]
+slug = "upright"
+name = "upright walker"
+kind = "animal"
+frame = "biped"
+habitat = "land"
+requires = ["endoskeleton"]
+any = ["grasping_hands", "tool_use"]
+params = { lean = [0.0, 0.2] }
+weight = 8.0
+
+[[plan]]
+slug = "bird"
+name = "feathered flier"
+kind = "animal"
+frame = "biped"
+habitat = "land"
+requires = ["endoskeleton", "flight", "plumage"]
+params = { lean = [0.45, 0.7], height = [0.45, 0.5], arm = [0.6, 0.8] }
+weight = 10.0
+
+[[plan]]
+slug = "feathered_runner"
+name = "feathered runner"
+kind = "animal"
+frame = "biped"
+habitat = "land"
+requires = ["endoskeleton", "plumage"]
+lacks = ["flight"]
+params = { lean = [0.35, 0.7] }
+weight = 6.0
+
+[[plan]]
+slug = "plumed_walker"
+name = "plumed walker"
+kind = "animal"
+frame = "quadruped"
+requires = ["plumage"]
+lacks = ["flight"]
+weight = 2.0
+
+[[plan]]
+slug = "serpent"
+name = "serpent"
+kind = "animal"
+frame = "serpent"
+requires = ["endoskeleton"]
+lacks = ["flight", "grasping_hands"]
+weight = 0.8
+
+[[plan]]
+slug = "eel"
+name = "eel"
+kind = "animal"
+frame = "serpent"
+habitat = "sea"
+requires = ["endoskeleton"]
+params = { waves = [1.0, 1.5] }
+weight = 0.6
+
+# ------------------------------------------------------------ marks
+
+# Animals.
+[[mark]]
+trait = "eyes"
+mark = "eyes"
+[[mark]]
+trait = "nocturnality"
+mark = "big_eyes"
+kinds = ["animal"]
+[[mark]]
+trait = "insulation"
+mark = "fur"
+kinds = ["animal"]
+[[mark]]
+trait = "plumage"
+mark = "feathers"
+kinds = ["animal"]
+replaces = ["fur"]
+[[mark]]
+trait = "exoskeleton"
+mark = "armour"
+kinds = ["animal"]
+[[mark]]
+trait = "endoskeleton"
+mark = "backbone"
+kinds = ["animal"]
+[[mark]]
+trait = "hard_parts"
+mark = "spines"
+kinds = ["animal"]
+[[mark]]
+trait = "camouflage"
+mark = "mottle"
+[[mark]]
+trait = "mimicry"
+mark = "eyespots"
+kinds = ["animal"]
+[[mark]]
+trait = "bioluminescence"
+mark = "glow"
+[[mark]]
+trait = "echolocation"
+mark = "ears"
+kinds = ["animal"]
+[[mark]]
+trait = "tentacles"
+mark = "tentacles"
+kinds = ["animal"]
+[[mark]]
+trait = "venom"
+mark = "stinger"
+kinds = ["animal"]
+[[mark]]
+trait = "grasping_hands"
+mark = "hands"
+kinds = ["animal"]
+[[mark]]
+trait = "opposable_thumbs"
+mark = "thumbs"
+kinds = ["animal"]
+[[mark]]
+trait = "tool_use"
+mark = "tool"
+kinds = ["animal"]
+[[mark]]
+trait = "metalwork"
+mark = "blade"
+kinds = ["animal"]
+[[mark]]
+trait = "flight"
+mark = "wings"
+kinds = ["animal"]
+[[mark]]
+trait = "gliding"
+mark = "gliding"
+kinds = ["animal"]
+[[mark]]
+trait = "schooling"
+mark = "school"
+kinds = ["animal"]
+[[mark]]
+trait = "sociality"
+mark = "group"
+kinds = ["animal"]
+[[mark]]
+trait = "eusociality"
+mark = "colony"
+kinds = ["animal"]
+[[mark]]
+trait = "shelled_eggs"
+mark = "eggs"
+kinds = ["animal"]
+[[mark]]
+trait = "live_birth"
+mark = "young"
+kinds = ["animal"]
+[[mark]]
+trait = "grinding_teeth"
+mark = "teeth"
+kinds = ["animal"]
+[[mark]]
+trait = "metamorphosis"
+mark = "larva"
+kinds = ["animal"]
+[[mark]]
+trait = "parasitism"
+mark = "suckers"
+kinds = ["animal"]
+[[mark]]
+trait = "filter_feeding"
+mark = "filter"
+kinds = ["animal"]
+[[mark]]
+trait = "reef_building"
+mark = "reef"
+kinds = ["animal"]
+[[mark]]
+trait = "burrow_networks"
+mark = "burrow"
+kinds = ["animal"]
+[[mark]]
+trait = "agriculture"
+mark = "crop"
+kinds = ["animal"]
+[[mark]]
+trait = "fungus_farming"
+mark = "crop"
+kinds = ["animal"]
+[[mark]]
+trait = "writing"
+mark = "glyphs"
+kinds = ["animal"]
+[[mark]]
+trait = "fire_use"
+mark = "fire"
+kinds = ["animal"]
+
+# Producers.
+[[mark]]
+trait = "roots"
+mark = "roots"
+kinds = ["producer"]
+[[mark]]
+trait = "spores"
+mark = "spores"
+kinds = ["producer"]
+[[mark]]
+trait = "flowers"
+mark = "flowers"
+kinds = ["producer"]
+[[mark]]
+trait = "fruit"
+mark = "fruit"
+kinds = ["producer"]
+[[mark]]
+trait = "plant_toxins"
+mark = "thorns"
+kinds = ["producer"]
+[[mark]]
+trait = "carnivorous_leaves"
+mark = "trap"
+kinds = ["producer"]
+[[mark]]
+trait = "thick_bark"
+mark = "bark"
+kinds = ["producer"]
+[[mark]]
+trait = "fire_seeds"
+mark = "cones"
+kinds = ["producer"]
+[[mark]]
+trait = "needles"
+mark = "needles"
+kinds = ["producer"]
+[[mark]]
+trait = "mycorrhizae"
+mark = "hyphae"
+kinds = ["producer"]
+[[mark]]
+trait = "lichen"
+mark = "crust"
+kinds = ["producer"]
+[[mark]]
+trait = "deciduous"
+mark = "litter"
+kinds = ["producer"]
+
+# Microbes.
+[[mark]]
+trait = "gas_vesicles"
+mark = "vesicles"
+kinds = ["microbe"]
+[[mark]]
+trait = "endospores"
+mark = "endospore"
+kinds = ["microbe"]
+
+# Not Earth's: unsettling marks for traits that earn them.
+[[mark]]
+trait = "deep_diving"
+mark = "lure"
+kinds = ["animal"]
+[[mark]]
+trait = "parasitism"
+mark = "maw"
+kinds = ["animal"]
+[[mark]]
+trait = "carnivorous_leaves"
+mark = "maw"
+kinds = ["producer"]
+[[mark]]
+trait = "eyes"
+mark = "stalk_eyes"
+kinds = ["producer"]
+[[mark]]
+trait = "mimicry"
+mark = "many_eyes"
+kinds = ["animal"]
+with = ["eyes"]
+replaces = ["eyespots"]
+[[mark]]
+trait = "radial_body"
+mark = "mouths"
+kinds = ["animal"]
+with = ["tentacles"]
+[[mark]]
+trait = "photosymbiosis"
+mark = "veins"
+kinds = ["animal"]

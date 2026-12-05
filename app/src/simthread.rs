@@ -212,14 +212,14 @@ fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<Str
 }
 
 /// How many traits the rules make for a new world.
-const WORLD_TRAITS: u32 = 6;
+const WORLD_TRAITS: u32 = 16;
 
 /// Give a newly made world its own traits (`rules.traits` in
 /// rules/life.luau), once. Saves already carry theirs, so this is never
 /// called on a loaded world. Returns notes for the player.
 fn new_life(world: &mut World, rules: &rules::Rules) -> Vec<String> {
     let ctx = world.life_context(WORLD_TRAITS);
-    match rules.generate::<_, Vec<sim::traits::TraitRow>>("traits", &ctx, world.seed as u64 ^ 0x7ea1_7500) {
+    let mut notes = match rules.generate::<_, Vec<sim::traits::TraitRow>>("traits", &ctx, world.seed as u64 ^ 0x7ea1_7500) {
         Ok(None) => Vec::new(),
         Ok(Some(rows)) => {
             let mut notes = world.add_generated_traits(&rows);
@@ -229,6 +229,22 @@ fn new_life(world: &mut World, rules: &rules::Rules) -> Vec<String> {
             }
             notes
         }
+        Err(e) => vec![format!("rules: {e}")],
+    };
+    notes.extend(new_bodies(world, rules));
+    notes
+}
+
+/// How many body plans of its own a new world asks for.
+const WORLD_BODIES: u32 = 6;
+
+/// Give a newly made world its own body plans and trait marks for the
+/// plates (`rules.bodies` in rules/bodies.luau), after its traits.
+fn new_bodies(world: &mut World, rules: &rules::Rules) -> Vec<String> {
+    let ctx = world.body_context(WORLD_BODIES);
+    match rules.generate::<_, sim::bodies::WorldBodies>("bodies", &ctx, world.seed as u64 ^ 0xb0d1_e500) {
+        Ok(None) => Vec::new(),
+        Ok(Some(b)) => world.add_bodies(b),
         Err(e) => vec![format!("rules: {e}")],
     }
 }
