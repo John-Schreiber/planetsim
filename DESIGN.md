@@ -2173,6 +2173,17 @@ built* in their sections and are not repeated here.
     surface (in the globe shader or as decals), meandering below cell size,
     widening with discharge, ending at the coast, and matching the focus
     patch's own rivers where it is shown.
+22. **One source of truth for ids and tables** (owner, 2026-12-04; rule in
+    `CLAUDE.md`). Build and enforce it: (a) audit for hand-synced copies
+    — resource and buffer ids, binding indices, enum lists mirrored in
+    WGSL, Luau or scripts, index tables, names and palettes repeated in
+    docs; (b) give each one a single definition (TOML in
+    `crates/sim/data/` or `app/assets/`, or a Rust enum or const table)
+    and derive the rest through `build.rs`, load-time reading or injection
+    into shaders and scripts; (c) where two copies must stay, add a test
+    or build check that fails when they differ; (d) add a lint or CI check
+    so new hand-synced copies are caught. Overlaps the data-tables plan
+    (`docs/data-tables.md`).
 
 ### Open decisions (for the owner)
 
