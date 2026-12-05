@@ -124,6 +124,8 @@ pub(crate) struct Pointer {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
+    hint_strip: bool,
+    section: Vec<SectionTitle>,
     camera: CameraFeel,
     #[serde(default)]
     pointer: Vec<Pointer>,
@@ -158,6 +160,18 @@ pub(crate) struct Controls {
     #[allow(dead_code)]
     pointers: Vec<Pointer>,
     nudges: Vec<KnobNudge>,
+    /// (section id, title), in sheet order.
+    sections: Vec<(String, String)>,
+    /// Show the one-line hint strip (`help_line`) along the bottom.
+    pub(crate) hint_strip: bool,
+}
+
+/// A section's title, for the key sheet.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SectionTitle {
+    id: String,
+    title: String,
 }
 
 macro_rules! key_names {
@@ -278,7 +292,17 @@ fn parse(text: &str) -> Result<Controls, String> {
     if let Some(p) = file.pointer.iter().find(|p| !rows.iter().any(|r| r.section == p.section)) {
         return Err(format!("pointer {:?}: no key row is in section {:?}", p.input, p.section));
     }
-    Ok(Controls { camera: file.camera, rows, pointers: file.pointer, nudges })
+    let mut sections = Vec::new();
+    for s in file.section {
+        if !rows.iter().any(|r| r.section == s.id) {
+            return Err(format!("section {:?}: no row is in it", s.id));
+        }
+        sections.push((s.id, s.title));
+    }
+    if let Some(r) = rows.iter().find(|r| !sections.iter().any(|(id, _)| *id == r.section)) {
+        return Err(format!("section {:?} has no title (add a [[section]])", r.section));
+    }
+    Ok(Controls { camera: file.camera, rows, pointers: file.pointer, nudges, sections, hint_strip: file.hint_strip })
 }
 
 /// The shipped controls.
@@ -350,6 +374,20 @@ pub(crate) fn shift(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || NOW.lock().unwrap().iter().any(|(_, s)| *s)
 }
 
+/// The key sheet (H): per section (title, then rows of keys and what they
+/// do), mouse inputs first, then every action that has a key.
+pub(crate) fn sheet() -> Vec<(String, Vec<(String, String)>)> {
+    let c = controls();
+    c.sections
+        .iter()
+        .map(|(id, title)| {
+            let mut rows: Vec<(String, String)> = c.pointers.iter().filter(|p| p.section == *id).map(|p| (p.input.clone(), p.label.clone())).collect();
+            rows.extend(c.rows.iter().filter(|r| r.section == *id && !r.names.is_empty()).map(|r| (r.names.join(" / "), r.label.clone())));
+            (title.clone(), rows)
+        })
+        .collect()
+}
+
 /// The knob actions, in table order: the knobs panel and the knob keys.
 pub(crate) fn knob_nudges() -> &'static [KnobNudge] {
     &controls().nudges
@@ -385,7 +423,8 @@ fn join_keys(names: &[String]) -> String {
     names.join(" ")
 }
 
-/// The help bar: (keys, what) per help group, in table order.
+/// The hint strip (`hint_strip`): (keys, what) per help group, in table
+/// order.
 pub(crate) fn help_line() -> Vec<(String, String)> {
     let mut out: Vec<(Vec<String>, String)> = Vec::new();
     for r in &controls().rows {
@@ -497,6 +536,8 @@ mod tests {
         let nudge = ok.replace("nudge = \"+3\"", "nudge = \"3\"");
         assert!(parse(&nudge).unwrap_err().contains("is not"));
         assert_eq!(knob_nudges().len(), 9);
+        let untitled = ok.replace("id = \"files\"", "id = \"filez\"");
+        assert!(parse(&untitled).unwrap_err().contains("no row is in it"));
         // A README missing a section's block, or with a block for no section.
         assert!(readme_with_tables(controls(), "no tables").unwrap_err().contains("no <!-- keys:"));
         let stray = "<!-- keys: nowhere -->\n<!-- end keys -->";
