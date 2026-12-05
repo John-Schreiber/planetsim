@@ -28,6 +28,7 @@
 - [4K frame](frame-4k.md)
 - [Frame bench](bench-frame.md)
 - [Performance baseline](perf-baseline.md)
+- [Starting biospheres](biospheres.md)
 - [Units as types](units-as-types-status.md)
 - [Tectonic landforms status](landforms-status.md)
 - [Vegetation status](vegetation-status.md)
