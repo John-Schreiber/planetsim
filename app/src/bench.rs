@@ -291,7 +291,7 @@ pub(crate) fn run(
     }
     // Hold the camera on the view (a pan turns it steadily).
     orbit.spin = false;
-    orbit.resetting = false;
+    orbit.flying = None;
     orbit.target_altitude = view.altitude;
     orbit.altitude = view.altitude;
     if view.pan != 0.0 {

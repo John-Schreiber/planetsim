@@ -11,6 +11,11 @@
 //!   back and right along the ground in the direction the view faces, at a
 //!   speed that follows altitude. **PageUp/PageDown** climb and descend.
 //! - **Home view** (Z, Home) eases back to north up, level, whole globe.
+//! - **Focus** (C) flies to the inspected place; **views** (Ctrl+1–4) fly
+//!   to a bookmarked view, and Shift+Ctrl+1–4 store the current one (for
+//!   this session); **roll** (Ctrl+Q, Ctrl+F: the Q and E positions) tilts
+//!   the horizon. All flights ease (`Orbit::flying`); any drag, scroll or
+//!   move key takes the camera back.
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
@@ -28,8 +33,11 @@ pub(crate) struct Orbit {
     pub(crate) altitude: f32,
     pub(crate) target_altitude: f32,
     pub(crate) spin: bool,
-    /// Easing back to the home view (Z or Home); any drag or scroll cancels.
-    pub(crate) resetting: bool,
+    /// A view the camera is easing to (home, focus, a bookmark); any drag,
+    /// scroll or move key cancels.
+    pub(crate) flying: Option<View>,
+    /// Turn of the horizon about the line of sight, radians.
+    pub(crate) roll: f32,
     /// Which way the view faces along the ground, radians clockwise from
     /// north (0: north up, as the globe view always was).
     pub(crate) heading: f32,
@@ -85,11 +93,135 @@ const FLING_FOLLOW: f32 = 18.0;
 const ZOOM_EASE: f32 = 4.0;
 const HOME_EASE: f32 = 3.0;
 
+/// Where the camera is over the globe and which way it looks: what a
+/// flight eases to and a bookmark keeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct View {
+    pub(crate) yaw: f32,
+    pub(crate) pitch: f32,
+    pub(crate) altitude: f32,
+    pub(crate) heading: f32,
+    pub(crate) look_pitch: f32,
+    pub(crate) roll: f32,
+}
+
+/// 0 at globe view, 1 close to the surface.
+fn closeness_at(altitude: f32) -> f32 {
+    let t = (GLOBE_ALTITUDE / altitude).ln() / (GLOBE_ALTITUDE / CLOSE_ALTITUDE).ln();
+    t.clamp(0.0, 1.0)
+}
+
+/// The automatic tilt toward the horizon at this altitude, radians.
+fn auto_tilt(altitude: f32) -> f32 {
+    1.2 * closeness_at(altitude).powf(1.5)
+}
+
+/// An angle in −π..π.
+fn wrap(a: f32) -> f32 {
+    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// Yaw and pitch that put the camera over this (Bevy) direction.
+fn yaw_pitch(d: Vec3) -> (f32, f32) {
+    (d.x.atan2(d.z), d.y.clamp(-1.0, 1.0).asin().clamp(-1.55, 1.55))
+}
+
+/// The camera's frame over (yaw, pitch): outward, north and east.
+fn frame(yaw: f32, pitch: f32) -> (Vec3, Vec3, Vec3) {
+    let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch);
+    let (out, north) = (rot * Vec3::Z, rot * Vec3::Y);
+    (out, north, north.cross(out))
+}
+
+/// A view from `altitude` facing along `heading` with the ground at `dir`
+/// (a Bevy direction) in the middle of the screen. The view looks ahead by
+/// the automatic tilt, so the camera stands back from the place by the
+/// angle (at the globe's centre) where its line of sight meets the ground.
+/// Heading is measured where the camera stands, so a few passes settle it.
+pub(crate) fn view_of(dir: Vec3, altitude: f32, heading: f32) -> View {
+    let tilt = auto_tilt(altitude);
+    let r = 1.0 + altitude;
+    let (st, ct) = tilt.sin_cos();
+    let t = r * ct - (1.0 - r * r * st * st).max(0.0).sqrt();
+    let back = (t * st).atan2(r - t * ct);
+    let mut cam = dir;
+    for _ in 0..4 {
+        let (yaw, pitch) = yaw_pitch(cam);
+        let (_, north, east) = frame(yaw, pitch);
+        let ahead = north * heading.cos() + east * heading.sin();
+        let along = (ahead - dir * ahead.dot(dir)).normalize_or_zero();
+        cam = (dir * back.cos() - along * back.sin()).normalize();
+    }
+    let (yaw, pitch) = yaw_pitch(cam);
+    View { yaw, pitch, altitude, heading, look_pitch: 0.0, roll: 0.0 }
+}
+
 impl Orbit {
     /// 0 at globe view, 1 close to the surface.
     fn closeness(&self) -> f32 {
-        let t = (GLOBE_ALTITUDE / self.altitude).ln() / (GLOBE_ALTITUDE / CLOSE_ALTITUDE).ln();
-        t.clamp(0.0, 1.0)
+        closeness_at(self.altitude)
+    }
+
+    /// The current view (at the altitude the zoom is heading for).
+    pub(crate) fn view(&self) -> View {
+        View {
+            yaw: self.yaw,
+            pitch: self.pitch,
+            altitude: self.target_altitude,
+            heading: self.heading,
+            look_pitch: self.look_pitch,
+            roll: self.roll,
+        }
+    }
+
+    /// North up, level, the whole globe, over the longitude you are at.
+    pub(crate) fn home(&self) -> View {
+        View { yaw: self.yaw, pitch: HOME_PITCH, altitude: HOME_ALTITUDE, heading: 0.0, look_pitch: 0.0, roll: 0.0 }
+    }
+}
+
+/// Focus, bookmarked views and roll (DESIGN item 25). Runs before
+/// `orbit_camera`, which eases toward `Orbit::flying`.
+pub(crate) fn camera_keys(
+    mut orbit: ResMut<Orbit>,
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    inspecting: Res<crate::inspect::Inspecting>,
+    link: Res<crate::simthread::Link>,
+    mut views: Local<[Option<View>; 4]>,
+) {
+    use crate::keys::{Action as A, held, just, key_label, shift};
+    let feel = crate::keys::camera();
+    let notice = |m: String| {
+        let _ = link.tx.send(crate::simthread::Command::Notice(m));
+    };
+    let roll = held(A::RollRight, &keys) as i32 - held(A::RollLeft, &keys) as i32;
+    if roll != 0 {
+        orbit.flying = None;
+        orbit.roll = wrap(orbit.roll + roll as f32 * feel.roll_rate * time.delta_secs());
+    }
+    if just(A::Focus, &keys) {
+        match inspecting.0 {
+            Some(dir) => {
+                let altitude = orbit.target_altitude.min(feel.focus_altitude);
+                let heading = orbit.heading;
+                orbit.flying = Some(view_of(dir, altitude, heading));
+            }
+            None => notice(format!("Click a place first; {} then flies to it", key_label(A::Focus))),
+        }
+    }
+    for (i, a) in [A::View1, A::View2, A::View3, A::View4].into_iter().enumerate() {
+        if !just(a, &keys) {
+            continue;
+        }
+        if shift(&keys) {
+            views[i] = Some(orbit.view());
+            notice(format!("View {} stored ({} goes back to it)", i + 1, key_label(a)));
+        } else if let Some(v) = views[i] {
+            orbit.flying = Some(v);
+        } else {
+            notice(format!("No view {} yet: Shift+{} stores one", i + 1, key_label(a)));
+        }
     }
 }
 
@@ -167,18 +299,22 @@ pub(crate) fn orbit_camera(
     );
     let climb = held(A::AltitudeUp, &keys) as i32 - held(A::AltitudeDown, &keys) as i32;
     if dragging || looking || wheel != 0.0 || walk != Vec2::ZERO || climb != 0 {
-        orbit.resetting = false;
+        orbit.flying = None;
     }
-    if orbit.resetting {
+    if let Some(v) = orbit.flying {
+        // Ease every part of the view toward the target, angles the short
+        // way round; the zoom eases on its own below.
         *fling = Vec2::ZERO;
         let ease = 1.0 - (-dt * HOME_EASE).exp();
-        orbit.pitch += (HOME_PITCH - orbit.pitch) * ease;
-        // North up and level again, the short way round.
-        let h = (orbit.heading + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-        orbit.heading = h * (1.0 - ease);
-        orbit.look_pitch *= 1.0 - ease;
-        if (orbit.pitch - HOME_PITCH).abs() < 1e-3 && (orbit.altitude / HOME_ALTITUDE - 1.0).abs() < 1e-3 && orbit.heading.abs() < 1e-3 {
-            orbit.resetting = false;
+        let d = [wrap(v.yaw - orbit.yaw), v.pitch - orbit.pitch, wrap(v.heading - orbit.heading), v.look_pitch - orbit.look_pitch, wrap(v.roll - orbit.roll)];
+        orbit.yaw += d[0] * ease;
+        orbit.pitch += d[1] * ease;
+        orbit.heading += d[2] * ease;
+        orbit.look_pitch += d[3] * ease;
+        orbit.roll += d[4] * ease;
+        orbit.target_altitude = v.altitude;
+        if d.iter().all(|x| x.abs() < 1e-3) && (orbit.altitude / v.altitude - 1.0).abs() < 1e-3 {
+            orbit.flying = None;
         }
     }
     // Near the ground, left drag looks around instead of orbiting.
@@ -216,7 +352,7 @@ pub(crate) fn orbit_camera(
         orbit.yaw += fling.x * dt;
         orbit.pitch = (orbit.pitch + fling.y * dt).clamp(-1.55, 1.55);
         *fling *= (-dt * FLING_DECAY).exp();
-    } else if orbit.spin && !map.on {
+    } else if orbit.spin && !map.on && orbit.flying.is_none() {
         orbit.yaw += dt * 0.05 * orbit.altitude.min(1.0);
     }
     if wheel != 0.0 {
@@ -245,9 +381,9 @@ pub(crate) fn orbit_camera(
     // the player looks; it faces along the heading.
     let east = north.cross(out);
     let ahead = north * orbit.heading.cos() + east * orbit.heading.sin();
-    let tilt = (1.2 * orbit.closeness().powf(1.5) + orbit.look_pitch).clamp(0.0, 1.55);
+    let tilt = (auto_tilt(orbit.altitude) + orbit.look_pitch).clamp(0.0, 1.55);
     let look = -out * tilt.cos() + ahead * tilt.sin();
-    let up = ahead * tilt.cos() + out * tilt.sin();
+    let up = Quat::from_axis_angle(look, orbit.roll) * (ahead * tilt.cos() + out * tilt.sin());
     if let Ok((mut t, mut projection)) = camera.single_mut() {
         let globe_view = Transform::from_translation(eye).looking_to(look, up);
         *t = if map.t > 0.0 {
@@ -360,5 +496,35 @@ pub(crate) fn advance_day(mut day: ResMut<DayNight>, time: Res<Time>, mut ambien
     if ambient.brightness != brightness {
         ambient.brightness = brightness;
         ambient.color = color;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the middle of the screen meets the globe for a view (ignoring
+    /// relief), as `orbit_camera` places the camera.
+    fn centre(v: &View) -> Vec3 {
+        let (out, north, east) = frame(v.yaw, v.pitch);
+        let ahead = north * v.heading.cos() + east * v.heading.sin();
+        let tilt = (auto_tilt(v.altitude) + v.look_pitch).clamp(0.0, 1.55);
+        let look = -out * tilt.cos() + ahead * tilt.sin();
+        let eye = out * (1.0 + v.altitude);
+        // Nearest hit of eye + t·look on the unit sphere.
+        let b = eye.dot(look);
+        let t = -b - (b * b - eye.length_squared() + 1.0).sqrt();
+        (eye + look * t).normalize()
+    }
+
+    #[test]
+    fn focus_puts_the_place_mid_screen() {
+        let dir = Vec3::new(0.3, 0.5, 0.8).normalize();
+        for (altitude, heading) in [(2.5, 0.0), (0.15, 0.0), (0.15, 2.0), (0.02, -1.0)] {
+            let v = view_of(dir, altitude, heading);
+            let off = centre(&v).angle_between(dir);
+            // Within a few percent of the ground the screen spans.
+            assert!(off < 0.03 * altitude.min(1.0) + 1e-3, "altitude {altitude} heading {heading}: {off} rad off");
+        }
     }
 }

@@ -3,6 +3,14 @@
 What changed for someone playing or working on planetsim, newest first.
 Commit messages carry the detail; design and plans are in `docs/`.
 
+## 2026-12-05 (branch `ui-shell`)
+
+- **Fly to places** (6e): C flies the camera to the place you clicked.
+  Shift+Ctrl+1–4 store the view, Ctrl+1–4 fly back to it (for this
+  session). Ctrl+Q and Ctrl+F roll the horizon. Z/Home levels it again.
+- The README's key tables are generated from `app/assets/controls.toml`
+  and checked by a test.
+
 ## 2026-12-05 (branch `scenario-menu`)
 
 - **Walk the ground** (6e): W A R S (key positions, so Colemak's WASD)

@@ -30,6 +30,10 @@
 #   altitude_rate     PageUp/PageDown zoom rate, e-folds per second
 #   mouselook_from    closeness (0 globe view, 1 ground) where left drag
 #                     starts turning into looking around; full at 1
+#   roll_rate         roll keys, radians per second
+#   focus_altitude    focus flies down to this altitude (planet radii;
+#                     0.15 is about 950 km on an Earth-sized world), or
+#                     stays lower if the camera already is
 
 [camera]
 look_sensitivity = 0.004
@@ -37,6 +41,8 @@ invert_y = false
 move_speed = 0.8
 altitude_rate = 1.5
 mouselook_from = 0.6
+roll_rate = 0.8
+focus_altitude = 0.15
 
 [[pointer]]
 input = "left drag"
@@ -119,6 +125,41 @@ action = "spin"
 keys = ["KeyO"]
 label = "spin the globe"
 help = "spin"
+[[key]]
+action = "focus"
+keys = ["KeyC"]
+label = "fly to the inspected place"
+help = "focus"
+[[key]]
+action = "view_1"
+keys = ["Ctrl+Digit1"]
+label = "fly to view 1 (Shift: store this view)"
+help = "views (Shift stores)"
+[[key]]
+action = "view_2"
+keys = ["Ctrl+Digit2"]
+label = "fly to view 2 (Shift: store this view)"
+help = "views (Shift stores)"
+[[key]]
+action = "view_3"
+keys = ["Ctrl+Digit3"]
+label = "fly to view 3 (Shift: store this view)"
+help = "views (Shift stores)"
+[[key]]
+action = "view_4"
+keys = ["Ctrl+Digit4"]
+label = "fly to view 4 (Shift: store this view)"
+help = "views (Shift stores)"
+[[key]]
+action = "roll_left"
+keys = ["Ctrl+KeyQ"]
+label = "roll left"
+help = "roll"
+[[key]]
+action = "roll_right"
+keys = ["Ctrl+KeyF"]
+label = "roll right"
+help = "roll"
 
 # ------------------------------------------------------------------- view
 [[key]]
