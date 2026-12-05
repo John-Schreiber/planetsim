@@ -25,6 +25,7 @@ mod bench;
 mod camera;
 mod effects;
 mod fauna;
+mod flow;
 mod fan;
 mod globe;
 mod guide;
@@ -59,7 +60,8 @@ mod tree;
 mod ui;
 mod windows;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
-use effects::{AtmosphereMaterial, FlowField, FlowMode, GlobeMaterial};
+use effects::{AtmosphereMaterial, GlobeMaterial};
+use flow::{FlowField, FlowMode};
 use globe::{Globe, PrepLinkRes, apply_frame, reshape_globe};
 use simthread::{Command, KnobOp, Link, Start, run_sim};
 
@@ -255,7 +257,7 @@ fn main() {
         .insert_resource(windows::layout().life_tab)
         .add_systems(Update, ui::life_tabs)
         .add_plugins(knobpanel::KnobPanelPlugin)
-        .add_systems(Startup, (effects::spawn_atmosphere, fauna::spawn_glyphs))
+        .add_systems(Startup, (effects::spawn_atmosphere, fauna::spawn_glyphs, flow::spawn_streaks))
         .add_systems(Update, camera::camera_keys.before(orbit_camera))
         .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
         .add_systems(
@@ -297,7 +299,7 @@ fn main() {
                 )
                     .chain(),
                 moon::update_moon,
-                effects::update_flow,
+                flow::update_flow,
                 fauna::update_fauna,
                 ui::update_ui,
                 notices::update_notices,

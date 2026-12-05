@@ -61,6 +61,10 @@ pub struct Theme {
     pub word: Hex,
     pub latin: Hex,
     pub hover: Hex,
+    pub wind_slow: Hex,
+    pub wind_fast: Hex,
+    pub current_slow: Hex,
+    pub current_fast: Hex,
 }
 
 impl Theme {

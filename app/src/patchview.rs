@@ -988,7 +988,7 @@ pub(crate) struct OverlayMaterial {
     #[sampler(4)]
     pub(crate) noise: Handle<Image>,
     /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
-    /// `fbm_looks` (mottle, crowns, snow line in one octave loop).
+    /// `fbm_looks` (mottle and snow line in one octave loop).
     #[texture(10, dimension = "3d")]
     pub(crate) noise4: Handle<Image>,
     /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
@@ -1006,6 +1006,10 @@ pub(crate) struct OverlayMaterial {
     #[texture(11, dimension = "3d")]
     #[sampler(12)]
     pub(crate) sky: Handle<Image>,
+    /// The baked life tiles (`noisetex.rs`).
+    #[texture(13)]
+    #[sampler(14)]
+    pub(crate) life: Handle<Image>,
     /// The rim's copy: blended, to fade out over the near field. The inner
     /// part is opaque, so it writes depth: its hills hide each other by
     /// distance, not draw order, and hidden pixels skip the shader.
@@ -1148,7 +1152,7 @@ pub(crate) fn update_overlay(
             let ground = images.add(ground);
             for (rim, part) in parts.into_iter().enumerate() {
                 let rim = rim == 1;
-                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), ground: ground.clone(), ground_prev: ground.clone(), noise: crate::noisetex::NOISE_TEXTURE, noise4: crate::noisetex::NOISE4_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, sky: crate::skylut::SKY_TABLE, blend: rim });
+                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), ground: ground.clone(), ground_prev: ground.clone(), noise: crate::noisetex::NOISE_TEXTURE, noise4: crate::noisetex::NOISE4_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, sky: crate::skylut::SKY_TABLE, life: crate::noisetex::LIFE_TEXTURE, blend: rim });
                 // Raised on the GPU, so its bounds don't hold it.
                 commands.spawn((
                     OverlayMesh(rim),

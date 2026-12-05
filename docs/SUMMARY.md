@@ -26,6 +26,7 @@
 - [GPU ports](gpu-ports.md)
 - [UI review](ui-review.md)
 - [Timescales and pace](timescales.md)
+- [Impacts](impacts-plan.md)
 
 # Status and handovers
 

@@ -2447,7 +2447,9 @@ renumbered or deleted.
       in the same style.
     Touches `globe.wgsl` and `effects.rs`, so do it after `light` lands.
     *Built* (2026-12-05, branch `standins`): animals as baked glyph
-    sprites, spawned in view; the rest is open, see
+    sprites, spawned in view. (Branch `standins2`): wind and current
+    streaks from the sim's fields, bloom and canopy from a baked tile;
+    impacts planned in `docs/impacts-plan.md`. The rest is open, see
     `docs/standins-status.md`.
 31. **Level of detail as an optimization** (owner, 2026-12-05). Plan:
     `docs/fractal-lod-and-landforms.md` and `docs/rendering-and-lod.md`
