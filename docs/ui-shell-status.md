@@ -82,6 +82,11 @@ H opens a KEYS window in the centre: every key by section (titles in
 closed, and the help bar along the bottom is gone (a setting brings it
 back). `PLANETSIM_MENU=keys` opens the sheet at start.
 
+### 6b. Milestones in one row
+
+The milestone strip is one row under the menu bar, clipped at its width;
+pointing at it shows every chip (`lore::expand_track`).
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -174,6 +179,11 @@ Each: the choice, why, how to reverse it.
     `controls.toml`.
 27. **The key sheet is a centre window** (it may cover the globe while
     open, like the field guide); H, × or the Help menu close it.
+28. **No status line yet** (review step 6): what's under the cursor would
+    need a place description each frame from the sim thread. Notices stay
+    under the menu bar; clicking a place shows it in PLACE.
+29. **The milestone strip shows the count and the latest milestones
+    first**; odds and "?"s are seen on hover (or on a wide screen).
 
 ## Checks
 

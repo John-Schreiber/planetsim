@@ -49,14 +49,30 @@ pub(crate) fn spawn_track(mut commands: Commands) {
         Node {
             max_width: Val::Px(980.0),
             flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
-            justify_content: JustifyContent::Center,
+            // One row; all of them while the pointer is over it
+            // (`expand_track`).
+            flex_wrap: FlexWrap::NoWrap,
+            overflow: Overflow::clip_x(),
+            justify_content: JustifyContent::FlexStart,
             column_gap: Val::Px(6.0),
             row_gap: Val::Px(3.0),
             ..default()
         },
     ));
     crate::windows::handle(&mut row);
+}
+
+/// The milestone strip is one row, clipped; pointing at it shows every
+/// chip (docs/ui-review.md: "one row under the menu bar; it expands on
+/// hover").
+pub(crate) fn expand_track(mut row: Query<(&bevy::picking::hover::Hovered, &mut Node), With<MilestoneRow>>) {
+    for (h, mut n) in &mut row {
+        let (wrap, justify) = if h.get() { (FlexWrap::Wrap, JustifyContent::Center) } else { (FlexWrap::NoWrap, JustifyContent::FlexStart) };
+        if n.flex_wrap != wrap {
+            n.flex_wrap = wrap;
+            n.justify_content = justify;
+        }
+    }
 }
 
 /// Milestones reached shown by name on the strip (the latest ones).
@@ -107,6 +123,8 @@ pub(crate) fn update_track(
                     padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::px(3.0, 3.0, 3.0, 3.0),
+                    // Whole chips in one row; the strip clips the rest.
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor(panel_bg()),
