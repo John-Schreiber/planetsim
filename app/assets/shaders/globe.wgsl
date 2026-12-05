@@ -581,6 +581,27 @@ fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
     return sum;
 }
 
+// The coast noise's octaves finer than `spacing` (radians; a vertex
+// spacing), for the near field and the patch, whose vertices carry the
+// coarser ones. Roughly −1 … 1, like `coast_fbm`.
+fn coast_fine(p: vec3<f32>, footprint: f32, spacing: f32) -> f32 {
+    var sum = 0.0;
+    var amp = 0.45;
+    var freq = 0.35 / max(spacing, 1e-7);
+    let limit = 0.35 / max(footprint, 1e-7);
+    for (var i = 0; i < 8; i = i + 1) {
+        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
+        if (fade <= 0.0) {
+            break;
+        }
+        let n = vnoise(p * freq + vec3<f32>(f32(i) * 23.17 + g.params.w + 7.0));
+        sum += amp * fade * (n * 2.0 - 1.0);
+        amp *= 0.6;
+        freq *= 2.07;
+    }
+    return sum;
+}
+
 // ------------------------------------------------------- player effects
 
 // Strikes, plumes and the brush ring (app/src/interact.rs), drawn as light
@@ -725,10 +746,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // the noise there. It cost ~5 ms a 4K frame everywhere; now only near
     // shores. (The sea's depth warp loses its coast share away from them.)
     var coast_noise = 0.0;
-    if (abs(hc0 - 0.5) < coast_amp * COAST_MAX + 0.002) {
+    var coast_shift = coast_amp;
+    if (g.near.w < 0.0) {
+        // The near field and the patch (near.w < 0): their vertices carry
+        // the coast already (globe_vertex.wesl, `coast_code`), with the
+        // noise down to their spacing. Only the octaves below it wiggle
+        // the shore here, by up to about a vertex spacing (near.x is the
+        // finest; coarser rings are further, so the pixel's footprint
+        // stands in), so the paint stays on the geometry's coast.
+        let spacing = max(g.near.x, footprint * 16.0);
+        coast_shift = slope / max(g.detail.x, 1e-7) * spacing * COAST_FINE_SPACINGS;
+        if (abs(hc0 - 0.5) < coast_shift * COAST_MAX + 0.002) {
+            coast_noise = coast_fine(up, footprint, spacing);
+        }
+    } else if (abs(hc0 - 0.5) < coast_amp * COAST_MAX + 0.002) {
         coast_noise = coast_fbm(up, footprint);
     }
-    let hc = hc0 + select(0.0, coast_amp * coast_noise, terrain);
+    let hc = hc0 + select(0.0, coast_shift * coast_noise, terrain);
     let land = hc > 0.5;
     let height = clamp((hc - 0.5) * 2.0, 0.0, 1.0); // 0 coast … 1 at 6 km
 

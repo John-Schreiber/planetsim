@@ -31,9 +31,10 @@ use sim::noise::{Noise, smoothstep};
 
 use crate::effects::{GLOBE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
 
-/// Detail per vertex: x height m, yz slope east and north, m per radian.
+/// Detail per vertex: x height m, yz slope east and north, m per radian, w
+/// the globe's coast noise there (`shore::vertex_noise`).
 pub(crate) const ATTRIBUTE_NEAR_DETAIL: MeshVertexAttribute =
-    MeshVertexAttribute::new("Globe_NearDetail", 0x51a7_0c04, VertexFormat::Float32x3);
+    MeshVertexAttribute::new("Globe_NearDetail", 0x51a7_0c04, VertexFormat::Float32x4);
 
 /// Share of the focus patch's half width inside which the near field isn't
 /// drawn (the globe's hole is `patchview::HOLE`, larger).
@@ -44,7 +45,10 @@ const NEAR_UNDER_PATCH: f64 = 0.45;
 /// rebuilds (zooming an octave, the rings sliding, re-anchoring, new data,
 /// a patch arriving) ease in instead of popping.
 pub(crate) const ATTRIBUTE_NEAR_FROM: MeshVertexAttribute =
-    MeshVertexAttribute::new("Globe_NearFrom", 0x51a7_0c05, VertexFormat::Float32x3);
+    MeshVertexAttribute::new("Globe_NearFrom", 0x51a7_0c05, VertexFormat::Float32x4);
+
+/// Height above sea (m) over which a cell's roughness fades in.
+const ROUGH_FADE_M: f64 = 100.0;
 
 /// Roughness change (m, at any cell) that rebuilds the near field.
 const ROUGH_CHANGE_M: f64 = 5.0;
@@ -258,7 +262,9 @@ impl NearField {
 pub(crate) const DETAIL_SEED: u32 = 0x5ea7_0e1d;
 
 /// Relief between neighbouring cells, m (zero at sea): how rough the
-/// ground below the cell scale is likely to be.
+/// ground below the cell scale is likely to be. It fades in over the
+/// `ROUGH_FADE_M` above sea level, so a cell that rises out of the sea
+/// (isostasy, sea level) gains its detail gradually, not in one step.
 pub(crate) fn roughness(topology: &sim::mesh::Mesh, elevation: &[f32], sea: f32) -> Vec<f64> {
     (0..topology.len())
         .map(|i| {
@@ -266,13 +272,14 @@ pub(crate) fn roughness(topology: &sim::mesh::Mesh, elevation: &[f32], sea: f32)
             if e <= sea {
                 return 0.0;
             }
+            let fade = smoothstep(0.0, ROUGH_FADE_M, (e - sea) as f64);
             let nb = topology.neighbors(i);
             let ms: f64 = nb.iter().map(|&j| {
                 let d = (elevation.get(j as usize).copied().unwrap_or(e).max(sea) - e) as f64;
                 d * d
             }).sum::<f64>()
                 / nb.len().max(1) as f64;
-            ms.sqrt() + MOUNTAIN_RELIEF * (e - sea) as f64
+            fade * (ms.sqrt() + MOUNTAIN_RELIEF * (e - sea) as f64)
         })
         .collect()
 }
@@ -494,7 +501,7 @@ pub(crate) fn update_near(
                 if timing {
                     // How far the surface would have jumped without the morph.
                     let jump = match (mesh.attribute(ATTRIBUTE_NEAR_DETAIL), mesh.attribute(ATTRIBUTE_NEAR_FROM)) {
-                        (Some(bevy::mesh::VertexAttributeValues::Float32x3(a)), Some(bevy::mesh::VertexAttributeValues::Float32x3(b))) => {
+                        (Some(bevy::mesh::VertexAttributeValues::Float32x4(a)), Some(bevy::mesh::VertexAttributeValues::Float32x4(b))) => {
                             let ss: f64 = a.iter().zip(b).map(|(a, b)| ((a[0] - b[0]) as f64).powi(2)).sum();
                             (ss / a.len().max(1) as f64).sqrt()
                         }
@@ -538,9 +545,11 @@ pub(crate) fn update_near(
     if let Some(mut d) = data {
         // Negative marks the near field's own copy: no hole, softer bump.
         // y: how far the mesh on screen has morphed from the one before
-        // (0 … 1, eased).
+        // (0 … 1, eased). x: its finest vertex spacing, radians (the
+        // fragment shader wiggles the coast below it; `shore`).
         let t = state.arrived.map_or(1.0, |a| (a.elapsed().as_secs_f32() / MORPH_S).min(1.0));
-        d.near = Vec4::new(0.0, t * t * (3.0 - 2.0 * t), 0.0, -1.0);
+        let spacing = state.built.map_or(0.0, |b| b.spacing as f32);
+        d.near = Vec4::new(spacing, t * t * (3.0 - 2.0 * t), 0.0, -1.0);
         // A smaller hole for the focus patch than the globe's: the near
         // field sinks under the patch (`PatchSquare::sink`), so the patch
         // draws over it where it stands, and where the patch's fading rim
@@ -618,7 +627,7 @@ impl<'a> Field<'a> {
 
     /// Direction, cells and detail at (x, y) on the tangent plane, drawn at
     /// `level`'s resolution.
-    fn eval(&self, x: f64, y: f64, level: usize) -> ([f32; 3], [u32; 3], [f32; 3], [f32; 3]) {
+    fn eval(&self, x: f64, y: f64, level: usize) -> ([f32; 3], [u32; 3], [f32; 3], [f32; 4]) {
         let (anchor, east, north) = (self.anchor, self.east, self.north);
         let d = (anchor + east * (self.offset.0 + x) as f32 + north * (self.offset.1 + y) as f32).normalize();
         let (tri, w) = locate(self.topology, self.tris_of, crate::pick::to_sim(d));
@@ -646,20 +655,22 @@ impl<'a> Field<'a> {
         let e = (0.5 * s) as f32;
         let de = (h((d + east * e).normalize()) - h((d - east * e).normalize())) / (2.0 * e as f64);
         let dn = (h((d + north * e).normalize()) - h((d - north * e).normalize())) / (2.0 * e as f64);
-        (d.to_array(), tri, w, [h0 as f32, de as f32, dn as f32])
+        // The globe's coast noise at this level's spacing (`shore`).
+        let coast = crate::shore::vertex_noise(d, s);
+        (d.to_array(), tri, w, [h0 as f32, de as f32, dn as f32, coast])
     }
 
     /// The detail this build shows in direction `d` (zero outside it): for
     /// the next build to morph from.
-    fn detail_at(&self, d: Vec3) -> [f32; 3] {
+    fn detail_at(&self, d: Vec3) -> [f32; 4] {
         let along = d.dot(self.anchor);
         if along <= 0.0 {
-            return [0.0; 3];
+            return [0.0; 4];
         }
         let (x, y) = ((d.dot(self.east) / along) as f64 - self.offset.0, (d.dot(self.north) / along) as f64 - self.offset.1);
         let m = x.abs().max(y.abs());
         if m >= self.outer {
-            return [0.0; 3];
+            return [0.0; 4];
         }
         let level = (0..LEVELS).find(|&l| m <= self.half_of(l)).unwrap_or(LEVELS - 1);
         self.eval(x, y, level).3
@@ -754,7 +765,7 @@ fn build(topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>], config: &Config, from
     }
 
     #[allow(clippy::type_complexity)]
-    let data: Vec<([f32; 3], [u32; 3], [f32; 3], [f32; 3], [f32; 3])> = verts
+    let data: Vec<([f32; 3], [u32; 3], [f32; 3], [f32; 4], [f32; 4])> = verts
         .par_iter()
         .map(|v| {
             let (d, tri, w, det) = match t_junction(v.x, v.y, v.level) {
@@ -764,12 +775,13 @@ fn build(topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>], config: &Config, from
                 Some(((xa, ya), (xb, yb), f)) => {
                     let (a, b) = (field.eval(xa, ya, v.level + 1), field.eval(xb, yb, v.level + 1));
                     let lerp = |p: [f32; 3], q: [f32; 3]| [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * f as f32);
+                    let lerp4 = |p: [f32; 4], q: [f32; 4]| [0, 1, 2, 3].map(|k| p[k] + (q[k] - p[k]) * f as f32);
                     let d = Vec3::from_array(lerp(a.0, b.0)).normalize().to_array();
                     if a.1 == b.1 {
-                        (d, a.1, lerp(a.2, b.2), lerp(a.3, b.3))
+                        (d, a.1, lerp(a.2, b.2), lerp4(a.3, b.3))
                     } else {
                         let own = field.eval(v.x, v.y, v.level);
-                        (d, own.1, own.2, lerp(a.3, b.3))
+                        (d, own.1, own.2, lerp4(a.3, b.3))
                     }
                 }
                 None => field.eval(v.x, v.y, v.level),

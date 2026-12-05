@@ -35,7 +35,15 @@ fn globe_wgsl() -> String {
 {AIR_WGSL}
 {}
 {}
-{}", crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
+{}
+{}", crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), crate::shore::wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
+}
+
+/// globe_vertex.wesl with the coast's constants (`shore`) put in.
+fn globe_vertex_wesl() -> String {
+    let src = include_str!("../assets/shaders/globe_vertex.wesl");
+    assert!(src.contains("// @shore-consts"), "globe_vertex.wesl lost its constants marker");
+    src.replace("// @shore-consts", &crate::shore::wgsl_consts())
 }
 
 /// atmosphere.wgsl with the air prepended, as registered.
@@ -48,7 +56,7 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
     let _ = shaders.insert(&GLOBE_SHADER, bevy::shader::Shader::from_wgsl(globe_wgsl(), "shaders/globe.wgsl"));
     let _ = shaders.insert(
         &GLOBE_VERTEX_SHADER,
-        bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/globe_vertex.wesl"), "shaders/globe_vertex.wesl"),
+        bevy::shader::Shader::from_wesl(globe_vertex_wesl(), "shaders/globe_vertex.wesl"),
     );
     let _ = shaders.insert(&PATCH_SHADER, bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/patch.wesl"), "shaders/patch.wesl"));
     let _ = shaders.insert(&ATMOSPHERE_SHADER, bevy::shader::Shader::from_wgsl(atmosphere_wgsl(), "shaders/atmosphere.wgsl"));
@@ -72,6 +80,14 @@ mod shader_tests {
     #[test]
     fn globe_shader_validates() {
         validate("globe.wgsl", &super::globe_wgsl());
+    }
+
+    #[test]
+    fn globe_vertex_has_the_coast_constants() {
+        let src = super::globe_vertex_wesl();
+        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE"] {
+            assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
+        }
     }
 
     #[test]
