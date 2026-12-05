@@ -65,7 +65,7 @@ fn main() {
     // Phase wall time per branch step (each branch is one thread's worth of
     // work only when branches >= threads; otherwise phases run in parallel
     // inside the branch).
-    let steps = (fp.horizon_myr * 1e6 / fp.dt_yr).round() as f64 * f.timings.len() as f64;
+    let steps = (fp.horizon_myr * 1e6 / fp.dt_yr).round() * f.timings.len() as f64;
     let sum = |g: fn(&sim::world::Timings) -> Duration| f.timings.iter().map(g).sum::<Duration>().as_secs_f64() * 1e3 / steps;
     println!(
         "  per branch step, ms: crust {:.2}  surface {:.2}  isostasy {:.2}  tectonics {:.2}  climate {:.2}  life {:.2}  routing {:.2}",
