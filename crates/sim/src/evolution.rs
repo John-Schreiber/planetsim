@@ -718,6 +718,11 @@ pub struct Evolution {
     /// Traits made for this world by the rules (`rules/life.luau`), after
     /// the authored ones in the table (`Evolution::table`).
     pub generated: Vec<TraitSpec>,
+    /// Body plans and trait marks made for this world by the rules
+    /// (`rules/bodies.luau`), after the authored ones (`sim::bodies`).
+    /// Plates read them; the simulation does not.
+    pub bodies: Vec<crate::bodies::Plan>,
+    pub body_marks: Vec<crate::bodies::MarkRow>,
     pub time_myr: f64,
     pub totals: LifeTotals,
     /// Per region, 0–1: producer cover on land, rock-dissolving cover,
@@ -799,6 +804,8 @@ impl Evolution {
             losses: vec![0; nt],
             origins: vec![0; nt],
             generated: Vec::new(),
+            bodies: Vec::new(),
+            body_marks: Vec::new(),
             time_myr: 0.0,
             totals: LifeTotals::default(),
             cover: vec![0.0; n],

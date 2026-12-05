@@ -4922,6 +4922,7 @@ dependencies = [
 name = "rules"
 version = "0.1.0"
 dependencies = [
+ "image",
  "mlua",
  "serde",
  "sim",

@@ -1179,6 +1179,25 @@ impl World {
         self.life.add_generated(&p, rows)
     }
 
+    /// What `rules.bodies` is told: the life context, the frames and
+    /// marks plates can draw, and this world's own traits.
+    pub fn body_context(&self, count: u32) -> crate::bodies::BodyContext {
+        use crate::traits::TraitName;
+        crate::bodies::BodyContext {
+            life: self.life_context(count),
+            frames: crate::bodies::frame_infos(),
+            marks: crate::bodies::MARKS.iter().map(|m| m.0.to_string()).collect(),
+            own_traits: self.life.generated.iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone() }).collect(),
+            plans: crate::bodies::plans().iter().map(|p| p.slug.clone()).collect(),
+        }
+    }
+
+    /// Add body plans and marks the rules made for this world (once, when it
+    /// is made); returns notes on those refused.
+    pub fn add_bodies(&mut self, b: crate::bodies::WorldBodies) -> Vec<String> {
+        self.life.add_bodies(b)
+    }
+
     pub fn stats(&self) -> Stats {
         let sea = self.params.sea_level_m;
         let (mut land_area, mut sum_h, mut sum_p, mut lake_area, mut max_h) = (0.0, 0.0, 0.0, 0.0, f64::MIN);

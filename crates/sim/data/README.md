@@ -112,6 +112,14 @@ fixed: new biospheres go at the end. Innovations are named by their
 `traits.toml` slug. `tests/biospheres.rs` checks it against the founders
 that used to be written in Rust.
 
+`bodies.toml` holds the specimen plates' body plans and trait marks
+(`src/bodies.rs`, `src/plate.rs`): which drawing frame a lineage gets from
+its kind, habitat, traits and form, with which parameter ranges, and what
+each trait adds to the drawing. The header documents every field; frames
+and marks are listed in `bodies.rs`. Plates only: the simulation never
+reads it. A world adds plans and marks of its own from
+`rules/bodies.luau`. Original work.
+
 `traits.toml` holds the traits (innovations) lineages evolve, lose and
 pass on (`src/traits.rs`; docs/life-expansion.md): pressure, gate, what
 founding one changes, hooks for the few with Rust mechanisms, and generic

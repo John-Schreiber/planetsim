@@ -182,6 +182,9 @@ impl Evolution {
             s.push(" in colour");
         }
         s.push(".");
+        if let Some(plan) = self.body_plan_name(l) {
+            s.push(format!(" Body plan: {}.", plan));
+        }
         let parts: Vec<Rich> = [
             (HARD_PARTS, "a mineral shell"),
             (ROOTS, "roots"),

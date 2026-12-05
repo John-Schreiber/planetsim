@@ -145,3 +145,36 @@ Patch 04 (on top of 03):
     lists up to six. names::View carries the themes of a world's own traits
     (own_themes, key_theme), so they lean genus names as shipped traits do.
     tests: every field-guide page writes out on a world with its own traits.
+
+## Plates as data (2026-12-04, night)
+
+Asked for: procedural plates for the new life, more body types ("a lot of
+the 3 basic forms"), fun traits (radial symmetry, sessile, opposable
+thumbs), feathers, feathered non-fliers, and life that is "not railroaded
+to Earth … weird and unsettling".
+
+- `sim::bodies`: frames (drawing routines with bounded parameters), plans
+  (`data/bodies.toml`: kind, habitat, requires/any/lacks, form, weight,
+  parameter ranges, marks) and mark rows (trait, optional `with` traits,
+  `replaces`). One plan per genus by weighted rendezvous hashing, so a
+  genus keeps its plan when other plans come and go. Frames carry no
+  habitat: authored plans say where Earth-like forms live, a world's own
+  need not.
+- `plate.rs`: 29 frames build lists of drawing steps plus anatomy (head,
+  tail, back, hands, tips, stem, ground); marks draw behind or in front;
+  copies of the body (school, group, colony, young) reuse the same steps
+  scaled. `Evolution::plate_as` draws with a given plan.
+- `rules/bodies.luau` (`rules.bodies`): about six plans per new world, with
+  narrow, often extreme parameter windows, any habitat, and mostly uncanny
+  marks (`STRANGE` = 0.7); and a mark for each of the world's own traits.
+  Checked by `bodies::check_plan` / `check_mark`; saved with the world
+  (snapshot FORMAT 20).
+- Six traits appended: `radial_body`, `sessile`, `tentacles`,
+  `grasping_hands`, `opposable_thumbs`, `plumage` (feathers, needing
+  fur-and-feathers, not flight).
+- Checks: `plate::tests::every_frame_and_mark_draws`, rules test
+  `shipped_world_bodies_pass_the_sim_checks` (deterministic, accepted,
+  saved). `cargo ex plate_gallery -- [marks]` draws every plan;
+  `world_plates` draws a real world's genera. Seeds 1, 3 and 5 at
+  300–400 Myr used 18–19 of the 29 frames across about 235 genera, where
+  every plate was one of three before.

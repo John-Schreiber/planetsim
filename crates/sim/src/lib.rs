@@ -7,6 +7,7 @@ extern crate uom;
 
 pub mod bench;
 pub mod biospheres;
+pub mod bodies;
 pub mod chronicle;
 pub mod climate;
 pub mod climate_grid;

@@ -1082,3 +1082,81 @@ rarity = 0.175
 theme = "hand"
 pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["dominance", 3.0], ["crowd", 0.5]] }
 effect = [{ channel = "disease", k = -0.6 }]
+
+# ------------------------------------------------------------ body plans
+# Ways of being built. They change what a plate draws (data/bodies.toml)
+# as well as how the carrier lives.
+
+[[trait]]
+slug = "radial_body"
+name = "radial body"
+note = "A body alike all round, with no head end: it meets food and danger from every side."
+phrase = "a body alike all round"
+requires = ["multicellularity"]
+upkeep = 0.98
+rarity = 0.35
+founds = "order"
+theme = "sea"
+pressure = { gate = { habitat = "sea", energy = "hetero" }, terms = [["predation", 1.0], ["crowd", 0.5]] }
+effect = [{ channel = "predation", k = -0.12 }, { channel = "overlap", k = -0.1 }]
+
+[[trait]]
+slug = "sessile"
+name = "sessile life"
+note = "Cemented to the floor for good, letting the water bring food: no muscle spent on moving."
+phrase = "a holdfast that anchors it for life"
+requires = ["multicellularity"]
+upkeep = 0.97
+rarity = 0.35
+theme = "sea"
+pressure = { gate = { habitat = "sea", energy = "hetero" }, terms = [["crowd", 1.0], ["coast", 1.0]] }
+effect = [{ channel = "capacity", k = 0.25, signal = "coast" }, { channel = "overlap", k = -0.2 }, { channel = "predation", k = 0.1 }]
+
+[[trait]]
+slug = "tentacles"
+name = "tentacles"
+note = "Long muscular arms that reach, grip and sting."
+phrase = "tentacles"
+requires = ["multicellularity"]
+upkeep = 0.97
+rarity = 0.35
+theme = "hunter"
+pressure = { gate = { habitat = "sea", energy = "hetero" }, terms = [["crowd", 1.0], ["dark", 0.5]] }
+effect = [{ channel = "hunting", k = 0.12 }]
+
+[[trait]]
+slug = "grasping_hands"
+name = "grasping hands"
+note = "Fingers that close round a branch, a fruit or a stone."
+phrase = "grasping hands"
+requires = ["endoskeleton"]
+upkeep = 0.98
+rarity = 0.35
+theme = "hand"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["wood", 1.5], ["crowd", 0.5]] }
+effect = [{ channel = "capacity", k = 0.2, signal = "wood" }, { channel = "hunting", k = 0.05 }]
+
+[[trait]]
+slug = "opposable_thumbs"
+name = "opposable thumbs"
+note = "A thumb that meets the fingers: the precision grip that shapes stone and seed."
+phrase = "opposable thumbs"
+requires = ["grasping_hands"]
+upkeep = 0.98
+rarity = 0.175
+theme = "hand"
+pressure = { gate = { habitat = "land", energy = "hetero" }, terms = [["dominance", 1.5], ["crowd", 0.5]] }
+effect = [{ channel = "capacity", k = 0.06 }, { channel = "speciation", k = 0.1 }]
+
+[[trait]]
+slug = "plumage"
+name = "feathers"
+note = "Feathers: warmth first, then display, and only sometimes flight."
+phrase = "a coat of feathers"
+requires = ["insulation"]
+upkeep = 0.97
+transferable = false
+rarity = 0.35
+theme = "wing"
+pressure = { gate = { energy = "hetero" }, terms = [["cold", 1.0], ["crowd", 0.5]] }
+effect = [{ channel = "cold_tolerance", k = 0.15 }, { channel = "speciation", k = 0.1 }]

@@ -353,6 +353,39 @@ mod tests {
         assert!(r.discovery(&own) > r.discovery(&Discovery { generated: false, ..own.clone() }));
     }
 
+    /// rules.bodies makes plans and marks the sim accepts, the same way
+    /// twice, and plates draw with them.
+    #[test]
+    fn shipped_world_bodies_pass_the_sim_checks() {
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        let mut plans = 0;
+        for seed in 1..9u32 {
+            let mut w = sim::World::new(3, seed, sim::Params::default());
+            let rows: Vec<sim::traits::TraitRow> = r.generate("traits", &w.life_context(6), seed as u64).unwrap().unwrap();
+            assert!(w.add_generated_traits(&rows).is_empty());
+            let ctx = w.body_context(4);
+            let b: sim::bodies::WorldBodies = r.generate("bodies", &ctx, seed as u64).unwrap().expect("rules.bodies is defined");
+            let again: sim::bodies::WorldBodies = r.generate("bodies", &ctx, seed as u64).unwrap().unwrap();
+            assert_eq!(format!("{b:?}"), format!("{again:?}"), "seed {seed}: not deterministic");
+            let notes = w.add_bodies(b);
+            assert!(notes.is_empty(), "seed {seed}: {notes:?}");
+            assert!(!w.life.bodies.is_empty(), "seed {seed}: no plans");
+            assert!(!w.life.body_marks.is_empty(), "seed {seed}: no marks for its own traits");
+            plans += w.life.bodies.len();
+            for _ in 0..10 {
+                w.step(1e5);
+            }
+            for l in w.life.lineages.iter().take(4) {
+                assert_eq!(w.life.plate(l, 64).rgba.len(), 64 * 64 * 4);
+            }
+            let bytes = w.snapshot_bytes().unwrap();
+            let back = sim::World::from_snapshot_bytes(&bytes).unwrap();
+            assert_eq!(back.life.bodies, w.life.bodies, "saved with the world");
+        }
+        assert!(plans >= 24, "{plans}");
+    }
+
     #[test]
     fn a_broken_rule_is_an_error_not_a_crash() {
         assert!(Rules::from_source("bad", "rules.income = function(").is_err());
