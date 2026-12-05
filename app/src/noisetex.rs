@@ -108,7 +108,7 @@ fn gnoise_salted(p: [f32; 3], salt: u32) -> [f32; 4] {
 }
 
 /// f32 to IEEE half, rounded to nearest (values here are small and normal).
-fn f16_bits(x: f32) -> u16 {
+pub(crate) fn f16_bits(x: f32) -> u16 {
     let b = x.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
     let exp = ((b >> 23) & 0xff) as i32 - 127 + 15;

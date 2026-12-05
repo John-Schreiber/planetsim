@@ -440,3 +440,105 @@ Files: `app/assets/shaders/air.wgsl`, `atmosphere.wgsl`, `globe.wgsl`,
 `rivers.rs`, `noisetex.rs`; a new `app/src/skylut.rs` and a
 `clouds.wgsl`. Check who holds `atmosphere.wgsl` and `globe.wgsl` before
 starting; other sessions may own them.
+
+## Status, 2026-12-05 (branch `light`)
+
+### Built
+
+**Phase 0** (c3d8be1, rebased on master after `shade`):
+
+- **Sunlight through the air.** `sun_light` in `globe.wgsl`:
+  - The ground's direct light is dimmed and reddened along the sun's ray
+    (`air_sun_column`, analytic), evaluated at the pixel's *shown* height.
+  - It is normalized to the sun overhead at sea level, so noon looks as
+    before and only low suns go gold, then red.
+  - The geometric sunset uses the horizon dip at that height (acos 1/r),
+    so raised peaks keep the sun after the valleys lose it. That is a
+    first alpenglow, before the terrain horizons of phase 1.
+- **Sky table** (`app/src/skylut.rs`):
+  - A CPU port of `air.wgsl`'s scattering builds, whenever the air
+    changes, the sky's irradiance and its radiance at 4 view elevations ×
+    3 azimuths, for 64 sun elevations (−15° to 90°).
+  - It is bound as a filtered 3D half-float texture at 11/12 on the globe,
+    near-field and overlay materials.
+  - Ground ambient uses the irradiance: blue by day, pink and violet in
+    twilight, nothing at night. The sea reflects the radiance in its
+    mirrored direction, so sunsets colour it.
+  - The table's layout is generated into the shader (`wgsl_consts`), so
+    the shader keeps no copy of it.
+- **Lit mode and the flat map** keep the old light.
+- **Bench views with day and night on** and a held sun
+  (`DayNight::fixed`): `day-globe`, `noon-land-38km`, `dusk-land-38km`,
+  `dusk-land-lowest`, `afterglow-land-lowest`, `noon-sea-lowest`,
+  `dusk-sea-lowest`.
+
+**DESIGN item 24, part** (4821844): the sky shell discarded every ray that
+met the unit sphere, but the faceted meshes leave a sliver inside it, so
+dark dashes ran along the horizon. Grazing rays now draw sky up to the
+sphere, and the depth test hides it behind real ground.
+
+### Cost
+
+GPU opaque pass at 4K, `fast` profile, RTX 3070, the same build with
+`real_sky` forced off:
+
+| View | Off | On | Δ |
+|---|---|---|---|
+| day-globe | 8.26 | 8.59 | +0.3 |
+| noon-land-38km | 11.08 | 10.63 | ≈0 (noise) |
+| dusk-land-38km | 13.98 | 15.54 | +1.5 (noisiest view) |
+| noon-sea-lowest | 9.52 | 10.15 | +0.6 |
+| dusk-sea-lowest | 9.71 | 10.42 | +0.7 |
+
+Other sessions were compiling during these runs. Re-run them under
+`cargo-queue.ps1 -Hold` before quoting them. Before the `shade` rebase,
+the sea cost +2.2–2.5 ms. Ablations found no single culprit, which fits
+pressure on the shader's registers. Moving the table from a storage
+buffer to a texture didn't change the cost. It is kept because it is
+simpler: one filtered fetch.
+
+### Owner's reaction
+
+"Sunset over calm ocean is fire" (on `dusk-sea-lowest`).
+
+### Left
+
+- **Horizon wedge (DESIGN 24, rest).** In `dusk-land-lowest`, a dark
+  wedge remains inside the terrain at the far horizon. It is neither the
+  near-field seam (widening the globe's overlap under the near field to
+  5 % changed nothing) nor the patch overlay (same count with the overlay
+  hidden). Next suspects: back faces or the globe's own skirts at the
+  focus square, and grazing depth precision.
+- **`dusk-land-38km` +1.5 ms:** re-measure with nothing else running.
+- **The old patch shader** (`patch.wesl`, `PatchLight`) still has the old
+  light. The overlay that draws the patch now runs `globe.wgsl` and gets
+  the new light; `patch.wesl` only matters if the old patch mesh shows.
+- **Phase 1** (horizon shadows and alpenglow proper) onward: not started.
+
+### Decisions for review
+
+Each gives the choice, why, and how to reverse it.
+
+1. **Noon white balance.** Sunlight through the air is divided by its
+   value overhead at sea level, so noon colours are unchanged and only
+   the reddening of a low sun shows. Why: the palettes are tuned under
+   white light. Reverse: drop `- zenith` in `sun_light`.
+2. **Physical skylight on land and sea** (`SKY_FILL = 1.0`) replaces the
+   fixed `0.03 × sun` skylight on land only. Shadows are a little bluer
+   and brighter by day and pink at dusk. Reverse: set `SKY_FILL` lower,
+   or restore the old `sky_fill` line.
+3. **Sunset softness.** `SUN_SOFT = 0.012` rad either side of the
+   geometric sunset (the real disc is 0.0047 rad across) and
+   `SUN_REFRACT = 0.01` rad (0.57°). Why: a softer line reads as dusk,
+   not a cut. Reverse: the constants in `globe.wgsl`.
+4. **Hand knobs kept.** The twilight red band (`air_color.w`) and the
+   lit-mode fill stay as they are, against the plan's "retire". Why: the
+   sky shader still uses them, and ground and sky must match. Reverse:
+   remove them in both shaders together.
+5. **Sea-level sky only.** The table is for an observer at sea level, and
+   mountain tops use it too. Why: it is one table, and the error is a
+   slightly paler sky high up. Reverse: add an altitude axis to the
+   texture.
+6. **Limb slack** `LIMB_SLACK = 2e-4` radii (~1.3 km) in
+   `atmosphere.wgsl`. Why: it exceeds the meshes' chord sag and the
+   shown sea and relief offsets at the limb. Reverse: set it to 0.

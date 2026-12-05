@@ -108,6 +108,72 @@ const AIR_STEPS: i32 = 6;
 // Sunlight in the air's units (atmosphere.wgsl SUN).
 const AIR_SUN: f32 = 9.0;
 
+// The sky seen from sea level (skylut.rs, rebuilt when the air changes):
+// a small filtered 3D texture over (azimuth from the sun, slot, sun
+// elevation row). Slot 0 is the sky's irradiance on level ground, slot
+// 1 + k its radiance at view elevation k. Radiance per unit sunlight, as
+// air_scatter. Its layout (SKY_ROWS, SKY_SLOTS, SKY_AZ, SKY_EL_MIN,
+// sky_view_coord) is generated from skylut.rs and prepended.
+@group(3) @binding(11) var sky_tex: texture_3d<f32>;
+@group(3) @binding(12) var sky_samp: sampler;
+
+// Sunlight at the ground. The geometric sunset is softened over this many
+// radians of sun elevation either side (the real disc is 0.0047 rad across
+// and refraction blurs it further; shown wider so the shadow line of a low
+// sun reads as dusk, not a cut).
+const SUN_SOFT: f32 = 0.012;
+// Refraction lifts the sun about 0.57° at the horizon.
+const SUN_REFRACT: f32 = 0.01;
+// Trim on the sky's light on the ground (1 = as the table has it).
+const SKY_FILL: f32 = 1.0;
+
+// Texture depth coordinate for a sun at sine-elevation `sin_el` (rows
+// evenly in angle from SKY_EL_MIN to 90°).
+fn sky_row(sin_el: f32) -> f32 {
+    let el = asin(clamp(sin_el, -1.0, 1.0));
+    let u = clamp((el - SKY_EL_MIN) / (1.5707963 - SKY_EL_MIN), 0.0, 1.0) * (SKY_ROWS - 1.0);
+    return (u + 0.5) / SKY_ROWS;
+}
+
+// The sky's light on level ground, per unit sunlight.
+fn sky_irradiance(sin_el: f32) -> vec3<f32> {
+    return textureSampleLevel(sky_tex, sky_samp, vec3<f32>(0.5 / SKY_AZ, 0.5 / SKY_SLOTS, sky_row(sin_el)), 0.0).rgb;
+}
+
+// The sky's radiance in a direction `view_sin_el` above the horizon and
+// `cos_az` around from the sun, for a sun at `sun_sin_el`: one filtered
+// fetch.
+fn sky_radiance(sun_sin_el: f32, view_sin_el: f32, cos_az: f32) -> vec3<f32> {
+    let ve = degrees(asin(clamp(view_sin_el, 0.0, 1.0)));
+    let slot = 1.0 + sky_view_coord(ve);
+    // Azimuth columns 0°, 90°, 180° from the sun (skylut AZ_DEG).
+    let az = acos(clamp(cos_az, -1.0, 1.0)) / 1.5707963;
+    let uvw = vec3<f32>((az + 0.5) / SKY_AZ, (slot + 0.5) / SKY_SLOTS, sky_row(sun_sin_el));
+    return textureSampleLevel(sky_tex, sky_samp, uvw, 0.0).rgb;
+}
+
+// Sunlight reaching a point at `pos` (planet radii, shown height): cut by
+// the planet (the horizon dips by acos(1/r) for a raised point, so peaks
+// keep the sun after the valleys lose it) and dimmed and reddened by the
+// air it crosses (air_sun_column, analytic). Normalized to the sun
+// overhead at sea level, so noon light is as before and only a low sun
+// turns gold and red: the eye's white balance, adapted to noon.
+fn sun_light(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+    let r = max(length(pos), 1.0);
+    let up = pos / max(length(pos), 1e-6);
+    let dip = acos(clamp(1.0 / r, 0.0, 1.0));
+    let el = asin(clamp(dot(up, sun), -1.0, 1.0));
+    let lit = smoothstep(-SUN_SOFT, SUN_SOFT, el + dip + SUN_REFRACT);
+    if (lit <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let air = air_make(sun, g.air.z, g.air.w, g.air_color.rgb, g.air.x, g.air.y);
+    let ext = air.beta_r + air.ext_m;
+    let column = air_sun_column(up * r, sun, air.h);
+    let zenith = air_sun_column(up, up, air.h);
+    return lit * min(exp(-ext * (column - zenith)), vec3<f32>(1.0));
+}
+
 // The gradient noise baked into a tileable texture (noisetex.rs): value and
 // gradient of `gnoise`, periodic over TN_PERIOD lattice cells at TN_TEXELS
 // texels a cell. One filtered read instead of eight hashes per octave.
@@ -641,6 +707,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var base = in.color.rgb;
     var n = n0;
     var spec = 0.0;
+    // A real sun in real air: light through the air and the sky table
+    // (docs/light-weather-water.md, phase 0). Lit mode and the flat map
+    // keep the plain light.
+    let real_sky = g.detail.z > 0.5 && g.air.w > 0.0 && map < 0.5;
+    var sky_refl = vec3<f32>(0.0);
     // Lighting inputs set below (brdf.wgsl): land roughness (perceptual,
     // ≥ 0.5: the owner's low sheen), unresolved bump variance, cavity
     // (darkens the sky light in hollows), opposition surge strength, and
@@ -814,8 +885,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let near = smoothstep(2.0, 6.0, 1.0 / max(2600.0 * footprint, 1e-6));
             base = mix(base, vec3<f32>(0.75, 0.78, 0.8), gale * mix(0.06, 0.6 * foam, near));
         }
-        // The sky reflected at grazing angles, by day.
-        base += fres * vec3<f32>(0.06, 0.12, 0.22) * smoothstep(-0.05, 0.3, dot(up, s));
+        // The sky reflected at grazing angles: with a real sun and air, the
+        // sky's own radiance in the mirrored direction (skylut.rs), so a
+        // sunset colours the sea; otherwise a fixed blue by day.
+        if (real_sky) {
+            let rd = reflect(-v, n);
+            let horiz = rd - up * dot(rd, up);
+            let sh = s - up * dot(s, up);
+            let cos_az = dot(horiz, sh) * inverseSqrt(max(dot(horiz, horiz) * dot(sh, sh), 1e-12));
+            sky_refl = fres * AIR_SUN * sky_radiance(dot(up, s), dot(rd, up), cos_az);
+        } else {
+            base += fres * vec3<f32>(0.06, 0.12, 0.22) * smoothstep(-0.05, 0.3, dot(up, s));
+        }
     }
 
     // A degenerate normal (NaN or zero, e.g. at the near field's edge) used
@@ -828,7 +909,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Soften the terminator a little: light wraps where the air scatters.
     // It applies to diffuse and specular alike.
     let wrap = clamp((dot(up, s) + 0.08) / 1.08, 0.0, 1.0);
-    let day = smoothstep(0.0, 0.15, wrap);
+    var sun_rgb = vec3<f32>(smoothstep(0.0, 0.15, wrap));
+    if (real_sky) {
+        sun_rgb = sun_light(up * length(p), s);
+    }
     var diffuse = ndl;
     if (land && terrain) {
         // Rough ground: Burley diffuse (flatter under a high sun, no
@@ -858,13 +942,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ambient: hemisphere sky and ground bounce (at least the old flat
     // ambient where facing up), plus a little daytime skylight that the
     // relief's hollows shade.
-    let sky_fill = g.sun.w * 0.03 * smoothstep(-0.1, 0.3, dot(up, s)) * cavity * (0.5 + 0.5 * dot(n, up));
-    let ambient = brdf_hemisphere(n, up, base, g.camera.w) + sky_fill * vec3<f32>(0.85, 0.92, 1.05) * select(0.0, 1.0, land);
-    let light = ambient + vec3<f32>(g.sun.w * diffuse * day);
+    let facing = cavity * (0.5 + 0.5 * dot(n, up));
+    var sky_fill = g.sun.w * 0.03 * smoothstep(-0.1, 0.3, dot(up, s)) * facing * vec3<f32>(0.85, 0.92, 1.05) * select(0.0, 1.0, land);
+    if (real_sky) {
+        // The sky's own light (skylut.rs): blue by day, pink and violet in
+        // twilight, nothing at night; on land and water alike.
+        sky_fill = g.sun.w * SKY_FILL * sky_irradiance(dot(up, s)) * facing;
+    }
+    let ambient = brdf_hemisphere(n, up, base, g.camera.w) + sky_fill;
+    let light = ambient + g.sun.w * diffuse * sun_rgb;
     // Never NaN or runaway at grazing angles (a black or white speck).
     spec = select(clamp(spec, 0.0, 8.0), 0.0, spec != spec);
     // No sun glint on the flat map: the view angle means nothing there.
-    var rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * (1.0 - map) * g.sun.w * day;
+    var rgb = base * light + vec3<f32>(1.0, 0.95, 0.85) * spec * (1.0 - map) * g.sun.w * sun_rgb + sky_refl;
 
     // Volcanic glow on the night side: arc volcanoes, hotspots, flood
     // basalts and fresh impact melt. Noise breaks cell-shaped patches into
