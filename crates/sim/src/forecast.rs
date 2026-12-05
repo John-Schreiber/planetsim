@@ -9,7 +9,7 @@
 
 use rayon::prelude::*;
 
-use crate::world::World;
+use crate::world::{Timings, World};
 
 /// One sample of the planet's vital signs.
 #[derive(Clone, Copy, Debug, Default)]
@@ -63,6 +63,23 @@ impl Default for ForecastParams {
     }
 }
 
+impl ForecastParams {
+    /// Set one field by name from text (tools, pace modes).
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let num = || value.parse::<f64>().map_err(|e| format!("forecast.{key}={value}: {e}"));
+        let int = || value.parse::<u32>().map_err(|e| format!("forecast.{key}={value}: {e}"));
+        match key {
+            "branches" => self.branches = int()? as usize,
+            "horizon_myr" => self.horizon_myr = num()?,
+            "sample_myr" => self.sample_myr = num()?,
+            "dt_yr" => self.dt_yr = num()?,
+            "climate_every_steps" => self.climate_every_steps = int()?,
+            _ => return Err(format!("no forecast setting {key}")),
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Forecast {
     /// When the branches split from the real timeline.
@@ -72,6 +89,9 @@ pub struct Forecast {
     /// Per branch, the milestones it reached that the real world had not
     /// yet: (index into `milestones::milestones()`, time in Myr).
     pub milestones: Vec<Vec<(u16, f64)>>,
+    /// Per branch, wall time by step phase (`World::timings` accumulated
+    /// over the branch's run), for profiling.
+    pub timings: Vec<Timings>,
 }
 
 /// How likely a milestone is within the forecast: the share of branches
@@ -101,11 +121,21 @@ impl World {
     }
 }
 
-/// One branch's samples and the milestones it reached.
-type BranchRun = (Vec<Probe>, Vec<(u16, f64)>);
+/// One branch's samples, the milestones it reached, and its phase timings.
+type BranchRun = (Vec<Probe>, Vec<(u16, f64)>, Timings);
 
-/// Run the ensemble from `world`. `seed` only picks the branches' seeds; it
-/// must not come from the world's own random stream.
+/// Run the ensemble from `world`, in the current rayon pool. `seed` only
+/// picks the branches' seeds; it must not come from the world's own random
+/// stream.
+///
+/// The branches and their steps' per-cell loops share the pool, so idle
+/// threads steal work from any branch. Measured 2026-12-05 at level 6
+/// (`examples/forecast.rs`), that keeps 4 threads busy: the ensemble costs
+/// what its branch steps cost run one after another. Giving each branch
+/// its own small pool instead was 10 % faster on 16 threads but 20 %
+/// slower on the app's 4 (two rounds for six branches), so it was dropped.
+/// The pool size never changes the result: the step has no parallel float
+/// reductions.
 pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
     let steps_per_sample = ((p.sample_myr * 1e6 / p.dt_yr).round() as usize).max(1);
     let samples = (p.horizon_myr / p.sample_myr).ceil() as usize;
@@ -118,6 +148,7 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
             w.skip_coast = true;
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));
             w.params.climate_every_steps = p.climate_every_steps;
+            w.timings = Timings::default();
             let mut out = Vec::with_capacity(samples + 1);
             out.push(w.probe());
             for _ in 0..samples {
@@ -127,11 +158,16 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
                 out.push(w.probe());
             }
             let reached = w.life.reached[before..].iter().map(|r| (r.milestone, r.time_myr)).collect();
-            (out, reached)
+            (out, reached, w.timings)
         })
         .collect();
-    let (branches, milestones) = runs.into_iter().unzip();
-    Forecast { start_myr: world.time_yr / 1e6, branches, milestones }
+    let mut f = Forecast { start_myr: world.time_yr / 1e6, ..Default::default() };
+    for (out, reached, t) in runs {
+        f.branches.push(out);
+        f.milestones.push(reached);
+        f.timings.push(t);
+    }
+    f
 }
 
 impl Forecast {
