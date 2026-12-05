@@ -2199,6 +2199,21 @@ built* in their sections and are not repeated here.
     earthshine on the moon's dark side from the planet's day-side albedo,
     and perhaps a small phase readout in the HUD. Orbit and month stay
     shortened for viewing.
+24. **Aliasing at the horizon** (owner, 2026-12-05: "the horizon has some
+    aliasing, or something"). Not diagnosed yet. First capture it: a
+    screenshot or short clip at 4K, at the zoom and view where it shows.
+    Then find which edge it is. Candidates:
+    - the planet's silhouette against the sky or atmosphere shell (no MSAA
+      or a hard alpha edge);
+    - the near-field or patch overlay meeting the globe;
+    - grazing-angle shimmer in the ground texture or noise (mip or
+      anisotropy at the limb);
+    - the analytic twilight/air column, which was just changed (37dda5d).
+
+    Fix it at its source, for example a coverage-based soft limb in the
+    shader or MSAA/FXAA priced with `scripts/bench-frame.ps1`, rather than
+    blurring everything. Pairs with light-weather-water phase 1 (terrain
+    horizon shadows) on branch `light`.
 
 ### Open decisions (for the owner)
 
