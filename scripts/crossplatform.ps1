@@ -5,7 +5,7 @@
 # checkpoints). Reports run-to-run determinism per platform, whether the
 # two platforms agree, and the first checkpoint where they part.
 #
-#   pwsh scripts/crossplatform.ps1 [-Ref HEAD] [-LinuxHost debian.schreiberia.org] [-HashArgs "5 2 150 15"]
+#   pwsh scripts/crossplatform.ps1 [-Ref HEAD] [-LinuxHost planetsim-linux] [-HashArgs "5 2 150 15"]
 #   pwsh scripts/crossplatform.ps1 -Quick      # level 4, 20 Myr, no tests (the pre-push hook)
 #
 # Exits 1 when anything differs or a test fails, so a hook can stop on it
@@ -18,7 +18,7 @@
 # Windows build goes through the build queue (scripts/cargo-queue.ps1).
 param(
     [string]$Ref = "HEAD",
-    [string]$LinuxHost = "debian.schreiberia.org",
+    [string]$LinuxHost = "planetsim-linux",
     [string]$HashArgs = "5 2 150 15",
     [switch]$Quick
 )
@@ -36,8 +36,10 @@ git -C $repo archive --format=tar $Ref -o $tar
 Write-Host "ref: $(git -C $repo rev-parse --short $Ref)   world: $HashArgs"
 $failed = $false
 
-# Linux runs in the background while Windows builds. Windows OpenSSH (the
-# key is in 1Password's agent; Git Bash's ssh has none).
+# Linux runs in the background while Windows builds. Windows OpenSSH, as the
+# agents' own user (host planetsim-linux in ~/.ssh/config, agent key only;
+# set up once by setup-linux-builder.ps1). -LinuxHost debian.schreiberia.org
+# uses the owner's 1Password key instead.
 $ssh = "$env:SystemRoot\System32\OpenSSH\ssh.exe"
 $scp = "$env:SystemRoot\System32\OpenSSH\scp.exe"
 $script = (Get-Content (Join-Path $PSScriptRoot "linux-check.sh") -Raw).Replace("`r`n", "`n")
