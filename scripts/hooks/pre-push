@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Pre-push: the quick cross-platform check (DESIGN item 17) on the commit
+# being pushed. Opt-in:
+#
+#     git config core.hooksPath scripts/hooks
+#
+# It needs the Linux box over SSH (crossplatform.ps1) and takes a few
+# minutes when the workspace crates rebuild. Skip once with
+# `git push --no-verify`.
+set -eu
+pwsh -NoProfile -File "$(git rev-parse --show-toplevel)/scripts/crossplatform.ps1" -Quick -Ref HEAD
