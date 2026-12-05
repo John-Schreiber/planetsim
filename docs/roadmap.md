@@ -292,6 +292,23 @@ the plan, not yet decided by the owner:
 - Life is 5–20× faster than Earth's (oxygen-makers at 23–224 Myr), so pace
   by world state, not by Earth's eras.
 
+**Stand-ins part 2 (standins2, DESIGN 30)**, unattended: decisions 38–47 in
+[standins-status.md](standins-status.md) (CPU ribbons for streaks, 2400 on
+screen, calm-view speed-up, wind height, theme colours, meshes anchored at
+the camera, cube-axis tile projection, tile scales, impacts plan only, extra
+bench views). Open: streaks hidden under near ground over high mountains;
+crowns need a look by eye; hand-synced `noisetex.rs` `PERIOD`/`PER_CELL`
+vs `globe.wgsl` `TN_PERIOD`/`TN_TEXELS` (data track); `CRATER_RATIO` copy
+in `interact.rs` (impacts plan step 1).
+
+**Forecast (opt-forecast, DESIGN 15)**, unattended:
+- **F1.** 4 branches instead of 6 above ~1.9 Myr/s (36–40 % faster, drift
+  inside noise). *Reverse:* `min_branches` = 6.
+- **F2.** Forecast climate cadence and step unchanged, as knobs (with T2/T4).
+- **F3.** Branches share one thread pool. Open: coarser forecast mesh
+  (owner's call), shared plate motion (~15 %), the forecast thread budget
+  as a pace-mode setting.
+
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
   N:P ratio? (Ocean transport is decided by DESIGN 29: full transport.)
