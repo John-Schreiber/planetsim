@@ -10,6 +10,10 @@
 #
 # GPU pass times don't depend on the build profile; frame times do a little
 # (the CPU side), so compared numbers use release (.claude/skills/build).
+#
+# The world file and the app build go through the build queue as usual. The
+# measuring holds the queue (cargo-queue.ps1 -Hold), so no other session's
+# build runs and skews the timings; it waits for running builds first.
 param(
     [string]$Label = "run",
     [string[]]$Size = @("3840x2160"),
@@ -21,12 +25,22 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
+$queue = Join-Path $PSScriptRoot 'cargo-queue.ps1'
+. (Join-Path $PSScriptRoot 'queue-hold.ps1')
 
 if (-not (Test-Path $World)) {
     Write-Host "Making the bench world $World (about two minutes)..."
-    cargo ex bench_world -- 6 1 400 $World
+    pwsh -NoProfile -File $queue ex bench_world -- 6 1 400 $World
     if ($LASTEXITCODE -ne 0) { throw "bench_world failed" }
 }
+
+# Build before holding the queue, so the hold covers only the measuring.
+if ($Fast) {
+    pwsh -NoProfile -File $queue -Brief fast-build
+} else {
+    pwsh -NoProfile -File $queue -Brief build --release -p app
+}
+if ($LASTEXITCODE -ne 0) { throw "app build failed" }
 
 $out = "out/bench.jsonl"
 $before = if (Test-Path $out) { (Get-Content $out).Count } else { 0 }
@@ -35,21 +49,27 @@ $env:PLANETSIM_BENCH = $Label
 $env:PLANETSIM_FPS = "0"
 if ($Vsync) { Remove-Item Env:PLANETSIM_NOVSYNC -ErrorAction SilentlyContinue } else { $env:PLANETSIM_NOVSYNC = "1" }
 $sizes = if ($Fullscreen) { @("fullscreen") } else { $Size }
-foreach ($s in $sizes) {
-    if ($s -eq "fullscreen") {
-        Remove-Item Env:PLANETSIM_WINDOW -ErrorAction SilentlyContinue
-        $env:PLANETSIM_FULLSCREEN = "1"
-    } else {
-        $env:PLANETSIM_WINDOW = $s
-        Remove-Item Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
+$hold = $null
+try {
+    $hold = Enter-QueueHold -Label "bench-frame $Label" -Command "bench-frame.ps1 $($sizes -join ',')"
+    foreach ($s in $sizes) {
+        if ($s -eq "fullscreen") {
+            Remove-Item Env:PLANETSIM_WINDOW -ErrorAction SilentlyContinue
+            $env:PLANETSIM_FULLSCREEN = "1"
+        } else {
+            $env:PLANETSIM_WINDOW = $s
+            Remove-Item Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
+        }
+        Write-Host "bench '$Label' at $s"
+        if ($Fast) {
+            cargo fast -- --load $World
+        } else {
+            cargo run --release -p app -- --load $World
+        }
+        if ($LASTEXITCODE -ne 0) { Write-Warning "app exited with $LASTEXITCODE" }
     }
-    Write-Host "bench '$Label' at $s"
-    if ($Fast) {
-        cargo fast -- --load $World
-    } else {
-        cargo run --release -p app -- --load $World
-    }
-    if ($LASTEXITCODE -ne 0) { Write-Warning "app exited with $LASTEXITCODE" }
+} finally {
+    Exit-QueueHold $hold
 }
 Remove-Item Env:PLANETSIM_BENCH, Env:PLANETSIM_FPS, Env:PLANETSIM_NOVSYNC, Env:PLANETSIM_WINDOW, Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
 

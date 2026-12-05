@@ -29,6 +29,35 @@ bash or PowerShell); `& scripts/cargo-queue.ps1` inside PowerShell drops a
 bare `--`. A killed build frees its slot. Editor checks (rust-analyzer)
 aren't queued.
 
+`pwsh -File scripts/cargo-queue.ps1 -Status` shows the hold (below), how
+many slots are busy, and the jobs waiting or running.
+
+### Holding the queue for performance numbers
+
+When you measure performance, hold the queue so no other session's build
+runs during the measurement and skews it:
+
+    pwsh -File scripts/cargo-queue.ps1 -Hold <label> [-Timeout <min>] -- <command> [args...]
+
+It waits for the builds already running to finish, keeps every slot while
+`<command>` runs, and always lets go afterwards, also on an error or Ctrl+C.
+Queued jobs wait meanwhile, with one line saying who holds the queue and
+since when. A hold whose process died, or held longer than `-Timeout`
+minutes (`PLANETSIM_HOLD_MINUTES`, default 30), is stale: the queue moves on
+without it, so a crashed bench can't wedge it.
+
+- **Hold** only around measurements where machine load matters: frame
+  timings, sim step timings, release perf runs. `scripts/bench-frame.ps1`
+  takes the hold itself, for its measuring part only.
+- **Build first, without a hold**, then hold only the run:
+  `pwsh -File scripts/cargo-queue.ps1 -Brief build --release -p sim --example bench`,
+  then `pwsh -File scripts/cargo-queue.ps1 -Hold sim-bench -- cargo run --release -p sim --example bench`.
+- **Never hold** for tests, checks, lint or builds. Those queue as usual
+  and simply wait while a hold is active.
+- In a PowerShell script, dot-source `scripts/queue-hold.ps1` and wrap the
+  measuring in `$h = Enter-QueueHold -Label <label>` /
+  `finally { Exit-QueueHold $h }`, as `bench-frame.ps1` does.
+
 ## Day-to-day commands
 
 Run each of these through the queue: `pwsh -File scripts/cargo-queue.ps1 [-Brief] <args after cargo>`.
