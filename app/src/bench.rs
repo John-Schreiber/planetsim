@@ -282,6 +282,10 @@ const PATCH_ALTITUDE: f32 = 0.015;
 const VIEWS: &[View] = &[
     View { name: "globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
+    // Globe and near field without a focus patch, just above the patch's
+    // trigger (0.015). A patch, once made, stays up to twice that height
+    // (patchview.rs), so this view comes before any low one.
+    View { name: "land-100km", altitude: 0.016, ..STILL },
     View { name: "land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "land-38km-no-overlay", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "land-38km-no-near", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::NearField, settle: 1.0, sun: None, flow: FlowMode::Off, ..STILL },
@@ -307,9 +311,8 @@ const VIEWS: &[View] = &[
     View { name: "forest-38km", site: Site::Green, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "forest-lowest", site: Site::Green, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "currents-sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Currents, ..STILL },
-    // LoD bench (docs/lod-optimization.md §3): the near field and globe
-    // above the patch altitude, and the limb at a grazing angle (DESIGN 24).
-    View { name: "land-100km", altitude: 0.016, ..STILL },
+    // LoD bench (docs/lod-optimization.md §3): the limb at a grazing angle
+    // (DESIGN 24); land-100km is after orbit-150km, above.
     View { name: "limb", altitude: 0.3, look_up: 0.45, ..STILL },
     // From the globe to the lowest camera and back (`SWEEP_*`), logging every
     // frame to out/bench-sweep.jsonl.
