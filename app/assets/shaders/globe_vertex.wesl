@@ -306,7 +306,13 @@ fn vertex(v: Vertex) -> VertexOutput {
             ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
             let w13 = cell_data[base + 13u];
             fire += w * unpack4x8unorm(w13).x;
-            amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            // Only close up (the globe paints its coast per pixel).
+            @if(NEAR_FIELD) {
+                amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            }
+            @if(PATCH_OVERLAY) {
+                amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            }
         }
     }
 
