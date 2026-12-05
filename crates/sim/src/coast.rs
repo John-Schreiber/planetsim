@@ -15,6 +15,8 @@
 //! shift gradually as climate and sea level change; the dominant type is
 //! recorded too. All thresholds are knobs (`CoastParams`).
 
+use rayon::prelude::*;
+
 use crate::mesh::{Mesh, dot, normalize, sub, tangent_frame};
 
 /// Coast types, in score order.
@@ -168,7 +170,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
 
     // Shore cells: land or sea with a neighbour across the waterline.
     let shore: Vec<bool> =
-        (0..n).map(|i| mesh.neighbors(i).iter().any(|&j| is_sea(j as usize) != is_sea(i))).collect();
+        (0..n).into_par_iter().map(|i| mesh.neighbors(i).iter().any(|&j| is_sea(j as usize) != is_sea(i))).collect();
 
     // Shelf width: distance from the shelf edge inward through shallow sea
     // (multi-source BFS from deep cells bordering shallow ones). A shore
@@ -202,17 +204,17 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
 
     // Sediment reaching the coast: discharge through land cells whose
     // receiver is the sea (river mouths), weighted by relief upstream.
-    let mut mouth_sediment = vec![0.0; n];
-    for i in 0..n {
-        if is_sea(i) {
-            continue;
-        }
-        let r = input.receiver[i] as usize;
-        if r != i && is_sea(r) {
+    let mouth_sediment: Vec<f64> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let r = input.receiver[i] as usize;
+            if is_sea(i) || r == i || !is_sea(r) {
+                return 0.0;
+            }
             let relief = smooth(0.0, p.sediment_relief_m, h[i] - sea + 200.0);
-            mouth_sediment[i] = input.discharge[i] * relief;
-        }
-    }
+            input.discharge[i] * relief
+        })
+        .collect();
 
     let mut coast = Coast {
         kind: vec![0; n],
@@ -222,10 +224,8 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         shelf_km: vec![0.0; n],
         tide_m: vec![0.0; n],
     };
-    for i in 0..n {
-        if !shore[i] {
-            continue;
-        }
+    // Each shore cell is classified on its own, in parallel.
+    let classify_cell = |i: usize| {
         let nb = mesh.neighbors(i);
         // Wave energy: wind over the water blowing toward the shore. Waves
         // are raised at sea, so use the wind on the sea side (land drag
@@ -324,13 +324,17 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         let mut scores = s.map(|x| (x * (1.0 - ice)).clamp(0.0, 1.0) as f32);
         scores[9] = s[9].max(ice).clamp(0.0, 1.0) as f32;
         let (best, &top) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).expect("ten types");
-        coast.kind[i] = if top > 0.05 { TYPES[best] as u8 } else { CoastType::Beach as u8 };
-        coast.scores[i] = scores;
-        coast.wave[i] = wave as f32;
-        coast.sediment[i] = sediment as f32;
-        coast.shelf_km[i] = shelf_km as f32;
-        coast.tide_m[i] = tide as f32;
-    }
+        let kind = if top > 0.05 { TYPES[best] as u8 } else { CoastType::Beach as u8 };
+        (kind, scores, wave as f32, sediment as f32, shelf_km as f32, tide as f32)
+    };
+    let c = &mut coast;
+    (&mut c.kind, &mut c.scores, &mut c.wave, &mut c.sediment, &mut c.shelf_km, &mut c.tide_m)
+        .into_par_iter()
+        .enumerate()
+        .filter(|(i, _)| shore[*i])
+        .for_each(|(i, (kind, scores, wave, sediment, shelf_km, tide_m))| {
+            (*kind, *scores, *wave, *sediment, *shelf_km, *tide_m) = classify_cell(i);
+        });
     coast
 }
 
