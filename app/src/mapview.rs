@@ -94,8 +94,8 @@ pub(crate) fn update_map(
     projection: Query<&Projection, With<Camera3d>>,
     mut progress: Local<f32>,
 ) {
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    if keys.just_pressed(KeyCode::KeyM) {
+    let shift = crate::keys::shift(&keys);
+    if crate::keys::just(crate::keys::Action::Map, &keys) {
         if shift {
             map.relief = !map.relief;
         } else {

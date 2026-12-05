@@ -1,0 +1,327 @@
+# Controls: every key the viewer answers to, and the camera's feel.
+# Read by app/src/keys.rs; the help bar, the knobs panel and the code all
+# read this table, so a key is changed here and nowhere else.
+#
+# [[key]]
+#   action   the action's id (keys.rs, `actions!`; a test checks the two
+#            lists match).
+#   keys     one or more keys: a KeyCode name ("KeyW", "Digit1", "F5",
+#            "Space", "PageUp" ...), optionally after "Alt+" or "Ctrl+".
+#            Shift is never part of a binding: actions use it as a variant
+#            (Shift lowers a knob, Shift+I is a comet).
+#            These are key *positions* as the OS reports them. The owner
+#            types Colemak in keyboard firmware, so "KeyR" is the key the
+#            owner's board sends as R (QWERTY's S position).
+#   label    what it does, for the help bar, menus and tips.
+#   help     a group name: shown in the help bar, consecutive keys with the
+#            same group joined ("1-7 layers"). Empty: not in the help bar.
+#   menu_only  true for actions that discard the world: no key may do them
+#            (DESIGN item 26); listed so menus and the key sheet show them.
+#
+# [camera]
+#   look_sensitivity  radians per pixel of drag when looking around
+#   invert_y          drag up looks down (false: drag up looks up)
+#   move_speed        W A R S speed, in camera altitudes per second
+#   altitude_rate     PageUp/PageDown zoom rate, e-folds per second
+#   mouselook_from    closeness (0 globe view, 1 ground) where left drag
+#                     starts turning into looking around; full at 1
+
+[camera]
+look_sensitivity = 0.004
+invert_y = false
+move_speed = 0.8
+altitude_rate = 1.5
+mouselook_from = 0.6
+
+# ------------------------------------------------------------------- time
+[[key]]
+action = "pause"
+keys = ["Space"]
+label = "pause"
+help = "pause"
+[[key]]
+action = "slower"
+keys = ["BracketLeft"]
+label = "slower"
+help = "speed"
+[[key]]
+action = "faster"
+keys = ["BracketRight"]
+label = "faster"
+help = "speed"
+
+# ----------------------------------------------------------------- camera
+[[key]]
+action = "move_forward"
+keys = ["KeyW"]
+label = "move forward"
+help = "move"
+[[key]]
+action = "move_left"
+keys = ["KeyA"]
+label = "move left"
+help = "move"
+[[key]]
+action = "move_back"
+keys = ["KeyR"]
+label = "move back"
+help = "move"
+[[key]]
+action = "move_right"
+keys = ["KeyS"]
+label = "move right"
+help = "move"
+[[key]]
+action = "altitude_up"
+keys = ["PageUp"]
+label = "climb"
+help = "climb/descend"
+[[key]]
+action = "altitude_down"
+keys = ["PageDown"]
+label = "descend"
+help = "climb/descend"
+[[key]]
+action = "home_view"
+keys = ["KeyZ", "Home"]
+label = "home view (north up)"
+help = "home view"
+[[key]]
+action = "spin"
+keys = ["KeyO"]
+label = "spin the globe"
+help = "spin"
+
+# ------------------------------------------------------------------- view
+[[key]]
+action = "layer_terrain"
+keys = ["Digit1"]
+label = "terrain layer"
+help = "layers"
+[[key]]
+action = "layer_precipitation"
+keys = ["Digit2"]
+label = "rain layer"
+help = "layers"
+[[key]]
+action = "layer_temperature"
+keys = ["Digit3"]
+label = "temperature layer"
+help = "layers"
+[[key]]
+action = "layer_plates"
+keys = ["Digit4"]
+label = "plates layer"
+help = "layers"
+[[key]]
+action = "layer_fertility"
+keys = ["Digit5"]
+label = "fertility layer"
+help = "layers"
+[[key]]
+action = "layer_life"
+keys = ["Digit6"]
+label = "life layer"
+help = "layers"
+[[key]]
+action = "layer_coast"
+keys = ["Digit7"]
+label = "coast layer"
+help = "layers"
+[[key]]
+action = "map"
+keys = ["KeyM"]
+label = "flat map (Shift: relief)"
+help = "map (Shift: relief)"
+[[key]]
+action = "relief_down"
+keys = ["Minus"]
+label = "less relief"
+help = "relief"
+[[key]]
+action = "relief_up"
+keys = ["Equal"]
+label = "more relief"
+help = "relief"
+[[key]]
+action = "day_night"
+keys = ["KeyD"]
+label = "day and night"
+help = "day/night"
+[[key]]
+action = "flow"
+keys = ["KeyF"]
+label = "wind, then ocean currents"
+help = "wind/currents"
+[[key]]
+action = "animals"
+keys = ["KeyL"]
+label = "animals"
+help = "animals"
+[[key]]
+action = "fullscreen"
+keys = ["F11"]
+label = "fullscreen"
+help = "fullscreen"
+
+# ------------------------------------------------------------------ tools
+[[key]]
+action = "impact"
+keys = ["KeyI"]
+label = "impact at the cursor (Shift: a comet)"
+help = "impact (Shift comet)"
+[[key]]
+action = "shower"
+keys = ["KeyY"]
+label = "meteor shower at the cursor"
+help = "meteor shower"
+[[key]]
+action = "raise"
+keys = ["KeyU"]
+label = "raise ground, held (Shift lowers)"
+help = "raise ground (Shift lowers)"
+[[key]]
+action = "plume"
+keys = ["KeyG"]
+label = "hotspot plume at the cursor"
+help = "hotspot plume"
+[[key]]
+action = "cull"
+keys = ["KeyX"]
+label = "cull life, held"
+help = "cull life"
+[[key]]
+action = "ignite"
+keys = ["KeyE"]
+label = "set land alight"
+help = "set land alight"
+[[key]]
+action = "carry"
+keys = ["KeyJ"]
+label = "carry life (Shift drops)"
+help = "carry life (Shift drops)"
+[[key]]
+action = "brush_smaller"
+keys = ["Comma"]
+label = "smaller brush"
+help = "brush size"
+[[key]]
+action = "brush_larger"
+keys = ["Period"]
+label = "larger brush"
+help = "brush size"
+[[key]]
+action = "next_tool"
+keys = ["KeyQ"]
+label = "tool on right-click (Shift: back)"
+help = "tool on right-click"
+
+# ------------------------------------------------------------------ knobs
+# Behind Alt, so W A R S are free for moving (docs/ui-review.md).
+[[key]]
+action = "knob_rotation"
+keys = ["Alt+KeyR"]
+label = "day length (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_co2"
+keys = ["Alt+KeyC"]
+label = "CO2 (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_obliquity"
+keys = ["Alt+KeyT"]
+label = "axial tilt (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_solar"
+keys = ["Alt+KeyS"]
+label = "sunlight (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_plumes"
+keys = ["Alt+KeyP"]
+label = "plume rate (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_ocean"
+keys = ["Alt+KeyW"]
+label = "ocean water (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_impacts"
+keys = ["Alt+KeyB"]
+label = "bombardment (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_vigor"
+keys = ["Alt+KeyV"]
+label = "mantle vigour (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knob_n2"
+keys = ["Alt+KeyN"]
+label = "nitrogen, air pressure (Shift lowers)"
+help = "knobs (Shift lowers)"
+[[key]]
+action = "knobs_panel"
+keys = ["KeyK"]
+label = "knobs panel"
+help = "knobs panel"
+
+# ------------------------------------------------------------- life, files
+[[key]]
+action = "tree"
+keys = ["Tab"]
+label = "tree of life: rows, clades, off"
+help = "tree of life"
+[[key]]
+action = "search"
+keys = ["Slash"]
+label = "search the field guide"
+help = "field guide search"
+[[key]]
+action = "scenarios"
+keys = ["F3"]
+label = "scenario menu"
+help = "scenarios"
+[[key]]
+action = "quick_save"
+keys = ["F5"]
+label = "quick save (Shift: a new named save)"
+help = "quick save"
+[[key]]
+action = "quick_load"
+keys = ["F9"]
+label = "quick load (press twice)"
+help = "quick load (twice)"
+[[key]]
+action = "close"
+keys = ["Escape"]
+label = "close the dialog, page or panel"
+help = ""
+[[key]]
+action = "help"
+keys = ["KeyH"]
+label = "show or hide this help"
+help = "hide help"
+
+# Menu only: these discard the running world, so no key does them.
+[[key]]
+action = "restart"
+keys = []
+label = "restart this seed, same knobs"
+help = ""
+menu_only = true
+[[key]]
+action = "new_seed"
+keys = []
+label = "a new planet with the same knobs"
+help = ""
+menu_only = true
+[[key]]
+action = "open_scenario"
+keys = []
+label = "open a scenario or save"
+help = ""
+menu_only = true

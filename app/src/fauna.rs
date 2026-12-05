@@ -139,7 +139,7 @@ pub(crate) fn update_fauna(
     time: Res<Time>,
     mut gizmos: Gizmos,
 ) {
-    if keys.just_pressed(KeyCode::KeyA) {
+    if crate::keys::just(crate::keys::Action::Animals, &keys) {
         fauna.on = !fauna.on;
     }
     // Fade in from 1,000 km up; full below about 300 km.

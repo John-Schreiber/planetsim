@@ -81,6 +81,47 @@ Each: the choice, why, how to reverse it.
    downloads ETOPO into `data/` if missing). The output should match the
    committed files.
 
+## Item 25: camera and key table
+
+Built: `app/assets/controls.toml` and `app/src/keys.rs` (the `actions!`
+list, parsing with checks for unknown, missing, duplicate and double-bound
+entries, `just`/`held`/`consume`, `key_label`, `help_line`), and the
+camera in `camera.rs` (`heading`, `look_pitch`, walk, climb, look
+blending). Every system that read a `KeyCode` now asks the table.
+
+### Decisions for review (item 25)
+
+1. **Knobs moved behind Alt** (Alt+R C T S P W B V N; Shift+Alt lowers).
+   W A R S were knobs; the item said they "have to move", and behind a
+   modifier keeps the letters people know. Reverse: the `knob_*` rows in
+   `controls.toml`.
+2. **Animals moved from A to L.** L was free once it stopped restarting
+   (item 26). Reverse: the `animals` row.
+3. **No Q/E roll or turn.** Q is the tool key and the Colemak E position
+   sends F (wind and currents). Turning is drag or middle drag instead.
+   Reverse: add `turn_left`/`turn_right` actions and rows, and move Q or F.
+4. **PageUp/PageDown climb and descend** (exponential, `altitude_rate`).
+   The keys near W A R S are taken or are typing keys. Reverse: the
+   `altitude_*` rows.
+5. **Middle drag looks around and stays** where you left it; no snap
+   back on release. Z/Home brings north up and level again. Reverse:
+   ease `heading` and `look_pitch` to zero on middle release in
+   `orbit_camera`.
+6. **Left drag turns into looking around from closeness 0.6**
+   (`mouselook_from`, smoothstep to 1.0), not a switch. A knob in the
+   `[camera]` table.
+7. **Feel settings are in the same TOML** (`look_sensitivity` 0.004
+   rad/px, `invert_y` false, `move_speed` 0.8 altitudes/s,
+   `altitude_rate` 1.5/s). No in-game settings screen yet.
+8. **Alt-less bindings don't fire while Alt is held**, so Alt+R doesn't
+   also walk back. Shift is never part of a binding, only a variant.
+9. **Backspace and Enter stay unbound** (see item 26, decision 2).
+10. **The README's key tables are a second, hand-written copy** of the
+    table. Not generated yet; a check or a generated table is open.
+
+Not checked by hand: walking and looking around were run in a demo
+(no panic), not driven with the keyboard and mouse.
+
 ## Checks
 
 - `cargo ftest` (all sim tests), `cargo test -p rules`, `cargo lint` (no
@@ -94,5 +135,6 @@ Each: the choice, why, how to reverse it.
 
 ## Next
 
-Item 27 (UI review write-up), then item 25 (camera and key table, marking
-the world-discarding actions as menu-only).
+Items 26, 27 and 25 are done. Open from 25: roll, focus on selection,
+bookmarked views, in-game rebinding, and the README key tables generated
+from `controls.toml`.

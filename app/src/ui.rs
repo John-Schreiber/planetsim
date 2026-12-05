@@ -427,37 +427,9 @@ pub fn update_ui(
                 }
             }
             Body::Help => {
-                let keys = [
-                    ("space", "pause"),
-                    ("[ ]", "speed"),
-                    ("1-7", "layers"),
-                    ("RCTSPWBVN", "knobs (Shift lowers)"),
-                    ("I", "impact at cursor (Shift comet)"),
-                    ("Y", "meteor shower at cursor"),
-                    ("U", "raise ground (Shift lowers)"),
-                    (", .", "brush size"),
-                    ("G", "hotspot plume at cursor"),
-                    ("X", "cull life"),
-                    ("E", "set land alight"),
-                    ("J", "carry life (Shift drops)"),
-                    ("Q", "tool on right-click"),
-                    ("F", "wind/currents"),
-                    ("D", "day/night"),
-                    ("M", "map (Shift: relief)"),
-                    ("A", "animals"),
-                    ("Tab", "tree of life"),
-                    ("F3", "scenarios"),
-                    ("F5", "quick save"),
-                    ("F9 F9", "quick load"),
-                    ("- =", "relief"),
-                    ("O", "spin"),
-                    ("Z", "reset view"),
-                    ("K", "knobs"),
-                    ("/", "field guide search"),
-                    ("H", "hide help"),
-                ];
-                for (k, what) in keys {
-                    sp.push((k.into(), bright()));
+                // From the key table (assets/controls.toml).
+                for (k, what) in crate::keys::help_line() {
+                    sp.push((k, bright()));
                     sp.push((format!(" {what}   "), dim()));
                 }
             }

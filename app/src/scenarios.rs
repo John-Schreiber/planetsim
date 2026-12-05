@@ -255,7 +255,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
             open_menu(&mut files, false);
             files.form = Some(Form::default());
         });
-        button(p, "Scenarios… (F3)", body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
+        button(p, &format!("Scenarios… ({})", crate::keys::key_label(crate::keys::Action::Scenarios)), body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
             ev.propagate(false);
             let on = !files.menu;
             open_menu(&mut files, on);
@@ -264,7 +264,8 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
 
     // The menu.
     commands.spawn((MenuWin, Win::new("scenarios", Dock::Centre, 1), panel(620.0))).with_children(|p| {
-        title_bar(p, "SCENARIOS   (F3 or Esc closes)", title.clone(), bright());
+        use crate::keys::{Action, key_label};
+        title_bar(p, &format!("SCENARIOS   ({} or {} closes)", key_label(Action::Scenarios), key_label(Action::Close)), title.clone(), bright());
         p.spawn(row()).with_children(|r| {
             button(r, "Restart", body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
                 ev.propagate(false);
@@ -387,25 +388,27 @@ fn form_keys(mut typed: ResMut<Messages<KeyboardInput>>, mut keys: ResMut<Button
 /// F9 twice loads the quick save. Esc is used up here, so it doesn't also
 /// close the inspect panel.
 fn menu_keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut files: ResMut<Files>, link: Res<Link>, mut f9: Local<Option<Instant>>) {
-    if keys.just_pressed(KeyCode::F3) {
+    use crate::keys::{Action as A, just};
+    if just(A::Scenarios, &keys) {
         let on = !files.menu;
         open_menu(&mut files, on);
     }
-    if keys.just_pressed(KeyCode::Escape) && (files.confirm.is_some() || files.menu) {
+    if just(A::Close, &keys) && (files.confirm.is_some() || files.menu) {
         if files.confirm.is_some() {
             files.confirm = None;
         } else {
             files.menu = false;
         }
-        keys.clear_just_pressed(KeyCode::Escape);
+        crate::keys::consume(A::Close, &mut keys);
     }
-    if keys.just_pressed(KeyCode::F9) {
+    if just(A::QuickLoad, &keys) {
         if f9.is_some_and(|t| t.elapsed().as_secs_f32() <= DOUBLE_TAP_S) {
             *f9 = None;
             let _ = link.tx.send(Command::LoadQuick);
         } else {
             *f9 = Some(Instant::now());
-            let _ = link.tx.send(Command::Notice("Press F9 again to load the quick save".into()));
+            let again = format!("Press {} again to load the quick save", crate::keys::key_label(A::QuickLoad));
+            let _ = link.tx.send(Command::Notice(again));
         }
     } else if keys.get_just_pressed().next().is_some() {
         *f9 = None;
@@ -495,7 +498,8 @@ fn entries() -> Vec<Entry> {
             ),
             Err(e) => (format!("can't be opened: {e}"), None),
         };
-        let description = if name == "quick" { "The quick save (F5; F9 twice opens it).".into() } else { "A save (Shift+F5).".into() };
+        let (save, load) = (crate::keys::key_label(crate::keys::Action::QuickSave), crate::keys::key_label(crate::keys::Action::QuickLoad));
+        let description = if name == "quick" { format!("The quick save ({save}; {load} twice opens it).") } else { format!("A save (Shift+{save}).") };
         out.push(Entry { name, description, facts, start });
     }
     out

@@ -73,21 +73,30 @@ To pick a level for your machine, run
 
 ## Controls
 
-Press **H** in the window to show or hide the key list.
+Press **H** in the window to show or hide the key list. Every key lives in
+one table, `app/assets/controls.toml` (with the camera's feel: look
+sensitivity, inverted y, move speed); change a key there and the game, the
+help bar and the menus follow. The keys below are key *positions*: the
+movement keys W A R S sit where W A S D do on a Colemak keyboard. On
+QWERTY, set them to `KeyW KeyA KeyS KeyD` in the table (and give day/night
+another key; the table refuses a key bound twice).
 
-**View**
+**Camera**
 
 | Key | Action |
 |-----|--------|
-| drag | rotate the globe |
+| left drag | rotate the globe; near the ground it turns into looking around |
+| middle drag | look around from where you are, at any height |
 | scroll | zoom |
-| Z / Home | reset the view |
+| W / A / R / S | move forward / left / back / right over the ground |
+| PageUp / PageDown | climb / descend |
+| Z / Home | home view: north up, level, whole globe |
 | O | auto-rotate on/off |
 | D | day/night lighting on/off |
 | − / = | less / more relief exaggeration |
 | 1–7 | layer: terrain, rain, temperature, plates, fertility, life, coasts |
 | M | flat map (Shift+M: relief on the map on/off) |
-| A | animals as moving specks, up close |
+| L | animals as moving specks, up close |
 | F | flow particles: off → wind → ocean currents |
 | Tab | tree of life |
 | K | knobs panel |
@@ -101,19 +110,19 @@ Press **H** in the window to show or hide the key list.
 | space | pause / resume |
 | [ / ] | halve / double game speed (starts at 1 Myr/s) |
 
-**Planet** (each key raises the knob; hold **Shift** to lower it)
+**Planet** (each key raises the knob; hold **Shift** too to lower it)
 
 | Key | Knob |
 |-----|------|
-| R | rotation rate |
-| C | CO₂ |
-| T | axial tilt |
-| S | sunlight (solar constant) |
-| P | mantle plume rate |
-| W | ocean water volume |
-| B | bombardment (impact) rate |
-| V | mantle vigor |
-| N | nitrogen (air pressure) |
+| Alt+R | rotation rate |
+| Alt+C | CO₂ |
+| Alt+T | axial tilt |
+| Alt+S | sunlight (solar constant) |
+| Alt+P | mantle plume rate |
+| Alt+W | ocean water volume |
+| Alt+B | bombardment (impact) rate |
+| Alt+V | mantle vigor |
+| Alt+N | nitrogen (air pressure) |
 
 **The player's hand**
 

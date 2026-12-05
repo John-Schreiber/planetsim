@@ -95,17 +95,16 @@ pub(crate) fn search_keys(
     link: Res<crate::simthread::Link>,
 ) {
     let was_active = search.active;
-    for ev in typed.read() {
-        if ev.state != ButtonState::Pressed {
-            continue;
+    if !search.active && crate::keys::just(crate::keys::Action::Search, &keys) {
+        search.active = true;
+        if !crate::guide::card_open() {
+            crate::guide::open(&link, Topic::Contents);
         }
-        if !search.active {
-            if matches!(&ev.logical_key, Key::Character(c) if c.as_str() == "/") {
-                search.active = true;
-                if !crate::guide::card_open() {
-                    crate::guide::open(&link, Topic::Contents);
-                }
-            }
+        // The key that opened the box isn't typed into it.
+        typed.clear();
+    }
+    for ev in typed.read() {
+        if ev.state != ButtonState::Pressed || !search.active {
             continue;
         }
         match &ev.logical_key {
