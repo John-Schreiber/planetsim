@@ -241,13 +241,15 @@ the plan, not yet decided by the owner:
 - **E3.** Earth before ~3 Ga: `earth-primordial` stays "today's map, early
   conditions"; a new `generated-hadean` is the real start. *Default:* yes.
 - **E4.** Origin-of-life rate: Earth-like, mean wait ~150 Myr once the
-  surface is habitable. *Default:* yes.
-- **E5.** Can the player place life? *Default:* no, only improve conditions.
+  surface is habitable. *Decided 2026-12-05 (owner):* yes.
+- **E5.** Can the player place life? *Decided 2026-12-05 (owner):* no, only improve conditions.
 - **E6.** Income before life from planet milestones (crust, ocean, craton,
   plates). *Default:* yes.
-- **E7.** `generated-lifeless` sets `life.origin_rate = 0`. *Default:* yes.
+- **E7.** `generated-lifeless` sets `life.origin_rate = 0`. *Decided 2026-12-05 (owner):* yes.
 - **E8.** Starting water: 2 ocean masses in total. *Default:* yes.
-- **E9.** Several origins of life, each its own root. *Default:* allowed.
+- **E9.** Several origins of life? *Decided 2026-12-05 (owner):* once, unless
+  sterilized: the rate is off while anything lives and returns if all
+  life dies.
 
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an

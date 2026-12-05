@@ -352,11 +352,12 @@ existing dispersal. The `first_life` milestone fires at that moment.
 Starting biospheres stay as shortcuts for scenarios that skip the dawn.
 
 **Weird outcomes on purpose.**
-- **More than one origin.** The rate doesn't stop after the first. A
-  second genesis that starts before the first has filled the sea gets
-  its own tree root, other frozen accidents, and competes. Once life is
-  everywhere, competition for the same feedstock lowers the effective
-  rate (the soup gets eaten), which is a flux, not a rule.
+- **One origin, unless sterilized** (owner, 2026-12-05). After the first
+  origin the rate is off while anything lives, so the tree of life has one
+  root. If all life dies (an ocean-boiling impact, a runaway greenhouse),
+  the rate comes back and life can start again as a new root. *Earlier
+  draft:* the rate kept running and later origins competed as extra roots;
+  that is the reverse switch.
 - **Re-sterilization.** An ocean-boiling impact can wipe surface life;
   vent life survives by `impacts.vent_survival` as now. A world can lose
   life and start it again.
@@ -627,22 +628,25 @@ Each has the default this plan takes until the owner says otherwise.
    Default: keep `earth-primordial` as "today's map, early conditions",
    labelled as such, and make `generated-hadean` the real start. An
    alternative is to retire `earth-primordial`.
-4. **Origin rate default.** Default: Earth-like (mean wait ~150 Myr after
+4. **Origin rate default.** *Decided 2026-12-05 (owner): Earth-like.* Default: Earth-like (mean wait ~150 Myr after
    habitable). Lower makes sterile worlds common, which is weirder but
    may be dull to play.
-5. **Can the player seed life?** Default: no. The player can only make
+5. **Can the player seed life?** *Decided 2026-12-05 (owner): no, only
+   conditions.* Default: no. The player can only make
    conditions better. An expensive "panspermia" action is possible later
    if the owner wants it.
 6. **Credits before life.** Today a lifeless world earns only milestone
    rewards. Default: planet milestones (crust, ocean, craton, plates)
    pay rewards, so the opening isn't income-free.
-7. **`generated-lifeless` after origins exist.** Default: it sets
+7. **`generated-lifeless` after origins exist.** *Decided 2026-12-05
+   (owner): sterile.* Default: it sets
    `life.origin_rate = 0`, so it stays sterile as its description says.
 8. **Water inventory.** Default: 2 ocean masses in total, some of it
    ending in the mantle. Fewer makes a drier world with more land.
-9. **More than one origin.** Default: allowed, with each as a separate
-   root of the tree of life. The tree view and names need to cope with
-   several roots.
+9. **More than one origin.** *Decided 2026-12-05 (owner): once, unless
+   sterilized.* While anything lives the origin rate is off; if all life
+   dies it comes back, and the new start is a new root. The tree view and
+   names still need to cope with a second root after a re-start.
 
 ## References
 
