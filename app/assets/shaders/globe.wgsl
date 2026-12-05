@@ -701,6 +701,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
     }
+    // Bench ablation (bench.rs `Ablate`; the constant is prepended by
+    // effects.rs and false outside the bench, so this folds away): the
+    // ground at its vertex colour, unlit, so vertex and raster cost can be
+    // told from shading. After the discards, so coverage stays the same.
+    if (BENCH_FLAT) {
+        return vec4<f32>(in.color.rgb, 1.0);
+    }
     let n0 = normalize(in.world_normal);
     let v = normalize(g.camera.xyz - p);
     let footprint = length(fwidth(p));
@@ -771,7 +778,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Mountains stay ridged by height too, where the sim says so.
         let rec = in.ground_d;
         let r = clamp(max(rec.x, mix(0.35, 0.85, height)), 0.0, 1.0);
-        let hd = fbm_recipe(up, 60.0, footprint, r, rec.y, rec.z, rec.w);
+        // Bench ablation (`BENCH_NO_BUMP`, as above): the bump noise off,
+        // to price what phase 2 of docs/lod-optimization.md moves to vertices.
+        var hd = vec4<f32>(0.0);
+        if (!BENCH_NO_BUMP) {
+            hd = fbm_recipe(up, 60.0, footprint, r, rec.y, rec.z, rec.w);
+        }
         let h0 = hd.x;
         let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
         // Gradient in units of the planet radius; scale to a visible bump.

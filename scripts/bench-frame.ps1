@@ -7,6 +7,11 @@
 #   pwsh scripts/bench-frame.ps1 -Size 2560x1440 -Label before
 #   pwsh scripts/bench-frame.ps1 -Size 3840x2160,2560x1440
 #   pwsh scripts/bench-frame.ps1 -Fullscreen     # borderless on the main screen at its own size
+#   pwsh scripts/bench-frame.ps1 -Views globe,limb,zoom-sweep   # some views only (names in app/src/bench.rs)
+#   pwsh scripts/bench-frame.ps1 -Repeat 3       # three runs in one hold; also prints the minimum per view
+#
+# The zoom sweep (view `zoom-sweep`) also writes one line per frame to
+# out/bench-sweep.jsonl (docs/bench-frame.md has the fields).
 #
 # GPU pass times don't depend on the build profile; frame times do a little
 # (the CPU side), so compared numbers use release (.claude/skills/build).
@@ -20,6 +25,8 @@ param(
     [switch]$Fast,
     [switch]$Fullscreen,
     [switch]$Vsync,
+    [string[]]$Views = @(),
+    [int]$Repeat = 1,
     [string]$World = "out/bench/world-L6-S1-400.psnap"
 )
 $ErrorActionPreference = "Stop"
@@ -49,12 +56,14 @@ $env:PLANETSIM_BENCH = $Label
 $env:PLANETSIM_FPS = "0"
 # Full rate even if another window takes focus during the run.
 $env:PLANETSIM_UNFOCUSED_FPS = "full"
+if ($Views.Count -gt 0) { $env:PLANETSIM_BENCH_VIEWS = ($Views -join ",") } else { Remove-Item Env:PLANETSIM_BENCH_VIEWS -ErrorAction SilentlyContinue }
+if (-not $env:PLANETSIM_RUN) { $env:PLANETSIM_RUN = "bench $Label" }
 if ($Vsync) { Remove-Item Env:PLANETSIM_NOVSYNC -ErrorAction SilentlyContinue } else { $env:PLANETSIM_NOVSYNC = "1" }
 $sizes = if ($Fullscreen) { @("fullscreen") } else { $Size }
 $hold = $null
 try {
     $hold = Enter-QueueHold -Label "bench-frame $Label" -Command "bench-frame.ps1 $($sizes -join ',')"
-    foreach ($s in $sizes) {
+    foreach ($r in 1..$Repeat) { foreach ($s in $sizes) {
         if ($s -eq "fullscreen") {
             Remove-Item Env:PLANETSIM_WINDOW -ErrorAction SilentlyContinue
             $env:PLANETSIM_FULLSCREEN = "1"
@@ -62,18 +71,18 @@ try {
             $env:PLANETSIM_WINDOW = $s
             Remove-Item Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
         }
-        Write-Host "bench '$Label' at $s"
+        Write-Host "bench '$Label' at $s (run $r of $Repeat)"
         if ($Fast) {
             cargo fast -- --load $World
         } else {
             cargo run --release -p app -- --load $World
         }
         if ($LASTEXITCODE -ne 0) { Write-Warning "app exited with $LASTEXITCODE" }
-    }
+    } }
 } finally {
     Exit-QueueHold $hold
 }
-Remove-Item Env:PLANETSIM_BENCH, Env:PLANETSIM_FPS, Env:PLANETSIM_UNFOCUSED_FPS, Env:PLANETSIM_NOVSYNC, Env:PLANETSIM_WINDOW, Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
+Remove-Item Env:PLANETSIM_BENCH, Env:PLANETSIM_BENCH_VIEWS, Env:PLANETSIM_FPS, Env:PLANETSIM_UNFOCUSED_FPS, Env:PLANETSIM_NOVSYNC, Env:PLANETSIM_WINDOW, Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
 
 if (-not (Test-Path $out)) { throw "no $out written" }
 $lines = Get-Content $out | Select-Object -Skip $before
@@ -91,6 +100,7 @@ $rows = foreach ($l in $lines) {
         transp    = & $gpu "main_transparent_pass_3d"
         post      = & $gpu "tonemapping"
         "ktris"   = [math]::Round($j.tris.total / 1000, 0)
+        "k globe" = [math]::Round($j.tris.globe / 1000, 0)
         "k near"  = [math]::Round($j.tris.near / 1000, 0)
         "k ovl"   = [math]::Round($j.tris.overlay / 1000, 0)
         "k patch" = [math]::Round($j.tris.patch_mesh / 1000, 0)
@@ -98,3 +108,22 @@ $rows = foreach ($l in $lines) {
     }
 }
 $rows | Format-Table -AutoSize
+if ($Repeat -gt 1) {
+    Write-Host "Minimum over $Repeat runs (each column on its own):"
+    $rows | Group-Object view, window | ForEach-Object {
+        $g = $_.Group
+        $min = { param($k) ($g | Where-Object { $_.$k -ne "" } | Measure-Object -Property $k -Minimum).Minimum }
+        [pscustomobject]@{
+            view = $g[0].view; window = $g[0].window
+            mean = & $min "mean"; p99 = & $min "p99"; opaque = & $min "opaque"; transp = & $min "transp"; post = & $min "post"
+            "mean spread" = "{0}-{1}" -f ($g | Measure-Object mean -Minimum).Minimum, ($g | Measure-Object mean -Maximum).Maximum
+        }
+    } | Format-Table -AutoSize
+}
+foreach ($l in $lines) {
+    $j = $l | ConvertFrom-Json
+    if ($j.sweep) {
+        $s = $j.sweep
+        Write-Host ("sweep {0}: {1} frames, p99 {2} ms; image change p99 {3}, largest block {4} at {5} km; {6} pops at [{7}] km; {8} hitches at [{9}] km" -f $j.run, $j.frames, $j.frame_ms_p99, $s.diff_p99, $s.block_max, $s.block_max_km, $s.pops, ($s.pop_km -join ", "), $s.hitches, ($s.hitch_km -join ", "))
+    }
+}

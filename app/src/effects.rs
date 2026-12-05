@@ -28,14 +28,23 @@ const AIR_WGSL: &str = include_str!("../assets/shaders/air.wgsl");
 const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 
 /// globe.wgsl with the shared sources it uses prepended, as registered.
-fn globe_wgsl() -> String {
+/// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
+/// outside the bench, where the branches they guard fold away).
+fn globe_wgsl(ablate: crate::bench::Ablate) -> String {
     // The sky table's layout (skylut.rs) goes in as constants.
     format!("{NOISE_WGSL}
 {BRDF_WGSL}
 {AIR_WGSL}
 {}
 {}
-{}", crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
+{}
+{}", crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), ablate.wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
+}
+
+/// The globe's fragment shader (globe, near field and patch overlay), with
+/// the bench's switches as given; `bench.rs` re-registers it per view.
+pub(crate) fn globe_shader(ablate: crate::bench::Ablate) -> bevy::shader::Shader {
+    bevy::shader::Shader::from_wgsl(globe_wgsl(ablate), "shaders/globe.wgsl")
 }
 
 /// atmosphere.wgsl with the air prepended, as registered.
@@ -45,7 +54,7 @@ fn atmosphere_wgsl() -> String {
 }
 
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
-    let _ = shaders.insert(&GLOBE_SHADER, bevy::shader::Shader::from_wgsl(globe_wgsl(), "shaders/globe.wgsl"));
+    let _ = shaders.insert(&GLOBE_SHADER, globe_shader(crate::bench::Ablate::Nothing));
     let _ = shaders.insert(
         &GLOBE_VERTEX_SHADER,
         bevy::shader::Shader::from_wesl(include_str!("../assets/shaders/globe_vertex.wesl"), "shaders/globe_vertex.wesl"),
@@ -71,7 +80,11 @@ mod shader_tests {
 
     #[test]
     fn globe_shader_validates() {
-        validate("globe.wgsl", &super::globe_wgsl());
+        // Every bench ablation too (bench.rs), so a bench run can't meet a
+        // shader that fails to build.
+        for a in crate::bench::Ablate::ALL {
+            validate(&format!("globe.wgsl ({a:?})"), &super::globe_wgsl(a));
+        }
     }
 
     #[test]
