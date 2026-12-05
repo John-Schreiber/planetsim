@@ -64,7 +64,10 @@ fn ladder_y(altitude: f32) -> f32 {
 pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     use crate::ui::{bright, dim, fg, line, panel_bg};
     let small = |size: f32| TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(size), ..default() };
-    let mut legend = commands.spawn((crate::windows::Win::new("legend", crate::windows::Dock::Bottom, 1), Node::default()));
+    let mut legend = commands.spawn(({
+        let (dock, order) = crate::windows::telemetry(2, (crate::windows::Dock::Bottom, 1));
+        crate::windows::Win::new("legend", dock, order)
+    }, Node::default()));
     crate::windows::handle(&mut legend);
     legend
         .with_children(|root| {
@@ -82,19 +85,29 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
                 BorderColor::all(line()),
             ))
             .with_children(|p| {
-                p.spawn((
-                    LegendTitle,
-                    Text::new(""),
-                    TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                    TextColor(bright()),
-                ));
+                // Its title row is a title bar, so the legend can roll up
+                // when there's no room for it (the telemetry strip on a
+                // small screen).
+                let mut title = p.spawn(Node::default());
+                title.with_children(|t| {
+                    t.spawn((
+                        LegendTitle,
+                        Text::new(""),
+                        TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                        TextColor(bright()),
+                    ));
+                });
+                crate::windows::handle(&mut title);
                 p.spawn((LegendRow, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }));
                 p.spawn((LegendNote, Text::new(""), small(11.0), TextColor(dim())));
             });
         });
 
     // The altimeter: readout, ladder, scale bar.
-    let mut alt = commands.spawn((crate::windows::Win::new("altimeter", crate::windows::Dock::BottomRight, 0), Node::default()));
+    let mut alt = commands.spawn(({
+        let (dock, order) = crate::windows::telemetry(3, (crate::windows::Dock::BottomRight, 0));
+        crate::windows::Win::new("altimeter", dock, order)
+    }, Node::default()));
     crate::windows::handle(&mut alt);
     alt.with_children(|root| {
         root.spawn((
@@ -110,11 +123,13 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
             BorderColor::all(line()),
         ))
         .with_children(|p| {
-            p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::Baseline, ..default() })
-                .with_children(|row| {
-                    row.spawn((Text::new("ALTITUDE"), TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(11.0), ..default() }, TextColor(dim())));
-                    row.spawn((AltLabel, Text::new(""), small(12.0), TextColor(bright())));
-                });
+            // The readout is a title bar: rolled up, the altimeter keeps it.
+            let mut title = p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::Baseline, ..default() });
+            title.with_children(|row| {
+                row.spawn((Text::new("ALTITUDE"), TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(11.0), ..default() }, TextColor(dim())));
+                row.spawn((AltLabel, Text::new(""), small(12.0), TextColor(bright())));
+            });
+            crate::windows::handle(&mut title);
             p.spawn(Node { width: Val::Px(LADDER_W), height: Val::Px(LADDER_PX), ..default() }).with_children(|ladder| {
                 // The line, then the marks (filled in by `update_altimeter`),
                 // then the markers on top.

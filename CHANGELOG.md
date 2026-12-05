@@ -19,7 +19,11 @@ Commit messages carry the detail; design and plans are in `docs/`.
   opaque now (`panel_alpha` in `app/assets/theme.toml`).
 - **H opens a key sheet**: every key by section in one window. The help
   bar along the bottom is gone (`hint_strip = true` in
-  `app/assets/controls.toml` brings it back).
+  `app/assets/controls.toml` brings it back). The milestones are one row;
+  point at it to see them all.
+- **Telemetry strip**: PLANET, FORECAST, the legend and the altimeter sit
+  in a row along the bottom; the tools move to the left
+  (`telemetry_strip` in `app/assets/layout.toml`).
 - **Fly to places** (6e): C flies the camera to the place you clicked.
   Shift+Ctrl+1–4 store the view, Ctrl+1–4 fly back to it (for this
   session). Ctrl+Q and Ctrl+F roll the horizon. Z/Home levels it again.

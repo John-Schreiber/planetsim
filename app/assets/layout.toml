@@ -1,0 +1,8 @@
+# Window layout. Read by app/src/windows.rs (`layout()`).
+#
+# telemetry_strip  true: PLANET, FORECAST, the legend and the altimeter
+#                  sit in a row along the bottom, and the tool palette and
+#                  FILES take the left column (docs/ui-review.md,
+#                  decision 4). false: PLANET and FORECAST in the left
+#                  column, as before.
+telemetry_strip = true

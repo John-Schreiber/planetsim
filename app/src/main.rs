@@ -278,6 +278,7 @@ fn main() {
                     rivers::draw_rivers,
                     hud::update_legend,
                     lore::update_track,
+                    lore::expand_track,
                     lore::upload_tree,
                     lore::tree_hover,
                     hud::update_scale,

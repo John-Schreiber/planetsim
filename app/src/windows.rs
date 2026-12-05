@@ -78,6 +78,32 @@ pub(crate) enum Dock {
     BottomRight,
     /// Centred, under the top bars.
     Centre,
+    /// The telemetry strip: left to right along the bottom edge.
+    Strip,
+}
+
+/// The window layout (`assets/layout.toml`).
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Layout {
+    pub(crate) telemetry_strip: bool,
+}
+
+pub(crate) fn layout() -> &'static Layout {
+    static L: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+    L.get_or_init(|| toml::from_str(include_str!("../assets/layout.toml")).unwrap_or_else(|e| panic!("assets/layout.toml: {e}")))
+}
+
+/// Where a telemetry window lives: in the strip (at `order`) when the
+/// layout has one, else its old home.
+pub(crate) fn telemetry(order: u8, old: (Dock, u8)) -> (Dock, u8) {
+    if layout().telemetry_strip { (Dock::Strip, order) } else { old }
+}
+
+/// Where a window the strip displaces lives: `new` with the strip, else
+/// its old home.
+pub(crate) fn beside_strip(new: (Dock, u8), old: (Dock, u8)) -> (Dock, u8) {
+    if layout().telemetry_strip { new } else { old }
 }
 
 impl Dock {
@@ -90,6 +116,7 @@ impl Dock {
             Dock::BottomLeft => 4,
             Dock::BottomRight => 5,
             Dock::Centre => 6,
+            Dock::Strip => 7,
         }
     }
 
@@ -626,7 +653,7 @@ fn homes(items: &[Item], screen: Vec2) -> Vec<Vec2> {
     let mut by_dock: Vec<usize> = (0..items.len()).collect();
     by_dock.sort_by_key(|&k| (items[k].dock.group(), items[k].order));
     let mut bars: Vec<Rect> = Vec::new();
-    let mut run = [0.0f32; 7];
+    let mut run = [0.0f32; 8];
     // Where a column of `width` at `x` may start: under the top bars or
     // above the bottom bars it shares width with.
     let below = |bars: &[Rect], x: f32, w: f32| {
@@ -636,7 +663,7 @@ fn homes(items: &[Item], screen: Vec2) -> Vec<Vec2> {
         bars.iter().filter(|b| b.min.y >= 0.5 * screen.y && b.min.x < x + w && x < b.max.x).map(|b| b.min.y - GAP).fold(screen.y - EDGE, f32::min)
     };
     // Each column's width, so a column starts clear of bars along all of it.
-    let mut width = [0.0f32; 7];
+    let mut width = [0.0f32; 8];
     for it in items {
         let g = it.dock.group() as usize;
         width[g] = width[g].max(it.full.x);
@@ -655,11 +682,13 @@ fn homes(items: &[Item], screen: Vec2) -> Vec<Vec2> {
             Dock::BottomLeft => Vec2::new(EDGE, above(&bars, EDGE, width[g]) - size.y - s),
             Dock::BottomRight => Vec2::new(right_x(size.x), above(&bars, right_x(width[g]), width[g]) - size.y - s),
             Dock::Centre => Vec2::new(0.5 * (screen.x - size.x), below(&bars, 0.5 * (screen.x - size.x), size.x) + s),
+            // Side by side along the bottom, bottoms aligned.
+            Dock::Strip => Vec2::new(EDGE + s, screen.y - EDGE - size.y),
         };
         if it.dock.is_bar() {
             bars.push(Rect::from_corners(out[k], out[k] + size));
         }
-        run[g] += size.y + GAP;
+        run[g] += if it.dock == Dock::Strip { size.x } else { size.y } + GAP;
     }
     out
 }

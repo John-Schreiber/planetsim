@@ -818,7 +818,11 @@ pub(crate) struct ToolText;
 pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     use crate::ui::{bright, fg, line, panel_bg};
     commands
-        .spawn((crate::windows::Win::new("tool", crate::windows::Dock::BottomLeft, 0), Node::default()))
+        .spawn(({
+            use crate::windows::Dock;
+            let (dock, order) = crate::windows::beside_strip((Dock::Left, 0), (Dock::BottomLeft, 0));
+            crate::windows::Win::new("tool", dock, order)
+        }, Node::default()))
         .with_children(|root| {
             root.spawn((
                 Node {
