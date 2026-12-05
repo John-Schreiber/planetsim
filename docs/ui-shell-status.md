@@ -65,6 +65,16 @@ per knob with its value and − / + buttons. Click a value to type one
 `shown_values_type_back` checks every shown value parses back.
 `PLANETSIM_MENU=knobs-panel` opens it at start.
 
+### 3e. Window chrome
+
+Every titled window has − (roll up by hand; + unrolls), pin (placed
+before the other windows, so they move around it) and × in its title.
+× presses the window's toggle where it has one (knobs, tree, place, the
+scenario dialogs); always-shown panels are shut instead, until Window →
+show closed panels. Window → reset window layout sends every window home
+and forgets `saves/windows.txt` places. Panels are opaque. The field
+guide keeps its own bar (`plain_title_bar`).
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -140,6 +150,17 @@ Each: the choice, why, how to reverse it.
     comes back as a notice. Dragging to change a value is not built.
 20. **Registry knobs** (the rest of `sim::knobs`, by group) are not in the
     panel or menu yet; a knob is shown when it has a nudge row.
+21. **Opaque panels** (the review's default for owner decision 5), as the
+    theme setting `panel_alpha = 1.0` in `app/assets/theme.toml`; 0.86 was
+    the old look. Reverse: that value.
+22. **× on always-shown panels shuts them** for the session (not
+    remembered between runs); Window → show closed panels brings them all
+    back. No per-panel show/hide list in the Window menu yet.
+23. **Pin only changes placement order** (pinned windows go right after
+    the bars). The review also had pinned windows stay shown when their
+    key is pressed; not built.
+24. **No resizing yet.** Long windows still scroll with the wheel.
+25. **Chrome labels are text** (− / + / pin / ×), not icons.
 
 ## Checks
 

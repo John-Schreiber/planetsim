@@ -187,6 +187,8 @@ refused in thin air.
 <!-- keys: panels -->
 | Key | Action |
 |-----|--------|
+| menu | show closed panels |
+| menu | reset window layout |
 | Tab | tree of life: rows, clades, off |
 | / | search the field guide |
 | Esc | close the dialog, page or panel |

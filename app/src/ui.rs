@@ -168,7 +168,17 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     let title_font = TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() };
     // A window with a draggable title.
     let mut window = |key: &'static str, dock: Dock, order: u8, width: f32, title: &str, fill: &dyn Fn(&mut ChildSpawnerCommands)| -> Entity {
-        let mut e = commands.spawn((Win::new(key, dock, order), panel(width)));
+        let mut win = Win::new(key, dock, order);
+        // × presses the window's own toggle where it has one.
+        let toggle = match key {
+            "knobs" => Some(crate::keys::Action::KnobsPanel),
+            "tree" => Some(crate::keys::Action::Tree),
+            _ => None,
+        };
+        if let Some(a) = toggle {
+            win = win.toggled_by(a);
+        }
+        let mut e = commands.spawn((win, panel(width)));
         e.with_children(|p| {
             if !title.is_empty() {
                 title_bar(p, title, title_font.clone(), bright());

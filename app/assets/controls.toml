@@ -365,8 +365,18 @@ help = "knobs panel"
 
 # ------------------------------------------------------------- life, files
 [[key]]
-action = "tree"
+action = "show_panels"
 section = "panels"
+keys = []
+label = "show closed panels"
+help = ""
+[[key]]
+action = "reset_layout"
+keys = []
+label = "reset window layout"
+help = ""
+[[key]]
+action = "tree"
 keys = ["Tab"]
 label = "tree of life: rows, clades, off"
 help = "tree of life"

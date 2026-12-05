@@ -263,7 +263,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     });
 
     // The menu.
-    commands.spawn((MenuWin, Win::new("scenarios", Dock::Centre, 1), panel(620.0))).with_children(|p| {
+    commands.spawn((MenuWin, Win::new("scenarios", Dock::Centre, 1).toggled_by(crate::keys::Action::Scenarios), panel(620.0))).with_children(|p| {
         use crate::keys::{Action, key_label};
         title_bar(p, &format!("SCENARIOS   ({} or {} closes)", key_label(Action::Scenarios), key_label(Action::Close)), title.clone(), bright());
         p.spawn(row()).with_children(|r| {
@@ -284,7 +284,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     });
 
     // Discard the current world?
-    commands.spawn((ConfirmWin, Win::new("discard", Dock::Centre, 3), panel(460.0))).with_children(|p| {
+    commands.spawn((ConfirmWin, Win::new("discard", Dock::Centre, 3).toggled_by(crate::keys::Action::Close), panel(460.0))).with_children(|p| {
         title_bar(p, "DISCARD THE CURRENT WORLD?", title.clone(), bright());
         p.spawn((ConfirmText, Text::new(""), body.clone(), TextColor(crate::ui::fg())));
         p.spawn((Text::new("What happened since the last save is lost."), small.clone(), TextColor(dim())));
@@ -308,7 +308,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     });
 
     // The save form.
-    commands.spawn((FormWin, Win::new("save-scenario", Dock::Centre, 2), panel(520.0))).with_children(|p| {
+    commands.spawn((FormWin, Win::new("save-scenario", Dock::Centre, 2).toggled_by(crate::keys::Action::Close), panel(520.0))).with_children(|p| {
         title_bar(p, "SAVE SCENARIO", title.clone(), bright());
         p.spawn((Text::new("Name"), small.clone(), TextColor(dim())));
         text_box(p, NameBox, body.clone(), 18.0, false);
@@ -411,9 +411,11 @@ fn menu_keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut files: ResMut<Files>, l
         ask(&mut files, Discard::Open(Start::Load(quick), "the quick save".into()));
         crate::keys::consume(A::QuickLoad, &mut keys);
     }
-    if just(A::Close, &keys) && (files.confirm.is_some() || files.menu) {
+    if just(A::Close, &keys) && (files.confirm.is_some() || files.form.is_some() || files.menu) {
         if files.confirm.is_some() {
             files.confirm = None;
+        } else if files.form.is_some() {
+            files.form = None;
         } else {
             files.menu = false;
         }

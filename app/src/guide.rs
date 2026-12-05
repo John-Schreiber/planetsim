@@ -259,7 +259,7 @@ pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>,
             GlobalZIndex(10),
         ))
         .with_children(|card| {
-            let mut bar = crate::windows::title_bar(card, "FIELD GUIDE", font(true, 11.0), dim());
+            let mut bar = crate::windows::plain_title_bar(card, "FIELD GUIDE", font(true, 11.0), dim());
             bar.with_children(|bar| {
                 bar.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|b| {
                     for (label, what) in [
