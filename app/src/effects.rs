@@ -29,10 +29,12 @@ const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 
 /// globe.wgsl with the shared sources it uses prepended, as registered.
 fn globe_wgsl() -> String {
+    // The sky table's layout (skylut.rs) goes in as constants.
     format!("{NOISE_WGSL}
 {BRDF_WGSL}
 {AIR_WGSL}
-{}", include_str!("../assets/shaders/globe.wgsl"))
+{}
+{}", crate::skylut::wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
 }
 
 /// atmosphere.wgsl with the air prepended, as registered.
@@ -272,6 +274,11 @@ pub struct GlobeMaterial {
     #[texture(5, dimension = "3d")]
     #[sampler(6)]
     pub waves: Handle<Image>,
+    /// The sky seen from the ground (`skylut.rs`): ambient light and the
+    /// sea's reflection.
+    #[texture(11, dimension = "3d")]
+    #[sampler(12)]
+    pub sky: Handle<Image>,
 }
 
 impl GlobeMaterial {
@@ -300,6 +307,7 @@ impl GlobeMaterial {
             noise: crate::noisetex::NOISE_TEXTURE,
             noise4: crate::noisetex::NOISE4_TEXTURE,
             waves: crate::noisetex::WAVE_TEXTURE,
+            sky: crate::skylut::SKY_TABLE,
             cells,
         }
     }

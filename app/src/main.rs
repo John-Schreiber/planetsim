@@ -60,6 +60,7 @@ mod prep;
 mod raster;
 mod refine;
 mod sky;
+mod skylut;
 mod tree;
 mod ui;
 mod windows;
@@ -199,8 +200,9 @@ fn main() {
         .init_resource::<fauna::Fauna>()
         .insert_resource(FrameCap::from_env())
         .add_systems(Last, cap_frame_rate)
-        .add_systems(Startup, (effects::register_shaders, noisetex::register, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
+        .add_systems(Startup, (effects::register_shaders, noisetex::register, skylut::register, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
         .init_resource::<ui::Latest>()
+        .init_resource::<skylut::SkyTableState>()
         .init_resource::<pick::CursorHit>()
         .init_resource::<interact::Interact>()
         .init_resource::<inspect::Inspecting>()
@@ -240,6 +242,7 @@ fn main() {
                 apply_frame,
                 reshape_globe,
                 effects::update_atmosphere,
+                skylut::update.after(effects::update_atmosphere),
                 effects::update_globe_material,
                 (
                     interact::update_shader,

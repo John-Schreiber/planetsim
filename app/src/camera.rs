@@ -256,6 +256,9 @@ pub(crate) struct DayNight {
     pub(crate) obliquity_deg: f32,
     /// −1 for retrograde spin.
     pub(crate) spin: f32,
+    /// A sun held in place (Bevy direction), for the frame bench's dusk
+    /// views; `None` lets the day run.
+    pub(crate) fixed: Option<Vec3>,
 }
 
 impl Default for DayNight {
@@ -271,6 +274,7 @@ impl Default for DayNight {
             year_days: 8.0,
             obliquity_deg: 23.44,
             spin: 1.0,
+            fixed: None,
         }
     }
 }
@@ -278,6 +282,9 @@ impl Default for DayNight {
 impl DayNight {
     /// Direction toward the sun, Bevy world coordinates.
     fn sun_dir(&self) -> Vec3 {
+        if let Some(d) = self.fixed {
+            return d;
+        }
         let dec = self.obliquity_deg.to_radians() * self.season.sin();
         let (c, s) = (dec.cos() as f64, dec.sin() as f64);
         let h = self.hour_angle as f64;

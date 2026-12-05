@@ -105,6 +105,11 @@ pub(crate) struct NearMaterial {
     #[texture(5, dimension = "3d")]
     #[sampler(6)]
     pub(crate) waves: Handle<Image>,
+    /// The sky seen from the ground (`skylut.rs`): ambient light and the
+    /// sea's reflection.
+    #[texture(11, dimension = "3d")]
+    #[sampler(12)]
+    pub(crate) sky: Handle<Image>,
 }
 
 impl Material for NearMaterial {
@@ -427,6 +432,7 @@ pub(crate) fn update_near(
                             noise: crate::noisetex::NOISE_TEXTURE,
                             noise4: crate::noisetex::NOISE4_TEXTURE,
                             waves: crate::noisetex::WAVE_TEXTURE,
+                            sky: crate::skylut::SKY_TABLE,
                         });
                         commands.spawn((NearMesh, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default(), Visibility::Inherited));
                     }

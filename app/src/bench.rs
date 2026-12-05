@@ -119,6 +119,10 @@ struct View {
     /// Least settle time, seconds; views low enough for a focus patch also
     /// wait for it (up to `PATCH_WAIT_S`).
     settle: f32,
+    /// With day and night on and the sun held at (elevation, azimuth from
+    /// the camera's forward), degrees; `None`: lit mode, light over the
+    /// shoulder, as the bench always had.
+    sun: Option<(f32, f32)>,
 }
 
 /// Seconds each view is measured for, after skipping the first `SKIP_S`.
@@ -132,16 +136,26 @@ const PATCH_WAIT_S: f32 = 30.0;
 const PATCH_ALTITUDE: f32 = 0.015;
 
 const VIEWS: &[View] = &[
-    View { name: "globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0 },
-    View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, pan: 0.0, hide: Hide::Nothing, settle: 4.0 },
-    View { name: "land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0 },
-    View { name: "land-38km-no-overlay", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Overlay, settle: 1.0 },
-    View { name: "land-38km-no-near", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::NearField, settle: 1.0 },
-    View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0 },
-    View { name: "land-lowest-no-overlay", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Overlay, settle: 1.0 },
-    View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, hide: Hide::Nothing, settle: 2.0 },
-    View { name: "sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0 },
-    View { name: "sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0 },
+    View { name: "globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
+    View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
+    View { name: "land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
+    View { name: "land-38km-no-overlay", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None },
+    View { name: "land-38km-no-near", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::NearField, settle: 1.0, sun: None },
+    View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
+    View { name: "land-lowest-no-overlay", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None },
+    View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, hide: Hide::Nothing, settle: 2.0, sun: None },
+    View { name: "sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
+    View { name: "sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None },
+    // Day and night on, the sun held (docs/light-weather-water.md): noon
+    // prices the real-sky path against the lit-mode views above; the rest
+    // are for looks at sunset.
+    View { name: "day-globe", site: Site::Home, altitude: crate::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((6.0, 60.0)) },
+    View { name: "noon-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((60.0, 150.0)) },
+    View { name: "dusk-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((4.0, 30.0)) },
+    View { name: "dusk-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((2.0, 150.0)) },
+    View { name: "afterglow-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((-1.0, 150.0)) },
+    View { name: "noon-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((50.0, 180.0)) },
+    View { name: "dusk-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((3.0, 0.0)) },
 ];
 
 #[derive(Default)]
@@ -223,6 +237,7 @@ pub(crate) fn run(
     mut orbit: ResMut<Orbit>,
     mut day: ResMut<DayNight>,
     mut ui_state: ResMut<crate::ui::UiState>,
+    camera: Query<&Transform, With<Camera3d>>,
     drawn: Query<(&Mesh3d, &ViewVisibility, Has<crate::nearfield::NearMesh>, Has<crate::patchview::OverlayMesh>, Has<crate::patchview::PatchMesh>)>,
     mut state: Local<State>,
 ) {
@@ -241,7 +256,6 @@ pub(crate) fn run(
                 n.display = Display::None;
             }
         });
-        day.on = false;
         state.phase = Phase::Settle(0.0);
         state.view = 0;
         state.views = views();
@@ -254,6 +268,27 @@ pub(crate) fn run(
     let Some(sites) = state.sites else { return };
     let view = state.views[state.view];
 
+    // The light: lit mode, or day and night with the sun held relative to
+    // the camera (set every frame, since the camera settles).
+    match (view.sun, camera.single()) {
+        (Some((el, az)), Ok(cam)) => {
+            let up = cam.translation.normalize_or_zero();
+            let fwd = cam.forward().as_vec3();
+            // Looking straight down (the globe view), forward has no
+            // horizontal part to speak of: use the camera's up instead.
+            let flat = fwd - up * fwd.dot(up);
+            let base = if flat.length() > 0.1 { flat } else { cam.up().as_vec3() - up * cam.up().dot(up) };
+            let ahead = base.normalize_or_zero();
+            let right = ahead.cross(up);
+            let (el, az) = (el.to_radians(), az.to_radians());
+            day.on = true;
+            day.fixed = Some((up * el.sin() + (ahead * az.cos() + right * az.sin()) * el.cos()).normalize());
+        }
+        _ => {
+            day.on = false;
+            day.fixed = None;
+        }
+    }
     // Hold the camera on the view (a pan turns it steadily).
     orbit.spin = false;
     orbit.resetting = false;
