@@ -321,7 +321,7 @@ mod tests {
     /// makes the same rows. Across seeds and climates.
     #[test]
     fn shipped_world_traits_pass_the_sim_checks() {
-        use sim::traits::{LifeContext, TraitName, TraitRow, WorldAtBirth, authored, check_generated, resolve};
+        use sim::traits::{LifeContext, TraitName, TraitRow, WorldAtBirth, authored, capabilities, check_generated, resolve};
         let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
         assert_eq!(r.error, None);
         let mut made = 0;
@@ -331,6 +331,7 @@ mod tests {
                 count: 16,
                 world: WorldAtBirth { temperature_c: -10.0 + seed as f64, o2_bar: if seed % 3 == 0 { 0.0 } else { 0.21 }, co2_ppm: 280.0, land: 0.3, biosphere: if seed % 2 == 0 { "modern".into() } else { "primordial".into() } },
                 traits: authored().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
+                capabilities: capabilities().to_vec(),
             };
             let rows: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().expect("rules.traits is defined");
             let again: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().unwrap();
@@ -351,16 +352,15 @@ mod tests {
         // Some of a world's traits are its own capabilities.
         let mut tags_made = std::collections::BTreeSet::new();
         let caps = (0..40u64).filter(|&seed| {
-            let ctx = LifeContext { seed, count: 16, world: WorldAtBirth { temperature_c: 10.0, o2_bar: 0.21, co2_ppm: 280.0, land: 0.3, biosphere: "modern".into() }, traits: authored().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect() };
+            let ctx = LifeContext { seed, count: 16, world: WorldAtBirth { temperature_c: 10.0, o2_bar: 0.21, co2_ppm: 280.0, land: 0.3, biosphere: "modern".into() }, traits: authored().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(), capabilities: capabilities().to_vec() };
             let rows: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().unwrap();
             tags_made.extend(rows.iter().flat_map(|row| row.provides.clone()));
             rows.iter().any(|row| !row.provides.is_empty())
         }).count();
         assert!(caps >= 35, "{caps} of 40 worlds have a capability of their own");
-        // rules/life.luau makes every capability tag sim::traits::TAGS has,
-        // and no other (resolve would refuse an unknown one).
-        let tags: std::collections::BTreeSet<String> = sim::traits::TAGS.iter().map(|(t, _)| t.to_string()).collect();
-        assert_eq!(tags_made, tags, "rules/life.luau capabilities differ from sim::traits::TAGS");
+        // rules/life.luau grows every capability of data/capabilities.toml.
+        let tags: std::collections::BTreeSet<String> = capabilities().iter().map(|c| c.slug.clone()).collect();
+        assert_eq!(tags_made, tags, "rules/life.luau left capabilities out");
         // Discoveries pay, a world's own traits more.
         let own = Discovery { slug: "w_x".into(), name: "x".into(), generated: true, myr: 1.0 };
         assert!(r.discovery(&own) > r.discovery(&Discovery { generated: false, ..own.clone() }));
@@ -397,21 +397,6 @@ mod tests {
             assert_eq!(back.life.bodies, w.life.bodies, "saved with the world");
         }
         assert!(plans >= 24, "{plans}");
-        // rules/bodies.luau gives every capability tag of sim::traits::TAGS
-        // marks the sim knows, and names no other tag.
-        let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules/bodies.luau")).unwrap();
-        let start = src.find("local capability_marks = {").expect("capability_marks in bodies.luau");
-        let block = &src[start..start + src[start..].find("\n}").unwrap()];
-        let mut keys = std::collections::BTreeSet::new();
-        for line in block.lines().skip(1) {
-            let Some((key, rest)) = line.trim().split_once(" = {") else { continue };
-            keys.insert(key.to_string());
-            for m in rest.split('"').skip(1).step_by(2) {
-                assert!(sim::bodies::MARKS.iter().any(|(n, _)| *n == m), "bodies.luau: {key} mark {m} is not in sim::bodies::MARKS");
-            }
-        }
-        let tags: std::collections::BTreeSet<String> = sim::traits::TAGS.iter().map(|(t, _)| t.to_string()).collect();
-        assert_eq!(keys, tags, "rules/bodies.luau capability_marks differ from sim::traits::TAGS");
     }
 
     #[test]

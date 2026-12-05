@@ -1169,6 +1169,7 @@ impl World {
                 biosphere: crate::biospheres::by_start(self.params.evolution.start).key.clone(),
             },
             traits: self.life.table().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
+            capabilities: crate::traits::capabilities().to_vec(),
         }
     }
 

@@ -15,7 +15,9 @@
 --   seed, count,                       (how many to make: a suggestion)
 --   world = { temperature_c, o2_bar, co2_ppm, land,   (at creation)
 --             biosphere },  ("lifeless", "primordial", "modern")
---   traits = { { slug, name }, ... },  (the table so far, to require)
+--   traits = { { slug, name, provides }, ... },  (the table so far)
+--   capabilities = { { slug, note, marks, grow = { pressure, channel,
+--       signal, k, land, nouns } } },  (data/capabilities.toml)
 --   random = function() -> 0..1,       (seeded by the world: use this,
 --                                       not math.random)
 -- }
@@ -171,23 +173,13 @@ local function suits(answer: any, group: any): boolean
 	return false
 end
 
--- A world's own ways to provide a capability (crates/sim/src/traits.rs,
--- TAGS). Earth's traits need capabilities, not particular traits: tool use
--- needs a manipulator, hands need a skeleton, schooling needs a sense. A
--- world that grows its own manipulator can come to tools by a road Earth
--- never took. Each still has to answer a pressure and pay for itself.
-local capabilities = {
-	{ tag = "manipulator", pressure = "crowd", channel = "hunting", k = { 0.08, 0.15 },
-		nouns = { "prehensile lips", "grasping tail", "feeding palps", "hooked forelimbs", "sucker pads", "trunk", "clasping jaws", "finger-fins" } },
-	{ tag = "skeleton", pressure = "predation", channel = "predation", k = { -0.1, -0.2 },
-		nouns = { "fluid-pressure skeleton", "cartilage rods", "woven fibre frame", "glass struts", "coiled spring bones", "stone ossicles" } },
-	{ tag = "sensor", pressure = "dark", channel = "capacity", signal = "dark", k = { 0.15, 0.3 },
-		nouns = { "heat pits", "electric sense", "scent plumes", "pressure whiskers", "magnetic sense", "eye-spot clusters", "taste skin" } },
-	{ tag = "lung", pressure = "arid", channel = "capacity", signal = "arid", k = { 0.15, 0.3 }, land = true,
-		nouns = { "air sacs", "skin-breathing folds", "gill-lungs", "breathing tubes" } },
-	{ tag = "covering", pressure = "cold", channel = "cold_tolerance", k = { 0.15, 0.35 },
-		nouns = { "down", "blubber", "felted scales", "wax plumes", "quill coat", "hair-scales" } },
-}
+-- A world's own ways to provide a capability. Earth's traits need
+-- capabilities, not particular traits: tool use needs a manipulator, hands
+-- need a skeleton, schooling needs a sense. A world that grows its own
+-- manipulator can come to tools by a road Earth never took. Each still has
+-- to answer a pressure and pay for itself. What the capabilities are, and
+-- how each is grown (pressure, channel, k, nouns), is data:
+-- crates/sim/data/capabilities.toml, given here as ctx.capabilities.
 
 -- The share of a world's own traits that are capabilities.
 local CAPABILITY_SHARE = 0.35
@@ -203,7 +195,8 @@ rules.traits = function(ctx: any): { any }
 	while #out < ctx.count and tries < 200 do
 		tries += 1
 		if ctx.random() < CAPABILITY_SHARE then
-			local c = pick(ctx, capabilities)
+			local cap = pick(ctx, ctx.capabilities)
+			local c = cap.grow
 			local sea = not c.land and ctx.random() < 0.5
 			local group = if sea then groups[5] else groups[6]
 			local noun = pick(ctx, c.nouns)
@@ -220,10 +213,10 @@ rules.traits = function(ctx: any): { any }
 			table.insert(out, {
 				slug = slug,
 				name = name,
-				note = capitalise(noun) .. ": this world's own " .. c.tag .. ", grown by " .. group.who .. " " .. against[c.pressure] .. "; found on no other world.",
+				note = capitalise(noun) .. ": this world's own " .. cap.slug .. ", grown by " .. group.who .. " " .. against[c.pressure] .. "; found on no other world.",
 				phrase = noun,
 				requires = { "multicellularity" },
-				provides = { c.tag },
+				provides = { cap.slug },
 				upkeep = round(1 - 0.16 * helpful - 0.01, 0.005),
 				rarity = round(0.25 + 0.3 * ctx.random(), 0.05),
 				transferable = false,

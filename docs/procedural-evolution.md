@@ -66,13 +66,16 @@ Examples and tests that need a world's procedural life move to
 
 ## Status
 
-- Phase 1: done on branch `life`. Tags are `sim::traits::TAGS`; rows in
-  `crates/sim/data/traits.toml` say `provides` and `needs`, and a need is
+- Phase 1: done on branch `life`. The capabilities are data,
+  `crates/sim/data/capabilities.toml` (note, plate marks, and how a world
+  grows its own), read by the sim and given to both scripts as
+  `ctx.capabilities`. Rows in `crates/sim/data/traits.toml` say `provides`
+  and `needs`, and a need is
   met by any trait providing the tag (no "or by slug" form, and no
   cognition tag yet). Tool use needs a manipulator, which tentacles,
   grasping hands or an exoskeleton give; schooling and nocturnality need a
   sensor; grinding teeth need a skeleton. Each world's `rules/life.luau`
-  makes some traits of its own that provide a tag (about a third of them),
-  and `rules/bodies.luau` gives those a fitting mark. Tests in
-  `crates/rules` fail if either script's tags differ from `TAGS`. The
+  makes some traits of its own that provide one (about a third of them),
+  and `rules/bodies.luau` gives those one of its marks. A test in
+  `crates/rules` fails if the rules leave a capability out. The
   generated-names fingerprint in `crates/sim/tests/roots.rs` was re-pinned.

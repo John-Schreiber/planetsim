@@ -120,6 +120,13 @@ and marks are listed in `bodies.rs`. Plates only: the simulation never
 reads it. A world adds plans and marks of its own from
 `rules/bodies.luau`. Original work.
 
+`capabilities.toml` holds the capabilities traits provide and need
+(`src/traits.rs`, `capabilities()`; docs/procedural-evolution.md): a
+need is met by any trait providing it. The rules get the file as
+`ctx.capabilities`: `rules/life.luau` grows each world's own ways to
+provide one from `grow`, and `rules/bodies.luau` draws them with `marks`.
+Original work.
+
 `traits.toml` holds the traits (innovations) lineages evolve, lose and
 pass on (`src/traits.rs`; docs/life-expansion.md): pressure, gate, what
 founding one changes, hooks for the few with Rust mechanisms, and generic

@@ -20,8 +20,7 @@
 # requires      slugs it needs first, and needs to keep. Use it for what
 #               a trait physically builds on (oxygenic on photosynthesis),
 #               not for Earth's order of events.
-# provides      capabilities it gives (`traits::TAGS`: manipulator,
-#               skeleton, sensor, lung, covering).
+# provides      capabilities it gives (slugs in capabilities.toml).
 # needs         capabilities it needs first: each met by ANY trait that
 #               provides it, including a world's own. Tool use needs a
 #               manipulator, whether hands, tentacles or claws.

@@ -1,0 +1,77 @@
+# Capabilities: what a trait physically depends on (`sim::traits`).
+#
+# A trait in traits.toml (or a world's own) says which capabilities it
+# `provides` and which it `needs`; a need is met by any trait providing it,
+# so prerequisites follow sense rather than Earth's order. Tool use needs a
+# manipulator, not a backbone line.
+#
+# The sim reads this file to check provides and needs. The rules read it
+# too: rules/life.luau grows each world's own ways to provide a capability
+# from [capability.grow], and rules/bodies.luau draws them with `marks`.
+# Both get it as ctx.capabilities.
+#
+# [[capability]]
+#   slug     the name traits use in provides and needs.
+#   note     what it is, for the field guide.
+#   marks    plate marks a world's own trait providing it may get (bodies.rs,
+#            MARKS).
+#   [capability.grow] — how a world grows its own (rules/life.luau):
+#     pressure  the pressure it answers (traits.toml, pressure terms).
+#     channel   the effect channel it works through (traits.toml, effect).
+#     signal    the signal a capacity channel is scaled by (optional).
+#     k         [lo, hi] effect size; the rules draw one between.
+#     land      only on land (default false).
+#     nouns     what such a part may be called on some world.
+
+[[capability]]
+slug = "manipulator"
+note = "something to hold and shape things with: hands, tentacles, claws, a prehensile lip"
+marks = ["tentacles", "claw", "hands"]
+[capability.grow]
+pressure = "crowd"
+channel = "hunting"
+k = [0.08, 0.15]
+nouns = ["prehensile lips", "grasping tail", "feeding palps", "hooked forelimbs", "sucker pads", "trunk", "clasping jaws", "finger-fins"]
+
+[[capability]]
+slug = "skeleton"
+note = "a frame that bears weight and anchors muscle: mineral, internal, external or fluid"
+marks = ["armour", "veins", "spines"]
+[capability.grow]
+pressure = "predation"
+channel = "predation"
+k = [-0.1, -0.2]
+nouns = ["fluid-pressure skeleton", "cartilage rods", "woven fibre frame", "glass struts", "coiled spring bones", "stone ossicles"]
+
+[[capability]]
+slug = "sensor"
+note = "a sense that finds things at a distance: eyes, sonar, electric or chemical"
+marks = ["many_eyes", "stalk_eyes", "ears", "big_eyes"]
+[capability.grow]
+pressure = "dark"
+channel = "capacity"
+signal = "dark"
+k = [0.15, 0.3]
+nouns = ["heat pits", "electric sense", "scent plumes", "pressure whiskers", "magnetic sense", "eye-spot clusters", "taste skin"]
+
+[[capability]]
+slug = "lung"
+note = "a way to breathe air"
+marks = ["veins", "mouths"]
+[capability.grow]
+pressure = "arid"
+channel = "capacity"
+signal = "arid"
+k = [0.15, 0.3]
+land = true
+nouns = ["air sacs", "skin-breathing folds", "gill-lungs", "breathing tubes"]
+
+[[capability]]
+slug = "covering"
+note = "a warm covering: fur, feathers, fat"
+marks = ["fur", "feathers"]
+[capability.grow]
+pressure = "cold"
+channel = "cold_tolerance"
+k = [0.15, 0.35]
+nouns = ["down", "blubber", "felted scales", "wax plumes", "quill coat", "hair-scales"]

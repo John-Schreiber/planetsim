@@ -10,8 +10,9 @@ Commit messages carry the detail; design and plans are in `docs/`.
   covering). Tool use needs something to grasp with, which tentacles,
   hands or a jointed shell can give, not a backbone line; each world's
   rules make some capabilities of their own (a world's own manipulator or
-  sense) that open the same doors. Worlds with a given seed tell new
-  histories. Plan in `docs/procedural-evolution.md`.
+  sense) that open the same doors. The capabilities, and how a world
+  grows its own, are data (`crates/sim/data/capabilities.toml`) that the
+  Luau rules read. Worlds with a given seed tell new histories. Plan in `docs/procedural-evolution.md`.
 
 ## 2026-12-04 (night, branch `life`)
 

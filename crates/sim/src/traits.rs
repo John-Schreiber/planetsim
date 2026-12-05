@@ -443,7 +443,7 @@ pub struct TraitSpec {
     pub phrase: String,
     /// Traits needed first.
     pub requires: Mask,
-    /// Capabilities it provides (`TAGS`), so other traits' needs can be met
+    /// Capabilities it provides (`capabilities()`), so other traits' needs can be met
     /// by any trait that has them: tentacles serve tool use as well as hands.
     pub provides: Vec<String>,
     /// Capabilities it needs: each met by any trait providing it.
@@ -897,8 +897,8 @@ pub fn resolve(row: &TraitRow, known: &[&str]) -> Result<TraitSpec, String> {
     }
     let requires = mask(&row.requires)?;
     for t in row.provides.iter().chain(&row.needs) {
-        if !TAGS.iter().any(|(k, _)| k == t) {
-            let all: Vec<&str> = TAGS.iter().map(|t| t.0).collect();
+        if !capabilities().iter().any(|c| c.slug == *t) {
+            let all: Vec<&str> = capabilities().iter().map(|c| c.slug.as_str()).collect();
             return Err(at(format!("capability `{t}` (one of {})", all.join(", "))));
         }
     }
@@ -956,16 +956,65 @@ pub fn parse(text: &str) -> Result<Vec<TraitSpec>, String> {
     Ok(specs)
 }
 
-/// Capabilities traits provide and need (`TraitSpec::provides`, `needs`):
+/// A capability traits provide and need (`TraitSpec::provides`, `needs`):
 /// what a trait physically depends on, met by whichever trait has it, so
-/// prerequisites follow sense rather than Earth's order.
-pub const TAGS: &[(&str, &str)] = &[
-    ("manipulator", "something to hold and shape things with: hands, tentacles, claws, a prehensile lip"),
-    ("skeleton", "a frame that bears weight and anchors muscle: mineral, internal, external or fluid"),
-    ("sensor", "a sense that finds things at a distance: eyes, sonar, electric or chemical"),
-    ("lung", "a way to breathe air"),
-    ("covering", "a warm covering: fur, feathers, fat"),
-];
+/// prerequisites follow sense rather than Earth's order. Rows of
+/// `data/capabilities.toml`; the rules get them as `ctx.capabilities`.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Capability {
+    pub slug: String,
+    pub note: String,
+    /// Plate marks a world's own trait providing it may get.
+    pub marks: Vec<String>,
+    /// How a world grows its own (rules/life.luau).
+    pub grow: Grow,
+}
+
+/// How `rules.traits` grows a world's own way to provide a capability.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grow {
+    pub pressure: String,
+    pub channel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    pub k: [f64; 2],
+    #[serde(default)]
+    pub land: bool,
+    pub nouns: Vec<String>,
+}
+
+/// Parse a capability file: unique slugs, nouns to name parts with, finite
+/// effect sizes of one sign.
+pub fn parse_capabilities(text: &str) -> Result<Vec<Capability>, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct File {
+        capability: Vec<Capability>,
+    }
+    let file: File = toml::from_str(text).map_err(|e| e.to_string())?;
+    for (i, c) in file.capability.iter().enumerate() {
+        let at = |e: &str| format!("capability `{}`: {e}", c.slug);
+        if file.capability[..i].iter().any(|d| d.slug == c.slug) {
+            return Err(at("appears twice"));
+        }
+        if c.grow.nouns.is_empty() || c.marks.is_empty() {
+            return Err(at("needs nouns and marks"));
+        }
+        let [lo, hi] = c.grow.k;
+        if !lo.is_finite() || !hi.is_finite() || lo * hi <= 0.0 {
+            return Err(at("k must be two finite sizes of one sign"));
+        }
+    }
+    Ok(file.capability)
+}
+
+/// The capabilities (`data/capabilities.toml`).
+pub fn capabilities() -> &'static [Capability] {
+    static LIST: OnceLock<Vec<Capability>> = OnceLock::new();
+    LIST.get_or_init(|| parse_capabilities(include_str!("../data/capabilities.toml")).unwrap_or_else(|e| panic!("data/capabilities.toml: {e}")))
+}
 
 /// For each trait, one mask per capability it needs: the traits providing it.
 pub fn need_masks(t: &Table) -> Vec<Vec<Mask>> {
@@ -1030,6 +1079,8 @@ pub struct LifeContext {
     pub world: WorldAtBirth,
     /// The table so far, so rows can require its traits.
     pub traits: Vec<TraitName>,
+    /// What traits may provide and need (`data/capabilities.toml`).
+    pub capabilities: Vec<Capability>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -1048,7 +1099,7 @@ pub struct WorldAtBirth {
 pub struct TraitName {
     pub slug: String,
     pub name: String,
-    /// Capabilities it provides (`TAGS`).
+    /// Capabilities it provides (`capabilities()`).
     pub provides: Vec<String>,
 }
 
@@ -1133,6 +1184,21 @@ mod tests {
         let t = authored();
         assert!(t.len() >= NAMED && t.len() <= MAX_TRAITS);
         check_reachable(t).unwrap();
+    }
+
+    /// data/capabilities.toml parses, and its marks are marks plates draw.
+    #[test]
+    fn shipped_capabilities_parse() {
+        assert!(!capabilities().is_empty());
+        for c in capabilities() {
+            for m in &c.marks {
+                assert!(crate::bodies::MARKS.iter().any(|(n, _)| n == m), "capability {}: no mark `{m}` (bodies.rs, MARKS)", c.slug);
+            }
+        }
+        let bad = |s: &str| parse_capabilities(s).unwrap_err();
+        let row = "[[capability]]\nslug='a'\nnote=''\nmarks=['fur']\n[capability.grow]\npressure='cold'\nchannel='cold_tolerance'\nnouns=['down']\n";
+        assert!(bad(&format!("{row}k=[0.1, -0.1]")).contains("one sign"));
+        assert!(bad(&format!("{row}k=[0.1, 0.2]\n{}k=[0.1, 0.2]", row)).contains("twice"));
     }
 
     #[test]

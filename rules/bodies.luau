@@ -13,7 +13,7 @@
 -- how life evolves.
 --
 -- ctx = {
---   seed, count, world, traits, random    (as for rules.traits)
+--   seed, count, world, traits, capabilities, random  (as for rules.traits)
 --   frames = { { name, kind, habitat, note, params = { name = { lo, hi } } } },
 --   marks = { "eyes", "fur", ... },
 --   own_traits = { { slug, name, provides } },  (made by rules.traits)
@@ -97,15 +97,6 @@ local function kind_of_trait(slug: string): string
 	end
 	return "microbe"
 end
-
--- How a world's own capability shows on a plate.
-local capability_marks = {
-	manipulator = { "tentacles", "claw", "hands" },
-	skeleton = { "armour", "veins", "spines" },
-	sensor = { "many_eyes", "stalk_eyes", "ears", "big_eyes" },
-	lung = { "veins", "mouths" },
-	covering = { "fur", "feathers" },
-}
 
 local function sorted_keys(t: { [string]: any }): { string }
 	local keys = {}
@@ -219,9 +210,13 @@ rules.bodies = function(ctx: any): any
 	for _, t in ctx.own_traits do
 		local kind = kind_of_trait(t.slug)
 		local m = mark_for(ctx, kind)
-		local cap = t.provides and t.provides[1]
-		if cap and capability_marks[cap] then
-			m = pick(ctx, capability_marks[cap])
+		-- A world's own capability shows as one of its marks
+		-- (data/capabilities.toml).
+		local tag = t.provides and t.provides[1]
+		for _, c in ctx.capabilities do
+			if c.slug == tag then
+				m = pick(ctx, c.marks)
+			end
 		end
 		if contains(ctx.marks, m) then
 			table.insert(marks, { trait = t.slug, mark = m, kinds = { kind } })
