@@ -2280,8 +2280,9 @@ built* in their sections and are not repeated here.
     biosphere), `Backspace` and `Enter` (restart), `F3` (next scenario)
     and `F9` (load the quick save). Each becomes a menu button with a
     confirm ("Discard the current world?", with Save first, Discard and
-    Cancel), or a key that only *opens* that menu. Quick save (F5) stays a
-    key, since it loses nothing. Item 25's key table marks such actions as
+    Cancel), or a key that only *opens* that menu. Exception: quick load
+    (F9) stays a key but asks for the same confirm before loading (owner,
+    2026-12-05). Quick save (F5) stays a key, since it loses nothing. Item 25's key table marks such actions as
     menu-only, so new ones can't be bound to a bare key.
 27. **UI review: hierarchy, organization, menus, window chrome** (owner,
     2026-12-05). Audit every panel and overlay (HUD, knobs, tree of life,
