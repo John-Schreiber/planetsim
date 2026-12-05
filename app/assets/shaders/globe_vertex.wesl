@@ -96,6 +96,68 @@ fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     return mix(relief_of(patch_relief_prev, uv, lod), now, g.near.y);
 }
 
+// And its ground (patchtex.rs `Surface::ground`): per node the composition
+// words A, B, C (as the cells' words 9-11) as differences from the patch's
+// mean (+ 0.5), then its colour relative to the patch's mean (rgb / 2) and
+// its plant cover, each unorm8x4. With the one published before, which it
+// morphs from as the relief does.
+@if(PATCH_OVERLAY)
+@group(3) @binding(8) var patch_ground: texture_2d<u32>;
+@if(PATCH_OVERLAY)
+@group(3) @binding(9) var patch_ground_prev: texture_2d<u32>;
+
+@if(PATCH_OVERLAY)
+struct PatchGround {
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
+    e: vec4<f32>,
+};
+
+@if(PATCH_OVERLAY)
+fn ground_texel(tex: texture_2d<u32>, i: vec2<i32>, l: i32) -> PatchGround {
+    let t = textureLoad(tex, i, l);
+    return PatchGround(unpack4x8unorm(t.x), unpack4x8unorm(t.y), unpack4x8unorm(t.z), unpack4x8unorm(t.w));
+}
+
+@if(PATCH_OVERLAY)
+fn ground_mix(p: PatchGround, q: PatchGround, t: f32) -> PatchGround {
+    return PatchGround(mix(p.a, q.a, t), mix(p.b, q.b, t), mix(p.c, q.c, t), mix(p.e, q.e, t));
+}
+
+// The ground at `uv`, bilinear in mip level `l`.
+@if(PATCH_OVERLAY)
+fn ground_level(tex: texture_2d<u32>, uv: vec2<f32>, l: i32) -> PatchGround {
+    let dim = vec2<i32>(textureDimensions(tex, l));
+    let p = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dim - 1);
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let j = min(i + 1, dim - 1);
+    let a = ground_mix(ground_texel(tex, i, l), ground_texel(tex, vec2<i32>(j.x, i.y), l), f.x);
+    let b = ground_mix(ground_texel(tex, vec2<i32>(i.x, j.y), l), ground_texel(tex, j, l), f.x);
+    return ground_mix(a, b, f.y);
+}
+
+// The ground smoothed to mip level `lod` (fractional: two levels blended).
+@if(PATCH_OVERLAY)
+fn ground_of(tex: texture_2d<u32>, uv: vec2<f32>, lod: f32) -> PatchGround {
+    let top = f32(textureNumLevels(tex) - 1u);
+    let l = clamp(lod, 0.0, top);
+    let l0 = i32(floor(l));
+    let l1 = min(l0 + 1, i32(top));
+    return ground_mix(ground_level(tex, uv, l0), ground_level(tex, uv, l1), l - floor(l));
+}
+
+// The ground shown: the one published before morphing into the latest.
+@if(PATCH_OVERLAY)
+fn ground_at(uv: vec2<f32>, lod: f32) -> PatchGround {
+    let now = ground_of(patch_ground, uv, lod);
+    if (g.near.y >= 1.0) {
+        return now;
+    }
+    return ground_mix(ground_of(patch_ground_prev, uv, lod), now, g.near.y);
+}
+
 const WORDS: u32 = 14u;
 // Blended height (m) over which land eases to sea level at the coast; must
 // match patchview.rs COAST_EASE_M.
@@ -236,6 +298,23 @@ fn vertex(v: Vertex) -> VertexOutput {
         let on_land = smoothstep(0.0, 40.0, land);
         land += r.x * on_land * fine;
         grad += r.yzw * on_land * fine;
+        // The patch's own ground as variation on the cells' (the cells stay
+        // the truth on average), in the same words, easing out toward the
+        // rim (where the overlay fades out over the near field). Its real
+        // heights carry its valleys, so the shader's faked age and erosion
+        // (word D's z, w) go to 0 inside.
+        let pg = ground_at(v.uv, lod);
+        let w = 1.0 - smoothstep(0.6, 0.87, rim);
+        let on = w * on_land;
+        ground_a = clamp(ground_a + (pg.a - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
+        ground_b = clamp(ground_b + (pg.b - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
+        ground_c = clamp(ground_c + (pg.c - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
+        ground_d = vec4<f32>(ground_d.xy, ground_d.zw * (1.0 - w));
+        // Its colour relative to its mean, on bare ground (plants keep the
+        // lineages' colour), and its plant cover.
+        let bare = 1.0 - 0.8 * clamp(pg.e.a, 0.0, 1.0);
+        rgb *= mix(vec3<f32>(1.0), pg.e.rgb * 2.0, on * bare);
+        life.x = mix(life.x, pg.e.a, on);
     }
 
     let k = g.relief.x;

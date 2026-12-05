@@ -170,8 +170,9 @@ struct PatchSquare {
 
 impl PatchSquare {
     fn from_shown(radius_m: f64) -> Option<Self> {
-        let s = crate::patchview::SHOWN.lock().ok()?;
-        let f = s.as_ref()?;
+        // The patch as drawn, not as last published: the near field sinks
+        // only once the overlay is there to cover it.
+        let f = crate::patchview::on_screen()?;
         Some(PatchSquare {
             c: crate::to_bevy(f.center).normalize(),
             e: crate::to_bevy(f.east).normalize(),

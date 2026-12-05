@@ -190,3 +190,13 @@ holds it.
 - planetsim-d5's sea work: the waves are now a baked tile (`wave_image`
   in `noisetex.rs`); the old train bank is gone from `wind_waves`
   (`crests` for dunes still uses trains).
+- Frame times on master after `life` merged (2026-12-05, same bench, a
+  busier machine): land 38 km 14.4 ms, lowest camera 16.8 ms, against 13.0
+  and 13.5 before. The opaque pass is about the same (10.3, 11.2), so the
+  difference is mostly CPU. Re-measure with nothing else running before
+  blaming `life`.
+- A thin black line on the horizon at the lowest camera (on master; seen
+  in the bench's `land-lowest` shot). Probably the far edge of the near
+  field or of the sky shell.
+- The empty square while the patch overlay was being built is fixed on
+  branch `overlay-ground` (docs/patch-overlay.md).

@@ -79,6 +79,7 @@ struct Request {
     center: [f64; 3],
     ground: Vec<[f32; 3]>,
     base: Arc<Vec<f64>>,
+    weathering: f64,
     half: f64,
 }
 
@@ -92,6 +93,7 @@ struct Live {
     h0: Vec<f64>,
     ground: Vec<[f32; 3]>,
     base: Arc<Vec<f64>>,
+    weathering: f64,
     half: f64,
 }
 /// The latest published surface.
@@ -127,7 +129,12 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
             // The sea follows the heights as now shaped.
             patch.reset_sea();
             let half = 0.5 * PATCH_N as f64 * PATCH_DX / w.params.radius_m;
-            Some(Request { patch, center: c, ground, base: Arc::new(base), half })
+            // Chemical weathering where it was cut: warm and wet, as
+            // `sim::ground::cell_ground` reckons it for the globe's cells.
+            let cell = w.mesh.nearest_fast(c) as usize;
+            let (temp, rain) = (w.climate.temperature_c[cell], w.climate.precip_m_yr[cell]);
+            let weathering = sim::noise::smoothstep(0.0, 28.0, temp) * sim::noise::smoothstep(0.2, 2.5, rain);
+            Some(Request { patch, center: c, ground, base: Arc::new(base), weathering, half })
         }
         _ => None,
     };
@@ -386,7 +393,7 @@ fn run_thread() {
                     None => {
                         let edge0 = edge_mean(&r.patch);
                         let h0 = r.patch.h.clone();
-                        Live { patch: r.patch, center: r.center, edge0, h0, ground: r.ground, base: r.base, half: r.half }
+                        Live { patch: r.patch, center: r.center, edge0, h0, ground: r.ground, base: r.base, weathering: r.weathering, half: r.half }
                     }
                 }
             });
@@ -397,7 +404,7 @@ fn run_thread() {
             }
             last_step = Instant::now();
         }
-        let Some(Live { patch, center, edge0, h0, ground, base, .. }) = current.as_mut() else {
+        let Some(Live { patch, center, edge0, h0, ground, base, weathering, .. }) = current.as_mut() else {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
@@ -420,7 +427,7 @@ fn run_thread() {
         let just_spun_up = myr < SPIN_UP_MYR && patch.t / 1e6 >= SPIN_UP_MYR;
         if last_publish.elapsed() >= every || just_spun_up {
             version += 1;
-            let frame = publish(patch, h0, *center, *edge0, ground, base.clone(), version);
+            let frame = publish(patch, h0, *center, *edge0, ground, base.clone(), *weathering, version);
             if let Ok(mut s) = SHOWN.lock() {
                 *s = Some(Arc::new(frame));
             }
@@ -446,14 +453,15 @@ fn edge_mean(p: &Patch) -> f64 {
 /// level (spin-up packs millions of years of uplift into seconds, and the
 /// globe around already has its own), amplified below cell size and baked
 /// into a texture (`patchtex`).
-fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 3]], base: Arc<Vec<f64>>, version: u64) -> PatchFrame {
+#[allow(clippy::too_many_arguments)]
+fn publish(p: &Patch, h0: &[f64], center: [f64; 3], edge0: f64, ground: &[[f32; 3]], base: Arc<Vec<f64>>, weathering: f64, version: u64) -> PatchFrame {
     let shift = edge_mean(p) - edge0;
     let spinning_up = p.t / 1e6 < SPIN_UP_MYR;
     // Coarser while it grows (publishes come often then), full detail after.
     let tex_n = if spinning_up { TEX_SPIN_UP } else { TEX_FULL };
     // The detail is fixed to the place, so it doesn't shimmer between publishes.
     let seed = (center[0] * 7.3e6) as i64 as u32 ^ (center[1] * 3.1e6) as i64 as u32 ^ (center[2] * 1.7e6) as i64 as u32;
-    let surface = crate::patchtex::amplify(p, h0, shift, ground, tex_n, seed);
+    let surface = crate::patchtex::amplify(p, h0, shift, ground, tex_n, seed, weathering);
     let (east, north) = sim::mesh::tangent_frame(center);
     PatchFrame {
         version,
@@ -898,7 +906,8 @@ pub(crate) fn update_hole(
     orbit: Res<crate::camera::Orbit>,
 ) {
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
-    let hole = match SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref()) {
+    let frame = on_screen();
+    let hole = match frame.as_deref() {
         Some(f) if map.t < 0.1 && terrain => {
             let half = 0.5 * (f.n - 1) as f64 * f.dx / globe.radius_m as f64;
             crate::to_bevy(f.center).normalize().extend((HOLE * half) as f32)
@@ -913,7 +922,7 @@ pub(crate) fn update_hole(
     // The patch is lit as the globe is.
     if hole != Vec4::ZERO
         && let Some((_, g)) = materials.iter().next()
-        && let Some(f) = SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref())
+        && let Some(f) = frame.as_deref()
     {
         let light = PatchLight {
             sun: g.data.sun,
@@ -982,7 +991,12 @@ pub(crate) struct OverlayMaterial {
     #[texture(5, dimension = "3d")]
     #[sampler(6)]
     pub(crate) waves: Handle<Image>,
-
+    /// Per mesh node, the patch's ground (`patchtex::Surface::ground`),
+    /// Rgba32Uint, and the one published before (morphed from as `relief`).
+    #[texture(8, sample_type = "u_int", visibility(vertex))]
+    pub(crate) ground: Handle<Image>,
+    #[texture(9, sample_type = "u_int", visibility(vertex))]
+    pub(crate) ground_prev: Handle<Image>,
     /// The rim's copy: blended, to fade out over the near field. The inner
     /// part is opaque, so it writes depth: its hills hide each other by
     /// distance, not draw order, and hidden pixels skip the shader.
@@ -1038,9 +1052,26 @@ pub(crate) struct OverlayBuild {
     topology: Option<(Arc<sim::mesh::Mesh>, Arc<Vec<Vec<u32>>>)>,
     shown: Option<(Placement, u64)>,
     #[allow(clippy::type_complexity)]
-    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<[Mesh; 2]>, Image)>>>)>,
+    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<[Mesh; 2]>, Image, Image)>>>)>,
     /// When the relief on screen arrived, and how long it morphs in.
     arrived: Option<(Instant, f32)>,
+    /// The frame the pending build is made from.
+    building: Option<Arc<PatchFrame>>,
+}
+
+/// The patch frame the overlay on screen was built from. The holes the
+/// globe and near field leave for the patch, and the near field's sink
+/// under it, follow this rather than the latest publish (`SHOWN`): the
+/// overlay is built on a worker thread and arrives later, and until then
+/// the square would be empty (black), or, when the patch moved, cut where
+/// the overlay isn't yet.
+static ON_SCREEN: Mutex<Option<Arc<PatchFrame>>> = Mutex::new(None);
+
+/// The frame the patch on screen shows: the overlay's, or the latest
+/// publish for the old look (its own material).
+pub(crate) fn on_screen() -> Option<Arc<PatchFrame>> {
+    let slot = if old_look() { &SHOWN } else { &ON_SCREEN };
+    slot.lock().ok().and_then(|s| s.clone())
 }
 
 /// Seconds a new relief takes to replace the one before: about the time
@@ -1072,33 +1103,43 @@ pub(crate) fn update_overlay(
         }
         state.shown = None;
         state.pending = None;
+        if let Ok(mut s) = ON_SCREEN.lock() {
+            *s = None;
+        }
         return;
     };
     let done = state.pending.as_ref().and_then(|(_, slot)| slot.lock().ok().and_then(|mut m| m.take()));
-    if let Some((mesh, relief)) = done
+    if let Some((mesh, relief, ground)) = done
         && let Some((key, _)) = state.pending.take()
     {
         state.shown = Some(key);
+        let built = state.building.take();
         if !shown.is_empty() {
-            // Both parts share one relief image; the one shown so far
-            // becomes the one to morph from.
+            // Both parts share one relief and one ground image; those
+            // shown so far become the ones to morph from.
             let relief = images.add(relief);
+            let ground = images.add(ground);
             for (_, part, handle, material) in &shown {
                 if let Some(parts) = &mesh {
                     let _ = meshes.insert(&handle.0, parts[part.0 as usize].clone());
                 }
                 if let Some(mut m) = materials.get_mut(&material.0) {
                     m.relief_prev = std::mem::replace(&mut m.relief, relief.clone());
+                    m.ground_prev = std::mem::replace(&mut m.ground, ground.clone());
                 }
             }
             state.arrived = Some((Instant::now(), if f.spinning_up { MORPH_SPIN_UP_S } else { MORPH_AFTER_S }));
+            if let Ok(mut s) = ON_SCREEN.lock() {
+                *s = built;
+            }
         } else if let Some(parts) = mesh
             && let Some((_, g)) = globe_materials.iter().next()
         {
             let relief = images.add(relief);
+            let ground = images.add(ground);
             for (rim, part) in parts.into_iter().enumerate() {
                 let rim = rim == 1;
-                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), noise: crate::noisetex::NOISE_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
+                let material = materials.add(OverlayMaterial { data: g.data.clone(), cells: globe.cells.clone(), relief: relief.clone(), relief_prev: relief.clone(), ground: ground.clone(), ground_prev: ground.clone(), noise: crate::noisetex::NOISE_TEXTURE, waves: crate::noisetex::WAVE_TEXTURE, blend: rim });
                 // Raised on the GPU, so its bounds don't hold it.
                 commands.spawn((
                     OverlayMesh(rim),
@@ -1107,6 +1148,9 @@ pub(crate) fn update_overlay(
                     Transform::default(),
                     bevy::camera::visibility::NoFrustumCulling,
                 ));
+            }
+            if let Ok(mut s) = ON_SCREEN.lock() {
+                *s = built;
             }
         } else {
             // Not ready to show it yet: build it again.
@@ -1143,11 +1187,13 @@ pub(crate) fn update_overlay(
     let slot = Arc::new(Mutex::new(None));
     let out = slot.clone();
     let radius_m = globe.radius_m as f64;
+    state.building = Some(f.clone());
     std::thread::spawn(move || {
         let mesh = with_mesh.then(|| overlay_mesh(&f, radius_m, &topology, &tris_of));
         let relief = relief_map(&f, radius_m);
+        let ground = ground_map(&f);
         if let Ok(mut m) = out.lock() {
-            *m = Some((mesh, relief));
+            *m = Some((mesh, relief, ground));
         }
     });
     state.pending = Some((key, slot));
@@ -1187,14 +1233,24 @@ fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_
         let [u, v] = uv(i);
         (u - 0.5).abs().max((v - 0.5).abs()) * 2.0
     };
+    // The opaque part runs one row of quads into the rim, under the rim's
+    // first row: meeting edge to edge, the pixels on the shared edge went
+    // to the blended draw and showed as a dotted line.
+    let overlap = OVERLAY_INNER + 2.0 / (m - 1) as f32;
     let mut parts: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
     for y in 0..m - 1 {
         for x in 0..m - 1 {
             let i = y * m + x;
             let q = [i, i + 1, i + m + 1, i + m];
-            let rim = q.iter().any(|&k| edge(k) > OVERLAY_INNER) as usize;
+            let far = q.iter().map(|&k| edge(k)).fold(0.0f32, f32::max);
             let q = q.map(|k| k as u32);
-            parts[rim].extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
+            let tris = [q[0], q[1], q[2], q[0], q[2], q[3]];
+            if far <= overlap {
+                parts[0].extend_from_slice(&tris);
+            }
+            if far > OVERLAY_INNER {
+                parts[1].extend_from_slice(&tris);
+            }
         }
     }
     parts.map(|indices| {
@@ -1257,17 +1313,33 @@ fn relief_map(f: &PatchFrame, radius_m: f64) -> Image {
             [r[i] as f32, g.x, g.y, g.z]
         })
         .collect();
-    // Smoothed copies, each half the size (m >> level, as wgpu sizes mips),
-    // by a tent filter one coarse node wide.
+    let levels = mips(m, data);
+    let count = levels.len() as u32;
+    let bytes: Vec<u8> = levels.iter().flat_map(|(_, l)| l.iter().flatten().flat_map(|v| v.to_le_bytes())).collect();
+    let mut image = Image::new(
+        Extent3d { width: m as u32, height: m as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        bytes,
+        TextureFormat::Rgba32Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = count;
+    image
+}
+
+/// Smoothed copies of an `m`² grid of values, each half the size (m >>
+/// level, as wgpu sizes mips), by a tent filter one coarse node wide; level
+/// 0 is the grid itself.
+fn mips<const K: usize>(m: usize, data: Vec<[f32; K]>) -> Vec<(usize, Vec<[f32; K]>)> {
     let mut levels = vec![(m, data)];
     while levels.last().is_some_and(|l| l.0 > 2) {
         let (mp, parent) = levels.last().expect("a level");
         let (mp, mc) = (*mp, mp / 2);
         let ratio = (mp - 1) as f64 / (mc - 1).max(1) as f64;
-        let child: Vec<[f32; 4]> = (0..mc * mc)
+        let child: Vec<[f32; K]> = (0..mc * mc)
             .map(|j| {
                 let (cx, cy) = ((j % mc) as f64 * ratio, (j / mc) as f64 * ratio);
-                let (mut sum, mut wsum) = ([0.0f64; 4], 0.0);
+                let (mut sum, mut wsum) = ([0.0f64; K], 0.0);
                 let r = ratio.ceil() as i64;
                 for ky in (cy.round() as i64 - r)..=(cy.round() as i64 + r) {
                     for kx in (cx.round() as i64 - r)..=(cx.round() as i64 + r) {
@@ -1277,7 +1349,7 @@ fn relief_map(f: &PatchFrame, radius_m: f64) -> Image {
                         let w = (1.0 - (kx as f64 - cx).abs() / ratio).max(0.0) * (1.0 - (ky as f64 - cy).abs() / ratio).max(0.0);
                         if w > 0.0 {
                             let p = parent[ky as usize * mp + kx as usize];
-                            for c in 0..4 {
+                            for c in 0..K {
                                 sum[c] += w * p[c] as f64;
                             }
                             wsum += w;
@@ -1289,13 +1361,39 @@ fn relief_map(f: &PatchFrame, radius_m: f64) -> Image {
             .collect();
         levels.push((mc, child));
     }
+    levels
+}
+
+/// The ground per mesh node (`patchtex::Surface::ground`) as an Rgba32Uint
+/// texture, with mips of the unpacked values averaged and packed again.
+fn ground_map(f: &PatchFrame) -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let m = f.surface.mesh_n;
+    let unpack = |w: u32| [0, 8, 16, 24].map(|s| ((w >> s) & 0xff) as f32 / 255.0);
+    let pack = |v: &[f32]| v.iter().enumerate().fold(0u32, |acc, (i, x)| acc | (((x.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << (8 * i)));
+    let data: Vec<[f32; 16]> = f
+        .surface
+        .ground
+        .iter()
+        .map(|g| {
+            let mut v = [0.0f32; 16];
+            for (k, w) in g.iter().enumerate() {
+                v[4 * k..4 * k + 4].copy_from_slice(&unpack(*w));
+            }
+            v
+        })
+        .collect();
+    let levels = mips(m, data);
     let count = levels.len() as u32;
-    let bytes: Vec<u8> = levels.iter().flat_map(|(_, l)| l.iter().flatten().flat_map(|v| v.to_le_bytes())).collect();
+    let bytes: Vec<u8> = levels
+        .iter()
+        .flat_map(|(_, l)| l.iter().flat_map(|v| (0..4).flat_map(move |k| pack(&v[4 * k..4 * k + 4]).to_le_bytes())))
+        .collect();
     let mut image = Image::new(
         Extent3d { width: m as u32, height: m as u32, depth_or_array_layers: 1 },
         TextureDimension::D2,
         bytes,
-        TextureFormat::Rgba32Float,
+        TextureFormat::Rgba32Uint,
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = count;
