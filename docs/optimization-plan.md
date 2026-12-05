@@ -49,15 +49,20 @@ in perf-baseline.md):
   shares once per step, not per pair per region. `ecology` 5.3–5.7 →
   4.2–4.3 ms at L6 with 240 lineages. Commit 4676559.
 
+**Done since** (branch `opt-forecast`, 2026-12-05):
+
+- DESIGN item 15, forecast. Re-measured: 2.75 s per ensemble on 16
+  threads, 5.29 s on the app's 4 (perf-baseline.md "Forecast (item 15)",
+  with the per-phase cost of a branch step). Branches now drop from 6 to
+  4 at high game speed (`ForecastParams::branches_at`, −37 %, inside
+  sampling noise; a38881e). Coarser cadence or dt in branches measured
+  (−22 to −43 %) but they bias CO2/O2 by 5–10× the noise: left as knobs
+  for the owner (timescales T2/T4). Phase timings per branch and a
+  better `forecast` example: 066b03a.
+
 **Next, in order:**
 
-1. DESIGN item 15, forecast: 3.8 s per ensemble at step 0 (not 9 s);
-   re-measure after the climate work before proposing anything to the
-   owner. Since 2026-12-05 the owner allows small, measured,
-   deterministic drift in optimizations (state it per commit with
-   numbers on several seeds); the forecast is advice, so coarser options
-   remain owner decisions.
-2. DESIGN item 31: the LoD write-up of the open decisions for the owner.
+1. DESIGN item 31: the LoD write-up of the open decisions for the owner.
 
 ## Rules every item follows
 
