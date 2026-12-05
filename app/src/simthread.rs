@@ -473,6 +473,13 @@ fn per_step(now: &sim::world::Timings, before: &sim::world::Timings, steps: u32)
         climate: d(now.climate, before.climate),
         life: d(now.life, before.life),
         routing: d(now.routing, before.routing),
+        climate_parts: sim::world::ClimateParts {
+            carbon: d(now.climate_parts.carbon, before.climate_parts.carbon),
+            basin: d(now.climate_parts.basin, before.climate_parts.basin),
+            grid: d(now.climate_parts.grid, before.climate_parts.grid),
+            water: d(now.climate_parts.water, before.climate_parts.water),
+            fertility: d(now.climate_parts.fertility, before.climate_parts.fertility),
+        },
     }
 }
 
