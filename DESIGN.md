@@ -2303,6 +2303,39 @@ built* in their sections and are not repeated here.
     Check at the same low view as the screenshot and at regional zoom.
     Also look at how the near-field or patch ground meets the globe's sea
     at the coast (close-up-look step 4).
+29. **Rivers into the sea: salinity and fertility from physics** (owner,
+    2026-12-05). Today `sea_fertility` (`World::update_fertility`) is an
+    index per cell, 1 − exp(−(upwelling + dust + river)). The river term
+    counts only discharge in that same cell. Nothing is carried along the
+    coast or offshore, nothing is used up, and there is no salinity. Make
+    both stocks moved by fluxes (as in 7a: no set
+    points):
+    - *Salinity* per sea cell, as a salt-and-freshwater balance:
+      evaporation raises it; rain, river discharge at the mouth and ice
+      melt lower it; ocean currents (the gyre solve) and mixing carry it
+      between cells. A total salt stock is conserved, apart from evaporite
+      burial in closed basins and hydrothermal input. Brackish river
+      plumes, salty enclosed seas and fresh polar surface water come out
+      of it.
+    - *Nutrients* (N, P, silica) as stocks: weathering on land, washed out
+      by runoff (reusing the soil-fertility terms), delivered at river
+      mouths with the sediment load (`erosion.rs`); plus upwelling and
+      dust. Carried by the same currents, drawn down by marine production
+      (life), returned by remineralization, and buried with organic
+      sediment. Sea fertility becomes what's there, not an index.
+    - *Feeds:* salinity niches for life (6) and brackish mouths (Coasts,
+      "River mouths are brackish"); eutrophication and shelf anoxia (2);
+      sea-ice freezing point and density; the shown water colour. Light-
+      weather-water phase 2 takes silt and plankton from the sim (`mud`,
+      `life.z`), so plumes show where the physics puts them.
+    - *Rules:* deterministic (DetMath, no parallel float sums), snapshot
+      FORMAT bump, every coefficient a knob. Calibrate to Earth today
+      (mean ~35 g/kg; the Amazon plume, the Baltic and the Red Sea as
+      checks).
+
+    Do it with nutrient cycles (2), which already plans N/P stocks and an
+    ocean transport choice (deep pool or full transport). This item
+    decides that choice: full transport by the existing current field.
 
 ### Open decisions (for the owner)
 
@@ -2342,5 +2375,5 @@ earthshine (23's phase part) and rivers (21, its phase 3). The moon texture
 
 **After these:** the rules game loop check (11), Earth-today calibration
 (8), the Shore habitat and coastal feedbacks (9), nutrient cycles (2), the
-data-tables plan with 22, and procedural evolution phases 2–4 (3). Mesh and
+data-tables plan with 22, procedural evolution phases 2–4 (3), and river salinity and nutrients by physics (29, with 2). Mesh and
 tectonics research (10) waits until the game loop exists.
