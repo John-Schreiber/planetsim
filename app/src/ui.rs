@@ -71,7 +71,8 @@ pub struct Latest(pub Option<Frame>);
 /// Life numbers for the HUD, gathered on the simulation thread.
 #[derive(Clone, Default)]
 pub struct LifeData {
-    pub start: &'static str,
+    /// The starting biosphere's key.
+    pub start: String,
     pub alive: usize,
     pub ever: usize,
     pub biomass: f64,
@@ -445,9 +446,9 @@ pub fn update_ui(
                     ("M", "map (Shift: relief)"),
                     ("A", "animals"),
                     ("Tab", "tree of life"),
-                    ("L", "next biosphere"),
-                    ("Enter", "new seed"),
-                    ("Bksp", "restart"),
+                    ("F3", "scenarios"),
+                    ("F5", "quick save"),
+                    ("F9 F9", "quick load"),
                     ("- =", "relief"),
                     ("O", "spin"),
                     ("Z", "reset view"),

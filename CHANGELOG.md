@@ -3,6 +3,21 @@
 What changed for someone playing or working on planetsim, newest first.
 Commit messages carry the detail; design and plans are in `docs/`.
 
+## 2026-12-05 (branch `scenario-menu`)
+
+- **Scenarios from buttons** (6e): *Save scenario…* (bottom left) saves
+  the world under a name and description, exactly as it is, in
+  `scenarios/`. F3 opens the scenario menu: every scenario and save with
+  its description and facts, plus Restart and New seed.
+- **No key throws the world away**: opening, Restart and New seed ask
+  "Discard the current world?" (Save first, Discard, Cancel). F9 loads the
+  quick save only when pressed twice. Backspace, Enter and L no longer
+  restart or replace the planet.
+- **A scenario chooses the start**: `[life] biosphere = "primordial"` by
+  key; generated starts are scenarios too (`generated-lifeless`,
+  `-primordial`, `-modern`). The `life.start` knob is gone. Old saves
+  don't load (snapshot format 22).
+
 ## 2026-12-05 (branch `life`)
 
 - **Evolution follows capabilities, not Earth's order** (81): traits now

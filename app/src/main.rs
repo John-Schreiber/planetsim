@@ -21,8 +21,9 @@
 //!   J: pick up the species under the cursor, J again to plant it (Shift: drop)
 //!   Q: choose the tool on the right mouse button (see interact.rs)
 //!   click (no drag): inspect the place and the life there · Esc closes
-//!   - =: relief exaggeration · Backspace: restart (keeps knobs) · Enter: new seed
-//!   L: new planet with the next starting biosphere (lifeless, primordial, modern)
+//!   F3: the scenario menu (open a scenario or save, restart, new seed: each
+//!   asks before it discards the world; see scenarios.rs) · F5 quick save ·
+//!   F9 twice: quick load · - =: relief exaggeration
 
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -49,6 +50,7 @@ mod patchtex;
 mod patchview;
 mod pick;
 mod rivers;
+mod scenarios;
 mod search;
 mod simthread;
 mod smooth;
@@ -83,7 +85,7 @@ pub(crate) fn to_bevy(p: [f64; 3]) -> Vec3 {
 
 const USAGE: &str = "planetsim: a live planet you can poke.
 
-Usage: app [LEVEL] [SEED]
+Usage: app [LEVEL] [SEED]   the default generated scenario at this level and seed
        app --scenario DIR      build a scenario folder (e.g. scenarios/test)
        app --load FILE         continue a .psnap save (e.g. saves/quick.psnap)
 
@@ -93,8 +95,8 @@ Usage: app [LEVEL] [SEED]
          on any platform.
 
 In the window: H shows the key list. F5 quick-saves (Shift+F5 a new named
-save in saves/), F9 loads the quick save, F3 opens the next scenario,
-F11 toggles fullscreen.
+save in saves/), F9 twice loads the quick save, F3 opens the scenario menu
+(Save scenario, Open, Restart, New seed), F11 toggles fullscreen.
 
 Environment:
   PLANETSIM_NOVSYNC=1   render without vsync (profiling)
@@ -104,6 +106,7 @@ Environment:
   PLANETSIM_RUN=NAME    show NAME in the window title (test runs; dev builds
                         show their checkout's folder name without it)
   PLANETSIM_FULLSCREEN=1  start borderless fullscreen on the main screen (F11 toggles)
+  PLANETSIM_MENU=NAME   open a window at start: scenarios, save or discard
   PLANETSIM_DEMO=1      try the player's tools at the screen centre, save
                         screenshots to out/demo-*.png, then quit";
 
@@ -236,6 +239,7 @@ fn main() {
         .add_systems(PreUpdate, search::search_keys.after(bevy::input::InputSystems))
         .add_systems(Update, (search::update_search, guide::update_stamp, guide::draw_range, guide::update_event_links))
         .add_plugins(windows::WindowsPlugin)
+        .add_plugins(scenarios::ScenarioMenuPlugin)
         .add_plugins(theme::ThemePlugin)
         // GPU time per render pass (timestamp queries), for the bench only.
         .add_plugins(bench::DiagnosticsPlugin)
@@ -407,17 +411,11 @@ fn controls(
     if keys.just_pressed(KeyCode::KeyH) {
         ui_state.help = !ui_state.help;
     }
-    // F5 quick save (Shift: a new named save), F9 load the quick save,
-    // F3 the next scenario in scenarios/.
+    // F5 quick save (Shift: a new named save). Keys that would discard
+    // the world (F3, F9, Backspace, Enter) are in scenarios.rs.
     if keys.just_pressed(KeyCode::F5) {
         let named = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         let _ = link.tx.send(Command::Save(named));
-    }
-    if keys.just_pressed(KeyCode::F9) {
-        let _ = link.tx.send(Command::LoadQuick);
-    }
-    if keys.just_pressed(KeyCode::F3) {
-        let _ = link.tx.send(Command::NextScenario);
     }
     if keys.just_pressed(KeyCode::KeyK) {
         ui_state.knobs = !ui_state.knobs;
@@ -468,15 +466,6 @@ fn controls(
     }
     if keys.just_pressed(KeyCode::Minus) {
         exaggeration.0 = (exaggeration.0 / 1.5).max(1.0);
-    }
-    if keys.just_pressed(KeyCode::Backspace) {
-        send(Command::Restart(false));
-    }
-    if keys.just_pressed(KeyCode::Enter) {
-        send(Command::Restart(true));
-    }
-    if keys.just_pressed(KeyCode::KeyL) {
-        send(Command::CycleLife);
     }
     // I, M, U, G and the brush keys: see interact.rs.
     for (key, layer) in [

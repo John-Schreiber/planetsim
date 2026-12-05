@@ -107,8 +107,9 @@ lexicon (located on archive.org, contents not yet checked):
 
 `biospheres.toml` holds the starting biospheres (founder lineages) that
 `Evolution::seed` plants on a new planet (data-tables plan step G;
-`src/biospheres.rs`). `life.start` indexes the list, so its order is
-fixed: new biospheres go at the end. Innovations are named by their
+`src/biospheres.rs`; docs/biospheres.md). Scenarios choose one by key
+(`[life] biosphere`); a manifest without `[life]` gets the first.
+Innovations are named by their
 `traits.toml` slug. `tests/biospheres.rs` checks it against the founders
 that used to be written in Rust.
 

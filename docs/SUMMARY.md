@@ -32,6 +32,7 @@
 - [Units as types](units-as-types-status.md)
 - [Tectonic landforms status](landforms-status.md)
 - [Vegetation status](vegetation-status.md)
+- [Scenario menu status](scenario-menu-status.md)
 - [planetsim-73 open items](open-planetsim-73.md)
 - [Fire, 2026-12-03](fire-2026-12-03.md)
 - [Overnight, 2026-12-02](overnight-2026-12-02.md)

@@ -49,7 +49,7 @@ fn aimed_strike_digs_at_the_spot() {
 /// A modern-start planet with life spread out.
 fn living_world() -> World {
     let mut p = Params::default();
-    p.evolution.start = 2;
+    p.evolution.biosphere = "modern".into();
     let mut w = World::new(4, 11, p);
     for _ in 0..3 {
         w.step(1.0e5);

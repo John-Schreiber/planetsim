@@ -392,11 +392,6 @@ impl World {
         let life = Evolution::new(&mesh, &params.evolution, seed as u64);
         let climate_grid = ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset));
         let climate_region = climate_grid.mesh.pos.iter().map(|&x| life.region_of(x) as u32).collect();
-        let mut params = params;
-        if params.evolution.start == 1 {
-            // Primordial life breathes anoxic air.
-            params.climate.o2_bar = In::new(0.0);
-        }
 
         let mut world = World {
             flow: Flow::new(n),
@@ -1166,7 +1161,7 @@ impl World {
                 o2_bar: self.params.climate.o2_bar.get(),
                 co2_ppm: self.params.climate.co2_ppm(),
                 land: self.stats().land_fraction,
-                biosphere: crate::biospheres::by_start(self.params.evolution.start).key.clone(),
+                biosphere: self.params.evolution.biosphere.clone(),
             },
             traits: self.life.table().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
             capabilities: crate::traits::capabilities().to_vec(),
@@ -1292,7 +1287,7 @@ mod tests {
     #[test]
     fn lifeless_planet_loses_oxygen() {
         let mut params = Params::default();
-        params.evolution.start = 0;
+        params.evolution.biosphere = "lifeless".into();
         let mut w = World::new(4, 3, params);
         for _ in 0..200 {
             w.step(1e5);

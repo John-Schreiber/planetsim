@@ -3,6 +3,8 @@
 #   pwsh scripts/scenarios.ps1           check; rebuild only what needs it
 #   pwsh scripts/scenarios.ps1 -Force    rebuild all of them
 #   pwsh scripts/scenarios.ps1 -CheckOnly   report, change nothing (exit 1 if any need a rebuild)
+#   pwsh scripts/scenarios.ps1 -List     every scenario in scenarios/ with its
+#                                        description (from its scenario.toml)
 #
 # A scenario needs a rebuild when:
 # - it is missing, or
@@ -20,13 +22,20 @@
 
 param(
     [switch]$Force,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$List
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $queue = Join-Path $PSScriptRoot 'cargo-queue.ps1'
+
+if ($List) {
+    $dirs = @(Get-ChildItem scenarios -Directory | Where-Object { Test-Path "$($_.FullName)/scenario.toml" } | ForEach-Object { "scenarios/$($_.Name)" })
+    & pwsh -NoProfile -File $queue ex scenario -- list @dirs
+    exit $LASTEXITCODE
+}
 
 # name -> earth_import arguments after <input> <out dir>.
 $recipes = [ordered]@{
