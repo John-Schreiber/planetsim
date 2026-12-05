@@ -102,10 +102,9 @@ struct Globe {
 
 // noise.wgsl is prepended when the app starts (effects::register_shaders).
 
-// Haze samples along the line of sight, and toward the sun from each (the
-// sky takes 16 and 4; the ground's shorter paths need fewer).
+// Haze samples along the line of sight (the sky takes 16; the ground's
+// shorter paths need fewer). The air toward the sun is analytic (air.wgsl).
 const AIR_STEPS: i32 = 6;
-const AIR_SUN_STEPS: i32 = 2;
 // Sunlight in the air's units (atmosphere.wgsl SUN).
 const AIR_SUN: f32 = 9.0;
 
@@ -863,7 +862,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let t1 = min(dist, span.y);
         if (span.x <= span.y && t1 > t0) {
             let air = air_make(normalize(g.sun.xyz), g.air.z, g.air.w, g.air_color.rgb, g.air.x, g.air.y);
-            let sc = air_scatter(air, cam, ray, t0, t1, AIR_STEPS, AIR_SUN_STEPS);
+            let sc = air_scatter(air, cam, ray, t0, t1, AIR_STEPS);
             let rel = g.air_color.rgb / max(max(g.air_color.r, g.air_color.g), g.air_color.b);
             // As the sky shader: the sun's brightness, its lit-mode glow
             // and the twilight band (atmosphere.wgsl).

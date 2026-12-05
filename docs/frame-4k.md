@@ -173,7 +173,20 @@ holds it.
   blur) should start from the bench. The cheapest wins left are mottle,
   crowns and the snow line (three fbm calls, now on the texture, ~3 ms
   together; one four-channel texture read per octave would serve all
-  three), and fewer haze samples (6 + 2 now).
+  three), and fewer haze samples (6 now; the air toward the sun is
+  analytic since the twilight banding fix).
+- **Humidity in the haze (todo).** The air has a fixed background haze
+  plus the global dust; water vapour plays no part. Humid air swells haze
+  droplets: larger, greyer, more forward-scattering than dust (Mie g ~0.8,
+  near-neutral colour), so humid sunsets are soft, pale and glowing where
+  dusty ones are deep red. Feed the climate's humidity (global first,
+  then per cell with the aerosol word in the plan above) into `air_make`
+  as a third Mie term. Viewer only; no sim change.
+- Twilight check on screen after the banding fix: the sky's sun column is
+  now analytic (`air_sun_column`, within 2% of a numeric integral) where
+  the old 4-step march undercounted it, so low suns read warmer and the
+  day sky a little less blue. Retune `SUN` (atmosphere.wgsl) or the
+  twilight knob only if the owner finds it too dark.
 - planetsim-d5's sea work: the waves are now a baked tile (`wave_image`
   in `noisetex.rs`); the old train bank is gone from `wind_waves`
   (`crests` for dunes still uses trains).

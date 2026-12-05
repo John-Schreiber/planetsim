@@ -37,7 +37,6 @@ struct Atmosphere {
 @group(3) @binding(0) var<uniform> atmo: Atmosphere;
 
 const STEPS: i32 = 16;
-const SUN_STEPS: i32 = 4;
 // Brightness of sunlight in the shader's units (matches the globe's lit
 // surface, about 1).
 const SUN: f32 = 9.0;
@@ -68,7 +67,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     if (t1 <= t0) {
         discard;
     }
-    let sc = air_scatter(air, cam, ray, t0, t1, STEPS, SUN_STEPS);
+    let sc = air_scatter(air, cam, ray, t0, t1, STEPS);
     let rel = atmo.color.rgb / max(max(atmo.color.r, atmo.color.g), atmo.color.b);
     // Without a real sun (lit mode), keep a soft glow on the night side too.
     let fill = (1.0 - atmo.params.z) * 0.3 * (1.0 - sc.transmit) * rel;
