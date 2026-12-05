@@ -23,6 +23,7 @@
 - [Crate split and build times](crate-split-plan.md)
 - [GPU ports](gpu-ports.md)
 - [UI review](ui-review.md)
+- [Impacts](impacts-plan.md)
 
 # Status and handovers
 
