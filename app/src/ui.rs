@@ -125,9 +125,52 @@ pub struct TreePanel;
 #[derive(Component)]
 pub struct KnobsBody;
 
-/// Hidden while a place is inspected (the inspect panel takes its turn).
+/// The LIFE window's tab shown.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LifeTab {
+    Biosphere,
+    Events,
+}
+
+/// A tab's button and its body, in the LIFE window.
 #[derive(Component)]
-pub struct EventsPanel;
+pub struct LifeTabButton(LifeTab);
+#[derive(Component)]
+pub struct LifeTabBody(LifeTab);
+
+/// Show the chosen LIFE tab, and mark its button.
+pub fn life_tabs(
+    shown: Res<LifeTab>,
+    mut bodies: Query<(&LifeTabBody, &mut Node)>,
+    buttons: Query<(Entity, &LifeTabButton, &bevy::picking::hover::Hovered, &Children)>,
+    mut borders: Query<&mut BorderColor, With<LifeTabButton>>,
+    mut colours: Query<&mut TextColor>,
+) {
+    for (b, mut n) in &mut bodies {
+        let want = if b.0 == *shown { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    for (e, b, h, kids) in &buttons {
+        let on = b.0 == *shown;
+        let c = if on || h.get() { bright() } else { dim() };
+        for k in kids {
+            if let Ok(mut t) = colours.get_mut(*k)
+                && t.0 != c
+            {
+                t.0 = c;
+            }
+        }
+        if let Ok(mut border) = borders.get_mut(e) {
+            let want = BorderColor::all(if on { bright() } else { Color::NONE });
+            if *border != want {
+                *border = want;
+            }
+        }
+    }
+}
 
 pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, mut images: ResMut<Assets<Image>>) {
     // Built into the binary, so the exe runs from anywhere.
@@ -230,12 +273,30 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         p.spawn((KnobsBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }));
     });
 
-    // Right column (the inspect panel joins it, see `inspect.rs`).
-    window("life", Dock::Right, 0, 420.0, "LIFE", &|p| {
-        p.spawn(body(Body::Life));
-    });
-    let events = window("events", Dock::Right, 1, 420.0, "EVENTS", &|p| {
-        p.spawn((crate::guide::EventList, Node { flex_direction: FlexDirection::Column, ..default() }));
+    // Right column: PLACE on top when a place is inspected (`inspect.rs`),
+    // then LIFE with its two tabs, the biosphere and the events.
+    window("life", Dock::Right, 1, 420.0, "LIFE", &|p| {
+        p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(4.0), ..default() }).with_children(|tabs| {
+            for (tab, label) in [(LifeTab::Biosphere, "biosphere"), (LifeTab::Events, "events")] {
+                tabs.spawn((
+                    LifeTabButton(tab),
+                    bevy::picking::hover::Hovered::default(),
+                    Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(1.0)), border: UiRect::bottom(Val::Px(1.0)), ..default() },
+                    BorderColor::all(Color::NONE),
+                ))
+                .with_children(|b| {
+                    b.spawn((Text::new(label), small_font.clone(), TextColor(dim())));
+                })
+                .observe(move |mut ev: On<bevy::picking::events::PointerClick>, mut shown: ResMut<LifeTab>| {
+                    ev.propagate(false);
+                    *shown = tab;
+                });
+            }
+        });
+        p.spawn((LifeTabBody(LifeTab::Biosphere), Node { flex_direction: FlexDirection::Column, ..default() })).with_children(|b| {
+            b.spawn(body(Body::Life));
+        });
+        p.spawn((LifeTabBody(LifeTab::Events), crate::guide::EventList, Node { flex_direction: FlexDirection::Column, display: Display::None, ..default() }));
     });
 
     // Tree of life, bottom right (Tab).
@@ -274,7 +335,6 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
             });
     });
     commands.entity(knobs).insert(KnobsPanel);
-    commands.entity(events).insert(EventsPanel);
     commands.entity(tree).insert(TreePanel);
     commands.entity(help).insert(HelpPanel);
 
@@ -337,18 +397,12 @@ pub fn update_ui(
     time: Res<Time>,
     mut fps: Local<Fps>,
     mut telemetry: ResMut<crate::telemetry::Telemetry>,
-    mut help: Query<&mut Node, (With<HelpPanel>, Without<TreePanel>, Without<EventsPanel>, Without<KnobsPanel>)>,
-    mut tree: Query<&mut Node, (With<TreePanel>, Without<HelpPanel>, Without<EventsPanel>, Without<KnobsPanel>)>,
-    mut events: Query<&mut Node, (With<EventsPanel>, Without<HelpPanel>, Without<TreePanel>, Without<KnobsPanel>)>,
-    mut knobs: Query<&mut Node, (With<KnobsPanel>, Without<HelpPanel>, Without<TreePanel>, Without<EventsPanel>)>,
+    mut help: Query<&mut Node, (With<HelpPanel>, Without<TreePanel>, Without<KnobsPanel>)>,
+    mut tree: Query<&mut Node, (With<TreePanel>, Without<HelpPanel>, Without<KnobsPanel>)>,
+    mut knobs: Query<&mut Node, (With<KnobsPanel>, Without<HelpPanel>, Without<TreePanel>)>,
 ) {
     if let Ok(mut n) = knobs.single_mut() {
         n.display = if state.knobs { Display::Flex } else { Display::None };
-    }
-    if let Ok(mut n) = events.single_mut() {
-        // A place being inspected takes the events' turn in the column.
-        let inspecting = crate::inspect::INSPECTED.lock().is_ok_and(|t| t.is_some());
-        n.display = if inspecting { Display::None } else { Display::Flex };
     }
     if let Ok(mut n) = help.single_mut() {
         n.display = if state.help { Display::Flex } else { Display::None };

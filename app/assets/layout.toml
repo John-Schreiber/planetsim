@@ -6,3 +6,6 @@
 #                  decision 4). false: PLANET and FORECAST in the left
 #                  column, as before.
 telemetry_strip = true
+# life_tab         the LIFE window's tab at start: "biosphere" or "events"
+#                  (docs/ui-review.md, right column tabs).
+life_tab = "biosphere"

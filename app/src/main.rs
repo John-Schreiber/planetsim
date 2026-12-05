@@ -248,6 +248,8 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_plugins(menus::MenuBarPlugin)
+        .insert_resource(windows::layout().life_tab)
+        .add_systems(Update, ui::life_tabs)
         .add_plugins(knobpanel::KnobPanelPlugin)
         .add_systems(Startup, effects::spawn_atmosphere)
         .add_systems(Update, camera::camera_keys.before(orbit_camera))
