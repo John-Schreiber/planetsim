@@ -2281,6 +2281,28 @@ built* in their sections and are not repeated here.
     Hold it to the look in DESIGN's feel notes: CAD meets RTS tools, and
     Grafana meets vintage natural-science plates. Write up the findings and
     a proposed layout for the owner before building.
+28. **Water levels along coasts: a visible waterline, and tides** (owner,
+    2026-12-05, from a screenshot of an icy coast at a low sun: the sea
+    runs into the land through haze, with no edge where they meet). Light-
+    weather-water phase 2 covers shallow-water colour and foam, but not the
+    line itself. To do, with that phase:
+    - *The waterline:* where the sea surface meets the ground, a crisp
+      edge. Water goes clear right at the edge (depth → 0); there's a
+      darker wet band just above it and a thin swash or foam line along it,
+      at every zoom. It's a strong cue to read where land starts.
+    - *Tide marks:* the wet band's height comes from the coast's tide
+      range, already in the sim (`coast.tide` and `coast.big_tide` knobs,
+      amplified on wide shelves; `coast.rs`). Big-tide coasts show wide
+      wet flats and a strandline; narrow-tide coasts a thin line. Maybe
+      the water level itself rises and falls with the moon's phase and
+      the visual day (pairs with 23's moon). Shown exaggerated like
+      relief, so it reads from height.
+    - *Ice coasts* (as in the screenshot): an ice-foot edge or tide crack
+      where sea ice or shelf ice meets land, instead of a beach.
+
+    Check at the same low view as the screenshot and at regional zoom.
+    Also look at how the near-field or patch ground meets the globe's sea
+    at the coast (close-up-look step 4).
 
 ### Open decisions (for the owner)
 
@@ -2314,7 +2336,7 @@ Three tracks run side by side. Each has one owner, so files don't collide.
    Time measurements under the build-queue bench hold (see the build skill).
 
 **Light, weather and water** (branch `light`, `docs/light-weather-water.md`):
-phase 0 is in progress. It also owns horizon aliasing (24), moonlight and
+phase 0 is in progress. It also owns horizon aliasing (24), coast waterlines and tides (28, with phase 2), moonlight and
 earthshine (23's phase part) and rivers (21, its phase 3). The moon texture
 (23) goes to whoever is free after that.
 
