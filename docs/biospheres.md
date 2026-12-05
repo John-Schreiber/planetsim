@@ -153,7 +153,8 @@ them. Decision:
   copies to fix" all go. Primordial air becomes a mechanism keyed by the
   biosphere key, or simply the scenario's own `o2` knob.
 - **The scenario menu** (DESIGN item 26) lists generated and Earth
-  scenarios together, and F3 cycles all of them.
+  scenarios together. Loading one asks to confirm, because no key may throw
+  the running world away (DESIGN item 26, "no key throws the world away").
 - **Saves:** older saves store the `life.start` index. Loading one maps the
   index to the biosphere key (0 lifeless, 1 primordial, 2 modern), so old
   saves keep working.

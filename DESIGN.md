@@ -2266,13 +2266,23 @@ built* in their sections and are not repeated here.
     it's cheap. Pick one to load. The description lives in each
     `scenario.toml` as a `description` field, the single source the menu,
     `scripts/scenarios.ps1` and the docs all read. Add it to the three
-    existing scenarios. F3 (next scenario) stays as the quick key.
+    existing scenarios. F3 opens the scenario menu; it no longer loads the
+    next scenario directly (see the rule below).
     *Biospheres fold in* (owner, 2026-12-05): a scenario becomes the only
     way to choose a start. Generated planets become scenarios with no field
     files (generated-lifeless, -primordial, -modern), `[life] biosphere`
     names a key in `biospheres.toml`, and the `life.start` knob, `LifeStart`
     and the L key go. Old saves map their index to a key. Detail in
     `docs/biospheres.md`, "Folding into scenarios".
+    *Rule: no key throws the world away* (owner, 2026-12-05: "I don't like
+    the L key clearing the sim like that"). No single keypress may discard
+    or replace the running world. Today these do: `L` (new planet, next
+    biosphere), `Backspace` and `Enter` (restart), `F3` (next scenario)
+    and `F9` (load the quick save). Each becomes a menu button with a
+    confirm ("Discard the current world?", with Save first, Discard and
+    Cancel), or a key that only *opens* that menu. Quick save (F5) stays a
+    key, since it loses nothing. Item 25's key table marks such actions as
+    menu-only, so new ones can't be bound to a bare key.
 27. **UI review: hierarchy, organization, menus, window chrome** (owner,
     2026-12-05). Audit every panel and overlay (HUD, knobs, tree of life,
     field guide, inspector, help, notices, the movable windows in
