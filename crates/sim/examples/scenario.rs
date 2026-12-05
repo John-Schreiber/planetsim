@@ -50,7 +50,7 @@ fn main() {
             let mut w = World::new(level, seed, Params::default());
             run(&mut w, myr);
             stats(&w);
-            let m = scenario::export(&w, dir, &format!("seed {seed}"), scenario::default_width(level)).unwrap();
+            let m = scenario::export(&w, dir, &format!("seed {seed}"), "", scenario::default_width(level)).unwrap();
             println!("wrote {dir} ({} knobs differ from defaults)", m.knobs.len());
         }
         (Some("load"), Some(dir)) => {

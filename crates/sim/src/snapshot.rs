@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::world::World;
 
 pub const MAGIC: &[u8; 8] = b"PLANSNAP";
-pub const FORMAT: u32 = 21;
+pub const FORMAT: u32 = 22;
 /// Conventional file extension.
 pub const EXTENSION: &str = "psnap";
 
@@ -45,6 +45,8 @@ pub struct SnapshotInfo {
     pub seed: u32,
     pub level: u32,
     pub cells: u64,
+    /// Living lineages when saved (0: a lifeless planet), for menus.
+    pub lineages: u32,
 }
 
 #[derive(Debug)]
@@ -88,6 +90,7 @@ fn info(world: &World) -> SnapshotInfo {
         seed: world.seed,
         level: world.mesh.level,
         cells: world.mesh.len() as u64,
+        lineages: world.life.lineages.len() as u32,
     }
 }
 

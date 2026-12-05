@@ -292,7 +292,8 @@ fn main() {
                 ("planet.o2".to_string(), 0.0),
             ]),
             "Early-Earth conditions on today's map: a faint young Sun (75 %), a 14-hour day, \
-             0.3 bar CO2 and 10 mbar methane (enough to keep the faint-Sun world from \n             starting as a snowball), no oxygen, vent microbes.",
+             0.3 bar CO2 and 10 mbar methane (enough to keep the faint-Sun world from \
+             starting as a snowball), no oxygen, vent microbes.",
         ),
         _ => ("Earth today (bare)", 0.0, LifeStart::None, BTreeMap::new(), "Earth-default knobs, no life."),
     };
@@ -330,6 +331,7 @@ fn main() {
         life: LifeSpec { start },
         fields,
         plates: poles,
+        snapshot: None,
     };
     std::fs::write(out.join(MANIFEST), toml::to_string_pretty(&manifest).unwrap()).unwrap();
     println!("wrote {}", out.display());

@@ -49,6 +49,7 @@ mod patchtex;
 mod patchview;
 mod pick;
 mod rivers;
+mod scenarios;
 mod search;
 mod simthread;
 mod smooth;
@@ -213,6 +214,7 @@ fn main() {
         .add_systems(PreUpdate, search::search_keys.after(bevy::input::InputSystems))
         .add_systems(Update, (search::update_search, guide::update_stamp, guide::draw_range, guide::update_event_links))
         .add_plugins(windows::WindowsPlugin)
+        .add_plugins(scenarios::ScenarioMenuPlugin)
         .add_plugins(theme::ThemePlugin)
         // GPU time per render pass (timestamp queries), for the bench only.
         .add_plugins(bench::DiagnosticsPlugin)
