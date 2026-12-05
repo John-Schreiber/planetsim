@@ -2118,6 +2118,10 @@ renumbered or deleted.
 16. **Hot paths.** Stream-power erosion's `powf_d` per cell (the bulk of the
     4 % libm cost) could be cached per routing; drainage routing (~1.7 ms)
     is still serial; the evolution competition loop is O(n²) per region.
+    *Status (2026-12-05, branch `opt2`):* done, bit-identical: `powf_d` in
+    parallel (6e5c6a3), routing's flood queue and buffers (c8cc3a8), the
+    competition's pair shares once per step (4676559). What is left is
+    order-bound or per lineage × region; see `docs/perf-baseline.md`.
 17a. **Units: a consistency pass, then units as types.** Names and units
     drift. `ClimateParams::co2_ppm` holds a CO2 *partial pressure* in µbar
     (it is added to surface pressure in bar), so "ppm" is the wrong unit.

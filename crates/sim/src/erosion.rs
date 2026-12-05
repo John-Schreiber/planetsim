@@ -28,6 +28,32 @@ pub struct Flow {
     /// open-water evaporation, capped at 1. The rest is dry basin floor
     /// (playa, salt flat).
     pub lake_fraction: Vec<f64>,
+    /// `route`'s working buffers (not state).
+    #[serde(skip)]
+    scratch: RouteScratch,
+}
+
+/// Working buffers for `route`, kept between calls so a step doesn't
+/// allocate (and fault in) fresh arrays. Not part of the state: never
+/// serialized, and a clone starts empty.
+#[derive(Default)]
+struct RouteScratch {
+    closed: Vec<bool>,
+    seeds: Vec<(f64, usize)>,
+    /// The flood's buckets: the top of each bucket's last-in-first-out
+    /// list, and the next cell down from each cell.
+    top: Vec<u32>,
+    next: Vec<u32>,
+    /// Donors of each cell, in index order, as compressed rows.
+    donor_start: Vec<u32>,
+    fill_at: Vec<u32>,
+    donors: Vec<u32>,
+}
+
+impl Clone for RouteScratch {
+    fn clone(&self) -> Self {
+        RouteScratch::default()
+    }
 }
 
 impl Flow {
@@ -40,6 +66,7 @@ impl Flow {
             discharge: vec![0.0; n],
             erosive_discharge: vec![0.0; n],
             lake_fraction: vec![0.0; n],
+            scratch: RouteScratch::default(),
         }
     }
 
@@ -84,21 +111,18 @@ pub fn route(
     flow: &mut Flow,
 ) {
     let n = mesh.len();
-    let mut closed = vec![false; n];
+    let Flow { receiver, receiver_dist_m, filled, discharge, erosive_discharge, stack, lake_fraction, scratch } = flow;
+    let RouteScratch { closed, seeds, top, next, donor_start, fill_at, donors } = scratch;
 
-    // Priority flood with a bucket queue (O(1) per cell). Pop order only
-    // needs to be approximately lowest-first: every cell's filled level is
-    // strictly above the cell it was reached from, whatever the order, so
-    // every land cell keeps a strictly lower neighbour to drain into. The
-    // downstream order is built exactly from the receivers afterwards.
-    let bucket_m = lakes.flood_bucket_m.max(1e-6);
-    let mut buckets: Vec<Vec<u32>> = Vec::new();
-    let mut base = f64::INFINITY;
-    let mut seeds = Vec::new();
+    // Ocean cells are closed at their own height, and those touching land
+    // seed the flood, in index order.
+    closed.clear();
+    closed.resize(n, false);
+    seeds.clear();
     for i in 0..n {
         if h[i] <= sea {
             closed[i] = true;
-            flow.filled[i] = h[i];
+            filled[i] = h[i];
             if mesh.neighbors(i).iter().any(|&j| h[j as usize] > sea) {
                 seeds.push((sea, i));
             }
@@ -108,45 +132,62 @@ pub fn route(
         // No ocean: everything drains to the lowest cell.
         let lo = (0..n).min_by(|&a, &b| h[a].total_cmp(&h[b])).unwrap_or(0);
         closed[lo] = true;
-        flow.filled[lo] = h[lo];
+        filled[lo] = h[lo];
         seeds.push((h[lo], lo));
     }
-    for &(key, _) in &seeds {
+
+    // Priority flood with a bucket queue (O(1) per cell). Pop order only
+    // needs to be approximately lowest-first: every cell's filled level is
+    // strictly above the cell it was reached from, whatever the order, so
+    // every land cell keeps a strictly lower neighbour to drain into. The
+    // downstream order is built exactly from the receivers afterwards.
+    // The pop order sets the filled levels, so it is part of the result.
+    // Each bucket is a last-in-first-out list threaded through `next` (a
+    // cell is pushed at most once): it pops in the same order as a vector
+    // per bucket, without allocating one.
+    const NONE: u32 = u32::MAX;
+    let bucket_m = lakes.flood_bucket_m.max(1e-6);
+    let mut base = f64::INFINITY;
+    for &(key, _) in seeds.iter() {
         base = base.min(key);
     }
     let bucket_of = |key: f64| ((key - base) / bucket_m).max(0.0) as usize;
-    let push = |buckets: &mut Vec<Vec<u32>>, key: f64, idx: usize| {
+    let push = |top: &mut Vec<u32>, next: &mut [u32], key: f64, idx: usize| {
         let b = bucket_of(key);
-        if b >= buckets.len() {
-            buckets.resize_with(b + 1, Vec::new);
+        if b >= top.len() {
+            top.resize(b + 1, NONE);
         }
-        buckets[b].push(idx as u32);
+        next[idx] = top[b];
+        top[b] = idx as u32;
     };
-    for &(key, i) in &seeds {
-        push(&mut buckets, key, i);
+    top.clear();
+    next.resize(n, NONE);
+    for &(key, i) in seeds.iter() {
+        push(top, next, key, i);
     }
     let mut cursor = 0;
-    while cursor < buckets.len() {
-        let Some(idx) = buckets[cursor].pop() else {
+    while cursor < top.len() {
+        let idx = top[cursor];
+        if idx == NONE {
             cursor += 1;
             continue;
-        };
+        }
         let c = idx as usize;
-        let key = flow.filled[c];
+        top[cursor] = next[c];
+        let key = filled[c];
         for &j in mesh.neighbors(c) {
             let j = j as usize;
             if !closed[j] {
                 closed[j] = true;
                 let f = h[j].max(key + fill_eps);
-                flow.filled[j] = f;
-                push(&mut buckets, f, j);
+                filled[j] = f;
+                push(top, next, f, j);
                 // Pushes never land below the cursor (keys only rise), but
                 // a same-bucket push must be revisited.
             }
         }
     }
 
-    let Flow { receiver, receiver_dist_m, filled, discharge, erosive_discharge, stack, lake_fraction } = flow;
     let filled = &*filled;
     receiver
         .par_iter_mut()
@@ -170,18 +211,22 @@ pub fn route(
         });
 
     // Downstream order: breadth-first from the outlets up the receiver tree,
-    // so every receiver comes before its donors.
-    let mut donor_count = vec![0u32; n + 1];
+    // so every receiver comes before its donors. A cell's donors are taken
+    // in index order.
+    let receiver = &*receiver;
+    donor_start.clear();
+    donor_start.resize(n + 1, 0);
     for (i, &r) in receiver.iter().enumerate() {
         if r as usize != i {
-            donor_count[r as usize + 1] += 1;
+            donor_start[r as usize + 1] += 1;
         }
     }
     for i in 0..n {
-        donor_count[i + 1] += donor_count[i];
+        donor_start[i + 1] += donor_start[i];
     }
-    let mut fill_at = donor_count.clone();
-    let mut donors = vec![0u32; donor_count[n] as usize];
+    fill_at.clear();
+    fill_at.extend_from_slice(donor_start);
+    donors.resize(donor_start[n] as usize, 0);
     for (i, &r) in receiver.iter().enumerate() {
         if r as usize != i {
             donors[fill_at[r as usize] as usize] = i as u32;
@@ -194,7 +239,7 @@ pub fn route(
     while head < stack.len() {
         let c = stack[head] as usize;
         head += 1;
-        stack.extend_from_slice(&donors[donor_count[c] as usize..donor_count[c + 1] as usize]);
+        stack.extend_from_slice(&donors[donor_start[c] as usize..donor_start[c + 1] as usize]);
     }
 
     discharge.copy_from_slice(runoff);

@@ -37,17 +37,27 @@ session.
 from fb8456d on. The 1Password SSH agent stopped signing while the owner
 was away; run `pwsh scripts/crossplatform.ps1` once it is unlocked.
 
+**Done since** (branch `opt2`, 2026-12-05, both bit-identical; numbers
+in perf-baseline.md):
+
+- DESIGN item 16, routing: the flood's buckets as intrusive LIFO lists
+  and `route`'s buffers kept between calls. `route` L6 1.54 → 1.19 ms,
+  L7 5.75 → 5.31 ms. Commit c8cc3a8. The level-by-level accumulation
+  idea below was built and measured: bit-identical but slower here, so
+  dropped (perf-baseline.md "Status").
+- DESIGN item 16, evolution competition (candidate 3): pairwise guild
+  shares once per step, not per pair per region. `ecology` 5.3–5.7 →
+  4.2–4.3 ms at L6 with 240 lineages. Commit 4676559.
+
 **Next, in order:**
 
-1. The rest of DESIGN item 16: drainage routing (~1.7 ms; the flood and
-   the accumulation are order-dependent, so only the level-by-level
-   accumulation below is open) and the evolution competition loop
-   (candidate 3; `life.step` is ~1.2 ms at level 6 with the modern
-   biosphere).
-2. DESIGN item 15, forecast: 3.8 s per ensemble at step 0 (not 9 s);
+1. DESIGN item 15, forecast: 3.8 s per ensemble at step 0 (not 9 s);
    re-measure after the climate work before proposing anything to the
-   owner.
-3. DESIGN item 31: the LoD write-up of the open decisions for the owner.
+   owner. Since 2026-12-05 the owner allows small, measured,
+   deterministic drift in optimizations (state it per commit with
+   numbers on several seeds); the forecast is advice, so coarser options
+   remain owner decisions.
+2. DESIGN item 31: the LoD write-up of the open decisions for the owner.
 
 ## Rules every item follows
 
