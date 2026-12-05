@@ -24,9 +24,12 @@ When you find an existing hand-synced copy, fix it or note it to the owner.
   a knob. If that would be a lot of extra work, make one clear choice and
   document it. Otherwise document the question, bypass it, and take the next
   item.
-- Log every such decision (the choice, why, how to reverse it) in your
-  branch's status doc and under "Decisions for review" in
-  `thoughts/overnight-status.md` (main checkout).
+- Keep a worklog for your task: one file, `worklogs/YYYY-MM-DD-<branch>.md`,
+  committed on your branch with your work. Note what you did, what you
+  measured, what is open, and every such decision (the choice, why, how to
+  reverse it) under a "Decisions for review" heading. Worklogs are kept for
+  the owner's review and cleaned up later; the merging session copies open
+  decisions into `docs/roadmap.md`. Don't edit files in the main checkout.
 - Work on your own branch and worktree, in small signed commits (planetsim
   signs with a repo-local agent key, so it works unattended; never turn
   signing off). Don't merge to master yourself: report the commits to the
