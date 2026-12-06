@@ -172,9 +172,10 @@ fn save_scenario(world: &World, name: &str, description: &str) -> String {
 fn charge(world: &mut World, rules: &rules::Rules, a: &rules::Action, what: &str) -> Result<(), String> {
     let myr = world.time_yr / 1e6;
     match rules.cost(a, &rules_world(world)) {
-        None => Err(format!("the rules don't allow {what}")),
-        Some(c) if world.ledger.spend(myr, c, what) => Ok(()),
-        Some(c) => Err(format!("{what} costs {c:.0} credits; you have {:.0}", world.ledger.credits)),
+        rules::CostResult::Forbidden(Some(why)) => Err(format!("{what}: {why}")),
+        rules::CostResult::Forbidden(None) => Err(format!("the rules don't allow {what}")),
+        rules::CostResult::Allowed(c) if world.ledger.spend(myr, c, what) => Ok(()),
+        rules::CostResult::Allowed(c) => Err(format!("{what} costs {c:.0} credits; you have {:.0}", world.ledger.credits)),
     }
 }
 
@@ -184,29 +185,37 @@ fn refuse(refusal: &mut Option<String>, m: String) {
     *refusal = Some(m);
 }
 
-/// Income for the steps just run, and bonuses for milestones newly reached.
-/// Returns the income rate (credits per Myr) and notes for the bonuses paid.
 /// The world as the rules see it (also kept in `RULES_WORLD` for the
 /// price shown before acting).
 fn rules_world(world: &World) -> rules::World {
-    use sim::evolution::innov::MULTICELLULAR;
-    let life = &world.life;
-    let t = life.totals;
-    let complex = life.lineages.iter().filter(|l| l.biomass > 0.0 && l.innov & sim::traits::bit(MULTICELLULAR) != 0).count();
+    let s = world.rules_world_snapshot();
+    let all_milestones = sim::milestones::milestones();
+    let reached_milestones = world
+        .life
+        .reached
+        .iter()
+        .filter_map(|r| all_milestones.get(r.milestone as usize).map(|m| m.key.clone()))
+        .collect();
     let w = rules::World {
-        myr: world.time_yr / 1e6,
-        biomass: t.biomass,
-        alive: t.alive as f64,
-        complex: complex as f64,
-        temperature_c: world.climate.global_mean_c,
-        o2_bar: world.params.climate.o2_bar.get(),
-        co2_ppm: world.params.climate.co2_ppm(),
-        land_biomass: t.land_biomass,
-        fire: t.fire,
-        tool_users: t.tool_users,
+        myr: s.myr,
+        biomass: s.biomass,
+        alive: s.alive as f64,
+        complex: s.complex as f64,
+        temperature_c: s.temperature_c,
+        o2_bar: s.o2_bar,
+        co2_ppm: s.co2_ppm,
+        land_biomass: s.land_biomass,
+        fire: s.fire,
+        tool_users: s.tool_users,
+        oxygenic_share: s.oxygenic_share,
+        multicellular_share: s.multicellular_share,
+        flight_share: s.flight_share,
+        land_share: s.land_share,
+        tool_user_share: s.tool_user_share,
+        reached_milestones,
     };
     if let Ok(mut shared) = RULES_WORLD.lock() {
-        *shared = w;
+        *shared = w.clone();
     }
     w
 }
@@ -223,6 +232,12 @@ pub(crate) static RULES_WORLD: std::sync::Mutex<rules::World> = std::sync::Mutex
     land_biomass: 0.0,
     fire: 0.0,
     tool_users: 0.0,
+    oxygenic_share: 0.0,
+    multicellular_share: 0.0,
+    flight_share: 0.0,
+    land_share: 0.0,
+    tool_user_share: 0.0,
+    reached_milestones: Vec::new(),
 });
 
 fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<String>) {
@@ -435,31 +450,9 @@ fn climate_cells(world: &World) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// Game speed (Myr per second) set by how far life has come: fast through
-/// deep time while the planet is barren or microbial, slowing as life
-/// spreads and grows more complex, so there is time to watch it. Each
-/// milestone slows the clock by its factor in proportion to how much of the
-/// biomass has reached it (fully at the given share).
-pub(crate) fn life_pace(world: &World) -> f64 {
-    use sim::evolution::innov::{FLIGHT, MULTICELLULAR};
-    use sim::traits::bit;
-    let life = &world.life;
-    let t = life.totals;
-    if t.alive == 0 || t.biomass <= 0.0 {
-        return 4.0;
-    }
-    let share_with = |b: sim::traits::Mask| life.lineages.iter().filter(|l| l.innov & b != 0).map(|l| l.biomass).sum::<f64>() / t.biomass;
-    // (share of biomass, share at which the milestone counts fully, factor)
-    let milestones = [
-        (t.oxygenic / t.biomass, 0.2, 0.5),
-        (share_with(bit(MULTICELLULAR)), 0.1, 0.5),
-        (t.land_biomass / t.biomass, 0.2, 0.5),
-        (share_with(bit(FLIGHT)), 0.02, 0.7),
-        (t.tool_users / t.biomass, 0.01, 0.3),
-    ];
-    milestones.iter().fold(2.0, |pace, &(share, full, factor): &(f64, f64, f64)| {
-        pace * factor.powf((share / full).clamp(0.0, 1.0))
-    })
+/// Game speed (Myr per second) from `rules.pace(w, mode)` (hot-reloadable).
+pub(crate) fn life_pace(world: &World, rules: &rules::Rules) -> f64 {
+    rules.pace(&rules_world(world), "gameplay")
 }
 
 /// Average cost per step between two snapshots of the world's timings.
@@ -597,7 +590,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     // Game speed: simulated time per real second. The physics step stays
     // `dt`; the loop runs steps as they fall due. It follows life's pace
     // (eased), times the player's bias.
-    let (mut pace, mut pace_bias, mut unthrottled) = (life_pace(&world), 1.0f64, false);
+    let mut pace_target = life_pace(&world, &rules);
+    let (mut pace, mut pace_bias, mut unthrottled) = (pace_target, 1.0f64, false);
     let mut view_factor = 1.0f64;
     let mut target_myr_s;
     let (mut due, mut clock) = (0.0f64, Instant::now());
@@ -900,6 +894,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 dirty = true;
             }
         }
+        if dirty {
+            pace_target = life_pace(&world, &rules);
+        }
         let time_before = world.time_yr;
         let now = Instant::now();
         let elapsed = (now - clock).as_secs_f64();
@@ -907,7 +904,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         // Ease the pace toward life's (in log space, so halving and
         // doubling take equally long).
         let ease = 1.0 - (-elapsed / PACE_EASE_S).exp();
-        pace = (pace.ln() + (life_pace(&world).ln() - pace.ln()) * ease).exp();
+        pace = (pace.ln() + (pace_target.ln() - pace.ln()) * ease).exp();
         let view = f32::from_bits(VIEW_TIME.load(Ordering::Relaxed)) as f64;
         view_factor += (view - view_factor) * (1.0 - (-elapsed / VIEW_EASE_S).exp());
         target_myr_s = if unthrottled { f64::INFINITY } else { pace * pace_bias * view_factor };
@@ -935,9 +932,13 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             let notes;
             let dt_myr = (world.time_yr - time_before) / 1e6;
             (income_myr, notes) = credit(&mut world, &rules, dt_myr);
+            pace_target = life_pace(&world, &rules);
             for n in notes {
                 notify(&mut notices, n);
             }
+        }
+        if let Some(e) = rules.take_runtime_error() {
+            refuse(&mut refusal, e);
         }
         // History for the fans, every quarter Myr, the last 200 Myr.
         if history.last().is_none_or(|p| world.time_yr / 1e6 - p.time_myr >= 0.25) {

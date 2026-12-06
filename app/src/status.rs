@@ -147,8 +147,9 @@ pub(crate) fn where_text(dir: [f64; 3], height_m: f32) -> String {
 /// The hint for the globe: what a click and a right-click do here.
 fn globe_hint(state: &crate::interact::Interact) -> String {
     let cost = match crate::interact::tool_cost(state) {
-        Some((c, per)) => format!("{c:.0}{per} credits"),
-        None => "not allowed".into(),
+        (rules::CostResult::Allowed(c), per) => format!("{c:.0}{per} credits"),
+        (rules::CostResult::Forbidden(Some(why)), _) => format!("not allowed: {why}"),
+        (rules::CostResult::Forbidden(None), _) => "not allowed".into(),
     };
     format!(
         "click: inspect   right-click: {} ({cost}; {} next tool)   drag: turn   scroll: zoom",

@@ -49,13 +49,12 @@ const IMPACT_KM: f64 = 10.0;
 const PLUME_STRENGTH: f64 = 1.5;
 
 thread_local! {
-    /// The rules, read on this thread to show prices before acting (the sim
-    /// thread has its own copy and charges).
+    /// The rules, read on this thread to show prices and generate shower
+    /// salvos before acting (the sim thread has its own copy and charges).
     static PRICES: std::cell::RefCell<Option<(rules::Rules, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// What the rules charge for an action (None: forbidden).
-pub(crate) fn price(a: &rules::Action) -> Option<f64> {
+fn with_rules<T>(f: impl FnOnce(&rules::Rules, &rules::World) -> T) -> T {
     PRICES.with(|p| {
         let mut p = p.borrow_mut();
         let (r, at) = p.get_or_insert_with(|| (rules::Rules::load(crate::simthread::repo_dir("rules")), std::time::Instant::now()));
@@ -63,9 +62,18 @@ pub(crate) fn price(a: &rules::Action) -> Option<f64> {
             *at = std::time::Instant::now();
             r.reload_if_changed();
         }
-        let w = crate::simthread::RULES_WORLD.lock().map(|w| *w).unwrap_or_default();
-        r.cost(a, &w)
+        let w = crate::simthread::RULES_WORLD.lock().map(|w| w.clone()).unwrap_or_default();
+        f(r, &w)
     })
+}
+
+/// What the rules charge for an action (`CostResult::Forbidden` when disallowed).
+pub(crate) fn price(a: &rules::Action) -> rules::CostResult {
+    with_rules(|r, w| r.cost(a, w))
+}
+
+fn shower_drops(seed: u64) -> Vec<rules::ShowerDrop> {
+    with_rules(|r, w| r.shower(w, seed))
 }
 /// Share of life the cull brush removes per second at its centre.
 const CULL_PER_S: f64 = 0.8;
@@ -223,11 +231,15 @@ impl Default for Interact {
 }
 
 impl Interact {
-    fn random(&mut self) -> f32 {
+    fn next_seed(&mut self) -> u64 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
         self.rng ^= self.rng << 17;
-        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+        self.rng
+    }
+
+    fn random(&mut self) -> f32 {
+        (self.next_seed() >> 40) as f32 / (1u64 << 24) as f32
     }
 
     fn random_dir(&mut self) -> Vec3 {
@@ -237,14 +249,13 @@ impl Interact {
         Vec3::new(r * a.cos(), z, r * a.sin())
     }
 
-    /// A direction within `angle` radians of `around`, uniform over the cap.
-    fn scatter(&mut self, around: Vec3, angle: f32) -> Vec3 {
+    /// A direction offset from `around` by polar `(spread * spread_frac, angle_rad)`.
+    fn scatter_at(around: Vec3, spread: f32, spread_frac: f32, angle_rad: f32) -> Vec3 {
         let t = if around.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
         let e = around.cross(t).normalize();
         let n = around.cross(e);
-        let r = angle * self.random().sqrt();
-        let a = std::f32::consts::TAU * self.random();
-        (around + (e * a.cos() + n * a.sin()) * r).normalize()
+        let r = spread * spread_frac;
+        (around + (e * angle_rad.cos() + n * angle_rad.sin()) * r).normalize()
     }
 
     fn brush_radians(&self) -> f64 {
@@ -259,16 +270,17 @@ impl Interact {
         self.push(Effect { dir, at: now + FALL_S, radius, comet, kind: Kind::Impact });
     }
 
-    /// 7–10 small bodies within the brush around `center`, over about two
-    /// seconds.
+    /// A salvo of small bodies within the brush around `center`, shaped by `rules.shower`.
     fn shower(&mut self, now: f32, center: Vec3) {
         let spread = (self.brush_km / RADIUS_KM).max(0.03);
-        let count = 7 + (self.random() * 4.0) as usize;
-        for k in 0..count {
-            let dir = self.scatter(center, spread);
-            let diameter_km = 4.0 + 14.0 * self.random().powi(2) as f64;
-            let fire_at = now + 0.25 * k as f32 + 0.2 * self.random();
-            self.queued.push(Queued { fire_at, dir: to_sim(dir), diameter_km });
+        let seed = self.next_seed();
+        for drop in shower_drops(seed) {
+            let dir = Self::scatter_at(center, spread, drop.spread_frac, drop.angle_rad);
+            self.queued.push(Queued {
+                fire_at: now + drop.offset_s,
+                dir: to_sim(dir),
+                diameter_km: drop.diameter_km as f64,
+            });
         }
     }
 
@@ -407,9 +419,10 @@ pub(crate) fn interact_controls(
         // charges and has the last word).
         if start && tool.one_shot() {
             let refusal = match price(&tool.action(&state)) {
-                None => Some(format!("{}: not allowed by the rules", tool.name())),
-                Some(c) if c > credits => Some(format!("{} costs {c:.0}; you have {credits:.0}", tool.name())),
-                _ => None,
+                rules::CostResult::Forbidden(Some(why)) => Some(format!("{}: {why}", tool.name())),
+                rules::CostResult::Forbidden(None) => Some(format!("{}: not allowed by the rules", tool.name())),
+                rules::CostResult::Allowed(c) if c > credits => Some(format!("{} costs {c:.0}; you have {credits:.0}", tool.name())),
+                rules::CostResult::Allowed(_) => None,
             };
             if let Some(m) = refusal {
                 state.refused = Some((m, now + 3.0));
@@ -944,10 +957,10 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
 }
 
 /// What the right-click tool costs now, and per what ("" once, "/s" for a
-/// brush held down); None: the rules forbid it.
-pub(crate) fn tool_cost(state: &Interact) -> Option<(f64, &'static str)> {
+/// brush held down).
+pub(crate) fn tool_cost(state: &Interact) -> (rules::CostResult, &'static str) {
     let per = if matches!(state.tool, Tool::Raise | Tool::Lower | Tool::Cull) { "/s" } else { "" };
-    price(&state.tool.action(state)).map(|c| (c, per))
+    (price(&state.tool.action(state)), per)
 }
 
 /// A row of the tool palette.
@@ -979,8 +992,9 @@ pub(crate) fn update_tool_panel(
         key_label(A::BrushLarger)
     );
     s += &match tool_cost(&state) {
-        Some((c, per)) => format!("\ncost  {c:>5.0}{per} credits"),
-        None => "\nnot allowed by the rules".into(),
+        (rules::CostResult::Allowed(c), per) => format!("\ncost  {c:>5.0}{per} credits"),
+        (rules::CostResult::Forbidden(Some(why)), _) => format!("\nnot allowed ({why})"),
+        (rules::CostResult::Forbidden(None), _) => "\nnot allowed by the rules".into(),
     };
     if let Some((m, until)) = &state.refused
         && time.elapsed_secs() < *until
