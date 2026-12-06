@@ -28,4 +28,4 @@ pub mod shear;
 
 pub use geology::{Composition, Geology, Grain, Props, Rock, STRATA, Setting};
 pub use grid::{Flow, Grid};
-pub use landscape::{DryStats, Patch, PatchParams, PatchTimings, REGOLITH_ID, RegMix, SALT_ID, SedStats, Surface};
+pub use landscape::{DryStats, Patch, PatchParams, PatchTimings, REGOLITH_ID, RegMix, SALT_ID, SedStats, Surface, upsample_bilinear};
