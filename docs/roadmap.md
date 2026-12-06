@@ -2,7 +2,7 @@
 
 The one place to look for what is planned, what comes next, and what waits
 on the owner. Checked against master and the branch list on
-2026-12-06 (after merging `softer-light`, `arch-cleanup`, `companion`, and `moon-tex`). Detail stays in the linked docs. This page holds the status, the
+2026-12-06 (after merging `softer-light`, `arch-cleanup`, `companion`, `moon-tex`, and `audio-thread`). Detail stays in the linked docs. This page holds the status, the
 order and the list of open questions, and no other page repeats them.
 DESIGN.md's to-do items keep their numbers (`DESIGN 23` = item 23 under
 [Unfinished work](DESIGN.md#unfinished-work-as-of-2026-12-01)).
@@ -47,7 +47,7 @@ Status: **done**, **partly done**, **open** (planned, not started),
 | Coasts | partly done | DESIGN 9: the classifier, the map layer and the shore in the shader are built. The Shore habitat, coastal feedbacks and coast-mix calibration are open. | [DESIGN 9](DESIGN.md#planned-coasts-as-a-biome-and-in-the-graphics) |
 | Names, milestones, tree, field guide | done (core) | DESIGN 4, 6, 20: names, plates, milestones, eras, the clade tree and the field guide are built. Lore leftovers are open. | [DESIGN](DESIGN.md#planned-scientific-names-milestones-and-an-interactive-tree-2026-12-01) |
 | Fire | done | Wildfire milestone, night glow, fire-making, rules. Open: fire as a real feedback. | [fire-2026-12-03.md](fire-2026-12-03.md) (archive) |
-| Sound design | open | Notes only, no audio code. | [DESIGN](DESIGN.md#planned-sound-design-a-starting-point-2026-12-01) |
+| Sound design | partly done | Dedicated `crates/audio` (`fundsp` + `cpal`) procedural audio thread & `AudioPlugin` (`audio-thread`) in master: altitude/terrain/climate beds, distance-delayed/muffled impacts & rumbles, `Alt+M` mute. Open: lineage voices (with discovery loop), era motifs, UI paper-and-ink sounds, volume sliders. | [DESIGN](DESIGN.md#planned-sound-design-a-starting-point-2026-12-01) |
 | Early Earth | open (approved) | DESIGN 34: planet age, faint young Sun, early carbon cycle, magma ocean box model, lid regimes, dawn of life, oxygenation. Approved as written (owner, 2026-12-05); Phases 0–1 queued in Sim. | [early-earth.md](early-earth.md) |
 | Genesis | open (research) | Birthplaces, prebiotic paths, aimed panspermia, Moon return, shadow biosphere. Needs deeper planning/investigation before implementation (owner, 2026-12-05). | [genesis.md](genesis.md) |
 | Timescales | open | DESIGN 33: `climate_every_steps = 2` (34–40 % faster steps), snowglobe vs gameplay pace modes, CO2 freeze-out / runaway tuning (owner, 2026-12-05). | [timescales.md](timescales.md) |
@@ -122,7 +122,7 @@ UI, Rules & Tooling (mostly orthogonal)
 |---|---|---|---|---|
 | **U1** | **UI Guiding Style, Leftovers & Luau Audit** (`DESIGN` 2026-12-05 brass/mahogany/leather/minicomputer style + `ui-shell-status.md` leftovers + `DESIGN 19` `ui_scale` + field-guide article bug + Luau sync fixes): theme & chrome pass, `ui_scale` setting, resizable field guide/scenario menu/tree, status-line brush/mouselook hints, `fieldguide.rs` article fix, `rules/life.luau:159` fix, and `credits.luau`/`actions.luau` sync tests. | in progress (`ui-rules`) | — | U2 |
 | **U2** | **UI Polish, Settings & Companion Window** (`DESIGN 25` rebinding + `DESIGN 19` rest + `DESIGN 18` + `V4` + `DESIGN 20`/`4` leftovers): companion second-screen HTTP/JSON/SSE window (`crates/companion` + `companion/`, [companion.md](companion.md)) and declarative Luau UI bridge prototype (`rules/ui.luau`) are **done**; open: in-game key rebinding and camera-feel settings screen, scenario thumbnails, optional command palette (`U2`), real-pixel images, Monaspace OFL licence beside fonts, globe-texture Phase 5 owner tuning, and field-guide/lore leftovers. | partly done | U1 | — |
-| **U3** | **Procedural Audio, Typed Units & Build Speed** (`DESIGN` Sound design / `DESIGN 37` CPU spend + `DESIGN 17a` rest + `crate-split-plan.md`): `crates/sim-lore` and `crates/sim-core` splits, `data/knobs/*.toml` codegen, and internal `sim`/`app` module splits are **done**; open: dedicated `fundsp` procedural audio thread, finishing `In<U>` types on remaining sim structs, measuring 256 CGUs, and later crate splits. | partly done | — | — |
+| **U3** | **Procedural Audio, Typed Units & Build Speed** (`DESIGN` Sound design / `DESIGN 37` CPU spend + `DESIGN 17a` rest + `crate-split-plan.md`): `crates/sim-lore` and `crates/sim-core` splits, `data/knobs/*.toml` codegen, internal `sim`/`app` module splits, and the dedicated `crates/audio` (`fundsp` + `cpal`) procedural audio thread (`audio-thread`) are **done**; open: finishing `In<U>` types on remaining sim structs, measuring 256 CGUs, and later crate splits. | partly done | — | — |
 
 ### Research & Deferred (`R` / `Deferred`)
 

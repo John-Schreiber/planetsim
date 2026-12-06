@@ -1857,10 +1857,13 @@ pop-out panels (8) only if still wanted.
 
 ## Planned: sound design (a starting point, 2026-12-01)
 
-*Status: notes to iterate on. The owner rates sound as important and
-complicated, and will keep developing it. Nothing is built: the app has no
-audio code or assets yet; Bevy's default features include its basic audio
-plugin.*
+*Status: partly built (branch `audio-thread`, 2026-12-06; `worklogs/2026-12-06-audio-thread.md`).
+Dedicated `crates/audio` (`fundsp` + `cpal`, zero Bevy deps) procedural audio
+thread and `app/src/audio.rs` (`AudioPlugin`, `Alt+M` mute, silent headless
+fallback) are in master: altitude hum/wind, terrain beds (surf, land wind,
+rain, ice, forest), climate pad, and distance-delayed/muffled impact & plume
+events. Open: lineage voices (with discovery loop), era motifs, UI sounds, and
+in-app volume sliders.*
 
 Sound is probably the cheapest strong cue for scale and mass, and it can
 carry all three layers of the concept (planet, life, history).
