@@ -2506,14 +2506,17 @@ renumbered or deleted.
     limb also help the horizon dashes (24). The plan's open decisions (the
     patch hand-over, cavity shading on today's mesh) go to the owner
     before building. Measure every step under the bench hold.
-    *Built so far:* Phase 0 (`lod-phase0`, `sim::detail` Rust/WGSL parity twin),
-    Phase 1 (`lod-phase1`, 2026-12-06, `worklogs/2026-12-06-lod-phase1.md`:
+    *Built (`G2` complete, 2026-12-06):* Phase 0 (`lod-phase0`, `sim::detail`
+    Rust/WGSL parity twin), Phase 1 (`lod-phase1`, `worklogs/2026-12-06-lod-phase1.md`:
     CDLOD 33×33 cube-sphere globe tiles, 9.0× globe triangle reduction, baked
     6-face cell-lookup texture, continuous seam morphing, flat map on
-    `refine.rs`), and Phase 2 (`lod-phase2`, 2026-12-06,
-    `worklogs/2026-12-06-lod-phase2.md`: ALU `gnoise` `disp_recipe` tile vertex
-    displacement, `fbm_recipe_split` frequency-split bump, unified coasts,
-    camera/picking on twin, `nearfield.rs` retired). Next: Phase 6 (`G2`).
+    `refine.rs`), Phase 2 (`lod-phase2`, `worklogs/2026-12-06-lod-phase2.md`:
+    ALU `gnoise` `disp_recipe` tile vertex displacement, `fbm_recipe_split`
+    frequency-split bump, unified coasts, camera/picking on twin, `nearfield.rs`
+    retired), and Phase 6 (`lod-phase6`, `worklogs/2026-12-06-lod-phase6.md`:
+    `Patch::refine` 102.4 km `512² × 200 m` coarse-to-fine focus patch sampled
+    directly on CDLOD tiles, `OverlayMaterial` & `focus` `discard` hole cutout
+    retired). Next: `G3` (post-LoD shader budget trim & quiet release 4K bench).
 32. **Close-up glitches and frame-time checks** (left from the 4K work,
     2026-12-05; detail in `docs/frame-4k.md` "Open"):
     - A sharp-edged dark pit in the near distance at the lowest camera

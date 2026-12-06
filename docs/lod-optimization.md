@@ -1,10 +1,9 @@
 # Level of detail as an optimization (DESIGN 31)
 
-> **Now (2026-12-06):** Partly done: bench additions (`2095e49`), Phase 0
-> (`c7480ac`), Phase 1 CDLOD globe tiles (`lod-phase1`), and Phase 2 vertex
-> displacement + retiring `nearfield.rs` (`lod-phase2`) are in master; Phase 6
-> (102 km patch inside tiles) is next. See the [roadmap](roadmap.md) for order
-> and open decisions.
+> **Now (2026-12-06):** Phases 0, 1, 2, and 6 (`G2` LoD Core) are all in
+> master (`2095e49`, `c7480ac`, `lod-phase1`, `lod-phase2`, `lod-phase6`);
+> `G3` post-LoD shader trim is next, and Phases 3–5 (landforms) wait for `S6`.
+> See the [roadmap](roadmap.md) for order and open decisions.
 
 Written by the `lod-writeup` session, 2026-12-05, from master 103bc97. It
 reads the LoD plan ([fractal-lod-and-landforms.md](fractal-lod-and-landforms.md),
@@ -252,6 +251,16 @@ hardcode).
   2.5–3.9 ms (the frame difference with the overlay hidden, an upper bound
   because hiding it also left part of the square unshaded). The bigger
   patch then costs texture memory, not triangles or pixels.
+
+  > **Built** (branch `lod-phase6`, 2026-12-06; worklog
+  > `worklogs/2026-12-06-lod-phase6.md`): deterministic `Patch::refine` +
+  > `upsample_bilinear` (`256² × 400 m` coarse spin-up → `512² × 200 m` =
+  > `102.4 km` fine refinement, configurable via `PLANETSIM_PATCH_KM`),
+  > `patch_relief`/`patch_ground` textures sampled directly on `TileMaterial`
+  > in `globe_vertex.wesl` with eased cross-fades and `PATCH_RIM_INNER = 0.85`
+  > rim blend, camera/picking reading live `patchview::delta_m_at`, and
+  > `OverlayMaterial`, `PATCH_OVERLAY`, transparent rim pass, and `focus`
+  > `discard` hole cutout retired (early-Z restored).
 
 ### The morphs
 
