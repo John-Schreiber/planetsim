@@ -17,9 +17,9 @@ fn branch(hidden: u64) -> World {
 const PLATE_FILES: &[&str] = &[
     "src/tectonics.rs",
     "src/world.rs",
-    "src/mesh.rs",
-    "src/dmath.rs",
-    "src/rng.rs",
+    "../sim-core/src/mesh.rs",
+    "../sim-core/src/dmath.rs",
+    "../sim-core/src/rng.rs",
     "src/erosion.rs",
     "src/knobs.rs",
     "tests/predictable_plates.rs",

@@ -5123,12 +5123,24 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "image",
+ "libm",
+ "postcard",
+ "rayon",
+ "serde",
+ "sim-core",
+ "tiff",
+ "toml",
+]
+
+[[package]]
+name = "sim-core"
+version = "0.1.0"
+dependencies = [
  "iridium-units",
  "libm",
  "postcard",
  "rayon",
  "serde",
- "tiff",
  "toml",
  "uom",
 ]

@@ -188,7 +188,7 @@ pub fn parse(text: &str) -> Result<Palette, String> {
 }
 
 /// The compiled-in palette.
-pub const TEXT: &str = include_str!("../data/palette.toml");
+pub const TEXT: &str = include_str!("../../sim/data/palette.toml");
 
 /// The compiled-in palette, parsed once.
 fn compiled() -> &'static Palette {

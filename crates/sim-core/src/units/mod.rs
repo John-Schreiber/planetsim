@@ -278,6 +278,7 @@ sim_units! {
 
 /// The unit type for a knob's unit text (see `knobs.rs`). Unit text with no
 /// type here doesn't compile; add the unit above and an arm here.
+#[macro_export]
 macro_rules! unit_of {
     ("") => { $crate::units::One };
     ("×") => { $crate::units::Times };
@@ -336,7 +337,7 @@ macro_rules! unit_of {
     ("km/bar") => { $crate::units::KmPerBar };
     ("°") => { $crate::units::Deg };
 }
-pub(crate) use unit_of;
+pub use crate::unit_of;
 
 // ------------------------------------------------------------ In<U>
 

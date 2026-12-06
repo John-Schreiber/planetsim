@@ -4,23 +4,19 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
-libm = "0.2"
+sim-core = { path = "../sim-core" }
 flate2 = "1.1.11"
-# Runtime units at the edges: knob unit checks, values with units in
-# scenario files and overrides, display scaling. Not in the sim's arithmetic.
-iridium-units = { version = "0.2.1", default-features = false }
 postcard = { version = "1.2.0", features = ["use-std"] }
 rayon = "1.10"
 serde = { version = "1.0.229", features = ["derive"] }
 tiff = { version = "0.11.3", default-features = false, features = ["deflate", "lzw"] }
 toml = "1.2.3"
-# Compile-time dimensions and unit factors for the core's typed quantities.
-uom = { version = "0.38.0", default-features = false, features = ["std", "f64", "si"] }
 
 [features]
 # Dev builds: let the app swap the map palette (data/palette.toml) while it
 # runs. Visual only; switched on by the app's `dev` feature.
-palette-reload = []
+palette-reload = ["sim-core/palette-reload"]
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+libm = "0.2"
