@@ -1,0 +1,114 @@
+//! Picking: which place on the globe is under the mouse.
+//!
+//! A ray from the camera through the cursor meets the shown surface: first
+//! the unit sphere, then the sphere through the shown ground at that spot
+//! (relief is exaggerated on screen), twice, which is plenty for aiming.
+//! On the flat map (`mapview.rs`) the ray meets the plane z = 0 instead,
+//! where x is longitude (wrapping round, for the scrolling copies) and y
+//! latitude; relief is ignored there. `CursorHit` holds this frame's answer
+//! for anything that wants it; the function behind it works for any screen
+//! point.
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use crate::render::globe::Globe;
+
+/// A place on the globe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hit {
+    /// Direction from the centre, simulation coordinates (z = polar axis).
+    pub(crate) dir: [f64; 3],
+    /// The same direction in Bevy coordinates.
+    pub(crate) bevy_dir: Vec3,
+    /// Simulation cell under it (for inspecting a place).
+    #[allow(dead_code)]
+    pub(crate) cell: u32,
+}
+
+/// The place under the mouse this frame, if the cursor is over the globe.
+#[derive(Resource, Default)]
+pub(crate) struct CursorHit(pub(crate) Option<Hit>);
+
+/// Bevy coordinates to simulation coordinates (inverse of `crate::to_bevy`).
+pub(crate) use crate::util::math::to_sim;
+
+/// Where the ray first meets a sphere of radius `r` about the origin.
+pub(crate) fn ray_sphere(origin: Vec3, dir: Vec3, r: f32) -> Option<Vec3> {
+    let b = origin.dot(dir);
+    let c = origin.length_squared() - r * r;
+    let disc = b * b - c;
+    if disc < 0.0 {
+        return None;
+    }
+    let t = -b - disc.sqrt();
+    (t > 0.0).then(|| origin + dir * t)
+}
+
+/// The place on the shown globe under screen point `cursor` (logical
+/// pixels), if any. `map_t` is `MapView::t` (0 globe … 1 flat map).
+pub(crate) fn surface_under(cursor: Vec2, camera: &Camera, camera_tf: &GlobalTransform, globe: &Globe, map_t: f32) -> Option<Hit> {
+    let ray = camera.viewport_to_world(camera_tf, cursor).ok()?;
+    let (origin, dir) = (ray.origin, *ray.direction);
+    if map_t > 0.5 {
+        return map_under(origin, dir, globe);
+    }
+    let has_elevation = globe.elevation.len() == globe.topology.len();
+    let mut point = ray_sphere(origin, dir, 1.0)?;
+    let mut cell = globe.topology.nearest_fast(to_sim(point.normalize()));
+    if has_elevation {
+        for _ in 0..2 {
+            // Missing the raised sphere at the limb: keep the unit-sphere hit.
+            let Some(p) = ray_sphere(origin, dir, globe.surface_radius(cell as usize)) else { break };
+            point = p;
+            cell = globe.topology.nearest(to_sim(point.normalize()), cell);
+        }
+    }
+    let bevy_dir = point.normalize();
+    Some(Hit { dir: to_sim(bevy_dir), bevy_dir, cell })
+}
+
+/// The place on the shown globe under the centre of `window`, if any.
+pub(crate) fn screen_center(
+    window: &Window,
+    camera: &Camera,
+    camera_tf: &GlobalTransform,
+    globe: &Globe,
+    map: &crate::input::mapview::MapView,
+) -> Option<Hit> {
+    surface_under(Vec2::new(window.width(), window.height()) * 0.5, camera, camera_tf, globe, map.t)
+}
+
+/// The place on the flat map under a ray.
+fn map_under(origin: Vec3, dir: Vec3, globe: &Globe) -> Option<Hit> {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    if dir.z.abs() < 1e-6 {
+        return None;
+    }
+    let t = -origin.z / dir.z;
+    if t <= 0.0 {
+        return None;
+    }
+    let p = origin + dir * t;
+    if p.y.abs() > FRAC_PI_2 {
+        return None;
+    }
+    let lon = (p.x + PI).rem_euclid(TAU) - PI;
+    let lat = p.y;
+    let sim = [(lat.cos() * lon.cos()) as f64, (lat.cos() * lon.sin()) as f64, lat.sin() as f64];
+    let bevy_dir = crate::to_bevy(sim).normalize();
+    Some(Hit { dir: sim, bevy_dir, cell: globe.topology.nearest_fast(sim) })
+}
+
+pub(crate) fn update_cursor(
+    mut hit: ResMut<CursorHit>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    globe: Res<Globe>,
+    map: Res<crate::input::mapview::MapView>,
+) {
+    hit.0 = None;
+    let (Ok(window), Ok((camera, tf))) = (window.single(), camera.single()) else { return };
+    let Some(cursor) = window.cursor_position() else { return };
+    hit.0 = surface_under(cursor, camera, tf, &globe, map.t);
+}

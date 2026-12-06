@@ -21,57 +21,23 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use sim::render::Layer;
 
-mod bench;
-mod camera;
-mod effects;
-mod fauna;
-mod flow;
-mod fan;
-mod globe;
-mod guide;
-mod hud;
-mod mapview;
-mod inspect;
-mod lore;
-mod interact;
-mod keys;
-mod knobpanel;
-mod mailbox;
-mod menus;
-mod nearfield;
-mod noisetex;
-mod patchtex;
-mod parity;
-mod patchview;
-mod pick;
-mod rivers;
-mod scenarios;
-mod search;
-mod shader_defs;
-mod shore;
-mod simthread;
-mod smooth;
-mod status;
-mod telemetry;
-mod text_input;
-mod theme;
-mod moon;
-mod notices;
-mod prep;
-mod raster;
-mod refine;
-mod sky;
-mod skylut;
-mod tree;
+mod dev;
+mod input;
+mod render;
+mod sim_bridge;
 mod ui;
 mod util;
-mod widgets;
-mod windows;
-use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
-use effects::{AtmosphereMaterial, GlobeMaterial};
-use flow::{FlowField, FlowMode};
-use globe::{Globe, PrepLinkRes, apply_frame, reshape_globe};
-use simthread::{Command, KnobOp, Link, Start, run_sim};
+
+use dev::{bench, telemetry};
+use input::camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
+use input::{camera, interact, keys, mapview, pick};
+use render::effects::{AtmosphereMaterial, GlobeMaterial};
+use render::flow::{FlowField, FlowMode};
+use render::globe::{Globe, PrepLinkRes, apply_frame, reshape_globe};
+use render::{effects, fauna, flow, globe, moon, nearfield, noisetex, patchview, refine, rivers, sky, skylut};
+use sim_bridge::simthread::{Command, KnobOp, Link, Start, run_sim};
+use sim_bridge::{mailbox, prep};
+use ui::{guide, hud, inspect, knobpanel, lore, menus, notices, scenarios, search, status, text_input, theme, windows};
 
 /// Vertical exaggeration of relief on the globe (adjustable with - and =).
 #[derive(Resource)]
@@ -337,7 +303,7 @@ fn setup(
     let handle = meshes.add(globe::static_mesh(&refined));
     // Per-cell keyframes, filled in by the smoother (see smooth.rs).
     let cells = buffers.add(bevy::render::storage::ShaderBuffer::new(
-        vec![0u32; crate::prep::CELL_WORDS],
+        vec![0u32; crate::sim_bridge::prep::CELL_WORDS],
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     ));
     // The globe's mesh is swapped for a render-world-only one on every
