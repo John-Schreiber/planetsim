@@ -33,6 +33,28 @@ Restore development velocity by fixing insufficient abstractions, DRY violations
 - **`cb0fa97`** — Reorganized 42 flat `app/src/*.rs` files via `git mv` into `util/`, `sim_bridge/`, `render/`, `ui/`, `input/`, `dev/`.
 - **`846ca97`** — Extracted `dev/demo.rs` (373 LOC) from `input/interact.rs`, split `simthread.rs` (1,030 LOC → 5 files) and `windows.rs` (1,323 LOC → 4 files), shrank `main.rs` (569 → 245 LOC), and replaced the flat 45-system `.chain()` with `AppSet { Input, SimSync, Camera, Render, Ui, PostUi }.chain()` and 5 domain plugins (`SimBridgePlugin`, `InputPlugin`, `RenderPlugin`, `UiPlugin`, `DevPlugin`).
 
+### Phase 7 — `crates/sim-core` Crate Split (`docs/crate-split-plan.md` Step 2)
+- **`8d55e66`** — Extracted **1,923 LOC** across the 6 foundation modules (`dmath`, `mesh`, `rng`, `noise`, `palette`, `units`) into workspace crate `crates/sim-core` (with its own `clippy.toml` `DetMath` guardrails and `palette-reload` feature forwarding, re-exported from `sim`, zero new external dependencies, `bevy_dylib` untouched).
+
+### Phase 8 — Split `world.rs` & `evolution.rs`, Data-Driven `data/knobs/*.toml`
+- **`a918d0b`** — Split `crates/sim/src/world.rs` (1,546 LOC) into `world/{mod (790), gen (174), isostasy (280), tools (76), view (304)}`.
+- **`27bdcf5`** — Split `crates/sim/src/evolution.rs` (3,242 LOC) into `evolution/{mod (372), types (629), ecology (718), speciation (525), shocks (117), taxonomy (401), milestones (74), player (144), tests (349)}`.
+- **`e4de775`** — Migrated all **346 knobs** out of `crates/sim/src/knobs.rs` (664 → 304 LOC) into 8 per-category TOML files under `crates/sim/data/knobs/{planet, atmosphere, ocean, surface, interior, life, generation, numerics}.toml`, compiled via `crates/sim/build.rs` into `$OUT_DIR/knobs_gen.rs` with full compile-time `In<U>` checking and zero `Cargo.lock` changes.
+
+### Phase 9 — Split `tectonics`, `climate`, `traits`, `names`, `render`, and `patch/landscape`
+- **`27b81e2`** — Split `tectonics.rs` (1,383 LOC) → `tectonics/{mod, setup, motion, crust, tests}` and `climate.rs` (1,270 LOC) → `climate/{mod, radiation, wind, moisture, tests}`.
+- **`e8af0ef`** — Split `traits.rs` (1,289 LOC) → `traits/{mod, schema, catalog, generate, tests}` and `names.rs` (1,320 LOC) → `names/{mod, lexicon, generate, tests}`.
+- **`740343f`** — Split `render.rs` (982 LOC) → `render/{mod, colors, fields, equirect}` and `patch/landscape.rs` (1,414 LOC) → `patch/landscape/{mod, regolith, hydrology}`.
+
+### Phase 10 — `Win`-Owned Panel Visibility, `guide`/`bench`/`rules` Splits & Declarative Luau UI Prototype
+- **`6fbc472`** — Moved panel visibility onto `Win::visible_when` / `Win::sync_display` (eliminating `HelpPanel`/`TreePanel`/`KnobsPanel` mutually-exclusive `Without<...>` queries in `panel.rs`), and split `ui/guide.rs` (843 → `guide/{mod, page, card, range}`), `dev/bench/mod.rs` (875 → `bench/{mod, views, runner, frame_diff}`), and `crates/rules/src/lib.rs` (834 → `rules/src/{lib, types, tests}`).
+- **`c06f9d3`** — Prototyped the declarative Luau UI bridge: `crates/rules/src/ui.rs` (`UiRole`, `UiNode`, `UiPanelSpec`, `Rules::ui_panel`), `rules/ui.luau` (`rules.ui.inspect` + `rules.ui.status`), and generic Bevy UI renderer `app/src/ui/luau_ui.rs` wired live to the Place Inspect panel via the sole sim-thread `Rules` VM (with automatic Rust fallback).
+
+## File-Size Impact (Agent Token & Parallelism Check)
+
+- **Zero active Rust files over 800 LOC** remain in `crates/sim`, `crates/sim-core`, `crates/rules`, or `app/src` (largest active Rust files: `world/mod.rs` 790, `scenario.rs` 757, `evolution/ecology.rs` 718, `ui/guide/card.rs` 680).
+- Every remaining file ≥ 800 LOC is either deprecated/relegated (`plate.rs`, `patchview.rs`, `nearfield.rs`), waiting on `softer-light` (`globe.wgsl` 1,210 — recommended split after `softer-light` merges: `globe_terrain.wgsl`, `globe_water.wgsl`, `globe_effects.wgsl`, plus thin `globe.wgsl` composer via `effects.rs`), or a lore leaf (`encyclopedia.rs` 971).
+
 ## Deprecation Guardrails Respected
 
 Intentionally left untouched (slated for deletion/replacement on roadmap):
@@ -49,7 +71,7 @@ Because the main checkout had unstaged edits to `docs/roadmap.md`, `DESIGN.md`, 
 1. **`docs/roadmap.md` — `G0` (Shader & Test One-Source Foundation)**: mark **done** (`struct Globe`, `VertexOutput`, `@group(3)` bindings, `CELL_WORDS`, `AIR_SUN`, wave/rim/mineral constants in `app/src/render/shader_defs.rs`; `globe_vertex.wesl` `naga` validation + `GlobeUniform` `encase` layout test in `shader_tests`; `.cargo/config.toml` `lint` covers `sim`, `sim-lore`, `rules`, `app` + `ftest-all`). Note `patch.wesl` was deleted (no longer needs validation).
 2. **`docs/roadmap.md` — `Patch overlay` row & `G2` step 3**: mark `Patch overlay` **done** (`PLANETSIM_PATCH_OLD`, `patch.wesl`, `PatchMaterial`, and unused RGBA baking retired on `arch-cleanup`).
 3. **`docs/roadmap.md` — `Data tables` row & `S6`**: mark Step **I** (regolith mixes / `RegMix::salt()` + `rocks.toml` labels) **done**; only Step **H** (dynamic strata generator) stays in `S6`.
-4. **`docs/roadmap.md` — `Crate split and build times` row & `U3`**: mark the first split (**`crates/sim-lore`**) **done** and note `climate` ↔ `units` cycle broken; `sim-core`, 256 CGUs, and remaining `In<U>` fields remain open.
+4. **`docs/roadmap.md` — `Crate split and build times` row & `U3`**: mark the first two splits (**`crates/sim-lore`** and **`crates/sim-core`**) **done** and note `climate` ↔ `units` cycle broken; later splits, 256 CGUs, and remaining `In<U>` fields remain open.
 5. **`docs/roadmap.md` — `U1` / Luau audit**: note `rules/life.luau:159`, `credits.luau`/`bodies.luau`/`actions.luau` sync tests, and `rules/_util.luau` are built here (coordinate with `ui-rules` merge).
 6. **`docs/roadmap.md` — `S2` / `Timescales`**: note `rules/pace.luau` now drives `"gameplay"` and `"snowglobe"` pacing live (ready for `S2` decision-density tuning without Rust edits).
 7. **`docs/roadmap.md` — stale `standins2` bullet**: remove stale note about `noisetex.rs PERIOD/PER_CELL vs globe.wgsl TN_PERIOD/TN_TEXELS` (already fixed in `c7480ac`).
