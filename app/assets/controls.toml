@@ -406,7 +406,7 @@ help = ""
 [[key]]
 action = "tree"
 keys = ["Tab"]
-label = "tree of life: rows, clades, off"
+label = "tree of life: rows, clades, off (Shift: off)"
 help = "tree of life"
 [[key]]
 action = "search"

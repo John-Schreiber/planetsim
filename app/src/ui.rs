@@ -242,6 +242,13 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         if let Some(a) = toggle {
             win = win.toggled_by(a);
         }
+        // Long content: the player may size these (their `WinBody` scrolls).
+        if matches!(key, "knobs" | "life") {
+            win = win.resizable();
+        }
+        if !title.is_empty() {
+            win = win.listed(title.to_lowercase());
+        }
         let mut e = commands.spawn((win, panel(width)));
         e.with_children(|p| {
             if !title.is_empty() {
@@ -330,7 +337,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     });
     // Rows filled by `knobpanel.rs`.
     let knobs = window("knobs", Dock::Left, 2, 420.0, "KNOBS", &|p| {
-        p.spawn((KnobsBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }));
+        p.spawn((KnobsBody, crate::windows::WinBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }));
     });
 
     // Right column: PLACE on top when a place is inspected (`inspect.rs`),
@@ -353,10 +360,10 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
                 });
             }
         });
-        p.spawn((LifeTabBody(LifeTab::Biosphere), Node { flex_direction: FlexDirection::Column, ..default() })).with_children(|b| {
+        p.spawn((LifeTabBody(LifeTab::Biosphere), crate::windows::WinBody, Node { flex_direction: FlexDirection::Column, ..default() })).with_children(|b| {
             b.spawn(body(Body::Life));
         });
-        p.spawn((LifeTabBody(LifeTab::Events), crate::guide::EventList, Node { flex_direction: FlexDirection::Column, display: Display::None, ..default() }));
+        p.spawn((LifeTabBody(LifeTab::Events), crate::windows::WinBody, crate::guide::EventList, Node { flex_direction: FlexDirection::Column, display: Display::None, ..default() }));
     });
 
     // Tree of life, bottom right (Tab).

@@ -66,7 +66,7 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
     let small = |size: f32| TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(size), ..default() };
     let mut legend = commands.spawn(({
         let (dock, order) = crate::windows::telemetry(2, (crate::windows::Dock::Bottom, 1));
-        crate::windows::Win::new("legend", dock, order)
+        crate::windows::Win::new("legend", dock, order).listed("legend")
     }, Node::default()));
     crate::windows::handle(&mut legend);
     legend
@@ -106,7 +106,7 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
     // The altimeter: readout, ladder, scale bar.
     let mut alt = commands.spawn(({
         let (dock, order) = crate::windows::telemetry(3, (crate::windows::Dock::BottomRight, 0));
-        crate::windows::Win::new("altimeter", dock, order)
+        crate::windows::Win::new("altimeter", dock, order).listed("altimeter")
     }, Node::default()));
     crate::windows::handle(&mut alt);
     alt.with_children(|root| {

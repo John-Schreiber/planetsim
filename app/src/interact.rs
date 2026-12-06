@@ -558,6 +558,7 @@ const UI_DEMO: &[(f32, &str)] = &[
     (10.0, "shot"),
     (10.1, "knobs"),
     (10.2, "fans"),
+    (10.3, "small-knobs"),
     (12.0, "shot"),
 ];
 
@@ -810,6 +811,15 @@ pub(crate) fn demo(
                 let _ = link.tx.send(Command::FocusPatch(Some(crate::patchview::Focus::at(h.dir, &globe))));
             }
             "knobs" => ui_state.knobs = true,
+            "small-knobs" => commands.queue(|w: &mut World| {
+                // As if the player dragged its grip: a short window that scrolls.
+                let mut q = w.query::<&mut crate::windows::Win>();
+                for mut win in q.iter_mut(w) {
+                    if win.key == "knobs" {
+                        win.resize_to(Some(Vec2::new(460.0, 180.0)));
+                    }
+                }
+            }),
             "fans" => commands.queue(|w: &mut World| w.resource_mut::<crate::ui::ForecastFans>().0 = true),
             "species" => {
                 let _ = link.tx.send(Command::Page(sim::encyclopedia::Topic::Species));
@@ -877,7 +887,7 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
         .spawn(({
             use crate::windows::Dock;
             let (dock, order) = crate::windows::beside_strip((Dock::Left, 0), (Dock::BottomLeft, 0));
-            crate::windows::Win::new("tool", dock, order)
+            crate::windows::Win::new("tool", dock, order).listed("tool")
         }, Node::default()))
         .with_children(|root| {
             root.spawn((

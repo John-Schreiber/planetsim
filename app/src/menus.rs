@@ -52,6 +52,8 @@ struct RawFile {
 #[derive(Clone, Debug)]
 pub(crate) enum Item {
     Separator,
+    /// "@windows": a line per listed window, to show or hide it.
+    Windows,
     Do { action: Action, shift: bool, label: String },
 }
 
@@ -82,6 +84,7 @@ fn parse(text: &str) -> Result<Vec<Menu>, String> {
         for it in m.items {
             let item = match it {
                 RawItem::Id(s) if s == "-" => Item::Separator,
+                RawItem::Id(s) if s == "@windows" => Item::Windows,
                 RawItem::Id(s) => {
                     let a = action(&s)?;
                     Item::Do { action: a, shift: false, label: default_label(a, false) }
@@ -145,7 +148,7 @@ impl Plugin for MenuBarPlugin {
             .add_systems(Startup, spawn.after(crate::ui::spawn_ui))
             .add_systems(First, crate::keys::advance_presses)
             .add_systems(PreUpdate, menu_close.after(bevy::input::InputSystems).before(crate::search::search_keys))
-            .add_systems(Update, ((switch_on_hover, show).chain(), time_buttons));
+            .add_systems(Update, ((window_list, switch_on_hover, show).chain(), time_buttons));
     }
 }
 
@@ -198,6 +201,9 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
                     .with_children(|d| {
                         for item in &m.items {
                             match item {
+                                Item::Windows => {
+                                    d.spawn((WindowList, Node { flex_direction: FlexDirection::Column, ..default() }));
+                                }
                                 Item::Separator => {
                                     d.spawn((
                                         Node { height: Val::Px(1.0), margin: UiRect::axes(Val::Px(4.0), Val::Px(3.0)), ..default() },
@@ -276,6 +282,90 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
             Node { margin: UiRect::left(Val::Px(8.0)), ..default() },
         ));
     });
+}
+
+/// Where the Window menu lists the windows.
+#[derive(Component)]
+struct WindowList;
+
+/// A line of that list: its window.
+#[derive(Component)]
+struct WinLine(Entity);
+
+/// The line's "shown" / "hidden".
+#[derive(Component)]
+struct WinLineState;
+
+/// Fill the Window menu's list once the windows exist, and keep each
+/// line's state current while the menu is open.
+#[allow(clippy::type_complexity)]
+fn window_list(
+    mut commands: Commands,
+    open: Res<OpenMenu>,
+    fonts: Res<crate::ui::UiFonts>,
+    lists: Query<(Entity, Option<&Children>), With<WindowList>>,
+    wins: Query<(Entity, &Win, &Node)>,
+    lines: Query<(&WinLine, &Children)>,
+    mut states: Query<(&mut Text, &mut TextColor), With<WinLineState>>,
+) {
+    let Ok((list, kids)) = lists.single() else { return };
+    if kids.is_none_or(|k| k.is_empty()) {
+        let mut entries: Vec<(Entity, String, (u8, u8))> =
+            wins.iter().filter_map(|(e, w, n)| w.list_entry(n).map(|(name, _, at)| (e, name.to_string(), at))).collect();
+        if entries.is_empty() {
+            return;
+        }
+        entries.sort_by_key(|x| x.2);
+        let f = font(&fonts, 13.0);
+        commands.entity(list).with_children(|d| {
+            for (e, name, _) in entries {
+                d.spawn((
+                    WinLine(e),
+                    Hovered::default(),
+                    MenuLine,
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        column_gap: Val::Px(24.0),
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                ))
+                .with_children(|r| {
+                    r.spawn((Text::new(name), f.clone(), TextColor(crate::ui::fg())));
+                    r.spawn((WinLineState, Text::new(""), f.clone(), TextColor(crate::ui::dim())));
+                })
+                .observe(move |mut ev: On<PointerClick>, mut wins: Query<(&mut Win, &Node)>| {
+                    // The menu stays open, so several can be switched.
+                    ev.propagate(false);
+                    if let Ok((mut w, n)) = wins.get_mut(e) {
+                        let show = !w.shown(n);
+                        w.set_shown(show, n);
+                    }
+                });
+            }
+        });
+        return;
+    }
+    if open.0.is_none() {
+        return;
+    }
+    for (line, children) in &lines {
+        let Ok((_, w, n)) = wins.get(line.0) else { continue };
+        let shown = w.shown(n);
+        let (label, colour) = if shown { ("shown", crate::ui::bright()) } else { ("hidden", crate::ui::dim()) };
+        for c in children {
+            if let Ok((mut t, mut col)) = states.get_mut(*c) {
+                if t.0 != label {
+                    t.0 = label.to_string();
+                }
+                if col.0 != colour {
+                    col.0 = colour;
+                }
+            }
+        }
+    }
 }
 
 /// A time control on the bar.
