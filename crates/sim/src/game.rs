@@ -60,6 +60,54 @@ impl Ledger {
         true
     }
 
+    /// Override the credit balance (for dev/test flags).
+    pub fn set_credits(&mut self, credits: f64) {
+        self.credits = credits;
+    }
+
+    /// Pay rewards for newly reached milestones and newly discovered traits,
+    /// using caller-supplied pricing callbacks. Returns player-facing notes
+    /// for each positive reward paid.
+    pub fn pay_new_rewards(
+        &mut self,
+        life: &crate::evolution::Evolution,
+        now_myr: f64,
+        mut milestone_bonus: impl FnMut(&str, f64) -> f64,
+        mut discovery_bonus: impl FnMut(&crate::traits::TraitSpec, f64) -> f64,
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        let reached = life.reached.len() as u32;
+        while self.milestones_paid < reached {
+            let r = &life.reached[self.milestones_paid as usize];
+            let m = &crate::milestones::milestones()[r.milestone as usize];
+            let bonus = milestone_bonus(&m.key, r.time_myr);
+            if bonus > 0.0 {
+                self.reward(r.time_myr, bonus, &m.title);
+                notes.push(format!("{}: +{bonus:.0} credits", m.title));
+            }
+            self.milestones_paid += 1;
+        }
+        // First appearances of any trait, in table order.
+        let new = life.discovered & !self.discoveries_paid;
+        if new != 0 {
+            let table = life.table();
+            for k in 0..table.len() {
+                if new & crate::traits::bit(k) == 0 {
+                    continue;
+                }
+                let spec = table.get(k);
+                let pay = discovery_bonus(spec, now_myr);
+                if pay > 0.0 {
+                    let what = format!("first {}", spec.name);
+                    self.reward(now_myr, pay, &what);
+                    notes.push(format!("{what}: +{pay:.0} credits"));
+                }
+            }
+            self.discoveries_paid |= new;
+        }
+        notes
+    }
+
     fn push(&mut self, e: Entry) {
         self.entries.push(e);
         if self.entries.len() > KEEP {

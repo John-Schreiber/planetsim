@@ -1,7 +1,7 @@
 --!strict
--- What each tool costs. a = { size_km, strength, lead_myr }; w is the world
--- as in credits.luau (o2_bar, fire, biomass, ...).
--- Return nil to forbid an action outright.
+-- What each tool costs. a = { kind, size_km, strength, lead_myr }; w is the
+-- world as in credits.luau (o2_bar, fire, biomass, ...).
+-- Return nil (optionally followed by a reason string) to forbid an action.
 --
 -- Broad, violent actions cost the most up front; the planet's own response
 -- (dead life, lost income) is the rest of the bill, and the rules don't add
@@ -50,7 +50,29 @@ end
 -- costs 40 on a fire-prone planet, about 100 on a damp one.
 rules.cost.ignite = function(a, w)
 	if w.o2_bar < 0.15 then
-		return nil
+		return nil, "needs oxygen >= 0.15 bar"
 	end
 	return (20 + 0.04 * a.size_km) * (1.5 - math.min(w.fire, 1))
+end
+
+-- Meteor shower salvo composition: 7-10 small bodies scattered across the
+-- brush over about two seconds.
+-- ctx = { seed, world, random = function() -> 0..1 }
+rules.shower = function(ctx)
+	local count = 7 + math.floor(ctx.random() * 4)
+	local drops = {}
+	for k = 1, count do
+		local spread_frac = math.sqrt(ctx.random())
+		local angle_rad = 2 * math.pi * ctx.random()
+		local u = ctx.random()
+		local diameter_km = 4 + 14 * u * u
+		local offset_s = 0.25 * (k - 1) + 0.2 * ctx.random()
+		table.insert(drops, {
+			offset_s = offset_s,
+			spread_frac = spread_frac,
+			angle_rad = angle_rad,
+			diameter_km = diameter_km,
+		})
+	end
+	return drops
 end

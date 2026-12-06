@@ -1,0 +1,542 @@
+# Interior simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+
+[[knob]]
+key = "interior.continental_density"
+field = "tectonics.continental_density_kg_m3"
+units = "kg/m³"
+min = 1500.0
+max = 4000.0
+category = "Interior"
+doc = "Continental crust density."
+
+[[knob]]
+key = "interior.oceanic_density"
+field = "tectonics.oceanic_density_kg_m3"
+units = "kg/m³"
+min = 1500.0
+max = 4000.0
+category = "Interior"
+doc = "Oceanic crust density."
+
+[[knob]]
+key = "interior.mantle_density"
+field = "tectonics.mantle_density_kg_m3"
+units = "kg/m³"
+min = 2000.0
+max = 6000.0
+category = "Interior"
+doc = "Mantle density."
+
+[[knob]]
+key = "interior.water_density"
+field = "tectonics.water_density_kg_m3"
+units = "kg/m³"
+min = 500.0
+max = 2000.0
+category = "Interior"
+doc = "Ocean water density."
+
+[[knob]]
+key = "interior.oceanic_thickness"
+field = "tectonics.oceanic_thickness_m"
+units = "m"
+min = 500.0
+max = 30000.0
+category = "Interior"
+doc = "Thickness of new oceanic crust."
+
+[[knob]]
+key = "interior.crustal_flow"
+field = "tectonics.crustal_flow_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 10.0
+category = "Interior"
+doc = "How fast over-thick crust flows sideways."
+
+[[knob]]
+key = "interior.max_crust_thickness"
+field = "tectonics.max_crust_thickness_m"
+units = "m"
+min = 10000.0
+max = 200000.0
+category = "Interior"
+doc = "Crust thicker than this flows sideways (plateau height)."
+
+[[knob]]
+key = "interior.flexure_passes"
+field = "flexure_passes"
+units = ""
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "Width of the flexural response to surface loads (erosion, sediment), in smoothing passes; 0 = local."
+
+[[knob]]
+key = "interior.flexural_memory"
+field = "flexural_memory_myr"
+units = "Myr"
+min = 0.01
+max = 1000.0
+category = "Interior"
+doc = "Time for surface loads to relax from flexural to local compensation."
+
+[[knob]]
+key = "interior.mantle_relaxation"
+field = "mantle_relaxation_yr"
+units = "yr"
+min = 1.0
+max = 1.0e7
+category = "Interior"
+doc = "Time for isostatic rebound."
+
+[[knob]]
+key = "interior.plate_count"
+field = "tectonics.plate_count"
+units = ""
+min = 0.0
+max = 200.0
+category = "Interior"
+doc = "Plates at start (0 = no tectonics)."
+
+[[knob]]
+key = "interior.max_plates"
+field = "tectonics.max_plates"
+units = ""
+min = 1.0
+max = 1000.0
+category = "Interior"
+doc = "Plates can multiply by rifting up to this many."
+
+[[knob]]
+key = "interior.slab_pull"
+field = "tectonics.slab_pull_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 100.0
+category = "Interior"
+doc = "Extra speed of a plate whose whole edge subducts."
+
+[[knob]]
+key = "interior.delamination_thickness"
+field = "tectonics.delamination_thickness_m"
+units = "m"
+min = 10000.0
+max = 200000.0
+category = "Interior"
+doc = "Continental crust thicker than this delaminates."
+
+[[knob]]
+key = "interior.delamination_rate"
+field = "tectonics.delamination_rate_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 10.0
+category = "Interior"
+doc = "Share of the excess root lost per Myr."
+
+[[knob]]
+key = "interior.mantle_vigor"
+field = "tectonics.mantle_vigor"
+units = "× Earth"
+min = 0.0
+max = 10.0
+category = "Interior"
+doc = "Mantle convection vigor (internal heat): scales plate speeds and plumes."
+
+[[knob]]
+key = "interior.mantle_heat_decay"
+field = "tectonics.mantle_heat_decay_gyr"
+units = "Gyr"
+min = 0.0
+max = 100.0
+category = "Interior"
+doc = "Vigor decays e-fold over this time as radiogenic heat runs down (0 = never)."
+
+[[knob]]
+key = "interior.volcanic_outgassing"
+field = "geochem.outgassing"
+units = "× start"
+min = 0.0
+max = 100.0
+category = "Interior"
+doc = "Volcanic CO2 outgassing relative to the starting planet."
+
+[[knob]]
+key = "interior.outgassing_ridge_share"
+field = "geochem.ridge_weight"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Share of outgassing from spreading ridges."
+
+[[knob]]
+key = "interior.outgassing_arc_share"
+field = "geochem.arc_weight"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Share of outgassing from subduction arcs."
+
+[[knob]]
+key = "interior.outgassing_plume_share"
+field = "geochem.plume_weight"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Share of outgassing from plumes."
+
+[[knob]]
+key = "interior.water_degassing"
+field = "geochem.water_degas_m"
+units = "m"
+min = 0.0
+max = 10000.0
+category = "Interior"
+doc = "Water released per m² of new ocean floor (column)."
+
+[[knob]]
+key = "interior.water_regassing"
+field = "geochem.water_regas_m"
+units = "m"
+min = 0.0
+max = 10000.0
+category = "Interior"
+doc = "Water carried down per m² of subducted floor (column)."
+
+[[knob]]
+key = "interior.regassing_depth_exponent"
+field = "geochem.regas_depth_exponent"
+units = ""
+min = 0.0
+max = 5.0
+category = "Interior"
+doc = "Regassing ∝ ocean depth^this (sea-level self-regulation)."
+
+[[knob]]
+key = "interior.keel_drag"
+field = "tectonics.keel_drag_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "Speed lost by a fully continental plate."
+
+[[knob]]
+key = "interior.collision_drag"
+field = "tectonics.collision_drag_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "Speed lost by a plate whose whole edge is in continental collision."
+
+[[knob]]
+key = "interior.plate_relaxation"
+field = "tectonics.plate_relaxation_myr"
+units = "Myr"
+min = 0.01
+max = 1000.0
+category = "Interior"
+doc = "Time for plate speed to follow its forces."
+
+[[knob]]
+key = "interior.pole_wander"
+field = "tectonics.pole_wander_deg_per_myr"
+units = "°/√Myr"
+min = 0.0
+max = 90.0
+category = "Interior"
+doc = "Random drift of plate motion direction."
+
+[[knob]]
+key = "interior.pole_alignment"
+field = "tectonics.pole_alignment"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Pull of Euler poles toward the spin axis (N–S ranges)."
+
+[[knob]]
+key = "interior.rift_thinning"
+field = "tectonics.rift_thinning"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Thickness of stretched continent in a new rift, as a fraction."
+
+[[knob]]
+key = "interior.min_continental_thickness"
+field = "tectonics.min_continental_thickness_m"
+units = "m"
+min = 1000.0
+max = 60000.0
+category = "Interior"
+doc = "Thinnest crust that stays continental when stretched."
+
+[[knob]]
+key = "interior.rift_rate"
+field = "tectonics.rift_rate_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 10.0
+category = "Interior"
+doc = "Chance per Myr that a big plate splits."
+
+[[knob]]
+key = "interior.rift_min_area"
+field = "tectonics.rift_min_area_fraction"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Plates smaller than this fraction never rift."
+
+[[knob]]
+key = "interior.rift_speed"
+field = "tectonics.rift_speed_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "Opening speed of a new rift."
+
+[[knob]]
+key = "interior.plate_irregularity"
+field = "tectonics.plate_irregularity"
+units = ""
+min = 0.0
+max = 10.0
+category = "Interior"
+doc = "Raggedness of plate outlines."
+
+[[knob]]
+key = "interior.plate_speed_min"
+field = "tectonics.plate_speed_min_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "Slowest starting plate."
+
+[[knob]]
+key = "interior.plate_speed_max"
+field = "tectonics.plate_speed_max_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "Fastest starting plate."
+
+[[knob]]
+key = "interior.continental_shelf"
+field = "tectonics.continental_shelf_m"
+units = "m"
+min = -5000.0
+max = 0.0
+category = "Interior"
+doc = "At start, crust above this is continental."
+
+[[knob]]
+key = "interior.ridge_depth"
+field = "tectonics.ridge_depth_m"
+units = "m"
+min = -6000.0
+max = 0.0
+category = "Interior"
+doc = "Depth of new ocean floor."
+
+[[knob]]
+key = "interior.ocean_subsidence"
+field = "tectonics.subsidence_m_per_sqrt_myr"
+units = "m/√Myr"
+min = 0.0
+max = 2000.0
+category = "Interior"
+doc = "Ocean-floor deepening with age."
+
+[[knob]]
+key = "interior.max_ocean_depth"
+field = "tectonics.max_ocean_depth_m"
+units = "m"
+min = -15000.0
+max = 0.0
+category = "Interior"
+doc = "Deepest old ocean floor."
+
+[[knob]]
+key = "interior.collision_uplift"
+field = "tectonics.collision_uplift"
+units = ""
+min = 0.0
+max = 2.0
+category = "Interior"
+doc = "Crustal thickening per unit convergence, continent–continent."
+
+[[knob]]
+key = "interior.andean_uplift"
+field = "tectonics.andean_uplift"
+units = ""
+min = 0.0
+max = 2.0
+category = "Interior"
+doc = "Crustal thickening per unit convergence, ocean under continent."
+
+[[knob]]
+key = "interior.subduction_erosion"
+field = "tectonics.subduction_erosion"
+units = ""
+min = 0.0
+max = 2.0
+category = "Interior"
+doc = "Margin crust scraped off per unit convergence where ocean floor dives under a continent."
+
+[[knob]]
+key = "interior.island_arc_uplift"
+field = "tectonics.island_arc_uplift"
+units = ""
+min = 0.0
+max = 2.0
+category = "Interior"
+doc = "Crustal thickening per unit convergence, ocean under ocean."
+
+[[knob]]
+key = "interior.orogen_width_passes"
+field = "tectonics.orogen_width_passes"
+units = ""
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "Width of mountain belts, in smoothing passes."
+
+[[knob]]
+key = "interior.collision_thickening"
+field = "tectonics.collision_thickening"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Share of a consumed continent's crust added to the winner (1 = conserve volume)."
+
+[[knob]]
+key = "interior.plume_initial_count"
+field = "tectonics.plume_initial_count"
+units = ""
+min = 0.0
+max = 100.0
+category = "Interior"
+doc = "Mantle plumes at start."
+
+[[knob]]
+key = "interior.plume_rate"
+field = "tectonics.plume_rate_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 10.0
+category = "Interior"
+doc = "New mantle plumes per Myr."
+
+[[knob]]
+key = "interior.plume_lifetime"
+field = "tectonics.plume_lifetime_myr"
+units = "Myr"
+min = 1.0
+max = 2000.0
+category = "Interior"
+doc = "Typical plume lifetime."
+
+[[knob]]
+key = "interior.plume_swell"
+field = "tectonics.plume_swell_m"
+units = "m"
+min = 0.0
+max = 5000.0
+category = "Interior"
+doc = "Height of the swell over a plume."
+
+[[knob]]
+key = "interior.plume_swell_radius"
+field = "tectonics.plume_swell_radius_km"
+units = "km"
+min = 10.0
+max = 5000.0
+category = "Interior"
+doc = "Width of the plume swell."
+
+[[knob]]
+key = "interior.plume_volcanism"
+field = "tectonics.plume_volcanic_m_yr"
+units = "m/yr"
+min = 0.0
+max = 0.05
+category = "Interior"
+doc = "Volcanic crust added at a hotspot."
+
+[[knob]]
+key = "interior.plume_volcanic_radius"
+field = "tectonics.plume_volcanic_radius_km"
+units = "km"
+min = 10.0
+max = 2000.0
+category = "Interior"
+doc = "Width of hotspot volcanism."
+
+[[knob]]
+key = "interior.plume_head_duration"
+field = "tectonics.plume_head_myr"
+units = "Myr"
+min = 0.01
+max = 50.0
+category = "Interior"
+doc = "Length of the flood-basalt phase of a new plume."
+
+[[knob]]
+key = "interior.plume_head_volcanism"
+field = "tectonics.plume_head_m_yr"
+units = "m/yr"
+min = 0.0
+max = 0.05
+category = "Interior"
+doc = "Flood-basalt crust added by a plume head."
+
+[[knob]]
+key = "interior.plume_head_radius"
+field = "tectonics.plume_head_radius_km"
+units = "km"
+min = 10.0
+max = 5000.0
+category = "Interior"
+doc = "Width of a plume-head flood basalt."
+
+[[knob]]
+key = "interior.plume_rift_chance"
+field = "tectonics.plume_rift_chance"
+units = ""
+min = 0.0
+max = 1.0
+category = "Interior"
+doc = "Chance a plume head rifts the plate above it."
+
+[[knob]]
+key = "interior.plume_drift"
+field = "tectonics.plume_drift_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+category = "Interior"
+doc = "How fast plumes drift through the mantle."
+
+[[knob]]
+key = "interior.arc_emergence"
+field = "tectonics.arc_emergence_m"
+units = "m"
+min = -5000.0
+max = 1000.0
+category = "Interior"
+doc = "Oceanic crust above this becomes continental."
+

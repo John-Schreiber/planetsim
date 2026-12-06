@@ -45,6 +45,8 @@ fn clone_round_trip_in_memory() {
     let a = stepped(3, 2, 5);
     let b = World::from_snapshot_bytes(&a.snapshot_bytes().unwrap()).unwrap();
     assert!(a.snapshot_bytes().unwrap() == b.snapshot_bytes().unwrap());
+    assert_eq!(b.coast.kind.len(), b.mesh.len(), "coast restored on load");
+    assert_eq!(b.coast.scores.len(), b.mesh.len(), "coast scores restored on load");
 }
 
 #[test]

@@ -19,7 +19,7 @@
 //! by setting) by each rock's `solubility` in rocks.toml. Tier 1 layer
 //! stacks or a carbonate stock can implement it later.
 
-use crate::mesh::{V3, cross, dot, length, scale, sub};
+use crate::mesh::{V3, cross, dot, length, sub, tangent};
 use crate::noise::smoothstep;
 use crate::tectonics::Boundary;
 use crate::world::World;
@@ -150,34 +150,6 @@ pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
     Some((n, vn, vt, along))
 }
 
-/// `v`'s part tangent to the sphere at `p`, normalised (None if ~zero).
-fn tangent(p: V3, v: V3) -> Option<V3> {
-    let t = sub(v, scale(p, dot(v, p)));
-    let l = length(t);
-    (l > 1e-12).then(|| scale(t, 1.0 / l))
-}
-
-/// Cells within `rings` rings of `c`, with their ring number, in a fixed
-/// order (breadth first, neighbours in mesh order).
-fn rings(world: &World, c: usize, rings: u32) -> Vec<(usize, u32)> {
-    let mut out = vec![(c, 0)];
-    let mut k = 0;
-    while k < out.len() {
-        let (i, d) = out[k];
-        k += 1;
-        if d == rings {
-            continue;
-        }
-        for &j in world.mesh.neighbors(i) {
-            let j = j as usize;
-            if !out.iter().any(|&(x, _)| x == j) {
-                out.push((j, d + 1));
-            }
-        }
-    }
-    out
-}
-
 impl DeformationSource for BoundaryProxy {
     fn deformation(&self, world: &World, c: usize) -> Deformation {
         let t = &world.plates;
@@ -191,7 +163,7 @@ impl DeformationSource for BoundaryProxy {
             let rate = rate.clamp(0.0, cap);
             Deformation { regime, axis, rate, total: rate * PROXY_ACTIVE_YR, proxy: true }
         };
-        let near = rings(world, c, 3);
+        let near = mesh.rings(c, 3);
         let converging = |i: usize| matches!(t.boundary[i], Boundary::Collision | Boundary::Subduction | Boundary::IslandArc);
         let toward = |i: usize| tangent(p, sub(mesh.pos[i], p));
 

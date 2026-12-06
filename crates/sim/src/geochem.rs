@@ -14,6 +14,10 @@
 //!   volcanic ash and fresh sediment, minus leaching) and at sea (upwelling,
 //!   dust, river mouths).
 
+use rayon::prelude::*;
+
+use crate::dmath::DetMath;
+use crate::evolution::{EvolutionParams, LifeTotals};
 use crate::units::{Celsius, In, Kelvin, Kyr, M, MPerMyr, MPerYr, Microbar, PerKm};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -163,4 +167,162 @@ pub struct GeochemState {
     /// (`GeochemParams::erosion_reference`); 0 until first measured. Drives
     /// oxygen's weathering sink.
     pub exposure_now: f64,
+}
+
+/// Inputs to [`GeochemState::step_water`].
+pub(crate) struct WaterInputs<'a> {
+    pub elevation: &'a [f64],
+    pub area_m2: &'a [f64],
+    pub sea_level_m: f64,
+    pub radius_m: f64,
+    pub spread_area_sr: f64,
+    pub subducted_area_sr: f64,
+    pub plume_count: usize,
+    pub global_mean_c: f64,
+}
+
+/// Inputs to [`GeochemState::step_carbon`].
+pub(crate) struct CarbonInputs<'a> {
+    pub elevation: &'a [f64],
+    pub area_m2: &'a [f64],
+    pub sea_level_m: f64,
+    pub ice_temp_c: f64,
+    pub temperature_c: &'a [f64],
+    pub runoff_m_yr: &'a [f64],
+    pub vegetation: &'a [f64],
+    pub life_rock: &'a [f64],
+    pub life_owner: &'a [u32],
+    pub life_totals: LifeTotals,
+    pub evolution: &'a EvolutionParams,
+}
+
+impl GeochemState {
+    /// Deep water cycle and escape, once per plate step; also tracks the
+    /// tectonic activity that drives volcanic outgassing.
+    pub(crate) fn step_water(&mut self, g: &GeochemParams, inp: WaterInputs<'_>, dt_yr: f64) {
+        let sea = inp.sea_level_m;
+        let r2 = inp.radius_m * inp.radius_m;
+        let (mut volume, mut ocean_area, mut total_area) = (0.0, 0.0, 0.0);
+        for (&h, &a) in inp.elevation.iter().zip(inp.area_m2) {
+            total_area += a;
+            if h < sea {
+                volume += (sea - h) * a;
+                ocean_area += a;
+            }
+        }
+        let depth = if ocean_area > 0.0 { volume / ocean_area } else { 0.0 };
+        self.plate_steps += 1;
+        let calibrated = self.plate_steps > g.calibration_plate_steps;
+        if calibrated && self.reference_ocean_depth_m.get() <= 0.0 {
+            // The planet as it is now is the balanced reference.
+            self.reference_ocean_depth_m = In::new(depth.max(1.0));
+            self.activity_ref = self.activity;
+            let regas = g.water_regas_m.get() * self.activity[1];
+            self.regas_balance = if regas > 0.0 { g.water_degas_m.get() * self.activity[0] / regas } else { 1.0 };
+        }
+        if calibrated {
+            let depth_ratio = depth / self.reference_ocean_depth_m.get();
+            self.degassed_m3 += g.water_degas_m.get() * inp.spread_area_sr * r2 * g.outgassing;
+            self.regassed_m3 += self.regas_balance
+                * g.water_regas_m.get()
+                * inp.subducted_area_sr
+                * r2
+                * depth_ratio.max(0.0).powf_d(g.regas_depth_exponent);
+        }
+        let t = inp.global_mean_c;
+        self.escaped_m3 += g.escape_m_per_myr.get()
+            * ((t - g.escape_reference_c.get()) / g.escape_efold_k.get().max(1e-6)).min(50.0).exp_d()
+            * total_area
+            * dt_yr
+            / 1e6;
+
+        let now = [inp.spread_area_sr, inp.subducted_area_sr, inp.plume_count as f64];
+        for (act, cur) in self.activity.iter_mut().zip(now) {
+            if *act == 0.0 {
+                *act = cur;
+            } else {
+                *act += g.activity_smoothing * (cur - *act);
+            }
+        }
+    }
+
+    /// The slow carbon cycle as a stock and its fluxes: volcanic outgassing
+    /// in, silicate weathering and burial out. Weathering depends on
+    /// temperature, runoff, relief, plants and CO2, and temperature depends
+    /// on CO2, so the stock settles where the flows balance without being
+    /// told where that is (the silicate-weathering feedback).
+    pub(crate) fn step_carbon(&mut self, g: &GeochemParams, inp: CarbonInputs<'_>, co2_ubar: &mut In<Microbar>, dt_yr: f64) {
+        if inp.temperature_c.is_empty() {
+            return;
+        }
+        let sea = inp.sea_level_m;
+        let ice = inp.ice_temp_c;
+        let ep = inp.evolution;
+        let coupling = ep.coupling.clamp(0.0, 1.0);
+        // Plants (and rock-eating life) weather less as CO2 nears the level
+        // they can't grow at: the drawdown slows itself instead of running
+        // the planet into a snowball.
+        let growth = |co2: In<Microbar>| {
+            let x = (co2 - g.plant_co2_floor_ubar).get().max(0.0);
+            x / (x + g.plant_co2_half_ubar.get().max(1e-9))
+        };
+        let starve = growth(*co2_ubar) / growth(In::new(280.0)).max(1e-9);
+        let life_weathering = coupling * ep.rock_weathering * starve;
+        let plant_weathering = g.weathering_vegetation * starve;
+        // Shelled sea life buries carbonate: an extra sink.
+        // ... and undecayed wood is buried as coal.
+        let lt = inp.life_totals;
+        let burial = 1.0
+            + coupling * ep.shell_burial * (1.0 - (-4.0 * lt.shells).exp_d())
+            + coupling * ep.wood_burial * (1.0 - (-4.0 * lt.coal).exp_d());
+        // Per-cell terms in parallel, summed in a fixed order: a parallel
+        // float sum depends on thread scheduling and breaks determinism.
+        // Per cell: (silicate weathering, erosion). Erosion (runoff and
+        // relief only) is what exposes reduced rock to oxygen.
+        let per_cell: Vec<(f64, f64)> = (0..inp.elevation.len())
+            .into_par_iter()
+            .map(|i| {
+                if !(inp.elevation[i] > sea && inp.temperature_c[i] > ice) {
+                    return (0.0, 0.0);
+                }
+                let erosion = inp.area_m2[i]
+                    * inp.runoff_m_yr[i].max(0.0).powf_d(g.weathering_runoff_exponent)
+                    * (1.0 + g.weathering_relief_per_km.get() * (inp.elevation[i] - sea) / 1000.0);
+                let silicate = erosion
+                    * (inp.temperature_c[i] / g.weathering_temp_efold_k.get()).exp_d()
+                    * (1.0 + plant_weathering * inp.vegetation[i])
+                    * (1.0 + life_weathering * inp.life_rock[inp.life_owner[i] as usize]);
+                (silicate, erosion)
+            })
+            .collect();
+        let weathering: f64 = per_cell.iter().map(|x| x.0).sum();
+        let planet_area: f64 = inp.area_m2.iter().sum();
+        let erosion_index = per_cell.iter().map(|x| x.1).sum::<f64>() / planet_area.max(1e-9);
+        if self.weathering_ref <= 0.0 {
+            if weathering <= 0.0 {
+                return;
+            }
+            self.weathering_ref = weathering;
+            self.co2_ref = (*co2_ubar).max(In::new(1e-6));
+        }
+        let co2 = (*co2_ubar).max(In::new(1e-6));
+        let w_now =
+            (weathering / self.weathering_ref).max(1e-9) * (co2 / self.co2_ref).powf_d(g.weathering_co2_exponent) * burial;
+
+        let ratio = |k: usize| if self.activity_ref[k] > 0.0 { self.activity[k] / self.activity_ref[k] } else { 1.0 };
+        let weights = (g.ridge_weight + g.arc_weight + g.plume_weight).max(1e-9);
+        let activity = (g.ridge_weight * ratio(0) + g.arc_weight * ratio(1) + g.plume_weight * ratio(2)) / weights;
+        let outgassing = g.outgassing * activity;
+
+        // Mass balance on the surface carbon stock (air and ocean, measured
+        // as CO2 in the air): volcanoes add, weathering and burial remove,
+        // each at the rate the planet supports right now.
+        // µbar per yr.
+        let flux = self.co2_ref.get() / (g.carbon_timescale_kyr.get() * 1e3).max(1.0);
+        let sink_rate = flux * w_now / co2.get();
+        *co2_ubar = (co2 + In::new(dt_yr * flux * outgassing)) / (1.0 + dt_yr * sink_rate);
+        self.outgassing_now = outgassing;
+        self.weathering_now = w_now;
+        self.exposure_now = erosion_index / g.erosion_reference.max(1e-12);
+    }
 }

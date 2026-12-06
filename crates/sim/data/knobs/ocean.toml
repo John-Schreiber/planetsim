@@ -1,0 +1,101 @@
+# Ocean simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+
+[[knob]]
+key = "ocean.ekman_turning"
+field = "climate.ekman_turning_deg"
+units = "°"
+min = 0.0
+max = 90.0
+category = "Ocean"
+doc = "Coriolis turning of surface currents from the wind."
+
+[[knob]]
+key = "ocean.current_wind_factor"
+field = "climate.current_wind_factor"
+units = ""
+min = 0.0
+max = 0.2
+category = "Ocean"
+doc = "Surface current speed per unit wind speed."
+
+[[knob]]
+key = "ocean.sst_relaxation"
+field = "climate.sst_relaxation_days"
+units = "days"
+min = 1.0
+max = 3650.0
+category = "Ocean"
+doc = "How long sea water remembers where it came from."
+
+[[knob]]
+key = "ocean.upwelling"
+field = "climate.upwelling_k_per_m_s"
+units = "K/(m/s)"
+min = 0.0
+max = 500.0
+category = "Ocean"
+doc = "SST cooling per m/s of offshore Ekman transport."
+
+[[knob]]
+key = "ocean.sst_rain_sensitivity"
+field = "climate.sst_rain_sensitivity_per_k"
+units = "1/K"
+min = 0.0
+max = 1.0
+category = "Ocean"
+doc = "Rain change per K of SST anomaly (cold water = stable, dry air)."
+
+[[knob]]
+key = "ocean.maritime_influence"
+field = "climate.maritime_influence"
+units = ""
+min = 0.0
+max = 1.0
+category = "Ocean"
+doc = "Share of nearby SST anomaly felt on coastal land."
+
+[[knob]]
+key = "ocean.boundary_current_width"
+field = "climate.gyre_boundary_width_km"
+units = "km"
+min = 10.0
+max = 5000.0
+category = "Ocean"
+doc = "Width of western boundary currents (sets gyre friction)."
+
+[[knob]]
+key = "ocean.wind_layer_depth"
+field = "climate.gyre_depth_m"
+units = "m"
+min = 10.0
+max = 6000.0
+category = "Ocean"
+doc = "Depth of the wind-driven layer."
+
+[[knob]]
+key = "ocean.seawater_density"
+field = "climate.seawater_density_kg_m3"
+units = "kg/m³"
+min = 500.0
+max = 2000.0
+category = "Ocean"
+doc = "Seawater density for wind-driven flow."
+
+[[knob]]
+key = "ocean.fertility_upwelling"
+field = "geochem.fertility_upwelling"
+units = "1/K"
+min = 0.0
+max = 10.0
+category = "Ocean"
+doc = "Sea fertility per K of upwelling cooling."
+
+[[knob]]
+key = "ocean.fertility_river"
+field = "geochem.fertility_river"
+units = ""
+min = 0.0
+max = 1.0
+category = "Ocean"
+doc = "Sea fertility from river mouths."
+

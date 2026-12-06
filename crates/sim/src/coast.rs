@@ -52,6 +52,15 @@ pub const TYPES: [CoastType; COAST_TYPES] = [
 ];
 
 impl CoastType {
+    /// Index into [`Coast::scores`] (`None` for [`CoastType::None`]).
+    #[inline]
+    pub const fn score_index(self) -> Option<usize> {
+        match self {
+            CoastType::None => None,
+            _ => Some(self as usize - 1),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             CoastType::None => "none",
@@ -134,6 +143,28 @@ pub struct Coast {
     pub sediment: Vec<f32>,
     pub shelf_km: Vec<f32>,
     pub tide_m: Vec<f32>,
+}
+
+impl Coast {
+    /// Score (0–1) of `kind` at `cell` (0 off-shore or out of bounds).
+    #[inline]
+    pub fn score(&self, cell: usize, kind: CoastType) -> f32 {
+        let Some(idx) = kind.score_index() else { return 0.0 };
+        self.scores.get(cell).map_or(0.0, |s| s[idx])
+    }
+
+    /// Shader coast weights for `cell`: `[sand, rock, mud, ice]` (0–1).
+    /// Sand = beach/dunes/barrier, rock = cliffs, mud = delta/tidal flats/marsh/mangroves, ice = ice.
+    #[inline]
+    pub fn layer_weights(&self, cell: usize) -> [f32; 4] {
+        let s = |k: CoastType| self.score(cell, k);
+        [
+            s(CoastType::Beach).max(s(CoastType::Dunes)).max(s(CoastType::Barrier)),
+            s(CoastType::Cliff),
+            s(CoastType::Delta).max(s(CoastType::TidalFlat)).max(s(CoastType::Marsh)).max(s(CoastType::Mangrove)),
+            s(CoastType::Ice),
+        ]
+    }
 }
 
 /// Inputs from the rest of the simulation, on the terrain mesh.
@@ -322,7 +353,8 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         ];
         // Ice takes over where it forms; the other coasts fade under it.
         let mut scores = s.map(|x| (x * (1.0 - ice)).clamp(0.0, 1.0) as f32);
-        scores[9] = s[9].max(ice).clamp(0.0, 1.0) as f32;
+        let ice_idx = CoastType::Ice.score_index().expect("Ice has a score index");
+        scores[ice_idx] = s[ice_idx].max(ice).clamp(0.0, 1.0) as f32;
         let (best, &top) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).expect("ten types");
         let kind = if top > 0.05 { TYPES[best] as u8 } else { CoastType::Beach as u8 };
         (kind, scores, wave as f32, sediment as f32, shelf_km as f32, tide as f32)

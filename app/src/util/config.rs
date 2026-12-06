@@ -1,0 +1,173 @@
+//! Runtime configuration parsed once from `PLANETSIM_*` environment variables.
+//!
+//! Systems read `AppConfig::get()` (or the `AppConfig` Bevy resource) instead
+//! of calling `std::env::var` per frame.
+
+use std::sync::OnceLock;
+
+use bevy::prelude::Resource;
+
+/// Environment-driven viewer configuration, parsed once at startup.
+#[derive(Clone, Debug, Default, Resource)]
+pub(crate) struct AppConfig {
+    /// `PLANETSIM_RUN`: window title run label (trimmed, non-empty).
+    pub(crate) run_label: Option<String>,
+    /// `PLANETSIM_WINDOW`: explicit `WxH` window size.
+    pub(crate) window: Option<(u32, u32)>,
+    /// `PLANETSIM_NOVSYNC`: render without vsync.
+    pub(crate) no_vsync: bool,
+    /// `PLANETSIM_FULLSCREEN`: start borderless fullscreen on the primary monitor.
+    pub(crate) fullscreen: bool,
+    /// `PLANETSIM_UNFOCUSED_FPS`: raw value (`full`, `0`, or fps number).
+    pub(crate) unfocused_fps: Option<String>,
+    /// `PLANETSIM_FPS`: optional frame-rate cap (> 0 enables).
+    pub(crate) fps_cap: f64,
+    /// `PLANETSIM_MAP`: start on the flat map view.
+    pub(crate) start_map: bool,
+    /// `PLANETSIM_MENU`: window/menu to open at startup.
+    pub(crate) menu: Option<String>,
+    /// `PLANETSIM_DEMO`: demo script selector (`1`, `focus`, `fire`, `descend`, `coast`, `ui`).
+    pub(crate) demo: Option<String>,
+    /// `PLANETSIM_DEMO_ROWS`: show rows instead of clades in the tree demo.
+    pub(crate) demo_rows: bool,
+    /// `PLANETSIM_DEMO_SITE`: optional demo target site (`tropics`, `coast`).
+    pub(crate) demo_site: Option<String>,
+    /// `PLANETSIM_BENCH`: benchmark run label (presence enables bench mode).
+    pub(crate) bench: Option<String>,
+    /// `PLANETSIM_BENCH_VIEWS`: optional comma-separated view filter.
+    pub(crate) bench_views: Option<Vec<String>>,
+    /// `PLANETSIM_NO_NEAR`: disable near-field terrain mesh.
+    pub(crate) no_near: bool,
+    /// `PLANETSIM_CREDITS`: optional starting credits override.
+    pub(crate) credits: Option<f64>,
+}
+
+static CONFIG: OnceLock<AppConfig> = OnceLock::new();
+
+impl AppConfig {
+    /// Process-wide configuration, parsed once on first access.
+    pub(crate) fn get() -> &'static AppConfig {
+        CONFIG.get_or_init(Self::from_env)
+    }
+
+    /// Parse configuration from the current process environment.
+    pub(crate) fn from_env() -> Self {
+        Self::from_lookup(|k| std::env::var(k).ok())
+    }
+
+    /// Parse configuration using an arbitrary key lookup (testable without
+    /// mutating process environment variables).
+    pub(crate) fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
+        let run_label = get("PLANETSIM_RUN").filter(|s| !s.trim().is_empty());
+        let window = get("PLANETSIM_WINDOW").and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
+        });
+        let fps_cap = get("PLANETSIM_FPS")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|f| *f > 0.0)
+            .unwrap_or(0.0);
+        let bench_views = get("PLANETSIM_BENCH_VIEWS").map(|v| {
+            v.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        });
+        let credits = get("PLANETSIM_CREDITS").and_then(|v| v.parse::<f64>().ok());
+        AppConfig {
+            run_label,
+            window,
+            no_vsync: get("PLANETSIM_NOVSYNC").is_some(),
+            fullscreen: get("PLANETSIM_FULLSCREEN").is_some(),
+            unfocused_fps: get("PLANETSIM_UNFOCUSED_FPS"),
+            fps_cap,
+            start_map: get("PLANETSIM_MAP").is_some(),
+            menu: get("PLANETSIM_MENU"),
+            demo: get("PLANETSIM_DEMO"),
+            demo_rows: get("PLANETSIM_DEMO_ROWS").is_some(),
+            demo_site: get("PLANETSIM_DEMO_SITE"),
+            bench: get("PLANETSIM_BENCH"),
+            bench_views,
+            no_near: get("PLANETSIM_NO_NEAR").is_some(),
+            credits,
+        }
+    }
+
+    pub(crate) fn is_demo(&self) -> bool {
+        self.demo.is_some()
+    }
+
+    pub(crate) fn demo_name(&self) -> Option<&str> {
+        self.demo.as_deref()
+    }
+
+    pub(crate) fn is_bench(&self) -> bool {
+        self.bench.is_some()
+    }
+
+    pub(crate) fn bench_label(&self) -> &str {
+        self.bench.as_deref().unwrap_or("")
+    }
+
+    pub(crate) fn menu_name(&self) -> Option<&str> {
+        self.menu.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppConfig;
+
+    #[test]
+    fn parses_all_fields_from_lookup() {
+        let cfg = AppConfig::from_lookup(|k| match k {
+            "PLANETSIM_RUN" => Some("smoke".into()),
+            "PLANETSIM_WINDOW" => Some("2560x1440".into()),
+            "PLANETSIM_NOVSYNC" => Some("1".into()),
+            "PLANETSIM_FULLSCREEN" => Some("1".into()),
+            "PLANETSIM_UNFOCUSED_FPS" => Some("full".into()),
+            "PLANETSIM_FPS" => Some("60".into()),
+            "PLANETSIM_MAP" => Some("1".into()),
+            "PLANETSIM_MENU" => Some("knobs".into()),
+            "PLANETSIM_DEMO" => Some("focus".into()),
+            "PLANETSIM_DEMO_ROWS" => Some("1".into()),
+            "PLANETSIM_DEMO_SITE" => Some("tropics".into()),
+            "PLANETSIM_BENCH" => Some("baseline".into()),
+            "PLANETSIM_BENCH_VIEWS" => Some("globe, land-38km ".into()),
+            "PLANETSIM_NO_NEAR" => Some("1".into()),
+            "PLANETSIM_CREDITS" => Some("250.5".into()),
+            _ => None,
+        });
+        assert_eq!(cfg.run_label.as_deref(), Some("smoke"));
+        assert_eq!(cfg.window, Some((2560, 1440)));
+        assert!(cfg.no_vsync);
+        assert!(cfg.fullscreen);
+        assert_eq!(cfg.unfocused_fps.as_deref(), Some("full"));
+        assert_eq!(cfg.fps_cap, 60.0);
+        assert!(cfg.start_map);
+        assert_eq!(cfg.menu_name(), Some("knobs"));
+        assert!(cfg.is_demo());
+        assert_eq!(cfg.demo_name(), Some("focus"));
+        assert!(cfg.demo_rows);
+        assert_eq!(cfg.demo_site.as_deref(), Some("tropics"));
+        assert!(cfg.is_bench());
+        assert_eq!(cfg.bench_label(), "baseline");
+        assert_eq!(cfg.bench_views.as_deref(), Some(&["globe".to_string(), "land-38km".to_string()][..]));
+        assert!(cfg.no_near);
+        assert_eq!(cfg.credits, Some(250.5));
+    }
+
+    #[test]
+    fn empty_lookup_produces_defaults() {
+        let cfg = AppConfig::from_lookup(|_| None);
+        assert_eq!(cfg.run_label, None);
+        assert_eq!(cfg.window, None);
+        assert!(!cfg.no_vsync);
+        assert!(!cfg.fullscreen);
+        assert_eq!(cfg.fps_cap, 0.0);
+        assert!(!cfg.is_demo());
+        assert!(!cfg.is_bench());
+        assert!(!cfg.no_near);
+        assert_eq!(cfg.credits, None);
+    }
+}

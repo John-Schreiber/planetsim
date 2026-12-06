@@ -98,19 +98,10 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
     let mut fraction = |k: u16, rest: u32| -> f64 {
         *frac_cache.entry((k, rest)).or_insert_with(|| current_cell(world, k, rest).map_or(0.0, |c| karst_at(world, c, lith).fraction))
     };
-    let rot = |k: u16| world.plates.plates[k as usize].rotation;
-    let to_now = |k: u16, p: V3| -> V3 {
-        let m = rot(k);
-        [0, 1, 2].map(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2])
-    };
-    let to_rest = |k: u16, p: V3| -> V3 {
-        let m = rot(k);
-        [0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2])
-    };
     let plate_at = |d: V3| world.plates.plate[mesh.nearest_fast(d) as usize];
     // A site counts only where its plate is the one there now.
     let keep = |k: u16, rest: u32, id: u64, p_rest: V3, out: &mut Vec<(u16, u32, u64, V3)>| {
-        let now = normalize(to_now(k, p_rest));
+        let now = normalize(world.plates.to_now(k as usize, p_rest));
         if dot(now, center) >= cos_r && plate_at(now) == k {
             out.push((k, rest, id, now));
         }
@@ -137,14 +128,14 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
     // of it near the patch.
     let cell = mesh.mean_spacing();
     let mut plates: Vec<u16> = Vec::new();
-    for &c in &disc_cells(world, center, cos_of(radius_m / r + cell)) {
+    for &c in &mesh.disc(center, cos_of(radius_m / r + cell)) {
         plates.push(world.plates.plate[c]);
     }
     plates.sort_unstable();
     plates.dedup();
     for &k in &plates {
-        let rc = to_rest(k, center);
-        for rest in disc_cells(world, rc, cos_of(radius_m / r + 1.5 * cell)) {
+        let rc = world.plates.to_rest(k as usize, center);
+        for rest in mesh.disc(rc, cos_of(radius_m / r + 1.5 * cell)) {
             let frac = fraction(k, rest as u32);
             if frac <= 0.0 {
                 continue;
@@ -183,27 +174,6 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
 fn hash(seed: u32, plate: u16, rest: u32, id: u64) -> u64 {
     let mut g = Rng::new(((seed as u64) << 32) ^ ((plate as u64) << 24) ^ rest as u64 ^ 0x006b_6172_7374);
     g.next_u64() ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-}
-
-fn disc_cells(world: &World, center: V3, cos_r: f64) -> Vec<usize> {
-    let mesh = &world.mesh;
-    let start = mesh.nearest_fast(center) as usize;
-    let mut seen = vec![start];
-    let mut set = std::collections::HashSet::new();
-    set.insert(start);
-    let mut k = 0;
-    while k < seen.len() {
-        let i = seen[k];
-        k += 1;
-        for &j in mesh.neighbors(i) {
-            let j = j as usize;
-            if dot(mesh.pos[j], center) >= cos_r && set.insert(j) {
-                seen.push(j);
-            }
-        }
-    }
-    seen.sort_unstable();
-    seen
 }
 
 /// Cosine of an angle (radians), clamped to [0, π].

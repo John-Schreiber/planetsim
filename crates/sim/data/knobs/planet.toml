@@ -1,0 +1,164 @@
+# Planet simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+
+[[knob]]
+key = "planet.radius"
+field = "radius_m"
+units = "m"
+min = 1.0e6
+max = 2.0e7
+category = "Planet"
+doc = "Planet radius."
+
+[[knob]]
+key = "planet.ocean_volume"
+field = "ocean_volume_factor"
+units = "× start"
+min = 0.0
+max = 10.0
+category = "Planet"
+doc = "Ocean water relative to the start; sea level follows (comets add, loss to space removes)."
+
+[[knob]]
+key = "planet.impact_rate"
+field = "impacts.rate_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 1.0e5
+category = "Planet"
+doc = "Impacts per Myr of bodies at least the minimum size."
+
+[[knob]]
+key = "planet.impact_min_size"
+field = "impacts.min_diameter_km"
+units = "km"
+min = 0.1
+max = 1000.0
+category = "Planet"
+doc = "Smallest impactor counted."
+
+[[knob]]
+key = "planet.impact_max_size"
+field = "impacts.max_diameter_km"
+units = "km"
+min = 0.1
+max = 3000.0
+category = "Planet"
+doc = "Largest impactor."
+
+[[knob]]
+key = "planet.impact_size_exponent"
+field = "impacts.size_exponent"
+units = ""
+min = 0.1
+max = 6.0
+category = "Planet"
+doc = "Size-distribution slope b in N(>D) ∝ D^−b."
+
+[[knob]]
+key = "planet.comet_fraction"
+field = "impacts.comet_fraction"
+units = ""
+min = 0.0
+max = 1.0
+category = "Planet"
+doc = "Share of impactors that are water-rich comets."
+
+[[knob]]
+key = "planet.comet_water"
+field = "impacts.comet_water_fraction"
+units = ""
+min = 0.0
+max = 1.0
+category = "Planet"
+doc = "Water as a share of comet mass."
+
+[[knob]]
+key = "planet.solar_constant"
+field = "climate.solar_constant"
+units = "W/m²"
+min = 50.0
+max = 5000.0
+category = "Planet"
+doc = "Sunlight at the planet's distance."
+
+[[knob]]
+key = "planet.obliquity"
+field = "climate.obliquity_deg"
+units = "°"
+min = 0.0
+max = 90.0
+category = "Planet"
+doc = "Axial tilt; high tilt warms the poles."
+
+[[knob]]
+key = "planet.rotation"
+field = "climate.rotation_hours"
+units = "h"
+min = -5000.0
+max = 5000.0
+category = "Planet"
+doc = "Day length; sets circulation cells. Negative = retrograde."
+
+[[knob]]
+key = "planet.co2"
+field = "climate.co2_ubar"
+units = "µbar"
+min = 0.0
+max = 1.0e8
+category = "Planet"
+doc = "CO2 partial pressure (= ppm at 1 bar); evolves with the carbon cycle."
+
+[[knob]]
+key = "planet.n2"
+field = "climate.n2_bar"
+units = "bar"
+min = 0.0
+max = 100.0
+category = "Planet"
+doc = "Nitrogen partial pressure."
+
+[[knob]]
+key = "planet.o2"
+field = "climate.o2_bar"
+units = "bar"
+min = 0.0
+max = 100.0
+category = "Planet"
+doc = "Oxygen partial pressure."
+
+[[knob]]
+key = "planet.argon"
+field = "climate.argon_bar"
+units = "bar"
+min = 0.0
+max = 100.0
+category = "Planet"
+doc = "Argon partial pressure."
+
+[[knob]]
+key = "planet.ch4"
+field = "climate.ch4_ubar"
+units = "µbar"
+min = 0.0
+max = 1.0e6
+category = "Planet"
+doc = "Methane partial pressure."
+
+[[knob]]
+key = "planet.impact_shielding"
+field = "impacts.shielding_km_per_bar"
+units = "km/bar"
+min = 0.0
+max = 10.0
+category = "Planet"
+doc = "Impactors smaller than this × pressure airburst."
+
+[[knob]]
+key = "planet.impact_dust"
+field = "impacts.dust_mass_ratio"
+units = ""
+min = 0.0
+max = 1000.0
+category = "Planet"
+doc = "Dust lofted per kg of impactor."
+

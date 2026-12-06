@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use crate::evolution::{Energy, Habitat};
-use crate::traits::{Mask, authored, bit};
+use crate::traits::{Mask, bit};
 
 /// One founder lineage, as resolved from the file.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,22 +61,15 @@ pub fn parse(text: &str) -> Result<Vec<Biosphere>, String> {
         let mut founders = Vec::new();
         for (i, f) in b.founder.into_iter().enumerate() {
             let at = |what: String| format!("biosphere `{}`, founder {}: {what}", b.key, i + 1);
-            let habitat = match f.habitat.as_str() {
-                "sea" => Habitat::Sea,
-                "land" => Habitat::Land,
-                h => return Err(at(format!("habitat `{h}` (sea or land)"))),
-            };
-            let energy = match f.energy.as_str() {
-                "chemo" => Energy::Chemo,
-                "photo" => Energy::Photo,
-                "hetero" => Energy::Hetero,
-                e => return Err(at(format!("energy `{e}` (chemo, photo or hetero)"))),
-            };
+            let habitat = Habitat::from_name(&f.habitat)
+                .ok_or_else(|| at(format!("habitat `{}` (sea or land)", f.habitat)))?;
+            let energy = Energy::from_name(&f.energy)
+                .ok_or_else(|| at(format!("energy `{}` (chemo, photo or hetero)", f.energy)))?;
             let mut innov = 0;
             for slug in &f.innovations {
-                let k = authored()
-                    .iter()
-                    .position(|s| !s.slug.is_empty() && &s.slug == slug)
+                let k = (!slug.is_empty())
+                    .then(|| crate::traits::index(slug))
+                    .flatten()
                     .ok_or_else(|| at(format!("no innovation with slug `{slug}`")))?;
                 innov |= bit(k);
             }

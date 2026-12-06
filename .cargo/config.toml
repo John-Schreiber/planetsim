@@ -9,7 +9,8 @@ linker = "rust-lld.exe"
 # it on and off rebuilds Bevy.
 #   cargo ex life -- 6 1 500    run a sim example
 #   cargo ftest                 sim tests
-#   cargo lint                  clippy over sim and app
+#   cargo ftest-all             sim-core, sim, sim-lore, and rules tests
+#   cargo lint                  clippy over sim-core, sim, sim-lore, rules, and app
 # A sim edit rebuilds in seconds with these; with --release it takes minutes
 # (one codegen unit, LTO). See .claude/skills/build for when to use release.
 [alias]
@@ -17,7 +18,8 @@ fast = "run --profile fast -p app --features dev"
 fast-build = "build --profile fast -p app --features dev"
 ex = "run --profile fast -p sim --example"
 ftest = "test --profile fast -p sim"
-lint = "clippy --profile fast -p sim -p app --all-targets --features app/dev"
+ftest-all = "test --profile fast --workspace --exclude app"
+lint = "clippy --profile fast -p sim-core -p sim -p sim-lore -p rules -p app --all-targets --features app/dev"
 # API docs for all crates, private items included (it is an app, not a
 # library). scripts/docs.ps1 builds these together with the mdBook.
-docs = "doc --profile fast --no-deps --document-private-items -p sim -p rules -p app --features app/dev"
+docs = "doc --profile fast --no-deps --document-private-items -p sim-core -p sim -p sim-lore -p rules -p app --features app/dev"

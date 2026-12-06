@@ -1,0 +1,721 @@
+//! Visual effects: the atmosphere shell and the globe material (wind and
+//! current streaks are in `flow.rs`).
+
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::shader::ShaderRef;
+
+use crate::Sun;
+use crate::render::globe::Globe;
+
+// ---------------------------------------------------------------- shaders
+
+/// Shaders that share `noise.wgsl`. Plain WGSL assets get no `#import`
+/// processing in Bevy 0.20, so the noise source is prepended here and the
+/// result registered under a fixed handle. (Built in: edit, then rebuild.)
+pub const GLOBE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("5b0c4f4e-6c3e-4a8e-9a57-2f1e0d6c9b11");
+/// The globe's vertex shader (WESL, so it can import Bevy's mesh and view
+/// functions).
+pub const GLOBE_VERTEX_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("2e7d4b61-93a0-4c55-8f1d-6b0a9e3c7f42");
+/// The atmosphere shader needs no noise; it is built in the same way so the
+/// binary has no files to find at run time.
+pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("c3e91f27-4b5d-4a08-8f6e-1d2b7a9c5e33");
+const NOISE_WGSL: &str = include_str!("../../assets/shaders/noise.wgsl");
+/// The air's scattering, shared by the sky and the ground's haze.
+const AIR_WGSL: &str = include_str!("../../assets/shaders/air.wgsl");
+/// The shared lighting model (docs/globe-surface-texture.md §4).
+const BRDF_WGSL: &str = include_str!("../../assets/shaders/brdf.wgsl");
+
+/// globe.wgsl with the shared sources it uses prepended, as registered.
+/// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
+/// outside the bench, where the branches they guard fold away).
+fn globe_wgsl(ablate: crate::dev::bench::Ablate) -> String {
+    // Sky table layout and air constants (`skylut.rs`) must precede `air.wgsl`;
+    // shared structs/bindings/mineral/wave/rim constants come from `shader_defs.rs`
+    // and noise tables from `sim::detail`.
+    format!(
+        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}",
+        sim::detail::wgsl_consts(),
+        crate::render::skylut::wgsl_consts(),
+        crate::render::noisetex::life_wgsl_consts(),
+        crate::render::shore::wgsl_consts(),
+        crate::render::shader_defs::globe_fragment_header(),
+        ablate.wgsl_consts(),
+        include_str!("../../assets/shaders/globe.wgsl"),
+    )
+}
+
+/// globe_vertex.wesl with the shared vertex header (`shader_defs` + `shore`) put in.
+fn globe_vertex_wesl() -> String {
+    let src = include_str!("../../assets/shaders/globe_vertex.wesl");
+    assert!(src.contains("// @globe-vertex-header"), "globe_vertex.wesl lost its header marker");
+    src.replace("// @globe-vertex-header", &crate::render::shader_defs::globe_vertex_header())
+}
+
+/// The globe's fragment shader (globe, near field and patch overlay), with
+/// the bench's switches as given; `bench.rs` re-registers it per view.
+pub(crate) fn globe_shader(ablate: crate::dev::bench::Ablate) -> bevy::shader::Shader {
+    bevy::shader::Shader::from_wgsl(globe_wgsl(ablate), "shaders/globe.wgsl")
+}
+
+/// atmosphere.wgsl with sky/air constants (`skylut.rs`) and `air.wgsl` prepended, as registered.
+fn atmosphere_wgsl() -> String {
+    format!(
+        "{}\n{AIR_WGSL}\n{}",
+        crate::render::skylut::wgsl_consts(),
+        include_str!("../../assets/shaders/atmosphere.wgsl"),
+    )
+}
+
+pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
+    let _ = shaders.insert(&GLOBE_SHADER, globe_shader(crate::dev::bench::Ablate::Nothing));
+    let _ = shaders.insert(
+        &GLOBE_VERTEX_SHADER,
+        bevy::shader::Shader::from_wesl(globe_vertex_wesl(), "shaders/globe_vertex.wesl"),
+    );
+    let _ = shaders.insert(&ATMOSPHERE_SHADER, bevy::shader::Shader::from_wgsl(atmosphere_wgsl(), "shaders/atmosphere.wgsl"));
+}
+
+#[cfg(test)]
+mod shader_tests {
+    use bevy::prelude::{UVec4, Vec4};
+    use bevy::render::render_resource::ShaderSize;
+
+    /// Parses and validates a WGSL shader as Bevy would, so a mistake fails
+    /// here instead of as a pink globe or a panic at run time.
+    fn validate(name: &str, src: &str) -> naga::Module {
+        let module = naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("{name}: parse error\n{}", e.emit_to_string(src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: validation error\n{}", e.emit_to_string(src)));
+        module
+    }
+
+    /// Preprocess WESL `@if(FLAG)` directives and stub `bevy_pbr::*` imports
+    /// so `globe_vertex.wesl` can be validated by `naga` across shader variants.
+    fn preprocess_wesl(src: &str, defs: &[&str]) -> String {
+        let stubs = "\
+fn mesh_functions_get_world_from_local(instance_index: u32) -> mat4x4<f32> {
+    let s = f32(instance_index) * 0.0;
+    return mat4x4<f32>(
+        vec4<f32>(1.0 + s, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0, 1.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 1.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 1.0),
+    );
+}
+fn mesh_functions_mesh_position_local_to_world(world_from_local: mat4x4<f32>, pos: vec4<f32>) -> vec4<f32> {
+    return world_from_local * pos;
+}
+fn mesh_functions_mesh_normal_local_to_world(normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
+    return normal + vec3<f32>(f32(instance_index) * 0.0);
+}
+fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
+    return vec4<f32>(pos, 1.0);
+}
+";
+        let mut cleaned = String::from(stubs);
+        for line in src.lines() {
+            if line.trim_start().starts_with("import bevy_pbr::") {
+                continue;
+            }
+            cleaned.push_str(&line.replace("mesh_functions::", "mesh_functions_"));
+            cleaned.push('\n');
+        }
+        let bytes = cleaned.as_bytes();
+        let mut out = String::with_capacity(cleaned.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if cleaned[i..].starts_with("@if(") {
+                let start = i + 4;
+                let end = cleaned[start..].find(')').expect("unclosed @if(") + start;
+                let flag = cleaned[start..end].trim();
+                i = end + 1;
+                if defs.contains(&flag) {
+                    continue;
+                }
+                // Skip whitespace and line comments before the guarded item.
+                while i < bytes.len() {
+                    if bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    } else if cleaned[i..].starts_with("//") {
+                        i += cleaned[i..].find('\n').map_or(bytes.len() - i, |n| n + 1);
+                    } else {
+                        break;
+                    }
+                }
+                // Skip any attributes attached to the guarded item (@group, @binding, @location, ...).
+                while i < bytes.len() && bytes[i] == b'@' {
+                    i += 1;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    if i < bytes.len() && bytes[i] == b'(' {
+                        let mut p = 0usize;
+                        while i < bytes.len() {
+                            match bytes[i] {
+                                b'(' => p += 1,
+                                b')' => {
+                                    p -= 1;
+                                    if p == 0 {
+                                        i += 1;
+                                        break;
+                                    }
+                                }
+                                _ => {}
+                            }
+                            i += 1;
+                        }
+                    }
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                }
+                // Skip the guarded block, top-level declaration, or struct field.
+                let rest = &cleaned[i..];
+                if rest.starts_with('{') || rest.starts_with("fn ") || rest.starts_with("struct ") {
+                    let mut depth = 0usize;
+                    let mut entered = false;
+                    while i < bytes.len() {
+                        match bytes[i] {
+                            b'{' => {
+                                depth += 1;
+                                entered = true;
+                            }
+                            b'}' => {
+                                depth -= 1;
+                                if entered && depth == 0 {
+                                    i += 1;
+                                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                                        i += 1;
+                                    }
+                                    if i < bytes.len() && bytes[i] == b';' {
+                                        i += 1;
+                                    }
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                } else if rest.starts_with("var") {
+                    while i < bytes.len() && bytes[i] != b';' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                } else {
+                    // Struct field ending with ','.
+                    let mut angle = 0usize;
+                    let mut paren = 0usize;
+                    while i < bytes.len() {
+                        match bytes[i] {
+                            b'<' => angle += 1,
+                            b'>' => angle = angle.saturating_sub(1),
+                            b'(' => paren += 1,
+                            b')' => paren = paren.saturating_sub(1),
+                            b',' if angle == 0 && paren == 0 => {
+                                i += 1;
+                                break;
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                }
+            } else {
+                let ch = cleaned[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn globe_shader_validates() {
+        // Every bench ablation too (bench.rs), so a bench run can't meet a
+        // shader that fails to build.
+        for a in crate::dev::bench::Ablate::ALL {
+            validate(&format!("globe.wgsl ({a:?})"), &super::globe_wgsl(a));
+        }
+    }
+
+    #[test]
+    fn globe_vertex_wesl_validates_all_variants() {
+        let src = super::globe_vertex_wesl();
+        for (label, defs) in [
+            ("globe_vertex.wesl (default)", &[][..]),
+            ("globe_vertex.wesl (NEAR_FIELD)", &["NEAR_FIELD"][..]),
+            ("globe_vertex.wesl (PATCH_OVERLAY)", &["PATCH_OVERLAY"][..]),
+        ] {
+            let wgsl = preprocess_wesl(&src, defs);
+            validate(label, &wgsl);
+        }
+    }
+
+    #[test]
+    fn globe_uniform_matches_wgsl_layout() {
+        use bevy::render::render_resource::encase::UniformBuffer;
+
+        let module = validate("globe.wgsl", &super::globe_wgsl(crate::dev::bench::Ablate::Nothing));
+        let (members, span) = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match (&ty.name, &ty.inner) {
+                (Some(name), naga::TypeInner::Struct { members, span }) if name == "Globe" => Some((members, *span)),
+                _ => None,
+            })
+            .expect("struct Globe in globe.wgsl");
+
+        assert_eq!(
+            span as usize,
+            std::mem::size_of::<super::GlobeUniform>(),
+            "WGSL struct Globe span differs from Rust GlobeUniform size",
+        );
+        assert_eq!(
+            span as u64,
+            super::GlobeUniform::SHADER_SIZE.get(),
+            "WGSL struct Globe span differs from ShaderSize",
+        );
+
+        // Write a sentinel GlobeUniform through Bevy's encase UniformBuffer
+        // and verify every WGSL member name and byte offset matches what the
+        // GPU actually receives.
+        let sentinel = super::GlobeUniform {
+            sun: Vec4::splat(1.0),
+            camera: Vec4::splat(2.0),
+            params: Vec4::splat(3.0),
+            detail: Vec4::splat(4.0),
+            slots: UVec4::splat(5),
+            weights: Vec4::splat(6.0),
+            relief: Vec4::splat(7.0),
+            cells: UVec4::splat(8),
+            impacts: [Vec4::splat(9.0); super::IMPACT_SLOTS],
+            impact_info: [Vec4::splat(10.0); super::IMPACT_SLOTS],
+            cursor: Vec4::splat(11.0),
+            cursor_params: Vec4::splat(12.0),
+            focus: Vec4::splat(13.0),
+            near: Vec4::splat(14.0),
+            near_box: Vec4::splat(15.0),
+            air: Vec4::splat(16.0),
+            air_color: Vec4::splat(17.0),
+        };
+        let mut buf = UniformBuffer::new(Vec::<u8>::new());
+        buf.write(&sentinel).expect("encode GlobeUniform");
+        let bytes = buf.into_inner();
+        assert_eq!(bytes.len(), span as usize, "encoded UniformBuffer size differs from WGSL struct Globe");
+
+        let expected: &[(&str, [u8; 4])] = &[
+            ("sun", 1.0f32.to_le_bytes()),
+            ("camera", 2.0f32.to_le_bytes()),
+            ("params", 3.0f32.to_le_bytes()),
+            ("detail", 4.0f32.to_le_bytes()),
+            ("slots", 5u32.to_le_bytes()),
+            ("weights", 6.0f32.to_le_bytes()),
+            ("relief", 7.0f32.to_le_bytes()),
+            ("cells", 8u32.to_le_bytes()),
+            ("impacts", 9.0f32.to_le_bytes()),
+            ("impact_info", 10.0f32.to_le_bytes()),
+            ("cursor", 11.0f32.to_le_bytes()),
+            ("cursor_params", 12.0f32.to_le_bytes()),
+            ("focus", 13.0f32.to_le_bytes()),
+            ("near", 14.0f32.to_le_bytes()),
+            ("near_box", 15.0f32.to_le_bytes()),
+            ("air", 16.0f32.to_le_bytes()),
+            ("air_color", 17.0f32.to_le_bytes()),
+        ];
+        assert_eq!(members.len(), expected.len(), "field count mismatch");
+        for (m, &(name, tag)) in members.iter().zip(expected) {
+            assert_eq!(m.name.as_deref(), Some(name), "field name mismatch");
+            let off = m.offset as usize;
+            assert_eq!(&bytes[off..off + 4], &tag, "field {name} at offset {off} mismatch");
+        }
+    }
+
+    #[test]
+    fn globe_vertex_has_the_coast_constants() {
+        let src = super::globe_vertex_wesl();
+        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "OVERLAY_INNER"] {
+            assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
+        }
+    }
+
+    /// Single-source constants from `sim::detail` and `shader_defs` appear once
+    /// in the assembled shaders, with no hand-synced copies left in `.wgsl`.
+    #[test]
+    fn globe_has_the_detail_constants_once() {
+        let src = super::globe_wgsl(crate::dev::bench::Ablate::Nothing);
+        let generated = sim::detail::wgsl_consts();
+        let names: Vec<&str> = generated
+            .lines()
+            .filter_map(|l| l.strip_prefix("const "))
+            .map(|l| l.split(':').next().unwrap())
+            .collect();
+        assert!(names.len() > 20, "{names:?}");
+        for name in names {
+            assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
+        }
+        for name in [
+            "AIR_SUN",
+            "WAVE_TILE_WAVES",
+            "WAVE_LOOP_CYCLES",
+            "OVERLAY_INNER",
+            "OVERLAY_OUTER",
+            "PATCH_HOLE",
+            "RIM_FLAT",
+            "IMPACT_SLOTS",
+            "COL_QUARTZ",
+            "COL_FELDSPAR",
+            "COL_CLAY",
+            "COL_CARBONATE",
+            "COL_MAFIC",
+            "COL_EVAPORITE",
+        ] {
+            assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn atmosphere_shader_validates() {
+        let src = super::atmosphere_wgsl();
+        assert_eq!(src.matches("const AIR_SUN:").count(), 1);
+        validate("atmosphere.wgsl", &src);
+    }
+
+    /// The sky table's layout and Mie constants come from `skylut` only:
+    /// each appears once in both the globe and atmosphere shaders.
+    #[test]
+    fn shaders_have_the_sky_constants_once() {
+        let generated = crate::render::skylut::wgsl_consts();
+        let names: Vec<&str> = generated
+            .lines()
+            .filter_map(|l| l.strip_prefix("const "))
+            .map(|l| l.split(':').next().unwrap())
+            .collect();
+        assert!(names.len() >= 10, "{names:?}");
+        for (label, src) in [("globe.wgsl", super::globe_wgsl(crate::dev::bench::Ablate::Nothing)), ("atmosphere.wgsl", super::atmosphere_wgsl())] {
+            for name in &names {
+                assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{label}: {name}");
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------- atmosphere
+
+#[derive(Clone, Debug, ShaderType)]
+pub struct AtmosphereUniform {
+    pub color: Vec4,
+    /// Camera position; w = shell radius.
+    pub camera: Vec4,
+    /// x strength, y limb sharpness, z sun-side bias, w twilight strength.
+    pub params: Vec4,
+    /// Toward the sun; w = haze scale height (planet radii).
+    pub sun: Vec4,
+}
+
+/// Radius of the atmosphere shell, planet radii. The haze fades out well
+/// inside it.
+const SHELL_RADIUS: f32 = 1.06;
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct AtmosphereMaterial {
+    #[uniform(0)]
+    pub data: AtmosphereUniform,
+    /// The sky and multiple-scattering table (`skylut.rs`), bound at the
+    /// same slots as `GlobeMaterial` so `air.wgsl` shares one lookup.
+    #[texture(11, dimension = "3d")]
+    #[sampler(12)]
+    pub sky: Handle<Image>,
+}
+
+impl Material for AtmosphereMaterial {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Handle(ATMOSPHERE_SHADER)
+    }
+    // Scattered light adds; alpha is the air's dimming of what lies behind.
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+    // Both faces: from inside the shell (below ~380 km) only its back faces
+    // face the camera, and with them culled the sky was black space even at
+    // ground level by day. The shader keeps the front faces from outside
+    // and the back faces from inside, so each pixel gets its air once.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+#[derive(Resource)]
+pub struct AtmosphereShell {
+    pub material: Handle<AtmosphereMaterial>,
+    /// Surface pressure, bar (set from each sim frame).
+    pub pressure_bar: f32,
+    /// A real sun: dark night side and a twilight band at the terminator.
+    pub day_night: bool,
+    /// Dust in the air column, g/m² (set from each sim frame).
+    pub dust_g_m2: f32,
+}
+
+pub fn spawn_atmosphere(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<AtmosphereMaterial>>,
+) {
+    let material = materials.add(AtmosphereMaterial {
+        data: AtmosphereUniform {
+            color: Vec4::new(0.35, 0.6, 1.0, 1.0),
+            camera: Vec4::ZERO,
+            params: Vec4::new(1.0, 5.0, 0.7, 0.0),
+            sun: Vec4::new(1.0, 1.0, 1.0, 0.0),
+        },
+        sky: crate::render::skylut::SKY_TABLE,
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(5).expect("icosphere"))),
+        MeshMaterial3d(material.clone()),
+        Transform::from_scale(Vec3::splat(SHELL_RADIUS)),
+        crate::input::mapview::HideOnMap,
+    ));
+    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true, dust_g_m2: 0.0 });
+}
+
+/// Optical depth per g/m² of dust in the column (mass extinction of mineral
+/// dust, ~0.6 m²/g).
+const DUST_DEPTH_PER_G_M2: f32 = 0.6;
+
+pub fn update_atmosphere(
+    shell: Res<AtmosphereShell>,
+    mut materials: ResMut<Assets<AtmosphereMaterial>>,
+    mut globes: ResMut<Assets<GlobeMaterial>>,
+    camera: Query<&Transform, With<Camera3d>>,
+    sun: Query<&Transform, With<Sun>>,
+) {
+    let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
+    if let Some(mut m) = materials.get_mut(&shell.material) {
+        m.data.camera = cam.translation.extend(SHELL_RADIUS);
+        // Glow scales with the column of air: thin air barely shows, thick
+        // air shows a taller haze (exaggerated so it reads at globe scale).
+        let thickness = shell.pressure_bar.max(0.0).sqrt().min(4.0);
+        let height = (0.009 * (1.0 + 0.35 * shell.pressure_bar.max(1e-3).ln())).clamp(0.003, 0.018);
+        m.data.sun = sun.translation.normalize_or_zero().extend(height);
+        m.data.params.x = 0.9 * thickness;
+        // With a real sun the night limb goes dark and twilight glows along
+        // the terminator; thicker air scatters a broader, brighter band.
+        m.data.params.z = if shell.day_night { 1.0 } else { 0.7 };
+        m.data.params.w = if shell.day_night { 0.3 * thickness } else { 0.0 };
+        // Dust thickens the haze and tints it ochre (air.wgsl).
+        m.data.params.y = (DUST_DEPTH_PER_G_M2 * shell.dust_g_m2.max(0.0)).min(4.0);
+        // The ground's haze uses the same air.
+        let air = Vec4::new(m.data.params.x, m.data.params.y, height, SHELL_RADIUS);
+        let color = m.data.color.truncate().extend(m.data.params.w);
+        for (_, g) in globes.iter_mut() {
+            if g.data.air != air || g.data.air_color != color {
+                g.data.air = air;
+                g.data.air_color = color;
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------- globe
+
+#[derive(Clone, Debug, ShaderType)]
+pub struct GlobeUniform {
+    /// Toward the sun; w = sun intensity.
+    pub sun: Vec4,
+    /// Camera position; w = ambient light.
+    pub camera: Vec4,
+    /// x terrain layer, y bump strength, z colour detail, w noise seed.
+    pub params: Vec4,
+    /// x simulation cell spacing (planet radii), y glow brightness, z 1 with
+    /// a real sun (glow shows on the night side), w sub-cell detail's share
+    /// of the relief scale (`camera::detail_share`).
+    pub detail: Vec4,
+    /// Keyframe slots j − 2 … j + 1 in the cell buffer, and their weights
+    /// (see `smooth.rs`).
+    pub slots: UVec4,
+    pub weights: Vec4,
+    /// x relief scale, radii per metre; y 0 globe … 1 flat map; z map relief
+    /// (1 raised … 0 flat, Shift+M); w this
+    /// copy's offset on the map, radians (0, or ±2π for the copies that let
+    /// the map scroll endlessly; see `mapview.rs`).
+    pub relief: Vec4,
+    /// x cells per keyframe slot.
+    pub cells: UVec4,
+    /// Player effects (see `interact.rs`): xyz direction (Bevy), w seconds
+    /// since it landed (negative while the bolide falls; far negative =
+    /// unused slot).
+    pub impacts: [Vec4; IMPACT_SLOTS],
+    /// Per effect: x size (planet radii), y 1 for a comet, z 1 for a plume.
+    pub impact_info: [Vec4; IMPACT_SLOTS],
+    /// Brush ring: xyz direction, w radius (planet radii; 0 hidden).
+    pub cursor: Vec4,
+    /// x ring opacity, y +1 raising / −1 lowering / 0 idle, z app time (s),
+    /// w ring colour (0 plain, 1 cull, 2 carry, 3 fire).
+    pub cursor_params: Vec4,
+    /// The focus patch's square: xyz centre direction (Bevy), w half its
+    /// width in radians (0 = none; `patchview.rs`). The globe doesn't draw
+    /// there.
+    pub focus: Vec4,
+    /// The near-field terrain's square, as `focus` (`nearfield.rs`); zero
+    /// in the near-field's own copy, which draws there.
+    pub near: Vec4,
+    /// The near field's square on its anchor's tangent plane: xy centre, z
+    /// half width (gnomonic units); `near` xyz is the anchor.
+    pub near_box: Vec4,
+    /// The air, for haze over the ground (air.wgsl): x column strength, y
+    /// dust optical depth, z scale height (radii), w shell radius (0 = no
+    /// haze). Set with the sky's (`update_atmosphere`).
+    pub air: Vec4,
+    /// Rayleigh colour (rgb), w twilight strength.
+    pub air_color: Vec4,
+}
+
+pub use crate::render::shader_defs::IMPACT_SLOTS;
+
+/// The planet surface: simulation colours plus per-pixel fractal detail.
+/// Vertices come from per-cell keyframe data in `cells` (see
+/// `globe_vertex.wesl`).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct GlobeMaterial {
+    #[uniform(0)]
+    pub data: GlobeUniform,
+    #[storage(1, read_only)]
+    pub cells: Handle<bevy::render::storage::ShaderBuffer>,
+    /// The baked noise (`noisetex.rs`), read by globe.wgsl's `tnoise`.
+    #[texture(3, dimension = "3d")]
+    #[sampler(4)]
+    pub noise: Handle<Image>,
+    /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
+    /// `fbm_looks` (mottle and snow line in one octave loop).
+    #[texture(10, dimension = "3d")]
+    pub noise4: Handle<Image>,
+    /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
+    #[texture(5, dimension = "3d")]
+    #[sampler(6)]
+    pub waves: Handle<Image>,
+    /// The sky seen from the ground (`skylut.rs`): ambient light and the
+    /// sea's reflection.
+    #[texture(11, dimension = "3d")]
+    #[sampler(12)]
+    pub sky: Handle<Image>,
+    /// The baked life tiles (`noisetex.rs`): bloom swirls and tree crowns.
+    #[texture(13)]
+    #[sampler(14)]
+    pub life: Handle<Image>,
+}
+
+impl GlobeMaterial {
+    /// `map_offset`: where this copy sits on the flat map, radians.
+    pub fn new(cells: Handle<bevy::render::storage::ShaderBuffer>, map_offset: f32) -> Self {
+        GlobeMaterial {
+            data: GlobeUniform {
+                sun: Vec4::new(1.0, 0.0, 0.0, 3.0),
+                camera: Vec4::ZERO,
+                params: Vec4::new(1.0, 1.0, 1.0, 0.0),
+                detail: Vec4::new(0.0175, 0.0, 0.0, 0.0),
+                slots: UVec4::ZERO,
+                weights: Vec4::ZERO,
+                relief: Vec4::new(0.0, 0.0, 0.0, map_offset),
+                cells: UVec4::ZERO,
+                impacts: [Vec4::new(0.0, 1.0, 0.0, -1.0e4); IMPACT_SLOTS],
+                impact_info: [Vec4::ZERO; IMPACT_SLOTS],
+                cursor: Vec4::ZERO,
+                cursor_params: Vec4::ZERO,
+                focus: Vec4::ZERO,
+                near: Vec4::ZERO,
+                near_box: Vec4::ZERO,
+                air: Vec4::ZERO,
+                air_color: Vec4::ZERO,
+            },
+            noise: crate::render::noisetex::NOISE_TEXTURE,
+            noise4: crate::render::noisetex::NOISE4_TEXTURE,
+            waves: crate::render::noisetex::WAVE_TEXTURE,
+            sky: crate::render::skylut::SKY_TABLE,
+            life: crate::render::noisetex::LIFE_TEXTURE,
+            cells,
+        }
+    }
+}
+
+impl Material for GlobeMaterial {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Handle(GLOBE_VERTEX_SHADER)
+    }
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Handle(GLOBE_SHADER)
+    }
+    // The depth prepass and shadow pass would draw the static mesh with
+    // Bevy's own vertex shader (a bare sphere); the globe needs neither.
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            crate::render::globe::ATTRIBUTE_CELLS.at_shader_location(1),
+            crate::render::globe::ATTRIBUTE_CELL_WEIGHTS.at_shader_location(2),
+            crate::render::globe::ATTRIBUTE_LON_SHIFT.at_shader_location(3),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex];
+        Ok(())
+    }
+}
+
+pub fn update_globe_material(
+    mut materials: ResMut<Assets<GlobeMaterial>>,
+    camera: Query<&Transform, With<Camera3d>>,
+    sun: Query<&Transform, With<Sun>>,
+    day: Res<crate::input::camera::DayNight>,
+    latest: Res<crate::ui::Latest>,
+    globe: Option<Res<Globe>>,
+    map: Res<crate::input::mapview::MapView>,
+    orbit: Res<crate::input::camera::Orbit>,
+) {
+    let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
+    let ambient = if day.on { 0.025 } else { crate::input::camera::lit_ambient(&orbit) };
+    let share = globe.as_ref().map_or(1.0, |g| crate::input::camera::detail_share(g.shown_exaggeration, &orbit));
+    let spacing = globe.as_ref().map(|g| g.topology.mean_spacing() as f32);
+    let terrain = latest.0.as_ref().is_none_or(|f| f.layer.is_terrain_like());
+    for (_, m) in materials.iter_mut() {
+        m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
+        m.data.camera = cam.translation.extend(ambient);
+        // w: sub-cell detail's share of the relief scale (camera.rs).
+        m.data.detail.w = share;
+        m.data.params.x = if terrain { 1.0 } else { 0.0 };
+        // Volcanic glow: brightness (above 1 so the hottest spots bloom),
+        // and whether there is a real night side to show it on.
+        m.data.detail.y = 3.0;
+        m.data.detail.z = if day.on { 1.0 } else { 0.0 };
+        if let Some(s) = spacing {
+            m.data.detail.x = s;
+        }
+        if let Some(g) = &globe {
+            let b = &g.blend;
+            m.data.slots = UVec4::from_array(b.slots);
+            m.data.weights = Vec4::from_array(b.weights);
+            m.data.cells = UVec4::new(b.n_cells, 0, 0, 0);
+            // w is the map copy's offset, fixed per material (see main.rs).
+            m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, map.t, map.relief_t, m.data.relief.w);
+        }
+    }
+}

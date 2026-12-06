@@ -1,6 +1,6 @@
 # Crate split and build times
 
-> **Now (2026-12-05):** Partly done: the cache decisions are built. The first split, codegen units and remote builds are open. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-06, `arch-cleanup`):** Partly done: the cache decisions and the first two crate splits (`crates/sim-lore`, 5.6k lines; `crates/sim-core`, 1.9k lines after breaking `climate` ↔ `units`) are built. Later splits (`sim-life`, `sim-surface`, `sim-physics`), 256 codegen units and remote builds remain open. See the [roadmap](roadmap.md) for order and open decisions.
 
 Decisions from 2026-12-04 on build times, caching and remote builds, and
 the standing plan to split the workspace into more crates.
@@ -105,22 +105,21 @@ Foundation, used almost everywhere, changes rarely: `dmath`, `mesh`, `rng`,
 Cycles that block a clean layering:
 
 - `evolution` ↔ `names` ↔ `traits` (with `milestones`, `biospheres`)
-- `climate` ↔ `units`
+- ~~`climate` ↔ `units`~~ *(broken on `arch-cleanup`: `SECONDS_PER_YEAR` moved to `units`)*
 - `world` → `ground` → `patch` → `world`, with `landforms` in the loop
 
-Leaves (nothing else in `sim` uses them): `fieldguide`, `encyclopedia`
-(used only by `fieldguide`), `look` (only `fieldguide` and `stand`),
-`stand`, `chronicle`, `plate`, `forecast`, `snapshot`, `bench`.
+Leaves (nothing else in `sim` uses them): `snapshot`, `bench`. (`fieldguide`,
+`encyclopedia`, `look`, `stand`, `chronicle`, `plate`, `forecast` moved into
+`crates/sim-lore` on `arch-cleanup`.)
 
 ## Candidate splits, in rough order
 
-1. **`sim-lore`**: `fieldguide`, `encyclopedia`, `look`, `stand`,
-   `chronicle`, `forecast` (about 2.9k lines). Wording and presentation of
-   life and history; edited often; nothing in `sim` depends on it. The
-   cheapest first split, and the one that helps text edits most.
-2. **`sim-core`**: `dmath`, `mesh`, `rng`, `noise`, `palette`, and `units`
-   once its cycle with `climate` is broken. Makes the foundation explicit;
-   small build gain on its own.
+1. **`sim-lore`** *(done on `arch-cleanup`)*: `fieldguide`, `encyclopedia`,
+   `look`, `stand`, `chronicle`, `plate`, `forecast` (~5.6k lines, ~18% of
+   `sim`), exposed via extension traits (`sim_lore::prelude::*`).
+2. **`sim-core`** *(done on `arch-cleanup`)*: `dmath`, `mesh`, `rng`,
+   `noise`, `palette`, and `units` (~1.9k lines, re-exported by `sim`).
+   Foundation is now explicit with its own `clippy.toml` determinism guards.
 3. **Life** (`evolution`, `traits`, `names`, `milestones`, `biospheres`,
    `game`), after the `evolution`/`names`/`traits` cycle becomes one-way.
 4. **Surface** (`patch`, `ground`, `landforms`), after `patch` stops

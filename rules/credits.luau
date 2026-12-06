@@ -24,7 +24,7 @@ rules.income = function(w)
 	return base * landed + 50 * w.tool_users
 end
 
--- One-off rewards by milestone key (crates/sim/src/milestones.rs).
+-- One-off rewards by milestone key (crates/sim/data/milestones.toml).
 local bonuses = {
 	first_life = 0,
 	photosynthesis = 40,
@@ -50,6 +50,8 @@ local bonuses = {
 	metal = 400,
 	writing = 500,
 }
+
+rules.bonuses = bonuses
 
 -- m = { slug, myr }
 rules.bonus = function(m)

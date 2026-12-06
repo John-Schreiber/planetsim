@@ -15,13 +15,15 @@ fn branch(hidden: u64) -> World {
 /// minute), so outside release builds it runs only when one of these differs
 /// from HEAD.
 const PLATE_FILES: &[&str] = &[
-    "src/tectonics.rs",
-    "src/world.rs",
-    "src/mesh.rs",
-    "src/dmath.rs",
-    "src/rng.rs",
+    "src/tectonics",
+    "src/world",
+    "../sim-core/src/mesh.rs",
+    "../sim-core/src/dmath.rs",
+    "../sim-core/src/rng.rs",
     "src/erosion.rs",
     "src/knobs.rs",
+    "data/knobs",
+    "build.rs",
     "tests/predictable_plates.rs",
 ];
 
