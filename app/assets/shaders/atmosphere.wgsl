@@ -62,20 +62,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     if (span.x > span.y || span.y < 0.0) {
         discard;
     }
-    // Rays that clearly hit the planet are the ground's. Rays that only
-    // graze the unit sphere still draw, stopping at it: the globe and near
-    // field are faceted, so a silhouette edge is a chord inside the sphere,
-    // and a hard test left a sliver where neither drew (dashes along the
-    // horizon, DESIGN item 24). Where real ground is in front, the depth
-    // test hides this.
-    let core = air_sphere(cam, ray, 1.0 - LIMB_SLACK);
-    if (core.x <= core.y && core.y > 0.0) {
-        discard;
+    // From outside the shell (front faces), rays that clearly hit the planet
+    // are the ground's (so haze isn't counted twice), while grazing rays
+    // within LIMB_SLACK still draw to fill faceted chord-sag slivers
+    // (DESIGN 24). From inside the shell (back faces behind the planet), the
+    // hardware depth test already hides this behind all opaque ground, so
+    // skipping the core discard lets horizon haze fill any grazing terrain
+    // gap (DESIGN 24's dark wedge in dusk-land-lowest) instead of leaving
+    // black space.
+    if (front) {
+        let core = air_sphere(cam, ray, 1.0 - LIMB_SLACK);
+        if (core.x <= core.y && core.y > 0.0) {
+            discard;
+        }
     }
     let ground = air_sphere(cam, ray, 1.0);
     let t0 = max(span.x, 0.0);
     var t1 = span.y;
-    if (ground.x <= ground.y && ground.x > 0.0) {
+    let hits_ground = ground.x <= ground.y && ground.x > 0.0;
+    if (hits_ground) {
         t1 = min(t1, ground.x);
     }
     if (t1 <= t0) {
@@ -95,5 +100,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     // stars are gone.
     let sky = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     a = max(a, smoothstep(0.02, 0.25, sky));
+    // Below the horizon from inside the shell (a grazing terrain gap), keep
+    // alpha opaque so background stars never poke through the planet.
+    if (!front && hits_ground) {
+        a = 1.0;
+    }
     return vec4<f32>(rgb, clamp(a, 0.0, 1.0));
 }
