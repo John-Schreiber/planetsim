@@ -12,7 +12,7 @@ Branch: `softer-light` (2026-12-05)
 - **Two-lobe Mie phase function** (`air_phase_m`, constants injected from `skylut::wgsl_consts()`): blends a fine-aerosol forward peak (`MIE_G_CORE = 0.76`) with a broader aureole lobe (`MIE_G_WIDE = 0.42`) as dust increases (`0.12 -> 0.48`), conserving integral $= 1$ over the sphere.
 - **Fast GPU multiple-scattering integration** (`air_scatter` in `air.wgsl`): exploits the single-scale-height atmosphere's altitude-independent single-scattering albedo $\omega_0 = (\beta_R + \beta_M) / (\beta_R + \text{ext}_M)$ to integrate multiple scattering analytically outside the march loop: $\omega_0 (1 - T_{\text{total}}) \Psi_{ms}(p_{\text{eff}})$ at the density-weighted ray midpoint `p_eff`. This eliminates per-step `sky_ms` texture fetches and double `exp()` calls inside the loop (saving ~1.5 ms at 4K vs per-step integration).
 - **Zero night leakage**: lowered `EL_MIN_DEG` from `-15°` to `-22°` (below the `1.06` shell's `-19.4°` horizon dip) and kept row 0 at exact zero, verified by unit tests and `day-globe` night-side luminance.
-- **One source of truth**: all sky-table layout and Mie phase constants live in `skylut.rs`, are emitted by `skylut::wgsl_consts()`, and are checked by `effects::shader_tests::shaders_have_the_sky_constants_once` in both `globe.wgsl` and `atmosphere.wgsl`.
+- **One source of truth**: all sky-table layout, Mie phase, and air optical constants (`AIR_H_MIN`, `AIR_RAYLEIGH_TAU`, `AIR_HAZE_TAU`, `AIR_HAZE_EXT`, `AIR_DUST_SCAT`, `AIR_DUST_EXT`, `AIR_ERFCX_K`, `AIR_SUN`) live once in `skylut.rs`, are emitted by `skylut::wgsl_consts()`, and are checked by `effects::shader_tests::shaders_have_the_sky_constants_once` in both `globe.wgsl` and `atmosphere.wgsl`. Shared `air_tint` in `air.wgsl` removes the duplicated sun-scaling/lit-fill/twilight formula between `atmosphere.wgsl` and `globe.wgsl`.
 
 ### 2. Sun-driven ground bounce & haze diffusion (`app/assets/shaders/brdf.wgsl`, `app/assets/shaders/globe.wgsl`)
 
@@ -77,8 +77,23 @@ Note: GPU clock/thermal variance across runs is ~±0.4 ms; moving multiple scatt
 
 ### Tests & lint
 
-- `pwsh -File scripts/cargo-queue.ps1 test --profile fast -p app --features dev`: **39 passed, 0 failed** (including 3 new `skylut` tests, `shaders_have_the_sky_constants_once`, all `globe`/`atmosphere` WGSL validations, and GPU `detail_parity`).
+- `pwsh -File scripts/cargo-queue.ps1 test --profile fast -p app --features dev`: **41 passed, 0 failed** (including `skylut` tests for diffuse fraction, monotonicity with pressure/dust, deep-night zero leakage, extreme dust `2.5..10.0` finiteness, zenith wall symmetry, `no_air_no_sky`, `wgsl_consts_match`, `shaders_have_the_sky_constants_once`, all `globe`/`atmosphere` WGSL validations, and GPU `detail_parity`).
+- `pwsh -File scripts/cargo-queue.ps1 -Brief fast-build`: **clean, 0 warnings**.
 - `pwsh -File scripts/cargo-queue.ps1 -Brief lint`: **0 new warnings** (0 warnings in `skylut.rs`).
+
+## Audit & edge-case polish (f27be14)
+
+- **Unified remaining hand-synced constants**: moved `AIR_H_MIN`, `AIR_RAYLEIGH_TAU` (`0.30`), `AIR_HAZE_TAU` (`0.035`), `AIR_HAZE_EXT` (`1.1`), `AIR_DUST_SCAT` (`[1.0, 0.8, 0.55]`), `AIR_DUST_EXT` (`[1.05, 1.15, 1.35]`), `AIR_ERFCX_K` (`2.911`), and `AIR_SUN` (`9.0`) into `skylut.rs` (`wgsl_consts()`), removing the duplicated copies in `air.wgsl`, `atmosphere.wgsl`, and `globe.wgsl`.
+- **Shared `air_tint` helper (`air.wgsl`)**: deduplicated the `fill + tw + AIR_SUN` radiance-to-RGB conversion between `atmosphere.wgsl` and `globe.wgsl` aerial perspective.
+- **Edge-case hardening**:
+  - Zero `air_color` / `color` division-by-zero guard (`max(..., 1e-6)`) in `air_make` and `air_tint`.
+  - Negative air/dust guards (`max(..., 0.0)`) in `air_make` and `sun_light`; `max(r, 1e-6)` in `air_sun_column`.
+  - Polar/grazing dot-product clamps (`nu`, `su`, `nds` clamped to `[-1, 1]`), `inverseSqrt(max(denom, 1e-10))` in `sky_directional`, and `s + v` / `l + v` zero-length half-vector guards in `globe.wgsl` and `brdf_specular`.
+  - Added unit tests for `column == 0.0` (`no_air_no_sky`), extreme dust (`dust = 2.5, 4.0, 10.0`), and zenith directional irradiance symmetry (`zenith_directional_irradiance_is_symmetric`).
+
+## Ready to merge
+
+Branch `softer-light` is audited, clean, and ready to merge to `master` (not merged yet).
 
 ## What is open
 
