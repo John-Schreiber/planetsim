@@ -178,6 +178,26 @@ hardcode).
 - **Phase 0 (shared noise, twin skeleton):** no frame change. It gives the
   parity harness and the baseline zoom sweep that every later phase is
   measured against.
+
+  > **Built** (branch `lod-phase0`, 2026-12-05; worklog
+  > `worklogs/2026-12-05-lod-phase0.md`): `sim::detail` is the Rust twin
+  > of noise.wgsl and the globe shader's sums (`vnoise`, `gnoise`, the
+  > baked texture's `tnoise`, `fbm_d`/`fbm`, `fbm_recipe`, `fbm_v`,
+  > `coast_fbm`), f32, with a pinned determinism hash. Its constants and
+  > octave tables are the only copy, inserted into the shaders
+  > (`detail::wgsl_consts`); noisetex and shore use the twin instead of
+  > their own copies. The parity harness is an app test,
+  > `detail_parity` (`app/src/parity.rs`; needs a GPU, skips without
+  > one), running the shader's own functions in a compute pass. On an
+  > RTX 3070 the ALU noises agree to ~1e-6 and anything read from the
+  > baked texture to ~3e-3 of its ±1 range (the GPU's sub-texel filter
+  > precision), so the plan's 0.5 m bar holds through the texture only up
+  > to ~110 m of amplitude. **For phase 2:** displaced octaves should use
+  > the ALU `gnoise` (twin-exact to 1e-6) in the vertex shader and keep
+  > the texture for normal-only octaves, and positions should be taken
+  > relative to the tile so the finest octaves don't run out of f32. No
+  > visible change (fast-build screenshots and frame times match master
+  > within run-to-run noise); release baseline sweep in the worklog.
 - **Phase 1 (tiles, today's look):** the globe mesh becomes tiles; the flat
   map keeps `refine.rs`. Saves most of the globe view's triangle overhead
   (5–6 ms opaque, ~4.5 ms of frame at 4K, measured above as an upper bound:

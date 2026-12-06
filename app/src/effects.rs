@@ -31,15 +31,17 @@ const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 /// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
 /// outside the bench, where the branches they guard fold away).
 fn globe_wgsl(ablate: crate::bench::Ablate) -> String {
-    // The sky table's layout (skylut.rs) goes in as constants.
-    format!("{NOISE_WGSL}
+    // The sky table's layout (skylut.rs) and the noise's constants and
+    // octave tables (sim::detail, the shader's Rust twin) go in as constants.
+    format!("{}
+{NOISE_WGSL}
 {BRDF_WGSL}
 {AIR_WGSL}
 {}
 {}
 {}
 {}
-{}", crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), crate::shore::wgsl_consts(), ablate.wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
+{}", sim::detail::wgsl_consts(), crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), crate::shore::wgsl_consts(), ablate.wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
 }
 
 /// globe_vertex.wesl with the coast's constants (`shore`) put in.
@@ -99,6 +101,23 @@ mod shader_tests {
     fn globe_vertex_has_the_coast_constants() {
         let src = super::globe_vertex_wesl();
         for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE"] {
+            assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
+        }
+    }
+
+    /// The noise's constants come from `sim::detail` only: each is defined
+    /// once in the assembled shader, and no shader source keeps its own.
+    #[test]
+    fn globe_has_the_detail_constants_once() {
+        let src = super::globe_wgsl(crate::bench::Ablate::Nothing);
+        let generated = sim::detail::wgsl_consts();
+        let names: Vec<&str> = generated
+            .lines()
+            .filter_map(|l| l.strip_prefix("const "))
+            .map(|l| l.split(':').next().unwrap())
+            .collect();
+        assert!(names.len() > 20, "{names:?}");
+        for name in names {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }
     }

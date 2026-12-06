@@ -1,7 +1,8 @@
 // Shared noise for the globe shaders: gradient (Perlin) noise with analytic
 // derivatives for terrain, and hashed value noise for sparkle and lights.
-// docs/globe-surface-texture.md; crates/sim/examples/noise_eval.rs holds
-// the same gradient noise in Rust (bit-identical hash and gradient set).
+// docs/globe-surface-texture.md. The Rust twin is crates/sim/src/detail.rs
+// (same hash, gradients and f32 arithmetic); the app's `detail_parity`
+// test compares the two on the GPU. Change both together.
 
 fn pcg3(v_in: vec3<u32>) -> vec3<u32> {
     var v = v_in * 1664525u + 1013904223u;
@@ -85,18 +86,10 @@ fn gnoise(p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(v, g);
 }
 
-// Per-octave rotation (orthonormal), so the octaves of a fractal sum don't
-// share lattice axes and line up into streaks.
-const OCTAVE_ROT: mat3x3<f32> = mat3x3<f32>(
-    vec3<f32>(0.00, -0.80, -0.60),
-    vec3<f32>(0.80, 0.36, -0.48),
-    vec3<f32>(0.60, -0.48, 0.64));
-
-// Gradient noise matched to the old value noise's feature size and spread
-// (noise_eval calibration: value features are 1.365× larger, spread 1.49×),
-// so swapping it in changes the texture, not the scale or contrast.
-const GN_FREQ: f32 = 0.733;
-const GN_GAIN: f32 = 1.49;
+// OCTAVE_ROT (the per-octave rotation), GN_FREQ and GN_GAIN (gradient
+// noise matched to the old value noise's feature size and spread) and the
+// fractal sums' octave constants are generated from sim::detail and put in
+// front of this file (effects.rs `globe_wgsl`).
 
 // Cellular (Worley) noise: distances to the nearest and second-nearest
 // jittered feature points, x = F1, y = F2, in lattice units (F2 − F1 is
