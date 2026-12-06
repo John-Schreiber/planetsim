@@ -4,10 +4,14 @@
 //! has 10·4^L + 2 cells: level 7 ≈ 164k (~55 km on Earth), level 8 ≈ 655k.
 
 use crate::dmath::DetMath;
-use std::collections::HashMap;
+use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 pub type V3 = [f64; 3];
+pub type Mat3 = [[f64; 3]; 3];
+
+pub const MAT3_IDENTITY: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 #[inline]
 pub fn dot(a: V3, b: V3) -> f64 {
@@ -16,6 +20,10 @@ pub fn dot(a: V3, b: V3) -> f64 {
 #[inline]
 pub fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+#[inline]
+pub fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 #[inline]
 pub fn sub(a: V3, b: V3) -> V3 {
@@ -36,6 +44,34 @@ pub fn normalize(a: V3) -> V3 {
 #[inline]
 pub fn triple(a: V3, b: V3, c: V3) -> f64 {
     dot(a, cross(b, c))
+}
+/// `v`'s part tangent to the sphere at `p`, normalised (`None` if ~zero).
+#[inline]
+pub fn tangent(p: V3, v: V3) -> Option<V3> {
+    let t = sub(v, scale(p, dot(v, p)));
+    let l = length(t);
+    (l > 1e-12).then(|| scale(t, 1.0 / l))
+}
+#[inline]
+pub fn mat3_apply(m: &Mat3, v: V3) -> V3 {
+    [0, 1, 2].map(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
+}
+#[inline]
+pub fn mat3_apply_t(m: &Mat3, v: V3) -> V3 {
+    [0, 1, 2].map(|c| m[0][c] * v[0] + m[1][c] * v[1] + m[2][c] * v[2])
+}
+pub fn mat3_mul(a: &Mat3, b: &Mat3) -> Mat3 {
+    let mut m = [[0.0; 3]; 3];
+    for (r, row) in m.iter_mut().enumerate() {
+        for (c, v) in row.iter_mut().enumerate() {
+            *v = (0..3).map(|k| a[r][k] * b[k][c]).sum();
+        }
+    }
+    m
+}
+#[inline]
+pub fn mat3_transpose(a: &Mat3) -> Mat3 {
+    [0, 1, 2].map(|r| [0, 1, 2].map(|c| a[c][r]))
 }
 
 /// Unit vector for longitude/latitude in radians (z is the polar axis).
@@ -293,6 +329,127 @@ impl Mesh {
             }
         }
         None
+    }
+
+    /// Average a per-cell field with its neighbors, `passes` times.
+    pub fn smooth(&self, field: &mut Vec<f64>, scratch: &mut Vec<f64>, passes: u32) {
+        scratch.resize(field.len(), 0.0);
+        for _ in 0..passes {
+            let src = &*field;
+            scratch.par_iter_mut().enumerate().for_each(|(i, out)| {
+                let nb = self.neighbors(i);
+                let s: f64 = nb.iter().map(|&j| src[j as usize]).sum();
+                *out = 0.5 * src[i] + 0.5 * s / nb.len() as f64;
+            });
+            std::mem::swap(field, scratch);
+        }
+    }
+
+    /// Cells whose centres are within `cos_r` (cosine of an angle) of `center`,
+    /// breadth first from the nearest cell, sorted.
+    pub fn disc(&self, center: V3, cos_r: f64) -> Vec<usize> {
+        let start = self.nearest_fast(center) as usize;
+        let mut seen = vec![start];
+        let mut set = HashSet::new();
+        set.insert(start);
+        let mut k = 0;
+        while k < seen.len() {
+            let i = seen[k];
+            k += 1;
+            for &j in self.neighbors(i) {
+                let j = j as usize;
+                if dot(self.pos[j], center) >= cos_r && set.insert(j) {
+                    seen.push(j);
+                }
+            }
+        }
+        seen.sort_unstable();
+        seen
+    }
+
+    /// Cells within `max_rings` rings of `seed`, with their ring number, in a fixed
+    /// order (breadth first, neighbours in mesh order).
+    pub fn rings(&self, seed: usize, max_rings: u32) -> Vec<(usize, u32)> {
+        let mut out = vec![(seed, 0)];
+        let mut k = 0;
+        while k < out.len() {
+            let (i, d) = out[k];
+            k += 1;
+            if d == max_rings {
+                continue;
+            }
+            for &j in self.neighbors(i) {
+                let j = j as usize;
+                if !out.iter().any(|&(x, _)| x == j) {
+                    out.push((j, d + 1));
+                }
+            }
+        }
+        out
+    }
+
+    /// Least-squares tangent-plane gradient at cell `i` in `(east, north)`
+    /// coordinates scaled by `radius_m`, plus the RMS difference to neighbors.
+    #[inline]
+    pub fn ls_gradient_with(&self, i: usize, east: V3, north: V3, radius_m: f64, sample: impl Fn(usize) -> f64) -> ([f64; 2], f64) {
+        let si = sample(i);
+        let (mut sxx, mut sxy, mut syy, mut sxh, mut syh, mut ss) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let nb = self.neighbors(i);
+        for &j in nb {
+            let j = j as usize;
+            let d = sub(self.pos[j], self.pos[i]);
+            let (dx, dy) = (dot(d, east) * radius_m, dot(d, north) * radius_m);
+            let dh = sample(j) - si;
+            sxx += dx * dx;
+            sxy += dx * dy;
+            syy += dy * dy;
+            sxh += dx * dh;
+            syh += dy * dh;
+            ss += dh * dh;
+        }
+        let det = sxx * syy - sxy * sxy;
+        let grad = if det.abs() < 1e-12 {
+            [0.0, 0.0]
+        } else {
+            [(syy * sxh - sxy * syh) / det, (sxx * syh - sxy * sxh) / det]
+        };
+        (grad, (ss / nb.len() as f64).sqrt())
+    }
+
+    /// Least-squares tangent-plane gradient of `field` at cell `i` in `(east, north)`
+    /// coordinates scaled by `radius_m`.
+    #[inline]
+    pub fn ls_gradient(&self, i: usize, east: V3, north: V3, radius_m: f64, field: &[f64]) -> [f64; 2] {
+        self.ls_gradient_with(i, east, north, radius_m, |j| field[j]).0
+    }
+
+    /// Per-neighbor least-squares gradient weights at cell `i` in `(east, north)`
+    /// coordinates scaled by `radius_m`: `∇f ≈ Σ w_j (f_j − f_i)`.
+    pub fn ls_gradient_weights(&self, i: usize, east: V3, north: V3, radius_m: f64) -> Vec<[f64; 2]> {
+        let nb = self.neighbors(i);
+        let d: Vec<[f64; 2]> = nb
+            .iter()
+            .map(|&j| {
+                let v = sub(self.pos[j as usize], self.pos[i]);
+                [dot(v, east) * radius_m, dot(v, north) * radius_m]
+            })
+            .collect();
+        let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
+        for v in &d {
+            sxx += v[0] * v[0];
+            sxy += v[0] * v[1];
+            syy += v[1] * v[1];
+        }
+        let det = sxx * syy - sxy * sxy;
+        d.iter()
+            .map(|v| {
+                if det.abs() < 1e-30 {
+                    [0.0, 0.0]
+                } else {
+                    [(syy * v[0] - sxy * v[1]) / det, (sxx * v[1] - sxy * v[0]) / det]
+                }
+            })
+            .collect()
     }
 }
 

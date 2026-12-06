@@ -15,7 +15,7 @@
 use crate::dmath::DetMath;
 use rayon::prelude::*;
 
-use crate::mesh::{Mesh, V3, dot, sub, tangent_frame};
+use crate::mesh::{Mesh, V3, dot, tangent_frame};
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GyreParams {
@@ -53,34 +53,7 @@ impl GyreSolver {
         let coarse = Mesh::icosphere(level);
         let n = coarse.len();
         let (east, north): (Vec<V3>, Vec<V3>) = coarse.pos.iter().map(|&p| tangent_frame(p)).unzip();
-        let grad_w = (0..n)
-            .map(|i| {
-                let nb = coarse.neighbors(i);
-                let d: Vec<[f64; 2]> = nb
-                    .iter()
-                    .map(|&j| {
-                        let v = sub(coarse.pos[j as usize], coarse.pos[i]);
-                        [dot(v, east[i]) * radius_m, dot(v, north[i]) * radius_m]
-                    })
-                    .collect();
-                let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
-                for v in &d {
-                    sxx += v[0] * v[0];
-                    sxy += v[0] * v[1];
-                    syy += v[1] * v[1];
-                }
-                let det = sxx * syy - sxy * sxy;
-                d.iter()
-                    .map(|v| {
-                        if det.abs() < 1e-30 {
-                            [0.0, 0.0]
-                        } else {
-                            [(syy * v[0] - sxy * v[1]) / det, (sxx * v[1] - sxy * v[0]) / det]
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
+        let grad_w = (0..n).map(|i| coarse.ls_gradient_weights(i, east[i], north[i], radius_m)).collect();
         let coarse_to_fine = coarse.pos.iter().map(|&p| fine.nearest_fast(p)).collect();
         let fine_to_coarse = fine
             .pos

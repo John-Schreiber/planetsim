@@ -50,8 +50,8 @@ impl std::fmt::Display for UnitTextError {
 
 impl std::error::Error for UnitTextError {}
 
-/// The year: 365 days (`climate::SECONDS_PER_YEAR`).
-const YEAR_S: f64 = crate::climate::SECONDS_PER_YEAR;
+/// The year: 365 days (`units::SECONDS_PER_YEAR`).
+const YEAR_S: f64 = super::SECONDS_PER_YEAR;
 
 /// Knob units that label what a plain number counts.
 const LABELS: &[&str] =

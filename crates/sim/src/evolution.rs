@@ -786,7 +786,7 @@ impl Evolution {
         vowels.truncate(4);
         let mut weights = vec![1.0; crate::traits::authored().len()];
         for w in &mut weights {
-            *w = (p.innovation_weight_sigma * gaussian(&mut rng)).exp_d();
+            *w = (p.innovation_weight_sigma * rng.gaussian()).exp_d();
             if rng.f64() < p.innovation_lock_chance {
                 *w = 0.0;
             }
@@ -985,7 +985,7 @@ impl Evolution {
             // Its weight on this world comes from the slug, so it doesn't
             // disturb the evolution's random stream.
             let mut r = Rng::new(self.name_style ^ crate::rng::hash_str(&spec.slug));
-            let mut w = (p.innovation_weight_sigma * gaussian(&mut r)).exp_d();
+            let mut w = (p.innovation_weight_sigma * r.gaussian()).exp_d();
             if r.f64() < p.innovation_lock_chance {
                 w = 0.0;
             }
@@ -1842,7 +1842,7 @@ impl Evolution {
         let parent_node = self.lineages[li].node;
         let node = self.tree.len() as u32;
         let local_t = self.env[region].temp_for(self.lineages[li].habitat, p);
-        let g = [0; 8].map(|_| gaussian(&mut self.rng));
+        let g = [0; 8].map(|_| self.rng.gaussian());
         let mut d = self.lineages[li].clone();
         let parent = &mut self.lineages[li];
         d.pop = vec![0.0; self.mesh.len()];
@@ -1865,7 +1865,7 @@ impl Evolution {
         // stream, and everything drawn from it, is unchanged.
         let mut size_rng = Rng::new((node as u64 + 1).wrapping_mul(0x5851_f42d_4c95_7f2d) ^ 0x51ce);
         let cap = if d.has(MULTICELLULAR) { MAX_LOG_KG } else { UNICELL_MAX_LOG_KG };
-        d.size = (d.size + p.size_drift * gaussian(&mut size_rng) + p.size_trend).clamp(UNICELL_LOG_KG - 3.0, cap);
+        d.size = (d.size + p.size_drift * size_rng.gaussian() + p.size_trend).clamp(UNICELL_LOG_KG - 3.0, cap);
         let parent_view = self.view_of(&self.lineages[li]);
         let key = founding.map(|f| f.1);
         let view = match key {
@@ -2051,7 +2051,7 @@ impl Evolution {
                     self.lineages[li].pop[r] = 0.0;
                 }
                 // Isolated populations drift from where they are, not toward it.
-                d.t_opt = (self.lineages[li].t_opt + p.mutation_temp_k * 0.5 * gaussian(&mut self.rng))
+                d.t_opt = (self.lineages[li].t_opt + p.mutation_temp_k * 0.5 * self.rng.gaussian())
                     .clamp(p.t_min_c, p.t_max_c);
                 self.lineages.push(d);
             }
@@ -2830,12 +2830,6 @@ fn pressure_on(pr: &Pressure, l: &Lineage, s: &Pressures, o2: f64, o2_ratio: f64
     }
     let times = pr.times.map_or(1.0, signal);
     times * inner * pr.scale
-}
-
-fn gaussian(rng: &mut Rng) -> f64 {
-    let u = rng.f64().max(1e-12);
-    let v = rng.f64();
-    (-2.0 * u.ln_d()).sqrt() * (2.0 * std::f64::consts::PI * v).cos_d()
 }
 
 fn shuffle<T>(v: &mut [T], rng: &mut Rng) {

@@ -31,7 +31,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::mesh::{Mesh, V3, cross, dot, length, normalize, scale, sub};
+use crate::mesh::{MAT3_IDENTITY, Mat3, Mesh, V3, add, cross, dot, length, mat3_apply, mat3_apply_t, mat3_mul, mat3_transpose, normalize, scale, sub};
 use crate::rng::Rng;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -424,10 +424,8 @@ impl Ord for Grow {
     }
 }
 
-const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-
 /// Rotation matrix about unit axis `k` by `theta` (Rodrigues).
-fn rotation(k: V3, theta: f64) -> [[f64; 3]; 3] {
+fn rotation(k: V3, theta: f64) -> Mat3 {
     let (s, c) = theta.sin_cos_d();
     let t = 1.0 - c;
     let [x, y, z] = k;
@@ -436,28 +434,6 @@ fn rotation(k: V3, theta: f64) -> [[f64; 3]; 3] {
         [y * x * t + z * s, c + y * y * t, y * z * t - x * s],
         [z * x * t - y * s, z * y * t + x * s, c + z * z * t],
     ]
-}
-
-fn apply(m: &[[f64; 3]; 3], v: V3) -> V3 {
-    [0, 1, 2].map(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
-}
-
-fn matmul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    let mut m = [[0.0; 3]; 3];
-    for (r, row) in m.iter_mut().enumerate() {
-        for (c, v) in row.iter_mut().enumerate() {
-            *v = (0..3).map(|k| a[r][k] * b[k][c]).sum();
-        }
-    }
-    m
-}
-
-fn transpose(a: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    [0, 1, 2].map(|r| [0, 1, 2].map(|c| a[c][r]))
-}
-
-fn add(a: V3, b: V3) -> V3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
 /// Pull a pole toward the nearer end of the spin axis by `alignment` (0–1).
@@ -556,7 +532,7 @@ impl Tectonics {
 
         let mut plates: Vec<Plate> = omega
             .into_iter()
-            .map(|omega| Plate { omega, rotation: IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 })
+            .map(|omega| Plate { omega, rotation: MAT3_IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 })
             .collect();
         for i in 0..n {
             let crust = Crust {
@@ -639,6 +615,18 @@ impl Tectonics {
             })
             .collect();
         (plate, omega)
+    }
+
+    /// Rotate a direction from the world's current frame into `plate`'s rest frame.
+    #[inline]
+    pub fn to_rest(&self, plate: usize, p: V3) -> V3 {
+        mat3_apply_t(&self.plates[plate].rotation, p)
+    }
+
+    /// Rotate a direction from `plate`'s rest frame into the world's current frame.
+    #[inline]
+    pub fn to_now(&self, plate: usize, p: V3) -> V3 {
+        mat3_apply(&self.plates[plate].rotation, p)
     }
 
     /// Ocean-floor elevation for crust of the given age.
@@ -744,14 +732,14 @@ impl Tectonics {
             let mut c = centre[k];
             if w > 0.0 {
                 let step = rotation(scale(pl.omega, 1.0 / w), w * dt_yr);
-                pl.rotation = matmul(&step, &pl.rotation);
-                c = apply(&step, c);
+                pl.rotation = mat3_mul(&step, &pl.rotation);
+                c = mat3_apply(&step, c);
             }
             caps.push((c, (cap_angle[k] + margin).min(std::f64::consts::PI).cos_d()));
         }
 
         // 4. What lands where, and who wins.
-        let inverse: Vec<[[f64; 3]; 3]> = self.plates.iter().map(|pl| transpose(&pl.rotation)).collect();
+        let inverse: Vec<Mat3> = self.plates.iter().map(|pl| mat3_transpose(&pl.rotation)).collect();
         let (plates, old_plate) = (&self.plates, &self.plate);
         // Nearest-cell resampling is not one-to-one, so a plate's rest frame
         // has scattered holes. Fill a hole from its neighbors only when most of
@@ -782,7 +770,7 @@ impl Tectonics {
                     if plates[k].rest.is_empty() || dot(x, caps[k].0) < caps[k].1 {
                         continue;
                     }
-                    let r = mesh.nearest_fast(apply(inv, x));
+                    let r = mesh.nearest_fast(mat3_apply(inv, x));
                     let Some(c) = lookup(k, r) else { continue };
                     let cand = (k, r, c);
                     match winner {
@@ -801,7 +789,7 @@ impl Tectonics {
                 match (winner, runner) {
                     (None, _) => {
                         let k = old_plate[i];
-                        let r = mesh.nearest_fast(apply(&inverse[k as usize], x));
+                        let r = mesh.nearest_fast(mat3_apply(&inverse[k as usize], x));
                         Pick { plate: k, rest: r, crust: None, kind: Boundary::Spreading, conv: 0.0, loser: None }
                     }
                     (Some((k, r, c)), None) => {
@@ -1125,7 +1113,7 @@ impl Tectonics {
         };
         self.plates[k].omega = add(self.plates[k].omega, scale(axis, half));
         let moving: Vec<u32> =
-            self.plates[k].rest.keys().copied().filter(|&r| dot(apply(&rot, mesh.pos[r as usize]), normal) > 0.0).collect();
+            self.plates[k].rest.keys().copied().filter(|&r| dot(mat3_apply(&rot, mesh.pos[r as usize]), normal) > 0.0).collect();
         for r in moving {
             if let Some(c) = self.plates[k].rest.remove(&r) {
                 new_plate.rest.insert(r, c);
@@ -1157,7 +1145,7 @@ impl Tectonics {
         let drift = p.plume_drift_cm_yr / 100.0 * dt_myr * 1e6 / radius_m;
         for pl in &mut self.plumes {
             pl.age_myr += dt_myr;
-            pl.pos = normalize(apply(&rotation(pl.drift_axis, drift), pl.pos));
+            pl.pos = normalize(mat3_apply(&rotation(pl.drift_axis, drift), pl.pos));
         }
         self.plumes.retain(|pl| pl.age_myr < pl.lifetime_myr);
         let mut rng = self.keyed(purpose::PLUME, 0);
@@ -1252,12 +1240,12 @@ mod tests {
     #[test]
     fn rotation_is_orthonormal_and_moves_points() {
         let r = rotation([0.0, 0.0, 1.0], 0.1);
-        let v = apply(&r, [1.0, 0.0, 0.0]);
+        let v = mat3_apply(&r, [1.0, 0.0, 0.0]);
         assert!((length(v) - 1.0).abs() < 1e-12);
         assert!((v[1] - 0.1f64.sin_d()).abs() < 1e-12);
         assert!(dot(v, [0.0, 0.0, 1.0]).abs() < 1e-12);
-        let m = matmul(&r, &transpose(&r));
-        for (a, b) in m.iter().flatten().zip(IDENTITY.iter().flatten()) {
+        let m = mat3_mul(&r, &mat3_transpose(&r));
+        for (a, b) in m.iter().flatten().zip(MAT3_IDENTITY.iter().flatten()) {
             assert!((a - b).abs() < 1e-12);
         }
     }

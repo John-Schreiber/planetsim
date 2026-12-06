@@ -1,5 +1,6 @@
 //! Small deterministic RNG (SplitMix64). Same sequence on every platform.
 
+use crate::dmath::DetMath;
 use crate::mesh::{V3, normalize};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -29,6 +30,13 @@ impl Rng {
 
     pub fn below(&mut self, n: usize) -> usize {
         (self.f64() * n as f64) as usize % n.max(1)
+    }
+
+    /// Standard normal draw (Box-Muller).
+    pub fn gaussian(&mut self) -> f64 {
+        let u = self.f64().max(1e-12);
+        let v = self.f64();
+        (-2.0 * u.ln_d()).sqrt() * (2.0 * std::f64::consts::PI * v).cos_d()
     }
 
     pub fn unit_vector(&mut self) -> V3 {

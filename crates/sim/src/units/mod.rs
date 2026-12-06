@@ -40,8 +40,12 @@ use uom::typenum::Integer;
 
 // ------------------------------------------------------------ uom side
 
+/// The simulation's year: 365 days, the one year length used everywhere
+/// (`uom`'s `year`, `climate::SECONDS_PER_YEAR`, and `yr` in `units::edge`).
+pub const SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
+
 /// Units `uom` lacks, in the simulation's conventions. A year is 365 days
-/// everywhere: `uom`'s `year`, `climate::SECONDS_PER_YEAR`, and `yr` as
+/// everywhere: `uom`'s `year`, [`SECONDS_PER_YEAR`], and `yr` as
 /// `edge` reads it (overriding `iridium-units`' Julian year).
 pub mod extra {
     pub mod pressure {

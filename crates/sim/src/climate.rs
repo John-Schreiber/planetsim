@@ -28,9 +28,7 @@ use crate::gyre::{GyreParams, GyreSolver};
 use crate::mesh::{Mesh, V3, dot, normalize, scale, sub};
 use crate::units::{Bar, In, Microbar};
 
-/// The simulation's year: 365 days, the one year length used everywhere
-/// (`uom`'s `year`, and `yr` in `units::edge`).
-pub const SECONDS_PER_YEAR: f64 = 365.0 * 86400.0;
+pub use crate::units::SECONDS_PER_YEAR;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClimateParams {
@@ -474,19 +472,6 @@ fn thomas(a: &[f64], b: &[f64], c: &[f64], d: &mut [f64]) {
     }
 }
 
-/// Average a per-cell field with its neighbors, `passes` times.
-fn smooth(mesh: &Mesh, f: &mut Vec<f64>, passes: u32, scratch: &mut Vec<f64>) {
-    scratch.resize(f.len(), 0.0);
-    for _ in 0..passes {
-        let src = &*f;
-        scratch.par_iter_mut().enumerate().for_each(|(i, o)| {
-            let nb = mesh.neighbors(i);
-            *o = 0.5 * src[i] + 0.5 * nb.iter().map(|&j| src[j as usize]).sum::<f64>() / nb.len() as f64;
-        });
-        std::mem::swap(f, scratch);
-    }
-}
-
 /// Where a cell's air or water was one time step ago: the mesh triangle
 /// and interpolation weights at the upstream point. Winds and currents are
 /// fixed within a climate update, so this is traced once and reused by
@@ -851,7 +836,7 @@ impl Climate {
             *a = if h[i] <= sea { sst[i] - temp[i] } else { 0.0 };
         });
         let mut spread = self.sst_anomaly.clone();
-        smooth(mesh, &mut spread, p.maritime_passes, &mut self.scratch_w);
+        mesh.smooth(&mut spread, &mut self.scratch_w, p.maritime_passes);
         self.temperature_c[..n].par_iter_mut().enumerate().for_each(|(i, t)| {
             if h[i] <= sea {
                 *t = sst[i];
@@ -1012,27 +997,7 @@ impl Climate {
     fn terrain(&mut self, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64) {
         let (east, north) = (&self.east, &self.north);
         self.grad.par_iter_mut().zip(self.relief_m.par_iter_mut()).enumerate().for_each(|(i, (g, rel))| {
-            let si = h[i].max(sea);
-            let (mut sxx, mut sxy, mut syy, mut sxh, mut syh, mut ss) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-            let nb = mesh.neighbors(i);
-            for &j in nb {
-                let d = sub(mesh.pos[j as usize], mesh.pos[i]);
-                let (dx, dy) = (dot(d, east[i]) * radius_m, dot(d, north[i]) * radius_m);
-                let dh = h[j as usize].max(sea) - si;
-                sxx += dx * dx;
-                sxy += dx * dy;
-                syy += dy * dy;
-                sxh += dx * dh;
-                syh += dy * dh;
-                ss += dh * dh;
-            }
-            let det = sxx * syy - sxy * sxy;
-            *g = if det.abs() < 1e-12 {
-                [0.0, 0.0]
-            } else {
-                [(syy * sxh - sxy * syh) / det, (sxx * syh - sxy * sxh) / det]
-            };
-            *rel = (ss / nb.len() as f64).sqrt();
+            (*g, *rel) = mesh.ls_gradient_with(i, east[i], north[i], radius_m, |j| h[j].max(sea));
         });
     }
 
@@ -1115,7 +1080,7 @@ impl Climate {
             .par_iter_mut()
             .enumerate()
             .for_each(|(i, up)| *up = wind[i][0] * grad[i][0] + wind[i][1] * grad[i][1]);
-        smooth(mesh, &mut self.upslope_m_s, p.orographic_smoothing_passes, &mut self.scratch_w);
+        mesh.smooth(&mut self.upslope_m_s, &mut self.scratch_w, p.orographic_smoothing_passes);
     }
 
     /// Average wind vectors with neighbors (in 3D, then back to east/north).
