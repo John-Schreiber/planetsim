@@ -127,15 +127,6 @@ pub enum Body {
     Hints,
 }
 
-#[derive(Component)]
-pub struct HelpPanel;
-
-#[derive(Component)]
-pub struct KnobsPanel;
-
-#[derive(Component)]
-pub struct TreePanel;
-
 /// Where the knobs panel's rows go (`knobpanel.rs`).
 #[derive(Component)]
 pub struct KnobsBody;
@@ -217,6 +208,15 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         };
         if let Some(a) = toggle {
             win = win.toggled_by(a);
+        }
+        let visible: Option<fn(&UiState) -> bool> = match key {
+            "knobs" => Some(|ui| ui.knobs),
+            "tree" => Some(|ui| ui.tree),
+            "help" => Some(|ui| ui.help),
+            _ => None,
+        };
+        if let Some(v) = visible {
+            win = win.visible_when(v);
         }
         // Long content: the player may size these (their `WinBody` scrolls).
         if matches!(key, "knobs" | "life") {
@@ -312,7 +312,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         p.spawn(body(Body::FanStatus));
     });
     // Rows filled by `knobpanel.rs`.
-    let knobs = window("knobs", Dock::Left, 2, 470.0, "KNOBS", &|p| {
+    window("knobs", Dock::Left, 2, 470.0, "KNOBS", &|p| {
         // At most 60 % of the screen's height unless sized; it scrolls.
         p.spawn((KnobsBody, crate::ui::windows::WinBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), max_height: Val::Vh(60.0), ..default() }));
     });
@@ -344,7 +344,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     });
 
     // Tree of life, bottom right (Tab).
-    let tree = window("tree", Dock::BottomRight, 0, TREE_W as f32 + 22.0, "TREE OF LIFE", &|p| {
+    window("tree", Dock::BottomRight, 0, TREE_W as f32 + 22.0, "TREE OF LIFE", &|p| {
         p.spawn((
             crate::ui::lore::TreeImage,
             crate::ui::windows::Tip(String::new()),
@@ -363,7 +363,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     }
 
     // The key sheet (H): every key by section, from the key table.
-    let help = window("help", Dock::Centre, 0, 1100.0, "KEYS", &|p| {
+    window("help", Dock::Centre, 0, 1100.0, "KEYS", &|p| {
         p.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(28.0), row_gap: Val::Px(10.0), ..default() })
             .with_children(|cols| {
                 for (title, rows) in crate::input::keys::sheet() {
@@ -378,9 +378,6 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
                 }
             });
     });
-    commands.entity(knobs).insert(KnobsPanel);
-    commands.entity(tree).insert(TreePanel);
-    commands.entity(help).insert(HelpPanel);
 
     // The key sheet starts closed (docs/ui-review.md decision 3); H opens it.
     commands.insert_resource(UiState { help: false, tree: false, knobs: false, tree_image, fan_image, spark_image });
@@ -482,18 +479,10 @@ pub fn update_ui(
     time: Res<Time>,
     mut fps: Local<Fps>,
     mut telemetry: ResMut<crate::dev::telemetry::Telemetry>,
-    mut help: Query<&mut Node, (With<HelpPanel>, Without<TreePanel>, Without<KnobsPanel>)>,
-    mut tree: Query<&mut Node, (With<TreePanel>, Without<HelpPanel>, Without<KnobsPanel>)>,
-    mut knobs: Query<&mut Node, (With<KnobsPanel>, Without<HelpPanel>, Without<TreePanel>)>,
+    mut wins: Query<(&crate::ui::windows::Win, &mut Node)>,
 ) {
-    if let Ok(mut n) = knobs.single_mut() {
-        n.display = if state.knobs { Display::Flex } else { Display::None };
-    }
-    if let Ok(mut n) = help.single_mut() {
-        n.display = if state.help { Display::Flex } else { Display::None };
-    }
-    if let Ok(mut n) = tree.single_mut() {
-        n.display = if state.tree { Display::Flex } else { Display::None };
+    for (win, mut node) in &mut wins {
+        win.sync_display(&state, &mut node);
     }
     let dt = time.delta_secs().max(1e-4);
     fps.0 = if fps.0 > 0.0 { fps.0 + 0.05 * (1.0 / dt - fps.0) } else { 1.0 / dt };

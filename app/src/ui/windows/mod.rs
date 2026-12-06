@@ -155,6 +155,8 @@ pub(crate) struct Win {
     natural: Option<(Val, Val)>,
     /// Its name in the Window menu's show/hide list (None: not listed).
     name: Option<String>,
+    /// Optional predicate driving `Node::display` from `UiState`.
+    visible: Option<fn(&crate::ui::UiState) -> bool>,
 }
 
 impl Win {
@@ -186,6 +188,25 @@ impl Win {
             remembered_size: None,
             natural: None,
             name: None,
+            visible: None,
+        }
+    }
+
+    /// Drive this window's `Node::display` from `UiState` (`Display::Flex`
+    /// when true, `Display::None` when false).
+    pub(crate) fn visible_when(mut self, f: fn(&crate::ui::UiState) -> bool) -> Self {
+        self.visible = Some(f);
+        self
+    }
+
+    /// Update `node.display` from `UiState` if this window has a visibility
+    /// predicate.
+    pub(crate) fn sync_display(&self, ui: &crate::ui::UiState, node: &mut Node) {
+        if let Some(f) = self.visible {
+            let want = if f(ui) { Display::Flex } else { Display::None };
+            if node.display != want {
+                node.display = want;
+            }
         }
     }
 

@@ -1,132 +1,20 @@
-//! The field guide: a linked encyclopedia in a window.
-//!
-//! The sim thread writes pages (`sim_lore::encyclopedia`, `EncyclopediaExt::page`) on
-//! request and hands them over through [`crate::sim_bridge::mailbox::SimMailbox`]; this module
-//! shows them and follows links.
-//!
-//! - **Pages.** A living species: its specimen plate (`Evolution::plate`)
-//!   beside its name and linked taxonomy, then appearance, traits, range,
-//!   ecology, history, name, diagnosis and relatives. Extinct species get
-//!   their fossil record; taxa, traits and descriptive words have pages too,
-//!   and Contents and Traits index them.
-//! - **Links.** Names of other creatures, taxa, traits and descriptive
-//!   words are coloured links: hover for a definition (a species' one-line
-//!   description, a trait's effect, a word's Latin forms and gloss), click
-//!   to open its page. The text flows word by word (`spawn_rich`), so
-//!   links wrap like the words around them.
-//! - **Navigation.** ‹ › go back and forward (also the mouse's back and
-//!   forward buttons; greyed with nowhere to go). The header opens the
-//!   indexes: contents, species (with plate thumbnails), taxa, traits,
-//!   glossary, fossils. Under the title, § links jump to each section of
-//!   the page. × or Esc closes; the wheel scrolls a long page. The window
-//!   is a `Win`: drag it by its title like any panel.
-//! - **Snapshots.** A page is written from the world when it opens; the
-//!   stamp says when ("written at 13.9 Myr · now 15.2") and ↻ refresh
-//!   writes it again, keeping the reader's place.
-//! - **Range.** On a living species' page, "show range" rings the regions
-//!   it lives in on the globe, brighter where it is commoner
-//!   (`draw_range`); it follows refreshes and goes when the page does.
-//! - **Search** (`search.rs`): `/` or a click on the box.
-//! - **Links elsewhere.** Species named in EVENTS and on the milestone
-//!   chips open their pages (`update_event_links`, `lore::update_track`).
+//! Field guide card UI: spawning, rich text layout, updates, link hover/clicks,
+//! and event-list species links.
 
 use bevy::picking::events::{PointerClick, PointerScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use sim_lore::encyclopedia::{EncyclopediaExt, Page, Rich, Style, Topic};
-use sim_lore::plate::PlateExt;
+use sim_lore::encyclopedia::{Rich, Style, Topic};
 
+use super::page::{Book, Going, PLATE_PX, THUMB_PX, open};
+use super::range::RangeShown;
 use crate::sim_bridge::mailbox::SimMailbox;
 use crate::ui::windows::{Dock, Tip, Win};
 
-/// Plate size, pixels.
-pub(crate) const PLATE_PX: u32 = 256;
-/// Thumbnail plate size on index pages, pixels.
-pub(crate) const THUMB_PX: u32 = 96;
 /// Card width, logical px.
 const CARD_W: f32 = 780.0;
 /// Text sizes.
 const BODY_PX: f32 = 13.0;
-
-/// A page and its plate, built on the sim thread.
-pub(crate) struct Guide {
-    /// Bumped for each new page, so the app rebuilds it once.
-    pub(crate) version: u64,
-    pub(crate) page: Page,
-    /// RGBA, `PLATE_PX` square, for a living species.
-    pub(crate) plate: Option<Vec<u8>>,
-    /// Thumbnails for the sections' galleries: (tree node, name, RGBA
-    /// `THUMB_PX` square).
-    pub(crate) thumbs: Vec<(u32, String, Vec<u8>)>,
-}
-
-/// Build the page on `topic`, or None if there's no such thing.
-pub(crate) fn build_page(world: &sim::World, topic: Topic, version: u64) -> Option<Guide> {
-    let life = &world.life;
-    let page = life.page(topic)?;
-    let plate = page
-        .plate
-        .and_then(|n| life.lineages.iter().find(|l| l.node == n))
-        .map(|l| life.plate(l, PLATE_PX as usize).rgba);
-    let thumbs = page
-        .sections
-        .iter()
-        .flat_map(|s| &s.gallery)
-        .filter_map(|&n| life.lineages.iter().find(|l| l.node == n))
-        .map(|l| (l.node, l.name.clone(), life.plate(l, THUMB_PX as usize).rgba))
-        .collect();
-    Some(Guide { version, page, plate, thumbs })
-}
-
-/// Ask the sim thread for a page.
-pub(crate) fn open(link: &crate::sim_bridge::simthread::Link, topic: Topic) {
-    let _ = link.tx.send(crate::sim_bridge::simthread::Command::Page(topic));
-}
-
-/// Pages visited, for back and forward.
-#[derive(Resource, Default)]
-pub(crate) struct Book {
-    back: Vec<Topic>,
-    forward: Vec<Topic>,
-    pub(crate) current: Option<Topic>,
-    /// Set while a back or forward request is on its way.
-    going: Option<Going>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Going {
-    Back,
-    Forward,
-}
-
-impl Book {
-    /// A page arrived: file the one it replaces.
-    fn arrived(&mut self, t: Topic) {
-        let prev = self.current.replace(t);
-        match self.going.take() {
-            Some(Going::Back) => self.forward.extend(prev),
-            Some(Going::Forward) => self.back.extend(prev),
-            None if prev != Some(t) => {
-                self.back.extend(prev);
-                self.forward.clear();
-            }
-            None => {}
-        }
-    }
-
-    fn go(&mut self, way: Going, link: &crate::sim_bridge::simthread::Link) {
-        let next = match way {
-            Going::Back => self.back.pop(),
-            Going::Forward => self.forward.pop(),
-        };
-        if let Some(t) = next {
-            self.going = Some(way);
-            open(link, t);
-        }
-    }
-}
-
-// ------------------------------------------------------------------- card
 
 #[derive(Component)]
 pub(crate) struct CardPanel;
@@ -161,14 +49,6 @@ pub(crate) struct CardStamp;
 /// Where the open page was written, for the stamp.
 #[derive(Resource, Default)]
 pub(crate) struct PageTime(pub(crate) Option<f64>);
-
-/// The living species whose range is drawn on the globe, if any.
-#[derive(Resource, Default)]
-pub(crate) struct RangeShown(pub(crate) Option<u32>);
-
-/// A range as the sim thread hands it over: (version, tree node, how many
-/// regions the planet has, occupied region centres and population shares).
-pub(crate) type RangeData = (u64, u32, usize, Vec<([f64; 3], f32)>);
 
 /// Thumbnail images, reused from page to page.
 #[derive(Resource, Default)]
@@ -667,49 +547,6 @@ pub(crate) fn update_stamp(
         if t.0 != label {
             t.0 = label.into();
         }
-    }
-}
-
-/// The drawn range: (version, ring centres on the ground and shares, ring
-/// radius).
-type RangeCache = (u64, Vec<(Vec3, f32)>, f32);
-
-/// The open species' range on the globe: a ring on each region it lives
-/// in, brighter where it is more abundant (globe view only).
-pub(crate) fn draw_range(
-    map: Res<crate::input::mapview::MapView>,
-    globe: Res<crate::render::globe::Globe>,
-    mailbox: Res<SimMailbox>,
-    mut gizmos: Gizmos,
-    mut cache: Local<RangeCache>,
-) {
-    mailbox.with_range(|slot| match slot {
-        Some((v, _, count, regions)) if *v != cache.0 => {
-            cache.0 = *v;
-            // A ring about a region wide, lifted onto the ground.
-            cache.2 = 0.5 * (4.0 * std::f32::consts::PI / (*count).max(1) as f32).sqrt();
-            cache.1 = regions
-                .iter()
-                .map(|&(p, w)| {
-                    let dir = crate::to_bevy(p).normalize();
-                    let cell = globe.topology.nearest_fast(crate::input::pick::to_sim(dir)) as usize;
-                    (dir * (globe.surface_radius(cell) + 0.003), w)
-                })
-                .collect();
-        }
-        None => {
-            cache.1.clear();
-            cache.0 = 0;
-        }
-        _ => {}
-    });
-    if map.t > 0.1 {
-        return;
-    }
-    for &(at, w) in &cache.1 {
-        let rot = Quat::from_rotation_arc(Vec3::Z, at.normalize());
-        let colour = Color::linear_rgba(0.7, 1.5, 0.6, 0.25 + 0.75 * w);
-        gizmos.circle(Isometry3d::new(at, rot), cache.2 * (0.5 + 0.5 * w), colour);
     }
 }
 
