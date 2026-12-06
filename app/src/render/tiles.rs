@@ -369,44 +369,6 @@ impl FrustumPlanes {
     }
 }
 
-/// Tangent-plane square cutout on the unit sphere (for near field / focus patch).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TangentSquare {
-    pub(crate) center: Vec3,
-    pub(crate) east: Vec3,
-    pub(crate) north: Vec3,
-    pub(crate) offset: Vec2,
-    pub(crate) half: f32,
-}
-
-impl TangentSquare {
-    pub(crate) fn new(center: Vec3, offset: Vec2, half: f32) -> Option<Self> {
-        if half <= 0.0 {
-            return None;
-        }
-        let c = center.normalize_or_zero();
-        if c.length_squared() < 0.5 {
-            return None;
-        }
-        let east = Vec3::Y.cross(c).normalize_or(Vec3::X);
-        let north = c.cross(east);
-        Some(Self { center: c, east, north, offset, half })
-    }
-
-    /// True if unit direction `p` lies strictly inside the square shrunk by `margin`.
-    #[inline]
-    fn contains_dir(&self, p: Vec3, margin: f32) -> bool {
-        let along = p.dot(self.center);
-        if along <= 1e-4 {
-            return false;
-        }
-        let qx = p.dot(self.east) / along - self.offset.x;
-        let qy = p.dot(self.north) / along - self.offset.y;
-        let limit = self.half * margin;
-        qx.abs() < limit && qy.abs() < limit
-    }
-}
-
 /// Inputs for one frame of CDLOD tile selection.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SelectInput {
@@ -419,8 +381,6 @@ pub(crate) struct SelectInput {
     pub(crate) target_px_at_4k: f32,
     /// Conservative upper bound on terrain relief height above unit sphere (planet radii).
     pub(crate) max_relief_radii: f32,
-    /// Active focus-patch cutout square (tiles wholly inside are skipped).
-    pub(crate) focus_hole: Option<TangentSquare>,
 }
 
 /// Selected leaf tile metadata.
@@ -541,25 +501,6 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
             return;
         }
 
-        // Skip tiles wholly inside the active focus-patch cutout.
-        if level >= 2 && let Some(h) = ctx.input.focus_hole {
-            let samples = [
-                pc,
-                c00,
-                c10,
-                c01,
-                c11,
-                cube_to_sphere(face, u0 + half, v0),
-                cube_to_sphere(face, u0 + half, v0 + size),
-                cube_to_sphere(face, u0, v0 + half),
-                cube_to_sphere(face, u0 + size, v0 + half),
-            ];
-            let margin = 0.95;
-            if samples.iter().all(|&p| h.contains_dir(p, margin)) {
-                return;
-            }
-        }
-
         // Exact conservative lower bound on `d_eff(p)` over the spherical cap.
         // `ndotv(theta)` crosses zero at `theta == horizon_angle`, so the
         // minimum of `|ndotv|` over `[theta_min, theta_max]` is 0 when the cap
@@ -622,14 +563,27 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
 // -------------------------------------------------------------- material
 
 /// Material for CDLOD globe tiles: shares `GlobeUniform`, cell data, noise,
-/// waves, sky LUT, and life tiles with `GlobeMaterial`, plus the 6-layer
-/// cell-lookup texture and per-tile storage buffer (`@if(GLOBE_TILES)`).
+/// waves, sky LUT, and life tiles with `GlobeMaterial`, plus focus-patch
+/// delta/ground textures (bindings 2, 7, 8, 9), the 6-layer cell-lookup
+/// texture (15), and per-tile storage buffer (16) (`@if(GLOBE_TILES)`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub(crate) struct TileMaterial {
     #[uniform(0)]
     pub(crate) data: GlobeUniform,
     #[storage(1, read_only)]
     pub(crate) cells: Handle<ShaderBuffer>,
+    /// Active focus patch height delta & gradient (`Rgba32Float`, 1×1 zero dummy when inactive).
+    #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
+    pub(crate) patch_relief: Handle<Image>,
+    /// Previous focus patch publish for smooth cross-fading (`g.patch_lod.x`).
+    #[texture(7, sample_type = "float", filterable = false, visibility(vertex))]
+    pub(crate) patch_relief_prev: Handle<Image>,
+    /// Active focus patch ground composition/colour/cover (`Rgba32Uint`, 1×1 neutral dummy when inactive).
+    #[texture(8, sample_type = "u_int", visibility(vertex))]
+    pub(crate) patch_ground: Handle<Image>,
+    /// Previous focus patch ground publish for smooth cross-fading.
+    #[texture(9, sample_type = "u_int", visibility(vertex))]
+    pub(crate) patch_ground_prev: Handle<Image>,
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
     pub(crate) noise: Handle<Image>,
@@ -689,11 +643,39 @@ pub(crate) struct TileState {
     pub(crate) material: Handle<TileMaterial>,
     pub(crate) cell_lookup: Handle<Image>,
     pub(crate) tile_buffer: Handle<ShaderBuffer>,
+    /// Safe 1×1 dummy focus-patch textures bound when no focus patch is active.
+    pub(crate) dummy_relief: Handle<Image>,
+    pub(crate) dummy_ground: Handle<Image>,
     pub(crate) pool_size: u32,
     pub(crate) last_active: u32,
     pub(crate) scratch: Vec<SelectedTile>,
     pub(crate) last_gpu: Vec<TileGpu>,
     pub(crate) target_px_at_4k: f32,
+}
+
+fn dummy_patch_relief() -> Image {
+    Image::new(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        vec![0u8; 16],
+        TextureFormat::Rgba32Float,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+fn dummy_patch_ground() -> Image {
+    let mid = 0x8080_8080u32.to_le_bytes();
+    let mut bytes = Vec::with_capacity(16);
+    for _ in 0..4 {
+        bytes.extend_from_slice(&mid);
+    }
+    Image::new(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        bytes,
+        TextureFormat::Rgba32Uint,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 /// Initial baked lookup created in `SimBridgePlugin` and consumed by [`setup`].
@@ -714,6 +696,8 @@ pub(crate) fn setup(
         .take()
         .unwrap_or_else(|| Arc::new(bake_lookup(&globe.topology)));
     let cell_lookup = images.add(lookup.to_image());
+    let dummy_relief = images.add(dummy_patch_relief());
+    let dummy_ground = images.add(dummy_patch_ground());
     let grid_mesh = meshes.add(shared_grid_mesh());
     let tile_buffer = buffers.add(ShaderBuffer::new(
         vec![Vec4::ZERO; INITIAL_POOL * 2],
@@ -722,6 +706,10 @@ pub(crate) fn setup(
     let material = materials.add(TileMaterial {
         data: GlobeMaterial::new(globe.cells.clone(), 0.0).data,
         cells: globe.cells.clone(),
+        patch_relief: dummy_relief.clone(),
+        patch_relief_prev: dummy_relief.clone(),
+        patch_ground: dummy_ground.clone(),
+        patch_ground_prev: dummy_ground.clone(),
         noise: crate::render::noisetex::NOISE_TEXTURE,
         noise4: crate::render::noisetex::NOISE4_TEXTURE,
         waves: crate::render::noisetex::WAVE_TEXTURE,
@@ -740,6 +728,8 @@ pub(crate) fn setup(
         material,
         cell_lookup,
         tile_buffer,
+        dummy_relief,
+        dummy_ground,
         pool_size: INITIAL_POOL as u32,
         last_active: 0,
         scratch: Vec::with_capacity(INITIAL_POOL),
@@ -817,19 +807,12 @@ pub(crate) fn update_tiles(
         _ => 0.70,
     };
 
-    // Copy the fully updated GlobeUniform (including focus cutout) from
-    // the primary GlobeMaterial (relief.w == 0.0).
+    // Copy the fully updated GlobeUniform (including focus patch frame/morph)
+    // from the primary GlobeMaterial (relief.w == 0.0).
     let primary_data = globe_materials
         .iter()
         .find(|(_, m)| m.data.relief.w == 0.0)
         .map(|(_, m)| m.data.clone());
-    let focus_hole = primary_data.as_ref().and_then(|d| {
-        if d.focus.w > 0.0 {
-            TangentSquare::new(d.focus.truncate(), Vec2::ZERO, d.focus.w)
-        } else {
-            None
-        }
-    });
     if let (Some(data), Some(mut tm)) = (primary_data, tile_materials.get_mut(&state.material)) {
         tm.data = data;
     }
@@ -841,7 +824,7 @@ pub(crate) fn update_tiles(
         .iter()
         .fold(0.0f32, |a, &e| a.max(e - globe.sea_level))
         .max(6_000.0);
-    // Add generous margin for Phase 2 vertex displacement over high peaks.
+    // Add generous margin for Phase 2 vertex displacement + Phase 6 focus patch relief.
     let max_relief_radii = ((max_elev_m + 3_500.0) * globe.shown_exaggeration.max(1.0) / globe.radius_m).clamp(0.002, 0.14);
     let input = SelectInput {
         cam_pos: cam_tf.translation,
@@ -850,7 +833,6 @@ pub(crate) fn update_tiles(
         viewport_height_px: viewport_h,
         target_px_at_4k: state.target_px_at_4k,
         max_relief_radii,
-        focus_hole,
     };
     let mut scratch = std::mem::take(&mut state.scratch);
     select_tiles(&input, &mut scratch);
@@ -909,7 +891,6 @@ mod tests {
         fov_y: f32,
         viewport_h: f32,
         aspect: f32,
-        focus_hole: Option<TangentSquare>,
     ) -> SelectInput {
         let cam_pos = Vec3::new(0.0, 0.0, 1.0 + altitude);
         // Look straight down at planet center when tilt_rad == 0; pitch up
@@ -935,7 +916,6 @@ mod tests {
             viewport_height_px: viewport_h,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii,
-            focus_hole,
         }
     }
 
@@ -1073,7 +1053,7 @@ mod tests {
         ];
 
         for &(name, alt, tilt, fov, lo, hi) in &views {
-            let input_4k = test_camera_input(alt, tilt, fov, 2160.0, 16.0 / 9.0, None);
+            let input_4k = test_camera_input(alt, tilt, fov, 2160.0, 16.0 / 9.0);
             let t0 = Instant::now();
             select_tiles(&input_4k, &mut out);
             let sel_us = t0.elapsed().as_secs_f64() * 1e6;
@@ -1089,7 +1069,7 @@ mod tests {
 
             // Runtime viewport scaling (LD3): 1440p scales target_px proportionally,
             // preserving identical angular tile selection.
-            let input_1440 = test_camera_input(alt, tilt, fov, 1440.0, 16.0 / 9.0, None);
+            let input_1440 = test_camera_input(alt, tilt, fov, 1440.0, 16.0 / 9.0);
             let mut out_1440 = Vec::new();
             select_tiles(&input_1440, &mut out_1440);
             assert_eq!(count_4k, out_1440.len(), "{name}: 4K and 1440p should keep same angular selection");
@@ -1112,23 +1092,9 @@ mod tests {
             viewport_height_px: 2160.0,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii: 0.02,
-            focus_hole: None,
         };
         select_tiles(&away, &mut out);
         assert_eq!(out.len(), 0, "camera looking away from planet must cull all tiles");
-
-        // Focus-patch cutout skips tiles wholly inside the square.
-        let base_in = test_camera_input(0.006, 0.0, 1.0, 2160.0, 16.0 / 9.0, None);
-        select_tiles(&base_in, &mut out);
-        let without_hole = out.len();
-        let hole = TangentSquare::new(Vec3::Z, Vec2::ZERO, 0.06);
-        let hole_in = test_camera_input(0.006, 0.0, 1.0, 2160.0, 16.0 / 9.0, hole);
-        select_tiles(&hole_in, &mut out);
-        let with_hole = out.len();
-        assert!(
-            with_hole < without_hole,
-            "focus cutout should skip covered tiles ({with_hole} vs {without_hole})"
-        );
     }
 
     #[test]
@@ -1143,7 +1109,7 @@ mod tests {
             (0.006, 1.15, 1.00),
             (0.004, 1.20, 1.00),
         ] {
-            let input = test_camera_input(alt, tilt, fov, 2160.0, 16.0 / 9.0, None);
+            let input = test_camera_input(alt, tilt, fov, 2160.0, 16.0 / 9.0);
             select_tiles(&input, &mut out);
             assert!(!out.is_empty());
 
@@ -1202,7 +1168,7 @@ mod tests {
         }
 
         // Verify limb refinement at globe view: silhouette tiles refine finer than nadir.
-        let globe_in = test_camera_input(2.9, 0.0, 0.70, 2160.0, 16.0 / 9.0, None);
+        let globe_in = test_camera_input(2.9, 0.0, 0.70, 2160.0, 16.0 / 9.0);
         select_tiles(&globe_in, &mut out);
         let nadir_lvl = out
             .iter()

@@ -264,7 +264,6 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         for (label, defs) in [
             ("globe_vertex.wesl (default)", &[][..]),
             ("globe_vertex.wesl (GLOBE_TILES)", &["GLOBE_TILES"][..]),
-            ("globe_vertex.wesl (PATCH_OVERLAY)", &["PATCH_OVERLAY"][..]),
         ] {
             let wgsl = preprocess_wesl(&src, defs);
             validate(label, &wgsl);
@@ -388,7 +387,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     #[test]
     fn globe_vertex_has_the_coast_constants() {
         let src = super::globe_vertex_wesl();
-        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "OVERLAY_INNER", "TILE_QUADS", "TILE_FRAC_PI_4", "TILE_FRAC_PI_2", "DISP_BASE", "DISP_SCALE", "ROUGH_MAX_M"] {
+        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "PATCH_RIM_INNER", "RIM_FLAT", "TILE_QUADS", "TILE_FRAC_PI_4", "TILE_FRAC_PI_2", "DISP_BASE", "DISP_SCALE", "ROUGH_MAX_M"] {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }
     }
@@ -412,9 +411,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             "AIR_SUN",
             "WAVE_TILE_WAVES",
             "WAVE_LOOP_CYCLES",
-            "OVERLAY_INNER",
-            "OVERLAY_OUTER",
-            "PATCH_HOLE",
+            "PATCH_RIM_INNER",
             "RIM_FLAT",
             "IMPACT_SLOTS",
             "COL_QUARTZ",
@@ -679,11 +676,11 @@ pub struct GlobeUniform {
     /// w ring colour (0 plain, 1 cull, 2 carry, 3 fire).
     pub cursor_params: Vec4,
     /// The focus patch's square: xyz centre direction (Bevy), w half its
-    /// width in radians (0 = none; `patchview.rs`). The globe doesn't draw
-    /// there.
+    /// span in radians (0 = none; `patchview.rs`). Sampled directly by CDLOD
+    /// tiles in `globe_vertex.wesl`.
     pub focus: Vec4,
-    /// Focus-patch overlay LOD state (`patchview.rs`): x surrounding tile
-    /// vertex spacing (radians), y publish morph (0 … 1), zw unused.
+    /// Focus-patch cross-fade state (`patchview.rs`): x publish morph (0 … 1
+    /// from previous texture to latest), y patch fade-in (0 … 1), zw unused.
     pub patch_lod: Vec4,
     /// The air, for haze over the ground (air.wgsl): x column strength, y
     /// dust optical depth, z scale height (radii), w shell radius (0 = no

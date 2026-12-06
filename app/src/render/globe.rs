@@ -119,7 +119,8 @@ impl Globe {
         } else {
             0.0
         };
-        let f_h = crate::render::shore::base(floored, s) + disp_m * on * fine;
+        let patch_delta = crate::render::patchview::delta_m_at(up, self.radius_m as f64);
+        let f_h = crate::render::shore::base(floored, s) + (disp_m * on + patch_delta) * fine;
         crate::render::shore::draw_height(f_h, s).max(0.0) as f32
     }
 

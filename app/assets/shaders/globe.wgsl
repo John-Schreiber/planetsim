@@ -645,22 +645,10 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = in.world_position.xyz;
     let up = normalize(in.sphere_up);
-    // The focus patch draws its own ground here (patchview.rs). Its frame
-    // matches sim::mesh::tangent_frame: east = z × centre in simulation
-    // axes, which is Y × centre in Bevy's.
-    if (g.focus.w > 0.0) {
-        let c = normalize(g.focus.xyz);
-        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
-        let pn = cross(c, pe);
-        let along = dot(up, c);
-        if (along > 0.0 && abs(dot(up, pe)) / along < g.focus.w && abs(dot(up, pn)) / along < g.focus.w) {
-            discard;
-        }
-    }
     // Bench ablation (bench.rs `Ablate`; the constant is prepended by
     // effects.rs and false outside the bench, so this folds away): the
     // ground at its vertex colour, unlit, so vertex and raster cost can be
-    // told from shading. After the discards, so coverage stays the same.
+    // told from shading.
     if (BENCH_FLAT) {
         return vec4<f32>(in.color.rgb, 1.0);
     }
@@ -1045,19 +1033,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             rgb = rgb * sc.transmit + haze * (1.0 - map);
         }
     }
-    // The focus patch's own copy (focus.w < 0: minus its half width): its
-    // rim fades out over the near field drawn under it outside 0.86 of the
-    // half width (patchview.rs HOLE), so the two cross-fade.
-    var alpha = 1.0;
-    if (g.focus.w < 0.0) {
-        let c = normalize(g.focus.xyz);
-        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
-        let pn = cross(c, pe);
-        let along = max(dot(up, c), 1e-6);
-        let e = max(abs(dot(up, pe)), abs(dot(up, pn))) / along / -g.focus.w;
-        alpha = 1.0 - smoothstep(OVERLAY_INNER, OVERLAY_OUTER, e);
-    }
-    return vec4<f32>(rgb, alpha);
+    return vec4<f32>(rgb, 1.0);
 }
 
 // Wildfire glow: curved lines of flame, the edges of burning patches, as

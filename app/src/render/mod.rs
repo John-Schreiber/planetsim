@@ -37,7 +37,6 @@ impl Plugin for RenderPlugin {
                 MaterialPlugin::<effects::GlobeMaterial>::default(),
                 MaterialPlugin::<moon::MoonMaterial>::default(),
                 MaterialPlugin::<tiles::TileMaterial>::default(),
-                MaterialPlugin::<patchview::OverlayMaterial>::default(),
                 sky::SkyPlugin,
             ))
             .add_systems(
@@ -59,11 +58,10 @@ impl Plugin for RenderPlugin {
                 (
                     (globe::reshape_globe, effects::update_atmosphere, skylut::update, effects::update_globe_material).chain(),
                     // Preserve GlobeMaterial::data update order:
-                    // update_globe_material -> interact::update_shader -> patchview::update_hole -> tiles::update_tiles
+                    // update_globe_material -> interact::update_shader -> patchview::update_patch -> tiles::update_tiles
                     (
                         patchview::focus_trigger,
-                        patchview::update_overlay,
-                        patchview::update_hole,
+                        patchview::update_patch,
                         tiles::update_tiles,
                     )
                         .chain()

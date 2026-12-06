@@ -9,9 +9,10 @@
 //   via the tangent cube projection, bilinearly reads its domain-warped cell
 //   indices and barycentric weights from `cell_lookup`, and gathers keyframes
 //   from `cell_data`.
-// - **Static refined / near-field / patch-overlay meshes (`@if(!GLOBE_TILES)`):**
-//   each vertex carries its unit-sphere direction, three simulation cells and
-//   weights, and flat-map longitude shift directly as vertex attributes.
+// - **Static refined mesh (`@if(!GLOBE_TILES)`):** used for the flat map,
+//   globe↔map blend, and `PLANETSIM_LEGACY_GLOBE=1`. Each vertex carries its
+//   unit-sphere direction, three simulation cells and weights, and flat-map
+//   longitude shift directly as vertex attributes.
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
@@ -64,20 +65,20 @@ fn unpack_lookup_weights(t: vec4<u32>) -> vec3<f32> {
     return vec3<f32>(w01.x, w01.y, max(1.0 - w01.x - w01.y, 0.0));
 }
 
-// ---------------------------------------------------------- patch overlay
+// ------------------------------------------------------------ focus patch
 
-// The focus patch drawn as part of the near field (patchview.rs, overlay):
-// per patch mesh node, x the near field's detail at the cut (m), y what the
-// patch has changed since its seed (m), zw the gradient of their sum (m per
-// radian along the patch's east and north); mip levels hold it smoothed.
-@if(PATCH_OVERLAY)
+// Focus patch sampled directly inside CDLOD tiles (DESIGN 31 Phase 6):
+// per patch node, x = height delta since seed (m), yz = delta gradient
+// (m per radian along patch east and north), w = unused; mip levels hold
+// it smoothed so each tile samples at its own continuous `v_spacing`.
+@if(GLOBE_TILES)
 @group(3) @binding(2) var patch_relief: texture_2d<f32>;
-// The relief published before, which the new one morphs from (near.y).
-@if(PATCH_OVERLAY)
+// Previous publish, morphed from via `g.patch_lod.x` (0 … 1).
+@if(GLOBE_TILES)
 @group(3) @binding(7) var patch_relief_prev: texture_2d<f32>;
 
 // The relief at `uv`, bilinear in mip level `l`.
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn relief_level(tex: texture_2d<f32>, uv: vec2<f32>, l: i32) -> vec4<f32> {
     let dim = vec2<i32>(textureDimensions(tex, l));
     let p = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dim - 1);
@@ -90,7 +91,7 @@ fn relief_level(tex: texture_2d<f32>, uv: vec2<f32>, l: i32) -> vec4<f32> {
 }
 
 // The relief smoothed to mip level `lod` (fractional: two levels blended).
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn relief_of(tex: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
     let top = f32(textureNumLevels(tex) - 1u);
     let l = clamp(lod, 0.0, top);
@@ -100,13 +101,13 @@ fn relief_of(tex: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
 }
 
 // The relief shown: the one published before morphing into the latest.
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     let now = relief_of(patch_relief, uv, lod);
-    if (g.patch_lod.y >= 1.0) {
+    if (g.patch_lod.x >= 1.0) {
         return now;
     }
-    return mix(relief_of(patch_relief_prev, uv, lod), now, g.patch_lod.y);
+    return mix(relief_of(patch_relief_prev, uv, lod), now, g.patch_lod.x);
 }
 
 // And its ground (patchtex.rs `Surface::ground`): per node the composition
@@ -114,12 +115,12 @@ fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
 // mean (+ 0.5), then its colour relative to the patch's mean (rgb / 2) and
 // its plant cover, each unorm8x4. With the one published before, which it
 // morphs from as the relief does.
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 @group(3) @binding(8) var patch_ground: texture_2d<u32>;
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 @group(3) @binding(9) var patch_ground_prev: texture_2d<u32>;
 
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 struct PatchGround {
     a: vec4<f32>,
     b: vec4<f32>,
@@ -127,19 +128,19 @@ struct PatchGround {
     e: vec4<f32>,
 };
 
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn ground_texel(tex: texture_2d<u32>, i: vec2<i32>, l: i32) -> PatchGround {
     let t = textureLoad(tex, i, l);
     return PatchGround(unpack4x8unorm(t.x), unpack4x8unorm(t.y), unpack4x8unorm(t.z), unpack4x8unorm(t.w));
 }
 
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn ground_mix(p: PatchGround, q: PatchGround, t: f32) -> PatchGround {
     return PatchGround(mix(p.a, q.a, t), mix(p.b, q.b, t), mix(p.c, q.c, t), mix(p.e, q.e, t));
 }
 
 // The ground at `uv`, bilinear in mip level `l`.
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn ground_level(tex: texture_2d<u32>, uv: vec2<f32>, l: i32) -> PatchGround {
     let dim = vec2<i32>(textureDimensions(tex, l));
     let p = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dim - 1);
@@ -152,7 +153,7 @@ fn ground_level(tex: texture_2d<u32>, uv: vec2<f32>, l: i32) -> PatchGround {
 }
 
 // The ground smoothed to mip level `lod` (fractional: two levels blended).
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn ground_of(tex: texture_2d<u32>, uv: vec2<f32>, lod: f32) -> PatchGround {
     let top = f32(textureNumLevels(tex) - 1u);
     let l = clamp(lod, 0.0, top);
@@ -162,13 +163,13 @@ fn ground_of(tex: texture_2d<u32>, uv: vec2<f32>, lod: f32) -> PatchGround {
 }
 
 // The ground shown: the one published before morphing into the latest.
-@if(PATCH_OVERLAY)
+@if(GLOBE_TILES)
 fn ground_at(uv: vec2<f32>, lod: f32) -> PatchGround {
     let now = ground_of(patch_ground, uv, lod);
-    if (g.patch_lod.y >= 1.0) {
+    if (g.patch_lod.x >= 1.0) {
         return now;
     }
-    return ground_mix(ground_of(patch_ground_prev, uv, lod), now, g.patch_lod.y);
+    return ground_mix(ground_of(patch_ground_prev, uv, lod), now, g.patch_lod.x);
 }
 
 // ------------------------------------------------------------------ coast
@@ -280,9 +281,6 @@ fn accum_tri(cells: vec3<u32>, weights: vec3<f32>, scale: f32, acc: ptr<function
                 (*acc).rough += w * (rn * rn * ROUGH_MAX_M);
                 (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
             }
-            @if(PATCH_OVERLAY) {
-                (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
-            }
         }
     }
 }
@@ -299,12 +297,6 @@ struct Vertex {
     // Longitude shift on the flat map for triangles split at the date line.
     @if(!GLOBE_TILES)
     @location(3) lon_shift: f32,
-    // The focus patch overlay only: where the vertex lies on the patch, and
-    // the globe's coast noise there (`shore::vertex_noise`).
-    @if(PATCH_OVERLAY)
-    @location(4) uv: vec2<f32>,
-    @if(PATCH_OVERLAY)
-    @location(6) coast_noise: f32,
 };
 
 @vertex
@@ -454,50 +446,44 @@ fn vertex(v: Vertex) -> VertexOutput {
         } else {
             lod_info = vec4<f32>(v_spacing, 0.0, 0.0, 1.0);
         }
-        let f_h = coast_base(floored, s) + disp_m * on * fine;
+        var f_h = coast_base(floored, s) + disp_m * on * fine;
+        // Focus patch sampled directly on the CDLOD tile surface (DESIGN 31
+        // Phase 6): adds the patch's carved height delta, normal gradient, and
+        // ground composition/colour/cover variation smoothly inside `g.focus`,
+        // fading seamlessly across `PATCH_RIM_INNER .. 1.0` so every pixel is
+        // shaded once with zero hole cutout and zero overlay mesh.
+        if (g.focus.w > 0.0 && g.patch_lod.y > 0.0) {
+            let pc = normalize(g.focus.xyz);
+            let along = dot(up, pc);
+            if (along > 0.0) {
+                let pe_raw = cross(vec3<f32>(0.0, 1.0, 0.0), pc);
+                let pe = select(vec3<f32>(1.0, 0.0, 0.0), normalize(pe_raw), dot(pe_raw, pe_raw) > 1e-10);
+                let pn = cross(pc, pe);
+                let qx = dot(up, pe) / along;
+                let qy = dot(up, pn) / along;
+                let rim = max(abs(qx), abs(qy)) / g.focus.w;
+                if (rim < 1.0) {
+                    let uv = vec2<f32>(qx, qy) / (2.0 * g.focus.w) + vec2<f32>(0.5);
+                    let node = 2.0 * g.focus.w / max(f32(textureDimensions(patch_relief, 0).x - 1u), 1.0);
+                    let lod = log2(max(v_spacing / node, 1.0));
+                    let patch_w = (1.0 - smoothstep(PATCH_RIM_INNER, 1.0, rim)) * g.patch_lod.y;
+                    let r = relief_at(uv, lod);
+                    f_h += r.x * patch_w * fine;
+                    grad += (pe * r.y + pn * r.z) * (on * fine * patch_w);
+                    let pg = ground_at(uv, lod);
+                    let ground_w = (1.0 - smoothstep(0.6, PATCH_RIM_INNER, rim)) * g.patch_lod.y * on;
+                    ground_a = clamp(ground_a + (pg.a - 0.5) * ground_w, vec4<f32>(0.0), vec4<f32>(1.0));
+                    ground_b = clamp(ground_b + (pg.b - 0.5) * ground_w, vec4<f32>(0.0), vec4<f32>(1.0));
+                    ground_c = clamp(ground_c + (pg.c - 0.5) * ground_w, vec4<f32>(0.0), vec4<f32>(1.0));
+                    ground_d = vec4<f32>(ground_d.xy, ground_d.zw * (1.0 - ground_w));
+                    let bare = 1.0 - 0.8 * clamp(pg.e.a, 0.0, 1.0);
+                    rgb *= mix(vec3<f32>(1.0), pg.e.rgb * 2.0, ground_w * bare);
+                    life.x = mix(life.x, pg.e.a, ground_w);
+                }
+            }
+        }
         land = coast_draw(f_h, s);
         shown_code = coast_code(f_h, s);
-    }
-    // The focus patch: its relief over the same blend, the same way.
-    // Smoothed to about the surrounding tile resolution (`patch_lod.x`,
-    // radians; `focus.w` is minus the patch's half width): one level finer
-    // inside, easing to the same at the rim, so the patch shows the tiles'
-    // scale of detail plus what it carved, and both refine together.
-    @if(PATCH_OVERLAY) {
-        let node = 2.0 * -g.focus.w / f32(textureDimensions(patch_relief, 0).x - 1u);
-        let rim = max(abs(v.uv.x - 0.5), abs(v.uv.y - 0.5)) * 2.0;
-        let at_rim = log2(max(g.patch_lod.x / node, 1.0));
-        let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, OVERLAY_INNER, rim));
-        let r = relief_at(v.uv, lod);
-        let s = coast_height(acc.code, acc.amp, v.coast_noise);
-        let on_land = coast_gate(s);
-        // The tile detail faded at the coast, and the patch's own change,
-        // over the live cells (`shore`).
-        let f = coast_base(floored, s) + (r.x * on_land + r.y) * fine;
-        land = coast_draw(f, s);
-        shown_code = coast_code(f, s);
-        let pc = normalize(g.focus.xyz);
-        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), pc));
-        let pn = cross(pc, pe);
-        grad += (pe * r.z + pn * r.w) * on_land * fine;
-        lod_info = vec4<f32>(g.patch_lod.x, 0.0, 0.0, 1.0);
-        // The patch's own ground as variation on the cells' (the cells stay
-        // the truth on average), in the same words, easing out toward the
-        // rim (where the overlay fades out over the near field). Its real
-        // heights carry its valleys, so the shader's faked age and erosion
-        // (word D's z, w) go to 0 inside.
-        let pg = ground_at(v.uv, lod);
-        let w = 1.0 - smoothstep(0.6, OVERLAY_INNER, rim);
-        let on = w * on_land;
-        ground_a = clamp(ground_a + (pg.a - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
-        ground_b = clamp(ground_b + (pg.b - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
-        ground_c = clamp(ground_c + (pg.c - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
-        ground_d = vec4<f32>(ground_d.xy, ground_d.zw * (1.0 - w));
-        // Its colour relative to its mean, on bare ground (plants keep the
-        // lineages' colour), and its plant cover.
-        let bare = 1.0 - 0.8 * clamp(pg.e.a, 0.0, 1.0);
-        rgb *= mix(vec3<f32>(1.0), pg.e.rgb * 2.0, on * bare);
-        life.x = mix(life.x, pg.e.a, on);
     }
 
     let k = g.relief.x;

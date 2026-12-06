@@ -356,3 +356,77 @@ fn stripped_ground_greens_again_as_soil_returns() {
     assert!(track[4] < 0.6 * before, "no snap back: {:.2} after 500 yr", track[4]);
     assert!(track[199] > 0.85 * before, "green again: {:.2} after 20 kyr (was {before:.2})", track[199]);
 }
+
+#[test]
+fn coarse_to_fine_512_spin_up_is_deterministic_and_continuous() {
+    use std::time::Instant;
+    use sim::patch::upsample_bilinear;
+    use sim::{Params, World};
+
+    let mut w = World::new(4, 2, Params::default());
+    for _ in 0..5 {
+        w.step(1.0e5);
+    }
+    let sea = w.params.sea_level_m;
+    let c = (0..w.mesh.len())
+        .filter(|&i| w.elevation[i] > sea + 50.0)
+        .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
+        .expect("land");
+    let center = w.mesh.pos[c];
+
+    let run_once = || {
+        let t0 = Instant::now();
+        // 102.4 km patch: start coarse at 256² × 400 m, step to establish drainage.
+        let mut p = Patch::from_world(&w, center, 256, 400.0, 11, PatchParams::default());
+        let h0_coarse = p.h.clone();
+        for _ in 0..10 {
+            p.step(DT);
+        }
+        let coarse_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let delta_before: Vec<f64> = p.h.iter().zip(&h0_coarse).map(|(h, s)| h - s).collect();
+        let expected_delta = upsample_bilinear(&delta_before, 256, 512);
+
+        // Refine in place to 512² × 200 m (same 102.4 km square).
+        let t1 = Instant::now();
+        p.refine();
+        let h0_fine = upsample_bilinear(&h0_coarse, 256, 512);
+        let refine_ms = t1.elapsed().as_secs_f64() * 1e3;
+
+        assert_eq!(p.g.n, 512);
+        assert!((p.g.dx - 200.0).abs() < 1e-12);
+        assert_eq!(p.h.len(), 512 * 512);
+        // Zero-pop continuity: fine delta at the moment of refine equals upsampled coarse delta.
+        let max_pop = p
+            .h
+            .iter()
+            .zip(&h0_fine)
+            .zip(&expected_delta)
+            .map(|((&h, &s), &exp)| ((h - s) - exp).abs())
+            .fold(0.0f64, f64::max);
+        assert!(max_pop < 1e-9, "coarse-to-fine delta pop {max_pop:.3e} m");
+
+        // Fine refinement steps at 512² × 200 m.
+        let t2 = Instant::now();
+        for _ in 0..5 {
+            p.step(DT);
+        }
+        let fine_ms = t2.elapsed().as_secs_f64() * 1e3;
+        assert!(p.h.iter().all(|h| h.is_finite()), "all heights finite");
+        assert!(p.reg.iter().all(|r| r.is_finite() && *r >= 0.0), "all regolith finite and non-negative");
+        // Edge delta stays finite and bounded.
+        let n = p.g.n;
+        let rim_max = (0..n * n)
+            .filter(|&i| i % n == 0 || i % n == n - 1 || i / n == 0 || i / n == n - 1)
+            .map(|i| (p.h[i] - h0_fine[i]).abs())
+            .fold(0.0f64, f64::max);
+        assert!(rim_max.is_finite(), "rim delta must be finite");
+        eprintln!(
+            "512² coarse-to-fine: 10 coarse steps {coarse_ms:.1} ms, refine {refine_ms:.1} ms, 5 fine steps {fine_ms:.1} ms, rim_max {rim_max:.2} m"
+        );
+        p
+    };
+
+    let a = run_once();
+    let b = run_once();
+    assert_eq!(hash(&a.h), hash(&b.h), "512² coarse-to-fine spin-up must be bit-deterministic");
+}

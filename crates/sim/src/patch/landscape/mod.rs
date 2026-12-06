@@ -537,6 +537,67 @@ impl Patch {
         self.since_route = u32::MAX;
     }
 
+    /// Refine this patch 2× in place (`n → 2n`, `dx → dx / 2`) for
+    /// coarse-to-fine spin-up (`V3` / `DESIGN 31` Phase 6).
+    ///
+    /// Continuous scalar fields (`h`, `uplift`, `runoff`, `lifted`, `cover`,
+    /// `cover_regional`, `reg`, fault rates/throws) are bilinearly upsampled
+    /// while discrete/material fields (`mix`, karst solubility) use nearest
+    /// neighbour and boundary inflows/outlets map to matching edge cells.
+    /// Deterministic and viewer-only; drainage is rerouted on the next step.
+    pub fn refine(&mut self) {
+        let cn = self.g.n;
+        debug_assert!(cn >= 2, "patch grid too small to refine");
+        let fn_ = cn * 2;
+        let fdx = self.g.dx * 0.5;
+        let fine_cells = fn_ * fn_;
+        let inv_scale = (fn_ - 1) as f64 / (cn - 1) as f64;
+        let map_idx = |ci: usize| -> usize {
+            let (cx, cy) = (ci % cn, ci / cn);
+            let fx = ((cx as f64 * inv_scale).round() as usize).min(fn_ - 1);
+            let fy = ((cy as f64 * inv_scale).round() as usize).min(fn_ - 1);
+            fy * fn_ + fx
+        };
+
+        self.g = Grid { n: fn_, dx: fdx };
+        self.h = upsample_bilinear(&self.h, cn, fn_);
+        self.uplift = upsample_bilinear(&self.uplift, cn, fn_);
+        self.runoff = upsample_bilinear(&self.runoff, cn, fn_).into_iter().map(|r| r.max(0.0)).collect();
+        self.lifted = upsample_bilinear(&self.lifted, cn, fn_);
+        self.cover = upsample_bilinear(&self.cover, cn, fn_).into_iter().map(|c| c.clamp(0.0, 1.0)).collect();
+        self.cover_regional = upsample_bilinear(&self.cover_regional, cn, fn_).into_iter().map(|c| c.clamp(0.0, 1.0)).collect();
+        self.reg = upsample_bilinear(&self.reg, cn, fn_).into_iter().map(|r| r.max(0.0)).collect();
+        self.mix = upsample_nearest(&self.mix, cn, fn_);
+        self.inflows = self.inflows.iter().map(|&(i, q)| (map_idx(i), q)).collect();
+        self.land_outlets = self.land_outlets.iter().map(|&i| map_idx(i)).collect();
+        self.is_base = vec![false; fine_cells];
+        self.qs = vec![0.0; fine_cells];
+        self.load = vec![0.0; fine_cells];
+        self.load_mix = vec![RegMix::default(); fine_cells];
+        self.cut_reg.clear();
+        self.cut_rock.clear();
+        self.qmix.clear();
+        self.dissolved = vec![0.0; fine_cells];
+        self.since_dry = (0, 0.0);
+        self.flow = Flow::new(fine_cells);
+        if let Some(f) = self.faults.as_mut() {
+            f.rate = upsample_bilinear(&f.rate, cn, fn_);
+            f.throw_m = upsample_bilinear(&f.throw_m, cn, fn_);
+        }
+        if let Some(k) = self.karst.as_mut() {
+            k.sites = k.sites.iter().map(|&i| map_idx(i)).collect();
+            k.sites.sort_unstable();
+            k.sites.dedup();
+            k.flooded = k.flooded.iter().map(|&i| map_idx(i)).collect();
+            k.flooded.sort_unstable();
+            k.flooded.dedup();
+            k.sol = upsample_nearest(&k.sol, cn, fn_);
+            k.springs.clear();
+            k.active.clear();
+        }
+        self.reset_sea();
+    }
+
     /// The first outlet (the test plateau has one).
     pub fn outlet(&self) -> usize {
         self.outlets[0]
@@ -661,4 +722,41 @@ impl Patch {
         }
         (river, rim, (b - a) as f64 * self.g.dx)
     }
+}
+
+/// Bilinearly upsample a `src_n × src_n` scalar grid to `dst_n × dst_n`,
+/// mapping boundary indices `0 → 0` and `dst_n - 1 → src_n - 1` exactly.
+pub fn upsample_bilinear(src: &[f64], src_n: usize, dst_n: usize) -> Vec<f64> {
+    if src_n == dst_n {
+        return src.to_vec();
+    }
+    debug_assert_eq!(src.len(), src_n * src_n);
+    let scale = (src_n - 1) as f64 / (dst_n - 1).max(1) as f64;
+    (0..dst_n * dst_n)
+        .map(|i| {
+            let (fx, fy) = ((i % dst_n) as f64 * scale, (i / dst_n) as f64 * scale);
+            let (x0, y0) = ((fx.floor() as usize).min(src_n - 1), (fy.floor() as usize).min(src_n - 1));
+            let (x1, y1) = ((x0 + 1).min(src_n - 1), (y0 + 1).min(src_n - 1));
+            let (tx, ty) = (fx - x0 as f64, fy - y0 as f64);
+            let a = src[y0 * src_n + x0] * (1.0 - tx) + src[y0 * src_n + x1] * tx;
+            let b = src[y1 * src_n + x0] * (1.0 - tx) + src[y1 * src_n + x1] * tx;
+            a * (1.0 - ty) + b * ty
+        })
+        .collect()
+}
+
+/// Nearest-neighbour upsample of a `src_n × src_n` grid to `dst_n × dst_n`.
+fn upsample_nearest<T: Copy>(src: &[T], src_n: usize, dst_n: usize) -> Vec<T> {
+    if src_n == dst_n {
+        return src.to_vec();
+    }
+    debug_assert_eq!(src.len(), src_n * src_n);
+    let scale = (src_n - 1) as f64 / (dst_n - 1).max(1) as f64;
+    (0..dst_n * dst_n)
+        .map(|i| {
+            let cx = (((i % dst_n) as f64 * scale).round() as usize).min(src_n - 1);
+            let cy = (((i / dst_n) as f64 * scale).round() as usize).min(src_n - 1);
+            src[cy * src_n + cx]
+        })
+        .collect()
 }
