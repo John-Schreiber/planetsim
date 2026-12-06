@@ -336,8 +336,9 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         p.spawn(body(Body::FanStatus));
     });
     // Rows filled by `knobpanel.rs`.
-    let knobs = window("knobs", Dock::Left, 2, 420.0, "KNOBS", &|p| {
-        p.spawn((KnobsBody, crate::windows::WinBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }));
+    let knobs = window("knobs", Dock::Left, 2, 470.0, "KNOBS", &|p| {
+        // At most 60 % of the screen's height unless sized; it scrolls.
+        p.spawn((KnobsBody, crate::windows::WinBody, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), max_height: Val::Vh(60.0), ..default() }));
     });
 
     // Right column: PLACE on top when a place is inspected (`inspect.rs`),

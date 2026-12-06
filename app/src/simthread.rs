@@ -24,6 +24,8 @@ pub(crate) enum Command {
     Speed(f64),
     Layer(Layer),
     Knob(&'static str, KnobOp),
+    /// Set a knob to a value, within its range (a drag in the knobs panel).
+    KnobSet(&'static str, f64),
     /// Set a knob from typed text, with or without a unit (the knobs panel).
     KnobText(&'static str, String),
     /// Rebuild the planet with the current knobs; `true` = new seed.
@@ -672,6 +674,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             };
                             let _ = world.params.set_knob(key, v.clamp(k.min, k.max));
                         }
+                        Command::KnobSet(key, v) => {
+                            if let Some(k) = sim::knobs::all_knobs().find(|k| k.key == key) {
+                                let _ = world.params.set_knob(key, v.clamp(k.min, k.max));
+                            }
+                        }
                         Command::KnobText(key, text) => {
                             if let Err(e) = world.params.set_knob_text(key, &text) {
                                 notify(&mut notices, format!("{text:?}: {e}"));
@@ -997,7 +1004,13 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 view_factor,
                 paused,
                 layer,
-                knobs: crate::keys::knob_nudges().iter().map(|k| (k.knob, world.params.knob(k.knob).unwrap_or(f64::NAN))).collect(),
+                // The nudged knobs, or every knob while the knobs panel
+                // shows a registry group.
+                knobs: if crate::knobpanel::want_all() {
+                    sim::knobs::all_knobs().filter_map(|k| world.params.knob(k.key).map(|v| (k.key, v))).collect()
+                } else {
+                    crate::keys::knob_nudges().iter().map(|k| (k.knob, world.params.knob(k.knob).unwrap_or(f64::NAN))).collect()
+                },
                 impacts: world.impacts.len(),
                 comet_water_m: world.delivered_water_m3 / world.area_m2.iter().sum::<f64>(),
                 pressure_bar: world.params.climate.surface_pressure_bar(),
