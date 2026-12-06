@@ -759,20 +759,11 @@ pub struct RawChannel {
 }
 
 fn habitat(s: &str) -> Result<Habitat, String> {
-    match s {
-        "sea" => Ok(Habitat::Sea),
-        "land" => Ok(Habitat::Land),
-        h => Err(format!("habitat `{h}` (sea or land)")),
-    }
+    Habitat::from_name(s).ok_or_else(|| format!("habitat `{s}` (sea or land)"))
 }
 
 fn energy(s: &str) -> Result<Energy, String> {
-    match s {
-        "chemo" => Ok(Energy::Chemo),
-        "photo" => Ok(Energy::Photo),
-        "hetero" => Ok(Energy::Hetero),
-        e => Err(format!("energy `{e}` (chemo, photo or hetero)")),
-    }
+    Energy::from_name(s).ok_or_else(|| format!("energy `{s}` (chemo, photo or hetero)"))
 }
 
 fn signal(s: &str) -> Result<Signal, String> {
@@ -1006,6 +997,25 @@ pub fn parse_capabilities(text: &str) -> Result<Vec<Capability>, String> {
         if !lo.is_finite() || !hi.is_finite() || lo * hi <= 0.0 {
             return Err(at("k must be two finite sizes of one sign"));
         }
+        signal(&c.grow.pressure).map_err(|e| at(&e))?;
+        let kind = ChannelKind::from_name(&c.grow.channel).ok_or_else(|| {
+            let all: Vec<&str> = ChannelKind::ALL.iter().map(|x| x.name()).collect();
+            at(&format!("channel `{}` (one of {})", c.grow.channel, all.join(", ")))
+        })?;
+        if let Some(sig_name) = &c.grow.signal {
+            let sig = signal(sig_name).map_err(|e| at(&e))?;
+            if kind != ChannelKind::Capacity {
+                return Err(at(&format!("only a capacity channel can scale with a signal, not {}", kind.name())));
+            }
+            if !sig.regional() {
+                return Err(at(&format!("capacity can't scale with `{}`: it isn't known region by region", sig.name())));
+            }
+        }
+        for m in &c.marks {
+            if crate::bodies::mark(m).is_none() {
+                return Err(at(&format!("no mark `{m}` (bodies.rs, MARKS)")));
+            }
+        }
     }
     Ok(file.capability)
 }
@@ -1076,6 +1086,8 @@ pub struct LifeContext {
     pub seed: u64,
     /// How many traits to make (a suggestion).
     pub count: u32,
+    /// Upkeep price per unit benefit (`EvolutionParams::generated_price`).
+    pub generated_price: f64,
     pub world: WorldAtBirth,
     /// The table so far, so rows can require its traits.
     pub traits: Vec<TraitName>,
@@ -1101,6 +1113,32 @@ pub struct TraitName {
     pub name: String,
     /// Capabilities it provides (`capabilities()`).
     pub provides: Vec<String>,
+    /// Coarse organism kind derived from the trait's gate/requirements:
+    /// `"plant"`, `"sea_animal"`, `"land_animal"`, `"animal"`, or `"microbe"`.
+    pub kind: String,
+}
+
+impl TraitName {
+    /// Summarize a trait for the rules' context.
+    pub fn of(t: &TraitSpec) -> Self {
+        let g = &t.pressure.gate;
+        let multi = bit(crate::evolution::innov::MULTICELLULAR);
+        let needs_multi = (t.requires | g.has) & multi != 0;
+        let kind = match (g.habitat, g.energy) {
+            (Some(Habitat::Land), Some(Energy::Photo)) => "plant",
+            (Some(Habitat::Sea), Some(Energy::Hetero)) if needs_multi => "sea_animal",
+            (Some(Habitat::Land), Some(Energy::Hetero)) if needs_multi => "land_animal",
+            (_, Some(Energy::Photo)) if needs_multi => "plant",
+            (_, Some(Energy::Hetero)) if needs_multi => "animal",
+            _ => "microbe",
+        };
+        TraitName {
+            slug: t.slug.clone(),
+            name: t.name.clone(),
+            provides: t.provides.clone(),
+            kind: kind.to_string(),
+        }
+    }
 }
 
 /// What a generated trait gives, for its price: the helpful size of each
@@ -1199,6 +1237,10 @@ mod tests {
         let row = "[[capability]]\nslug='a'\nnote=''\nmarks=['fur']\n[capability.grow]\npressure='cold'\nchannel='cold_tolerance'\nnouns=['down']\n";
         assert!(bad(&format!("{row}k=[0.1, -0.1]")).contains("one sign"));
         assert!(bad(&format!("{row}k=[0.1, 0.2]\n{}k=[0.1, 0.2]", row)).contains("twice"));
+        assert!(bad("[[capability]]\nslug='a'\nnote=''\nmarks=['fur']\n[capability.grow]\npressure='bogus'\nchannel='cold_tolerance'\nk=[0.1, 0.2]\nnouns=['x']\n").contains("signal `bogus`"));
+        assert!(bad("[[capability]]\nslug='a'\nnote=''\nmarks=['fur']\n[capability.grow]\npressure='cold'\nchannel='bogus'\nk=[0.1, 0.2]\nnouns=['x']\n").contains("channel `bogus`"));
+        assert!(bad("[[capability]]\nslug='a'\nnote=''\nmarks=['fur']\n[capability.grow]\npressure='cold'\nchannel='cold_tolerance'\nsignal='cold'\nk=[0.1, 0.2]\nnouns=['x']\n").contains("only a capacity"));
+        assert!(bad("[[capability]]\nslug='a'\nnote=''\nmarks=['not_a_mark']\n[capability.grow]\npressure='cold'\nchannel='cold_tolerance'\nk=[0.1, 0.2]\nnouns=['x']\n").contains("no mark `not_a_mark`"));
     }
 
     #[test]

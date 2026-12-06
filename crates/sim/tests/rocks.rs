@@ -59,6 +59,7 @@ fn every_rock_is_in_the_table_and_matte() {
         let c = &p.comp;
         let sum = c.quartz + c.feldspar + c.clay + c.carbonate + c.mafic + c.evaporite;
         assert!((0.95..1.05).contains(&sum), "{r:?}: minerals sum to {sum}");
+        assert!(!p.label.trim().is_empty(), "{r:?} has an empty label");
         assert!(p.yield_ > 0.0 && p.weathering > 0.0);
     }
 }

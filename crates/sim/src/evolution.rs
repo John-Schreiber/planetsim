@@ -447,11 +447,47 @@ pub enum Habitat {
     Land = 1,
 }
 
+impl Habitat {
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "sea" => Some(Habitat::Sea),
+            "land" => Some(Habitat::Land),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Habitat::Sea => "sea",
+            Habitat::Land => "land",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Energy {
     Chemo = 0,
     Photo = 1,
     Hetero = 2,
+}
+
+impl Energy {
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "chemo" => Some(Energy::Chemo),
+            "photo" => Some(Energy::Photo),
+            "hetero" => Some(Energy::Hetero),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Energy::Chemo => "chemo",
+            Energy::Photo => "photo",
+            Energy::Hetero => "hetero",
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

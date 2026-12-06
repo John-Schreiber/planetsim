@@ -241,6 +241,7 @@ pub struct MarkRow {
 
 /// What the rules return for a world.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldBodies {
     #[serde(default)]
     pub plans: Vec<Plan>,
@@ -267,16 +268,15 @@ pub fn check_plan(p: &mut Plan, known: &dyn Fn(&str) -> bool) -> Result<(), Stri
     if f.kind != p.kind {
         return Err(format!("{what}: frame `{}` draws {:?}, not {:?}", f.name, f.kind, p.kind));
     }
-    let habitat = match p.habitat.as_deref() {
-        None => None,
-        Some("sea") => Some(Habitat::Sea),
-        Some("land") => Some(Habitat::Land),
-        Some(h) => return Err(format!("{what}: habitat `{h}` (sea or land)")),
-    };
+    let habitat = p
+        .habitat
+        .as_deref()
+        .map(|h| Habitat::from_name(h).ok_or_else(|| format!("{what}: habitat `{h}` (sea or land)")))
+        .transpose()?;
     if let Some(fh) = f.habitat
         && habitat != Some(fh)
     {
-        return Err(format!("{what}: frame `{}` needs habitat {}", f.name, if fh == Habitat::Sea { "sea" } else { "land" }));
+        return Err(format!("{what}: frame `{}` needs habitat {}", f.name, fh.as_str()));
     }
     for s in p.requires.iter().chain(&p.any).chain(&p.lacks) {
         if !known(s) {
@@ -395,7 +395,7 @@ pub fn frame_infos() -> Vec<FrameInfo> {
         .map(|f| FrameInfo {
             name: f.name.into(),
             kind: f.kind,
-            habitat: f.habitat.map(|h| if h == Habitat::Sea { "sea".into() } else { "land".into() }),
+            habitat: f.habitat.map(|h| h.as_str().into()),
             note: f.note.into(),
             params: f.params.iter().map(|&(k, lo, hi)| (k.to_string(), [lo, hi])).collect(),
         })
@@ -420,10 +420,8 @@ impl Evolution {
         if p.kind != kind {
             return false;
         }
-        match p.habitat.as_deref() {
-            Some("sea") if l.habitat != Habitat::Sea => return false,
-            Some("land") if l.habitat != Habitat::Land => return false,
-            _ => {}
+        if p.habitat.as_deref().and_then(Habitat::from_name).is_some_and(|h| h != l.habitat) {
+            return false;
         }
         if !p.requires.iter().all(|s| self.has_slug(l, s)) {
             return false;

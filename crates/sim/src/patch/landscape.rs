@@ -203,8 +203,12 @@ pub struct RegMix {
 }
 
 impl RegMix {
-    /// The crust a drying lake leaves: white salts.
-    pub const SALT: RegMix = RegMix { col: [0.84, 0.83, 0.80], clay: 0.0, sand: 0.0, coarse: 0.0, salt: 1.0, p: 0.0 };
+    /// The crust a drying lake leaves: white evaporite salts, derived from
+    /// `Rock::Evaporite` in `data/rocks.toml`.
+    pub fn salt() -> Self {
+        let pr = Rock::Evaporite.props();
+        RegMix { col: to_linear(pr.col), clay: 0.0, sand: 0.0, coarse: 0.0, salt: 1.0, p: 0.0 }
+    }
 
     /// Take `e` m of sand out of `r` m of regolith of this mix: what stays
     /// is coarser (a lag, then a desert pavement).
@@ -1162,7 +1166,8 @@ impl Patch {
                 for &j in &members[..wet] {
                     let d = each.min(depth(j));
                     if d > 0.0 {
-                        self.mix[j].blend(self.reg[j], &RegMix::SALT, d);
+                        let salt_mix = RegMix::salt();
+                        self.mix[j].blend(self.reg[j], &salt_mix, d);
                         self.reg[j] += d;
                         self.h[j] += d;
                         laid += d * area;

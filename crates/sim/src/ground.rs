@@ -336,21 +336,9 @@ pub fn ground_words(g: &CellGround) -> [[f32; 4]; 4] {
     ]
 }
 
-/// A rock's plain name, as a geologist would say it in passing.
+/// A rock's plain name, as a geologist would say it in passing (`data/rocks.toml`).
 fn rock_name(r: Rock) -> &'static str {
-    match r {
-        Rock::CapLimestone | Rock::MassiveLimestone => "limestone",
-        Rock::CrossSandstone | Rock::BasalSandstone | Rock::TiltedSandstone => "sandstone",
-        Rock::RedShale => "red shale",
-        Rock::Interbeds => "shale and siltstone",
-        Rock::Mudstone => "mudstone",
-        Rock::GreenShale => "green shale",
-        Rock::TiltedBasalt => "basalt",
-        Rock::Schist => "schist",
-        Rock::Granite => "granite",
-        Rock::Alluvium => "alluvium",
-        Rock::Evaporite => "evaporite",
-    }
+    r.label()
 }
 
 /// The ground at land cell `c` in a few words, from the same derivation

@@ -730,6 +730,7 @@ pub fn era(v: Option<&View>, taken: &[String], style_seed: u64) -> (String, Stri
 
 /// One adjective of `data/adjectives.toml`.
 #[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Adj {
     pub group: String,
     pub decl: String,
@@ -742,6 +743,8 @@ pub struct Adj {
     pub hue: Option<f64>,
     #[serde(rename = "use")]
     pub use_: Vec<String>,
+    #[serde(default)]
+    pub src: Vec<String>,
 }
 
 impl Adj {
@@ -755,7 +758,21 @@ impl Adj {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LexiconSource {
+    #[allow(dead_code)]
+    citation: String,
+    #[allow(dead_code)]
+    url: String,
+    #[allow(dead_code)]
+    licence: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LexiconFile {
+    #[allow(dead_code)]
+    sources: std::collections::BTreeMap<String, LexiconSource>,
     adj: Vec<Adj>,
 }
 

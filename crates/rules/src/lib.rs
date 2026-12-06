@@ -329,8 +329,9 @@ mod tests {
             let ctx = LifeContext {
                 seed,
                 count: 16,
+                generated_price: 0.15,
                 world: WorldAtBirth { temperature_c: -10.0 + seed as f64, o2_bar: if seed % 3 == 0 { 0.0 } else { 0.21 }, co2_ppm: 280.0, land: 0.3, biosphere: if seed % 2 == 0 { "modern".into() } else { "primordial".into() } },
-                traits: authored().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(),
+                traits: authored().iter().map(TraitName::of).collect(),
                 capabilities: capabilities().to_vec(),
             };
             let rows: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().expect("rules.traits is defined");
@@ -352,7 +353,7 @@ mod tests {
         // Some of a world's traits are its own capabilities.
         let mut tags_made = std::collections::BTreeSet::new();
         let caps = (0..40u64).filter(|&seed| {
-            let ctx = LifeContext { seed, count: 16, world: WorldAtBirth { temperature_c: 10.0, o2_bar: 0.21, co2_ppm: 280.0, land: 0.3, biosphere: "modern".into() }, traits: authored().iter().map(|t| TraitName { slug: t.slug.clone(), name: t.name.clone(), provides: t.provides.clone() }).collect(), capabilities: capabilities().to_vec() };
+            let ctx = LifeContext { seed, count: 16, generated_price: 0.15, world: WorldAtBirth { temperature_c: 10.0, o2_bar: 0.21, co2_ppm: 280.0, land: 0.3, biosphere: "modern".into() }, traits: authored().iter().map(TraitName::of).collect(), capabilities: capabilities().to_vec() };
             let rows: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().unwrap();
             tags_made.extend(rows.iter().flat_map(|row| row.provides.clone()));
             rows.iter().any(|row| !row.provides.is_empty())
