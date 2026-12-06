@@ -15,6 +15,9 @@ toml = "1.2.3"
 [dev-dependencies]
 # Shader tests (effects.rs): the naga Bevy already uses, with its WGSL reader.
 naga = { version = "30", features = ["wgsl-in"] }
+# The detail noise's GPU parity test (parity.rs): the wgpu Bevy already
+# uses, with no features of its own (so Bevy isn't built twice).
+wgpu = { version = "30", default-features = false }
 
 [features]
 # Link Bevy as a shared library: much shorter links while iterating.

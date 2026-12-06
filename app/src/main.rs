@@ -40,6 +40,7 @@ mod menus;
 mod nearfield;
 mod noisetex;
 mod patchtex;
+mod parity;
 mod patchview;
 mod pick;
 mod rivers;
