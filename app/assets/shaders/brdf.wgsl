@@ -40,7 +40,12 @@ fn brdf_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: f32, 
         return 0.0;
     }
     let ndv = max(dot(n, v), 0.05);
-    let h = normalize(l + v);
+    let lv = l + v;
+    let lv2 = dot(lv, lv);
+    if (lv2 <= 1e-8) {
+        return 0.0;
+    }
+    let h = lv * inverseSqrt(lv2);
     let ndh = max(dot(n, h), 0.0);
     let vdh = max(dot(v, h), 0.0);
     let a = sqrt(rough * rough * rough * rough + extra_a2);
@@ -77,4 +82,19 @@ fn brdf_hemisphere(n: vec3<f32>, up: vec3<f32>, albedo: vec3<f32>, amb: f32) -> 
     let bounce = vec3<f32>(1.0) + 0.35 * (albedo - vec3<f32>(lum));
     let sky = vec3<f32>(0.97, 1.0, 1.06);
     return amb * mix(bounce, sky, t);
+}
+
+// Fraction of surrounding level-ground radiance reaching a tilted or recessed
+// face via terrain bounce. Real: 1.0 for an infinite sunlit plain, lower in
+// rough relief where opposite walls are partly shadowed; shown: 0.75.
+const GROUND_BOUNCE: f32 = 0.75;
+
+// Sunlight and skylight bounced off surrounding terrain onto tilted slopes
+// and valley walls (DESIGN 35). A surface with sky view factor `facing` sees
+// `1 - facing` of surrounding ground (exact analytical view factor
+// `(1 - n·up) / 2` for a tilted plane, plus valley walls through `cavity`).
+// Bright surfaces (snow, desert sand) fill shadowed slopes strongly; dark
+// surfaces (forest, deep ocean) weakly.
+fn brdf_ground_bounce(facing: f32, regional_albedo: vec3<f32>, ground_light: vec3<f32>) -> vec3<f32> {
+    return ground_light * regional_albedo * (1.0 - clamp(facing, 0.0, 1.0)) * GROUND_BOUNCE;
 }

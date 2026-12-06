@@ -31,7 +31,7 @@
 
 use crate::dmath::DetMath;
 use crate::landforms::{Deformation, DeformationSource, Regime};
-use crate::mesh::{V3, cross, dot, length, normalize, scale, sub};
+use crate::mesh::{V3, cross, dot, normalize, scale, tangent};
 use crate::rng::Rng;
 use crate::world::World;
 
@@ -175,25 +175,13 @@ fn key(seed: u32, plate: u16, rest: u32) -> u64 {
     r.next_u64()
 }
 
-fn mat_apply(m: &[[f64; 3]; 3], v: V3) -> V3 {
-    [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
-}
-
-fn mat_apply_t(m: &[[f64; 3]; 3], v: V3) -> V3 {
-    [0, 1, 2].map(|i| m[0][i] * v[0] + m[1][i] * v[1] + m[2][i] * v[2])
-}
-
-fn tangent(p: V3, v: V3) -> Option<V3> {
-    let t = sub(v, scale(p, dot(v, p)));
-    let l = length(t);
-    (l > 1e-12).then(|| scale(t, 1.0 / l))
-}
-
 /// The present cell carrying plate `plate`'s rest-frame cell `rest`, if
 /// that plate is there.
 pub fn current_cell(world: &World, plate: u16, rest: u32) -> Option<usize> {
-    let pl = world.plates.plates.get(plate as usize)?;
-    let now = mat_apply(&pl.rotation, world.mesh.pos[rest as usize]);
+    if (plate as usize) >= world.plates.plates.len() {
+        return None;
+    }
+    let now = world.plates.to_now(plate as usize, world.mesh.pos[rest as usize]);
     let c = world.mesh.nearest_fast(now) as usize;
     (world.plates.plate[c] == plate).then_some(c)
 }
@@ -217,9 +205,8 @@ pub fn faults_for(world: &World, def: &Deformation, seed: u32, plate: u16, rest:
     let radius = world.params.radius_m;
     let cell_m = mesh.mean_spacing() * radius;
     let p0 = mesh.pos[rest as usize];
-    let rot = &world.plates.plates[plate as usize].rotation;
     // The principal axis in the rest frame, in this cell's tangent plane.
-    let Some(axis) = tangent(p0, mat_apply_t(rot, def.axis)) else { return Vec::new() };
+    let Some(axis) = tangent(p0, world.plates.to_rest(plate as usize, def.axis)) else { return Vec::new() };
     let mut rng = Rng::new(key(seed, plate, rest));
     let jitter = rng.range(-10.0, 10.0).to_radians();
     let (js, jc) = jitter.sin_cos_d();
@@ -352,7 +339,7 @@ impl FaultSet {
         // Plates present: any cell within the region (plus a cell).
         let plates = {
             let reach = (radius_m / r + cell).cos_d();
-            let mut ps: Vec<u16> = disc(world, center, reach).into_iter().map(|c| world.plates.plate[c]).collect();
+            let mut ps: Vec<u16> = mesh.disc(center, reach).into_iter().map(|c| world.plates.plate[c]).collect();
             ps.sort_unstable();
             ps.dedup();
             ps
@@ -362,8 +349,8 @@ impl FaultSet {
         let owners_within = (radius_m / r + 2.2 * cell).min(std::f64::consts::PI).cos_d();
         let mut faults = Vec::new();
         for &k in &plates {
-            let rest_center = mat_apply_t(&world.plates.plates[k as usize].rotation, center);
-            for rest in disc(world, rest_center, owners_within) {
+            let rest_center = world.plates.to_rest(k as usize, center);
+            for rest in mesh.disc(rest_center, owners_within) {
                 faults.extend(cell_faults(world, src, seed, k, rest as u32));
             }
         }
@@ -392,7 +379,7 @@ impl FaultSet {
     pub fn sample(&self, world: &World, d: V3) -> FaultSample {
         let d = normalize(d);
         let k = world.plates.plate[world.mesh.nearest_fast(d) as usize];
-        let p = mat_apply_t(&world.plates.plates[k as usize].rotation, d);
+        let p = world.plates.to_rest(k as usize, d);
         let mut s = FaultSample::default();
         for f in self.of_plate(k) {
             if dot(p, f.mid) < f.cos_reach {
@@ -408,29 +395,6 @@ impl FaultSet {
         }
         s
     }
-}
-
-/// Cells whose centres are within `cos_r` (cosine of an angle) of `center`,
-/// breadth first from the nearest cell, sorted.
-fn disc(world: &World, center: V3, cos_r: f64) -> Vec<usize> {
-    let mesh = &world.mesh;
-    let start = mesh.nearest_fast(center) as usize;
-    let mut seen = vec![start];
-    let mut k = 0;
-    let mut set = std::collections::HashSet::new();
-    set.insert(start);
-    while k < seen.len() {
-        let i = seen[k];
-        k += 1;
-        for &j in mesh.neighbors(i) {
-            let j = j as usize;
-            if dot(mesh.pos[j], center) >= cos_r && set.insert(j) {
-                seen.push(j);
-            }
-        }
-    }
-    seen.sort_unstable();
-    seen
 }
 
 /// The focus patch's faults (B2): the set, the uplift rate they add per

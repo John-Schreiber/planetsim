@@ -24,7 +24,7 @@ use crate::knobs::{KnobError, all_knobs};
 use crate::mesh::{Mesh, V3, from_lon_lat, length, scale, to_lon_lat};
 use crate::raster::{Kind, Raster, RasterError};
 use crate::tectonics::PlateFields;
-use crate::world::{InitialFields, Params, World};
+use crate::world::{InitialFields, Params, StepOptions, World};
 
 pub const MANIFEST: &str = "scenario.toml";
 
@@ -457,19 +457,10 @@ pub fn relax(world: &mut World, spec: &RelaxSpec) -> RelaxReport {
     let before = world.elevation.clone();
     let s0 = world.stats();
     let dt = world.params.mantle_relaxation_yr * spec.step_relaxation_times;
-    let p = &mut world.params;
-    let saved = (p.tectonics.step_yr, p.k_fluvial, p.kappa_m2_per_yr, p.marine_kappa_m2_per_yr, p.threshold_slope, p.impacts.rate_per_myr);
-    p.tectonics.step_yr = f64::INFINITY;
-    p.k_fluvial = 0.0;
-    p.kappa_m2_per_yr = 0.0;
-    p.marine_kappa_m2_per_yr = 0.0;
-    p.threshold_slope = f64::INFINITY;
-    p.impacts.rate_per_myr = 0.0;
+    let opts = StepOptions { erosion: false, impacts: false, tectonics: false, coast: true };
     for _ in 0..spec.steps {
-        world.step(dt);
+        world.step_with(dt, opts);
     }
-    let p = &mut world.params;
-    (p.tectonics.step_yr, p.k_fluvial, p.kappa_m2_per_yr, p.marine_kappa_m2_per_yr, p.threshold_slope, p.impacts.rate_per_myr) = saved;
     let s1 = world.stats();
     let (mut sq, mut max) = (0.0f64, 0.0f64);
     for (a, b) in before.iter().zip(&world.elevation) {

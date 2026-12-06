@@ -1857,10 +1857,13 @@ pop-out panels (8) only if still wanted.
 
 ## Planned: sound design (a starting point, 2026-12-01)
 
-*Status: notes to iterate on. The owner rates sound as important and
-complicated, and will keep developing it. Nothing is built: the app has no
-audio code or assets yet; Bevy's default features include its basic audio
-plugin.*
+*Status: partly built (branch `audio-thread`, 2026-12-06; `worklogs/2026-12-06-audio-thread.md`).
+Dedicated `crates/audio` (`fundsp` + `cpal`, zero Bevy deps) procedural audio
+thread and `app/src/audio.rs` (`AudioPlugin`, `Alt+M` mute, silent headless
+fallback) are in master: altitude hum/wind, terrain beds (surf, land wind,
+rain, ice, forest), climate pad, and distance-delayed/muffled impact & plume
+events. Open: lineage voices (with discovery loop), era motifs, UI sounds, and
+in-app volume sliders.*
 
 Sound is probably the cheapest strong cue for scale and mass, and it can
 carry all three layers of the concept (planet, life, history).
@@ -2227,11 +2230,13 @@ renumbered or deleted.
     or build check that fails when they differ; (d) add a lint or CI check
     so new hand-synced copies are caught. *Do it as part of the data-tables
     plan* (`docs/data-tables.md`, steps F–I). Item 25's key table is one
-    such table. *Partly built:* data tables A–G (palettes, theme, name
-    parts, epithets, milestones, biospheres), `controls.toml` with the
-    README key tables generated from it, and the sky table's layout
-    injected into WGSL. Left: data tables H and I, the audit (a), and the
-    lint (d).
+    such table. *Partly built:* data tables A–G & I (palettes, theme, name
+    parts, epithets, milestones, biospheres, regolith/rock labels),
+    `data/knobs/*.toml`, `controls.toml` with the README key tables
+    generated from it, `G0` shader headers (`shader_defs.rs`,
+    `skylut::wgsl_consts()`, WESL + `GlobeUniform` layout tests), and live
+    Luau sync tests. Left: data table H (`S6`), `CRATER_RATIO` (`G5`), and
+    the lint (d).
 23. **Moon: a lunar texture, and maybe phases** (owner, 2026-12-05). Today
     the moon (`app/src/moon.rs`) is an ico-6 sphere with vertex colours and
     displaced craters: 260 craters and 7 maria from a fixed seed, under a
@@ -2247,6 +2252,18 @@ renumbered or deleted.
     earthshine on the moon's dark side from the planet's day-side albedo,
     and perhaps a small phase readout in the HUD. Orbit and month stay
     shortened for viewing.
+    *Built* (branch `moon-tex`, 2026-12-06; `worklogs/2026-12-06-moon-tex.md`):
+    deterministic CPU-baked `512×512×6` mipmapped lunar albedo + object-space
+    normal cubemaps (9 near-side-biased maria, ~1,607 multi-scale craters, 7
+    rayed young craters; ~119 ms startup bake) and dedicated `moon.wgsl`
+    reusing `brdf.wgsl`'s opposition surge with Lommel-Seeliger backscattering,
+    live planet-albedo earthshine, and umbral/penumbral eclipse tint.
+    *Planned in `G4` (owner, 2026-12-06):* phase-scaled **moonlight on the
+    planet** (night-side diffuse fill + ocean moon glint in `globe.wgsl`),
+    **moon visible in the daytime sky** (transmitted through foreground sky
+    scattering so the sunlit face reads against blue sky while the dark side
+    blends into the sky), and full **lunar phases** (driving moonlight,
+    `DESIGN 28` tides, and a compact HUD phase readout).
 24. **Aliasing at the horizon** (owner, 2026-12-05: "the horizon has some
     aliasing, or something"). *Screenshot 2026-12-05, low view over the
     sea at dusk:* a dashed dark line along the horizon, dashes evenly
@@ -2273,10 +2290,9 @@ renumbered or deleted.
     shader or MSAA/FXAA priced with `scripts/bench-frame.ps1`, rather than
     blurring everything. Pairs with light-weather-water phase 1 (terrain
     horizon shadows) on branch `light`.
-    *Part built* (a55e82d): the sky now fills the sliver inside the
-    sphere (`LIMB_SLACK`), so the dashes are gone. Left: a dark wedge
-    inside the terrain at the far horizon in low dusk views
-    (`docs/light-weather-water.md`, "Left").
+    *Built* (`softer-light`, 2026-12-06): inside-shell depth-tested sky fill
+    in `atmosphere.wgsl` eliminated the dark horizon wedge (`dusk-land-lowest`
+    858 → 0 pixels) at zero frame cost. Re-check on CDLOD tiles in `G2`.
 25. **Camera controls: movement keys, mouselook, more control** (owner,
     2026-12-05; owner types Colemak).
     - *Movement on W A R S*: forward, left, back, right. The owner's Colemak
@@ -2490,6 +2506,14 @@ renumbered or deleted.
     limb also help the horizon dashes (24). The plan's open decisions (the
     patch hand-over, cavity shading on today's mesh) go to the owner
     before building. Measure every step under the bench hold.
+    *Built so far:* Phase 0 (`lod-phase0`, `sim::detail` Rust/WGSL parity twin),
+    Phase 1 (`lod-phase1`, 2026-12-06, `worklogs/2026-12-06-lod-phase1.md`:
+    CDLOD 33×33 cube-sphere globe tiles, 9.0× globe triangle reduction, baked
+    6-face cell-lookup texture, continuous seam morphing, flat map on
+    `refine.rs`), and Phase 2 (`lod-phase2`, 2026-12-06,
+    `worklogs/2026-12-06-lod-phase2.md`: ALU `gnoise` `disp_recipe` tile vertex
+    displacement, `fbm_recipe_split` frequency-split bump, unified coasts,
+    camera/picking on twin, `nearfield.rs` retired). Next: Phase 6 (`G2`).
 32. **Close-up glitches and frame-time checks** (left from the 4K work,
     2026-12-05; detail in `docs/frame-4k.md` "Open"):
     - A sharp-edged dark pit in the near distance at the lowest camera
@@ -2546,6 +2570,64 @@ renumbered or deleted.
       `forest-lowest` views by eye; frame cost under the bench hold.
     Pairs with light-weather-water phase 1 (terrain shadows, alpenglow):
     once cast shadows exist, this fill is what lights them.
+    *Built* (`softer-light`, 2026-12-06): Hillaire (2020) isotropic
+    multiple-scattering LUT (`skylut.rs`), two-lobe Mie aureole, midpoint MS
+    in `air.wgsl`, sun/sky-driven `brdf_ground_bounce`, lit-mode skylight,
+    clear-sky zenith white balance, and unified optical constants.
+36. **Post-LoD shader budget trim and optimization** (owner, 2026-12-05).
+    Lowest 4K views currently miss 60 Hz at p99 (`land-lowest` 16.8 ms,
+    `dusk-land-lowest` 18.1 ms, `forest-lowest` 19.9 ms), ~92 % pixel
+    shading. Once LoD phases 1 → 2 → 6 reclaim 4–7 ms (globe quad
+    overshading, near-field/patch double shading, coarse bump octaves to
+    vertices), audit and trim the remaining fragment budget: `ground_detail`
+    and `fbm3` colour loops (~7–9 ms at close views; move coarse colour
+    octaves to vertices or baked tile surfaces), shader register pressure,
+    haze/noise taps, and shader validation covering WESL files as well as
+    WGSL. Target: comfortable headroom under 16.7 ms p99 at 4K for
+    landforms, water, rivers, horizons and clouds.
+37. **Spending spare triangle and CPU budgets** (owner, 2026-12-05).
+    Measured on the owner's machine (RTX 3070, Ryzen 7 5700X3D): flat
+    geometry takes only 0.55–0.77 ms for 3.6M triangles, and the sim CPU
+    pool is >90 % idle at gameplay pace. Once LoD phases 1 → 2 → 6 free
+    fragment headroom:
+    - *Triangle budget (lightweight/baked shaders, avoiding sub-pixel slivers
+      on `globe.wgsl`):* true displaced landform silhouettes (LoD 2–5),
+      instanced 3D close-up vegetation stands and reefs fading into canopy
+      tiles, 3D river ribbons and glacier fronts/icebergs, 3D articulated
+      close-up fauna and society landmarks, multi-layer cloud towers, 3D
+      aurora curtains, and 3D impact ejecta / volcanic plume geometry.
+    - *CPU budget (idle cores + background threads):* trade CPU for GPU
+      fragment ms via CPU-baked horizon shadow maps, altitude-aware
+      multi-scattering sky LUTs, regional cloud/aerosol maps, and CDLOD
+      tile selection; spend sim cores on deeper coupled physics (item 38,
+      nutrients/salinity, Tier-1 geology record), Level 7 (`164k` cells)
+      default resolution once cadence 2 lands, higher lineage cap and
+      lineage-clustered forecasts, 102 km coarse-to-fine focus patches, and
+      the dedicated `fundsp` procedural audio thread.
+38. **Additional coupled planetary feedbacks** (owner, 2026-12-05, within
+    sim CPU budget). Physical stocks-and-fluxes loops (no arbitrary rules):
+    - *Real local wildfire ↔ forest/grassland bistability* (burning tall
+      canopy opens land to grasses, raises albedo and runoff, and pulls O2
+      down; ties `fire_use` lineages into continental climate).
+    - *Ozone / UV shield ↔ land colonization and mutation rate* (harsh UV
+      below ~0.01–0.02 bar O2 suppresses land survival while feeding
+      prebiotic chemistry and mutation pressure).
+    - *Thermohaline circulation ↔ polar melt and deep-ocean anoxia* (pairs
+      with DESIGN 29 salinity: polar freshening slows overturning, cuts
+      poleward heat transport, and stalls upwelling into deep anoxia).
+    - *Methane hydrates / permafrost carbon reservoir ("clathrate gun")*
+      (slow burial in cool epochs; rapid warming releases a CH4 spike).
+    - *Ocean pH / carbonate saturation ↔ calcifiers and reefs* (CO2 spikes
+      stunt shelled plankton and reefs, prolonging high CO2 and weakening
+      coastal wave shelter).
+    - *Soil water-holding ↔ evapotranspiration ("Green Sahara" bistability)*
+      (coupling root-built soil depth to moisture retention and ET).
+    - *Deglaciation / sea-level unloading → volcanic CO2 pulse* (lithostatic
+      unloading triggers temporary volcanic outgassing to help terminate
+      deep glaciations).
+    - *Dynamic cloud-albedo and biological/dust aerosol feedback* in
+      `climate.rs` (single source for both climate sensitivity and Light
+      Phase 5 clouds).
 
 ### Open decisions (for the owner)
 

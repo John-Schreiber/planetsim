@@ -404,16 +404,7 @@ pub fn threshold_slopes(mesh: &Mesh, h: &mut [f64], stack: &[u32], sea: f64, rad
 /// Approximates how an elastic lithosphere spreads a load over a flexural
 /// wavelength (about 50–150 km for typical plates).
 pub fn flexural_filter(mesh: &Mesh, field: &mut Vec<f64>, passes: u32, scratch: &mut Vec<f64>) {
-    scratch.resize(field.len(), 0.0);
-    for _ in 0..passes {
-        let src = &*field;
-        scratch.par_iter_mut().enumerate().for_each(|(i, out)| {
-            let nb = mesh.neighbors(i);
-            let s: f64 = nb.iter().map(|&j| src[j as usize]).sum();
-            *out = 0.5 * src[i] + 0.5 * s / nb.len() as f64;
-        });
-        std::mem::swap(field, scratch);
-    }
+    mesh.smooth(field, scratch, passes);
 }
 
 /// Linear hillslope diffusion, explicit with automatic sub-stepping. Links

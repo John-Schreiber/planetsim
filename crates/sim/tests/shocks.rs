@@ -19,8 +19,7 @@ fn run(mut w: World, n: usize) -> Vec<(f64, f64)> {
     (0..n)
         .map(|_| {
             w.step(1.0e5);
-            let p = w.probe();
-            (p.co2_ppm, p.temp_c)
+            (w.params.climate.co2_ppm(), w.climate.global_mean_c)
         })
         .collect()
 }

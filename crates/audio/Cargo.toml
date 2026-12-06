@@ -1,0 +1,10 @@
+[package]
+name = "audio"
+version = "0.1.0"
+edition.workspace = true
+description = "Lock-free procedural audio engine and synthesis thread for planetsim."
+
+[dependencies]
+cpal = "0.17.3"
+crossbeam-queue = "0.3.14"
+fundsp = { version = "0.23", default-features = false, features = ["std"] }

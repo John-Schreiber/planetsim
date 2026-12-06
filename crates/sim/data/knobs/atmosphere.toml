@@ -1,0 +1,515 @@
+# Atmosphere simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+
+[[knob]]
+key = "atmosphere.ch4_forcing"
+field = "climate.ch4_forcing_w_m2"
+units = "W/m²/√µbar"
+min = 0.0
+max = 10.0
+category = "Atmosphere"
+doc = "Methane greenhouse strength."
+
+[[knob]]
+key = "atmosphere.ch4_reference"
+field = "climate.ch4_reference_ubar"
+units = "µbar"
+min = 0.0
+max = 1.0e6
+category = "Atmosphere"
+doc = "Methane at which its forcing is zero."
+
+[[knob]]
+key = "atmosphere.reference_pressure"
+field = "climate.reference_pressure_bar"
+units = "bar"
+min = 0.001
+max = 1000.0
+category = "Atmosphere"
+doc = "Pressure at which greenhouse and transport knobs are given."
+
+[[knob]]
+key = "atmosphere.pressure_greenhouse"
+field = "climate.pressure_greenhouse_w_m2"
+units = "W/m²"
+min = 0.0
+max = 100.0
+category = "Atmosphere"
+doc = "Extra greenhouse per e-fold of pressure (line broadening)."
+
+[[knob]]
+key = "atmosphere.pressure_heat_transport"
+field = "climate.pressure_heat_transport_exponent"
+units = ""
+min = 0.0
+max = 3.0
+category = "Atmosphere"
+doc = "Heat transport ∝ pressure^this."
+
+[[knob]]
+key = "atmosphere.dust_albedo"
+field = "climate.dust_albedo_per_g_m2"
+units = "1/(g/m²)"
+min = 0.0
+max = 10.0
+category = "Atmosphere"
+doc = "Albedo increase per g/m² of airborne dust."
+
+[[knob]]
+key = "atmosphere.dust_density"
+field = "climate.dust_density_kg_m3"
+units = "kg/m³"
+min = 500.0
+max = 5000.0
+category = "Atmosphere"
+doc = "Density of dust grains."
+
+[[knob]]
+key = "atmosphere.olr_a"
+field = "climate.olr_a"
+units = "W/m²"
+min = 100.0
+max = 300.0
+category = "Atmosphere"
+doc = "Outgoing longwave at 0 °C."
+
+[[knob]]
+key = "atmosphere.olr_b"
+field = "climate.olr_b"
+units = "W/m²/K"
+min = 0.5
+max = 5.0
+category = "Atmosphere"
+doc = "Longwave increase per kelvin (climate feedback)."
+
+[[knob]]
+key = "atmosphere.co2_forcing"
+field = "climate.co2_forcing_w_m2"
+units = "W/m²"
+min = 0.0
+max = 20.0
+category = "Atmosphere"
+doc = "Forcing per e-fold of CO2."
+
+[[knob]]
+key = "atmosphere.co2_reference"
+field = "climate.co2_reference_ubar"
+units = "µbar"
+min = 1.0
+max = 1.0e5
+category = "Atmosphere"
+doc = "CO2 at which OLR = A + B·T."
+
+[[knob]]
+key = "atmosphere.heat_diffusion"
+field = "climate.heat_diffusion"
+units = "W/m²/K"
+min = 0.0
+max = 5.0
+category = "Atmosphere"
+doc = "Poleward heat transport."
+
+[[knob]]
+key = "atmosphere.albedo_ocean"
+field = "climate.albedo_ocean"
+units = ""
+min = 0.0
+max = 1.0
+category = "Atmosphere"
+doc = "Planetary albedo over open ocean."
+
+[[knob]]
+key = "atmosphere.albedo_land"
+field = "climate.albedo_land"
+units = ""
+min = 0.0
+max = 1.0
+category = "Atmosphere"
+doc = "Planetary albedo over bare land."
+
+[[knob]]
+key = "atmosphere.albedo_vegetation"
+field = "climate.albedo_vegetation"
+units = ""
+min = 0.0
+max = 1.0
+category = "Atmosphere"
+doc = "Planetary albedo over fully vegetated land."
+
+[[knob]]
+key = "atmosphere.albedo_ice"
+field = "climate.albedo_ice"
+units = ""
+min = 0.0
+max = 1.0
+category = "Atmosphere"
+doc = "Planetary albedo over ice."
+
+[[knob]]
+key = "atmosphere.ice_temperature"
+field = "climate.ice_temp_c"
+units = "°C"
+min = -40.0
+max = 10.0
+category = "Atmosphere"
+doc = "Annual mean below which ice persists."
+
+[[knob]]
+key = "atmosphere.lapse_rate"
+field = "climate.lapse_k_per_km"
+units = "K/km"
+min = 0.0
+max = 15.0
+category = "Atmosphere"
+doc = "Cooling with altitude."
+
+[[knob]]
+key = "atmosphere.hadley_width"
+field = "climate.hadley_width_ref_deg"
+units = "°"
+min = 5.0
+max = 90.0
+category = "Atmosphere"
+doc = "Hadley cell width for a 24 h day."
+
+[[knob]]
+key = "atmosphere.hadley_rotation_exponent"
+field = "climate.hadley_rotation_exponent"
+units = ""
+min = 0.0
+max = 2.0
+category = "Atmosphere"
+doc = "Hadley width ∝ day length^this."
+
+[[knob]]
+key = "atmosphere.extratropical_cell_width"
+field = "climate.extratropical_cell_ref_deg"
+units = "°"
+min = 5.0
+max = 90.0
+category = "Atmosphere"
+doc = "Ferrel/polar cell width for a 24 h day."
+
+[[knob]]
+key = "atmosphere.itcz_max_offset"
+field = "climate.itcz_max_offset_deg"
+units = "°"
+min = 0.0
+max = 45.0
+category = "Atmosphere"
+doc = "How far the ITCZ can follow the thermal equator."
+
+[[knob]]
+key = "atmosphere.trade_wind"
+field = "climate.trade_wind_m_s"
+units = "m/s"
+min = 0.0
+max = 50.0
+category = "Atmosphere"
+doc = "Peak trade-wind speed."
+
+[[knob]]
+key = "atmosphere.westerly"
+field = "climate.westerly_m_s"
+units = "m/s"
+min = 0.0
+max = 50.0
+category = "Atmosphere"
+doc = "Peak mid-latitude westerly speed."
+
+[[knob]]
+key = "atmosphere.polar_easterly"
+field = "climate.polar_easterly_m_s"
+units = "m/s"
+min = 0.0
+max = 50.0
+category = "Atmosphere"
+doc = "Peak polar easterly speed."
+
+[[knob]]
+key = "atmosphere.meridional_wind"
+field = "climate.meridional_m_s"
+units = "m/s"
+min = 0.0
+max = 20.0
+category = "Atmosphere"
+doc = "Peak north–south surface flow."
+
+[[knob]]
+key = "atmosphere.doldrums"
+field = "climate.doldrums"
+units = ""
+min = 0.0
+max = 1.0
+category = "Atmosphere"
+doc = "Trade-wind strength at the ITCZ, relative to peak."
+
+[[knob]]
+key = "atmosphere.rain_base"
+field = "climate.rain_base"
+units = ""
+min = 0.0
+max = 5.0
+category = "Atmosphere"
+doc = "Background rain-rate multiplier."
+
+[[knob]]
+key = "atmosphere.rain_itcz"
+field = "climate.rain_itcz"
+units = ""
+min = 0.0
+max = 10.0
+category = "Atmosphere"
+doc = "Extra rain where air rises at the ITCZ."
+
+[[knob]]
+key = "atmosphere.rain_itcz_width"
+field = "climate.rain_itcz_width_deg"
+units = "°"
+min = 1.0
+max = 45.0
+category = "Atmosphere"
+doc = "Width of the ITCZ rain belt."
+
+[[knob]]
+key = "atmosphere.rain_front"
+field = "climate.rain_front"
+units = ""
+min = 0.0
+max = 5.0
+category = "Atmosphere"
+doc = "Extra rain at polar fronts."
+
+[[knob]]
+key = "atmosphere.subsidence_dryness"
+field = "climate.subsidence_dryness"
+units = ""
+min = 0.0
+max = 2.0
+category = "Atmosphere"
+doc = "Rain suppression under subtropical highs."
+
+[[knob]]
+key = "atmosphere.polar_dryness"
+field = "climate.polar_dryness"
+units = ""
+min = 0.0
+max = 2.0
+category = "Atmosphere"
+doc = "Rain suppression at the poles."
+
+[[knob]]
+key = "atmosphere.rain_floor"
+field = "climate.rain_floor"
+units = ""
+min = 0.0
+max = 1.0
+category = "Atmosphere"
+doc = "Minimum rain-rate multiplier."
+
+[[knob]]
+key = "atmosphere.static_stability"
+field = "climate.static_stability_per_s"
+units = "1/s"
+min = 0.001
+max = 0.05
+category = "Atmosphere"
+doc = "Brunt–Väisälä frequency; higher = mountains block wind more."
+
+[[knob]]
+key = "atmosphere.land_drag"
+field = "climate.land_drag"
+units = ""
+min = 0.0
+max = 5.0
+category = "Atmosphere"
+doc = "Wind slowdown over land."
+
+[[knob]]
+key = "atmosphere.roughness_drag"
+field = "climate.roughness_drag_per_km"
+units = "1/km"
+min = 0.0
+max = 10.0
+category = "Atmosphere"
+doc = "Wind slowdown per km of local relief."
+
+[[knob]]
+key = "atmosphere.rain_timescale"
+field = "climate.rain_timescale_days"
+units = "days"
+min = 0.5
+max = 60.0
+category = "Atmosphere"
+doc = "Residence time of water vapour."
+
+[[knob]]
+key = "atmosphere.evaporation_timescale"
+field = "climate.evap_timescale_days"
+units = "days"
+min = 0.1
+max = 60.0
+category = "Atmosphere"
+doc = "Ocean evaporation relaxation time."
+
+[[knob]]
+key = "atmosphere.condensation_timescale"
+field = "climate.condensation_timescale_hours"
+units = "h"
+min = 0.1
+max = 48.0
+category = "Atmosphere"
+doc = "How fast supersaturated air rains out."
+
+[[knob]]
+key = "atmosphere.ocean_humidity"
+field = "climate.ocean_rel_humidity"
+units = ""
+min = 0.0
+max = 1.0
+category = "Atmosphere"
+doc = "Relative humidity over the ocean."
+
+[[knob]]
+key = "atmosphere.saturation_reference"
+field = "climate.saturation_ref_kg_m2"
+units = "kg/m²"
+min = 1.0
+max = 200.0
+category = "Atmosphere"
+doc = "Saturated column water at the reference temperature."
+
+[[knob]]
+key = "atmosphere.saturation_reference_temperature"
+field = "climate.saturation_ref_temp_c"
+units = "°C"
+min = -50.0
+max = 50.0
+category = "Atmosphere"
+doc = "Reference temperature for saturation."
+
+[[knob]]
+key = "atmosphere.clausius_clapeyron"
+field = "climate.clausius_clapeyron_per_k"
+units = "1/K"
+min = 0.0
+max = 0.2
+category = "Atmosphere"
+doc = "Fractional rise of saturation per kelvin."
+
+[[knob]]
+key = "atmosphere.orographic"
+field = "climate.orographic"
+units = "s/m"
+min = 0.0
+max = 50.0
+category = "Atmosphere"
+doc = "Rain response to upslope wind."
+
+[[knob]]
+key = "atmosphere.orographic_limit"
+field = "climate.orographic_limit"
+units = "e-folds"
+min = 0.0
+max = 10.0
+category = "Atmosphere"
+doc = "Cap on the orographic rain multiplier."
+
+[[knob]]
+key = "atmosphere.dust_settling"
+field = "climate.dust_settling_days"
+units = "days"
+min = 0.1
+max = 100.0
+category = "Atmosphere"
+doc = "Time for dust to fall out by gravity."
+
+[[knob]]
+key = "atmosphere.dust_washout"
+field = "climate.dust_washout"
+units = "(1/d)/(m/yr)"
+min = 0.0
+max = 20.0
+category = "Atmosphere"
+doc = "Rain washout of dust."
+
+[[knob]]
+key = "atmosphere.dust_basin_trap"
+field = "climate.dust_basin_trap_days"
+units = "days"
+min = 0.01
+max = 100.0
+category = "Atmosphere"
+doc = "Time for dust to drop out over a closed basin."
+
+[[knob]]
+key = "atmosphere.dust_basin_min_depth"
+field = "climate.dust_basin_min_depth_m"
+units = "m"
+min = 0.0
+max = 1000.0
+category = "Atmosphere"
+doc = "Depression depth that traps dust."
+
+[[knob]]
+key = "atmosphere.wind_drag"
+field = "climate.wind_drag_coefficient"
+units = ""
+min = 0.0
+max = 0.01
+category = "Atmosphere"
+doc = "Wind-stress drag coefficient on the sea."
+
+[[knob]]
+key = "atmosphere.carbon_timescale"
+field = "geochem.carbon_timescale_kyr"
+units = "kyr"
+min = 1.0
+max = 100000.0
+category = "Atmosphere"
+doc = "Time for CO2 to approach weathering balance."
+
+[[knob]]
+key = "atmosphere.escape"
+field = "geochem.escape_m_per_myr"
+units = "m/Myr"
+min = 0.0
+max = 1.0e6
+category = "Atmosphere"
+doc = "Hydrogen escape at the reference temperature (global water layer)."
+
+[[knob]]
+key = "atmosphere.escape_reference_temperature"
+field = "geochem.escape_reference_c"
+units = "°C"
+min = -100.0
+max = 200.0
+category = "Atmosphere"
+doc = "Temperature at which escape is the base rate."
+
+[[knob]]
+key = "atmosphere.escape_temperature"
+field = "geochem.escape_efold_k"
+units = "K"
+min = 0.1
+max = 100.0
+category = "Atmosphere"
+doc = "Warming per e-fold of hydrogen escape."
+
+[[knob]]
+key = "atmosphere.impact_dust_residence"
+field = "impacts.dust_residence_yr"
+units = "yr"
+min = 0.0
+max = 1000.0
+category = "Atmosphere"
+doc = "Time impact dust stays aloft."
+
+[[knob]]
+key = "atmosphere.ch4_lifetime_anoxic"
+field = "evolution.ch4_lifetime_anoxic_kyr"
+units = "kyr"
+min = 0.01
+max = 1000.0
+category = "Atmosphere"
+doc = "Methane photochemical lifetime in anoxic air (shortened by oxygen)."
+

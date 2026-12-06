@@ -158,22 +158,28 @@ impl ClimateGrid {
         let mut dust_source_m_yr = vec![0.0; n];
         let mut dust_deposition_m_yr = vec![0.0; n];
         let surf_c: Vec<f64> = h_c.iter().map(|&x| x.max(sea)).collect();
+        // Nested tuple groups keep every zip small (avoiding Rayon's 12-tuple
+        // arity limit) while staying in one zero-copy parallel pass.
         (
-            temperature_c.par_iter_mut(),
-            precip_m_yr.par_iter_mut(),
-            runoff_m_yr.par_iter_mut(),
-            vegetation.par_iter_mut(),
-            wind.par_iter_mut(),
-            current.par_iter_mut(),
-            gyre_current.par_iter_mut(),
-            sst_anomaly.par_iter_mut(),
-            upwelling_k.par_iter_mut(),
-            dust_source_m_yr.par_iter_mut(),
-            dust_deposition_m_yr.par_iter_mut(),
+            (
+                temperature_c.par_iter_mut(),
+                precip_m_yr.par_iter_mut(),
+                runoff_m_yr.par_iter_mut(),
+                vegetation.par_iter_mut(),
+            )
+                .into_par_iter(),
+            (wind.par_iter_mut(), current.par_iter_mut(), gyre_current.par_iter_mut()).into_par_iter(),
+            (
+                sst_anomaly.par_iter_mut(),
+                upwelling_k.par_iter_mut(),
+                dust_source_m_yr.par_iter_mut(),
+                dust_deposition_m_yr.par_iter_mut(),
+            )
+                .into_par_iter(),
         )
             .into_par_iter()
             .enumerate()
-            .for_each(|(i, (temp, precip, runoff, veg, wind, cur, gyre, sst, upw, dsrc, ddep))| {
+            .for_each(|(i, ((temp, precip, runoff, veg), (wind, cur, gyre), (sst, upw, dsrc, ddep)))| {
                 let land = h[i] > sea;
                 // Lapse-rate correction from the climate cell's mean surface
                 // to the fine cell's own surface.

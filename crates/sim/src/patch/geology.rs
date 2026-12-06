@@ -133,6 +133,8 @@ impl Grain {
 /// How a rock erodes and weathers, and how it looks.
 #[derive(Clone, Debug)]
 pub struct Props {
+    /// Plain geological name, from `data/rocks.toml`.
+    pub label: String,
     /// Erodibility relative to the base K.
     pub k: f64,
     /// Steepest stable slope.
@@ -160,6 +162,7 @@ pub struct Props {
 #[serde(deny_unknown_fields)]
 struct RockEntry {
     name: String,
+    label: String,
     k: f64,
     sc: f64,
     retreat: f64,
@@ -174,6 +177,7 @@ struct RockEntry {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RockFile {
     rock: Vec<RockEntry>,
 }
@@ -207,6 +211,7 @@ impl Rock {
                     let name = format!("{r:?}");
                     let e = file.rock.iter().find(|e| e.name == name).unwrap_or_else(|| panic!("data/rocks.toml has no {name}"));
                     Props {
+                        label: e.label.clone(),
                         k: e.k,
                         sc: e.sc,
                         retreat: e.retreat,
@@ -223,6 +228,11 @@ impl Rock {
                 .collect()
         });
         &t[self as usize]
+    }
+
+    /// Plain geological name, from `data/rocks.toml`.
+    pub fn label(self) -> &'static str {
+        &self.props().label
     }
 }
 

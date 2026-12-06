@@ -1,0 +1,965 @@
+# Life simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+
+[[knob]]
+key = "life.impact_local_kill"
+field = "impacts.local_kill"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of life killed at ground zero of a strike."
+
+[[knob]]
+key = "life.impact_local_radii"
+field = "impacts.local_kill_radii"
+units = ""
+min = 0.0
+max = 20.0
+category = "Life"
+doc = "Reach of a strike's local kill, in crater radii."
+
+[[knob]]
+key = "life.impact_extinction_size"
+field = "impacts.extinction_diameter_km"
+units = "km"
+min = 0.1
+max = 1000.0
+category = "Life"
+doc = "Impactor size that kills 63 % of exposed life worldwide."
+
+[[knob]]
+key = "life.impact_vent_survival"
+field = "impacts.vent_survival"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of vent chemotrophs spared a strike's global die-off."
+
+[[knob]]
+key = "life.impact_microbe_survival"
+field = "impacts.microbe_survival"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of single-celled life spared a strike's global die-off."
+
+[[knob]]
+key = "life.impact_winter_column"
+field = "impacts.winter_column_kg_m2"
+units = "kg/m²"
+min = 0.1
+max = 1.0e5
+category = "Life"
+doc = "Impact dust column that produces a 63 % peak impact winter."
+
+[[knob]]
+key = "life.impact_winter_kill"
+field = "impacts.winter_kill"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Maximum share of exposed life killed by a saturated impact winter."
+
+[[knob]]
+key = "life.impact_winter_photo"
+field = "impacts.winter_photo_factor"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Extra impact-winter exposure of photosynthetic surface producers."
+
+[[knob]]
+key = "life.impact_winter_specialist"
+field = "impacts.winter_specialist_exponent"
+units = ""
+min = 0.0
+max = 3.0
+category = "Life"
+doc = "How much worse thermal specialists fare in an impact winter."
+
+[[knob]]
+key = "life.regions_level"
+field = "evolution.region_level"
+units = ""
+min = 1.0
+max = 6.0
+category = "Life"
+doc = "Ecoregion icosphere level (4 = 2562 regions; at creation)."
+
+[[knob]]
+key = "life.max_lineages"
+field = "evolution.max_lineages"
+units = ""
+min = 1.0
+max = 2000.0
+category = "Life"
+doc = "Most lineages alive at once."
+
+[[knob]]
+key = "life.growth"
+field = "evolution.growth_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 1000.0
+category = "Life"
+doc = "Population growth toward capacity."
+
+[[knob]]
+key = "life.dispersal"
+field = "evolution.dispersal_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Share of a population spreading to neighbor regions."
+
+[[knob]]
+key = "life.jumps"
+field = "evolution.jump_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Long-distance founder jumps (rafting, storms) per lineage."
+
+[[knob]]
+key = "life.jump_hops"
+field = "evolution.jump_max_hops"
+units = "regions"
+min = 2.0
+max = 50.0
+category = "Life"
+doc = "Longest founder jump."
+
+[[knob]]
+key = "life.flight_jumps"
+field = "evolution.flight_jump_factor"
+units = "×"
+min = 0.0
+max = 1000.0
+category = "Life"
+doc = "Founder jumps for fliers, relative."
+
+[[knob]]
+key = "life.speciation"
+field = "evolution.speciation_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Background speciation per lineage."
+
+[[knob]]
+key = "life.radiation_boost"
+field = "evolution.radiation_boost"
+units = "×"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Extra speciation right after a key innovation."
+
+[[knob]]
+key = "life.radiation_decay"
+field = "evolution.radiation_decay_myr"
+units = "Myr"
+min = 0.01
+max = 1000.0
+category = "Life"
+doc = "How long an adaptive radiation lasts."
+
+[[knob]]
+key = "life.split_share"
+field = "evolution.split_min_share"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of a lineage a cut-off range fragment needs to become its own lineage."
+
+[[knob]]
+key = "life.occupancy"
+field = "evolution.occupancy"
+units = "density"
+min = 1e-8
+max = 0.5
+category = "Life"
+doc = "Density that counts as present in a region."
+
+[[knob]]
+key = "life.extinction_biomass"
+field = "evolution.extinction_biomass"
+units = ""
+min = 0.0
+max = 0.1
+category = "Life"
+doc = "Global biomass below which a lineage dies out."
+
+[[knob]]
+key = "life.mutation_temp"
+field = "evolution.mutation_temp_k"
+units = "K"
+min = 0.0
+max = 50.0
+category = "Life"
+doc = "Thermal-niche shift at speciation."
+
+[[knob]]
+key = "life.mutation"
+field = "evolution.mutation_trait"
+units = ""
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "Drift of other traits at speciation (log scale)."
+
+[[knob]]
+key = "life.adaptation"
+field = "evolution.adaptation_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Rate thermal niches track their range."
+
+[[knob]]
+key = "life.innovation"
+field = "evolution.innovation_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Innovation chance per lineage at full pressure."
+
+[[knob]]
+key = "life.innovation_lock"
+field = "evolution.innovation_lock_chance"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Chance each innovation is locked out on a world (at creation)."
+
+[[knob]]
+key = "life.innovation_spread"
+field = "evolution.innovation_weight_sigma"
+units = ""
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "How unevenly a world favors innovations (at creation)."
+
+[[knob]]
+key = "life.generated_price"
+field = "evolution.generated_price"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "What a trait the rules generate must pay: upkeep at most 1 − this × its benefit."
+
+[[knob]]
+key = "life.transfer"
+field = "evolution.transfer_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Innovation sharing between newly split relatives."
+
+[[knob]]
+key = "life.transfer_distance"
+field = "evolution.transfer_distance_myr"
+units = "Myr"
+min = 0.01
+max = 1.0e4
+category = "Life"
+doc = "Sharing falls e-fold per this time since relatives split."
+
+[[knob]]
+key = "life.complex_transfer"
+field = "evolution.complex_transfer"
+units = "×"
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Sharing by multicellular life, relative to microbes."
+
+[[knob]]
+key = "life.attractors"
+field = "evolution.attractor_count"
+units = ""
+min = 0.0
+max = 20.0
+category = "Life"
+doc = "Body-plan attractors per world (at creation)."
+
+[[knob]]
+key = "life.attractor_capture"
+field = "evolution.attractor_capture"
+units = ""
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "Body plans this close to an attractor fall toward it."
+
+[[knob]]
+key = "life.genus_span"
+field = "evolution.genus_span_myr"
+units = "Myr"
+min = 0.0
+max = 1.0e4
+category = "Life"
+doc = "Daughters of a genus older than this found a new genus (naming only)."
+
+[[knob]]
+key = "life.family_span"
+field = "evolution.family_span_myr"
+units = "Myr"
+min = 0.0
+max = 1.0e5
+category = "Life"
+doc = "Daughters of a family older than this found a new family (naming only)."
+
+[[knob]]
+key = "life.name_coined"
+field = "evolution.name_coined"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of genus names with a root coined in the world's own sounds instead of Latin or Greek (naming only)."
+
+[[knob]]
+key = "life.attractor_pull"
+field = "evolution.attractor_pull"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of the gap to an attractor closed per speciation."
+
+[[knob]]
+key = "life.attractor_bonus"
+field = "evolution.attractor_bonus"
+units = "×"
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "Capacity bonus for reaching an attractor."
+
+[[knob]]
+key = "life.vent_energy"
+field = "evolution.vent_energy"
+units = ""
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Chemical energy at hydrothermal vents."
+
+[[knob]]
+key = "life.rock_energy"
+field = "evolution.rock_energy"
+units = ""
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Chemical energy from rock everywhere."
+
+[[knob]]
+key = "life.methanogen_energy"
+field = "evolution.methanogen_energy"
+units = ""
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Methanogens' energy in anoxic water."
+
+[[knob]]
+key = "life.oxygenic_gain"
+field = "evolution.oxygenic_gain"
+units = "×"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Oxygenic photosynthesis yield over anoxygenic."
+
+[[knob]]
+key = "life.photorespiration"
+field = "evolution.photorespiration_bar"
+units = "bar"
+min = 1e-4
+max = 100.0
+category = "Life"
+doc = "Oxygen that halves oxygenic yield."
+
+[[knob]]
+key = "life.fire_o2"
+field = "evolution.fire_o2_bar"
+units = "bar"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Oxygen above which wildfires burn land life."
+
+[[knob]]
+key = "life.fire_scale"
+field = "evolution.fire_scale_bar"
+units = "bar"
+min = 1e-4
+max = 100.0
+category = "Life"
+doc = "Fire losses rise e-fold per this much extra oxygen."
+
+[[knob]]
+key = "life.fire_ignite_o2"
+field = "evolution.fire_ignite_o2_bar"
+units = "bar"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Oxygen below which nothing burns."
+
+[[knob]]
+key = "life.fire_wet"
+field = "evolution.fire_wet_m_yr"
+units = "m/yr"
+min = 1e-3
+max = 100.0
+category = "Life"
+doc = "Rain at which wildfires are a fifth as common as in dry country."
+
+[[knob]]
+key = "life.mat_yield"
+field = "evolution.mat_yield"
+units = "×"
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Land producers without roots, relative to rooted."
+
+[[knob]]
+key = "life.trophic_efficiency"
+field = "evolution.trophic_efficiency"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of producers available to consumers."
+
+[[knob]]
+key = "life.shared_resource"
+field = "evolution.shared_resource"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "How much a guild shares one resource rather than separate niches."
+
+[[knob]]
+key = "life.generalist_cost"
+field = "evolution.generalist_cost"
+units = ""
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "Yield penalty exponent for wide thermal tolerance."
+
+[[knob]]
+key = "life.reference_tolerance"
+field = "evolution.reference_tolerance_k"
+units = "K"
+min = 0.1
+max = 100.0
+category = "Life"
+doc = "Thermal tolerance with no generalist cost."
+
+[[knob]]
+key = "life.predation"
+field = "evolution.predation"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Largest share of producers consumers can take."
+
+[[knob]]
+key = "life.shell_defense"
+field = "evolution.shell_defense"
+units = "×"
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Predation on shelled lineages, relative."
+
+[[knob]]
+key = "life.o2_poison"
+field = "evolution.o2_poison_bar"
+units = "bar"
+min = 1e-6
+max = 10.0
+category = "Life"
+doc = "Oxygen that halves anaerobic life."
+
+[[knob]]
+key = "life.complex_o2"
+field = "evolution.complex_o2_bar"
+units = "bar"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Oxygen multicellular life needs."
+
+[[knob]]
+key = "life.land_water"
+field = "evolution.land_water_m_yr"
+units = "m/yr"
+min = 0.01
+max = 10.0
+category = "Life"
+doc = "Rain giving land life 63 % of its water."
+
+[[knob]]
+key = "life.coupling"
+field = "evolution.coupling"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Strength of all of life's effects on the planet (0 = none)."
+
+[[knob]]
+key = "life.o2_per_biomass"
+field = "evolution.o2_bar_per_biomass"
+units = "bar"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Steady oxygen per unit of oxygenic biomass."
+
+[[knob]]
+key = "life.o2_residence"
+field = "evolution.o2_residence_myr"
+units = "Myr"
+min = 0.01
+max = 1000.0
+category = "Life"
+doc = "Oxygen residence time against its sinks on an Earth-like planet."
+
+[[knob]]
+key = "life.o2_volcanic_share"
+field = "evolution.o2_volcanic_share"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of oxygen's sink from volcanic gases (the rest: weathering of fresh rock)."
+
+[[knob]]
+key = "life.ch4_per_biomass"
+field = "evolution.ch4_flux_per_biomass"
+units = "µbar/yr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Methane production flux per unit of methanogen biomass."
+
+[[knob]]
+key = "life.ch4_abiotic"
+field = "evolution.ch4_abiotic_flux"
+units = "µbar/yr"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Abiotic methane flux from hydrothermal vents and volcanoes."
+
+[[knob]]
+key = "life.ch4_o2_half"
+field = "evolution.ch4_o2_half_bar"
+units = "bar"
+min = 1e-8
+max = 10.0
+category = "Life"
+doc = "Oxygen that halves methane's lifetime."
+
+[[knob]]
+key = "life.cover"
+field = "evolution.cover_per_density"
+units = ""
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Land cover per unit of producer density."
+
+[[knob]]
+key = "life.pigment_albedo"
+field = "evolution.pigment_albedo"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Albedo change per unit of pigment and density."
+
+[[knob]]
+key = "life.rock_weathering"
+field = "evolution.rock_weathering"
+units = "×"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Extra weathering under rock-dissolving life."
+
+[[knob]]
+key = "life.shell_burial"
+field = "evolution.shell_burial"
+units = "×"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Extra carbon burial at full shelled sea life."
+
+[[knob]]
+key = "life.erosion_protection"
+field = "evolution.erosion_protection"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Erosion reduction under full vegetation."
+
+[[knob]]
+key = "life.burrow_erodibility"
+field = "evolution.burrow_erodibility"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Erodibility increase under dense burrowers."
+
+[[knob]]
+key = "life.lignin_gain"
+field = "evolution.lignin_gain"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Capacity of woody land plants relative to soft ones."
+
+[[knob]]
+key = "life.wood_food"
+field = "evolution.wood_food"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Decomposers' food per unit of wood, relative to living prey."
+
+[[knob]]
+key = "life.decay_strength"
+field = "evolution.decay_strength"
+units = ""
+min = 0.0
+max = 1000.0
+category = "Life"
+doc = "How thoroughly decomposers clear wood."
+
+[[knob]]
+key = "life.wood_burial"
+field = "evolution.wood_burial"
+units = "×"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Extra carbon burial at full cover of undecayed wood (coal)."
+
+[[knob]]
+key = "life.o2_per_coal"
+field = "evolution.o2_per_coal"
+units = "bar"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Steady oxygen per unit of undecayed wood."
+
+[[knob]]
+key = "life.tool_gain"
+field = "evolution.tool_gain"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Capacity of tool users relative to others."
+
+[[knob]]
+key = "life.endotherm_tolerance"
+field = "evolution.endotherm_tolerance"
+units = "×"
+min = 1.0
+max = 10.0
+category = "Life"
+doc = "Widening of both sides of the thermal niche by warm blood."
+
+[[knob]]
+key = "life.vision_hunt"
+field = "evolution.vision_hunt"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Hunting gain from eyes."
+
+[[knob]]
+key = "life.vision_defense"
+field = "evolution.vision_defense"
+units = "×"
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Predation on prey with eyes, relative to without."
+
+[[knob]]
+key = "life.social_gain"
+field = "evolution.social_gain"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Capacity of lineages living in societies."
+
+[[knob]]
+key = "life.culture_gain"
+field = "evolution.culture_gain"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Capacity gain from language and culture."
+
+[[knob]]
+key = "life.fire_use_gain"
+field = "evolution.fire_use_gain"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Capacity of fire-makers relative to others."
+
+[[knob]]
+key = "life.fire_use_burn"
+field = "evolution.fire_use_burn"
+units = ""
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Wildfire fire-makers add to their land, per unit density."
+
+[[knob]]
+key = "life.size_drift"
+field = "evolution.size_drift"
+units = "log10 kg"
+min = 0.0
+max = 3.0
+category = "Life"
+doc = "Spread of body-size change at each split."
+
+[[knob]]
+key = "life.size_trend"
+field = "evolution.size_trend"
+units = "log10 kg"
+min = -1.0
+max = 1.0
+category = "Life"
+doc = "Mean body-size change per split (Cope's rule if positive)."
+
+[[knob]]
+key = "life.size_cap"
+field = "evolution.size_cap_log_kg"
+units = "log10 kg"
+min = -10.0
+max = 6.0
+category = "Life"
+doc = "Largest body today's oxygen supports."
+
+[[knob]]
+key = "life.size_o2_slope"
+field = "evolution.size_o2_slope"
+units = ""
+min = 0.0
+max = 20.0
+category = "Life"
+doc = "How the size cap scales with log10 of oxygen."
+
+[[knob]]
+key = "life.size_speciation_exponent"
+field = "evolution.size_speciation_exponent"
+units = ""
+min = 0.0
+max = 2.0
+category = "Life"
+doc = "How much slower big-bodied lineages split (per order of magnitude over 1 kg)."
+
+[[knob]]
+key = "life.impact_size_exponent"
+field = "impacts.impact_size_exponent"
+units = ""
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "How much worse big bodies fare in impact die-offs."
+
+[[knob]]
+key = "life.t_min"
+field = "evolution.t_min_c"
+units = "°C"
+min = -100.0
+max = 50.0
+category = "Life"
+doc = "Coldest water life can use (brines stay liquid below 0 °C)."
+
+[[knob]]
+key = "life.t_max"
+field = "evolution.t_max_c"
+units = "°C"
+min = 0.0
+max = 200.0
+category = "Life"
+doc = "Hottest water life can use (~122 °C is Earth's record)."
+
+[[knob]]
+key = "life.sea_min_temp"
+field = "evolution.sea_min_temp_c"
+units = "°C"
+min = -10.0
+max = 10.0
+category = "Life"
+doc = "Sea water stays at least this warm under ice (its freezing point)."
+
+[[knob]]
+key = "life.ice_shading"
+field = "evolution.ice_shading"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Share of light ice cover takes from producers."
+
+[[knob]]
+key = "life.dark_ice_shading"
+field = "evolution.dark_ice_shading"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "The same for producers with dark pigment (ice algae)."
+
+[[knob]]
+key = "life.photo_floor"
+field = "evolution.photo_floor"
+units = ""
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "Producers' yield at zero fertility, relative to full."
+
+[[knob]]
+key = "life.rock_floor"
+field = "evolution.rock_floor"
+units = ""
+min = 0.0
+max = 5.0
+category = "Life"
+doc = "Rock-eaters' energy at zero fertility, relative to full."
+
+[[knob]]
+key = "life.respiration_gain"
+field = "evolution.respiration_gain"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Extra food consumers get from oxygen respiration at today's oxygen."
+
+[[knob]]
+key = "life.burrow_food"
+field = "evolution.burrow_food"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Food of burrowing consumers relative to others (soil and sediment)."
+
+[[knob]]
+key = "life.rock_mining"
+field = "evolution.rock_mining"
+units = ""
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Capacity gain of rock-dissolving life on infertile ground."
+
+[[knob]]
+key = "life.complex_gain"
+field = "evolution.complex_gain"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Capacity of multicellular life with enough oxygen, relative to microbes."
+
+[[knob]]
+key = "life.antifreeze_tolerance"
+field = "evolution.antifreeze_tolerance"
+units = "×"
+min = 1.0
+max = 10.0
+category = "Life"
+doc = "Widening of the cold side of the niche by antifreeze."
+
+[[knob]]
+key = "life.loss"
+field = "evolution.loss_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Trait loss per lineage per Myr, scaled by the trait's upkeep, when nothing pushes to keep it."
+
+[[knob]]
+key = "life.loss_pressure"
+field = "evolution.loss_pressure"
+units = ""
+min = 1e-6
+max = 100.0
+category = "Life"
+doc = "Pressure that halves the chance of losing a trait."
+
+[[knob]]
+key = "life.disease"
+field = "evolution.disease_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Disease mortality of a lineage that holds all of its habitat's biomass in a region."
+
+[[knob]]
+key = "life.reef_cover"
+field = "evolution.reef_cover"
+units = ""
+min = 0.0
+max = 100.0
+category = "Life"
+doc = "Reef cover per unit density of shelled sea life (feeds reef coasts)."
+
+[[knob]]
+key = "life.disease_exponent"
+field = "evolution.disease_exponent"
+units = ""
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "How sharply disease falls with a lineage's share of its region."
+

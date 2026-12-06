@@ -145,3 +145,107 @@ fn worley8(p: vec3<f32>) -> vec2<f32> {
     }
     return sqrt(vec2<f32>(f1, f2));
 }
+
+// ------------------------------------------------ shared fractal / LoD twins
+
+// Octave weight 0–1 for features at `freq` (cycles per planet radius) at
+// spacing/footprint `fp` (radians): 1 down to wavelength 4·fp, fading to 0
+// at 2·fp (Nyquist). Shared by vertex displacement and fragment shading.
+fn band(freq: f32, fp: f32) -> f32 {
+    return clamp(2.0 - freq * fp / FBM_NYQUIST, 0.0, 1.0);
+}
+
+// Value-noise fractal sum (smooth only), with explicit noise seed: shared by
+// vertex and fragment coastlines (`coast_fbm_s`).
+fn fbm_v_s(p: vec3<f32>, base: f32, footprint: f32, seed: f32) -> f32 {
+    var sum = 0.0;
+    var amp = 0.5;
+    var freq = base;
+    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
+        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
+        if (fade <= 0.0) {
+            break;
+        }
+        let n = vnoise(p * freq + vec3<f32>(f32(i) * FBM_SHIFT + seed));
+        sum += amp * fade * (n * 2.0 - 1.0);
+        amp *= 0.5;
+        freq *= FBM_LACUNARITY;
+    }
+    return sum;
+}
+
+// Domain-warped coastline noise (value noise, explicit seed): shared by
+// CDLOD tile vertex shaping (`globe_vertex.wesl`) and legacy fragment
+// coastlines (`globe.wgsl`). Twin: `sim::detail::coast_fbm`.
+fn coast_fbm_s(p: vec3<f32>, footprint: f32, seed: f32) -> f32 {
+    let fw = max(footprint, COAST_WARP_FOOTPRINT);
+    let q = p + COAST_WARP * vec3<f32>(
+        fbm_v_s(p, COAST_WARP_BASE, fw, seed),
+        fbm_v_s(p + COAST_WARP_OFFSET1, COAST_WARP_BASE, fw, seed),
+        fbm_v_s(p + COAST_WARP_OFFSET2, COAST_WARP_BASE, fw, seed));
+    var sum = 0.0;
+    var amp = COAST_AMP;
+    var freq = COAST_BASE;
+    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
+        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
+        if (fade <= 0.0) {
+            break;
+        }
+        let n = vnoise(q * freq + vec3<f32>(f32(i) * COAST_SHIFT + seed + COAST_SALT));
+        sum += amp * fade * (n * 2.0 - 1.0);
+        amp *= COAST_GAIN;
+        freq *= COAST_LACUNARITY;
+    }
+    return sum;
+}
+
+// Output of `disp_recipe`: dimensionless zero-mean height `h`, its analytic
+// gradient `grad` (per radian), and `acc2 = dot(acc, acc)` for handing off
+// Quilez erosion damping to the fragment shader's `fbm_recipe_split`.
+struct DispSample {
+    h: f32,
+    grad: vec3<f32>,
+    acc2: f32,
+};
+
+// Displaced coarse relief octaves using ALU `gnoise` (twin-exact to ~1e-6
+// with `sim::detail::disp_recipe`). Evaluates octaves coarser than
+// `v_spacing` (`band(freq, v_spacing) > 0`), with zero-mean ridged crests.
+fn disp_recipe(p: vec3<f32>, base: f32, v_spacing: f32, ridge: f32, rock: f32, age: f32, erode: f32, seed: f32) -> DispSample {
+    if (v_spacing <= 0.0) {
+        return DispSample(0.0, vec3<f32>(0.0), 0.0);
+    }
+    var sum = 0.0;
+    var grad = vec3<f32>(0.0);
+    var acc = vec3<f32>(0.0);
+    var amp = 0.5;
+    var freq = base;
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
+        let fade = band(freq, v_spacing);
+        if (fade <= 0.0) {
+            break;
+        }
+        let k = freq * GN_FREQ;
+        let nd = gnoise(m * p * k + vec3<f32>(f32(i) * FBM_SHIFT + seed)) * GN_GAIN;
+        let dn = transpose(m) * nd.yzw * k;
+        let an = sqrt(nd.x * nd.x + soft * soft);
+        let v = mix(nd.x, RECIPE_RIDGE_MEAN - 2.0 * an, ridge);
+        let dv = mix(dn, -2.0 * (nd.x / an) * dn, ridge);
+        let fa = freq / RECIPE_DIFFUSE_FREQ;
+        let diffuse = max(exp(-age * fa * fa * RECIPE_DIFFUSE_RATE), RECIPE_DIFFUSE_FLOOR);
+        let damp = 1.0 / (1.0 + erode * RECIPE_ERODE * dot(acc, acc));
+        let w = amp * fade * diffuse * damp;
+        sum += w * v;
+        grad += w * dv;
+        acc += w * dv / base;
+        amp *= gain;
+        freq *= FBM_LACUNARITY;
+        m = OCTAVE_ROT * m;
+    }
+    return DispSample(sum, grad, dot(acc, acc));
+}

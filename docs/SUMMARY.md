@@ -39,6 +39,7 @@
 - [Tectonic landforms status](landforms-status.md)
 - [UI shell status](ui-shell-status.md)
 - [Stand-ins status](standins-status.md)
+- [Companion second-screen window](companion.md)
 
 # Research
 

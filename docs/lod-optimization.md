@@ -1,9 +1,10 @@
 # Level of detail as an optimization (DESIGN 31)
 
-> **Now (2026-12-05):** Open: a write-up for the owner. No code. It prices the
-> phases of [fractal LOD](fractal-lod-and-landforms.md) by 4K frame time and
-> proposes an order. Questions O1–O6 at the end. See the
-> [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-06):** Partly done: bench additions (`2095e49`), Phase 0
+> (`c7480ac`), Phase 1 CDLOD globe tiles (`lod-phase1`), and Phase 2 vertex
+> displacement + retiring `nearfield.rs` (`lod-phase2`) are in master; Phase 6
+> (102 km patch inside tiles) is next. See the [roadmap](roadmap.md) for order
+> and open decisions.
 
 Written by the `lod-writeup` session, 2026-12-05, from master 103bc97. It
 reads the LoD plan ([fractal-lod-and-landforms.md](fractal-lod-and-landforms.md),
@@ -205,6 +206,17 @@ hardcode).
   The near field's and patch's squares become tiles not drawn, instead of
   a `discard`, so the globe material can drop `discard` and keep early
   depth. The fragment shader is unchanged.
+
+  > **Built** (branch `lod-phase1`, 2026-12-06; worklog
+  > `worklogs/2026-12-06-lod-phase1.md`): 6-face tangent cube-sphere CDLOD
+  > quadtree (`app/src/render/tiles.rs`) instancing a shared 33×33 (2048-tri)
+  > grid via pooled `MeshTag` entities + `TileGpu` storage buffer, viewport-scaled
+  > 8 px @ 4K target (`LD3`), smooth limb refinement for `DESIGN 24`, continuous
+  > outer-30% vertex morphing across all 12 cube seams, baked 6-layer `Rgba32Uint`
+  > cell-index + barycentric-weight lookup texture (`CellLookup`) preserving
+  > `refine::warp_dir` coast detail, flat map/blend kept on `refine.rs` (`LD4`),
+  > and `PLANETSIM_LEGACY_GLOBE=1` escape hatch. Cuts globe-view triangles 9.0×
+  > (2.95 M → 327 k, ~68 µs CPU selection).
 - **Phase 2 (fractal LOD, generic):** the octaves coarser than the vertex
   spacing move from `globe.wgsl`'s bump loop into vertex displacement, and
   the near field's own detail (`nearfield::detail`, CPU, gradient noise)
@@ -218,6 +230,17 @@ hardcode).
   ablation view (below). The colour loops (`ground_detail`, `fbm3`) stay
   per pixel; their coarse octaves could move to vertices too, as a later
   step, if the bench shows they dominate.
+
+  > **Built** (branch `lod-phase2`, 2026-12-06; worklog
+  > `worklogs/2026-12-06-lod-phase2.md`): `sim::detail::disp_recipe` (ALU
+  > `gnoise`, zero-mean ridged crests, analytic gradient) + `fbm_recipe_split`
+  > in Rust and WGSL (`detail_parity` on RTX 3070 `< 4.2e-5` / `< 0.06 m`),
+  > `cell_roughness` packed in `cell_data` word 13, tile vertex displacement
+  > and unified `shore.rs` coastal shaping with seam-continuous `v_spacing`
+  > frequency handoff to `globe.wgsl`, camera ground clamp & picking routed
+  > through the Rust twin, and `app/src/render/nearfield.rs` (`NearField`,
+  > `NearMaterial`, CPU worker pool, 0.6 s morph, `near`/`near_box` cutouts)
+  > retired.
 - **Phases 3–5 (landform record, landforms, rock on screen):** these add
   cost. Gates and shapes run per vertex (top two gates only), materials per
   pixel. The plan's budget is ≤ 2.5 ms of GPU for tile vertices plus detail
@@ -410,10 +433,12 @@ glitches waiting on the landform work.
 - **Fragment cost moves, not vanishes.** Octaves moved to vertices add
   vertex work (about 20 octaves × ~0.4 M vertices). Cheap at that count,
   but measure with the `-flat` views.
-- **Shared code.** `GlobeUniform` is declared three times (Rust and two
-  shaders): a hand-synced copy, against the one-source rule. Tiles add
-  fields; generate the WGSL struct from Rust, or add a layout test, before
-  adding them. `patchview.rs` belongs to planetsim-24.
+- **Shared code.** *(Resolved on `arch-cleanup`, `G0`)*: `struct Globe`
+  (`GlobeUniform`), `struct VertexOutput`, shared `@group(3)` bindings,
+  `CELL_WORDS`, `AIR_SUN`, wave/rim constants, and linear mineral colours
+  are now emitted from one Rust source (`app/src/render/shader_defs.rs`)
+  with a `naga` WESL validator (`globe_vertex.wesl`) and an `encase`
+  byte-offset layout test in `shader_tests`.
 - **Bench noise.** All numbers so far were taken with other sessions on the
   machine. Differences under ~0.3 ms need interleaved repeat runs.
 

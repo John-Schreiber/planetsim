@@ -46,7 +46,7 @@ items = [
     { action = "view_2", shift = true, label = "store this view as 2" },
     { action = "view_3", shift = true, label = "store this view as 3" },
     { action = "view_4", shift = true, label = "store this view as 4" }, "-",
-    "fullscreen",
+    "fullscreen", "mute",
 ]
 
 [[menu]]

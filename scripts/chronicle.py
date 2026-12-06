@@ -5,7 +5,7 @@ An offline batch job (DESIGN.md, "Planned: scientific names, milestones and
 an interactive tree", part 7): it never runs inside the game. Export a world
 first:
 
-    cargo run --release -p sim --example chronicle -- 5 1 300
+    cargo run --release -p sim-lore --example chronicle -- 5 1 300
 
 then write the chronicle, one chapter per era:
 

@@ -26,118 +26,52 @@ struct BevyGlobals {
 };
 @group(0) @binding(11) var<uniform> globals: BevyGlobals;
 
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) world_position: vec4<f32>,
-    @location(1) world_normal: vec3<f32>,
-    // Coast weights from the simulation: (sand, rock) and (mud, ice − glow):
-    // the last is the ice-coast weight when positive, volcanic glow when
-    // negative.
-    @location(2) coast_a: vec2<f32>,
-    @location(3) coast_b: vec2<f32>,
-    @location(5) color: vec4<f32>,
-    // Life's marks: plant cover, canopy (woody share), sea bloom, lights.
-    @location(6) life: vec4<f32>,
-    // Direction on the sphere: lighting and detail use it, so the flat map
-    // looks like the globe.
-    @location(7) sphere_up: vec3<f32>,
-    // Climate: wind east and north (0.5 = calm, ±25 m/s), rain (log), and
-    // temperature (−40…40 °C) (globe_vertex.wesl).
-    @location(8) climate: vec4<f32>,
-    // What the ground is made of (globe_vertex.wesl; read from phase 3 of
-    // docs/globe-surface-texture.md).
-    @location(9) ground_a: vec4<f32>,
-    @location(10) ground_b: vec4<f32>,
-    @location(11) ground_c: vec4<f32>,
-    @location(12) ground_d: vec4<f32>,
-    // Wildfire activity, 0–1 (sim::render::wildfire).
-    @location(13) fire: f32,
-};
-
-struct Globe {
-    // Toward the sun; w = sun intensity.
-    sun: vec4<f32>,
-    // Camera position; w = ambient light.
-    camera: vec4<f32>,
-    // x: 1 = terrain colours (fractal coast and surface colouring),
-    // y: bump strength, z: colour-detail strength, w: noise seed.
-    params: vec4<f32>,
-    // x: simulation cell spacing (planet radii), y: glow brightness,
-    // z: 1 with a real sun (glow shows on the night side).
-    detail: vec4<f32>,
-    // Keyframe blending and relief, used by the vertex shader
-    // (globe_vertex.wesl).
-    slots: vec4<u32>,
-    weights: vec4<f32>,
-    relief: vec4<f32>,
-    cells: vec4<u32>,
-    // Player effects and brush ring (interact.rs); impacts: xyz direction,
-    // w seconds since landing; impact_info: x size (radii), y comet,
-    // z plume; cursor: xyz direction, w radius; cursor_params: x ring
-    // opacity, y +1 raise / −1 lower, z time (s), w ring colour (0 plain,
-    // 1 cull, 2 carry, 3 fire).
-    impacts: array<vec4<f32>, 8>,
-    impact_info: array<vec4<f32>, 8>,
-    cursor: vec4<f32>,
-    cursor_params: vec4<f32>,
-    // The focus patch's square (patchview.rs): xyz centre direction, w half
-    // its width in radians on the tangent plane (0 = no patch). The globe
-    // leaves that square to the patch's own mesh.
-    focus: vec4<f32>,
-    // The near-field terrain's square (nearfield.rs): xyz the direction its
-    // frame is anchored at, w > 0 when there is one (the near field's own
-    // copy: w < 0). The globe leaves it to the near-field mesh.
-    near: vec4<f32>,
-    // The square on the anchor's tangent plane: xy its centre, z half its
-    // width (gnomonic units).
-    near_box: vec4<f32>,
-    // The air for haze over the ground (effects.rs GlobeUniform::air): x
-    // column, y dust depth, z scale height, w shell (0 = none); air_color
-    // rgb Rayleigh colour, w twilight.
-    air: vec4<f32>,
-    air_color: vec4<f32>,
-};
-
-@group(3) @binding(0) var<uniform> g: Globe;
-
-// noise.wgsl is prepended when the app starts (effects::register_shaders).
+// Shared structs (`VertexOutput`, `Globe`), `@group(3)` bindings, `AIR_SUN`,
+// mineral colours, wave/rim constants, and `noise.wgsl` are prepended when
+// the app starts (`effects::register_shaders` / `shader_defs.rs`).
 
 // Haze samples along the line of sight (the sky takes 16; the ground's
 // shorter paths need fewer). The air toward the sun is analytic (air.wgsl).
 const AIR_STEPS: i32 = 6;
-// Sunlight in the air's units (atmosphere.wgsl SUN).
-const AIR_SUN: f32 = 9.0;
 
 // The sky seen from sea level (skylut.rs, rebuilt when the air changes):
-// a small filtered 3D texture over (azimuth from the sun, slot, sun
-// elevation row). Slot 0 is the sky's irradiance on level ground, slot
-// 1 + k its radiance at view elevation k. Radiance per unit sunlight, as
-// air_scatter. Its layout (SKY_ROWS, SKY_SLOTS, SKY_AZ, SKY_EL_MIN,
-// sky_view_coord) is generated from skylut.rs and prepended.
-@group(3) @binding(11) var sky_tex: texture_3d<f32>;
-@group(3) @binding(12) var sky_samp: sampler;
+// `sky_tex` and `sky_samp` (bindings 11/12) and `sky_row` come from
+// `air.wgsl` (prepended after `skylut::wgsl_consts()`). Slot 0 holds
+// directional sky irradiance (x = 0 level ground, x = 1 sun-facing vertical
+// wall, x = 2 anti-sun vertical wall); slots 1..4 hold sky radiance; slots
+// 5..10 hold Ψ_ms for `air.wgsl`.
 
-// Sunlight at the ground. The geometric sunset is softened over this many
-// radians of sun elevation either side (the real disc is 0.0047 rad across
-// and refraction blurs it further; shown wider so the shadow line of a low
-// sun reads as dusk, not a cut).
-const SUN_SOFT: f32 = 0.012;
-// Refraction lifts the sun about 0.57° at the horizon.
+// Geometric sunset softness (radians either side): real solar disc radius is
+// 0.0047 rad; air and dust widen the direct-sun cutoff via forward-scattered
+// light (shown: base + air + dust, capped at SUN_SOFT_MAX).
+const SUN_SOFT_BASE: f32 = 0.005;
+const SUN_SOFT_AIR: f32 = 0.010;
+const SUN_SOFT_DUST: f32 = 0.025;
+const SUN_SOFT_MAX: f32 = 0.08;
+// Horizon refraction lift (real Earth: 0.57° ≈ 0.01 rad at 1 bar; scales
+// with air column).
 const SUN_REFRACT: f32 = 0.01;
 // Trim on the sky's light on the ground (1 = as the table has it).
 const SKY_FILL: f32 = 1.0;
 
-// Texture depth coordinate for a sun at sine-elevation `sin_el` (rows
-// evenly in angle from SKY_EL_MIN to 90°).
-fn sky_row(sin_el: f32) -> f32 {
-    let el = asin(clamp(sin_el, -1.0, 1.0));
-    let u = clamp((el - SKY_EL_MIN) / (1.5707963 - SKY_EL_MIN), 0.0, 1.0) * (SKY_ROWS - 1.0);
-    return (u + 0.5) / SKY_ROWS;
-}
-
-// The sky's light on level ground, per unit sunlight.
-fn sky_irradiance(sin_el: f32) -> vec3<f32> {
-    return textureSampleLevel(sky_tex, sky_samp, vec3<f32>(0.5 / SKY_AZ, 0.5 / SKY_SLOTS, sky_row(sin_el)), 0.0).rgb;
+// Directional sky irradiance on a surface with normal `n` and sky openness
+// `cavity`, reusing `nu = dot(n, up)`, `su = dot(up, s)`, `nds = dot(n, s)`,
+// the pre-fetched level-ground irradiance `e_up` (`x = 0`), and sun `row`:
+// blends `e_up` with the sun-ward / anti-sun vertical-wall irradiance
+// (`x = 1..2`), so slopes facing the low sun or dusty aureole catch its
+// warmer, brighter dome while away-facing slopes catch the cooler opposite
+// sky. Uses scalar dot identities (zero vec3 temporaries) to keep register
+// pressure low; reduces to `cavity * (0.5 + 0.5 n·up) * e_up` for an
+// isotropic sky.
+fn sky_directional(nu: f32, su: f32, nds: f32, cavity: f32, e_up: vec3<f32>, row: f32) -> vec3<f32> {
+    let horiz_dot = nds - nu * su;
+    let denom = max((1.0 - nu * nu) * (1.0 - su * su), 0.0);
+    let c = select(0.0, clamp(horiz_dot * inverseSqrt(max(denom, 1e-10)), -1.0, 1.0), denom > 1e-10);
+    // Texel 1 = sun-facing wall (c = +1), texel 2 = anti-sun wall (c = -1).
+    let u = (2.0 - 0.5 * c) / SKY_AZ;
+    let e_h = textureSampleLevel(sky_tex, sky_samp, vec3<f32>(u, 0.5 / SKY_SLOTS, row), 0.0).rgb;
+    let irr = select(e_h * max(1.0 + nu, 0.0), mix(e_h, e_up, nu), nu >= 0.0);
+    return irr * cavity;
 }
 
 // The sky's radiance in a direction `view_sin_el` above the horizon and
@@ -155,15 +89,20 @@ fn sky_radiance(sun_sin_el: f32, view_sin_el: f32, cos_az: f32) -> vec3<f32> {
 // Sunlight reaching a point at `pos` (planet radii, shown height): cut by
 // the planet (the horizon dips by acos(1/r) for a raised point, so peaks
 // keep the sun after the valleys lose it) and dimmed and reddened by the
-// air it crosses (air_sun_column, analytic). Normalized to the sun
-// overhead at sea level, so noon light is as before and only a low sun
-// turns gold and red: the eye's white balance, adapted to noon.
+// air it crosses (air_sun_column, analytic). White-balanced against clear
+// overhead air at sea level (`ext_clear * zenith`), so clear noon colours
+// are unchanged while low suns turn gold/red and dust dims the direct beam
+// at every elevation (shifting energy into diffuse skylight).
 fn sun_light(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let r = max(length(pos), 1.0);
     let up = pos / max(length(pos), 1e-6);
     let dip = acos(clamp(1.0 / r, 0.0, 1.0));
     let el = asin(clamp(dot(up, sun), -1.0, 1.0));
-    let lit = smoothstep(-SUN_SOFT, SUN_SOFT, el + dip + SUN_REFRACT);
+    let col_air = max(g.air.x, 0.0);
+    let dust_air = max(g.air.y, 0.0);
+    let soft = min(SUN_SOFT_BASE + SUN_SOFT_AIR * col_air + SUN_SOFT_DUST * dust_air, SUN_SOFT_MAX);
+    let refract = SUN_REFRACT * min(col_air, 3.0);
+    let lit = smoothstep(-soft, soft, el + dip + refract);
     if (lit <= 0.0) {
         return vec3<f32>(0.0);
     }
@@ -171,15 +110,14 @@ fn sun_light(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let ext = air.beta_r + air.ext_m;
     let column = air_sun_column(up * r, sun, air.h);
     let zenith = air_sun_column(up, up, air.h);
-    return lit * min(exp(-ext * (column - zenith)), vec3<f32>(1.0));
+    return lit * min(exp(-ext * column + air.ext_clear * zenith), vec3<f32>(1.0));
 }
 
 // The gradient noise baked into a tileable texture (noisetex.rs): value and
 // gradient of `gnoise`, periodic over TN_PERIOD lattice cells at TN_TEXELS
 // texels a cell. One filtered read instead of eight hashes per octave.
-@group(3) @binding(3) var noise_tex: texture_3d<f32>;
-@group(3) @binding(4) var noise_samp: sampler;
-// TN_PERIOD and TN_TEXELS come from sim::detail (prepended).
+// (`noise_tex` / `noise_samp` come from `shader_defs.rs`; TN_PERIOD and
+// TN_TEXELS come from `sim::detail`.)
 
 // `gnoise` from the texture: x value, yzw gradient (lattice units).
 fn tnoise(p: vec3<f32>) -> vec4<f32> {
@@ -226,8 +164,8 @@ fn fbm(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> f32 {
 }
 
 // Four independent noises per texel (noisetex.rs `noise4_image`), on the
-// same lattice as `noise_tex` and read with its sampler.
-@group(3) @binding(10) var noise4_tex: texture_3d<f32>;
+// same lattice as `noise_tex` and read with its sampler (`noise4_tex`
+// binding comes from `shader_defs.rs`).
 
 // Up to three `fbm`s in one octave loop, one channel each of `noise4_tex`:
 // x from `base`, y joining at octave `y_from`, z at `z_from` (ridged by
@@ -268,9 +206,7 @@ fn fbm_looks(p: vec3<f32>, footprint: f32) -> vec3<f32> {
 
 // The baked life tiles (noisetex.rs `life_image`): r plankton bloom swirls,
 // g tree crowns, each about 0.5 on average, with a full mip chain. Their
-// layout constants (LIFE_TEXELS, BLOOM_PERIOD, …) come from noisetex.rs.
-@group(3) @binding(13) var life_tex: texture_2d<f32>;
-@group(3) @binding(14) var life_samp: sampler;
+// bindings come from `shader_defs.rs` and layout constants from `noisetex.rs`.
 
 // A life tile laid on the sphere, `period` radii a tile: projected along the
 // axis `p` points most nearly along (one read; two or three blended near the
@@ -295,24 +231,9 @@ fn life_tile(p: vec3<f32>, period: f32, footprint: f32) -> vec4<f32> {
 }
 
 // The old value-noise fractal sum (smooth only), kept for the coastline:
-// patchview.rs has a Rust copy of it and coast_fbm, so the focus patch's
-// coast lands where the globe draws it. Move both together or neither.
+// delegates to `noise.wgsl`'s `fbm_v_s`.
 fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
-    var sum = 0.0;
-    var amp = 0.5;
-    var freq = base;
-    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
-    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
-        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
-        if (fade <= 0.0) {
-            break;
-        }
-        let n = vnoise(p * freq + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w));
-        sum += amp * fade * (n * 2.0 - 1.0);
-        amp *= 0.5;
-        freq *= FBM_LACUNARITY;
-    }
-    return sum;
+    return fbm_v_s(p, base, footprint, g.params.w);
 }
 
 // ------------------------------------------------------- ground (phase 3)
@@ -335,9 +256,7 @@ fn close_up(footprint: f32) -> f32 {
     return smoothstep(1.4e-5, 5e-6, footprint);
 }
 
-fn band(freq: f32, footprint: f32) -> f32 {
-    return clamp(2.0 - freq * footprint / FBM_NYQUIST, 0.0, 1.0);
-}
+// (`band` lives in `noise.wgsl` so vertex displacement and fragment bump share it.)
 
 // Relief bump shaped by the cell's terrain recipe (word D): x value, yzw
 // gradient, like fbm_d.
@@ -388,13 +307,61 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
     return vec4<f32>(sum, grad);
 }
 
-// Mineral colours, linear (Composition::colour's, sim/src/patch/geology.rs).
-const COL_QUARTZ: vec3<f32> = vec3<f32>(0.859, 0.813, 0.680);
-const COL_FELDSPAR: vec3<f32> = vec3<f32>(0.766, 0.524, 0.421);
-const COL_CLAY: vec3<f32> = vec3<f32>(0.311, 0.276, 0.219);
-const COL_CARBONATE: vec3<f32> = vec3<f32>(0.766, 0.723, 0.612);
-const COL_MAFIC: vec3<f32> = vec3<f32>(0.021, 0.021, 0.023);
-const COL_EVAPORITE: vec3<f32> = vec3<f32>(0.924, 0.924, 0.891);
+// Frequency-split `fbm_recipe` (LoD Phase 2): skips coarse octaves already
+// displaced by tile vertices (`band(freq, v_spacing) >= 1.0`), blends the
+// transition octave continuously (`max(w_total - w_vert, 0.0)`), and carries
+// over the vertex erosion damping (`disp_acc2`). Reduces to `fbm_recipe`
+// when `v_spacing <= 0.0`.
+fn fbm_recipe_split(
+    p: vec3<f32>,
+    base: f32,
+    footprint: f32,
+    v_spacing: f32,
+    ridge: f32,
+    rock: f32,
+    age: f32,
+    erode: f32,
+    disp_acc2: f32,
+) -> vec4<f32> {
+    var sum = 0.0;
+    var grad = vec3<f32>(0.0);
+    var acc = vec3<f32>(0.0);
+    var amp = 0.5;
+    var freq = base;
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
+        let w_total = band(freq, footprint);
+        if (w_total <= 0.0) {
+            break;
+        }
+        let w_vert = select(0.0, band(freq, v_spacing), v_spacing > 0.0);
+        let w_frag = max(w_total - w_vert, 0.0);
+        if (w_frag > 0.0) {
+            let k = freq * GN_FREQ;
+            let nd = tnoise(m * p * k + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w)) * GN_GAIN;
+            let dn = transpose(m) * nd.yzw * k;
+            let an = sqrt(nd.x * nd.x + soft * soft);
+            let v = mix(nd.x, 1.0 - 2.0 * an, ridge);
+            let dv = mix(dn, -2.0 * (nd.x / an) * dn, ridge);
+            let fa = freq / RECIPE_DIFFUSE_FREQ;
+            let diffuse = max(exp(-age * fa * fa * RECIPE_DIFFUSE_RATE), RECIPE_DIFFUSE_FLOOR);
+            let damp = 1.0 / (1.0 + erode * RECIPE_ERODE * (disp_acc2 + dot(acc, acc)));
+            let w = amp * w_frag * diffuse * damp;
+            sum += w * v;
+            grad += w * dv;
+            acc += amp * diffuse * damp * dv / base;
+        }
+        amp *= gain;
+        freq *= FBM_LACUNARITY;
+        m = OCTAVE_ROT * m;
+    }
+    return vec4<f32>(sum, grad);
+}
+
+// Mineral colours (COL_QUARTZ..COL_EVAPORITE) are derived from
+// `sim::patch::geology::Composition::colour()` and prepended by `shader_defs.rs`.
 
 // The ground's colour detail: a factor on the vertex colour, about 1 on
 // average, so the far view keeps the sim's colour (the albedo the climate
@@ -558,26 +525,7 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
 // below COAST_AMP / (1 - COAST_GAIN).
 
 fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
-    let fw = max(footprint, COAST_WARP_FOOTPRINT);
-    let q = p + COAST_WARP * vec3<f32>(
-        fbm_v(p, COAST_WARP_BASE, fw),
-        fbm_v(p + COAST_WARP_OFFSET1, COAST_WARP_BASE, fw),
-        fbm_v(p + COAST_WARP_OFFSET2, COAST_WARP_BASE, fw));
-    var sum = 0.0;
-    var amp = COAST_AMP;
-    var freq = COAST_BASE;
-    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
-    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
-        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
-        if (fade <= 0.0) {
-            break;
-        }
-        let n = vnoise(q * freq + vec3<f32>(f32(i) * COAST_SHIFT + g.params.w + COAST_SALT));
-        sum += amp * fade * (n * 2.0 - 1.0);
-        amp *= COAST_GAIN;
-        freq *= COAST_LACUNARITY;
-    }
-    return sum;
+    return coast_fbm_s(p, footprint, g.params.w);
 }
 
 // The coast noise's octaves finer than `spacing` (radians; a vertex
@@ -613,7 +561,7 @@ fn coast_fine(p: vec3<f32>, footprint: f32, spacing: f32) -> f32 {
 // A plume: rings of heat welling outward from the spot, fading over ~14 s.
 fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32> {
     var rgb = rgb_in;
-    for (var i = 0; i < 8; i = i + 1) {
+    for (var i = 0; i < IMPACT_SLOTS; i = i + 1) {
         let e = g.impacts[i];
         let age = e.w;
         if (age < -1.0 || age > 14.0) {
@@ -709,18 +657,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    // The near-field terrain draws its own ground here (nearfield.rs), in
-    // a square on its anchor's frame.
-    if (g.near.w > 0.0) {
-        let c = normalize(g.near.xyz);
-        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
-        let pn = cross(c, pe);
-        let along = dot(up, c);
-        let q = vec2<f32>(dot(up, pe), dot(up, pn)) / max(along, 1e-6) - g.near_box.xy;
-        if (along > 0.0 && abs(q.x) < g.near_box.z && abs(q.y) < g.near_box.z) {
-            discard;
-        }
-    }
     // Bench ablation (bench.rs `Ablate`; the constant is prepended by
     // effects.rs and false outside the bench, so this folds away): the
     // ground at its vertex colour, unlit, so vertex and raster cost can be
@@ -753,15 +689,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // shores. (The sea's depth warp loses its coast share away from them.)
     var coast_noise = 0.0;
     var coast_shift = coast_amp;
-    if (g.near.w < 0.0) {
-        // The near field and the patch (near.w < 0): their vertices carry
-        // the coast already (globe_vertex.wesl, `coast_code`), with the
-        // noise down to their spacing. Only the octaves below it wiggle
-        // the shore here, by up to about a vertex spacing (near.x is the
-        // finest; coarser rings are further, so the pixel's footprint
-        // stands in), so the paint stays on the geometry's coast.
-        let spacing = max(g.near.x, footprint * 16.0);
-        coast_shift = slope / max(g.detail.x, 1e-7) * spacing * COAST_FINE_SPACINGS;
+    let has_vert_lod = in.lod_info.w > 0.5;
+    if (has_vert_lod) {
+        // CDLOD tiles and the focus patch (`lod_info.w > 0.5`): vertices carry
+        // the coast already (`globe_vertex.wesl`, `coast_code`), with noise
+        // down to their spacing `lod_info.x`. Only sub-vertex octaves wiggle
+        // the shore here so the paint stays locked to the displaced geometry.
+        let spacing = max(in.lod_info.x, footprint * 2.0);
+        coast_shift = min(coast_amp, slope / max(g.detail.x, 1e-7) * spacing * COAST_FINE_SPACINGS);
         if (abs(hc0 - 0.5) < coast_shift * COAST_MAX + 0.002) {
             coast_noise = coast_fine(up, footprint, spacing);
         }
@@ -800,11 +735,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Ridged relief, rougher with height; bump the normal by its
         // gradient along two tangents (analytic, from the same fbm call).
         // Flat on the map with its relief off (relief.z, Shift+M).
-        // On the near field (near.w < 0) real geometry carries the relief,
-        // so the pixel bump keeps only a share of its strength there (more
-        // than before, now that close-up relief stays exaggerated and the
-        // low sun wants the fine shading).
-        let rough = (0.25 + 1.75 * height + 1.5 * rock + 0.6 * in.ground_d.y) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.7, g.near.w < 0.0);
+        let rough = (0.25 + 1.75 * height + 1.5 * rock + 0.6 * in.ground_d.y) * g.params.y * mix(1.0, g.relief.z, g.relief.y);
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
         // The terrain recipe (word D): ridge, rockiness, age, erosion.
@@ -815,9 +746,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // to price what phase 2 of docs/lod-optimization.md moves to vertices.
         var hd = vec4<f32>(0.0);
         if (!BENCH_NO_BUMP) {
-            hd = fbm_recipe(up, 60.0, footprint, r, rec.y, rec.z, rec.w);
+            hd = fbm_recipe_split(up, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
         }
-        let h0 = hd.x;
+        let h0 = in.lod_info.y + hd.x;
         let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
         // Gradient in units of the planet radius; scale to a visible bump.
         let slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
@@ -987,10 +918,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (!(nn > 0.25 && nn < 4.0)) {
         n = up;
     }
-    let ndl = max(dot(n, s), 0.0);
+    let nds = clamp(dot(n, s), -1.0, 1.0);
+    let ndl = max(nds, 0.0);
+    let su = clamp(dot(up, s), -1.0, 1.0);
     // Soften the terminator a little: light wraps where the air scatters.
     // It applies to diffuse and specular alike.
-    let wrap = clamp((dot(up, s) + 0.08) / 1.08, 0.0, 1.0);
+    let wrap = clamp((su + 0.08) / 1.08, 0.0, 1.0);
     var sun_rgb = vec3<f32>(smoothstep(0.0, 0.15, wrap));
     if (real_sky) {
         sun_rgb = sun_light(up * length(p), s);
@@ -1003,7 +936,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Bump normals can face away from a grazing view at the horizon;
         // keep n·v off zero there so the retro-reflection can't blow up.
         let ndv = max(dot(n, v), 0.2);
-        let ldh = max(dot(s, normalize(s + v)), 0.0);
+        let hv = s + v;
+        let ldh = select(0.0, max(dot(s, normalize(hv)), 0.0), dot(hv, hv) > 1e-8);
         let burley = mix(1.0, brdf_burley(ndl, ndv, ldh, rough_l), 0.6);
         let rough_diffuse = burley * brdf_opposition(v, s, surge);
         diffuse = ndl * mix(rough_diffuse, 1.0, map);
@@ -1021,17 +955,41 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             }
         }
     }
-    // Ambient: hemisphere sky and ground bounce (at least the old flat
-    // ambient where facing up), plus a little daytime skylight that the
-    // relief's hollows shade.
-    let facing = cavity * (0.5 + 0.5 * dot(n, up));
-    var sky_fill = g.sun.w * 0.03 * smoothstep(-0.1, 0.3, dot(up, s)) * facing * vec3<f32>(0.85, 0.92, 1.05) * select(0.0, 1.0, land);
-    if (real_sky) {
-        // The sky's own light (skylut.rs): blue by day, pink and violet in
-        // twilight, nothing at night; on land and water alike.
-        sky_fill = g.sun.w * SKY_FILL * sky_irradiance(dot(up, s)) * facing;
+    // Ambient: base hemisphere floor (`g.camera.w`), physical directional
+    // skylight from `skylut.rs` (single + multiple scattering), and
+    // sun/sky-driven ground bounce off the surrounding terrain (DESIGN 35).
+    let nu = clamp(dot(n, up), -1.0, 1.0);
+    let facing = cavity * (0.5 + 0.5 * nu);
+    let has_air = g.air.w > 0.0 && map < 0.5;
+    let fallback_on = select(0.0, 1.0, g.detail.z < 0.5 || map >= 0.5);
+    var sky_level = g.sun.w * 0.03 * smoothstep(-0.1, 0.3, su) * vec3<f32>(0.85, 0.92, 1.05) * select(0.0, 1.0, land) * fallback_on;
+    var sky_fill = sky_level * facing;
+    if (real_sky || (has_air && land)) {
+        // The sky's own light (skylut.rs, single + multiple scattering):
+        // blue by day, pink and violet in twilight, zero at night; directional
+        // across land slopes. One row lookup and one `e_up` fetch shared by
+        // both level-ground bounce and slope fill.
+        let row = sky_row(su);
+        let e_up = textureSampleLevel(sky_tex, sky_samp, vec3<f32>(0.5 / SKY_AZ, 0.5 / SKY_SLOTS, row), 0.0).rgb;
+        let table_level = g.sun.w * SKY_FILL * e_up;
+        let table_fill = g.sun.w * SKY_FILL * select(e_up * facing, sky_directional(nu, su, nds, cavity, e_up, row), land);
+        if (real_sky) {
+            sky_level = table_level;
+            sky_fill = table_fill;
+        } else {
+            // Lit mode with an atmosphere: draw skylight from the sky table
+            // on the lit hemisphere so close-up shadows respond to air and dust.
+            sky_level = max(sky_level, table_level);
+            sky_fill = max(sky_fill, table_fill);
+        }
     }
-    let ambient = brdf_hemisphere(n, up, base, g.camera.w) + sky_fill;
+    // Sun- and sky-driven ground bounce: bright snow/sand fills shadowed
+    // slopes strongly; dark forest and deep ocean weakly. Flat map with
+    // relief off stays untouched.
+    let ground_light = g.sun.w * sun_rgb * max(su, 0.0) + sky_level;
+    let regional_albedo = select(base, mix(in.color.rgb, base, 0.5), land && terrain);
+    let bounce = brdf_ground_bounce(facing, regional_albedo, ground_light) * (1.0 - map * (1.0 - g.relief.z));
+    let ambient = brdf_hemisphere(n, up, base, g.camera.w) + sky_fill + bounce;
     let light = ambient + g.sun.w * diffuse * sun_rgb;
     // Never NaN or runaway at grazing angles (a black or white speck).
     spec = select(clamp(spec, 0.0, 8.0), 0.0, spec != spec);
@@ -1083,12 +1041,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (span.x <= span.y && t1 > t0) {
             let air = air_make(normalize(g.sun.xyz), g.air.z, g.air.w, g.air_color.rgb, g.air.x, g.air.y);
             let sc = air_scatter(air, cam, ray, t0, t1, AIR_STEPS);
-            let rel = g.air_color.rgb / max(max(g.air_color.r, g.air_color.g), g.air_color.b);
-            // As the sky shader: the sun's brightness, its lit-mode glow
-            // and the twilight band (atmosphere.wgsl).
-            let fill = (1.0 - mix(0.7, 1.0, g.detail.z)) * 0.3 * (1.0 - sc.transmit) * rel;
-            let tw = g.air_color.w * 0.5 * sc.light.r * vec3<f32>(1.0, 0.4, 0.15);
-            let haze = (sc.light * AIR_SUN + fill + tw) * mix(1.0, 0.85, g.detail.z);
+            let haze = air_tint(sc, g.air_color.rgb, mix(0.7, 1.0, g.detail.z), g.air_color.w, g.detail.z);
             rgb = rgb * sc.transmit + haze * (1.0 - map);
         }
     }
@@ -1102,7 +1055,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let pn = cross(c, pe);
         let along = max(dot(up, c), 1e-6);
         let e = max(abs(dot(up, pe)), abs(dot(up, pn))) / along / -g.focus.w;
-        alpha = 1.0 - smoothstep(0.87, 0.99, e);
+        alpha = 1.0 - smoothstep(OVERLAY_INNER, OVERLAY_OUTER, e);
     }
     return vec4<f32>(rgb, alpha);
 }
@@ -1172,12 +1125,8 @@ const DUNE_TRAINS: i32 = 16;
 
 // The baked wave tile (noisetex.rs `wave_image`): one octave of trains
 // along +u, repeating in u and v, looping in w. x crest height, yz slope.
-@group(3) @binding(5) var wave_tex: texture_3d<f32>;
-@group(3) @binding(6) var wave_samp: sampler;
-// Wavelengths across the tile and cycles per loop at the octave's own
-// wavenumber (noisetex.rs TILE_WAVES, LOOP_CYCLES).
-const WAVE_TILE_WAVES: f32 = 8.0;
-const WAVE_LOOP_CYCLES: f32 = 6.0;
+// (`wave_tex`, `wave_samp`, `WAVE_TILE_WAVES`, and `WAVE_LOOP_CYCLES` are
+// prepended by `shader_defs.rs`.)
 // Wind directions the tile is laid along; a pixel blends the two nearest,
 // so its coordinates never shear where the wind turns.
 const WAVE_BINS: f32 = 16.0;

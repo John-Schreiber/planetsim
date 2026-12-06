@@ -1,0 +1,14 @@
+[package]
+name = "companion"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+sim = { path = "../sim" }
+sim-lore = { path = "../sim-lore" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"] }
+futures-util = "0.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+png = "0.18.1"

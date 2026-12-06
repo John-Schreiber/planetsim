@@ -71,6 +71,18 @@ pub const RECIPE_DIFFUSE_FREQ: f32 = 8000.0;
 pub const RECIPE_DIFFUSE_RATE: f32 = 3.0;
 pub const RECIPE_DIFFUSE_FLOOR: f32 = 0.25;
 pub const RECIPE_ERODE: f32 = 0.5;
+/// Zero-mean centre for ridged octaves in `disp_recipe` (`RECIPE_RIDGE_MEAN − 2√(n² + soft²)`),
+/// calibrated so displaced relief averages to zero per cell (rule 3).
+pub const RECIPE_RIDGE_MEAN: f32 = 0.65;
+
+/// Vertex displacement (LoD Phase 2): base frequency (cycles per planet
+/// radius, matching `globe.wgsl`'s `fbm_recipe`), amplitude share of per-cell
+/// roughness, and per-cell roughness packing constants (`prep.rs` word 13).
+pub const DISP_BASE: f32 = 60.0;
+pub const DISP_SCALE: f32 = 0.65;
+pub const ROUGH_MAX_M: f32 = 6000.0;
+pub const ROUGH_FADE_M: f32 = 100.0;
+pub const MOUNTAIN_RELIEF: f32 = 0.35;
 
 /// The coastline noise (`coast_fbm`, `coast_fine`): a domain warp of
 /// `COAST_WARP` radii from three `fbm_v`s at `COAST_WARP_BASE`, then value
@@ -106,7 +118,7 @@ pub fn wgsl_consts() -> String {
     let r = OCTAVE_ROT;
     let mut s = String::from("// Generated from sim::detail (crates/sim/src/detail.rs): edit there.\n");
     s += &format!("const OCTAVE_ROT: mat3x3<f32> = mat3x3<f32>({}, {}, {});\n", v(r[0]), v(r[1]), v(r[2]));
-    let consts: [(&str, f32); 26] = [
+    let consts: [(&str, f32); 30] = [
         ("GN_FREQ", GN_FREQ),
         ("GN_GAIN", GN_GAIN),
         ("TN_PERIOD", TN_PERIOD as f32),
@@ -122,6 +134,10 @@ pub fn wgsl_consts() -> String {
         ("RECIPE_DIFFUSE_RATE", RECIPE_DIFFUSE_RATE),
         ("RECIPE_DIFFUSE_FLOOR", RECIPE_DIFFUSE_FLOOR),
         ("RECIPE_ERODE", RECIPE_ERODE),
+        ("RECIPE_RIDGE_MEAN", RECIPE_RIDGE_MEAN),
+        ("DISP_BASE", DISP_BASE),
+        ("DISP_SCALE", DISP_SCALE),
+        ("ROUGH_MAX_M", ROUGH_MAX_M),
         ("COAST_WARP", COAST_WARP),
         ("COAST_WARP_BASE", COAST_WARP_BASE),
         ("COAST_WARP_FOOTPRINT", COAST_WARP_FOOTPRINT),
@@ -481,6 +497,139 @@ pub fn fbm_recipe(p: V3, base: f32, footprint: f32, ridge: f32, rock: f32, age: 
     [sum, grad[0], grad[1], grad[2]]
 }
 
+/// Output of [`disp_recipe`]: dimensionless zero-mean height, its analytic
+/// gradient with respect to `p` (per radian), and `dot(acc, acc)` for
+/// handing off Quilez erosion damping to [`fbm_recipe_split`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DispSample {
+    pub h: f32,
+    pub grad: V3,
+    pub acc2: f32,
+}
+
+/// Per-cell sub-cell roughness (metres, zero at sea): relief between
+/// neighbouring cells plus height-driven mountain relief, faded in over
+/// `ROUGH_FADE_M` above sea level so rising cells gain detail smoothly.
+pub fn cell_roughness(topology: &crate::mesh::Mesh, above_m: &[f32]) -> Vec<f32> {
+    (0..topology.len())
+        .map(|i| {
+            let a = above_m.get(i).copied().unwrap_or(0.0);
+            if a <= 0.0 {
+                return 0.0;
+            }
+            let t = (a / ROUGH_FADE_M).clamp(0.0, 1.0);
+            let fade = t * t * (3.0 - 2.0 * t);
+            let nb = topology.neighbors(i);
+            let ms: f64 = nb
+                .iter()
+                .map(|&j| {
+                    let d = (above_m.get(j as usize).copied().unwrap_or(a).max(0.0) - a) as f64;
+                    d * d
+                })
+                .sum::<f64>()
+                / nb.len().max(1) as f64;
+            fade * (ms.sqrt() as f32 + MOUNTAIN_RELIEF * a)
+        })
+        .collect()
+}
+
+/// Displaced coarse relief octaves (`noise.wgsl` `disp_recipe`), using ALU
+/// `gnoise` (twin-exact to ~1e-6) for octaves coarser than `v_spacing`
+/// (`band(freq, v_spacing) > 0`). Ridged octaves are zero-mean around
+/// `RECIPE_RIDGE_MEAN` so displacement preserves cell hypsometry.
+#[allow(clippy::too_many_arguments)]
+pub fn disp_recipe(p: V3, base: f32, v_spacing: f32, ridge: f32, rock: f32, age: f32, erode: f32, seed: f32) -> DispSample {
+    if v_spacing <= 0.0 {
+        return DispSample::default();
+    }
+    let mut sum = 0.0f32;
+    let mut grad = [0.0f32; 3];
+    let mut acc = [0.0f32; 3];
+    let mut amp = 0.5f32;
+    let mut freq = base;
+    let mut m = IDENTITY;
+    let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    for i in 0..FBM_OCTAVES {
+        let fade = band(freq, v_spacing);
+        if fade <= 0.0 {
+            break;
+        }
+        let k = freq * GN_FREQ;
+        let nd = gnoise(add(scale(mul(m, p), k), shift(i, FBM_SHIFT, seed, None))).map(|x| x * GN_GAIN);
+        let dn = scale(mul_t(m, [nd[1], nd[2], nd[3]]), k);
+        let an = (nd[0] * nd[0] + soft * soft).sqrt();
+        let v = mix(nd[0], RECIPE_RIDGE_MEAN - 2.0 * an, ridge);
+        let dv = mix3(dn, scale(dn, -2.0 * (nd[0] / an)), ridge);
+        let fa = freq / RECIPE_DIFFUSE_FREQ;
+        let diffuse = (-age * fa * fa * RECIPE_DIFFUSE_RATE).exp_d().max(RECIPE_DIFFUSE_FLOOR);
+        let damp = 1.0 / (1.0 + erode * RECIPE_ERODE * dot(acc, acc));
+        let w = amp * fade * diffuse * damp;
+        sum += w * v;
+        grad = add(grad, scale(dv, w));
+        acc = add(acc, scale(dv, w).map(|x| x / base));
+        amp *= gain;
+        freq *= FBM_LACUNARITY;
+        m = mat_mul(OCTAVE_ROT, m);
+    }
+    DispSample { h: sum, grad, acc2: dot(acc, acc) }
+}
+
+/// globe.wgsl `fbm_recipe_split`: fine normal-only octaves of `fbm_recipe`
+/// finer than `v_spacing`, skipping coarse octaves already carried by
+/// `disp_recipe` (`w_vert >= 1.0`) and handing off erosion damping via
+/// `disp_acc2`. Reduces to [`fbm_recipe`] when `v_spacing <= 0.0`.
+#[allow(clippy::too_many_arguments)]
+pub fn fbm_recipe_split(
+    p: V3,
+    base: f32,
+    footprint: f32,
+    v_spacing: f32,
+    ridge: f32,
+    rock: f32,
+    age: f32,
+    erode: f32,
+    disp_acc2: f32,
+    seed: f32,
+) -> [f32; 4] {
+    let mut sum = 0.0f32;
+    let mut grad = [0.0f32; 3];
+    let mut acc = [0.0f32; 3];
+    let mut amp = 0.5f32;
+    let mut freq = base;
+    let mut m = IDENTITY;
+    let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    for i in 0..FBM_OCTAVES {
+        let w_total = band(freq, footprint);
+        if w_total <= 0.0 {
+            break;
+        }
+        let w_vert = if v_spacing > 0.0 { band(freq, v_spacing) } else { 0.0 };
+        let w_frag = (w_total - w_vert).max(0.0);
+        if w_frag > 0.0 {
+            let k = freq * GN_FREQ;
+            let nd = tnoise(add(scale(mul(m, p), k), shift(i, FBM_SHIFT, seed, None))).map(|x| x * GN_GAIN);
+            let dn = scale(mul_t(m, [nd[1], nd[2], nd[3]]), k);
+            let an = (nd[0] * nd[0] + soft * soft).sqrt();
+            let v = mix(nd[0], 1.0 - 2.0 * an, ridge);
+            let dv = mix3(dn, scale(dn, -2.0 * (nd[0] / an)), ridge);
+            let fa = freq / RECIPE_DIFFUSE_FREQ;
+            let diffuse = (-age * fa * fa * RECIPE_DIFFUSE_RATE).exp_d().max(RECIPE_DIFFUSE_FLOOR);
+            let damp = 1.0 / (1.0 + erode * RECIPE_ERODE * (disp_acc2 + dot(acc, acc)));
+            let w = amp * w_frag * diffuse * damp;
+            sum += w * v;
+            grad = add(grad, scale(dv, w));
+            let s = amp * diffuse * damp;
+            acc = add(acc, scale(dv, s).map(|x| x / base));
+        }
+        amp *= gain;
+        freq *= FBM_LACUNARITY;
+        m = mat_mul(OCTAVE_ROT, m);
+    }
+    [sum, grad[0], grad[1], grad[2]]
+}
+
 /// globe.wgsl `fbm_v`: the old value-noise fractal sum (smooth only), kept
 /// for the coastline. Roughly −1 … 1.
 pub fn fbm_v(p: V3, base: f32, footprint: f32, seed: f32) -> f32 {
@@ -685,4 +834,81 @@ mod tests {
         assert_eq!(h, PINNED, "twin output changed: {h:#x}");
     }
     const PINNED: u64 = 0x980b_ec53_50c7_bad2;
+
+    /// Displaced relief octaves must average to ~0 so coarse cell hypsometry
+    /// and sea level stay unchanged (Rule 3: < 2 % of band amplitude).
+    #[test]
+    fn disp_recipe_is_zero_mean() {
+        let pts = sphere(4096);
+        for ridge in [0.0f32, 0.5, 1.0] {
+            let mut sum = 0.0f64;
+            let mut max_abs = 0.0f32;
+            for &p in &pts {
+                let d = disp_recipe(p, DISP_BASE, 5e-4, ridge, 0.4, 0.2, 0.5, 0.0);
+                sum += d.h as f64;
+                max_abs = max_abs.max(d.h.abs());
+            }
+            let mean = (sum / pts.len() as f64).abs() as f32;
+            assert!(mean < 0.03 * max_abs.max(0.1), "ridge {ridge}: mean {mean} vs peak {max_abs}");
+        }
+    }
+
+    /// Analytic gradient of `disp_recipe` matches central finite differences
+    /// exactly when `erode == 0` (when `erode > 0`, the Quilez damping factor
+    /// adds a small second-derivative term to the FD of `h`, while `grad`
+    /// keeps the standard damped-octave gradient).
+    #[test]
+    fn disp_recipe_gradient_matches_fd() {
+        let p = [0.6f32, -0.48, 0.64];
+        let eps = 2e-5f32;
+        for ridge in [0.0f32, 0.7] {
+            let d = disp_recipe(p, DISP_BASE, 1e-3, ridge, 0.3, 0.2, 0.0, 0.0);
+            for a in 0..3 {
+                let (mut hi, mut lo) = (p, p);
+                hi[a] += eps;
+                lo[a] -= eps;
+                let fd = (disp_recipe(hi, DISP_BASE, 1e-3, ridge, 0.3, 0.2, 0.0, 0.0).h
+                    - disp_recipe(lo, DISP_BASE, 1e-3, ridge, 0.3, 0.2, 0.0, 0.0).h)
+                    / (2.0 * eps);
+                assert!(
+                    (fd - d.grad[a]).abs() < 1e-2 * d.grad[a].abs().max(1.0),
+                    "ridge {ridge} axis {a}: fd {fd} vs analytic {}",
+                    d.grad[a]
+                );
+            }
+        }
+    }
+
+    /// Frequency-split handoff: for every octave, `band(freq, v_spacing) +
+    /// max(band(freq, fp) - band(freq, v_spacing), 0) == band(freq, fp)` when
+    /// `v_spacing >= fp`, and `fbm_recipe_split` with `v_spacing = 0` matches
+    /// `fbm_recipe` bit-for-bit.
+    #[test]
+    fn split_handoff_is_continuous() {
+        let p = [0.3f32, 0.7, -0.648_074_1];
+        let fp = 1e-5f32;
+        assert_eq!(
+            fbm_recipe_split(p, DISP_BASE, fp, 0.0, 0.6, 0.4, 0.3, 0.5, 0.0, 0.0),
+            fbm_recipe(p, DISP_BASE, fp, 0.6, 0.4, 0.3, 0.5, 0.0),
+        );
+        // Sweep v_spacing smoothly across octave boundaries and verify
+        // displaced height & split weights have no discontinuities.
+        let mut prev_h: Option<f32> = None;
+        for step in 0..40 {
+            let vs = 2e-4 * 1.05f32.powi(step);
+            let mut freq = DISP_BASE;
+            for _ in 0..FBM_OCTAVES {
+                let wt = band(freq, fp);
+                let wv = band(freq, vs);
+                let wf = (wt - wv).max(0.0);
+                assert!((wv + wf - wt).abs() < 1e-6, "vs={vs} freq={freq}: {wv}+{wf} != {wt}");
+                freq *= FBM_LACUNARITY;
+            }
+            let h = disp_recipe(p, DISP_BASE, vs, 0.6, 0.4, 0.3, 0.5, 0.0).h;
+            if let Some(ph) = prev_h {
+                assert!((h - ph).abs() < 0.05, "jump at step {step} (vs={vs}): {ph} -> {h}");
+            }
+            prev_h = Some(h);
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # Plan: move content tables out of Rust and into data
 
-> **Now (2026-12-05):** Partly done: steps A–G are in master. H and I are open (roadmap decision V1). See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-06, `arch-cleanup`):** Partly done: steps A–G are in master, step I (regolith mixes / `RegMix::salt()` + `rocks.toml` labels) landed on `arch-cleanup`. Step H (dynamic platform strata generator, roadmap decision V1 / S6) remains open. See the [roadmap](roadmap.md) for order and open decisions.
 
 Status: plan approved 2026-12-04; the owner took every recommendation
 (see the end).
@@ -197,12 +197,12 @@ The setting functions (`rift`, `orogen` …) stay in Rust: they mix noise
 and depth, which is mechanism. They take the generated column in place of
 `STRATA`.
 
-### I. Regolith mixes (`patch/landscape.rs:207-256`)
+### I. Regolith mixes (`patch/landscape.rs`)
 
-`RegMix::SALT` and the per-rock weathered/talus table hold colours and
-fractions per rock. Check whether they can be derived from
-`rocks.toml` (`grain`, `comp`) now that composition exists; if so, derive
-and delete, otherwise add the columns to `rocks.toml`.
+*Done on `arch-cleanup` (2026-12-06):* `RegMix::table()` derives weathered and
+talus rows from `rocks.toml`, `RegMix::salt()` derives the salt crust from
+`Rock::Evaporite` in `rocks.toml`, and `ground::rock_name` reads `label`
+from `crates/sim/data/rocks.toml`.
 
 ### Done later: the innovation tree (`traits.rs:257`)
 

@@ -1,0 +1,146 @@
+# Generation simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+
+[[knob]]
+key = "generation.land_fraction"
+field = "generation.land_fraction"
+units = ""
+min = 0.0
+max = 1.0
+category = "Generation"
+doc = "Fraction of the surface above sea level at start."
+
+[[knob]]
+key = "generation.continent_frequency"
+field = "generation.continent_freq"
+units = ""
+min = 0.1
+max = 20.0
+category = "Generation"
+doc = "Noise frequency of continents."
+
+[[knob]]
+key = "generation.continent_octaves"
+field = "generation.continent_octaves"
+units = ""
+min = 1.0
+max = 16.0
+category = "Generation"
+doc = "Detail octaves of continents."
+
+[[knob]]
+key = "generation.macro_frequency"
+field = "generation.macro_freq"
+units = ""
+min = 0.05
+max = 10.0
+category = "Generation"
+doc = "Noise frequency of supercontinent-scale structure."
+
+[[knob]]
+key = "generation.macro_weight"
+field = "generation.macro_weight"
+units = ""
+min = 0.0
+max = 5.0
+category = "Generation"
+doc = "Weight of supercontinent-scale structure."
+
+[[knob]]
+key = "generation.meridional_stretch"
+field = "generation.meridional_stretch"
+units = ""
+min = 0.2
+max = 5.0
+category = "Generation"
+doc = "Stretch of starting continents north–south (>1 = elongated N–S)."
+
+[[knob]]
+key = "generation.macro_octaves"
+field = "generation.macro_octaves"
+units = ""
+min = 1.0
+max = 16.0
+category = "Generation"
+doc = "Octaves of supercontinent-scale structure."
+
+[[knob]]
+key = "generation.land_relief"
+field = "generation.land_relief_m"
+units = "m"
+min = 0.0
+max = 10000.0
+category = "Generation"
+doc = "Highest starting land."
+
+[[knob]]
+key = "generation.land_relief_exponent"
+field = "generation.land_relief_exp"
+units = ""
+min = 0.1
+max = 5.0
+category = "Generation"
+doc = "Shape of the starting land hypsometry."
+
+[[knob]]
+key = "generation.initial_ocean_max_age"
+field = "generation.initial_ocean_max_age_myr"
+units = "Myr"
+min = 0.0
+max = 1000.0
+category = "Generation"
+doc = "Oldest starting ocean floor (sets starting ocean depths)."
+
+[[knob]]
+key = "generation.belt_frequency"
+field = "generation.belt_freq"
+units = ""
+min = 0.1
+max = 20.0
+category = "Generation"
+doc = "Noise frequency of starting mountain belts."
+
+[[knob]]
+key = "generation.belt_octaves"
+field = "generation.belt_octaves"
+units = ""
+min = 1.0
+max = 16.0
+category = "Generation"
+doc = "Octaves of starting mountain belts."
+
+[[knob]]
+key = "generation.belt_low"
+field = "generation.belt_lo"
+units = ""
+min = 0.0
+max = 1.0
+category = "Generation"
+doc = "Ridged-noise value where belts begin."
+
+[[knob]]
+key = "generation.belt_high"
+field = "generation.belt_hi"
+units = ""
+min = 0.0
+max = 1.0
+category = "Generation"
+doc = "Ridged-noise value where belts peak."
+
+[[knob]]
+key = "generation.belt_uplift"
+field = "generation.belt_uplift_m_yr"
+units = "m/yr"
+min = 0.0
+max = 0.05
+category = "Generation"
+doc = "Uplift of starting belts (until plates take over)."
+
+[[knob]]
+key = "generation.background_uplift"
+field = "generation.background_uplift_m_yr"
+units = "m/yr"
+min = 0.0
+max = 0.01
+category = "Generation"
+doc = "Uniform starting uplift (until plates take over)."
+

@@ -1,0 +1,463 @@
+//! The globe on the render thread: a static render mesh (uploaded once per
+//! mesh level), a GPU buffer of per-cell keyframes, and the blend weights
+//! the vertex shader mixes them with (see `smooth.rs` and
+//! `globe_vertex.wesl`). Takes prepared frames and smoother output without
+//! ever blocking.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use bevy::mesh::{MeshVertexAttribute, VertexFormat};
+use bevy::prelude::*;
+use bevy::render::storage::ShaderBuffer;
+
+use crate::input::camera::{DayNight, Orbit, shown_exaggeration};
+use crate::render::effects::{AtmosphereShell, GlobeMaterial};
+use crate::render::flow::FlowField;
+use crate::render::refine;
+use crate::sim_bridge::prep::PrepLink;
+use crate::{Exaggeration, Sun, ui};
+
+#[derive(Resource)]
+pub(crate) struct Globe {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) radius_m: f32,
+    /// Latest cell elevation and sea level (camera ground, picking, flow particles).
+    pub(crate) elevation: Vec<f32>,
+    pub(crate) sea_level: f32,
+    /// Per-cell sub-cell roughness (m), coast noise amplitude, and terrain
+    /// recipe (ridge, rock, age, erode) for the CPU surface-height twin.
+    pub(crate) roughness: Vec<f32>,
+    pub(crate) coast_amp: Vec<f32>,
+    pub(crate) recipe: Vec<[f32; 4]>,
+    /// Latest terrain colours per cell (linear), kept while another layer
+    /// shows (the focus patch's ground colour).
+    pub(crate) terrain_colors: Vec<[f32; 3]>,
+    /// Relief exaggeration currently shown.
+    pub(crate) shown_exaggeration: f32,
+    /// Sub-cell detail's share of `shown_exaggeration` (`camera::detail_share`).
+    pub(crate) detail_share: f32,
+    pub(crate) topology: sim::mesh::Mesh,
+    /// The finer render mesh over `topology`.
+    pub(crate) refined: Arc<refine::Refined>,
+    /// Per-cell keyframes on the GPU, and how to blend them this frame.
+    pub(crate) cells: Handle<ShaderBuffer>,
+    pub(crate) blend: Blend,
+}
+
+impl Globe {
+    /// Shown ground height above sea level at `cell`, in planet radii (0 over
+    /// sea or before elevation data has arrived).
+    pub(crate) fn ground_height_radii(&self, cell: usize) -> f32 {
+        if self.elevation.len() != self.topology.len() {
+            return 0.0;
+        }
+        self.shown_exaggeration / self.radius_m * (self.elevation[cell] - self.sea_level).max(0.0)
+    }
+
+    /// Shown surface radius from planet centre at `cell`, in planet radii.
+    #[allow(dead_code)]
+    pub(crate) fn surface_radius(&self, cell: usize) -> f32 {
+        1.0 + self.ground_height_radii(cell)
+    }
+
+    /// Shown ground height above sea level at Bevy unit direction `bevy_dir`
+    /// (metres, matching the CDLOD tile vertex shader's `shore` + `disp_recipe`
+    /// twin at vertex spacing `v_spacing` radians). Returns 0 over sea or
+    /// before elevation data has arrived.
+    pub(crate) fn surface_height_m_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
+        let n = self.topology.len();
+        if self.elevation.len() != n {
+            return 0.0;
+        }
+        let up = bevy_dir.normalize_or(Vec3::Y);
+        let sim_d = crate::util::math::to_sim(up);
+        let hint = self.topology.hint(sim_d);
+        let (tri, w) = match self.topology.locate(sim_d, hint) {
+            (_, Some((tri, w))) => (tri, w.map(|x| x as f32)),
+            (c, None) => ([c, c, c], [1.0, 0.0, 0.0]),
+        };
+        let above = tri.map(|c| (self.elevation[c as usize] - self.sea_level) as f64);
+        let floored: f64 = (0..3).map(|k| w[k] as f64 * above[k].max(0.0)).sum();
+        let code: f64 = (0..3).map(|k| w[k] as f64 * crate::render::shore::code_of(above[k])).sum();
+        let amp: f64 = if self.coast_amp.len() == n {
+            (0..3).map(|k| w[k] as f64 * self.coast_amp[tri[k] as usize] as f64).sum()
+        } else {
+            0.0
+        };
+        let rough: f32 = if self.roughness.len() == n {
+            (0..3).map(|k| w[k] * self.roughness[tri[k] as usize]).sum()
+        } else {
+            0.0
+        };
+        let mut rec = [0.0f32; 4];
+        if self.recipe.len() == n {
+            for k in 0..3 {
+                let r = self.recipe[tri[k] as usize];
+                for j in 0..4 {
+                    rec[j] += w[k] * r[j];
+                }
+            }
+        }
+        let coast_margin = amp * sim::detail::coast_max() as f64 + 0.055;
+        let coast_dist = (code - 0.5).abs();
+        let c_noise = if v_spacing > 0.0 && coast_dist < coast_margin + 0.02 {
+            let t = ((coast_dist - coast_margin) / 0.02).clamp(0.0, 1.0);
+            let cf = 1.0 - t * t * (3.0 - 2.0 * t);
+            sim::detail::coast_fbm(up.to_array(), 2.0 * v_spacing, 0.0) as f64 * cf
+        } else {
+            0.0
+        };
+        let s = crate::render::shore::coast_height(code, amp, c_noise);
+        let on = crate::render::shore::gate(s);
+        let fine = if self.detail_share > 0.0 { self.detail_share as f64 } else { 1.0 };
+        let disp_m = if on > 0.0 && rough > 0.0 && v_spacing > 0.0 {
+            let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
+            let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
+            let ds = sim::detail::disp_recipe(up.to_array(), sim::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
+            ds.h as f64 * rough as f64 * sim::detail::DISP_SCALE as f64
+        } else {
+            0.0
+        };
+        let f_h = crate::render::shore::base(floored, s) + disp_m * on * fine;
+        crate::render::shore::draw_height(f_h, s).max(0.0) as f32
+    }
+
+    /// Shown ground height above sea level at `bevy_dir` in planet radii.
+    pub(crate) fn ground_height_radii_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
+        self.shown_exaggeration / self.radius_m * self.surface_height_m_at(bevy_dir, v_spacing)
+    }
+
+    /// Shown surface radius from planet centre at `bevy_dir`, in planet radii.
+    pub(crate) fn surface_radius_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
+        1.0 + self.ground_height_radii_at(bevy_dir, v_spacing)
+    }
+}
+
+/// Which keyframe slots the vertex shader blends, and with what weights.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Blend {
+    pub(crate) slots: [u32; 4],
+    pub(crate) weights: [f32; 4],
+    pub(crate) n_cells: u32,
+}
+
+/// Per render vertex: the three simulation cells it lies among, and their
+/// weights (`refine::Refined::source`).
+pub(crate) const ATTRIBUTE_CELLS: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_Cells", 0x51a7_0c01, VertexFormat::Uint32x3);
+pub(crate) const ATTRIBUTE_CELL_WEIGHTS: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_CellWeights", 0x51a7_0c02, VertexFormat::Float32x3);
+/// Per render vertex: longitude shift on the flat map (0 or ±2π), for the
+/// copies of triangles that cross the date line (see [`static_mesh`]).
+pub(crate) const ATTRIBUTE_LON_SHIFT: MeshVertexAttribute =
+    MeshVertexAttribute::new("Globe_LonShift", 0x51a7_0c03, VertexFormat::Float32);
+
+/// Marker on the primary static refined globe entity (shown on the flat map,
+/// during the globe↔map blend, or when `PLANETSIM_LEGACY_GLOBE=1`).
+#[derive(Component)]
+pub(crate) struct LegacyGlobeMesh;
+
+/// The simulation mesh at `level`, its render refinement, and its cube-map
+/// cell lookup for CDLOD globe tiles.
+pub(crate) fn render_mesh_for(
+    level: u32,
+) -> (sim::mesh::Mesh, Arc<refine::Refined>, Arc<crate::render::tiles::CellLookup>) {
+    let topology = sim::mesh::Mesh::icosphere(level);
+    let refined = Arc::new(refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET)));
+    let lookup = Arc::new(crate::render::tiles::bake_lookup(&topology));
+    (topology, refined, lookup)
+}
+
+/// The static render mesh over `refined`: each vertex's direction on the
+/// unit sphere (Bevy axes), the cells it blends, and its longitude shift on
+/// the flat map. The shape comes from the cell data on the GPU, so this is
+/// uploaded once per mesh level.
+///
+/// On the flat map a triangle that crosses the date line would stretch
+/// across the whole map (and a fragment shader `discard` still pays for
+/// every pixel). So each such triangle is replaced by two copies, one with
+/// its western vertices shifted east by 2π (sitting at the map's east
+/// edge) and one with its eastern vertices shifted west (at the west edge).
+/// On the sphere the shifts don't apply and the copies coincide.
+pub(crate) fn static_mesh(refined: &refine::Refined) -> Mesh {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    use std::f32::consts::{PI, TAU};
+    let mut dirs = refined.positions(&vec![0.0; refined.dir.len()], 0.0);
+    let mut cells: Vec<[u32; 3]> = refined.source.iter().map(|(t, _)| *t).collect();
+    let mut weights: Vec<[f32; 3]> = refined.source.iter().map(|(_, w)| *w).collect();
+    let mut shift = vec![0.0f32; dirs.len()];
+    let lon = |d: [f32; 3]| (-d[2]).atan2(d[0]);
+    let mut indices: Vec<u32> = Vec::with_capacity(refined.tris.len() * 3 + 1024);
+    // Shifted duplicates, made once per (vertex, shift).
+    let mut dup: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
+    let mut dup_of = |v: u32, east: bool, dirs: &mut Vec<[f32; 3]>, cells: &mut Vec<[u32; 3]>, weights: &mut Vec<[f32; 3]>, shift: &mut Vec<f32>| {
+        *dup.entry((v, east)).or_insert_with(|| {
+            let i = v as usize;
+            dirs.push(dirs[i]);
+            cells.push(cells[i]);
+            weights.push(weights[i]);
+            shift.push(if east { TAU } else { -TAU });
+            (dirs.len() - 1) as u32
+        })
+    };
+    for t in &refined.tris {
+        let l = t.map(|v| lon(dirs[v as usize]));
+        let span = l.iter().cloned().fold(f32::MIN, f32::max) - l.iter().cloned().fold(f32::MAX, f32::min);
+        if span <= PI {
+            indices.extend_from_slice(t);
+            continue;
+        }
+        // East-edge copy: western (negative-longitude) vertices shift east.
+        for k in 0..3 {
+            let v = if l[k] < 0.0 { dup_of(t[k], true, &mut dirs, &mut cells, &mut weights, &mut shift) } else { t[k] };
+            indices.push(v);
+        }
+        // West-edge copy: eastern vertices shift west.
+        for k in 0..3 {
+            let v = if l[k] >= 0.0 { dup_of(t[k], false, &mut dirs, &mut cells, &mut weights, &mut shift) } else { t[k] };
+            indices.push(v);
+        }
+    }
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, dirs);
+    mesh.insert_attribute(ATTRIBUTE_CELLS, cells);
+    mesh.insert_attribute(ATTRIBUTE_CELL_WEIGHTS, weights);
+    mesh.insert_attribute(ATTRIBUTE_LON_SHIFT, shift);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Render vertices to aim for: enough to round the silhouette and blend
+/// colours smoothly; the terrain shader adds the fine detail. The mesh is
+/// static (uploaded once per level), so this costs GPU vertex work, not
+/// uploads.
+pub(crate) const RENDER_VERTEX_BUDGET: usize = 1_500_000;
+
+/// Take the smoother's latest blend, and its keyframe buffer when the
+/// keyframes changed; set the relief scale. The vertex shader does the rest.
+pub(crate) fn reshape_globe(
+    mut globe: ResMut<Globe>,
+    exaggeration: Res<Exaggeration>,
+    orbit: Res<Orbit>,
+    prep: Res<PrepLinkRes>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut telemetry: ResMut<crate::dev::telemetry::Telemetry>,
+) {
+    globe.shown_exaggeration = shown_exaggeration(exaggeration.0, &orbit);
+    globe.detail_share = crate::input::camera::detail_share(globe.shown_exaggeration, &orbit);
+    let Ok(mut slot) = prep.0.shown.try_lock() else { return };
+    let Some(up) = slot.take() else { return };
+    drop(slot);
+    // Made for another mesh (a level change in flight): skip it.
+    if up.n_cells as usize != globe.topology.len() {
+        return;
+    }
+    let started = Instant::now();
+    if let Some(cells) = up.cells {
+        use bevy::asset::RenderAssetUsages;
+        // Render-world only, so the data moves to the GPU side uncopied.
+        let _ = buffers.insert(&globe.cells, ShaderBuffer::new(cells, RenderAssetUsages::RENDER_WORLD));
+        telemetry.reshapes += 1;
+        telemetry.reshape_ms += started.elapsed().as_secs_f32() * 1000.0;
+    }
+    globe.blend = Blend { slots: up.slots, weights: up.weights, n_cells: up.n_cells };
+}
+
+/// The prep stage's mailbox, as a Bevy resource.
+#[derive(Resource)]
+pub(crate) struct PrepLinkRes(pub(crate) PrepLink);
+
+/// Take the newest prepared frame, if one is ready, without ever blocking.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_frame(
+    prep: Res<PrepLinkRes>,
+    mut globe: ResMut<Globe>,
+    mut flow: ResMut<FlowField>,
+    mut shell: ResMut<AtmosphereShell>,
+    mut day: ResMut<DayNight>,
+    mut latest: ResMut<ui::Latest>,
+    ui_state: Res<ui::UiState>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut fauna: ResMut<crate::render::fauna::Fauna>,
+    tile_state: Option<Res<crate::render::tiles::TileState>>,
+) {
+    let Ok(mut slot) = prep.0.prepared.try_lock() else { return };
+    let Some(mut p) = slot.take() else { return };
+    drop(slot);
+    // A save or scenario at another mesh level: swap in its render mesh and
+    // re-baked CDLOD cube-map cell lookup.
+    if let Some((topology, refined, lookup)) = p.new_mesh.take() {
+        let _ = meshes.insert(&globe.mesh, static_mesh(&refined));
+        if let Some(ts) = tile_state.as_deref() {
+            let _ = images.insert(&ts.cell_lookup, lookup.to_image());
+        }
+        globe.topology = topology;
+        globe.refined = refined;
+        globe.shown_exaggeration = 0.0;
+    }
+    let frame = &mut p.frame;
+    for &(k, v) in &frame.knobs {
+        match k {
+            "planet.obliquity" => day.obliquity_deg = v as f32,
+            "planet.rotation" => day.spin = if v < 0.0 { -1.0 } else { 1.0 },
+            _ => {}
+        }
+    }
+    shell.day_night = day.on;
+    flow.wind = std::mem::take(&mut frame.wind);
+    flow.current = std::mem::take(&mut frame.current);
+    flow.land = std::mem::take(&mut frame.land);
+    shell.pressure_bar = frame.pressure_bar as f32;
+    shell.dust_g_m2 = frame.dust_g_m2 as f32;
+    ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan), std::mem::take(&mut frame.spark));
+    fauna.set_spots(std::mem::take(&mut frame.fauna));
+    globe.elevation = std::mem::take(&mut p.elevation);
+    globe.sea_level = p.sea_level;
+    globe.roughness = std::mem::take(&mut p.roughness);
+    globe.coast_amp = std::mem::take(&mut p.coast_amp);
+    globe.recipe = std::mem::take(&mut p.recipe);
+    if let Some(c) = p.terrain_colors.take() {
+        globe.terrain_colors = c;
+    }
+    latest.0 = Some(p.frame);
+}
+
+/// The simulation mesh and its render refinement, built at startup (the prep
+/// thread needs them too) and moved into [`Globe`] in [`setup`].
+#[derive(Resource)]
+pub(crate) struct RenderMesh(pub(crate) Option<(sim::mesh::Mesh, Arc<refine::Refined>)>);
+
+pub(crate) fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<GlobeMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut render_mesh: ResMut<RenderMesh>,
+) {
+    let (topology, refined) = render_mesh.0.take().expect("render mesh built in SimBridgePlugin");
+    let handle = meshes.add(static_mesh(&refined));
+    // Per-cell keyframes, filled in by the smoother (see smooth.rs).
+    let cells = buffers.add(ShaderBuffer::new(
+        vec![0u32; crate::sim_bridge::prep::CELL_WORDS],
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    ));
+    // The globe's mesh is swapped for a render-world-only one on every
+    // upload, so its bounds can't be recomputed; it's never off screen anyway.
+    use bevy::camera::visibility::NoFrustumCulling;
+
+    commands.spawn((
+        LegacyGlobeMesh,
+        Mesh3d(handle.clone()),
+        MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), 0.0))),
+        Transform::default(),
+        NoFrustumCulling,
+    ));
+    // Copies one map-width east and west, shown only on the flat map, so it
+    // scrolls without an edge (see mapview.rs).
+    for offset in [std::f32::consts::TAU, -std::f32::consts::TAU] {
+        commands.spawn((
+            Mesh3d(handle.clone()),
+            MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), offset))),
+            Transform::default(),
+            NoFrustumCulling,
+            Visibility::Hidden,
+            crate::input::mapview::MapCopy,
+        ));
+    }
+    commands.insert_resource(Globe {
+        mesh: handle,
+        topology,
+        radius_m: 6.371e6,
+        elevation: Vec::new(),
+        sea_level: 0.0,
+        roughness: Vec::new(),
+        coast_amp: Vec::new(),
+        recipe: Vec::new(),
+        terrain_colors: Vec::new(),
+        shown_exaggeration: 0.0,
+        detail_share: 1.0,
+        refined,
+        cells,
+        blend: Blend::default(),
+    });
+
+    // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).
+    // HDR so the volcanic glow can exceed white and bloom softly.
+    commands.spawn((
+        Camera3d::default(),
+        Msaa::Sample4,
+        bevy::camera::Hdr,
+        bevy::post_process::bloom::Bloom {
+            intensity: 0.25,
+            // Only light brighter than white blooms: lava, not the day side.
+            prefilter: bevy::post_process::bloom::BloomPrefilter { threshold: 1.0, threshold_softness: 0.3 },
+            ..bevy::post_process::bloom::Bloom::NATURAL
+        },
+        Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    commands.spawn((
+        Sun,
+        DirectionalLight { illuminance: 9000.0, ..default() },
+        Transform::from_xyz(1.0, 1.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The CPU surface-height twin (`Globe::surface_height_m_at`) stays zero
+    /// over deep ocean, positive over mountains, and varies smoothly as
+    /// `v_spacing` refines across LOD levels.
+    #[test]
+    fn surface_height_twin_continuity() {
+        let topology = sim::mesh::Mesh::icosphere(3);
+        let n = topology.len();
+        // Northern hemisphere land (+2000 m), southern hemisphere ocean (-2000 m).
+        let elevation: Vec<f32> = topology.pos.iter().map(|p| (p[2] as f32) * 3000.0).collect();
+        let sea_level = 0.0;
+        let above: Vec<f32> = elevation.iter().map(|&e| e - sea_level).collect();
+        let roughness = sim::detail::cell_roughness(&topology, &above);
+        let coast_amp = crate::render::shore::cell_noise_amp(&topology, &above);
+        let recipe = vec![[0.6, 0.4, 0.2, 0.5]; n];
+        let refined = Arc::new(refine::refine(&topology, 1));
+        let globe = Globe {
+            mesh: Handle::default(),
+            radius_m: 6.371e6,
+            elevation,
+            sea_level,
+            roughness,
+            coast_amp,
+            recipe,
+            terrain_colors: Vec::new(),
+            shown_exaggeration: 4.0,
+            detail_share: 0.7,
+            topology,
+            refined,
+            cells: Handle::default(),
+            blend: Blend::default(),
+        };
+
+        // Deep south pole is ocean (height == 0).
+        assert_eq!(globe.surface_height_m_at(Vec3::NEG_Y, 1e-4), 0.0);
+        // North pole is high land (> 1000 m).
+        let north_h = globe.surface_height_m_at(Vec3::Y, 1e-4);
+        assert!(north_h > 1000.0, "expected high land at north pole, got {north_h}");
+
+        // Smooth transition as v_spacing refines across LOD levels.
+        let sample_dir = Vec3::new(0.2, 0.9, 0.38).normalize();
+        let mut prev: Option<f32> = None;
+        for step in 0..25 {
+            let vs = 5e-3 * 0.88f32.powi(step);
+            let h = globe.surface_height_m_at(sample_dir, vs);
+            assert!(h.is_finite() && h >= 0.0);
+            if let Some(p) = prev {
+                assert!((h - p).abs() < 250.0, "height jump at step {step} (vs={vs}): {p} -> {h}");
+            }
+            prev = Some(h);
+        }
+    }
+}

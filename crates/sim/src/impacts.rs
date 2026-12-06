@@ -138,7 +138,7 @@ pub fn sample(p: &ImpactParams, rng: &mut Rng, dt_yr: f64, time_yr: f64, pressur
         }
         k
     } else {
-        let z = (-2.0 * rng.f64().max(1e-12).ln_d()).sqrt() * (2.0 * std::f64::consts::PI * rng.f64()).cos_d();
+        let z = rng.gaussian();
         (mean + mean.sqrt() * z).round().max(0.0) as usize
     };
     (0..count)

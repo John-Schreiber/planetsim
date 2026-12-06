@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use sim::world::{Params, World};
+use sim_lore::PlateExt;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

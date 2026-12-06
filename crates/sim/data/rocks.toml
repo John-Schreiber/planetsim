@@ -10,6 +10,7 @@
 #                and salt mostly dissolve and leave little);
 #   grain      — what it breaks into: "clay", "sand", "grit" or "scree";
 #   roughness  — PBR roughness of a bare face (kept matte: ≥ 0.5);
+#   label      plain geological name shown in the UI ("limestone", "basalt").
 #   solubility — how readily it dissolves, 0 (silicates) … 1 (salt, gypsum):
 #                drives karst (docs/tectonic-landforms.md, Part C). The
 #                carbonates' values are the carbonate fraction (as karst
@@ -24,6 +25,7 @@
 
 [[rock]]
 name = "CapLimestone"
+label = "limestone"
 k = 0.5
 sc = 3.0
 retreat = 1.5e-4
@@ -37,6 +39,7 @@ comp = { carbonate = 0.82, quartz = 0.12, clay = 0.06, fe = 0.35, ox = 0.25, cor
 
 [[rock]]
 name = "CrossSandstone"
+label = "sandstone"
 k = 0.7
 sc = 2.5
 retreat = 2.0e-4
@@ -50,6 +53,7 @@ comp = { quartz = 0.9, feldspar = 0.05, clay = 0.05, fe = 0.75, ox = 0.25, p = 0
 
 [[rock]]
 name = "RedShale"
+label = "red shale"
 k = 2.5
 sc = 0.45
 retreat = 8.0e-4
@@ -63,6 +67,7 @@ comp = { clay = 0.7, quartz = 0.25, feldspar = 0.05, fe = 0.95, ox = 1.0, p = 0.
 
 [[rock]]
 name = "Interbeds"
+label = "shale and siltstone"
 k = 1.2
 sc = 1.0
 retreat = 4.0e-4
@@ -76,6 +81,7 @@ comp = { clay = 0.4, quartz = 0.5, feldspar = 0.1, fe = 0.95, ox = 0.95, corg = 
 
 [[rock]]
 name = "MassiveLimestone"
+label = "limestone"
 k = 0.4
 sc = 4.0
 retreat = 1.0e-4
@@ -89,6 +95,7 @@ comp = { carbonate = 0.75, clay = 0.2, quartz = 0.05, fe = 0.55, ox = 0.9, corg 
 
 [[rock]]
 name = "Mudstone"
+label = "mudstone"
 k = 1.8
 sc = 0.6
 retreat = 6.0e-4
@@ -102,6 +109,7 @@ comp = { clay = 0.65, quartz = 0.25, carbonate = 0.1, fe = 0.5, ox = 0.8, corg =
 
 [[rock]]
 name = "GreenShale"
+label = "green shale"
 k = 3.0
 sc = 0.35
 retreat = 1.0e-3
@@ -115,6 +123,7 @@ comp = { clay = 0.75, quartz = 0.2, feldspar = 0.05, fe = 1.0, ox = 0.0, corg = 
 
 [[rock]]
 name = "BasalSandstone"
+label = "sandstone"
 k = 0.6
 sc = 2.0
 retreat = 2.0e-4
@@ -128,6 +137,7 @@ comp = { quartz = 0.55, feldspar = 0.1, clay = 0.15, mafic = 0.2, fe = 0.85, ox 
 
 [[rock]]
 name = "TiltedSandstone"
+label = "sandstone"
 k = 1.0
 sc = 1.2
 retreat = 3.0e-4
@@ -141,6 +151,7 @@ comp = { quartz = 0.5, feldspar = 0.15, clay = 0.15, mafic = 0.2, fe = 0.85, ox 
 
 [[rock]]
 name = "TiltedBasalt"
+label = "basalt"
 k = 0.6
 sc = 1.8
 retreat = 2.0e-4
@@ -154,6 +165,7 @@ comp = { mafic = 0.95, feldspar = 0.05, fe = 0.25, ox = 0.0, p = 0.8 }
 
 [[rock]]
 name = "Schist"
+label = "schist"
 k = 0.3
 sc = 2.0
 retreat = 1.0e-4
@@ -167,6 +179,7 @@ comp = { mafic = 0.75, clay = 0.15, quartz = 0.1, fe = 0.2, ox = 1.0, corg = 0.8
 
 [[rock]]
 name = "Granite"
+label = "granite"
 k = 0.25
 sc = 2.5
 retreat = 1.0e-4
@@ -183,6 +196,7 @@ comp = { feldspar = 0.6, quartz = 0.35, mafic = 0.05, fe = 0.45, ox = 1.0, corg 
 # 2026-12-02: playas and evaporites join the material table).
 [[rock]]
 name = "Alluvium"
+label = "alluvium"
 k = 2.0
 sc = 0.6
 retreat = 8.0e-4
@@ -198,6 +212,7 @@ comp = { quartz = 0.45, feldspar = 0.2, clay = 0.25, carbonate = 0.05, mafic = 0
 # dissolve rather than weather to regolith.
 [[rock]]
 name = "Evaporite"
+label = "evaporite"
 k = 1.5
 sc = 0.8
 retreat = 6.0e-4
