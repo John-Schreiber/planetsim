@@ -17,6 +17,7 @@ pub(crate) mod shader_defs;
 pub(crate) mod shore;
 pub(crate) mod sky;
 pub(crate) mod skylut;
+pub(crate) mod tiles;
 
 use bevy::prelude::*;
 
@@ -36,6 +37,7 @@ impl Plugin for RenderPlugin {
             .add_plugins((
                 MaterialPlugin::<effects::AtmosphereMaterial>::default(),
                 MaterialPlugin::<effects::GlobeMaterial>::default(),
+                MaterialPlugin::<tiles::TileMaterial>::default(),
                 MaterialPlugin::<nearfield::NearMaterial>::default(),
                 MaterialPlugin::<patchview::OverlayMaterial>::default(),
                 sky::SkyPlugin,
@@ -47,6 +49,7 @@ impl Plugin for RenderPlugin {
                     noisetex::register,
                     skylut::register,
                     globe::setup,
+                    tiles::setup.after(globe::setup),
                     moon::spawn_moon,
                     effects::spawn_atmosphere,
                     fauna::spawn_glyphs,
@@ -64,6 +67,7 @@ impl Plugin for RenderPlugin {
                         patchview::update_overlay,
                         patchview::update_hole,
                         nearfield::update_near,
+                        tiles::update_tiles,
                     )
                         .chain()
                         .after(crate::input::interact::update_shader),

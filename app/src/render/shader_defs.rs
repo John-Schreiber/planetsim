@@ -173,8 +173,9 @@ pub(crate) fn globe_fragment_header() -> String {
 /// Header injected into `globe_vertex.wesl` (after its WESL `import` lines).
 pub(crate) fn globe_vertex_header() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
         crate::render::shore::wgsl_consts(),
+        crate::render::tiles::wgsl_consts(),
         cell_words_wgsl(),
         rim_consts_wgsl(),
         globe_struct_wgsl(),

@@ -111,6 +111,9 @@ fn mesh_functions_mesh_position_local_to_world(world_from_local: mat4x4<f32>, po
 fn mesh_functions_mesh_normal_local_to_world(normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
     return normal + vec3<f32>(f32(instance_index) * 0.0);
 }
+fn mesh_functions_get_tag(instance_index: u32) -> u32 {
+    return instance_index;
+}
 fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(pos, 1.0);
 }
@@ -132,7 +135,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
                 let end = cleaned[start..].find(')').expect("unclosed @if(") + start;
                 let flag = cleaned[start..end].trim();
                 i = end + 1;
-                if defs.contains(&flag) {
+                let (neg, name) = flag.strip_prefix('!').map_or((false, flag), |f| (true, f.trim()));
+                if defs.contains(&name) != neg {
                     continue;
                 }
                 // Skip whitespace and line comments before the guarded item.
@@ -249,11 +253,49 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         let src = super::globe_vertex_wesl();
         for (label, defs) in [
             ("globe_vertex.wesl (default)", &[][..]),
+            ("globe_vertex.wesl (GLOBE_TILES)", &["GLOBE_TILES"][..]),
             ("globe_vertex.wesl (NEAR_FIELD)", &["NEAR_FIELD"][..]),
             ("globe_vertex.wesl (PATCH_OVERLAY)", &["PATCH_OVERLAY"][..]),
         ] {
             let wgsl = preprocess_wesl(&src, defs);
             validate(label, &wgsl);
+        }
+    }
+
+    #[test]
+    fn tile_gpu_matches_wgsl_layout() {
+        use bevy::render::render_resource::encase::StorageBuffer;
+
+        let wgsl = preprocess_wesl(&super::globe_vertex_wesl(), &["GLOBE_TILES"]);
+        let module = validate("globe_vertex.wesl (GLOBE_TILES)", &wgsl);
+        let (members, span) = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match (&ty.name, &ty.inner) {
+                (Some(name), naga::TypeInner::Struct { members, span }) if name == "TileGpu" => Some((members, *span)),
+                _ => None,
+            })
+            .expect("struct TileGpu in globe_vertex.wesl");
+
+        assert_eq!(span as usize, std::mem::size_of::<crate::render::tiles::TileGpu>());
+        assert_eq!(span as u64, crate::render::tiles::TileGpu::SHADER_SIZE.get());
+        let sentinel = crate::render::tiles::TileGpu {
+            rect: Vec4::splat(1.25),
+            morph: Vec4::splat(2.5),
+        };
+        let mut buf = StorageBuffer::new(Vec::<u8>::new());
+        buf.write(&sentinel).expect("encode TileGpu");
+        let bytes = buf.into_inner();
+        assert_eq!(bytes.len(), span as usize);
+        let expected: &[(&str, [u8; 4])] = &[
+            ("rect", 1.25f32.to_le_bytes()),
+            ("morph", 2.5f32.to_le_bytes()),
+        ];
+        assert_eq!(members.len(), expected.len());
+        for (m, &(name, tag)) in members.iter().zip(expected) {
+            assert_eq!(m.name.as_deref(), Some(name));
+            let off = m.offset as usize;
+            assert_eq!(&bytes[off..off + 4], &tag);
         }
     }
 
@@ -339,7 +381,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     #[test]
     fn globe_vertex_has_the_coast_constants() {
         let src = super::globe_vertex_wesl();
-        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "OVERLAY_INNER"] {
+        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "OVERLAY_INNER", "TILE_QUADS", "TILE_FRAC_PI_4"] {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }
     }

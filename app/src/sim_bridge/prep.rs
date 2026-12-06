@@ -23,9 +23,9 @@ pub(crate) struct Prepared {
     pub(crate) frame: Frame,
     /// Per cell, [`CELL_WORDS`] packed words (see [`pack_cells`]).
     pub(crate) cells: Vec<u32>,
-    /// A new simulation mesh and render refinement, when the planet's mesh
-    /// level changed (a save or scenario at another level).
-    pub(crate) new_mesh: Option<(sim::mesh::Mesh, Arc<Refined>)>,
+    /// A new simulation mesh, render refinement, and CDLOD cell lookup, when
+    /// the planet's mesh level changed (a save or scenario at another level).
+    pub(crate) new_mesh: Option<(sim::mesh::Mesh, Arc<Refined>, Arc<crate::render::tiles::CellLookup>)>,
     /// Per cell, for the camera and flow particles.
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
@@ -71,10 +71,10 @@ pub(crate) fn spawn(mut topology: sim::mesh::Mesh, input: Arc<Mutex<Option<Frame
             last = Instant::now();
             let mut new_mesh = None;
             if frame.elevation.len() != topology.len() {
-                let refined;
-                (topology, refined) = crate::render::globe::render_mesh_for(frame.level);
+                let (refined, lookup);
+                (topology, refined, lookup) = crate::render::globe::render_mesh_for(frame.level);
                 glow_env.clear();
-                new_mesh = Some((topology.clone(), refined));
+                new_mesh = Some((topology.clone(), refined, lookup));
             }
             let mut p = pool.install(|| prepare(frame, &topology, &mut glow_env, gap));
             p.new_mesh = new_mesh;

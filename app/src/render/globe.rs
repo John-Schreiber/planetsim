@@ -73,11 +73,20 @@ pub(crate) const ATTRIBUTE_CELL_WEIGHTS: MeshVertexAttribute =
 pub(crate) const ATTRIBUTE_LON_SHIFT: MeshVertexAttribute =
     MeshVertexAttribute::new("Globe_LonShift", 0x51a7_0c03, VertexFormat::Float32);
 
-/// The simulation mesh at `level` and its render refinement.
-pub(crate) fn render_mesh_for(level: u32) -> (sim::mesh::Mesh, Arc<refine::Refined>) {
+/// Marker on the primary static refined globe entity (shown on the flat map,
+/// during the globe↔map blend, or when `PLANETSIM_LEGACY_GLOBE=1`).
+#[derive(Component)]
+pub(crate) struct LegacyGlobeMesh;
+
+/// The simulation mesh at `level`, its render refinement, and its cube-map
+/// cell lookup for CDLOD globe tiles.
+pub(crate) fn render_mesh_for(
+    level: u32,
+) -> (sim::mesh::Mesh, Arc<refine::Refined>, Arc<crate::render::tiles::CellLookup>) {
     let topology = sim::mesh::Mesh::icosphere(level);
     let refined = Arc::new(refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET)));
-    (topology, refined)
+    let lookup = Arc::new(crate::render::tiles::bake_lookup(&topology));
+    (topology, refined, lookup)
 }
 
 /// The static render mesh over `refined`: each vertex's direction on the
@@ -192,13 +201,18 @@ pub(crate) fn apply_frame(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut fauna: ResMut<crate::render::fauna::Fauna>,
+    tile_state: Option<Res<crate::render::tiles::TileState>>,
 ) {
     let Ok(mut slot) = prep.0.prepared.try_lock() else { return };
     let Some(mut p) = slot.take() else { return };
     drop(slot);
-    // A save or scenario at another mesh level: swap in its render mesh.
-    if let Some((topology, refined)) = p.new_mesh.take() {
+    // A save or scenario at another mesh level: swap in its render mesh and
+    // re-baked CDLOD cube-map cell lookup.
+    if let Some((topology, refined, lookup)) = p.new_mesh.take() {
         let _ = meshes.insert(&globe.mesh, static_mesh(&refined));
+        if let Some(ts) = tile_state.as_deref() {
+            let _ = images.insert(&ts.cell_lookup, lookup.to_image());
+        }
         globe.topology = topology;
         globe.refined = refined;
         globe.shown_exaggeration = 0.0;
@@ -251,6 +265,7 @@ pub(crate) fn setup(
     use bevy::camera::visibility::NoFrustumCulling;
 
     commands.spawn((
+        LegacyGlobeMesh,
         Mesh3d(handle.clone()),
         MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), 0.0))),
         Transform::default(),

@@ -94,7 +94,6 @@ static MESH_TRIANGLES: std::sync::Mutex<Option<std::collections::HashMap<AssetId
 
 /// For the LoD tiles: record this frame's tile count and selection time,
 /// for the bench's `lod` fields.
-#[allow(dead_code, reason = "the LoD tiles (phase 1) call this; nothing draws tiles yet")]
 pub(crate) fn record_tiles(count: u32, select: std::time::Duration) {
     TILES.store(count, Ordering::Relaxed);
     TILE_SELECT_NS.store(select.as_nanos().min(u32::MAX as u128) as u32, Ordering::Relaxed);
