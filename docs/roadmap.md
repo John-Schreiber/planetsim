@@ -322,6 +322,24 @@ defaults taken:
   today). `GlobeUniform` is declared three times by hand (one-source rule):
   generate it or add a layout test before tiles add fields.
 
+**Rough coasts (rough-coasts, DESIGN 28; [worklog](../worklogs/2026-12-05-rough-coasts.md))**, unattended:
+- **RC1.** Close up, the geometry follows the coast the globe paints: hills
+  lowered to the sea, a plain raised where the paint says land.
+- **RC2.** That coastal plain rises 0.04 m per m of coast height, capped at
+  150 m (replaces the flat 1–30 m floor).
+- **RC3.** Inland pits below sea level stay dry; near the coast they flood
+  as inlets.
+- Open: the running patch's own rivers still erode toward the sea level at
+  its cut (LoD phase 6); from orbit the painted coast can sit up to a cell
+  from the relief (LoD phase 2); a cliff band on steep shores at 0.03 radii.
+
+**LoD bench (bench-lod; [worklog](../worklogs/2026-12-05-bench-lod.md))**,
+unattended: ablations by re-registering the shader; the flat cut after the
+hole discards; sweep 30 s / 6 s / 30 s; pop and hitch thresholds; view
+order. Found: close views are ~92 % pixel shading; the globe view's cost is
+pixel shading over tiny triangles, not vertex work; the near field's first
+build (~382 km) and ring step (~219 km) are the sweep's pops.
+
 **Model (sim and model track)**:
 - **M1. Nutrient cycles (DESIGN 2)**: include iron? One demand trait or an
   N:P ratio? (Ocean transport is decided by DESIGN 29: full transport.)
