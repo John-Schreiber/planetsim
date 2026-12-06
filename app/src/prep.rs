@@ -119,7 +119,7 @@ fn unorm8x4(v: [f32; 4]) -> u32 {
 /// squares fit to the height differences with its neighbours in the cell's
 /// tangent plane. The shader tilts the surface normal by it at whatever
 /// relief scale is shown, so zooming never needs new data.
-fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
+pub(crate) fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
     use rayon::prelude::*;
     (0..topo.len())
         .into_par_iter()
@@ -171,13 +171,13 @@ struct CellExtras {
 /// | 10   | ground B: mafic, evaporite, iron, iron oxidation (unorm8 ×4) |
 /// | 11   | ground C: organic carbon, regolith cover, wetness, grain (unorm8 ×4) |
 /// | 12   | ground D: ridge, rockiness, age, erosion (unorm8 ×4) |
-/// | 13   | wildfire activity, then three spare (unorm8 ×4) |
+/// | 13   | wildfire activity (unorm8), a spare byte, then the coast noise amplitude (16 bits of 0 … `shore::NOISE_AMP_MAX`, `shore::cell_noise_amp`) |
 ///
 /// Words 9–12 are `sim::ground::ground_words` (docs/globe-surface-texture.md §2).
 ///
 /// The layout is per cell, not per render vertex, so other consumers (a
 /// flat map, terrain tiles) can read the same buffer.
-fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], x: &CellExtras) -> Vec<u32> {
+fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp: &[f32], x: &CellExtras) -> Vec<u32> {
     let CellExtras { coast, life, climate, ground, fire } = x;
     let mut out = vec![0u32; e.len() * CELL_WORDS];
     for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
@@ -198,7 +198,9 @@ fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], x: &
                 w[9 + k] = unorm8x4(*v);
             }
         }
-        w[13] = unorm8x4([fire.get(i).copied().unwrap_or(0.0), 0.0, 0.0, 0.0]);
+        let top = (1u32 << crate::shore::NOISE_AMP_BITS) - 1;
+        let a = ((amp.get(i).copied().unwrap_or(0.0) as f64 / crate::shore::NOISE_AMP_MAX).clamp(0.0, 1.0) * top as f64).round() as u32;
+        w[13] = unorm8x4([fire.get(i).copied().unwrap_or(0.0), 0.0, 0.0, 0.0]) | (a << (32 - crate::shore::NOISE_AMP_BITS));
     }
     out
 }
@@ -258,6 +260,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
         ground: std::mem::take(&mut frame.ground_cells),
         fire: std::mem::take(&mut frame.fire_cells),
     };
-    let cells = pack_cells(&above, &grad, &linear, glow_env, &extras);
+    let amp = crate::shore::cell_noise_amp(topo, &above);
+    let cells = pack_cells(&above, &grad, &linear, glow_env, &amp, &extras);
     Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea, terrain_colors }
 }

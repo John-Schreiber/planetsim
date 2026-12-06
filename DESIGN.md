@@ -2393,6 +2393,18 @@ renumbered or deleted.
 
       This goes first in item 28, before the waterline look. It also
       touches item 32 and the LoD plan's phase 6 hand-over.
+
+      *Fixed on branch `rough-coasts` (2026-12-05;
+      `worklogs/2026-12-05-rough-coasts.md`).* The main cause was the
+      globe's coast being paint (cell code plus coast noise, up to a cell
+      off) while the near field and patch raised relief on the cells'
+      land; the patch was also frozen to its cut, and its seed made the
+      flat plains. Now one rule (`app/src/shore.rs`): a coast height from
+      the live cells plus the coast noise, the surface eased on it, the
+      patch drawn as its change since its seed, and land where the final
+      surface is above the live sea level. Open: the far globe keeps the
+      paint-only coast (LoD phase 2), and the running patch isn't
+      re-levelled in its own simulation (phase 6).
 29. **Rivers into the sea: salinity and fertility from physics** (owner,
     2026-12-05). Today `sea_fertility` (`World::update_fertility`) is an
     index per cell, 1 − exp(−(upwelling + dust + river)). The river term

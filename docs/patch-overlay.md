@@ -137,7 +137,8 @@ patch changes that surface, fading to nothing at the edge.
    matching code that only existed to hide the seam:
    - colour relative to the globe;
    - the snow rules;
-   - the coastline port in `shader_noise`, which is still needed to cut the
+   - the coastline port in `shader_noise` (now `shore::noise`, also used by
+     the near field), which is still needed to cut the
      patch's starting coast.
 
 ## Who else is affected

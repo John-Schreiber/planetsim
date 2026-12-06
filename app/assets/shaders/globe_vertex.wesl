@@ -12,6 +12,9 @@
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
+// The coast's constants (app/src/shore.rs, `wgsl_consts`), put in here.
+// @shore-consts
+
 // Must match the fragment shader's `Globe` and `effects::GlobeUniform`.
 struct Globe {
     sun: vec4<f32>,
@@ -54,9 +57,9 @@ struct Globe {
 @group(3) @binding(0) var<uniform> g: Globe;
 @group(3) @binding(1) var<storage, read> cell_data: array<u32>;
 // The focus patch drawn as part of the near field (patchview.rs, overlay):
-// per patch mesh node, x its height above the cells' blend (m: the near
-// field's detail plus what the patch has carved or built), yzw its gradient
-// (m per radian, Bevy axes); mip levels hold it smoothed.
+// per patch mesh node, x the near field's detail at the cut (m), y what the
+// patch has changed since its seed (m), zw the gradient of their sum (m per
+// radian along the patch's east and north); mip levels hold it smoothed.
 @if(PATCH_OVERLAY)
 @group(3) @binding(2) var patch_relief: texture_2d<f32>;
 // The relief published before, which the new one morphs from (near.y).
@@ -159,9 +162,49 @@ fn ground_at(uv: vec2<f32>, lod: f32) -> PatchGround {
 }
 
 const WORDS: u32 = 14u;
-// Blended height (m) over which land eases to sea level at the coast; must
-// match patchview.rs COAST_EASE_M.
-const COAST_EASE_M: f32 = 300.0;
+
+// The close-up coast (app/src/shore.rs, which has the same functions in
+// Rust): the coast height `s` (m, signed) is the cells' code as metres plus
+// the globe's coast noise, so its zero line is the coast the globe paints.
+// The surface is the cells' height eased to sea level as `s` falls to 0
+// (a gently rising plain where the noise draws land over cells at sea, a
+// depth at sea), plus the sub-cell detail faded in around the coast, plus
+// the patch's change since its seed. Land is where that surface is above
+// sea level, so the paint and the geometry agree.
+
+// The coast height, m (`shore::coast_height`), for the cells' blended code
+// and coast noise amplitude (`shore::cell_noise_amp`); the noise only on
+// the terrain layer, as the fragment shader's.
+fn coast_height(code: f32, amp: f32, noise: f32) -> f32 {
+    let n = select(0.0, noise, g.params.x > 0.5);
+    return (code - 0.5 + amp * n) * 12000.0;
+}
+
+// The base surface, m (`shore::base`).
+fn coast_base(floored: f32, s: f32) -> f32 {
+    if (s < 0.0) {
+        return s;
+    }
+    return max(floored * smoothstep(0.0, COAST_EASE_M, s), min(s * COAST_PLAIN_RISE, COAST_PLAIN_MAX_M));
+}
+
+// The detail's share at the coast (`shore::gate`).
+fn coast_gate(s: f32) -> f32 {
+    return smoothstep(-COAST_GATE_M, COAST_GATE_M, s);
+}
+
+// Well inland, pits below sea level stay dry land (`shore::is_land`):
+// the height drawn (the sea surface over sea) ...
+fn coast_draw(f: f32, s: f32) -> f32 {
+    return mix(max(f, 0.0), f, smoothstep(COAST_EASE_M, 2.0 * COAST_EASE_M, s));
+}
+
+// ... and the height code the fragment shader draws the coast and colours
+// by.
+fn coast_code(f: f32, s: f32) -> f32 {
+    let fl = mix(f, max(f, 1.0), smoothstep(COAST_EASE_M, 2.0 * COAST_EASE_M, s));
+    return 0.5 + 0.5 * clamp(fl / 6000.0, -1.0, 1.0);
+}
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -172,15 +215,19 @@ struct Vertex {
     @location(3) lon_shift: f32,
     // Near-field terrain only (nearfield.rs): fractal detail below the
     // cells, x height m, yz slope east and north in metres per radian.
+    // w: the globe's coast noise there.
     @if(NEAR_FIELD)
-    @location(4) detail: vec3<f32>,
+    @location(4) detail: vec4<f32>,
     // What the previous near-field mesh showed here: a new mesh morphs from
     // it (near.y, 0 … 1 over 0.6 s), so rebuilds don't pop.
     @if(NEAR_FIELD)
-    @location(5) detail_from: vec3<f32>,
-    // The focus patch overlay only: where the vertex lies on the patch.
+    @location(5) detail_from: vec4<f32>,
+    // The focus patch overlay only: where the vertex lies on the patch, and
+    // the globe's coast noise there (`shore::vertex_noise`).
     @if(PATCH_OVERLAY)
     @location(4) uv: vec2<f32>,
+    @if(PATCH_OVERLAY)
+    @location(6) coast_noise: f32,
 };
 
 // Must match the fragment shader's input.
@@ -226,6 +273,8 @@ fn vertex(v: Vertex) -> VertexOutput {
     var ground_c = vec4<f32>(0.0);
     var ground_d = vec4<f32>(0.0);
     var fire = 0.0;
+    // The coast noise's amplitude (word 13's top 16 bits).
+    var amp = 0.0;
     let n = g.cells.x;
     for (var c = 0u; c < 3u; c = c + 1u) {
         let cell = v.cells[c];
@@ -255,7 +304,15 @@ fn vertex(v: Vertex) -> VertexOutput {
             ground_b += w * unpack4x8unorm(cell_data[base + 10u]);
             ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
             ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
-            fire += w * unpack4x8unorm(cell_data[base + 13u]).x;
+            let w13 = cell_data[base + 13u];
+            fire += w * unpack4x8unorm(w13).x;
+            // Only close up (the globe paints its coast per pixel).
+            @if(NEAR_FIELD) {
+                amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            }
+            @if(PATCH_OVERLAY) {
+                amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            }
         }
     }
 
@@ -264,9 +321,13 @@ fn vertex(v: Vertex) -> VertexOutput {
     // it stayed hundreds of metres up right to the shore and over the sea
     // beside it. Ease it to 0 as the blended height (the height code, as
     // the fragment shader's coastline uses) falls to sea level over its
-    // last 300 m. The focus patch starts from the same surface
-    // (patchview.rs, `globe_start_height`).
+    // last 300 m. The near field and the patch ease on the coast height
+    // instead (`coast_base`), which also has the coast noise.
+    let floored = land;
     land *= smoothstep(0.5, 0.5 + 0.5 * COAST_EASE_M / 6000.0, code);
+    // The height code the fragment shader draws by: the cells' here, the
+    // close-up surface's on the near field and the patch.
+    var shown_code = code;
 
     // Sub-cell detail (near field, patch) at its share of the relief scale
     // (detail.w; camera.rs `detail_share`): the cells' heights carry the
@@ -278,10 +339,13 @@ fn vertex(v: Vertex) -> VertexOutput {
         let up0 = normalize(v.dir);
         let e0 = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up0) + vec3<f32>(1e-5, 0.0, 0.0));
         let n0 = cross(up0, e0);
-        let on_land = smoothstep(0.0, 40.0, land);
         let det = mix(v.detail_from, v.detail, g.near.y);
-        land += det.x * on_land * fine;
-        grad += (e0 * det.y + n0 * det.z) * on_land * fine;
+        let s = coast_height(code, amp, det.w);
+        let on = coast_gate(s);
+        let f = coast_base(floored, s) + det.x * on * fine;
+        land = coast_draw(f, s);
+        shown_code = coast_code(f, s);
+        grad += (e0 * det.y + n0 * det.z) * on * fine;
     }
     // The focus patch: its relief over the same blend, the same way.
     // Smoothed to about the near field's own resolution (near.x, its finest
@@ -295,9 +359,17 @@ fn vertex(v: Vertex) -> VertexOutput {
         let at_rim = log2(max(g.near.x / node, 1.0));
         let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, 0.87, rim));
         let r = relief_at(v.uv, lod);
-        let on_land = smoothstep(0.0, 40.0, land);
-        land += r.x * on_land * fine;
-        grad += r.yzw * on_land * fine;
+        let s = coast_height(code, amp, v.coast_noise);
+        let on_land = coast_gate(s);
+        // The near field's detail faded at the coast, and the patch's own
+        // change, over the live cells (`shore`).
+        let f = coast_base(floored, s) + (r.x * on_land + r.y) * fine;
+        land = coast_draw(f, s);
+        shown_code = coast_code(f, s);
+        let pc = normalize(g.focus.xyz);
+        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), pc));
+        let pn = cross(pc, pe);
+        grad += (pe * r.z + pn * r.w) * on_land * fine;
         // The patch's own ground as variation on the cells' (the cells stay
         // the truth on average), in the same words, easing out toward the
         // rim (where the overlay fades out over the near field). Its real
@@ -338,7 +410,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     let along = grad - up * dot(grad, up);
     let k_n = mix(k, k_map, g.relief.y);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(up - k_n * along), v.instance_index);
-    out.color = vec4<f32>(rgb, code);
+    out.color = vec4<f32>(rgb, shown_code);
     out.coast_a = coast.xy;
     // Ice-coast weight minus volcanic glow: the fragment shader reads
     // positive as ice, negative as glow.

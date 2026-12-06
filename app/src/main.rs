@@ -45,6 +45,7 @@ mod pick;
 mod rivers;
 mod scenarios;
 mod search;
+mod shore;
 mod simthread;
 mod smooth;
 mod telemetry;
