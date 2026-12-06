@@ -39,6 +39,9 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
     /// CDLOD globe tiles (A/B comparison escape hatch).
     pub(crate) legacy_globe: bool,
+    /// `PLANETSIM_PATCH_KM`: optional focus-patch width override in km (default
+    /// 102.4 km = 512² × 200 m; smaller values like 51 keep 256²).
+    pub(crate) patch_km: Option<f64>,
     /// `PLANETSIM_CREDITS`: optional starting credits override.
     pub(crate) credits: Option<f64>,
     /// `PLANETSIM_COMPANION`: optional HTTP companion server port (`"1"` → 7373).
@@ -81,6 +84,7 @@ impl AppConfig {
                 .collect()
         });
         let credits = get("PLANETSIM_CREDITS").and_then(|v| v.parse::<f64>().ok());
+        let patch_km = get("PLANETSIM_PATCH_KM").and_then(|v| v.trim().parse::<f64>().ok()).filter(|&v| v > 0.0);
         let companion_port = get("PLANETSIM_COMPANION").and_then(|v| parse_companion_port(&v));
         AppConfig {
             run_label,
@@ -97,6 +101,7 @@ impl AppConfig {
             bench: get("PLANETSIM_BENCH"),
             bench_views,
             legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
+            patch_km,
             credits,
             companion_port,
             no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),

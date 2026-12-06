@@ -32,21 +32,10 @@ pub(crate) fn active() -> bool {
     crate::util::config::AppConfig::get().is_bench()
 }
 
-/// Which part the current bench view hides (0 nothing, 2 patch overlay).
-/// The patch sets its own visibility every frame, so it asks this rather
-/// than the bench overriding it.
-static HIDING: AtomicU8 = AtomicU8::new(0);
-
-/// Whether the bench is hiding the focus-patch overlay.
-pub(crate) fn hides_overlay() -> bool {
-    HIDING.load(Ordering::Relaxed) == 2
-}
-
-/// Cuts in the ground shader (`globe.wgsl`, shared by the globe, the near
-/// field and the patch overlay), for pricing its parts. The bench
-/// re-registers the shader with these switches when a view asks for a
-/// different one (`ablate_shaders`); normal runs build it with `Nothing`,
-/// where the guarded branches fold away.
+/// Cuts in the ground shader (`globe.wgsl`, shared by the globe and CDLOD
+/// tiles), for pricing its parts. The bench re-registers the shader with these
+/// switches when a view asks for a different one (`ablate_shaders`); normal
+/// runs build it with `Nothing`, where the guarded branches fold away.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Ablate {
     #[default]

@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
 
-use super::views::{Hide, PATCH_ALTITUDE, View, find_sites, site_index, views};
-use super::{ABLATE, Ablate, HIDING, MESH_TRIANGLES, TILE_SELECT_NS, TILES, active, frame_diff};
+use super::views::{PATCH_ALTITUDE, View, find_sites, site_index, views};
+use super::{ABLATE, Ablate, MESH_TRIANGLES, TILE_SELECT_NS, TILES, active, frame_diff};
 use crate::input::camera::{DayNight, MIN_ALTITUDE, Orbit};
 
 /// Adds Bevy's render diagnostics (GPU timestamp queries per pass) when the
@@ -155,15 +155,13 @@ fn percentile(sorted: &[f32], p: f32) -> f32 {
     sorted[k.min(sorted.len() - 1)]
 }
 
-/// The meshes drawn, with their part: patch overlay, globe/tiles (everything
-/// else is "other").
+/// The meshes drawn, with their part: globe/tiles (everything else is "other").
 type Drawn<'w, 's> = Query<
     'w,
     's,
     (
         &'static Mesh3d,
         &'static ViewVisibility,
-        Has<crate::render::patchview::OverlayMesh>,
         Has<MeshMaterial3d<crate::render::effects::GlobeMaterial>>,
         Has<crate::render::tiles::TileMesh>,
     ),
@@ -255,13 +253,6 @@ pub(crate) fn run(
     if view.pan != 0.0 {
         orbit.yaw += view.pan * dt;
     }
-    HIDING.store(
-        match view.hide {
-            Hide::Nothing => 0,
-            Hide::Overlay => 2,
-        },
-        Ordering::Relaxed,
-    );
     ABLATE.store(view.ablate.index(), Ordering::Relaxed);
     let patch_shown = crate::render::patchview::on_screen().is_some();
     if view.sweep {
@@ -513,24 +504,19 @@ fn write_sweep(state: &State, view: &View, globe: &crate::render::globe::Globe) 
     )
 }
 
-/// Triangles drawn this frame, by part: `[near field, patch overlay,
-/// unused (legacy patch mesh), globe, everything else]` (visible meshes only, indices / 3).
+/// Triangles drawn this frame, by part: `[near field (retired), patch overlay
+/// (retired), unused (legacy patch mesh), globe/tiles, everything else]`
+/// (visible meshes only, indices / 3).
 fn triangles(drawn: &Drawn) -> [usize; 5] {
     let mut t = [0usize; 5];
     let Ok(counts) = MESH_TRIANGLES.lock() else { return t };
     let Some(counts) = counts.as_ref() else { return t };
-    for (m, vis, overlay, globe, tile) in drawn {
+    for (m, vis, globe, tile) in drawn {
         if !vis.get() {
             continue;
         }
         let n = counts.get(&m.0.id()).copied().unwrap_or(0) as usize;
-        t[if overlay {
-            1
-        } else if globe || tile {
-            3
-        } else {
-            4
-        }] += n;
+        t[if globe || tile { 3 } else { 4 }] += n;
     }
     t
 }

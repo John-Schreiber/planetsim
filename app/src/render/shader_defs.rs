@@ -17,17 +17,10 @@ pub const IMPACT_SLOTS: usize = 8;
 /// ease back to the starting surface (`patchtex.rs`).
 pub const RIM_FLAT: f64 = 0.07;
 
-/// Share of the focus patch's half width the globe leaves to it (`1 - 2 * RIM_FLAT`).
-pub const HOLE: f64 = 1.0 - 2.0 * RIM_FLAT;
-
-/// Share of the focus patch's half width inside which the overlay is opaque
-/// and where the rim cross-fade begins (`patchview.rs`, `globe_vertex.wesl`,
-/// `globe.wgsl`).
-pub const OVERLAY_INNER: f32 = 0.87;
-
-/// Share of the focus patch's half width where the overlay rim fades to zero
-/// (`globe.wgsl`).
-pub const OVERLAY_OUTER: f32 = 0.99;
+/// Share of the focus patch's half width inside which patch relief is at full
+/// strength and where the outer rim cross-fade into the surrounding CDLOD
+/// tiles begins (`patchview.rs`, `globe_vertex.wesl`).
+pub const PATCH_RIM_INNER: f32 = 0.85;
 
 fn wgsl_f32(v: f32) -> String {
     debug_assert!(v.is_finite(), "non-finite WGSL constant: {v}");
@@ -43,14 +36,12 @@ pub(crate) fn wave_consts_wgsl() -> String {
     )
 }
 
-/// Focus-patch rim and hole thresholds shared between Rust, `globe_vertex.wesl`,
+/// Focus-patch rim thresholds shared between Rust, `globe_vertex.wesl`,
 /// and `globe.wgsl`.
 pub(crate) fn rim_consts_wgsl() -> String {
     format!(
-        "const PATCH_HOLE: f32 = {};\nconst OVERLAY_INNER: f32 = {};\nconst OVERLAY_OUTER: f32 = {};\nconst RIM_FLAT: f32 = {};\n",
-        wgsl_f32(HOLE as f32),
-        wgsl_f32(OVERLAY_INNER),
-        wgsl_f32(OVERLAY_OUTER),
+        "const PATCH_RIM_INNER: f32 = {};\nconst RIM_FLAT: f32 = {};\n",
+        wgsl_f32(PATCH_RIM_INNER),
         wgsl_f32(RIM_FLAT as f32),
     )
 }
@@ -130,11 +121,11 @@ struct VertexOutput {
     .to_string()
 }
 
-/// Shared `@group(3)` material bindings for `GlobeMaterial`, `TileMaterial`,
-/// and `OverlayMaterial` (overlay-only bindings 2, 7, 8, 9 stay guarded by
-/// `@if(PATCH_OVERLAY)` in `globe_vertex.wesl`). `sky_tex`/`sky_samp` (11/12)
-/// are declared in `air.wgsl` for fragment shaders and emitted here only when
-/// `include_sky` is true (vertex shader).
+/// Shared `@group(3)` material bindings for `GlobeMaterial` and `TileMaterial`
+/// (tile-only bindings 2, 7, 8, 9, 15, 16 stay guarded by `@if(GLOBE_TILES)` in
+/// `globe_vertex.wesl`). `sky_tex`/`sky_samp` (11/12) are declared in `air.wgsl`
+/// for fragment shaders and emitted here only when `include_sky` is true
+/// (vertex shader).
 pub(crate) fn globe_bindings_wgsl(include_sky: bool) -> String {
     let sky = if include_sky {
         "@group(3) @binding(11) var sky_tex: texture_3d<f32>;\n@group(3) @binding(12) var sky_samp: sampler;\n"

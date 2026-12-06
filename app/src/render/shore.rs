@@ -32,15 +32,8 @@
 //! (`patchview::add_near_detail`) both use these functions, and the
 //! constants go into the shaders from here (`wgsl_consts`).
 
-use bevy::mesh::MeshVertexAttribute;
 use bevy::prelude::*;
-use bevy::render::render_resource::VertexFormat;
 use sim::noise::smoothstep;
-
-/// Per vertex (patch overlay): the coast noise there (`vertex_noise`). The
-/// near field carries it in its detail's w, which morphs.
-pub(crate) const ATTRIBUTE_COAST_NOISE: MeshVertexAttribute =
-    MeshVertexAttribute::new("Globe_CoastNoise", 0x51a7_0c07, VertexFormat::Float32);
 
 /// Coast height (m) over which land eases from sea level to the cells'
 /// height, as the globe's vertices do on their code.

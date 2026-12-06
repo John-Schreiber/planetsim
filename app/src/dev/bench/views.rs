@@ -22,13 +22,6 @@ pub(super) enum Site {
     Green,
 }
 
-/// What a view hides, to price one part by difference.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Hide {
-    Nothing,
-    Overlay,
-}
-
 pub(super) struct View {
     pub(super) name: &'static str,
     pub(super) site: Site,
@@ -36,7 +29,6 @@ pub(super) struct View {
     pub(super) altitude: f32,
     /// Camera yaw rate, radians per second: a steady pan (0 = still).
     pub(super) pan: f32,
-    pub(super) hide: Hide,
     /// Least settle time, seconds; views low enough for a focus patch also
     /// wait for it (up to `PATCH_WAIT_S`).
     pub(super) settle: f32,
@@ -63,7 +55,6 @@ const STILL: View = View {
     site: Site::Rugged,
     altitude: 0.006,
     pan: 0.0,
-    hide: Hide::Nothing,
     settle: 4.0,
     sun: None,
     flow: FlowMode::Off,
@@ -74,36 +65,34 @@ const STILL: View = View {
 
 // ANCHOR: views
 const VIEWS: &[View] = &[
-    View { name: "globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
-    // Globe and near field without a focus patch, just above the patch's
-    // trigger (0.015). A patch, once made, stays up to twice that height
+    View { name: "globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, ..STILL },
+    View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, ..STILL },
+    // Globe tiles without a focus patch, just above the patch's trigger
+    // (0.015). A patch, once made, stays up to twice that height
     // (patchview.rs), so this view comes before any low one.
     View { name: "land-100km", altitude: 0.016, ..STILL },
-    View { name: "land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "land-38km-no-overlay", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "land-lowest-no-overlay", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, hide: Hide::Nothing, settle: 2.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
+    View { name: "land-38km", site: Site::Rugged, altitude: 0.006, ..STILL },
+    View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, ..STILL },
+    View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, settle: 2.0, ..STILL },
+    View { name: "sea-38km", site: Site::Sea, altitude: 0.006, ..STILL },
+    View { name: "sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, ..STILL },
     // Day and night on, the sun held (docs/light-weather-water.md): noon
     // prices the real-sky path against the lit-mode views above; the rest
     // are for looks at sunset.
-    View { name: "day-globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((6.0, 60.0)), flow: FlowMode::Off, ..STILL },
-    View { name: "noon-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((60.0, 150.0)), flow: FlowMode::Off, ..STILL },
-    View { name: "dusk-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((4.0, 30.0)), flow: FlowMode::Off, ..STILL },
-    View { name: "dusk-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((2.0, 150.0)), flow: FlowMode::Off, ..STILL },
-    View { name: "afterglow-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((-1.0, 150.0)), flow: FlowMode::Off, ..STILL },
-    View { name: "noon-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((50.0, 180.0)), flow: FlowMode::Off, ..STILL },
-    View { name: "dusk-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: Some((3.0, 0.0)), flow: FlowMode::Off, ..STILL },
+    View { name: "day-globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, sun: Some((6.0, 60.0)), ..STILL },
+    View { name: "noon-land-38km", site: Site::Rugged, altitude: 0.006, sun: Some((60.0, 150.0)), ..STILL },
+    View { name: "dusk-land-38km", site: Site::Rugged, altitude: 0.006, sun: Some((4.0, 30.0)), ..STILL },
+    View { name: "dusk-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, sun: Some((2.0, 150.0)), ..STILL },
+    View { name: "afterglow-land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, sun: Some((-1.0, 150.0)), ..STILL },
+    View { name: "noon-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, sun: Some((50.0, 180.0)), ..STILL },
+    View { name: "dusk-sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, sun: Some((3.0, 0.0)), ..STILL },
     // Stand-ins (DESIGN item 30): forest canopy (the crown tile), and wind
     // and current streaks, priced against the same views without them.
-    View { name: "wind-globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Wind, ..STILL },
-    View { name: "wind-land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Wind, ..STILL },
-    View { name: "forest-38km", site: Site::Green, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "forest-lowest", site: Site::Green, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "currents-sea-38km", site: Site::Sea, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Currents, ..STILL },
+    View { name: "wind-globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, flow: FlowMode::Wind, ..STILL },
+    View { name: "wind-land-38km", site: Site::Rugged, altitude: 0.006, flow: FlowMode::Wind, ..STILL },
+    View { name: "forest-38km", site: Site::Green, altitude: 0.006, ..STILL },
+    View { name: "forest-lowest", site: Site::Green, altitude: MIN_ALTITUDE, ..STILL },
+    View { name: "currents-sea-38km", site: Site::Sea, altitude: 0.006, flow: FlowMode::Currents, ..STILL },
     // LoD bench (docs/lod-optimization.md §3): the limb at a grazing angle
     // (DESIGN 24); land-100km is after orbit-150km, above.
     View { name: "limb", altitude: 0.3, look_up: 0.45, ..STILL },

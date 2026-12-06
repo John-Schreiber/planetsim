@@ -1,7 +1,7 @@
 //! Terrain amplification for the focus patch (docs/rendering-and-lod.md,
 //! option 4): detail below the patch's 200 m cells, shaped by what the patch
-//! simulated rather than plain noise, baked into a finer mesh and ground
-//! composition words for the patch overlay (`patchview::OverlayMaterial`).
+//! simulated rather than plain noise, baked into height-delta and ground
+//! composition textures sampled directly by CDLOD tiles (`tiles::TileMaterial`).
 //!
 //! - **Relief:** the patch's heights, bilinear, plus detail whose size
 //!   follows the local slope, with gullies drawn out along the flow
