@@ -250,7 +250,6 @@ fn main() {
         .init_resource::<telemetry::Telemetry>()
         .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
         .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
-        .add_plugins(MaterialPlugin::<patchview::PatchMaterial>::default())
         .add_plugins(MaterialPlugin::<nearfield::NearMaterial>::default())
         .add_plugins(MaterialPlugin::<patchview::OverlayMaterial>::default())
         .init_resource::<nearfield::NearField>()
@@ -296,7 +295,6 @@ fn main() {
                     hud::update_scale,
                     hud::update_altimeter,
                     patchview::focus_trigger,
-                    patchview::update_mesh,
                     patchview::update_overlay,
                     patchview::update_hole,
                     nearfield::update_near,

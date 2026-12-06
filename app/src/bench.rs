@@ -425,8 +425,8 @@ fn percentile(sorted: &[f32], p: f32) -> f32 {
     sorted[k.min(sorted.len() - 1)]
 }
 
-/// The meshes drawn, with their part: near field, patch overlay, old patch
-/// mesh, globe (everything else is "other").
+/// The meshes drawn, with their part: near field, patch overlay,
+/// globe (everything else is "other").
 type Drawn<'w, 's> = Query<
     'w,
     's,
@@ -435,7 +435,6 @@ type Drawn<'w, 's> = Query<
         &'static ViewVisibility,
         Has<crate::nearfield::NearMesh>,
         Has<crate::patchview::OverlayMesh>,
-        Has<crate::patchview::PatchMesh>,
         Has<MeshMaterial3d<crate::effects::GlobeMaterial>>,
     ),
 >;
@@ -793,12 +792,12 @@ fn write_sweep(state: &State, view: &View, globe: &crate::globe::Globe) -> Strin
 }
 
 /// Triangles drawn this frame, by part: `[near field, patch overlay,
-/// old patch mesh, globe, everything else]` (visible meshes only, indices / 3).
+/// unused (legacy patch mesh), globe, everything else]` (visible meshes only, indices / 3).
 fn triangles(drawn: &Drawn) -> [usize; 5] {
     let mut t = [0usize; 5];
     let Ok(counts) = MESH_TRIANGLES.lock() else { return t };
     let Some(counts) = counts.as_ref() else { return t };
-    for (m, vis, near, overlay, patch, globe) in drawn {
+    for (m, vis, near, overlay, globe) in drawn {
         if !vis.get() {
             continue;
         }
@@ -807,8 +806,6 @@ fn triangles(drawn: &Drawn) -> [usize; 5] {
             0
         } else if overlay {
             1
-        } else if patch {
-            2
         } else if globe {
             3
         } else {
