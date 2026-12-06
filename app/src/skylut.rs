@@ -1,17 +1,28 @@
 //! The sky as seen from the ground, tabulated on the CPU whenever the air
-//! changes (pressure, dust, colour), for the globe shader's ambient light
-//! and the sea's reflection (docs/light-weather-water.md, phase 0).
+//! changes (pressure, dust, colour), for the globe shader's ambient light,
+//! the sea's reflection, and multiple scattering in `air.wgsl`
+//! (docs/light-weather-water.md, phase 0; DESIGN 35).
 //!
-//! The scattering is a port of `air.wgsl` (single scattering, analytic sun
-//! column, exact planet shadow), so the table matches the sky drawn by
-//! `atmosphere.wgsl`. Rows run over the sun's elevation seen from sea
-//! level; each row holds the sky's irradiance on a level surface and its
-//! radiance at four view elevations and three azimuths from the sun. Units
-//! as `air_scatter`: radiance per unit of sunlight. The shader multiplies
-//! by the sun's brightness.
+//! The scattering matches `air.wgsl` (single scattering with a dust-broadened
+//! Mie phase function, analytic sun column, exact planet shadow, plus
+//! isotropic multiple scattering after Hillaire 2020), so the table stays
+//! consistent with the sky drawn by `atmosphere.wgsl` and aerial perspective
+//! in `globe.wgsl`. Rows run over the sun's elevation seen from sea level;
+//! each row holds:
+//! - directional sky irradiance on level ground, a sun-facing wall, and an
+//!   anti-sun wall (slot 0, x = 0, 1, 2);
+//! - sky radiance at four view elevations and three azimuths from the sun
+//!   (slots 1..=4);
+//! - the multiple-scattering source factor Ψ_ms at `MS_ALTS` altitudes from
+//!   sea level to the top of the shell (slots `MS_SLOT..SLOTS`), read by
+//!   `air.wgsl` during ray marching.
 //!
-//! The observer is always at sea level: a mountain top sees a slightly
-//! darker, deeper blue sky, which the table ignores.
+//! Units as `air_scatter`: radiance per unit of sunlight. The shader
+//! multiplies by the sun's brightness.
+//!
+//! The observer for irradiance/radiance is at sea level: a mountain top sees
+//! a slightly darker, deeper blue sky, which those slots ignore; Ψ_ms varies
+//! with altitude across the whole shell.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -25,17 +36,39 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 /// sun elevation, view elevation and azimuth at once.
 pub const SKY_TABLE: Handle<Image> = bevy::asset::uuid_handle!("d6f0a3b2-1c47-4e9a-8b35-7e2c4f9d0a18");
 
-/// Sun elevations, evenly in angle from `EL_MIN` to 90°. Must match
-/// globe.wgsl's `SKY_ROWS`, `SKY_EL_MIN`.
+/// Sun elevations, evenly in angle from `EL_MIN_DEG` to 90°. Bottom row is
+/// below −19.4° (the horizon dip from the 1.06 shell top), so sea-level sky
+/// and multiple scattering both vanish cleanly at deep night.
 pub const ROWS: usize = 64;
-pub const EL_MIN_DEG: f64 = -15.0;
+pub const EL_MIN_DEG: f64 = -22.0;
 /// View elevations of the radiance columns, degrees (globe.wgsl `sky_radiance`).
 pub const VIEW_EL_DEG: [f64; 4] = [1.0, 8.0, 25.0, 90.0];
 /// Azimuths from the sun of the radiance columns, degrees. The shader
 /// assumes these three (it interpolates in quarter turns).
 pub const AZ_DEG: [f64; 3] = [0.0, 90.0, 180.0];
-/// Entries per row: the irradiance, then radiance by elevation-major order.
-pub const STRIDE: usize = 1 + VIEW_EL_DEG.len() * AZ_DEG.len();
+/// Altitude strata for the multiple-scattering factor Ψ_ms, spaced as u²
+/// from sea level to the top of the shell so resolution clusters near the
+/// ground. Stored in slots `MS_SLOT..SLOTS`.
+pub const MS_ALTS: usize = 6;
+pub const MS_SLOT: usize = 1 + VIEW_EL_DEG.len();
+pub const SLOTS: usize = MS_SLOT + MS_ALTS;
+/// Entries per row: 3 directional irradiances (up, sun-ward wall, anti-sun
+/// wall), radiance by elevation-major order, and `MS_ALTS` Ψ_ms values.
+pub const STRIDE: usize = 3 + VIEW_EL_DEG.len() * AZ_DEG.len() + MS_ALTS;
+
+/// Two-lobe Henyey–Greenstein Mie phase function (injected into `air.wgsl`
+/// from here, one source of truth). Fine aerosols keep a sharp forward peak
+/// (`MIE_G_CORE`), while dust adds a broader forward aureole (`MIE_G_WIDE`),
+/// both normalized to integrate to 1 over the sphere.
+pub const MIE_G_CORE: f64 = 0.76;
+pub const MIE_G_WIDE: f64 = 0.42;
+pub const MIE_WIDE_CLEAR: f64 = 0.12;
+pub const MIE_WIDE_DUST: f64 = 0.48;
+pub const MIE_WIDE_KNEE: f64 = 0.35;
+
+/// Mean planetary ground albedo used when integrating multiple scattering
+/// between ground and sky (Earth average ~0.30, Hillaire 2020).
+const MS_GROUND_ALBEDO: f64 = 0.30;
 
 /// Steps along each line of sight (the shader's sky uses 16; the table is
 /// built rarely, so it can afford more).
@@ -43,6 +76,9 @@ const STEPS: usize = 32;
 /// Hemisphere quadrature for the irradiance: elevation bands × azimuths.
 const IRR_EL: usize = 10;
 const IRR_AZ: usize = 16;
+/// Sphere quadrature for multiple scattering (Fibonacci sphere over S²).
+const MS_DIRS: usize = 64;
+const MS_STEPS: usize = 16;
 
 /// The air's parameters, as globe.wgsl's `air_make` takes them.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -88,6 +124,7 @@ fn len(a: V3) -> f64 {
 struct Air {
     sun: V3,
     h: f64,
+    dust: f64,
     beta_r: V3,
     beta_m: V3,
     ext_m: V3,
@@ -101,10 +138,24 @@ fn air_make(sun: V3, p: &AirParams) -> Air {
     let column = p.column as f64;
     let beta_r = rel.map(|x| x * x * 0.30 * column / h);
     let haze = 0.035 * column / h;
-    let d = p.dust as f64 / h;
+    let dust = (p.dust as f64).max(0.0);
+    let d = dust / h;
     let beta_m = [haze + d, haze + d * 0.8, haze + d * 0.55];
     let ext_m = [haze * 1.1 + d * 1.05, haze * 1.1 + d * 1.15, haze * 1.1 + d * 1.35];
-    Air { sun, h, beta_r, beta_m, ext_m }
+    Air { sun, h, dust, beta_r, beta_m, ext_m }
+}
+
+fn hg_phase(mu: f64, g: f64) -> f64 {
+    use std::f64::consts::PI;
+    (1.0 - g * g) / (4.0 * PI * (1.0 + g * g - 2.0 * g * mu).max(1e-6).powf(1.5))
+}
+
+/// Two-lobe Mie phase function matching `air.wgsl`'s `air_phase_m`: dust
+/// shifts energy from the tight aerosol peak into a wider solar aureole,
+/// conserving integral = 1 over the sphere.
+fn air_phase_m(mu: f64, dust: f64) -> f64 {
+    let w = MIE_WIDE_CLEAR + (MIE_WIDE_DUST - MIE_WIDE_CLEAR) * (dust / (dust + MIE_WIDE_KNEE));
+    (1.0 - w) * hg_phase(mu, MIE_G_CORE) + w * hg_phase(mu, MIE_G_WIDE)
 }
 
 fn air_sphere(o: V3, ray: V3, r: f64) -> Option<(f64, f64)> {
@@ -177,9 +228,186 @@ fn air_sun_column(p: V3, sun: V3, h: f64) -> f64 {
     h * (lowest - (-hgt).exp() * up).max(0.0)
 }
 
-/// `air_scatter`'s light: radiance per unit sunlight along `ray` from `o`
-/// out to the shell.
-fn radiance(a: &Air, o: V3, ray: V3, shell: f64) -> V3 {
+/// Exact exponential step integral `(1 - exp(-ext * d)) / ext`, avoiding
+/// overshoot at high optical depth (dusty air, grazing paths).
+fn step_integral(ext: f64, d: f64, tr_step: f64) -> f64 {
+    if ext * d > 1e-5 { (1.0 - tr_step) / ext } else { d * (1.0 - 0.5 * ext * d) }
+}
+
+/// Altitude radius of multiple-scattering stratum `k`, spaced quadratically
+/// near the ground.
+fn ms_radius(k: usize, shell: f64) -> f64 {
+    let u = k as f64 / (MS_ALTS - 1) as f64;
+    1.0 + (shell - 1.0) * u * u + if k == 0 { 1e-5 } else { 0.0 }
+}
+
+/// Fibonacci-sphere unit directions over S² (equal solid-angle weight 1/N).
+fn sphere_dirs() -> [V3; MS_DIRS] {
+    let mut dirs = [[0.0; 3]; MS_DIRS];
+    let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+    for (m, d) in dirs.iter_mut().enumerate() {
+        let y = 1.0 - (2.0 * m as f64 + 1.0) / MS_DIRS as f64;
+        let r = (1.0 - y * y).max(0.0).sqrt();
+        let phi = m as f64 * golden;
+        *d = [r * phi.cos(), y, r * phi.sin()];
+    }
+    dirs
+}
+
+/// Precompute the isotropic multiple-scattering source factor Ψ_ms(r_k, el_s)
+/// after Hillaire (2020): L_2nd / (1 - f_ms). Units match `air_scatter`
+/// (radiance per unit sunlight, multiplied by local scattering coefficient
+/// along each ray march).
+fn build_ms(p: &AirParams) -> Vec<[V3; MS_ALTS]> {
+    use std::f64::consts::PI;
+    let mut table = vec![[[0.0; 3]; MS_ALTS]; ROWS];
+    let shell = p.shell as f64;
+    let base = air_make([0.0, 1.0, 0.0], p);
+    let extinct = add(base.beta_r, base.ext_m);
+    let scat_total = add(base.beta_r, base.beta_m);
+    let omega0 = [0, 1, 2].map(|c| if extinct[c] > 1e-12 { scat_total[c] / extinct[c] } else { 0.0 });
+    let dirs = sphere_dirs();
+
+    // Transfer factor f_ms(r_k) is sun-independent: precompute ray geometry
+    // and optical depth per (altitude, direction) once.
+    struct RayGeom {
+        hit_ground: bool,
+        xg: V3,
+        ng: V3,
+        ds: f64,
+        /// Per step: midpoint density * ds.
+        d_step: [f64; MS_STEPS],
+        /// Per step: transmittance from o_k to step start, and 1 - tr_step.
+        tr_start: [[f64; 3]; MS_STEPS],
+        one_minus_tr: [[f64; 3]; MS_STEPS],
+        tr_total: V3,
+    }
+
+    let radii: [f64; MS_ALTS] = std::array::from_fn(|k| ms_radius(k, shell));
+    for (k, &r_k) in radii.iter().enumerate() {
+        let o = [0.0, r_k, 0.0];
+        let mut f_ms = [0.0; 3];
+        let mut geoms = Vec::with_capacity(MS_DIRS);
+        for &ray in &dirs {
+            let Some((s0, s1)) = air_sphere(o, ray, shell) else { continue };
+            let t0 = s0.max(0.0);
+            let mut t1 = s1;
+            let mut hit_ground = false;
+            if let Some((g0, _)) = air_sphere(o, ray, 1.0)
+                && g0 > 1e-9
+            {
+                t1 = t1.min(g0);
+                hit_ground = true;
+            }
+            if t1 <= t0 {
+                continue;
+            }
+            let ds = (t1 - t0) / MS_STEPS as f64;
+            let mut tr_view = [1.0; 3];
+            let mut d_step = [0.0; MS_STEPS];
+            let mut tr_start = [[0.0; 3]; MS_STEPS];
+            let mut one_minus_tr = [[0.0; 3]; MS_STEPS];
+            for s in 0..MS_STEPS {
+                let mid = t0 + (s as f64 + 0.5) * ds;
+                let d = air_density(add(o, scale(ray, mid)), base.h) * ds;
+                d_step[s] = d;
+                tr_start[s] = tr_view;
+                for c in 0..3 {
+                    let tr_step = (-extinct[c] * d).exp();
+                    one_minus_tr[s][c] = 1.0 - tr_step;
+                    tr_view[c] *= tr_step;
+                }
+            }
+            for c in 0..3 {
+                f_ms[c] += omega0[c] * (1.0 - tr_view[c]) + if hit_ground { MS_GROUND_ALBEDO * tr_view[c] } else { 0.0 };
+            }
+            let xg = add(o, scale(ray, t1));
+            let ng = scale(xg, 1.0 / len(xg).max(1e-9));
+            geoms.push((ray, t0, RayGeom { hit_ground, xg, ng, ds, d_step, tr_start, one_minus_tr, tr_total: tr_view }));
+        }
+        let inv_one_minus_f = [0, 1, 2].map(|c| 1.0 / (1.0 - f_ms[c] / MS_DIRS as f64).max(0.05));
+
+        // Row 0 (EL_MIN_DEG = -22°) stays exact 0 for clean deep-night cutoff.
+        for (i, row) in table.iter_mut().enumerate().skip(1) {
+            let sun = dir(row_elevation(i), 0.0);
+            let mut l2 = [0.0; 3];
+            for (ray, t0, g) in &geoms {
+                let shade = air_shadow(o, *ray, sun);
+                for s in 0..MS_STEPS {
+                    let lo = *t0 + s as f64 * g.ds;
+                    let hi = lo + g.ds;
+                    let mut lit = g.ds;
+                    let mut at = lo + 0.5 * g.ds;
+                    if let Some((sx, sy)) = shade
+                        && sy > lo
+                        && sx < hi
+                    {
+                        let before = (sx - lo).clamp(0.0, g.ds);
+                        let after = (hi - sy).clamp(0.0, g.ds);
+                        lit = before + after;
+                        at = if before >= after { lo + 0.5 * before } else { hi - 0.5 * after };
+                    }
+                    if lit > 0.0 && g.d_step[s] > 0.0 {
+                        let p_lit = add(o, scale(*ray, at));
+                        let sun_depth = air_sun_column(p_lit, sun, base.h);
+                        let lit_frac = lit / g.ds;
+                        for c in 0..3 {
+                            let tr_sun = (-extinct[c] * sun_depth).exp();
+                            l2[c] += g.tr_start[s][c] * g.one_minus_tr[s][c] * omega0[c] * (1.0 / (4.0 * PI)) * lit_frac * tr_sun;
+                        }
+                    }
+                }
+                if g.hit_ground {
+                    let ndl = dot(g.ng, sun);
+                    if ndl > 0.0 {
+                        let sun_depth = air_sun_column(g.xg, sun, base.h);
+                        for c in 0..3 {
+                            let tr_sun = (-extinct[c] * sun_depth).exp();
+                            l2[c] += g.tr_total[c] * (MS_GROUND_ALBEDO / PI) * ndl * tr_sun;
+                        }
+                    }
+                }
+            }
+            for c in 0..3 {
+                row[k][c] = (l2[c] / MS_DIRS as f64) * inv_one_minus_f[c];
+            }
+        }
+    }
+    table
+}
+
+/// Bilinear lookup of Ψ_ms(p, sun) matching `air.wgsl`'s `sky_ms`.
+fn sample_ms(ms: &[[V3; MS_ALTS]], p: V3, sun: V3, shell: f64) -> V3 {
+    let r = len(p);
+    let sin_el = (dot(p, sun) / r.max(1e-9)).clamp(-1.0, 1.0);
+    let el = sin_el.asin();
+    let el_min = EL_MIN_DEG.to_radians();
+    if el <= el_min {
+        return [0.0; 3];
+    }
+    let rf = ((el - el_min) / (std::f64::consts::FRAC_PI_2 - el_min)).clamp(0.0, 1.0) * (ROWS - 1) as f64;
+    let r0 = (rf.floor() as usize).min(ROWS - 1);
+    let r1 = (r0 + 1).min(ROWS - 1);
+    let fr = rf - r0 as f64;
+
+    let u_alt = ((r - 1.0) / (shell - 1.0).max(1e-4)).clamp(0.0, 1.0).sqrt();
+    let af = u_alt * (MS_ALTS - 1) as f64;
+    let a0 = (af.floor() as usize).min(MS_ALTS - 1);
+    let a1 = (a0 + 1).min(MS_ALTS - 1);
+    let fa = af - a0 as f64;
+
+    let mut out = [0.0; 3];
+    for c in 0..3 {
+        let v0 = ms[r0][a0][c] * (1.0 - fa) + ms[r0][a1][c] * fa;
+        let v1 = ms[r1][a0][c] * (1.0 - fa) + ms[r1][a1][c] * fa;
+        out[c] = v0 * (1.0 - fr) + v1 * fr;
+    }
+    out
+}
+
+/// `air_scatter`'s light: single + multiple scattering radiance per unit
+/// sunlight along `ray` from `o` out to the shell.
+fn radiance(a: &Air, o: V3, ray: V3, shell: f64, ms: &[[V3; MS_ALTS]]) -> V3 {
     use std::f64::consts::PI;
     let Some((s0, s1)) = air_sphere(o, ray, shell) else { return [0.0; 3] };
     let t0 = s0.max(0.0);
@@ -194,20 +422,22 @@ fn radiance(a: &Air, o: V3, ray: V3, shell: f64) -> V3 {
         return [0.0; 3];
     }
     let extinct = add(a.beta_r, a.ext_m);
+    let scat_total = add(a.beta_r, a.beta_m);
     let mu = dot(ray, a.sun);
     let phase_r = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
-    let g = 0.76;
-    let phase_m = (1.0 - g * g) / (4.0 * PI * (1.0 + g * g - 2.0 * g * mu).powf(1.5));
+    let phase_m = air_phase_m(mu, a.dust);
     let scatter = add(scale(a.beta_r, phase_r), scale(a.beta_m, phase_m));
     let shade = air_shadow(o, ray, a.sun);
     let ds = (t1 - t0) / STEPS as f64;
-    let mut view_depth = 0.0;
+    let mut tr_view = [1.0; 3];
     let mut light = [0.0; 3];
     for i in 0..STEPS {
         let lo = t0 + i as f64 * ds;
         let hi = lo + ds;
-        let d = air_density(add(o, scale(ray, lo + 0.5 * ds)), a.h) * ds;
-        view_depth += 0.5 * d;
+        let mid = add(o, scale(ray, lo + 0.5 * ds));
+        let d = air_density(mid, a.h) * ds;
+        let tr_step = [0, 1, 2].map(|c| (-extinct[c] * d).exp());
+        let integ = [0, 1, 2].map(|c| step_integral(extinct[c], d, tr_step[c]));
         let mut lit = ds;
         let mut at = lo + 0.5 * ds;
         if let Some((sx, sy)) = shade
@@ -222,12 +452,17 @@ fn radiance(a: &Air, o: V3, ray: V3, shell: f64) -> V3 {
         if lit > 0.0 {
             let p = add(o, scale(ray, at));
             let sun_depth = air_sun_column(p, a.sun, a.h);
-            let w = air_density(p, a.h) * lit;
+            let lit_frac = lit / ds;
             for c in 0..3 {
-                light[c] += (-extinct[c] * (view_depth + sun_depth)).exp() * w * scatter[c];
+                let tr_sun = (-extinct[c] * sun_depth).exp();
+                light[c] += tr_view[c] * tr_sun * lit_frac * integ[c] * scatter[c];
             }
         }
-        view_depth += 0.5 * d;
+        let psi = sample_ms(ms, mid, a.sun, shell);
+        for c in 0..3 {
+            light[c] += tr_view[c] * integ[c] * scat_total[c] * psi[c];
+            tr_view[c] *= tr_step[c];
+        }
     }
     light
 }
@@ -250,44 +485,65 @@ pub fn build(p: &AirParams) -> Vec<Vec4> {
     if p.shell <= 1.0 || p.column <= 0.0 {
         return out;
     }
+    let ms = build_ms(p);
     // Just above the sea, so level rays don't graze the sphere.
     let o = [0.0, 1.0 + 1e-6, 0.0];
     let shell = p.shell as f64;
-    for i in 0..ROWS {
+    // Row 0 (`EL_MIN_DEG`, deep night) stays exact zero so clamping
+    // midnight sun elevations to row 0 leaks zero light on the night side.
+    for i in 1..ROWS {
         let el_s = row_elevation(i);
         let a = air_make(dir(el_s, 0.0), p);
         let row = &mut out[i * STRIDE..(i + 1) * STRIDE];
-        // Irradiance on a level surface: ∫ L cos θ dω over the sky, by the
-        // midpoint rule in elevation and azimuth (dω = cos(el) del daz).
-        let mut e = [0.0; 3];
+        // Directional irradiances over the upper hemisphere:
+        // - e_up: on level ground (∫ L (ω·up) dω)
+        // - e_fwd: on a vertical wall facing the sun's azimuth (+x)
+        // - e_back: on a vertical wall facing away from the sun (-x)
+        let mut e_up = [0.0; 3];
+        let mut e_fwd = [0.0; 3];
+        let mut e_back = [0.0; 3];
         let del = std::f64::consts::FRAC_PI_2 / IRR_EL as f64;
         let daz = std::f64::consts::TAU / IRR_AZ as f64;
         for j in 0..IRR_EL {
             let el = (j as f64 + 0.5) * del;
-            let w = el.sin() * el.cos() * del * daz;
+            let dw = el.cos() * del * daz;
             for k in 0..IRR_AZ {
                 let az = (k as f64 + 0.5) * daz;
-                let l = radiance(&a, o, dir(el, az), shell);
+                let omega = dir(el, az);
+                let l = radiance(&a, o, omega, shell, &ms);
+                let wu = omega[1] * dw;
+                let wx = omega[0] * dw;
                 for c in 0..3 {
-                    e[c] += l[c] * w;
+                    e_up[c] += l[c] * wu;
+                    if wx > 0.0 {
+                        e_fwd[c] += l[c] * wx;
+                    } else {
+                        e_back[c] += l[c] * (-wx);
+                    }
                 }
             }
         }
-        row[0] = Vec4::new(e[0] as f32, e[1] as f32, e[2] as f32, 0.0);
+        row[0] = Vec4::new(e_up[0] as f32, e_up[1] as f32, e_up[2] as f32, 0.0);
+        row[1] = Vec4::new(e_fwd[0] as f32, e_fwd[1] as f32, e_fwd[2] as f32, 0.0);
+        row[2] = Vec4::new(e_back[0] as f32, e_back[1] as f32, e_back[2] as f32, 0.0);
         for (ei, &vel) in VIEW_EL_DEG.iter().enumerate() {
             for (ai, &az) in AZ_DEG.iter().enumerate() {
-                let l = radiance(&a, o, dir(vel.to_radians(), az.to_radians()), shell);
-                row[1 + ei * AZ_DEG.len() + ai] = Vec4::new(l[0] as f32, l[1] as f32, l[2] as f32, 0.0);
+                let l = radiance(&a, o, dir(vel.to_radians(), az.to_radians()), shell, &ms);
+                row[3 + ei * AZ_DEG.len() + ai] = Vec4::new(l[0] as f32, l[1] as f32, l[2] as f32, 0.0);
             }
+        }
+        let ms_base = 3 + VIEW_EL_DEG.len() * AZ_DEG.len();
+        for k in 0..MS_ALTS {
+            let v = ms[i][k];
+            row[ms_base + k] = Vec4::new(v[0] as f32, v[1] as f32, v[2] as f32, 0.0);
         }
     }
     out
 }
 
-/// The table's layout as WGSL, prepended to globe.wgsl
-/// (effects::register_shaders), so the shader never keeps its own copy:
-/// the sizes, and `sky_view_coord`, a view elevation (degrees) as a
-/// fractional index into `VIEW_EL_DEG` (a sum of clamped segments).
+/// The table's layout and shared scattering constants as WGSL, prepended to
+/// `air.wgsl` / `globe.wgsl` / `atmosphere.wgsl` (`effects::register_shaders`),
+/// so the shaders never keep their own copy.
 pub fn wgsl_consts() -> String {
     let segments = VIEW_EL_DEG
         .windows(2)
@@ -296,28 +552,46 @@ pub fn wgsl_consts() -> String {
         .join(" + ");
     format!(
         "const SKY_ROWS: f32 = {ROWS}.0;
-const SKY_SLOTS: f32 = {}.0;
+const SKY_SLOTS: f32 = {SLOTS}.0;
 const SKY_AZ: f32 = {}.0;
 const SKY_EL_MIN: f32 = {:?};
+const SKY_MS_SLOT: f32 = {MS_SLOT}.0;
+const SKY_MS_ALTS: f32 = {MS_ALTS}.0;
+const MIE_G_CORE: f32 = {:?};
+const MIE_G_WIDE: f32 = {:?};
+const MIE_WIDE_CLEAR: f32 = {:?};
+const MIE_WIDE_DUST: f32 = {:?};
+const MIE_WIDE_KNEE: f32 = {:?};
 fn sky_view_coord(d: f32) -> f32 {{
     return {segments};
 }}
 ",
-        1 + VIEW_EL_DEG.len(),
         AZ_DEG.len(),
         EL_MIN_DEG.to_radians() as f32,
+        MIE_G_CORE as f32,
+        MIE_G_WIDE as f32,
+        MIE_WIDE_CLEAR as f32,
+        MIE_WIDE_DUST as f32,
+        MIE_WIDE_KNEE as f32,
     )
 }
 
 /// The table (`build`'s layout) as the shader's texture.
 pub fn image(table: &[Vec4]) -> Image {
     let (na, nv) = (AZ_DEG.len(), VIEW_EL_DEG.len());
-    let mut bytes = Vec::with_capacity(ROWS * (1 + nv) * na * 8);
+    let ms_base = 3 + nv * na;
+    let mut bytes = Vec::with_capacity(ROWS * SLOTS * na * 8);
     for r in 0..ROWS {
         let row = &table[r * STRIDE..(r + 1) * STRIDE];
-        for slot in 0..=nv {
+        for slot in 0..SLOTS {
             for a in 0..na {
-                let v = if slot == 0 { row[0] } else { row[1 + (slot - 1) * na + a] };
+                let v = if slot == 0 {
+                    row[a]
+                } else if slot < MS_SLOT {
+                    row[3 + (slot - 1) * na + a]
+                } else {
+                    row[ms_base + (slot - MS_SLOT)]
+                };
                 for c in [v.x, v.y, v.z, 0.0] {
                     bytes.extend_from_slice(&crate::noisetex::f16_bits(c).to_le_bytes());
                 }
@@ -325,7 +599,7 @@ pub fn image(table: &[Vec4]) -> Image {
         }
     }
     let mut image = Image::new(
-        Extent3d { width: na as u32, height: 1 + nv as u32, depth_or_array_layers: ROWS as u32 },
+        Extent3d { width: na as u32, height: SLOTS as u32, depth_or_array_layers: ROWS as u32 },
         TextureDimension::D3,
         bytes,
         TextureFormat::Rgba16Float,
@@ -392,35 +666,112 @@ mod tests {
         (((deg - EL_MIN_DEG) / (90.0 - EL_MIN_DEG)) * (ROWS - 1) as f64).round() as usize
     }
 
+    fn lum(v: Vec4) -> f64 {
+        0.2126 * v.x as f64 + 0.7152 * v.y as f64 + 0.0722 * v.z as f64
+    }
+
+    /// Physical direct horizontal irradiance at sun elevation `deg` (unit TOA sun).
+    fn direct_horiz(p: &AirParams, deg: f64) -> Vec4 {
+        let el = deg.to_radians();
+        if el <= 0.0 {
+            return Vec4::ZERO;
+        }
+        let a = air_make(dir(el, 0.0), p);
+        let ext = add(a.beta_r, a.ext_m);
+        let col = air_sun_column([0.0, 1.0, 0.0], a.sun, a.h);
+        let sin_el = el.sin();
+        Vec4::new(
+            ((-ext[0] * col).exp() * sin_el) as f32,
+            ((-ext[1] * col).exp() * sin_el) as f32,
+            ((-ext[2] * col).exp() * sin_el) as f32,
+            0.0,
+        )
+    }
+
     #[test]
     fn noon_sky_is_blue_and_a_fraction_of_the_sun() {
         let t = build(&earth());
         let e = t[row_of(90.0) * STRIDE];
-        // Clear-sky diffuse light on Earth is roughly a tenth of the direct
-        // beam; the shown air is a stretched copy, so allow a wide range.
         assert!(e.z > e.y && e.y > e.x, "blue sky: {e:?}");
-        assert!(e.z > 0.03 && e.z < 0.5, "irradiance {e:?}");
+        assert!(e.z > 0.05 && e.z < 0.6, "irradiance {e:?}");
     }
 
+    /// On a clear Earth-like day at mid sun (30°–45°), multiple scattering
+    /// brings diffuse sky irradiance into Earth's 10–20 % share of global
+    /// horizontal irradiance (direct + diffuse).
+    #[test]
+    fn clear_sky_diffuse_fraction_matches_earth() {
+        let p = earth();
+        let t = build(&p);
+        for deg in [15.0, 30.0, 45.0, 60.0, 90.0] {
+            let diff = t[row_of(deg) * STRIDE];
+            let direct = direct_horiz(&p, deg);
+            let frac = lum(diff) / (lum(diff) + lum(direct));
+            println!("clear Earth {deg:4.0} deg: diffuse={:.1}%  E_sky=({:.3},{:.3},{:.3})  E_dir=({:.3},{:.3},{:.3})", 100.0 * frac, diff.x, diff.y, diff.z, direct.x, direct.y, direct.z);
+            if (30.0..=45.0).contains(&deg) {
+                assert!(
+                    (0.10..=0.22).contains(&frac),
+                    "at {deg}°: diffuse fraction {:.1}% (diff={diff:?}, dir={direct:?})",
+                    100.0 * frac
+                );
+            }
+        }
+    }
+
+    /// Thicker air or higher dust raises the diffuse share monotonically
+    /// (energy shifts from direct beam into diffuse multiple scattering).
+    #[test]
+    fn diffuse_share_rises_with_pressure_and_dust() {
+        let share = |p: &AirParams, deg: f64| {
+            let t = build(p);
+            let diff = t[row_of(deg) * STRIDE];
+            let direct = direct_horiz(p, deg);
+            lum(diff) / (lum(diff) + lum(direct))
+        };
+        let clear = earth();
+        let mut thick = earth();
+        thick.column = 1.8;
+        let mut dusty = earth();
+        dusty.dust = 0.5;
+        let mut storm = earth();
+        storm.dust = 1.5;
+
+        let s_clear = share(&clear, 35.0);
+        let s_thick = share(&thick, 35.0);
+        let s_dusty = share(&dusty, 35.0);
+        let s_storm = share(&storm, 35.0);
+        println!("35 deg diffuse share: clear={:.1}% thick(2x)={:.1}% dusty(0.5)={:.1}% storm(1.5)={:.1}%", 100.0 * s_clear, 100.0 * s_thick, 100.0 * s_dusty, 100.0 * s_storm);
+        assert!(s_thick > s_clear, "thick {s_thick:.3} <= clear {s_clear:.3}");
+        assert!(s_dusty > s_clear, "dusty {s_dusty:.3} <= clear {s_clear:.3}");
+        assert!(s_storm > s_dusty, "storm {s_storm:.3} <= dusty {s_dusty:.3}");
+    }
+
+    /// Multiple scattering never leaks light at deep night (row 0 = -22°).
     #[test]
     fn deep_night_is_dark_and_twilight_is_not() {
         let t = build(&earth());
         let night = t[0];
         let dusk = t[row_of(-3.0) * STRIDE];
         let noon = t[row_of(90.0) * STRIDE];
-        // The shown air is stretched (scale height ~7× Earth's), so its top
-        // stays sunlit a little longer than real twilight.
-        assert!(night.z < 1e-2 * noon.z, "night {night:?} noon {noon:?}");
-        assert!(dusk.z > night.z * 10.0 && dusk.z < noon.z, "dusk {dusk:?}");
+        assert_eq!(night, Vec4::ZERO, "zero night irradiance leakage: {night:?}");
+        let ms_base = 3 + VIEW_EL_DEG.len() * AZ_DEG.len();
+        for k in 0..MS_ALTS {
+            assert_eq!(t[ms_base + k], Vec4::ZERO, "zero night MS leakage at alt {k}");
+        }
+        assert!(dusk.z > 1e-4 && dusk.z < noon.z, "dusk {dusk:?} noon {noon:?}");
     }
 
     #[test]
     fn low_sun_horizon_is_warmer_toward_the_sun() {
         let t = build(&earth());
         let r = row_of(2.0) * STRIDE;
-        let toward = t[r + 1];
-        let away = t[r + 1 + 2];
+        let toward = t[r + 3];
+        let away = t[r + 3 + 2];
         assert!(toward.x / toward.z > away.x / away.z, "toward {toward:?} away {away:?}");
+        // Sun-facing vertical wall gets more irradiance than anti-sun wall at low sun.
+        let e_fwd = t[r + 1];
+        let e_back = t[r + 2];
+        assert!(lum(e_fwd) > lum(e_back), "fwd {e_fwd:?} back {e_back:?}");
     }
 
     /// The shader's view of the layout carries this
@@ -429,7 +780,9 @@ mod tests {
     fn wgsl_consts_match() {
         let c = wgsl_consts();
         assert!(c.contains(&format!("SKY_ROWS: f32 = {ROWS}.0;")));
-        assert!(c.contains(&format!("SKY_SLOTS: f32 = {}.0;", 1 + VIEW_EL_DEG.len())));
+        assert!(c.contains(&format!("SKY_SLOTS: f32 = {SLOTS}.0;")));
+        assert!(c.contains(&format!("SKY_MS_SLOT: f32 = {MS_SLOT}.0;")));
+        assert!(c.contains(&format!("SKY_MS_ALTS: f32 = {MS_ALTS}.0;")));
         assert_eq!(c.matches("clamp((d").count(), VIEW_EL_DEG.len() - 1);
     }
 
