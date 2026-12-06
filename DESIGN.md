@@ -2510,6 +2510,29 @@ renumbered or deleted.
     starting by an origin rate rather than a seeded biosphere, and the
     oxygen rise from stocks of reductants. Seven phases; open questions
     for the owner at the end. Not started.
+35. **Softer light: diffusion and lighter shadows** (owner, 2026-12-05:
+    "the light still feels too harsh, we need some diffusion, I think the
+    shadows are too dark"). From the physics, not a brighter flat ambient:
+    - *Ground bounce from the sun:* today the bounce under
+      `brdf_hemisphere` is scaled by the fixed night ambient (0.025), so a
+      slope turned from the sun gets almost nothing back from the sunlit
+      ground around it. Scale the bounce by the sunlight on level ground
+      times the regional albedo (bright deserts, snow and cloud-free sand
+      fill shadows strongly; forest and sea weakly).
+    - *Skylight with multiple scattering:* `skylut.rs` and `air.wgsl` are
+      single scattering, which under-counts the sky's light on the ground
+      (most in thick or dusty air). Add a multiple-scattering term (e.g. a
+      small precomputed multiple-scattering table, Hillaire 2020) so the
+      sky fill matches clear-sky ratios (diffuse about 10–20 % of global
+      light at mid sun on Earth, more in haze).
+    - *Haze and dust from the sim* raise the diffuse share and soften the
+      sun (wider sun aureole, softer terminator), as the air already holds
+      them.
+    - Check against Earth: shadowed-to-lit ratios on photographs of clear
+      and hazy days; the bench's `land-38km`, `dusk-land-lowest` and
+      `forest-lowest` views by eye; frame cost under the bench hold.
+    Pairs with light-weather-water phase 1 (terrain shadows, alpenglow):
+    once cast shadows exist, this fill is what lights them.
 
 ### Open decisions (for the owner)
 
