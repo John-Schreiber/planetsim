@@ -24,7 +24,7 @@ const NOISE_WGSL: &str = include_str!("../../assets/shaders/noise.wgsl");
 /// The air's scattering, shared by the sky and the ground's haze.
 const AIR_WGSL: &str = include_str!("../../assets/shaders/air.wgsl");
 /// The shared lighting model (docs/globe-surface-texture.md §4).
-const BRDF_WGSL: &str = include_str!("../../assets/shaders/brdf.wgsl");
+pub(crate) const BRDF_WGSL: &str = include_str!("../../assets/shaders/brdf.wgsl");
 
 /// globe.wgsl with the shared sources it uses prepended, as registered.
 /// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
@@ -74,6 +74,10 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
         bevy::shader::Shader::from_wesl(globe_vertex_wesl(), "shaders/globe_vertex.wesl"),
     );
     let _ = shaders.insert(&ATMOSPHERE_SHADER, bevy::shader::Shader::from_wgsl(atmosphere_wgsl(), "shaders/atmosphere.wgsl"));
+    let _ = shaders.insert(
+        &crate::render::moon::MOON_SHADER,
+        bevy::shader::Shader::from_wgsl(crate::render::moon::moon_wgsl(), "shaders/moon.wgsl"),
+    );
 }
 
 #[cfg(test)]
@@ -384,6 +388,71 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         let src = super::atmosphere_wgsl();
         assert_eq!(src.matches("const AIR_SUN:").count(), 1);
         validate("atmosphere.wgsl", &src);
+    }
+
+    #[test]
+    fn moon_shader_validates() {
+        let src = crate::render::moon::moon_wgsl();
+        assert_eq!(src.matches("fn brdf_opposition(").count(), 1, "moon.wgsl must use brdf.wgsl's single brdf_opposition");
+        validate("moon.wgsl", &src);
+    }
+
+    #[test]
+    fn moon_uniform_matches_wgsl_layout() {
+        use bevy::render::render_resource::encase::UniformBuffer;
+
+        let module = validate("moon.wgsl", &crate::render::moon::moon_wgsl());
+        let (members, span) = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match (&ty.name, &ty.inner) {
+                (Some(name), naga::TypeInner::Struct { members, span }) if name == "Moon" => Some((members, *span)),
+                _ => None,
+            })
+            .expect("struct Moon in moon.wgsl");
+
+        assert_eq!(
+            span as usize,
+            std::mem::size_of::<crate::render::moon::MoonUniform>(),
+            "WGSL struct Moon span differs from Rust MoonUniform size",
+        );
+        assert_eq!(
+            span as u64,
+            crate::render::moon::MoonUniform::SHADER_SIZE.get(),
+            "WGSL struct Moon span differs from ShaderSize",
+        );
+
+        let sentinel = crate::render::moon::MoonUniform {
+            sun: Vec4::splat(1.0),
+            camera: Vec4::splat(2.0),
+            center: Vec4::splat(3.0),
+            basis_x: Vec4::splat(4.0),
+            basis_y: Vec4::splat(5.0),
+            basis_z: Vec4::splat(6.0),
+            earthshine: Vec4::splat(7.0),
+            planet_dir: Vec4::splat(8.0),
+        };
+        let mut buf = UniformBuffer::new(Vec::<u8>::new());
+        buf.write(&sentinel).expect("encode MoonUniform");
+        let bytes = buf.into_inner();
+        assert_eq!(bytes.len(), span as usize, "encoded UniformBuffer size differs from WGSL struct Moon");
+
+        let expected: &[(&str, [u8; 4])] = &[
+            ("sun", 1.0f32.to_le_bytes()),
+            ("camera", 2.0f32.to_le_bytes()),
+            ("center", 3.0f32.to_le_bytes()),
+            ("basis_x", 4.0f32.to_le_bytes()),
+            ("basis_y", 5.0f32.to_le_bytes()),
+            ("basis_z", 6.0f32.to_le_bytes()),
+            ("earthshine", 7.0f32.to_le_bytes()),
+            ("planet_dir", 8.0f32.to_le_bytes()),
+        ];
+        assert_eq!(members.len(), expected.len(), "MoonUniform field count mismatch");
+        for (m, &(name, tag)) in members.iter().zip(expected) {
+            assert_eq!(m.name.as_deref(), Some(name), "field name mismatch");
+            let off = m.offset as usize;
+            assert_eq!(&bytes[off..off + 4], &tag, "field {name} at offset {off} mismatch");
+        }
     }
 
     /// The sky table's layout and Mie constants come from `skylut` only:

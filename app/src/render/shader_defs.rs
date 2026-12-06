@@ -182,3 +182,20 @@ pub(crate) fn globe_vertex_header() -> String {
         vertex_output_wgsl(),
     )
 }
+
+/// Shared `struct Moon` matching `moon::MoonUniform` field-for-field.
+pub(crate) fn moon_struct_wgsl() -> String {
+    "\
+struct Moon {
+    sun: vec4<f32>,
+    camera: vec4<f32>,
+    center: vec4<f32>,
+    basis_x: vec4<f32>,
+    basis_y: vec4<f32>,
+    basis_z: vec4<f32>,
+    earthshine: vec4<f32>,
+    planet_dir: vec4<f32>,
+};
+"
+    .to_string()
+}
