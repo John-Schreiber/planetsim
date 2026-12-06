@@ -15,7 +15,7 @@ fn branch(hidden: u64) -> World {
 /// minute), so outside release builds it runs only when one of these differs
 /// from HEAD.
 const PLATE_FILES: &[&str] = &[
-    "src/tectonics.rs",
+    "src/tectonics",
     "src/world",
     "../sim-core/src/mesh.rs",
     "../sim-core/src/dmath.rs",
