@@ -12,6 +12,7 @@ pub mod chronicle;
 pub mod climate;
 pub mod climate_grid;
 pub mod coast;
+pub mod detail;
 pub mod dmath;
 pub mod encyclopedia;
 pub mod erosion;
