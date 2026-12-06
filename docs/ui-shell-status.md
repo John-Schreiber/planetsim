@@ -1,6 +1,10 @@
 # UI shell: status (branch `ui-shell`, planetsim-6e)
 
-> **Now (2026-12-05):** Partly done: steps 1–6 are in master. The leftovers are the feature queue's item 2. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-05):** Partly done: steps 1–6 are in master; the
+> leftovers' first five (status line, PLANET table and FORECAST sparklines,
+> window sizes and the show/hide list, pinned windows, knob drag and the
+> registry) are on branch `ui-leftovers` (section 7). What is left is under
+> "Open". See the [roadmap](roadmap.md) for order and open decisions.
 
 Work list from planetsim-43, 2026-12-05, in order:
 
@@ -104,6 +108,68 @@ PLACE (when a place is inspected) sits on top of the right column, and
 LIFE below it holds two tabs, biosphere and events, so EVENTS no longer
 disappears when a place is inspected.
 
+### 7. Leftovers (branch `ui-leftovers`, 2026-12-05)
+
+Worklog: `worklogs/2026-12-05-ui-leftovers.md`.
+
+- **Status line** (`status.rs`, `status_line` in `app/assets/layout.toml`):
+  a thin bar along the bottom edge. Left: the place under the pointer,
+  its latitude, longitude and height above or depth below the sea (from
+  the shown globe, so it follows the pointer at once), then the cell's
+  climate, ground and life count from the sim thread (`Command::Hover`,
+  `inspect::describe_brief`), dim while they are for the cell just left.
+  Right: a hint for what the pointer is over. On the globe: click,
+  right-click with the tool's price, drag, scroll. On a control: its
+  `status::Hint` (title bars, value cells, the grip, the forecast, the
+  registry groups). The telemetry strip now sits above the bottom bars.
+- **PLANET** is a table: three columns (climate, surface, interior) of
+  label and value, numbers right-aligned (`ui::planet_table`).
+- **FORECAST** starts as one sparkline per vital sign with its value
+  and the median ahead; a click opens the fans and another click closes
+  them (`forecast_fans` in `layout.toml`). `fan.rs` draws both from the
+  same curves.
+- **Window sizes**: KNOBS and LIFE have a grip in the bottom-right
+  corner. Drag to size; double-click it for the window's own size. The
+  size is kept with the place in `saves/windows.txt` (an optional
+  `W H` after the place). A sized window clips, and its `WinBody` takes
+  the height and scrolls with the wheel. While it is being sized it keeps
+  its place and the others make room.
+- **Window → show/hide list**: every named window (`Win::listed`), shown
+  or hidden; a click switches it, by its toggle or by shutting it
+  (`"@windows"` in `menus.toml`). The menu stays open so several can be
+  switched.
+- **Pinned windows stay shown on their key** (`windows::keeps_shown`):
+  K, H, F3 don't hide a pinned window, and Tab cycles a pinned tree
+  between rows and clades. × still closes it and unpins it.
+- **Knobs panel**: drag a value left or right to change it (24 px a
+  nudge, Shift ten times finer), or click it and type. Below the nudged
+  knobs, the whole registry by group (each `sim::knobs::Category`, then
+  the innovations), folded until clicked; names carry the knob's doc, key
+  and range as a tip. While a group is open, frames carry every knob's
+  value. `PLANETSIM_MENU=knobs-registry` opens it with a group unfolded.
+- **Smaller fixes**: notices take the theme's colours (they had a copy);
+  × on the tree closes it at once (it used to step rows → clades), and
+  Shift+Tab does too; `PLANETSIM_DEMO=ui` shoots the panels.
+
+## Open
+
+- **In-game rebinding** and a **settings screen** for the camera feel
+  (decision 3): the key table is the base.
+- **A command palette** (owner decision U2): could read `menus()`.
+- **Scenario thumbnails** in the scenario menu.
+- **DESIGN 19's rest**: the UI-scale setting, images sized in real
+  pixels, the companion window.
+- **Resizing more windows**: the field guide, the scenario menu and the
+  tree have long or drawn content and need their insides to follow a
+  size (the guide's body has its own `max_height`, the tree is a raster
+  of fixed size). Only KNOBS and LIFE are resizable now.
+- **Status line extras**: the latest notice on the status line (notices
+  stay under the menu bar, decision 28); hints for the brush ring's size
+  and for what a drag on the globe does close up (mouselook).
+- Nothing here has been tried by hand: the demo shots show the status
+  line, the table, the sparklines and fans, the window list, a sized
+  window and the registry; dragging values and grips is untested by hand.
+
 ## Decisions for review
 
 Each: the choice, why, how to reverse it.
@@ -176,19 +242,19 @@ Each: the choice, why, how to reverse it.
 19. **Typed values, no drag on the value.** Click a value, type a number
     with or without a unit, Enter. The text goes to the sim thread's
     `Params::set_knob_text` (the scenario files' parsing), and a bad value
-    comes back as a notice. Dragging to change a value is not built.
+    comes back as a notice. Dragging to change a value is not built. *(Built on `ui-leftovers`, 44.)*
 20. **Registry knobs** (the rest of `sim::knobs`, by group) are not in the
-    panel or menu yet; a knob is shown when it has a nudge row.
+    panel or menu yet; a knob is shown when it has a nudge row. *(In the panel on `ui-leftovers`, by group; not in the Knobs menu.)*
 21. **Opaque panels** (the review's default for owner decision 5), as the
     theme setting `panel_alpha = 1.0` in `app/assets/theme.toml`; 0.86 was
     the old look. Reverse: that value.
 22. **× on always-shown panels shuts them** for the session (not
     remembered between runs); Window → show closed panels brings them all
-    back. No per-panel show/hide list in the Window menu yet.
+    back. No per-panel show/hide list in the Window menu yet. *(Built on `ui-leftovers`, 41.)*
 23. **Pin only changes placement order** (pinned windows go right after
     the bars). The review also had pinned windows stay shown when their
-    key is pressed; not built.
-24. **No resizing yet.** Long windows still scroll with the wheel.
+    key is pressed; not built. *(Built on `ui-leftovers`, 43.)*
+24. **No resizing yet.** Long windows still scroll with the wheel. *(KNOBS and LIFE on `ui-leftovers`, 39.)*
 25. **Chrome labels are text** (− / + / pin / ×), not icons.
 26. **No help bar** (the review's default for owner decision 3): the
     menus and the H key sheet show the keys, and nothing about keys is on
@@ -198,14 +264,16 @@ Each: the choice, why, how to reverse it.
     open, like the field guide); H, × or the Help menu close it.
 28. **No status line yet** (review step 6): what's under the cursor would
     need a place description each frame from the sim thread. Notices stay
-    under the menu bar; clicking a place shows it in PLACE.
+    under the menu bar; clicking a place shows it in PLACE. *(Built on
+    `ui-leftovers`: the sim describes a place when the pointer's cell
+    changes, not each frame; 34–36.)*
 29. **The milestone strip shows the count and the latest milestones
     first**; odds and "?"s are seen on hover (or on a wide screen).
 30. **Telemetry strip at the bottom** (the review's default for owner
     decision 4), as the setting `telemetry_strip = true` in
     `app/assets/layout.toml`; `false` is the old left column. The strip
     holds the panels as they are: PLANET is not yet a compact table and
-    FORECAST not yet sparklines that open into fans.
+    FORECAST not yet sparklines that open into fans. *(Both on `ui-leftovers`, 37–38.)*
 31. **The tool palette moves to the left column** (top), FILES under it,
     KNOBS after (decision 17 waited for this).
 32. **The legend and altimeter roll up** to their titles when crowded,
@@ -215,6 +283,48 @@ Each: the choice, why, how to reverse it.
     were always shown before, except while inspecting; now they're one
     click away, and big ones still come as notices.
 
+34. **The status line shows facts from the sim thread, dimmed while
+    stale.** The sim answers between steps (a step can take hundreds of
+    ms), so on a turning globe the facts lag the pointer; position and
+    height are read on the render side and never lag. Reverse:
+    `status::show` (drop the facts, or show them only when fresh).
+35. **The status line asks the sim at most every 60 ms** and only when
+    the cell changes (`ASK_EVERY_S`).
+36. **Notices stay under the menu bar**, not on the status line (as 28).
+37. **PLANET's table drops "view" into two cells** (altitude, relief ×)
+    and splits carbon into outgassing and weathering; three groups of five
+    or six. Reverse: `ui::planet_table`.
+38. **FORECAST starts on the sparklines** (`forecast_fans = false`): the
+    strip is shorter, and the fans are a click away. Reverse: `true`.
+39. **Only KNOBS and LIFE are resizable** (see Open). The grip is a
+    corner drawn as two borders, not a glyph (decision 25's reason).
+    A window's size is forgotten with its place (double-click on the
+    title, or Window → reset window layout); double-clicking the grip
+    forgets only the size.
+40. **The KNOBS body is at most 60 % of the screen's height** unless
+    sized, and scrolls: with a registry group open it would otherwise be
+    rolled up for want of room.
+41. **The show/hide list lists only named windows**: not the bars, the
+    notices, the field guide (opened by links), PLACE (shown with an
+    inspected place) or the dialogs. Names are the titles in lower case
+    (the key sheet is "keys").
+42. **× presses a window's toggle with Shift**, which the tree reads as
+    "off" (Tab alone steps rows → clades → off). Shift+Tab also closes
+    the tree; the key table's label says so.
+43. **Esc still closes a pinned scenario menu or PLACE**: pinning keeps a
+    window on its *toggle* key only, as the review says.
+44. **Drag steps**: 24 px a nudge; registry knobs without a nudge row
+    step ×1.1 when positive and bounded below by zero, else a hundredth
+    of their range (5 % of the value for an open range). Shift is ten
+    times finer. A drag sends every new value to the sim at once (no
+    "release to apply"). Reverse: `DRAG_PX`, `default_nudge`.
+45. **Knob values show three significant digits** (`24.0 h`, not
+    `24.00 h`), and e-notation below 0.001, so every value typed back
+    lands within half a percent (a test checks every registry knob).
+46. **The registry includes the generation and numerics knobs** (their
+    own groups): generation knobs only act on a new world, numerics trade
+    accuracy for speed. Reverse: drop them in `knobpanel::groups`.
+
 ## Checks
 
 - `cargo test -p app --features dev` (24 tests), lint with no new warnings,
@@ -223,3 +333,7 @@ Each: the choice, why, how to reverse it.
 - Menu bar: a 2400×1350 demo shot with `PLANETSIM_MENU=knobs` shows the
   bar over the time bar and the open Knobs menu over the milestones.
   Clicking items has not been tried by hand.
+- `ui-leftovers`: `cargo test -p app --features dev` (33 tests: new ones
+  for the status line's place text, knob drags, and the registry typing
+  back), `cargo ftest`, lint with no new warnings, `PLANETSIM_DEMO=ui`
+  shots (in the worklog).
