@@ -368,6 +368,40 @@ impl Default for EvolutionParams {
     }
 }
 
+/// Liquid-water boiling point (°C) at atmospheric pressure `pressure_bar`
+/// (bar), from the Clausius–Clapeyron relation anchored at 100 °C at
+/// 1.01325 bar and passing through the triple point (0.01 °C at
+/// 0.00611657 bar), capped at the critical point (220.64 bar). Below the
+/// triple point it drops smoothly below 0 °C (brine stability) and falls
+/// below `t_min_c` near 1 mbar; zero or negative pressure returns −273.15 °C.
+pub fn boiling_point_c(pressure_bar: f64) -> f64 {
+    if pressure_bar <= 0.0 {
+        return -273.15;
+    }
+    // Physical constants of H2O (not knobs): standard boiling point and
+    // mean ΔH_vap / R across 0–100 °C matching the triple point.
+    const P_ATM_BAR: f64 = 1.01325;
+    const T_BOIL_K: f64 = 373.15;
+    const DH_OVER_R_K: f64 = 5209.0;
+    const P_CRIT_BAR: f64 = 220.64;
+    const T_CRIT_C: f64 = 373.95;
+    let p = pressure_bar.min(P_CRIT_BAR);
+    let inv_t = 1.0 / T_BOIL_K - (p / P_ATM_BAR).ln_d() / DH_OVER_R_K;
+    if inv_t <= 0.0 {
+        return T_CRIT_C;
+    }
+    (1.0 / inv_t - 273.15).clamp(-273.15, T_CRIT_C)
+}
+
+impl EvolutionParams {
+    /// Upper thermal limit for liquid-water life (°C) at `pressure_bar`:
+    /// capped at both the biochemical ceiling (`t_max_c`) and water's
+    /// boiling point at the surface pressure.
+    pub fn max_temp_c(&self, pressure_bar: f64) -> f64 {
+        self.t_max_c.min(boiling_point_c(pressure_bar))
+    }
+}
+
 // ------------------------------------------------------------ innovations
 
 pub use crate::traits::{Mask, TraitSpec, bit};
@@ -673,6 +707,7 @@ pub struct Environment<'a> {
     pub plate_omega: &'a [V3],
     pub ice_temp_c: f64,
     pub o2_bar: f64,
+    pub surface_pressure_bar: f64,
     pub radius_m: f64,
 }
 
@@ -882,15 +917,17 @@ impl Evolution {
             }
             self.discovered |= innov;
             // Start at capacity alone; competition settles the rest.
+            let t_max = p.max_temp_c(env.surface_pressure_bar);
             let food = [1.0, 0.5];
             for r in 0..self.mesh.len() {
                 let fold = self.fold(p, &l);
-                l.pop[r] = capacity(p, &l, &fold, &self.env[r], env.o2_bar, food, [0.0; 2], Local::default()) as f32;
+                l.pop[r] = capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, food, [0.0; 2], Local::default()) as f32;
             }
             self.lineages.push(l);
         }
+        let t_max = p.max_temp_c(env.surface_pressure_bar);
         for _ in 0..10 {
-            self.ecology(p, 0.5, env.o2_bar);
+            self.ecology(p, 0.5, env.o2_bar, t_max);
         }
         // A starting biosphere arrives with its milestones already behind it.
         if let Some(first) = self.lineages.first() {
@@ -1240,16 +1277,17 @@ impl Evolution {
     pub fn step(&mut self, p: &EvolutionParams, env: &Environment, dt_yr: f64) -> f64 {
         let dt = dt_yr / 1e6;
         self.time_myr += dt;
+        let t_max = p.max_temp_c(env.surface_pressure_bar);
         self.update_env(env);
         self.ride_plates(env, dt_yr);
         self.disperse(p, dt);
-        let stats = self.ecology(p, dt, env.o2_bar);
-        self.innovate(p, dt, env.o2_bar, &stats);
-        self.lose(p, dt, env.o2_bar, &stats);
+        let stats = self.ecology(p, dt, env.o2_bar, t_max);
+        self.innovate(p, dt, env.o2_bar, t_max, &stats);
+        self.lose(p, dt, env.o2_bar, t_max, &stats);
         self.transfer(p, dt);
-        self.split_ranges(p);
-        self.bud(p, dt);
-        self.adapt(p, dt, &stats);
+        self.split_ranges(p, t_max);
+        self.bud(p, dt, t_max);
+        self.adapt(p, dt, t_max, &stats);
         // Body size follows the body plan, however it was gained or lost
         // (founding, transfer, loss): many cells are at least a speck, a
         // single cell stays microscopic.
@@ -1464,7 +1502,7 @@ impl Evolution {
     }
 
     /// Growth and competition. Returns per-lineage pressure statistics.
-    fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64) -> Vec<Pressures> {
+    fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64) -> Vec<Pressures> {
         let n = self.mesh.len();
         let count = self.lineages.len();
         // Each region lists its lineages in index order, on its own, in
@@ -1523,7 +1561,7 @@ impl Evolution {
                 let local = Local { wood: wood[r], undecayed: undecayed[r], fire: fire.get(r).copied().unwrap_or(0.0) };
                 let k: Vec<f64> = list
                     .iter()
-                    .map(|&li| capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, prod, het, local))
+                    .map(|&li| capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, t_max, prod, het, local))
                     .collect();
                 list.iter()
                     .enumerate()
@@ -1593,7 +1631,7 @@ impl Evolution {
 
     /// Pressure-driven innovations: each founds a new lineage where the
     /// pressure is felt, with an adaptive-radiation boost.
-    fn innovate(&mut self, p: &EvolutionParams, dt: f64, o2: f64, stats: &[Pressures]) {
+    fn innovate(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64, stats: &[Pressures]) {
         let count = self.lineages.len();
         let o2_ratio = (o2 / 0.21).min(1.0);
         for li in 0..count {
@@ -1634,7 +1672,7 @@ impl Evolution {
                     break;
                 }
             }
-            self.found_with(p, li, pick);
+            self.found_with(p, li, pick, t_max);
         }
     }
 
@@ -1643,7 +1681,7 @@ impl Evolution {
     /// kept, as are traits that set the energy source (losing them would
     /// leave the lineage with no way to live). Losing a habitat shift goes
     /// back (desiccation tolerance lost: a return to the sea).
-    fn lose(&mut self, p: &EvolutionParams, dt: f64, o2: f64, stats: &[Pressures]) {
+    fn lose(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64, stats: &[Pressures]) {
         // Lineages founded by `innovate` this step have no stats yet.
         let count = stats.len().min(self.lineages.len());
         let o2_ratio = (o2 / 0.21).min(1.0);
@@ -1693,13 +1731,13 @@ impl Evolution {
                     break;
                 }
             }
-            self.found_without(p, li, pick);
+            self.found_without(p, li, pick, t_max);
         }
     }
 
     /// A daughter lineage that has lost innovation `k`, undoing what gaining
     /// it did.
-    fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize) {
+    fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize, t_max: f64) {
         let gain = self.spec(k).gain;
         // A lineage returning to the sea starts where land meets water.
         let back = gain.habitat.is_some();
@@ -1712,7 +1750,7 @@ impl Evolution {
             self.random_occupied(li, p.occupancy)
         };
         let Some(region) = region else { return };
-        let mut d = self.daughter(p, li, region, 0.3);
+        let mut d = self.daughter(p, li, region, 0.3, t_max);
         d.innov &= !bit(k);
         d.radiation = 0.5;
         if back {
@@ -1748,7 +1786,7 @@ impl Evolution {
     }
 
     /// A daughter lineage carrying innovation `k`.
-    fn found_with(&mut self, p: &EvolutionParams, li: usize, k: usize) {
+    fn found_with(&mut self, p: &EvolutionParams, li: usize, k: usize, t_max: f64) {
         let (gain, founds) = (self.spec(k).gain, self.spec(k).founds);
         // Land founders start on the most coastal occupied region.
         let region = if gain.at_coast {
@@ -1772,7 +1810,7 @@ impl Evolution {
         let view = self.view_of(&self.lineages[li]).gained(k, &gain).founding_on(self.spec(k));
         let genus = self.found_taxa(p, founds, parent, &view, Some(k));
         let founded = self.taxa[self.taxon_at(genus, founds) as usize].name.clone();
-        let mut d = self.daughter_in(p, li, region, 0.3, Some((genus, k)));
+        let mut d = self.daughter_in(p, li, region, 0.3, Some((genus, k)), t_max);
         d.innov |= bit(k);
         if k == MULTICELLULAR {
             d.size = d.size.max(MULTICELL_MIN_LOG_KG);
@@ -1822,8 +1860,8 @@ impl Evolution {
 
     /// A new lineage budded from `li` in `region`, taking `share` of the
     /// population there, with drifted traits.
-    fn daughter(&mut self, p: &EvolutionParams, li: usize, region: usize, share: f32) -> Lineage {
-        self.daughter_in(p, li, region, share, None)
+    fn daughter(&mut self, p: &EvolutionParams, li: usize, region: usize, share: f32, t_max: f64) -> Lineage {
+        self.daughter_in(p, li, region, share, None, t_max)
     }
 
     /// As `daughter`; `founding` is the genus and innovation of a daughter
@@ -1837,6 +1875,7 @@ impl Evolution {
         region: usize,
         share: f32,
         founding: Option<(u32, usize)>,
+        t_max: f64,
     ) -> Lineage {
         let parent_genus = self.lineages[li].genus;
         let parent_node = self.lineages[li].node;
@@ -1852,7 +1891,8 @@ impl Evolution {
         d.node = node;
         d.radiation = 0.0;
         // Peripheral populations start adapted to where they split off.
-        d.t_opt = (0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0]).clamp(p.t_min_c, p.t_max_c);
+        let t_hi = t_max.max(p.t_min_c);
+        d.t_opt = (0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0]).clamp(p.t_min_c, t_hi);
         d.t_tol = (d.t_tol * (p.mutation_trait * g[1]).exp_d()).clamp(2.0, 40.0);
         d.water_need = (d.water_need * (p.mutation_trait * g[2]).exp_d()).clamp(0.1, 5.0);
         d.dispersal = (d.dispersal * (p.mutation_trait * g[3]).exp_d()).clamp(0.05, 20.0);
@@ -2002,7 +2042,7 @@ impl Evolution {
 
     /// Allopatric speciation: a range broken into separate pieces becomes
     /// separate lineages.
-    fn split_ranges(&mut self, p: &EvolutionParams) {
+    fn split_ranges(&mut self, p: &EvolutionParams, t_max: f64) {
         let n = self.mesh.len();
         let count = self.lineages.len();
         let mut comp = vec![u32::MAX; n];
@@ -2044,7 +2084,7 @@ impl Evolution {
                 if mass < p.split_min_share * total || self.lineages.len() >= p.max_lineages as usize {
                     continue;
                 }
-                let mut d = self.daughter(p, li, cells[0], 1.0);
+                let mut d = self.daughter(p, li, cells[0], 1.0, t_max);
                 // `daughter` already moved cells[0]; take the rest of the piece.
                 for &r in &cells {
                     d.pop[r] += self.lineages[li].pop[r];
@@ -2052,14 +2092,14 @@ impl Evolution {
                 }
                 // Isolated populations drift from where they are, not toward it.
                 d.t_opt = (self.lineages[li].t_opt + p.mutation_temp_k * 0.5 * gaussian(&mut self.rng))
-                    .clamp(p.t_min_c, p.t_max_c);
+                    .clamp(p.t_min_c, t_max.max(p.t_min_c));
                 self.lineages.push(d);
             }
         }
     }
 
     /// Background (peripatric) speciation, faster during radiations.
-    fn bud(&mut self, p: &EvolutionParams, dt: f64) {
+    fn bud(&mut self, p: &EvolutionParams, dt: f64, t_max: f64) {
         let count = self.lineages.len();
         for li in 0..count {
             let room = 1.0 - self.lineages.len() as f64 / p.max_lineages.max(1) as f64;
@@ -2076,17 +2116,18 @@ impl Evolution {
                 continue;
             }
             let Some(r) = self.random_occupied(li, p.occupancy) else { continue };
-            let d = self.daughter(p, li, r, 0.5);
+            let d = self.daughter(p, li, r, 0.5, t_max);
             self.lineages.push(d);
         }
     }
 
-    fn adapt(&mut self, p: &EvolutionParams, dt: f64, stats: &[Pressures]) {
+    fn adapt(&mut self, p: &EvolutionParams, dt: f64, t_max: f64, stats: &[Pressures]) {
         let f = 1.0 - (-p.adaptation_per_myr * dt).exp_d();
         let decay = (-dt / p.radiation_decay_myr.max(1e-6)).exp_d();
+        let t_hi = t_max.max(p.t_min_c);
         for (l, s) in self.lineages.iter_mut().zip(stats) {
             if s.w > 0.0 {
-                l.t_opt = (l.t_opt + (s.temp - l.t_opt) * f).clamp(p.t_min_c, p.t_max_c);
+                l.t_opt = (l.t_opt + (s.temp - l.t_opt) * f).clamp(p.t_min_c, t_hi);
             }
             l.radiation *= decay;
         }
@@ -2592,7 +2633,7 @@ fn regional_signal(x: Signal, p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o
 }
 
 #[allow(clippy::too_many_arguments)]
-fn capacity(p: &EvolutionParams, l: &Lineage, f: &Fold, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], local: Local) -> f64 {
+fn capacity(p: &EvolutionParams, l: &Lineage, f: &Fold, e: &RegionEnv, o2: f64, t_max: f64, prod: [f64; 2], het: [f64; 2], local: Local) -> f64 {
     let h = l.habitat as usize;
     let wood = local.wood;
     let has = |e: Effect| f.has(e);
@@ -2605,7 +2646,7 @@ fn capacity(p: &EvolutionParams, l: &Lineage, f: &Fold, e: &RegionEnv, o2: f64, 
     }
     // No liquid water, no life.
     let temp = e.temp_for(l.habitat, p);
-    if temp < p.t_min_c || temp > p.t_max_c {
+    if temp < p.t_min_c || temp > t_max {
         return 0.0;
     }
     let water = match l.habitat {
@@ -2866,10 +2907,11 @@ mod tests {
         (fine, evo)
     }
 
-    /// Capacity with the shipped table and no wood or fire.
+    /// Capacity with the shipped table and no wood or fire, at high enough
+    /// pressure that `p.t_max_c` is the binding ceiling.
     fn cap(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
         let f = crate::traits::base().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep);
-        capacity(p, l, &f, e, o2, prod, het, Local { wood, ..Local::default() })
+        capacity(p, l, &f, e, o2, p.t_max_c, prod, het, Local { wood, ..Local::default() })
     }
 
     fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: Mask) -> Lineage {
@@ -2924,24 +2966,24 @@ mod tests {
         let g0 = evo.lineages[0].genus;
         let fam0 = evo.taxon_at(g0, Rank::Family);
 
-        let young = evo.daughter(&p, 0, r, 0.5);
+        let young = evo.daughter(&p, 0, r, 0.5, p.t_max_c);
         assert_eq!(young.genus, g0, "a young genus keeps its daughters");
         assert!(young.name.starts_with(&evo.taxa[g0 as usize].name));
 
         evo.time_myr = p.genus_span_myr + 1.0;
-        let old = evo.daughter(&p, 0, r, 0.5);
+        let old = evo.daughter(&p, 0, r, 0.5, p.t_max_c);
         assert_ne!(old.genus, g0, "an old genus founds a new one");
         assert_eq!(evo.taxon_at(old.genus, Rank::Family), fam0, "in the same family");
 
         evo.time_myr = p.family_span_myr + 1.0;
-        let older = evo.daughter(&p, 0, r, 0.5);
+        let older = evo.daughter(&p, 0, r, 0.5, p.t_max_c);
         assert_ne!(evo.taxon_at(older.genus, Rank::Family), fam0, "an old family founds a new one");
         assert_eq!(evo.taxon_at(older.genus, Rank::Order), evo.taxon_at(g0, Rank::Order));
 
         // Photosynthesis is a major transition: a new order, named from
         // the same stem as its founding genus.
         let before = evo.lineages.len();
-        evo.found_with(&p, 0, PHOTOSYNTHESIS);
+        evo.found_with(&p, 0, PHOTOSYNTHESIS, p.t_max_c);
         let d = &evo.lineages[before];
         let order = &evo.taxa[evo.taxon_at(d.genus, Rank::Order) as usize];
         let family = &evo.taxa[evo.taxon_at(d.genus, Rank::Family) as usize];
@@ -3099,7 +3141,7 @@ mod tests {
             }
         }
         evo.lineages.push(l);
-        evo.split_ranges(&p);
+        evo.split_ranges(&p, p.t_max_c);
         assert_eq!(evo.lineages.len(), 2);
         let (p0, p1) = (&evo.lineages[0], &evo.lineages[1]);
         assert!((p0.pop[a] > 0.0) != (p1.pop[a] > 0.0), "each patch belongs to one lineage");
@@ -3158,7 +3200,7 @@ mod tests {
         l.pop[3] = 1.0;
         evo.lineages.push(l);
         let stats = vec![Pressures { w: 1.0, ..Default::default() }];
-        evo.lose(&p, 1.0, 0.21, &stats);
+        evo.lose(&p, 1.0, 0.21, p.t_max_c, &stats);
         assert_eq!(evo.lineages.len(), 2, "a daughter dropped a trait");
         let d = &evo.lineages[1];
         // Roots (nothing here needs them) and antifreeze carry the same
@@ -3188,6 +3230,52 @@ mod tests {
         assert_eq!(k(&land, 1.0, p.t_max_c + 1.0), 0.0, "boiling land is dead");
         assert!(k(&sea, 0.0, -40.0) > 0.0, "the sea under ice stays liquid");
         assert_eq!(k(&sea, 0.0, -40.0), k(&sea, 0.0, p.sea_min_temp_c), "at its freezing point");
+    }
+
+    /// Surface pressure sets water's boiling point and caps upper thermal
+    /// habitability at `min(life.t_max, boiling_point_c(pressure))`.
+    #[test]
+    fn boiling_point_and_pressure_cap() {
+        let p = EvolutionParams::default();
+        // 1 atm = 100 °C; triple point (~0.006117 bar) ≈ 0 °C.
+        assert!((boiling_point_c(1.01325) - 100.0).abs() < 1e-9);
+        assert!((boiling_point_c(0.00611657) - 0.01).abs() < 0.05);
+        assert!(boiling_point_c(0.0) < p.t_min_c);
+        // Low pressure (0.05 bar ≈ 33–34 °C) lowers cap well below 122 °C.
+        let low_bp = boiling_point_c(0.05);
+        assert!((30.0..38.0).contains(&low_bp), "0.05 bar boiling point: {low_bp:.2} °C");
+        assert_eq!(p.max_temp_c(0.05), low_bp);
+        // High pressure stays capped at life.t_max (122 °C).
+        assert!(boiling_point_c(10.0) > p.t_max_c);
+        assert_eq!(p.max_temp_c(10.0), p.t_max_c);
+        assert_eq!(p.max_temp_c(500.0), p.t_max_c);
+
+        // Lineages respect the pressure-lowered cap in capacity and adaptation.
+        let (_, mut evo) = world_like(3);
+        let mut land = lineage(&mut evo, Habitat::Land, Energy::Chemo, 0);
+        land.t_opt = 30.0;
+        let f = crate::traits::base().fold(land.innov, land.habitat, land.energy, &p.trait_upkeep);
+        let warm = RegionEnv { land: 1.0, temp_c: 50.0, soil_fertility: 0.5, ..Default::default() };
+        let cool = RegionEnv { land: 1.0, temp_c: 20.0, soil_fertility: 0.5, ..Default::default() };
+        assert!(capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(1.01325), [0.0; 2], [0.0; 2], Local::default()) > 0.0);
+        assert_eq!(
+            capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default()),
+            0.0,
+            "50 °C water boils at 0.05 bar"
+        );
+        assert!(capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default()) > 0.0);
+        // Near-vacuum kills even 20 °C and never panics when adapting t_opt.
+        assert_eq!(
+            capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.0005), [0.0; 2], [0.0; 2], Local::default()),
+            0.0,
+            "vacuum has no liquid water"
+        );
+        evo.lineages.push(land);
+        let stats = vec![Pressures { w: 1.0, temp: 80.0, ..Default::default() }];
+        evo.adapt(&p, 100.0, p.max_temp_c(0.05), &stats);
+        assert!(evo.lineages[0].t_opt <= p.max_temp_c(0.05) + 1e-12);
+        evo.adapt(&p, 100.0, p.max_temp_c(0.0), &stats);
+        assert!((evo.lineages[0].t_opt - p.t_min_c).abs() < 1e-12);
     }
 
     /// Oxygen poisons anaerobes; respiration protects; complex life needs it.

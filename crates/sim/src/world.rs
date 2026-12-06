@@ -320,6 +320,7 @@ macro_rules! environment {
             plate_omega: $omega,
             ice_temp_c: $w.params.climate.ice_temp_c,
             o2_bar: $w.params.climate.o2_bar.get(),
+            surface_pressure_bar: $w.params.climate.surface_pressure_bar(),
             radius_m: $w.params.radius_m,
         }
     };
