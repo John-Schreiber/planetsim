@@ -4,6 +4,7 @@
 //!   cargo run --release -p sim --example plates -- [level] [seed] [myr] [count]
 
 use sim::evolution::Energy;
+use sim::plate::PlateExt;
 use sim::{Params, World};
 
 fn main() {

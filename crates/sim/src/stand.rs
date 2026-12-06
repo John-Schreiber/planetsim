@@ -550,10 +550,15 @@ fn region_stand(env: &RegionEnv, cover: f64, members: &[(usize, f64)], habitus: 
     s
 }
 
-impl Evolution {
+/// Extension methods for computing vegetation stands from [`Evolution`].
+pub trait StandExt {
     /// The habitus of every stand-forming lineage and the stand of every
     /// life region. `looks` caches looks between calls.
-    pub fn stands(&self, looks: &mut Looks) -> Stands {
+    fn stands(&self, looks: &mut Looks) -> Stands;
+}
+
+impl StandExt for Evolution {
+    fn stands(&self, looks: &mut Looks) -> Stands {
         let mut records = Vec::new();
         let mut water = Vec::new();
         let mut weight = Vec::new();
@@ -601,20 +606,17 @@ impl Evolution {
 /// Packed as canopy habitus index + 1 (12 bits, 0 = none), ground index + 1
 /// (12 bits), and the share of ground under crowns (8 bits).
 pub fn stand_cells(world: &World, stands: &Stands) -> Vec<u32> {
-    let samples = crate::render::region_samples(world);
-    samples
-        .iter()
-        .map(|s| {
-            let st = &stands.regions[s.nearest()];
-            let id = |x: Option<u16>| x.map_or(0, |i| (i as u32 + 1).min(0xfff));
-            id(st.canopy) | id(st.ground) << 12 | ((st.canopy_cover.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 24
-        })
-        .collect()
+    crate::render::map_nearest_regions(world, |r| {
+        let st = &stands.regions[r];
+        let id = |x: Option<u16>| x.map_or(0, |i| (i as u32 + 1).min(0xfff));
+        id(st.canopy) | id(st.ground) << 12 | ((st.canopy_cover.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 24
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::LookExt;
     use crate::traits::bit;
     use crate::{Params, World};
 

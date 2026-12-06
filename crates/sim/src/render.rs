@@ -185,6 +185,11 @@ pub(crate) fn region_samples(world: &World) -> std::sync::Arc<Vec<Sample>> {
     v
 }
 
+/// Map each terrain cell's nearest life-region index (cached per mesh-level pair).
+pub fn map_nearest_regions<T>(world: &World, mut f: impl FnMut(usize) -> T) -> Vec<T> {
+    region_samples(world).iter().map(|s| f(s.nearest())).collect()
+}
+
 /// Life's marks on the surface per cell, each 0–1, for the globe shader:
 ///
 /// 0. land plant cover;

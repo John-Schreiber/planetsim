@@ -9,6 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::Resource;
+use sim::encyclopedia::EncyclopediaExt;
+use sim::forecast::ForecastExt;
 use sim::render::Layer;
 use sim::{Params, World};
 

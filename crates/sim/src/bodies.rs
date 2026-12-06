@@ -443,6 +443,22 @@ impl Evolution {
         plans().iter().chain(&self.bodies)
     }
 
+    /// The plate's own seed, its genus seed, and the lineage as drawn (a
+    /// convergent body plan takes the attractor's form and seed, so it looks
+    /// the same whoever reaches it).
+    pub fn plate_seeds<'a>(&self, l: &'a Lineage) -> (u64, u64, std::borrow::Cow<'a, Lineage>) {
+        let seed = self.name_style ^ (l.node as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d);
+        let genus_seed = self.name_style ^ (l.genus as u64 + 7).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        match l.converged.and_then(|k| self.attractors.get(k as usize).map(|a| (k, a))) {
+            Some((k, a)) => {
+                let mut c = l.clone();
+                c.form = a.form;
+                (seed, self.name_style ^ (k as u64 + 1).wrapping_mul(0xa7c0_93e5_11d5_f00d), std::borrow::Cow::Owned(c))
+            }
+            None => (seed, genus_seed, std::borrow::Cow::Borrowed(l)),
+        }
+    }
+
     /// The plan lineage `l` is drawn with, for a genus seeded `genus_seed`
     /// (`Evolution::plate_seeds`).
     pub fn choose_body(&self, l: &Lineage, genus_seed: u64) -> Chosen<'_> {

@@ -106,6 +106,7 @@ fn generated_traits_join_the_world() {
     assert_eq!(back.life.generated, w.life.generated);
     let _ = std::fs::remove_dir_all(&dir);
     // The encyclopedia has a page for it.
+    use sim::encyclopedia::EncyclopediaExt;
     let page = w.life.page(sim::encyclopedia::Topic::Trait(n as u8)).expect("a page");
     assert!(page.title.contains("w_frost test"), "{}", page.title);
 }
@@ -115,7 +116,8 @@ fn generated_traits_join_the_world() {
 /// extinct) and every trait, discovered or not.
 #[test]
 fn field_guide_pages_write_out() {
-    use sim::encyclopedia::Topic;
+    use sim::encyclopedia::{EncyclopediaExt, Topic};
+    use sim::fieldguide::FieldGuideExt;
     let mut w = sim::world::World::new(4, 1, sim::world::Params::default());
     let row: sim::traits::TraitRow = toml::from_str(
         "slug = 'w_gloom'\nname = 'gloom night eyes'\nnote = 'A test.'\ntheme = 'dark'\nupkeep = 0.9\nrarity = 1.0\n\

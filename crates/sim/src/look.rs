@@ -96,34 +96,40 @@ fn habit_rng(name_style: u64, node: u32) -> Rng {
     Rng::new(name_style ^ 0x4ab1_7a75 ^ (node as u64 + 1).wrapping_mul(0xd1b5_4a32_d192_ed03))
 }
 
-impl Evolution {
+/// Extension methods for computing a lineage's descriptive [`Look`].
+pub trait LookExt {
     /// The look of lineage `l`.
-    pub fn look(&self, l: &Lineage) -> Look {
-        self.look_and_rng(l).0
-    }
+    fn look(&self, l: &Lineage) -> Look;
+}
 
-    /// The look, and the guide's stream positioned after the look's words,
-    /// for the words the guide draws next.
-    pub(crate) fn look_and_rng(&self, l: &Lineage) -> (Look, Rng) {
-        let v = View::of(l);
-        let mut rng = guide_rng(self.name_style, l.node);
-        let draw = |g: Group, rng: &mut Rng| names::word_index(g, &v, rng).map(|i| i as u16);
-        let size = draw(Group::Size, &mut rng);
-        let texture = draw(Group::Texture, &mut rng);
-        let shape = draw(Group::Shape, &mut rng);
-        let colour = draw(Group::Colour, &mut rng);
-        let habit = draw(Group::Habit, &mut habit_rng(self.name_style, l.node));
-        let mut look = Look { size, texture, shape, colour, habit, epithet: epithet_index(l) };
-        if let Some(e) = look.epithet {
-            let group = &names::adjectives()[e as usize].group;
-            if let Some(g) = LOOK_GROUPS.iter().find(|g| g.key() == group)
-                && let Some(slot) = look.slot(*g)
-            {
-                *slot = Some(e);
-            }
-        }
-        (look, rng)
+impl LookExt for Evolution {
+    fn look(&self, l: &Lineage) -> Look {
+        look_and_rng(self, l).0
     }
+}
+
+/// The look, and the guide's stream positioned after the look's words,
+/// for the words the guide draws next.
+pub(crate) fn look_and_rng(evo: &Evolution, l: &Lineage) -> (Look, Rng) {
+    let v = View::of(l);
+    let style = evo.name_style();
+    let mut rng = guide_rng(style, l.node);
+    let draw = |g: Group, rng: &mut Rng| names::word_index(g, &v, rng).map(|i| i as u16);
+    let size = draw(Group::Size, &mut rng);
+    let texture = draw(Group::Texture, &mut rng);
+    let shape = draw(Group::Shape, &mut rng);
+    let colour = draw(Group::Colour, &mut rng);
+    let habit = draw(Group::Habit, &mut habit_rng(style, l.node));
+    let mut look = Look { size, texture, shape, colour, habit, epithet: epithet_index(l) };
+    if let Some(e) = look.epithet {
+        let group = &names::adjectives()[e as usize].group;
+        if let Some(g) = LOOK_GROUPS.iter().find(|g| g.key() == group)
+            && let Some(slot) = look.slot(*g)
+        {
+            *slot = Some(e);
+        }
+    }
+    (look, rng)
 }
 
 /// The lexicon index of `l`'s species epithet, if it is a lexicon word
@@ -205,6 +211,7 @@ impl Looks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fieldguide::FieldGuideExt;
     use crate::names::Group;
     use crate::{Params, World};
 

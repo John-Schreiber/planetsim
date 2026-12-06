@@ -37,7 +37,8 @@ use bevy::picking::events::{PointerClick, PointerScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim::encyclopedia::{Page, Rich, Style, Topic};
+use sim::encyclopedia::{EncyclopediaExt, Page, Rich, Style, Topic};
+use sim::plate::PlateExt;
 
 use crate::windows::{Dock, Tip, Win};
 

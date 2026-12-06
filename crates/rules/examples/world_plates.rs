@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use sim::plate::PlateExt;
 use sim::world::{Params, World};
 
 fn main() {

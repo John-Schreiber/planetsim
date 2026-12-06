@@ -24,11 +24,10 @@
 //! Built here, not in the app, so plates can be rendered headless (the
 //! `plates` example, the offline chronicle); the app only uploads the RGBA.
 
-use std::borrow::Cow;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
-use crate::bodies::{Frame, Plan};
+use crate::bodies::{Chosen, Frame, Plan};
 use crate::dmath::DetMath;
 use crate::evolution::innov::*;
 use crate::evolution::{Evolution, Habitat, Lineage};
@@ -494,33 +493,23 @@ impl Ctx<'_> {
     }
 }
 
-impl Evolution {
-    /// The plate's own seed, its genus seed, and the lineage as drawn (a
-    /// convergent body plan takes the attractor's form and seed, so it looks
-    /// the same whoever reaches it).
-    pub fn plate_seeds<'a>(&self, l: &'a Lineage) -> (u64, u64, Cow<'a, Lineage>) {
-        let seed = self.name_style ^ (l.node as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d);
-        let genus_seed = self.name_style ^ (l.genus as u64 + 7).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        match l.converged.and_then(|k| self.attractors.get(k as usize).map(|a| (k, a))) {
-            Some((k, a)) => {
-                let mut c = l.clone();
-                c.form = a.form;
-                (seed, self.name_style ^ (k as u64 + 1).wrapping_mul(0xa7c0_93e5_11d5_f00d), Cow::Owned(c))
-            }
-            None => (seed, genus_seed, Cow::Borrowed(l)),
-        }
-    }
-
+/// Extension methods for drawing specimen plates from [`Evolution`].
+pub trait PlateExt {
     /// The specimen plate for lineage `l`, `size` px square (256 for a card).
-    pub fn plate(&self, l: &Lineage, size: usize) -> Plate {
+    fn plate(&self, l: &Lineage, size: usize) -> Plate;
+    /// The plate for `l` drawn with a given plan (a gallery of plans; the
+    /// plate itself uses `choose_body`).
+    fn plate_as(&self, l: &Lineage, chosen: Chosen<'_>, size: usize) -> Plate;
+}
+
+impl PlateExt for Evolution {
+    fn plate(&self, l: &Lineage, size: usize) -> Plate {
         let (_, genus_seed, drawn) = self.plate_seeds(l);
         let chosen = self.choose_body(&drawn, genus_seed);
         self.plate_as(l, chosen, size)
     }
 
-    /// The plate for `l` drawn with a given plan (a gallery of plans; the
-    /// plate itself uses `choose_body`).
-    pub fn plate_as(&self, l: &Lineage, chosen: crate::bodies::Chosen<'_>, size: usize) -> Plate {
+    fn plate_as(&self, l: &Lineage, chosen: Chosen<'_>, size: usize) -> Plate {
         let (seed, genus_seed, l) = self.plate_seeds(l);
         let l = l.as_ref();
         let marks = self.marks_for(l, chosen.plan);
@@ -2492,6 +2481,7 @@ fn uncanny(c: &Ctx, k: &Sketch, out: &mut Sketch, r: &mut Rng) {
 
 #[cfg(test)]
 mod tests {
+    use super::PlateExt;
     use crate::{Params, World};
 
     /// Plates are deterministic, inked and coloured, and leave the world

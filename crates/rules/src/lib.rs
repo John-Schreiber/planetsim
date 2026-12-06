@@ -391,6 +391,7 @@ mod tests {
                 w.step(1e5);
             }
             for l in w.life.lineages.iter().take(4) {
+                use sim::plate::PlateExt;
                 assert_eq!(w.life.plate(l, 64).rgba.len(), 64 * 64 * 4);
             }
             let bytes = w.snapshot_bytes().unwrap();

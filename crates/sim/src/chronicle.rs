@@ -9,6 +9,7 @@
 use std::fmt::Write;
 
 use crate::evolution::{EventKind, Rank};
+use crate::fieldguide::FieldGuideExt;
 use crate::milestones::milestones;
 use crate::world::World;
 

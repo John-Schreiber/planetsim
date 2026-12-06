@@ -19,6 +19,7 @@
 //! simulation's random streams.
 
 use crate::evolution::{Evolution, Rank, ROOT};
+use crate::fieldguide::FieldGuideExt;
 use crate::names;
 use crate::traits::{TraitSpec, bit};
 
@@ -244,15 +245,37 @@ pub struct Hit {
     pub line: Rich,
 }
 
-impl Evolution {
+/// Extension methods for building linked encyclopedia pages and search hits
+/// from [`Evolution`].
+pub trait EncyclopediaExt {
     /// A trait of this world's table, linked to its page.
-    pub fn trait_link(&self, k: usize, text: impl Into<String>) -> Rich {
+    fn trait_link(&self, k: usize, text: impl Into<String>) -> Rich;
+    /// A lineage by tree node, linked, styled by whether it lives, with its
+    /// one-line description (or dates) on hover.
+    fn lineage_link(&self, node: u32) -> Rich;
+    /// A taxon, linked, with its rank and etymology on hover.
+    fn taxon_link(&self, t: u32) -> Rich;
+    /// "Class › order › family", linked, for genus `genus`.
+    fn taxonomy_rich(&self, genus: u32) -> Rich;
+    /// Everything whose name (or a word's meaning) contains `query`,
+    /// ignoring case: names that start with it first; within those, taxa,
+    /// traits, living species, words, then extinct species (the few broad
+    /// entries before the many); at most `max`.
+    fn search(&self, query: &str, max: usize) -> Vec<Hit>;
+    /// Where living lineage `node` lives: each occupied region's centre
+    /// (unit vector, simulation coordinates) and its population over the
+    /// lineage's largest. Empty if it has died out.
+    fn range_of(&self, node: u32) -> Vec<([f64; 3], f32)>;
+    /// The page on `topic`, or None if there is no such thing.
+    fn page(&self, topic: Topic) -> Option<Page>;
+}
+
+impl EncyclopediaExt for Evolution {
+    fn trait_link(&self, k: usize, text: impl Into<String>) -> Rich {
         spec_link(k, self.spec(k), text)
     }
 
-    /// A lineage by tree node, linked, styled by whether it lives, with its
-    /// one-line description (or dates) on hover.
-    pub fn lineage_link(&self, node: u32) -> Rich {
+    fn lineage_link(&self, node: u32) -> Rich {
         let mut r = Rich::new();
         let Some(n) = self.tree.get(node as usize) else { return r };
         let (style, tip) = match self.lineages.iter().find(|l| l.node == node) {
@@ -266,8 +289,7 @@ impl Evolution {
         r
     }
 
-    /// A taxon, linked, with its rank and etymology on hover.
-    pub fn taxon_link(&self, t: u32) -> Rich {
+    fn taxon_link(&self, t: u32) -> Rich {
         let mut r = Rich::new();
         let Some(x) = self.taxa.get(t as usize) else { return r };
         let tip = if x.etymology.is_empty() {
@@ -279,8 +301,7 @@ impl Evolution {
         r
     }
 
-    /// "Class › order › family", linked, for genus `genus`.
-    pub fn taxonomy_rich(&self, genus: u32) -> Rich {
+    fn taxonomy_rich(&self, genus: u32) -> Rich {
         let mut chain: Vec<u32> = Vec::new();
         for r in [Rank::Class, Rank::Order, Rank::Family] {
             let t = self.taxon_at(genus, r);
@@ -298,27 +319,7 @@ impl Evolution {
         out
     }
 
-    /// Links to `nodes`, at most `LIST_MAX`, then "and N more".
-    fn lineage_list(&self, nodes: &[u32]) -> Rich {
-        let mut items: Vec<Rich> = nodes.iter().take(LIST_MAX).map(|&n| self.lineage_link(n)).collect();
-        if nodes.len() > LIST_MAX {
-            items.push(Rich::text(format!("{} more", nodes.len() - LIST_MAX)));
-        }
-        list(items)
-    }
-
-    /// Living lineages' tree nodes, most biomass first.
-    fn living_by_biomass(&self, keep: impl Fn(&crate::evolution::Lineage) -> bool) -> Vec<u32> {
-        let mut v: Vec<(u32, f64)> = self.lineages.iter().filter(|l| keep(l)).map(|l| (l.node, l.biomass)).collect();
-        v.sort_by(|a, b| b.1.total_cmp(&a.1));
-        v.into_iter().map(|x| x.0).collect()
-    }
-
-    /// Everything whose name (or a word's meaning) contains `query`,
-    /// ignoring case: names that start with it first; within those, taxa,
-    /// traits, living species, words, then extinct species (the few broad
-    /// entries before the many); at most `max`.
-    pub fn search(&self, query: &str, max: usize) -> Vec<Hit> {
+    fn search(&self, query: &str, max: usize) -> Vec<Hit> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             return Vec::new();
@@ -372,519 +373,531 @@ impl Evolution {
         hits.into_iter().take(max).map(|h| h.2).collect()
     }
 
-    /// Where living lineage `node` lives: each occupied region's centre
-    /// (unit vector, simulation coordinates) and its population over the
-    /// lineage's largest. Empty if it has died out.
-    pub fn range_of(&self, node: u32) -> Vec<([f64; 3], f32)> {
+    fn range_of(&self, node: u32) -> Vec<([f64; 3], f32)> {
         let Some(l) = self.lineages.iter().find(|l| l.node == node) else { return Vec::new() };
         let top = l.pop.iter().copied().fold(0.0f32, f32::max).max(1e-9);
         (0..l.pop.len()).filter(|&r| l.pop[r] > 1e-3).map(|r| (self.mesh.pos[r], l.pop[r] / top)).collect()
     }
 
-    /// The page on `topic`, or None if there is no such thing.
-    pub fn page(&self, topic: Topic) -> Option<Page> {
+    fn page(&self, topic: Topic) -> Option<Page> {
         match topic {
-            Topic::Contents => Some(self.page_contents()),
-            Topic::Species => Some(self.page_species()),
-            Topic::Taxa => Some(self.page_taxa()),
-            Topic::Traits => Some(self.page_traits()),
-            Topic::Glossary => Some(self.page_glossary()),
-            Topic::Fossils => Some(self.page_fossils()),
-            Topic::Lineage(n) => self.page_lineage(n),
-            Topic::Taxon(t) => self.page_taxon(t),
-            Topic::Trait(k) => self.page_trait(k as usize),
-            Topic::Word(i) => self.page_word(i as usize),
+            Topic::Contents => Some(page_contents(self)),
+            Topic::Species => Some(page_species(self)),
+            Topic::Taxa => Some(page_taxa(self)),
+            Topic::Traits => Some(page_traits(self)),
+            Topic::Glossary => Some(page_glossary(self)),
+            Topic::Fossils => Some(page_fossils(self)),
+            Topic::Lineage(n) => page_lineage(self, n),
+            Topic::Taxon(t) => page_taxon(self, t),
+            Topic::Trait(k) => page_trait(self, k as usize),
+            Topic::Word(i) => page_word(self, i as usize),
         }
     }
+}
 
-    fn page_contents(&self) -> Page {
-        let extinct = self.tree.len() - self.lineages.len();
-        let classes = self.taxa.iter().filter(|t| t.rank == Rank::Class).count();
-        let words = self.glossary_words().len();
-        let entry = |name: &str, to: Topic, style: Style, what: String| {
-            let mut r = Rich::new();
-            r.link(name, style, Some(to), None);
-            r.styled(format!("  {what}"), Style::Dim);
-            r
-        };
-        let paras = vec![
-            entry("Species", Topic::Species, Style::Living, format!("{} living, by class", self.lineages.len())),
-            entry("Taxa", Topic::Taxa, Style::Taxon, format!("{classes} classes and their orders")),
-            entry(
-                "Traits",
-                Topic::Traits,
-                Style::Trait,
-                format!("{} of {} discovered", self.discovered.count_ones(), self.table().len()),
-            ),
-            entry("Glossary", Topic::Glossary, Style::Word, format!("{words} descriptive words in use")),
-            entry("Fossils", Topic::Fossils, Style::Extinct, format!("{extinct} extinct species")),
-        ];
-        Page {
-            time_myr: self.time_myr, topic: Topic::Contents,
-            title: "Contents".into(),
-            subtitle: Rich::text(format!("The field guide at {:.1} Myr", self.time_myr)),
-            sections: vec![Section { gallery: Vec::new(), heading: "Indexes".into(), paras }],
-            plate: None,
+/// Links to `nodes`, at most `LIST_MAX`, then "and N more".
+fn lineage_list(evo: &Evolution, nodes: &[u32]) -> Rich {
+    let mut items: Vec<Rich> = nodes.iter().take(LIST_MAX).map(|&n| evo.lineage_link(n)).collect();
+    if nodes.len() > LIST_MAX {
+        items.push(Rich::text(format!("{} more", nodes.len() - LIST_MAX)));
+    }
+    list(items)
+}
+
+/// Living lineages' tree nodes, most biomass first.
+fn living_by_biomass(evo: &Evolution, keep: impl Fn(&crate::evolution::Lineage) -> bool) -> Vec<u32> {
+    let mut v: Vec<(u32, f64)> = evo.lineages.iter().filter(|l| keep(l)).map(|l| (l.node, l.biomass)).collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v.into_iter().map(|x| x.0).collect()
+}
+
+fn page_contents(evo: &Evolution) -> Page {
+    let extinct = evo.tree.len() - evo.lineages.len();
+    let classes = evo.taxa.iter().filter(|t| t.rank == Rank::Class).count();
+    let words = glossary_words(evo).len();
+    let entry = |name: &str, to: Topic, style: Style, what: String| {
+        let mut r = Rich::new();
+        r.link(name, style, Some(to), None);
+        r.styled(format!("  {what}"), Style::Dim);
+        r
+    };
+    let paras = vec![
+        entry("Species", Topic::Species, Style::Living, format!("{} living, by class", evo.lineages.len())),
+        entry("Taxa", Topic::Taxa, Style::Taxon, format!("{classes} classes and their orders")),
+        entry(
+            "Traits",
+            Topic::Traits,
+            Style::Trait,
+            format!("{} of {} discovered", evo.discovered.count_ones(), evo.table().len()),
+        ),
+        entry("Glossary", Topic::Glossary, Style::Word, format!("{words} descriptive words in use")),
+        entry("Fossils", Topic::Fossils, Style::Extinct, format!("{extinct} extinct species")),
+    ];
+    Page {
+        time_myr: evo.time_myr, topic: Topic::Contents,
+        title: "Contents".into(),
+        subtitle: Rich::text(format!("The field guide at {:.1} Myr", evo.time_myr)),
+        sections: vec![Section { gallery: Vec::new(), heading: "Indexes".into(), paras }],
+        plate: None,
+    }
+}
+
+fn page_species(evo: &Evolution) -> Page {
+    let mut sections = Vec::new();
+    let mut classes: Vec<u32> = Vec::new();
+    for l in &evo.lineages {
+        let c = evo.taxon_at(l.genus, Rank::Class);
+        if !classes.contains(&c) {
+            classes.push(c);
         }
     }
-
-    fn page_species(&self) -> Page {
-        let mut sections = Vec::new();
-        let mut classes: Vec<u32> = Vec::new();
-        for l in &self.lineages {
-            let c = self.taxon_at(l.genus, Rank::Class);
-            if !classes.contains(&c) {
-                classes.push(c);
-            }
+    classes.sort_by(|a, b| evo.taxa[*a as usize].born_myr.total_cmp(&evo.taxa[*b as usize].born_myr));
+    for c in classes {
+        let nodes = living_by_biomass(evo, |l| evo.taxon_at(l.genus, Rank::Class) == c);
+        let mut head = Rich::new();
+        head.append(evo.taxon_link(c));
+        head.styled(format!("  {} living", nodes.len()), Style::Dim);
+        let shown = nodes.iter().take(GALLERY_MAX).copied().collect();
+        let mut paras = vec![head];
+        if nodes.len() > GALLERY_MAX {
+            let mut more = Rich::text("Also: ");
+            more.append(lineage_list(evo, &nodes[GALLERY_MAX..]));
+            paras.push(more);
         }
-        classes.sort_by(|a, b| self.taxa[*a as usize].born_myr.total_cmp(&self.taxa[*b as usize].born_myr));
-        for c in classes {
-            let nodes = self.living_by_biomass(|l| self.taxon_at(l.genus, Rank::Class) == c);
+        sections.push(Section { gallery: shown, heading: evo.taxa[c as usize].name.clone(), paras });
+    }
+    Page {
+        time_myr: evo.time_myr, topic: Topic::Species,
+        title: "Species".into(),
+        subtitle: Rich::text(format!("{} living at {:.1} Myr, by class, most abundant first", evo.lineages.len(), evo.time_myr)),
+        sections,
+        plate: None,
+    }
+}
+
+fn page_taxa(evo: &Evolution) -> Page {
+    let living_in = |t: u32| {
+        let rank = evo.taxa[t as usize].rank;
+        evo.lineages.iter().filter(|l| evo.taxon_at(l.genus, rank) == t).count()
+    };
+    let mut classes: Vec<u32> =
+        evo.taxa.iter().enumerate().filter(|(_, t)| t.rank == Rank::Class).map(|(k, _)| k as u32).collect();
+    classes.sort_by(|a, b| evo.taxa[*a as usize].born_myr.total_cmp(&evo.taxa[*b as usize].born_myr));
+    let sections = classes
+        .into_iter()
+        .map(|c| {
             let mut head = Rich::new();
-            head.append(self.taxon_link(c));
-            head.styled(format!("  {} living", nodes.len()), Style::Dim);
-            let shown = nodes.iter().take(GALLERY_MAX).copied().collect();
+            head.append(evo.taxon_link(c));
+            let n = living_in(c);
+            head.styled(if n == 0 { "  extinct".to_string() } else { format!("  {n} living") }, Style::Dim);
+            let orders: Vec<Rich> = evo
+                .taxa
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.rank == Rank::Order && t.parent == Some(c))
+                .map(|(k, _)| {
+                    let mut r = evo.taxon_link(k as u32);
+                    r.styled(format!(" ({})", living_in(k as u32)), Style::Dim);
+                    r
+                })
+                .collect();
             let mut paras = vec![head];
-            if nodes.len() > GALLERY_MAX {
-                let mut more = Rich::text("Also: ");
-                more.append(self.lineage_list(&nodes[GALLERY_MAX..]));
-                paras.push(more);
-            }
-            sections.push(Section { gallery: shown, heading: self.taxa[c as usize].name.clone(), paras });
-        }
-        Page {
-            time_myr: self.time_myr, topic: Topic::Species,
-            title: "Species".into(),
-            subtitle: Rich::text(format!("{} living at {:.1} Myr, by class, most abundant first", self.lineages.len(), self.time_myr)),
-            sections,
-            plate: None,
-        }
-    }
-
-    fn page_taxa(&self) -> Page {
-        let living_in = |t: u32| {
-            let rank = self.taxa[t as usize].rank;
-            self.lineages.iter().filter(|l| self.taxon_at(l.genus, rank) == t).count()
-        };
-        let mut classes: Vec<u32> =
-            self.taxa.iter().enumerate().filter(|(_, t)| t.rank == Rank::Class).map(|(k, _)| k as u32).collect();
-        classes.sort_by(|a, b| self.taxa[*a as usize].born_myr.total_cmp(&self.taxa[*b as usize].born_myr));
-        let sections = classes
-            .into_iter()
-            .map(|c| {
-                let mut head = Rich::new();
-                head.append(self.taxon_link(c));
-                let n = living_in(c);
-                head.styled(if n == 0 { "  extinct".to_string() } else { format!("  {n} living") }, Style::Dim);
-                let orders: Vec<Rich> = self
-                    .taxa
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, t)| t.rank == Rank::Order && t.parent == Some(c))
-                    .map(|(k, _)| {
-                        let mut r = self.taxon_link(k as u32);
-                        r.styled(format!(" ({})", living_in(k as u32)), Style::Dim);
-                        r
-                    })
-                    .collect();
-                let mut paras = vec![head];
-                if !orders.is_empty() {
-                    let mut r = Rich::text("Orders: ");
-                    r.append(list(orders));
-                    r.push(".");
-                    paras.push(r);
-                }
-                Section { gallery: Vec::new(), heading: self.taxa[c as usize].name.clone(), paras }
-            })
-            .collect();
-        Page {
-            time_myr: self.time_myr, topic: Topic::Taxa,
-            title: "Taxa".into(),
-            subtitle: Rich::text("Classes, oldest first, and their orders (living species in brackets)"),
-            sections,
-            plate: None,
-        }
-    }
-
-    /// Lexicon indexes of the words in living species' epithets and in
-    /// their entries' descriptions, in lexicon order.
-    fn glossary_words(&self) -> Vec<usize> {
-        let mut used = vec![false; names::adjectives().len()];
-        for l in &self.lineages {
-            let g = self.field_guide_rich(l);
-            for r in [&g.appearance, &g.etymology, &g.diagnosis] {
-                for sp in &r.0 {
-                    if let Some(Topic::Word(i)) = sp.link {
-                        used[i as usize] = true;
-                    }
-                }
-            }
-        }
-        (0..used.len()).filter(|&i| used[i]).collect()
-    }
-
-    fn page_glossary(&self) -> Page {
-        let words = self.glossary_words();
-        let lex = names::adjectives();
-        let mut groups: Vec<&str> = Vec::new();
-        for &i in &words {
-            if !groups.contains(&lex[i].group.as_str()) {
-                groups.push(lex[i].group.as_str());
-            }
-        }
-        let sections = groups
-            .into_iter()
-            .map(|g| {
-                let paras = words
-                    .iter()
-                    .filter(|&&i| lex[i].group == g)
-                    .map(|&i| {
-                        let a = &lex[i];
-                        let mut r = word_link(a, a.m.clone(), Style::Latin);
-                        r.push(format!("  {}", a.gloss));
-                        if let Some(e) = &a.english {
-                            r.styled(format!("  ({e})"), Style::Dim);
-                        }
-                        r
-                    })
-                    .collect();
-                let mut heading = g.to_string();
-                if let Some(f) = heading.get_mut(0..1) {
-                    f.make_ascii_uppercase();
-                }
-                Section { gallery: Vec::new(), heading, paras }
-            })
-            .collect();
-        Page {
-            time_myr: self.time_myr, topic: Topic::Glossary,
-            title: "Glossary".into(),
-            subtitle: Rich::text(format!("{} descriptive words used by the living, by what they describe", words.len())),
-            sections,
-            plate: None,
-        }
-    }
-
-    fn page_fossils(&self) -> Page {
-        let mut gone: Vec<u32> = (0..self.tree.len() as u32).filter(|&n| self.tree[n as usize].died_myr.is_some()).collect();
-        gone.sort_by(|a, b| {
-            let d = |n: &u32| self.tree[*n as usize].died_myr.unwrap_or(0.0);
-            d(b).total_cmp(&d(a))
-        });
-        let shown = 60;
-        let mut paras: Vec<Rich> = gone
-            .iter()
-            .take(shown)
-            .map(|&n| {
-                let node = &self.tree[n as usize];
-                let mut r = self.lineage_link(n);
-                r.styled(format!("  {:.1}–{:.1} Myr", node.born_myr, node.died_myr.unwrap_or(0.0)), Style::Dim);
-                r
-            })
-            .collect();
-        if gone.len() > shown {
-            paras.push(Rich::text(format!("… and {} older losses.", gone.len() - shown)));
-        }
-        if paras.is_empty() {
-            paras.push(Rich::text("Nothing has died out yet."));
-        }
-        let mut eras: Vec<Rich> = self
-            .eras
-            .iter()
-            .map(|e| {
-                let mut r = Rich::new();
-                r.styled(e.name.clone(), Style::Taxon);
-                r.styled(format!("  {:.1}–{:.1} Myr", e.start_myr, e.end_myr), Style::Dim);
-                if !e.etymology.is_empty() {
-                    r.push(format!("  {}", e.etymology));
-                }
-                r
-            })
-            .collect();
-        let mut sections = vec![Section { gallery: Vec::new(), heading: "Extinct species, latest first".into(), paras }];
-        if !eras.is_empty() {
-            eras.reverse();
-            sections.push(Section { gallery: Vec::new(), heading: "Eras ended by mass extinctions".into(), paras: eras });
-        }
-        Page {
-            time_myr: self.time_myr, topic: Topic::Fossils,
-            title: "Fossils".into(),
-            subtitle: Rich::text(format!("{} extinct of {} species ever", gone.len(), self.tree.len())),
-            sections,
-            plate: None,
-        }
-    }
-
-    fn page_traits(&self) -> Page {
-        let mut found: Vec<Rich> = Vec::new();
-        for (k, spec) in self.table().iter().enumerate() {
-            if self.discovered & bit(k) != 0 {
-                let carriers = self.lineages.iter().filter(|l| l.has(k)).count();
-                let mut r = self.trait_link(k, spec.name.clone());
-                r.styled(format!("  {carriers} living, {} origin(s)", self.origins[k]), Style::Dim);
-                found.push(r);
-            }
-        }
-        let unknown = self.table().len() - found.len();
-        let mut paras = found;
-        if unknown > 0 {
-            paras.push(Rich::text(format!("{unknown} more {} not evolved here yet.", if unknown == 1 { "is" } else { "are" })));
-        }
-        Page {
-            time_myr: self.time_myr, topic: Topic::Traits,
-            title: "Traits".into(),
-            subtitle: Rich::text(format!("{} of {} discovered", self.discovered.count_ones(), self.table().len())),
-            sections: vec![Section { gallery: Vec::new(), heading: "Discovered".into(), paras }],
-            plate: None,
-        }
-    }
-
-    fn page_lineage(&self, node: u32) -> Option<Page> {
-        let n = self.tree.get(node as usize)?;
-        if let Some(l) = self.lineages.iter().find(|l| l.node == node) {
-            let g = self.field_guide_rich(l);
-            let mut sections: Vec<Section> = [
-                ("Appearance", g.appearance),
-                ("Range", g.range),
-                ("Ecology", g.ecology),
-                ("History", g.history),
-                ("Name", g.etymology),
-                ("Diagnosis", g.diagnosis),
-            ]
-            .into_iter()
-            .filter(|(_, r)| !r.is_empty())
-            .map(|(h, r)| Section { gallery: Vec::new(), heading: h.into(), paras: vec![r] })
-            .collect();
-            let carried: Vec<Rich> = (0..self.table().len()).filter(|&k| l.has(k)).map(|k| self.trait_link(k, self.spec(k).name.clone())).collect();
-            if !carried.is_empty() {
-                sections.insert(1, Section { gallery: Vec::new(), heading: "Traits".into(), paras: vec![list(carried)] });
-            }
-            sections.push(self.relatives(node, n.genus));
-            return Some(Page { time_myr: self.time_myr, topic: Topic::Lineage(node), title: n.name.clone(), subtitle: g.taxonomy, sections, plate: Some(node) });
-        }
-        // Extinct: the fossil record.
-        let mut lived = Rich::text(format!("Lived from {:.1}", n.born_myr));
-        match n.died_myr {
-            Some(d) => lived.push(format!(" to {d:.1} Myr ({:.1} Myr).", d - n.born_myr)),
-            None => lived.push(" Myr; no longer alive."),
-        };
-        if n.parent == ROOT {
-            lived.push(" One of this world's founding lineages.");
-        } else {
-            lived.push(" Descended from ");
-            lived.append(self.lineage_link(n.parent));
-            lived.push(".");
-        }
-        let own: Vec<Rich> = self
-            .events
-            .iter()
-            .filter(|e| e.node == Some(node))
-            .take(6)
-            .map(|e| {
-                let mut r = Rich::new();
-                r.styled(format!("{:.1} Myr  ", e.time_myr), Style::Dim);
-                r.push(e.text.clone());
-                r
-            })
-            .collect();
-        let mut sections = vec![Section { gallery: Vec::new(), heading: "Fossil record".into(), paras: vec![lived] }];
-        if !own.is_empty() {
-            sections.push(Section { gallery: Vec::new(), heading: "Events".into(), paras: own });
-        }
-        sections.push(self.relatives(node, n.genus));
-        Some(Page {
-            time_myr: self.time_myr, topic: Topic::Lineage(node),
-            title: n.name.clone(),
-            subtitle: { let mut s = self.taxonomy_rich(n.genus); s.styled("   extinct", Style::Dim); s },
-            sections,
-            plate: None,
-        })
-    }
-
-    /// Ancestor, descendants and genus mates of tree node `node`.
-    fn relatives(&self, node: u32, genus: u32) -> Section {
-        let mut paras = Vec::new();
-        let children: Vec<u32> =
-            self.tree.iter().enumerate().filter(|(_, c)| c.parent == node).map(|(k, _)| k as u32).collect();
-        if !children.is_empty() {
-            let mut r = Rich::text("Gave rise to ");
-            r.append(self.lineage_list(&children));
-            r.push(".");
-            paras.push(r);
-        }
-        let mates = self.living_by_biomass(|l| l.genus == genus && l.node != node);
-        if !mates.is_empty() {
-            let mut r = Rich::text("Living in the same genus, ");
-            r.append(self.taxon_link(genus));
-            r.push(": ");
-            r.append(self.lineage_list(&mates));
-            r.push(".");
-            paras.push(r);
-        }
-        if paras.is_empty() {
-            let mut r = Rich::text("The only one of its genus, ");
-            r.append(self.taxon_link(genus));
-            r.push(".");
-            paras.push(r);
-        }
-        Section { gallery: Vec::new(), heading: "Relatives".into(), paras }
-    }
-
-    fn page_taxon(&self, t: u32) -> Option<Page> {
-        let x = self.taxa.get(t as usize)?;
-        let mut sections = Vec::new();
-        let mut about = Rich::text(format!("Named at {:.1} Myr", x.born_myr));
-        if !x.etymology.is_empty() {
-            about.push(format!(", from {}", x.etymology));
-        }
-        about.push(".");
-        if let Some(p) = x.parent {
-            about.push(format!(" Part of the {} ", rank_name(self.taxa[p as usize].rank)));
-            about.append(self.taxon_link(p));
-            about.push(".");
-        }
-        sections.push(Section { gallery: Vec::new(), heading: "Name".into(), paras: vec![about] });
-        // Members: the next rank down, or species for a genus.
-        let in_this = |genus: u32| self.taxon_at(genus, x.rank) == t;
-        let living = self.living_by_biomass(|l| in_this(l.genus));
-        let ever = self.tree.iter().filter(|n| in_this(n.genus)).count();
-        let mut count = Rich::new();
-        count.styled(format!("{} living species, {ever} ever.", living.len()), Style::Dim);
-        if x.rank != Rank::Genus {
-            let subs: Vec<u32> =
-                self.taxa.iter().enumerate().filter(|(_, c)| c.parent == Some(t)).map(|(k, _)| k as u32).collect();
-            if !subs.is_empty() {
-                let mut r = Rich::new();
-                let items: Vec<Rich> = subs.iter().take(LIST_MAX).map(|&s| self.taxon_link(s)).collect();
-                r.append(list(items));
-                if subs.len() > LIST_MAX {
-                    r.push(format!(" and {} more", subs.len() - LIST_MAX));
-                }
+            if !orders.is_empty() {
+                let mut r = Rich::text("Orders: ");
+                r.append(list(orders));
                 r.push(".");
-                sections.push(Section { gallery: Vec::new(), heading: "Divisions".into(), paras: vec![r] });
+                paras.push(r);
+            }
+            Section { gallery: Vec::new(), heading: evo.taxa[c as usize].name.clone(), paras }
+        })
+        .collect();
+    Page {
+        time_myr: evo.time_myr, topic: Topic::Taxa,
+        title: "Taxa".into(),
+        subtitle: Rich::text("Classes, oldest first, and their orders (living species in brackets)"),
+        sections,
+        plate: None,
+    }
+}
+
+/// Lexicon indexes of the words in living species' epithets and in
+/// their entries' descriptions, in lexicon order.
+fn glossary_words(evo: &Evolution) -> Vec<usize> {
+    let mut used = vec![false; names::adjectives().len()];
+    for l in &evo.lineages {
+        let g = evo.field_guide_rich(l);
+        for r in [&g.appearance, &g.etymology, &g.diagnosis] {
+            for sp in &r.0 {
+                if let Some(Topic::Word(i)) = sp.link {
+                    used[i as usize] = true;
+                }
             }
         }
-        let mut sp = vec![count];
-        if !living.is_empty() {
-            sp.push(self.lineage_list(&living));
-        }
-        sections.push(Section { gallery: Vec::new(), heading: "Species".into(), paras: sp });
-        let mut sub = Rich::new();
-        sub.styled(rank_name(x.rank), Style::Dim);
-        if x.rank != Rank::Class {
-            sub.push("  ");
-            sub.append(self.taxonomy_rich(self.taxon_genus(t)));
-        }
-        Some(Page { time_myr: self.time_myr, topic: Topic::Taxon(t), title: x.name.clone(), subtitle: sub, sections, plate: None })
     }
+    (0..used.len()).filter(|&i| used[i]).collect()
+}
 
-    /// Some genus inside taxon `t` (for its taxonomy line).
-    fn taxon_genus(&self, t: u32) -> u32 {
-        self.taxa
-            .iter()
-            .enumerate()
-            .find(|(k, g)| g.rank == Rank::Genus && self.taxon_at(*k as u32, self.taxa[t as usize].rank) == t)
-            .map_or(t, |(k, _)| k as u32)
+fn page_glossary(evo: &Evolution) -> Page {
+    let words = glossary_words(evo);
+    let lex = names::adjectives();
+    let mut groups: Vec<&str> = Vec::new();
+    for &i in &words {
+        if !groups.contains(&lex[i].group.as_str()) {
+            groups.push(lex[i].group.as_str());
+        }
     }
-
-    fn page_trait(&self, k: usize) -> Option<Page> {
-        if k >= self.table().len() {
-            return None;
-        }
-        let spec = self.spec(k);
-        let n = self.table().len();
-        let mut about = spec.note.clone();
-        if spec.generated {
-            about.push_str(" (A trait of this world alone.)");
-        }
-        let mut sections = vec![Section { gallery: Vec::new(), heading: "What it is".into(), paras: vec![Rich::text(about)] }];
-        let needs: Vec<Rich> = (0..n).filter(|&j| spec.requires & bit(j) != 0).map(|j| self.trait_link(j, self.spec(j).name.clone())).collect();
-        let enables: Vec<Rich> =
-            (0..n).filter(|&j| self.spec(j).requires & bit(k) != 0).map(|j| self.trait_link(j, self.spec(j).name.clone())).collect();
-        let mut deps = Vec::new();
-        if !needs.is_empty() {
-            let mut r = Rich::text("Needs ");
-            r.append(list(needs));
-            r.push(" first.");
-            deps.push(r);
-        }
-        if !enables.is_empty() {
-            let mut r = Rich::text("Opens the way to ");
-            r.append(list(enables));
-            r.push(".");
-            deps.push(r);
-        }
-        if !deps.is_empty() {
-            sections.push(Section { gallery: Vec::new(), heading: "Prerequisites".into(), paras: deps });
-        }
-        if self.discovered & bit(k) == 0 {
-            sections.push(Section { gallery: Vec::new(), heading: "On this world".into(), paras: vec![Rich::text("Not evolved here yet.")] });
-        } else {
-            let mut hist = Rich::new();
-            let first = format!("evolved {}", spec.name);
-            match self.events.iter().find(|e| e.text.contains(&first)) {
-                Some(e) => {
-                    hist.push("First evolved by ");
-                    match e.node {
-                        Some(n) => {
-                            hist.append(self.lineage_link(n));
-                        }
-                        None => {
-                            hist.push("an unknown lineage");
-                        }
+    let sections = groups
+        .into_iter()
+        .map(|g| {
+            let paras = words
+                .iter()
+                .filter(|&&i| lex[i].group == g)
+                .map(|&i| {
+                    let a = &lex[i];
+                    let mut r = word_link(a, a.m.clone(), Style::Latin);
+                    r.push(format!("  {}", a.gloss));
+                    if let Some(e) = &a.english {
+                        r.styled(format!("  ({e})"), Style::Dim);
                     }
-                    hist.push(format!(" at {:.1} Myr.", e.time_myr));
-                }
-                None => {
-                    hist.push("Present from the start.");
-                }
+                    r
+                })
+                .collect();
+            let mut heading = g.to_string();
+            if let Some(f) = heading.get_mut(0..1) {
+                f.make_ascii_uppercase();
             }
-            hist.push(format!(" {} independent origin(s)", self.origins[k]));
-            if self.losses[k] > 0 {
-                hist.push(format!(", lost {} time(s)", self.losses[k]));
-            }
-            hist.push(".");
-            let carriers = self.living_by_biomass(|l| l.has(k));
-            let mut who = Rich::new();
-            who.styled(format!("{} living species carry it", carriers.len()), Style::Dim);
-            who.push(if carriers.is_empty() { "." } else { ": " });
-            if !carriers.is_empty() {
-                who.append(self.lineage_list(&carriers));
-                who.push(".");
-            }
-            sections.push(Section { gallery: Vec::new(), heading: "On this world".into(), paras: vec![hist, who] });
-        }
-        let mut sub = Rich::new();
-        sub.styled(if spec.transferable { "trait, can pass between lineages" } else { "trait, inherited only" }, Style::Dim);
-        Some(Page { time_myr: self.time_myr, topic: Topic::Trait(k as u8), title: spec.name.to_string(), subtitle: sub, sections, plate: None })
+            Section { gallery: Vec::new(), heading, paras }
+        })
+        .collect();
+    Page {
+        time_myr: evo.time_myr, topic: Topic::Glossary,
+        title: "Glossary".into(),
+        subtitle: Rich::text(format!("{} descriptive words used by the living, by what they describe", words.len())),
+        sections,
+        plate: None,
     }
+}
 
-    fn page_word(&self, i: usize) -> Option<Page> {
-        let a = names::adjectives().get(i)?;
-        let mut forms = Rich::new();
-        if a.m == a.f && a.f == a.n {
-            forms.styled(a.m.clone(), Style::Latin);
-            forms.push(" (one form for every gender)");
-        } else {
-            forms.styled(format!("{} (m.), {} (f.), {} (n.)", a.m, a.f, a.n), Style::Latin);
-        }
-        forms.push(format!(". Meaning: {}.", a.gloss));
-        if let Some(e) = &a.english {
-            forms.push(format!(" In English prose: {e}."));
-        }
-        let mut sections = vec![Section { gallery: Vec::new(), heading: "Latin".into(), paras: vec![forms] }];
-        let named: Vec<u32> = self.living_by_biomass(|l| {
-            l.name.split_once(' ').is_some_and(|(_, ep)| ep == a.m || ep == a.f || ep == a.n)
-        });
-        if !named.is_empty() {
-            let mut r = Rich::text("Living species named with it: ");
-            r.append(self.lineage_list(&named));
-            r.push(".");
-            sections.push(Section { gallery: Vec::new(), heading: "Used in".into(), paras: vec![r] });
-        }
-        let mut sub = Rich::new();
-        sub.styled(format!("descriptive word, {}", a.group), Style::Dim);
-        Some(Page { time_myr: self.time_myr, topic: Topic::Word(i as u16), title: a.m.clone(), subtitle: sub, sections, plate: None })
+fn page_fossils(evo: &Evolution) -> Page {
+    let mut gone: Vec<u32> = (0..evo.tree.len() as u32).filter(|&n| evo.tree[n as usize].died_myr.is_some()).collect();
+    gone.sort_by(|a, b| {
+        let d = |n: &u32| evo.tree[*n as usize].died_myr.unwrap_or(0.0);
+        d(b).total_cmp(&d(a))
+    });
+    let shown = 60;
+    let mut paras: Vec<Rich> = gone
+        .iter()
+        .take(shown)
+        .map(|&n| {
+            let node = &evo.tree[n as usize];
+            let mut r = evo.lineage_link(n);
+            r.styled(format!("  {:.1}–{:.1} Myr", node.born_myr, node.died_myr.unwrap_or(0.0)), Style::Dim);
+            r
+        })
+        .collect();
+    if gone.len() > shown {
+        paras.push(Rich::text(format!("… and {} older losses.", gone.len() - shown)));
     }
+    if paras.is_empty() {
+        paras.push(Rich::text("Nothing has died out yet."));
+    }
+    let mut eras: Vec<Rich> = evo
+        .eras
+        .iter()
+        .map(|e| {
+            let mut r = Rich::new();
+            r.styled(e.name.clone(), Style::Taxon);
+            r.styled(format!("  {:.1}–{:.1} Myr", e.start_myr, e.end_myr), Style::Dim);
+            if !e.etymology.is_empty() {
+                r.push(format!("  {}", e.etymology));
+            }
+            r
+        })
+        .collect();
+    let mut sections = vec![Section { gallery: Vec::new(), heading: "Extinct species, latest first".into(), paras }];
+    if !eras.is_empty() {
+        eras.reverse();
+        sections.push(Section { gallery: Vec::new(), heading: "Eras ended by mass extinctions".into(), paras: eras });
+    }
+    Page {
+        time_myr: evo.time_myr, topic: Topic::Fossils,
+        title: "Fossils".into(),
+        subtitle: Rich::text(format!("{} extinct of {} species ever", gone.len(), evo.tree.len())),
+        sections,
+        plate: None,
+    }
+}
+
+fn page_traits(evo: &Evolution) -> Page {
+    let mut found: Vec<Rich> = Vec::new();
+    for (k, spec) in evo.table().iter().enumerate() {
+        if evo.discovered & bit(k) != 0 {
+            let carriers = evo.lineages.iter().filter(|l| l.has(k)).count();
+            let mut r = evo.trait_link(k, spec.name.clone());
+            r.styled(format!("  {carriers} living, {} origin(s)", evo.origins[k]), Style::Dim);
+            found.push(r);
+        }
+    }
+    let unknown = evo.table().len() - found.len();
+    let mut paras = found;
+    if unknown > 0 {
+        paras.push(Rich::text(format!("{unknown} more {} not evolved here yet.", if unknown == 1 { "is" } else { "are" })));
+    }
+    Page {
+        time_myr: evo.time_myr, topic: Topic::Traits,
+        title: "Traits".into(),
+        subtitle: Rich::text(format!("{} of {} discovered", evo.discovered.count_ones(), evo.table().len())),
+        sections: vec![Section { gallery: Vec::new(), heading: "Discovered".into(), paras }],
+        plate: None,
+    }
+}
+
+fn page_lineage(evo: &Evolution, node: u32) -> Option<Page> {
+    let n = evo.tree.get(node as usize)?;
+    if let Some(l) = evo.lineages.iter().find(|l| l.node == node) {
+        let g = evo.field_guide_rich(l);
+        let mut sections: Vec<Section> = [
+            ("Appearance", g.appearance),
+            ("Range", g.range),
+            ("Ecology", g.ecology),
+            ("History", g.history),
+            ("Name", g.etymology),
+            ("Diagnosis", g.diagnosis),
+        ]
+        .into_iter()
+        .filter(|(_, r)| !r.is_empty())
+        .map(|(h, r)| Section { gallery: Vec::new(), heading: h.into(), paras: vec![r] })
+        .collect();
+        let carried: Vec<Rich> = (0..evo.table().len()).filter(|&k| l.has(k)).map(|k| evo.trait_link(k, evo.spec(k).name.clone())).collect();
+        if !carried.is_empty() {
+            sections.insert(1, Section { gallery: Vec::new(), heading: "Traits".into(), paras: vec![list(carried)] });
+        }
+        sections.push(relatives(evo, node, n.genus));
+        return Some(Page { time_myr: evo.time_myr, topic: Topic::Lineage(node), title: n.name.clone(), subtitle: g.taxonomy, sections, plate: Some(node) });
+    }
+    // Extinct: the fossil record.
+    let mut lived = Rich::text(format!("Lived from {:.1}", n.born_myr));
+    match n.died_myr {
+        Some(d) => lived.push(format!(" to {d:.1} Myr ({:.1} Myr).", d - n.born_myr)),
+        None => lived.push(" Myr; no longer alive."),
+    };
+    if n.parent == ROOT {
+        lived.push(" One of this world's founding lineages.");
+    } else {
+        lived.push(" Descended from ");
+        lived.append(evo.lineage_link(n.parent));
+        lived.push(".");
+    }
+    let own: Vec<Rich> = evo
+        .events
+        .iter()
+        .filter(|e| e.node == Some(node))
+        .take(6)
+        .map(|e| {
+            let mut r = Rich::new();
+            r.styled(format!("{:.1} Myr  ", e.time_myr), Style::Dim);
+            r.push(e.text.clone());
+            r
+        })
+        .collect();
+    let mut sections = vec![Section { gallery: Vec::new(), heading: "Fossil record".into(), paras: vec![lived] }];
+    if !own.is_empty() {
+        sections.push(Section { gallery: Vec::new(), heading: "Events".into(), paras: own });
+    }
+    sections.push(relatives(evo, node, n.genus));
+    Some(Page {
+        time_myr: evo.time_myr, topic: Topic::Lineage(node),
+        title: n.name.clone(),
+        subtitle: { let mut s = evo.taxonomy_rich(n.genus); s.styled("   extinct", Style::Dim); s },
+        sections,
+        plate: None,
+    })
+}
+
+/// Ancestor, descendants and genus mates of tree node `node`.
+fn relatives(evo: &Evolution, node: u32, genus: u32) -> Section {
+    let mut paras = Vec::new();
+    let children: Vec<u32> =
+        evo.tree.iter().enumerate().filter(|(_, c)| c.parent == node).map(|(k, _)| k as u32).collect();
+    if !children.is_empty() {
+        let mut r = Rich::text("Gave rise to ");
+        r.append(lineage_list(evo, &children));
+        r.push(".");
+        paras.push(r);
+    }
+    let mates = living_by_biomass(evo, |l| l.genus == genus && l.node != node);
+    if !mates.is_empty() {
+        let mut r = Rich::text("Living in the same genus, ");
+        r.append(evo.taxon_link(genus));
+        r.push(": ");
+        r.append(lineage_list(evo, &mates));
+        r.push(".");
+        paras.push(r);
+    }
+    if paras.is_empty() {
+        let mut r = Rich::text("The only one of its genus, ");
+        r.append(evo.taxon_link(genus));
+        r.push(".");
+        paras.push(r);
+    }
+    Section { gallery: Vec::new(), heading: "Relatives".into(), paras }
+}
+
+fn page_taxon(evo: &Evolution, t: u32) -> Option<Page> {
+    let x = evo.taxa.get(t as usize)?;
+    let mut sections = Vec::new();
+    let mut about = Rich::text(format!("Named at {:.1} Myr", x.born_myr));
+    if !x.etymology.is_empty() {
+        about.push(format!(", from {}", x.etymology));
+    }
+    about.push(".");
+    if let Some(p) = x.parent {
+        about.push(format!(" Part of the {} ", rank_name(evo.taxa[p as usize].rank)));
+        about.append(evo.taxon_link(p));
+        about.push(".");
+    }
+    sections.push(Section { gallery: Vec::new(), heading: "Name".into(), paras: vec![about] });
+    // Members: the next rank down, or species for a genus.
+    let in_this = |genus: u32| evo.taxon_at(genus, x.rank) == t;
+    let living = living_by_biomass(evo, |l| in_this(l.genus));
+    let ever = evo.tree.iter().filter(|n| in_this(n.genus)).count();
+    let mut count = Rich::new();
+    count.styled(format!("{} living species, {ever} ever.", living.len()), Style::Dim);
+    if x.rank != Rank::Genus {
+        let subs: Vec<u32> =
+            evo.taxa.iter().enumerate().filter(|(_, c)| c.parent == Some(t)).map(|(k, _)| k as u32).collect();
+        if !subs.is_empty() {
+            let mut r = Rich::new();
+            let items: Vec<Rich> = subs.iter().take(LIST_MAX).map(|&s| evo.taxon_link(s)).collect();
+            r.append(list(items));
+            if subs.len() > LIST_MAX {
+                r.push(format!(" and {} more", subs.len() - LIST_MAX));
+            }
+            r.push(".");
+            sections.push(Section { gallery: Vec::new(), heading: "Divisions".into(), paras: vec![r] });
+        }
+    }
+    let mut sp = vec![count];
+    if !living.is_empty() {
+        sp.push(lineage_list(evo, &living));
+    }
+    sections.push(Section { gallery: Vec::new(), heading: "Species".into(), paras: sp });
+    let mut sub = Rich::new();
+    sub.styled(rank_name(x.rank), Style::Dim);
+    if x.rank != Rank::Class {
+        sub.push("  ");
+        sub.append(evo.taxonomy_rich(taxon_genus(evo, t)));
+    }
+    Some(Page { time_myr: evo.time_myr, topic: Topic::Taxon(t), title: x.name.clone(), subtitle: sub, sections, plate: None })
+}
+
+/// Some genus inside taxon `t` (for its taxonomy line).
+fn taxon_genus(evo: &Evolution, t: u32) -> u32 {
+    evo.taxa
+        .iter()
+        .enumerate()
+        .find(|(k, g)| g.rank == Rank::Genus && evo.taxon_at(*k as u32, evo.taxa[t as usize].rank) == t)
+        .map_or(t, |(k, _)| k as u32)
+}
+
+fn page_trait(evo: &Evolution, k: usize) -> Option<Page> {
+    if k >= evo.table().len() {
+        return None;
+    }
+    let spec = evo.spec(k);
+    let n = evo.table().len();
+    let mut about = spec.note.clone();
+    if spec.generated {
+        about.push_str(" (A trait of this world alone.)");
+    }
+    let mut sections = vec![Section { gallery: Vec::new(), heading: "What it is".into(), paras: vec![Rich::text(about)] }];
+    let needs: Vec<Rich> = (0..n).filter(|&j| spec.requires & bit(j) != 0).map(|j| evo.trait_link(j, evo.spec(j).name.clone())).collect();
+    let enables: Vec<Rich> =
+        (0..n).filter(|&j| evo.spec(j).requires & bit(k) != 0).map(|j| evo.trait_link(j, evo.spec(j).name.clone())).collect();
+    let mut deps = Vec::new();
+    if !needs.is_empty() {
+        let mut r = Rich::text("Needs ");
+        r.append(list(needs));
+        r.push(" first.");
+        deps.push(r);
+    }
+    if !enables.is_empty() {
+        let mut r = Rich::text("Opens the way to ");
+        r.append(list(enables));
+        r.push(".");
+        deps.push(r);
+    }
+    if !deps.is_empty() {
+        sections.push(Section { gallery: Vec::new(), heading: "Prerequisites".into(), paras: deps });
+    }
+    if evo.discovered & bit(k) == 0 {
+        sections.push(Section { gallery: Vec::new(), heading: "On this world".into(), paras: vec![Rich::text("Not evolved here yet.")] });
+    } else {
+        let mut hist = Rich::new();
+        let first = format!("evolved {}", spec.name);
+        match evo.events.iter().find(|e| e.text.contains(&first)) {
+            Some(e) => {
+                hist.push("First evolved by ");
+                match e.node {
+                    Some(n) => {
+                        hist.append(evo.lineage_link(n));
+                    }
+                    None => {
+                        hist.push("an unknown lineage");
+                    }
+                }
+                hist.push(format!(" at {:.1} Myr.", e.time_myr));
+            }
+            None => {
+                hist.push("Present from the start.");
+            }
+        }
+        hist.push(format!(" {} independent origin(s)", evo.origins[k]));
+        if evo.losses[k] > 0 {
+            hist.push(format!(", lost {} time(s)", evo.losses[k]));
+        }
+        hist.push(".");
+        let carriers = living_by_biomass(evo, |l| l.has(k));
+        let mut who = Rich::new();
+        who.styled(format!("{} living species carry it", carriers.len()), Style::Dim);
+        who.push(if carriers.is_empty() { "." } else { ": " });
+        if !carriers.is_empty() {
+            who.append(lineage_list(evo, &carriers));
+            who.push(".");
+        }
+        sections.push(Section { gallery: Vec::new(), heading: "On this world".into(), paras: vec![hist, who] });
+    }
+    let mut sub = Rich::new();
+    sub.styled(if spec.transferable { "trait, can pass between lineages" } else { "trait, inherited only" }, Style::Dim);
+    Some(Page { time_myr: evo.time_myr, topic: Topic::Trait(k as u8), title: spec.name.to_string(), subtitle: sub, sections, plate: None })
+}
+
+fn page_word(evo: &Evolution, i: usize) -> Option<Page> {
+    let a = names::adjectives().get(i)?;
+    let mut forms = Rich::new();
+    if a.m == a.f && a.f == a.n {
+        forms.styled(a.m.clone(), Style::Latin);
+        forms.push(" (one form for every gender)");
+    } else {
+        forms.styled(format!("{} (m.), {} (f.), {} (n.)", a.m, a.f, a.n), Style::Latin);
+    }
+    forms.push(format!(". Meaning: {}.", a.gloss));
+    if let Some(e) = &a.english {
+        forms.push(format!(" In English prose: {e}."));
+    }
+    let mut sections = vec![Section { gallery: Vec::new(), heading: "Latin".into(), paras: vec![forms] }];
+    let named: Vec<u32> = living_by_biomass(evo, |l| {
+        l.name.split_once(' ').is_some_and(|(_, ep)| ep == a.m || ep == a.f || ep == a.n)
+    });
+    if !named.is_empty() {
+        let mut r = Rich::text("Living species named with it: ");
+        r.append(lineage_list(evo, &named));
+        r.push(".");
+        sections.push(Section { gallery: Vec::new(), heading: "Used in".into(), paras: vec![r] });
+    }
+    let mut sub = Rich::new();
+    sub.styled(format!("descriptive word, {}", a.group), Style::Dim);
+    Some(Page { time_myr: evo.time_myr, topic: Topic::Word(i as u16), title: a.m.clone(), subtitle: sub, sections, plate: None })
 }
 
 #[cfg(test)]

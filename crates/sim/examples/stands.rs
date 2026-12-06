@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use sim::look::Looks;
+use sim::look::{LookExt, Looks};
+use sim::stand::StandExt;
 use sim::{Params, World};
 
 fn main() {

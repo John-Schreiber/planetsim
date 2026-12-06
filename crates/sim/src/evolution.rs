@@ -967,6 +967,11 @@ impl Evolution {
         self.table().get(k)
     }
 
+    /// World naming-style hash seed (fixed per world, used by lore and plates).
+    pub fn name_style(&self) -> u64 {
+        self.name_style
+    }
+
     /// A lineage as naming sees it, with the themes of this world's own
     /// traits it carries.
     pub fn view_of(&self, l: &Lineage) -> names::View {

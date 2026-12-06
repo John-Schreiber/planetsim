@@ -8,6 +8,7 @@
 
 use sim::bodies::{Chosen, Kind, frame, plans};
 use sim::evolution::{Energy, Habitat};
+use sim::plate::PlateExt;
 use sim::{Params, World};
 
 fn main() {

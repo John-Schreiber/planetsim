@@ -147,8 +147,13 @@ pub struct MilestoneOdds {
     pub median_wait_myr: f64,
 }
 
-impl World {
-    pub fn probe(&self) -> Probe {
+/// Extension methods for sampling a [`World`] into a forecast [`Probe`].
+pub trait ForecastExt {
+    fn probe(&self) -> Probe;
+}
+
+impl ForecastExt for World {
+    fn probe(&self) -> Probe {
         let c = &self.params.climate;
         let s = self.stats();
         Probe {

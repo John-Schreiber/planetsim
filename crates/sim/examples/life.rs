@@ -4,6 +4,7 @@
 //!   cargo run --release -p sim --example life -- [level] [seed] [myr] [key=value ...]
 
 use sim::evolution::Energy;
+use sim::fieldguide::FieldGuideExt;
 use sim::{Params, World};
 
 fn main() {
