@@ -45,11 +45,17 @@ fn globe_wgsl(ablate: crate::dev::bench::Ablate) -> String {
     )
 }
 
-/// globe_vertex.wesl with the shared vertex header (`shader_defs` + `shore`) put in.
+/// globe_vertex.wesl with the shared detail noise (`sim::detail` + `noise.wgsl`)
+/// and vertex header (`shader_defs` + `shore` + `tiles`) put in.
 fn globe_vertex_wesl() -> String {
     let src = include_str!("../../assets/shaders/globe_vertex.wesl");
     assert!(src.contains("// @globe-vertex-header"), "globe_vertex.wesl lost its header marker");
-    src.replace("// @globe-vertex-header", &crate::render::shader_defs::globe_vertex_header())
+    let header = format!(
+        "{}\n{NOISE_WGSL}\n{}",
+        sim::detail::wgsl_consts(),
+        crate::render::shader_defs::globe_vertex_header(),
+    );
+    src.replace("// @globe-vertex-header", &header)
 }
 
 /// The globe's fragment shader (globe, near field and patch overlay), with
@@ -258,7 +264,6 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         for (label, defs) in [
             ("globe_vertex.wesl (default)", &[][..]),
             ("globe_vertex.wesl (GLOBE_TILES)", &["GLOBE_TILES"][..]),
-            ("globe_vertex.wesl (NEAR_FIELD)", &["NEAR_FIELD"][..]),
             ("globe_vertex.wesl (PATCH_OVERLAY)", &["PATCH_OVERLAY"][..]),
         ] {
             let wgsl = preprocess_wesl(&src, defs);
@@ -345,8 +350,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             cursor: Vec4::splat(11.0),
             cursor_params: Vec4::splat(12.0),
             focus: Vec4::splat(13.0),
-            near: Vec4::splat(14.0),
-            near_box: Vec4::splat(15.0),
+            patch_lod: Vec4::splat(14.0),
             air: Vec4::splat(16.0),
             air_color: Vec4::splat(17.0),
         };
@@ -369,8 +373,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("cursor", 11.0f32.to_le_bytes()),
             ("cursor_params", 12.0f32.to_le_bytes()),
             ("focus", 13.0f32.to_le_bytes()),
-            ("near", 14.0f32.to_le_bytes()),
-            ("near_box", 15.0f32.to_le_bytes()),
+            ("patch_lod", 14.0f32.to_le_bytes()),
             ("air", 16.0f32.to_le_bytes()),
             ("air_color", 17.0f32.to_le_bytes()),
         ];
@@ -385,7 +388,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     #[test]
     fn globe_vertex_has_the_coast_constants() {
         let src = super::globe_vertex_wesl();
-        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "OVERLAY_INNER", "TILE_QUADS", "TILE_FRAC_PI_4"] {
+        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "OVERLAY_INNER", "TILE_QUADS", "TILE_FRAC_PI_4", "TILE_FRAC_PI_2", "DISP_BASE", "DISP_SCALE", "ROUGH_MAX_M"] {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }
     }
@@ -679,12 +682,9 @@ pub struct GlobeUniform {
     /// width in radians (0 = none; `patchview.rs`). The globe doesn't draw
     /// there.
     pub focus: Vec4,
-    /// The near-field terrain's square, as `focus` (`nearfield.rs`); zero
-    /// in the near-field's own copy, which draws there.
-    pub near: Vec4,
-    /// The near field's square on its anchor's tangent plane: xy centre, z
-    /// half width (gnomonic units); `near` xyz is the anchor.
-    pub near_box: Vec4,
+    /// Focus-patch overlay LOD state (`patchview.rs`): x surrounding tile
+    /// vertex spacing (radians), y publish morph (0 … 1), zw unused.
+    pub patch_lod: Vec4,
     /// The air, for haze over the ground (air.wgsl): x column strength, y
     /// dust optical depth, z scale height (radii), w shell radius (0 = no
     /// haze). Set with the sky's (`update_atmosphere`).
@@ -745,8 +745,7 @@ impl GlobeMaterial {
                 cursor: Vec4::ZERO,
                 cursor_params: Vec4::ZERO,
                 focus: Vec4::ZERO,
-                near: Vec4::ZERO,
-                near_box: Vec4::ZERO,
+                patch_lod: Vec4::ZERO,
                 air: Vec4::ZERO,
                 air_color: Vec4::ZERO,
             },

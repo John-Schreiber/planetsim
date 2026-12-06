@@ -98,8 +98,7 @@ struct Globe {{
     cursor: vec4<f32>,
     cursor_params: vec4<f32>,
     focus: vec4<f32>,
-    near: vec4<f32>,
-    near_box: vec4<f32>,
+    patch_lod: vec4<f32>,
     air: vec4<f32>,
     air_color: vec4<f32>,
 }};
@@ -116,6 +115,7 @@ struct VertexOutput {
     @location(1) world_normal: vec3<f32>,
     @location(2) coast_a: vec2<f32>,
     @location(3) coast_b: vec2<f32>,
+    @location(4) lod_info: vec4<f32>,
     @location(5) color: vec4<f32>,
     @location(6) life: vec4<f32>,
     @location(7) sphere_up: vec3<f32>,
@@ -130,7 +130,7 @@ struct VertexOutput {
     .to_string()
 }
 
-/// Shared `@group(3)` material bindings for `GlobeMaterial`, `NearMaterial`,
+/// Shared `@group(3)` material bindings for `GlobeMaterial`, `TileMaterial`,
 /// and `OverlayMaterial` (overlay-only bindings 2, 7, 8, 9 stay guarded by
 /// `@if(PATCH_OVERLAY)` in `globe_vertex.wesl`). `sky_tex`/`sky_samp` (11/12)
 /// are declared in `air.wgsl` for fragment shaders and emitted here only when

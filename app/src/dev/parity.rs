@@ -41,14 +41,27 @@ enum Func {
     FbmRecipe,
     FbmV,
     CoastFbm,
+    DispRecipe,
+    FbmRecipeSplit,
 }
 
 impl Func {
-    const ALL: [Func; 8] = [Func::Vnoise, Func::Gnoise, Func::Tnoise, Func::Fbm, Func::FbmD, Func::FbmRecipe, Func::FbmV, Func::CoastFbm];
+    const ALL: [Func; 10] = [
+        Func::Vnoise,
+        Func::Gnoise,
+        Func::Tnoise,
+        Func::Fbm,
+        Func::FbmD,
+        Func::FbmRecipe,
+        Func::FbmV,
+        Func::CoastFbm,
+        Func::DispRecipe,
+        Func::FbmRecipeSplit,
+    ];
 
     fn words(self) -> usize {
         match self {
-            Func::Gnoise | Func::Tnoise | Func::FbmD | Func::FbmRecipe => 4,
+            Func::Gnoise | Func::Tnoise | Func::FbmD | Func::FbmRecipe | Func::DispRecipe | Func::FbmRecipeSplit => 4,
             _ => 1,
         }
     }
@@ -81,7 +94,12 @@ impl Func {
             // normals only, flip sign across a ridge crest when the two
             // sides disagree on the noise's sign, and their finest octaves
             // read the texture at coordinates where f32 has little left.
-            Func::Fbm | Func::FbmD | Func::FbmRecipe => (6e-3, 0.0),
+            Func::Fbm | Func::FbmD | Func::FbmRecipe | Func::FbmRecipeSplit => (6e-3, 0.0),
+            // ALU gnoise displacement: value is twin-exact to ~4e-5 even at
+            // 5e-7 (sub-decimetre on 2 km mountains, ~70× tighter than tnoise);
+            // finest-octave gradients share the same f32 lattice-coord rounding
+            // as FbmD/FbmRecipe.
+            Func::DispRecipe => (1e-4, 0.0),
         }
     }
 }
@@ -125,6 +143,11 @@ impl Sample {
             Func::FbmRecipe => d::fbm_recipe(self.p, base, self.footprint, r, rock, age, self.erode, seed),
             Func::FbmV => one(d::fbm_v(self.p, base, self.footprint, seed)),
             Func::CoastFbm => one(d::coast_fbm(self.p, self.footprint, seed)),
+            Func::DispRecipe => {
+                let ds = d::disp_recipe(self.p, base, self.footprint, r, rock, age, self.erode, seed);
+                [ds.h, ds.grad[0], ds.grad[1], ds.grad[2]]
+            }
+            Func::FbmRecipeSplit => d::fbm_recipe_split(self.p, base, self.footprint, self.footprint * 8.0, r, rock, age, self.erode, 0.25, seed),
         }
     }
 }
@@ -177,7 +200,7 @@ fn function<'a>(src: &'a str, name: &str) -> &'a str {
 fn shader() -> String {
     // Line ends as checked out (CRLF on Windows) don't matter to WGSL.
     let globe = include_str!("../../assets/shaders/globe.wgsl").replace("\r\n", "\n");
-    let fns: String = ["tnoise", "fbm_d", "fbm", "band", "fbm_recipe", "fbm_v", "coast_fbm"]
+    let fns: String = ["tnoise", "fbm_d", "fbm", "fbm_recipe", "fbm_recipe_split", "fbm_v", "coast_fbm"]
         .iter()
         .map(|n| format!("{}\n", function(&globe, n)))
         .collect();
@@ -212,6 +235,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
         case 5u: {{ r = fbm_recipe(p, s.a.x, fp, s.a.y, s.a.z, s.a.w, s.b.x); }}
         case 6u: {{ r = vec4<f32>(fbm_v(p, s.a.x, fp), 0.0, 0.0, 0.0); }}
         case 7u: {{ r = vec4<f32>(coast_fbm(p, fp), 0.0, 0.0, 0.0); }}
+        case 8u: {{
+            let ds = disp_recipe(p, s.a.x, fp, s.a.y, s.a.z, s.a.w, s.b.x, g.params.w);
+            r = vec4<f32>(ds.h, ds.grad);
+        }}
+        case 9u: {{ r = fbm_recipe_split(p, s.a.x, fp, fp * 8.0, s.a.y, s.a.z, s.a.w, s.b.x, 0.25); }}
         default: {{}}
     }}
     results[i] = r;

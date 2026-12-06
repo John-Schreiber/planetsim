@@ -1,5 +1,5 @@
-//! Planet rendering: globe mesh & shaders, atmosphere & sky LUT, moon,
-//! atmospheric/ocean flow, fauna, rivers, coastal noise, near-field LoD, and
+//! Planet rendering: globe mesh & shaders, CDLOD globe tiles, atmosphere &
+//! sky LUT, moon, atmospheric/ocean flow, fauna, rivers, coastal noise, and
 //! focus patch overlay.
 
 pub(crate) mod effects;
@@ -7,7 +7,6 @@ pub(crate) mod fauna;
 pub(crate) mod flow;
 pub(crate) mod globe;
 pub(crate) mod moon;
-pub(crate) mod nearfield;
 pub(crate) mod noisetex;
 pub(crate) mod patchtex;
 pub(crate) mod patchview;
@@ -21,7 +20,7 @@ pub(crate) mod tiles;
 
 use bevy::prelude::*;
 
-/// Registers globe, atmosphere, sky, moon, flow, fauna, near-field LoD, and
+/// Registers globe, CDLOD tiles, atmosphere, sky, moon, flow, fauna, and
 /// focus-patch rendering assets and systems in [`crate::AppSet::Render`].
 pub(crate) struct RenderPlugin;
 
@@ -31,7 +30,6 @@ impl Plugin for RenderPlugin {
 
         app.insert_resource(crate::Exaggeration(15.0))
             .init_resource::<fauna::Fauna>()
-            .init_resource::<nearfield::NearField>()
             .init_resource::<flow::FlowField>()
             .init_resource::<skylut::SkyTableState>()
             .add_plugins((
@@ -39,7 +37,6 @@ impl Plugin for RenderPlugin {
                 MaterialPlugin::<effects::GlobeMaterial>::default(),
                 MaterialPlugin::<moon::MoonMaterial>::default(),
                 MaterialPlugin::<tiles::TileMaterial>::default(),
-                MaterialPlugin::<nearfield::NearMaterial>::default(),
                 MaterialPlugin::<patchview::OverlayMaterial>::default(),
                 sky::SkyPlugin,
             ))
@@ -62,12 +59,11 @@ impl Plugin for RenderPlugin {
                 (
                     (globe::reshape_globe, effects::update_atmosphere, skylut::update, effects::update_globe_material).chain(),
                     // Preserve GlobeMaterial::data update order:
-                    // update_globe_material -> interact::update_shader -> patchview::update_hole -> nearfield::update_near
+                    // update_globe_material -> interact::update_shader -> patchview::update_hole -> tiles::update_tiles
                     (
                         patchview::focus_trigger,
                         patchview::update_overlay,
                         patchview::update_hole,
-                        nearfield::update_near,
                         tiles::update_tiles,
                     )
                         .chain()

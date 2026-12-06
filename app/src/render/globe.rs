@@ -22,14 +22,21 @@ use crate::{Exaggeration, Sun, ui};
 pub(crate) struct Globe {
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) radius_m: f32,
-    /// Latest cell elevation and sea level (camera ground, flow particles).
+    /// Latest cell elevation and sea level (camera ground, picking, flow particles).
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
+    /// Per-cell sub-cell roughness (m), coast noise amplitude, and terrain
+    /// recipe (ridge, rock, age, erode) for the CPU surface-height twin.
+    pub(crate) roughness: Vec<f32>,
+    pub(crate) coast_amp: Vec<f32>,
+    pub(crate) recipe: Vec<[f32; 4]>,
     /// Latest terrain colours per cell (linear), kept while another layer
     /// shows (the focus patch's ground colour).
     pub(crate) terrain_colors: Vec<[f32; 3]>,
     /// Relief exaggeration currently shown.
     pub(crate) shown_exaggeration: f32,
+    /// Sub-cell detail's share of `shown_exaggeration` (`camera::detail_share`).
+    pub(crate) detail_share: f32,
     pub(crate) topology: sim::mesh::Mesh,
     /// The finer render mesh over `topology`.
     pub(crate) refined: Arc<refine::Refined>,
@@ -49,8 +56,81 @@ impl Globe {
     }
 
     /// Shown surface radius from planet centre at `cell`, in planet radii.
+    #[allow(dead_code)]
     pub(crate) fn surface_radius(&self, cell: usize) -> f32 {
         1.0 + self.ground_height_radii(cell)
+    }
+
+    /// Shown ground height above sea level at Bevy unit direction `bevy_dir`
+    /// (metres, matching the CDLOD tile vertex shader's `shore` + `disp_recipe`
+    /// twin at vertex spacing `v_spacing` radians). Returns 0 over sea or
+    /// before elevation data has arrived.
+    pub(crate) fn surface_height_m_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
+        let n = self.topology.len();
+        if self.elevation.len() != n {
+            return 0.0;
+        }
+        let up = bevy_dir.normalize_or(Vec3::Y);
+        let sim_d = crate::util::math::to_sim(up);
+        let hint = self.topology.hint(sim_d);
+        let (tri, w) = match self.topology.locate(sim_d, hint) {
+            (_, Some((tri, w))) => (tri, w.map(|x| x as f32)),
+            (c, None) => ([c, c, c], [1.0, 0.0, 0.0]),
+        };
+        let above = tri.map(|c| (self.elevation[c as usize] - self.sea_level) as f64);
+        let floored: f64 = (0..3).map(|k| w[k] as f64 * above[k].max(0.0)).sum();
+        let code: f64 = (0..3).map(|k| w[k] as f64 * crate::render::shore::code_of(above[k])).sum();
+        let amp: f64 = if self.coast_amp.len() == n {
+            (0..3).map(|k| w[k] as f64 * self.coast_amp[tri[k] as usize] as f64).sum()
+        } else {
+            0.0
+        };
+        let rough: f32 = if self.roughness.len() == n {
+            (0..3).map(|k| w[k] * self.roughness[tri[k] as usize]).sum()
+        } else {
+            0.0
+        };
+        let mut rec = [0.0f32; 4];
+        if self.recipe.len() == n {
+            for k in 0..3 {
+                let r = self.recipe[tri[k] as usize];
+                for j in 0..4 {
+                    rec[j] += w[k] * r[j];
+                }
+            }
+        }
+        let coast_margin = amp * sim::detail::coast_max() as f64 + 0.055;
+        let coast_dist = (code - 0.5).abs();
+        let c_noise = if v_spacing > 0.0 && coast_dist < coast_margin + 0.02 {
+            let t = ((coast_dist - coast_margin) / 0.02).clamp(0.0, 1.0);
+            let cf = 1.0 - t * t * (3.0 - 2.0 * t);
+            sim::detail::coast_fbm(up.to_array(), 2.0 * v_spacing, 0.0) as f64 * cf
+        } else {
+            0.0
+        };
+        let s = crate::render::shore::coast_height(code, amp, c_noise);
+        let on = crate::render::shore::gate(s);
+        let fine = if self.detail_share > 0.0 { self.detail_share as f64 } else { 1.0 };
+        let disp_m = if on > 0.0 && rough > 0.0 && v_spacing > 0.0 {
+            let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
+            let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
+            let ds = sim::detail::disp_recipe(up.to_array(), sim::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
+            ds.h as f64 * rough as f64 * sim::detail::DISP_SCALE as f64
+        } else {
+            0.0
+        };
+        let f_h = crate::render::shore::base(floored, s) + disp_m * on * fine;
+        crate::render::shore::draw_height(f_h, s).max(0.0) as f32
+    }
+
+    /// Shown ground height above sea level at `bevy_dir` in planet radii.
+    pub(crate) fn ground_height_radii_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
+        self.shown_exaggeration / self.radius_m * self.surface_height_m_at(bevy_dir, v_spacing)
+    }
+
+    /// Shown surface radius from planet centre at `bevy_dir`, in planet radii.
+    pub(crate) fn surface_radius_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
+        1.0 + self.ground_height_radii_at(bevy_dir, v_spacing)
     }
 }
 
@@ -166,6 +246,7 @@ pub(crate) fn reshape_globe(
     mut telemetry: ResMut<crate::dev::telemetry::Telemetry>,
 ) {
     globe.shown_exaggeration = shown_exaggeration(exaggeration.0, &orbit);
+    globe.detail_share = crate::input::camera::detail_share(globe.shown_exaggeration, &orbit);
     let Ok(mut slot) = prep.0.shown.try_lock() else { return };
     let Some(up) = slot.take() else { return };
     drop(slot);
@@ -235,6 +316,9 @@ pub(crate) fn apply_frame(
     fauna.set_spots(std::mem::take(&mut frame.fauna));
     globe.elevation = std::mem::take(&mut p.elevation);
     globe.sea_level = p.sea_level;
+    globe.roughness = std::mem::take(&mut p.roughness);
+    globe.coast_amp = std::mem::take(&mut p.coast_amp);
+    globe.recipe = std::mem::take(&mut p.recipe);
     if let Some(c) = p.terrain_colors.take() {
         globe.terrain_colors = c;
     }
@@ -289,8 +373,12 @@ pub(crate) fn setup(
         radius_m: 6.371e6,
         elevation: Vec::new(),
         sea_level: 0.0,
+        roughness: Vec::new(),
+        coast_amp: Vec::new(),
+        recipe: Vec::new(),
         terrain_colors: Vec::new(),
         shown_exaggeration: 0.0,
+        detail_share: 1.0,
         refined,
         cells,
         blend: Blend::default(),
@@ -315,4 +403,61 @@ pub(crate) fn setup(
         DirectionalLight { illuminance: 9000.0, ..default() },
         Transform::from_xyz(1.0, 1.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The CPU surface-height twin (`Globe::surface_height_m_at`) stays zero
+    /// over deep ocean, positive over mountains, and varies smoothly as
+    /// `v_spacing` refines across LOD levels.
+    #[test]
+    fn surface_height_twin_continuity() {
+        let topology = sim::mesh::Mesh::icosphere(3);
+        let n = topology.len();
+        // Northern hemisphere land (+2000 m), southern hemisphere ocean (-2000 m).
+        let elevation: Vec<f32> = topology.pos.iter().map(|p| (p[2] as f32) * 3000.0).collect();
+        let sea_level = 0.0;
+        let above: Vec<f32> = elevation.iter().map(|&e| e - sea_level).collect();
+        let roughness = sim::detail::cell_roughness(&topology, &above);
+        let coast_amp = crate::render::shore::cell_noise_amp(&topology, &above);
+        let recipe = vec![[0.6, 0.4, 0.2, 0.5]; n];
+        let refined = Arc::new(refine::refine(&topology, 1));
+        let globe = Globe {
+            mesh: Handle::default(),
+            radius_m: 6.371e6,
+            elevation,
+            sea_level,
+            roughness,
+            coast_amp,
+            recipe,
+            terrain_colors: Vec::new(),
+            shown_exaggeration: 4.0,
+            detail_share: 0.7,
+            topology,
+            refined,
+            cells: Handle::default(),
+            blend: Blend::default(),
+        };
+
+        // Deep south pole is ocean (height == 0).
+        assert_eq!(globe.surface_height_m_at(Vec3::NEG_Y, 1e-4), 0.0);
+        // North pole is high land (> 1000 m).
+        let north_h = globe.surface_height_m_at(Vec3::Y, 1e-4);
+        assert!(north_h > 1000.0, "expected high land at north pole, got {north_h}");
+
+        // Smooth transition as v_spacing refines across LOD levels.
+        let sample_dir = Vec3::new(0.2, 0.9, 0.38).normalize();
+        let mut prev: Option<f32> = None;
+        for step in 0..25 {
+            let vs = 5e-3 * 0.88f32.powi(step);
+            let h = globe.surface_height_m_at(sample_dir, vs);
+            assert!(h.is_finite() && h >= 0.0);
+            if let Some(p) = prev {
+                assert!((h - p).abs() < 250.0, "height jump at step {step} (vs={vs}): {p} -> {h}");
+            }
+            prev = Some(h);
+        }
+    }
 }

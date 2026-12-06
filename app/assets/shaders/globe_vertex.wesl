@@ -103,10 +103,10 @@ fn relief_of(tex: texture_2d<f32>, uv: vec2<f32>, lod: f32) -> vec4<f32> {
 @if(PATCH_OVERLAY)
 fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     let now = relief_of(patch_relief, uv, lod);
-    if (g.near.y >= 1.0) {
+    if (g.patch_lod.y >= 1.0) {
         return now;
     }
-    return mix(relief_of(patch_relief_prev, uv, lod), now, g.near.y);
+    return mix(relief_of(patch_relief_prev, uv, lod), now, g.patch_lod.y);
 }
 
 // And its ground (patchtex.rs `Surface::ground`): per node the composition
@@ -165,10 +165,10 @@ fn ground_of(tex: texture_2d<u32>, uv: vec2<f32>, lod: f32) -> PatchGround {
 @if(PATCH_OVERLAY)
 fn ground_at(uv: vec2<f32>, lod: f32) -> PatchGround {
     let now = ground_of(patch_ground, uv, lod);
-    if (g.near.y >= 1.0) {
+    if (g.patch_lod.y >= 1.0) {
         return now;
     }
-    return ground_mix(ground_of(patch_ground_prev, uv, lod), now, g.near.y);
+    return ground_mix(ground_of(patch_ground_prev, uv, lod), now, g.patch_lod.y);
 }
 
 // ------------------------------------------------------------------ coast
@@ -233,6 +233,7 @@ struct CellSample {
     ground_d: vec4<f32>,
     fire: f32,
     amp: f32,
+    rough: f32,
 };
 
 fn accum_tri(cells: vec3<u32>, weights: vec3<f32>, scale: f32, acc: ptr<function, CellSample>) {
@@ -272,9 +273,11 @@ fn accum_tri(cells: vec3<u32>, weights: vec3<f32>, scale: f32, acc: ptr<function
             (*acc).ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
             (*acc).ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
             let w13 = cell_data[base + 13u];
-            (*acc).fire += w * unpack4x8unorm(w13).x;
-            // Only close up (the globe paints its coast per pixel).
-            @if(NEAR_FIELD) {
+            let w13_f = unpack4x8unorm(w13);
+            (*acc).fire += w * w13_f.x;
+            @if(GLOBE_TILES) {
+                let rn = w13_f.y;
+                (*acc).rough += w * (rn * rn * ROUGH_MAX_M);
                 (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
             }
             @if(PATCH_OVERLAY) {
@@ -296,15 +299,6 @@ struct Vertex {
     // Longitude shift on the flat map for triangles split at the date line.
     @if(!GLOBE_TILES)
     @location(3) lon_shift: f32,
-    // Near-field terrain only (nearfield.rs): fractal detail below the
-    // cells, x height m, yz slope east and north in metres per radian.
-    // w: the globe's coast noise there.
-    @if(NEAR_FIELD)
-    @location(4) detail: vec4<f32>,
-    // What the previous near-field mesh showed here: a new mesh morphs from
-    // it (near.y, 0 … 1 over 0.6 s), so rebuilds don't pop.
-    @if(NEAR_FIELD)
-    @location(5) detail_from: vec4<f32>,
     // The focus patch overlay only: where the vertex lies on the patch, and
     // the globe's coast noise there (`shore::vertex_noise`).
     @if(PATCH_OVERLAY)
@@ -330,8 +324,10 @@ fn vertex(v: Vertex) -> VertexOutput {
         vec4<f32>(0.0),
         0.0,
         0.0,
+        0.0,
     );
     var up = vec3<f32>(0.0, 1.0, 0.0);
+    var v_spacing = 0.0;
 
     @if(GLOBE_TILES) {
         let tile_idx = mesh_functions::get_tag(v.instance_index);
@@ -365,6 +361,11 @@ fn vertex(v: Vertex) -> VertexOutput {
         }
         let uv = clamp(uv0 + vec2<f32>(dx, dy) * (morph * step), vec2<f32>(0.0), vec2<f32>(1.0));
         up = cube_to_sphere(face, uv);
+        // Continuous vertex angular spacing (radians): smoothly doubles from
+        // fine tile spacing to parent spacing across morph ∈ [0, 1], matching
+        // across all 12 cube seams and 2:1 LOD transitions.
+        let s_fine = tile.rect.z * TILE_FRAC_PI_2 / f32(TILE_QUADS);
+        v_spacing = s_fine * (1.0 + morph);
 
         // Bilinear lookup from the 6-layer node-centered cell lookup texture.
         let dim = vec2<i32>(textureDimensions(cell_lookup));
@@ -421,40 +422,57 @@ fn vertex(v: Vertex) -> VertexOutput {
     var ground_c = acc.ground_c;
     var ground_d = acc.ground_d;
 
-    // Sub-cell detail (near field, patch) at its share of the relief scale
+    // Sub-cell detail (CDLOD tiles, patch) at its share of the relief scale
     // (detail.w; camera.rs `detail_share`): the cells' heights carry the
     // full scale, finer shapes less of it close to the ground.
     let fine = select(1.0, g.detail.w, g.detail.w > 0.0);
-    // Near-field terrain: the fractal detail on land, eased in from the
-    // coast so the shore stays where the cells put it.
-    @if(NEAR_FIELD) {
-        let up0 = up;
-        let e0 = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up0) + vec3<f32>(1e-5, 0.0, 0.0));
-        let n0 = cross(up0, e0);
-        let det = mix(v.detail_from, v.detail, g.near.y);
-        let s = coast_height(acc.code, acc.amp, det.w);
+    // LoD handoff to `globe.wgsl`: x = vertex spacing (rad), y = displaced
+    // height signal (for cavity/snow), z = erosion damping acc², w = 1 when
+    // vertices carry coast shaping & coarse relief.
+    var lod_info = vec4<f32>(0.0);
+    @if(GLOBE_TILES) {
+        // Unified coastal shaping (`shore.rs`): evaluate `coast_fbm_s` down to
+        // 2 * v_spacing only near coastlines (skipped inland and deep ocean).
+        let coast_margin = acc.amp * COAST_MAX + 0.055;
+        let coast_dist = abs(acc.code - 0.5);
+        var c_noise = 0.0;
+        if (g.params.x > 0.5 && coast_dist < coast_margin + 0.02) {
+            let cf = 1.0 - smoothstep(coast_margin, coast_margin + 0.02, coast_dist);
+            c_noise = coast_fbm_s(up, 2.0 * v_spacing, g.params.w) * cf;
+        }
+        let s = coast_height(acc.code, acc.amp, c_noise);
         let on = coast_gate(s);
-        let f = coast_base(floored, s) + det.x * on * fine;
-        land = coast_draw(f, s);
-        shown_code = coast_code(f, s);
-        grad += (e0 * det.y + n0 * det.z) * on * fine;
+        var disp_m = 0.0;
+        if (on > 0.0 && acc.rough > 0.0 && g.params.y > 0.0) {
+            let h_norm = clamp((acc.code - 0.5) * 2.0, 0.0, 1.0);
+            let r_ridge = clamp(max(ground_d.x, mix(0.35, 0.85, h_norm)), 0.0, 1.0);
+            let ds = disp_recipe(up, DISP_BASE, v_spacing, r_ridge, ground_d.y, ground_d.z, ground_d.w, g.params.w);
+            let amp_m = acc.rough * DISP_SCALE * g.params.y;
+            disp_m = ds.h * amp_m;
+            grad += ds.grad * (amp_m * on * fine);
+            lod_info = vec4<f32>(v_spacing, ds.h * on, ds.acc2, 1.0);
+        } else {
+            lod_info = vec4<f32>(v_spacing, 0.0, 0.0, 1.0);
+        }
+        let f_h = coast_base(floored, s) + disp_m * on * fine;
+        land = coast_draw(f_h, s);
+        shown_code = coast_code(f_h, s);
     }
     // The focus patch: its relief over the same blend, the same way.
-    // Smoothed to about the near field's own resolution (near.x, its finest
-    // vertex spacing in radians; focus.w is minus the patch's half width):
-    // one level finer inside, easing to the same at the rim, so the patch
-    // shows the near field's scale of detail plus what it carved, and both
-    // refine together as the camera descends.
+    // Smoothed to about the surrounding tile resolution (`patch_lod.x`,
+    // radians; `focus.w` is minus the patch's half width): one level finer
+    // inside, easing to the same at the rim, so the patch shows the tiles'
+    // scale of detail plus what it carved, and both refine together.
     @if(PATCH_OVERLAY) {
         let node = 2.0 * -g.focus.w / f32(textureDimensions(patch_relief, 0).x - 1u);
         let rim = max(abs(v.uv.x - 0.5), abs(v.uv.y - 0.5)) * 2.0;
-        let at_rim = log2(max(g.near.x / node, 1.0));
+        let at_rim = log2(max(g.patch_lod.x / node, 1.0));
         let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, OVERLAY_INNER, rim));
         let r = relief_at(v.uv, lod);
         let s = coast_height(acc.code, acc.amp, v.coast_noise);
         let on_land = coast_gate(s);
-        // The near field's detail faded at the coast, and the patch's own
-        // change, over the live cells (`shore`).
+        // The tile detail faded at the coast, and the patch's own change,
+        // over the live cells (`shore`).
         let f = coast_base(floored, s) + (r.x * on_land + r.y) * fine;
         land = coast_draw(f, s);
         shown_code = coast_code(f, s);
@@ -462,6 +480,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), pc));
         let pn = cross(pc, pe);
         grad += (pe * r.z + pn * r.w) * on_land * fine;
+        lod_info = vec4<f32>(g.patch_lod.x, 0.0, 0.0, 1.0);
         // The patch's own ground as variation on the cells' (the cells stay
         // the truth on average), in the same words, easing out toward the
         // rim (where the overlay fades out over the near field). Its real
@@ -516,5 +535,6 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.ground_c = ground_c;
     out.ground_d = ground_d;
     out.fire = acc.fire;
+    out.lod_info = lod_info;
     return out;
 }

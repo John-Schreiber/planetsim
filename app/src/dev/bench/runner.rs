@@ -155,15 +155,14 @@ fn percentile(sorted: &[f32], p: f32) -> f32 {
     sorted[k.min(sorted.len() - 1)]
 }
 
-/// The meshes drawn, with their part: near field, patch overlay,
-/// globe (everything else is "other").
+/// The meshes drawn, with their part: patch overlay, globe/tiles (everything
+/// else is "other").
 type Drawn<'w, 's> = Query<
     'w,
     's,
     (
         &'static Mesh3d,
         &'static ViewVisibility,
-        Has<crate::render::nearfield::NearMesh>,
         Has<crate::render::patchview::OverlayMesh>,
         Has<MeshMaterial3d<crate::render::effects::GlobeMaterial>>,
         Has<crate::render::tiles::TileMesh>,
@@ -184,7 +183,6 @@ pub(crate) fn run(
     camera: Query<&Transform, With<Camera3d>>,
     mut flow: ResMut<crate::render::flow::FlowField>,
     drawn: Drawn,
-    globe_materials: Res<Assets<crate::render::effects::GlobeMaterial>>,
     mut state: Local<State>,
 ) {
     if !active() {
@@ -260,7 +258,6 @@ pub(crate) fn run(
     HIDING.store(
         match view.hide {
             Hide::Nothing => 0,
-            Hide::NearField => 1,
             Hide::Overlay => 2,
         },
         Ordering::Relaxed,
@@ -352,7 +349,7 @@ pub(crate) fn run(
                 state.phase = Phase::Drain(0.0);
                 return;
             }
-            finish(&mut state, view, &drawn, &globe_materials, &globe, window.single().ok(), adapter.as_deref(), "");
+            finish(&mut state, view, &drawn, window.single().ok(), adapter.as_deref(), "");
             next(&mut state, &sites, &mut orbit);
         }
         Phase::Drain(t) => {
@@ -363,7 +360,7 @@ pub(crate) fn run(
             }
             frame_diff::set_capture(false);
             let summary = write_sweep(&state, view, &globe);
-            finish(&mut state, view, &drawn, &globe_materials, &globe, window.single().ok(), adapter.as_deref(), &summary);
+            finish(&mut state, view, &drawn, window.single().ok(), adapter.as_deref(), &summary);
             next(&mut state, &sites, &mut orbit);
         }
     }
@@ -375,18 +372,12 @@ fn finish(
     state: &mut State,
     view: &View,
     drawn: &Drawn,
-    globe_materials: &Assets<crate::render::effects::GlobeMaterial>,
-    globe: &crate::render::globe::Globe,
     window: Option<&Window>,
     adapter: Option<&bevy::render::renderer::RenderAdapterInfo>,
     extra: &str,
 ) {
     let tris = triangles(drawn);
-    // The near field's square: half its width on the ground, km.
-    let near_half_km = globe_materials
-        .iter()
-        .map(|(_, m)| if m.data.near.w > 0.0 { m.data.near_box.z.atan() * globe.radius_m * 1e-3 } else { 0.0 })
-        .fold(0.0f32, f32::max);
+    let near_half_km = 0.0f32;
     let (patch_n, patch_km) = crate::render::patchview::on_screen().map_or((0, 0.0), |p| (p.n, p.n as f64 * p.dx * 1e-3));
     let frames = state.frame_ms.len().max(1);
     let lod = format!(
@@ -528,14 +519,12 @@ fn triangles(drawn: &Drawn) -> [usize; 5] {
     let mut t = [0usize; 5];
     let Ok(counts) = MESH_TRIANGLES.lock() else { return t };
     let Some(counts) = counts.as_ref() else { return t };
-    for (m, vis, near, overlay, globe, tile) in drawn {
+    for (m, vis, overlay, globe, tile) in drawn {
         if !vis.get() {
             continue;
         }
         let n = counts.get(&m.0.id()).copied().unwrap_or(0) as usize;
-        t[if near {
-            0
-        } else if overlay {
+        t[if overlay {
             1
         } else if globe || tile {
             3

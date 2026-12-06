@@ -57,12 +57,14 @@ pub(crate) fn surface_under(cursor: Vec2, camera: &Camera, camera_tf: &GlobalTra
     let mut point = ray_sphere(origin, dir, 1.0)?;
     let mut cell = globe.topology.nearest_fast(to_sim(point.normalize()));
     if has_elevation {
-        for _ in 0..2 {
+        for _ in 0..3 {
             // Missing the raised sphere at the limb: keep the unit-sphere hit.
-            let Some(p) = ray_sphere(origin, dir, globe.surface_radius(cell as usize)) else { break };
+            let p_dir = point.normalize();
+            let v_spacing = ((origin - point).length() * 0.004).max(1e-5);
+            let Some(p) = ray_sphere(origin, dir, globe.surface_radius_at(p_dir, v_spacing)) else { break };
             point = p;
-            cell = globe.topology.nearest(to_sim(point.normalize()), cell);
         }
+        cell = globe.topology.nearest(to_sim(point.normalize()), cell);
     }
     let bevy_dir = point.normalize();
     Some(Hit { dir: to_sim(bevy_dir), bevy_dir, cell })
