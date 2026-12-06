@@ -28,6 +28,19 @@ as a genre touchstone only: the game borrows no names, art or content.
   old research terminal: engraved plates, ink and paper, serif and
   monospace, phosphor and amber. The field guide and plates are the
   natural-science side; the forecast fan is the dashboard side.
+- **Guiding style (owner, 2026-12-05): brass and mahogany campaign
+  furniture, leather, and minicomputers with high-resolution displays.**
+  The expedition officer's field kit meets the lab's minicomputer: warm
+  dark wood and oxblood or tan leather as the frames and panel grounds,
+  brass for edges, hinges, rules, dials and the active state (engraved,
+  not shiny chrome), and recessed screens set into them, crisp and
+  high-resolution, where the live data glows (phosphor and amber on deep
+  glass). Panels read as fitted cases and instrument bays, folding and
+  latching; type is engraved labels on brass plates outside the screens,
+  monospace inside them. Materials stay restrained and flat enough to
+  read at 4K: texture as a quiet grain, never skeuomorphic clutter, and
+  data always wins over decoration. This governs the theme
+  (`app/assets/theme.toml`), window chrome, menus and the field guide.
 
 When choosing what to build, a feature should strengthen at least one of
 these three layers, and ideally tie two together (for example a mass
