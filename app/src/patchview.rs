@@ -394,11 +394,7 @@ fn placement(f: &PatchFrame) -> Placement {
     (f.center.map(f64::to_bits), f.n, f.dx.to_bits(), f.surface.mesh_n)
 }
 
-/// Share of the patch's half width the globe leaves to it. Outside this the
-/// globe still draws and the patch's rim fades out over it (`OVERLAY_INNER`
-/// to 0.99; `patchtex::RIM_FLAT` is where the heights have eased to the
-/// starting ones; keep the three in step).
-pub(crate) const HOLE: f64 = 0.86;
+pub(crate) use crate::shader_defs::{HOLE, OVERLAY_INNER};
 
 /// Tell the globe shader where the patch is, so it leaves that square to
 /// the patch, all but the rim where the two cross-fade.
@@ -711,10 +707,6 @@ fn node_dir(f: &PatchFrame, m: usize, i: usize, radius_m: f64) -> [f64; 3] {
     let (x, y) = ((i % m) as f64 * per * f.dx - half, (i / m) as f64 * per * f.dx - half);
     sim::mesh::normalize([0, 1, 2].map(|c| f.center[c] + (x * f.east[c] + y * f.north[c]) / radius_m))
 }
-
-/// Share of the patch's half width inside which the overlay is opaque; the
-/// rim's fade starts here (globe.wgsl, 0.87).
-const OVERLAY_INNER: f32 = 0.87;
 
 /// The overlay's grid: the patch's mesh nodes on the unit sphere, each with
 /// its simulation cells and weights (as the near field's vertices), so the

@@ -41,9 +41,7 @@ const STEPS: i32 = 16;
 // to the ground, radii (~1.3 km): more than the meshes' chord sag and the
 // sea and relief offsets at the limb.
 const LIMB_SLACK: f32 = 2e-4;
-// Brightness of sunlight in the shader's units (matches the globe's lit
-// surface, about 1).
-const SUN: f32 = 9.0;
+// AIR_SUN is prepended by `shader_defs.rs` (shared with `globe.wgsl`).
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -87,7 +85,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let fill = (1.0 - atmo.params.z) * 0.3 * (1.0 - sc.transmit) * rel;
     // A touch more red in the twilight band, scaled by the twilight knob.
     let tw = atmo.params.w * 0.5 * sc.light.r * vec3<f32>(1.0, 0.4, 0.15);
-    let rgb = (sc.light * SUN + fill + tw) * mix(1.0, 0.85, atmo.params.z);
+    let rgb = (sc.light * AIR_SUN + fill + tw) * mix(1.0, 0.85, atmo.params.z);
     var a = 1.0 - dot(sc.transmit, vec3<f32>(0.2126, 0.7152, 0.0722));
     // A bright sky hides the stars behind it (the eye adapts to it): the
     // brighter the scattered light, the more it covers what lies behind.

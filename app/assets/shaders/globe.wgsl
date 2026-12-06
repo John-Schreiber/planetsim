@@ -26,87 +26,13 @@ struct BevyGlobals {
 };
 @group(0) @binding(11) var<uniform> globals: BevyGlobals;
 
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) world_position: vec4<f32>,
-    @location(1) world_normal: vec3<f32>,
-    // Coast weights from the simulation: (sand, rock) and (mud, ice − glow):
-    // the last is the ice-coast weight when positive, volcanic glow when
-    // negative.
-    @location(2) coast_a: vec2<f32>,
-    @location(3) coast_b: vec2<f32>,
-    @location(5) color: vec4<f32>,
-    // Life's marks: plant cover, canopy (woody share), sea bloom, lights.
-    @location(6) life: vec4<f32>,
-    // Direction on the sphere: lighting and detail use it, so the flat map
-    // looks like the globe.
-    @location(7) sphere_up: vec3<f32>,
-    // Climate: wind east and north (0.5 = calm, ±25 m/s), rain (log), and
-    // temperature (−40…40 °C) (globe_vertex.wesl).
-    @location(8) climate: vec4<f32>,
-    // What the ground is made of (globe_vertex.wesl; read from phase 3 of
-    // docs/globe-surface-texture.md).
-    @location(9) ground_a: vec4<f32>,
-    @location(10) ground_b: vec4<f32>,
-    @location(11) ground_c: vec4<f32>,
-    @location(12) ground_d: vec4<f32>,
-    // Wildfire activity, 0–1 (sim::render::wildfire).
-    @location(13) fire: f32,
-};
-
-struct Globe {
-    // Toward the sun; w = sun intensity.
-    sun: vec4<f32>,
-    // Camera position; w = ambient light.
-    camera: vec4<f32>,
-    // x: 1 = terrain colours (fractal coast and surface colouring),
-    // y: bump strength, z: colour-detail strength, w: noise seed.
-    params: vec4<f32>,
-    // x: simulation cell spacing (planet radii), y: glow brightness,
-    // z: 1 with a real sun (glow shows on the night side).
-    detail: vec4<f32>,
-    // Keyframe blending and relief, used by the vertex shader
-    // (globe_vertex.wesl).
-    slots: vec4<u32>,
-    weights: vec4<f32>,
-    relief: vec4<f32>,
-    cells: vec4<u32>,
-    // Player effects and brush ring (interact.rs); impacts: xyz direction,
-    // w seconds since landing; impact_info: x size (radii), y comet,
-    // z plume; cursor: xyz direction, w radius; cursor_params: x ring
-    // opacity, y +1 raise / −1 lower, z time (s), w ring colour (0 plain,
-    // 1 cull, 2 carry, 3 fire).
-    impacts: array<vec4<f32>, 8>,
-    impact_info: array<vec4<f32>, 8>,
-    cursor: vec4<f32>,
-    cursor_params: vec4<f32>,
-    // The focus patch's square (patchview.rs): xyz centre direction, w half
-    // its width in radians on the tangent plane (0 = no patch). The globe
-    // leaves that square to the patch's own mesh.
-    focus: vec4<f32>,
-    // The near-field terrain's square (nearfield.rs): xyz the direction its
-    // frame is anchored at, w > 0 when there is one (the near field's own
-    // copy: w < 0). The globe leaves it to the near-field mesh.
-    near: vec4<f32>,
-    // The square on the anchor's tangent plane: xy its centre, z half its
-    // width (gnomonic units).
-    near_box: vec4<f32>,
-    // The air for haze over the ground (effects.rs GlobeUniform::air): x
-    // column, y dust depth, z scale height, w shell (0 = none); air_color
-    // rgb Rayleigh colour, w twilight.
-    air: vec4<f32>,
-    air_color: vec4<f32>,
-};
-
-@group(3) @binding(0) var<uniform> g: Globe;
-
-// noise.wgsl is prepended when the app starts (effects::register_shaders).
+// Shared structs (`VertexOutput`, `Globe`), `@group(3)` bindings, `AIR_SUN`,
+// mineral colours, wave/rim constants, and `noise.wgsl` are prepended when
+// the app starts (`effects::register_shaders` / `shader_defs.rs`).
 
 // Haze samples along the line of sight (the sky takes 16; the ground's
 // shorter paths need fewer). The air toward the sun is analytic (air.wgsl).
 const AIR_STEPS: i32 = 6;
-// Sunlight in the air's units (atmosphere.wgsl SUN).
-const AIR_SUN: f32 = 9.0;
 
 // The sky seen from sea level (skylut.rs, rebuilt when the air changes):
 // a small filtered 3D texture over (azimuth from the sun, slot, sun
@@ -114,8 +40,6 @@ const AIR_SUN: f32 = 9.0;
 // 1 + k its radiance at view elevation k. Radiance per unit sunlight, as
 // air_scatter. Its layout (SKY_ROWS, SKY_SLOTS, SKY_AZ, SKY_EL_MIN,
 // sky_view_coord) is generated from skylut.rs and prepended.
-@group(3) @binding(11) var sky_tex: texture_3d<f32>;
-@group(3) @binding(12) var sky_samp: sampler;
 
 // Sunlight at the ground. The geometric sunset is softened over this many
 // radians of sun elevation either side (the real disc is 0.0047 rad across
@@ -177,9 +101,8 @@ fn sun_light(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
 // The gradient noise baked into a tileable texture (noisetex.rs): value and
 // gradient of `gnoise`, periodic over TN_PERIOD lattice cells at TN_TEXELS
 // texels a cell. One filtered read instead of eight hashes per octave.
-@group(3) @binding(3) var noise_tex: texture_3d<f32>;
-@group(3) @binding(4) var noise_samp: sampler;
-// TN_PERIOD and TN_TEXELS come from sim::detail (prepended).
+// (`noise_tex` / `noise_samp` come from `shader_defs.rs`; TN_PERIOD and
+// TN_TEXELS come from `sim::detail`.)
 
 // `gnoise` from the texture: x value, yzw gradient (lattice units).
 fn tnoise(p: vec3<f32>) -> vec4<f32> {
@@ -226,8 +149,8 @@ fn fbm(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> f32 {
 }
 
 // Four independent noises per texel (noisetex.rs `noise4_image`), on the
-// same lattice as `noise_tex` and read with its sampler.
-@group(3) @binding(10) var noise4_tex: texture_3d<f32>;
+// same lattice as `noise_tex` and read with its sampler (`noise4_tex`
+// binding comes from `shader_defs.rs`).
 
 // Up to three `fbm`s in one octave loop, one channel each of `noise4_tex`:
 // x from `base`, y joining at octave `y_from`, z at `z_from` (ridged by
@@ -268,9 +191,7 @@ fn fbm_looks(p: vec3<f32>, footprint: f32) -> vec3<f32> {
 
 // The baked life tiles (noisetex.rs `life_image`): r plankton bloom swirls,
 // g tree crowns, each about 0.5 on average, with a full mip chain. Their
-// layout constants (LIFE_TEXELS, BLOOM_PERIOD, …) come from noisetex.rs.
-@group(3) @binding(13) var life_tex: texture_2d<f32>;
-@group(3) @binding(14) var life_samp: sampler;
+// bindings come from `shader_defs.rs` and layout constants from `noisetex.rs`.
 
 // A life tile laid on the sphere, `period` radii a tile: projected along the
 // axis `p` points most nearly along (one read; two or three blended near the
@@ -388,13 +309,8 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
     return vec4<f32>(sum, grad);
 }
 
-// Mineral colours, linear (Composition::colour's, sim/src/patch/geology.rs).
-const COL_QUARTZ: vec3<f32> = vec3<f32>(0.859, 0.813, 0.680);
-const COL_FELDSPAR: vec3<f32> = vec3<f32>(0.766, 0.524, 0.421);
-const COL_CLAY: vec3<f32> = vec3<f32>(0.311, 0.276, 0.219);
-const COL_CARBONATE: vec3<f32> = vec3<f32>(0.766, 0.723, 0.612);
-const COL_MAFIC: vec3<f32> = vec3<f32>(0.021, 0.021, 0.023);
-const COL_EVAPORITE: vec3<f32> = vec3<f32>(0.924, 0.924, 0.891);
+// Mineral colours (COL_QUARTZ..COL_EVAPORITE) are derived from
+// `sim::patch::geology::Composition::colour()` and prepended by `shader_defs.rs`.
 
 // The ground's colour detail: a factor on the vertex colour, about 1 on
 // average, so the far view keeps the sim's colour (the albedo the climate
@@ -613,7 +529,7 @@ fn coast_fine(p: vec3<f32>, footprint: f32, spacing: f32) -> f32 {
 // A plume: rings of heat welling outward from the spot, fading over ~14 s.
 fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32> {
     var rgb = rgb_in;
-    for (var i = 0; i < 8; i = i + 1) {
+    for (var i = 0; i < IMPACT_SLOTS; i = i + 1) {
         let e = g.impacts[i];
         let age = e.w;
         if (age < -1.0 || age > 14.0) {
@@ -1102,7 +1018,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let pn = cross(c, pe);
         let along = max(dot(up, c), 1e-6);
         let e = max(abs(dot(up, pe)), abs(dot(up, pn))) / along / -g.focus.w;
-        alpha = 1.0 - smoothstep(0.87, 0.99, e);
+        alpha = 1.0 - smoothstep(OVERLAY_INNER, OVERLAY_OUTER, e);
     }
     return vec4<f32>(rgb, alpha);
 }
@@ -1172,12 +1088,8 @@ const DUNE_TRAINS: i32 = 16;
 
 // The baked wave tile (noisetex.rs `wave_image`): one octave of trains
 // along +u, repeating in u and v, looping in w. x crest height, yz slope.
-@group(3) @binding(5) var wave_tex: texture_3d<f32>;
-@group(3) @binding(6) var wave_samp: sampler;
-// Wavelengths across the tile and cycles per loop at the octave's own
-// wavenumber (noisetex.rs TILE_WAVES, LOOP_CYCLES).
-const WAVE_TILE_WAVES: f32 = 8.0;
-const WAVE_LOOP_CYCLES: f32 = 6.0;
+// (`wave_tex`, `wave_samp`, `WAVE_TILE_WAVES`, and `WAVE_LOOP_CYCLES` are
+// prepended by `shader_defs.rs`.)
 // Wind directions the tile is laid along; a pixel blends the two nearest,
 // so its coordinates never shear where the wind turns.
 const WAVE_BINS: f32 = 16.0;

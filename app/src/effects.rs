@@ -29,24 +29,25 @@ const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 /// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
 /// outside the bench, where the branches they guard fold away).
 fn globe_wgsl(ablate: crate::bench::Ablate) -> String {
-    // The sky table's layout (skylut.rs) and the noise's constants and
-    // octave tables (sim::detail, the shader's Rust twin) go in as constants.
-    format!("{}
-{NOISE_WGSL}
-{BRDF_WGSL}
-{AIR_WGSL}
-{}
-{}
-{}
-{}
-{}", sim::detail::wgsl_consts(), crate::skylut::wgsl_consts(), crate::noisetex::life_wgsl_consts(), crate::shore::wgsl_consts(), ablate.wgsl_consts(), include_str!("../assets/shaders/globe.wgsl"))
+    // Shared headers (shader_defs.rs), sky table layout (skylut.rs), and the
+    // noise's constants and octave tables (sim::detail) go in as constants.
+    format!(
+        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}",
+        sim::detail::wgsl_consts(),
+        crate::skylut::wgsl_consts(),
+        crate::noisetex::life_wgsl_consts(),
+        crate::shore::wgsl_consts(),
+        crate::shader_defs::globe_fragment_header(),
+        ablate.wgsl_consts(),
+        include_str!("../assets/shaders/globe.wgsl"),
+    )
 }
 
-/// globe_vertex.wesl with the coast's constants (`shore`) put in.
+/// globe_vertex.wesl with the shared vertex header (`shader_defs` + `shore`) put in.
 fn globe_vertex_wesl() -> String {
     let src = include_str!("../assets/shaders/globe_vertex.wesl");
-    assert!(src.contains("// @shore-consts"), "globe_vertex.wesl lost its constants marker");
-    src.replace("// @shore-consts", &crate::shore::wgsl_consts())
+    assert!(src.contains("// @globe-vertex-header"), "globe_vertex.wesl lost its header marker");
+    src.replace("// @globe-vertex-header", &crate::shader_defs::globe_vertex_header())
 }
 
 /// The globe's fragment shader (globe, near field and patch overlay), with
@@ -55,10 +56,13 @@ pub(crate) fn globe_shader(ablate: crate::bench::Ablate) -> bevy::shader::Shader
     bevy::shader::Shader::from_wgsl(globe_wgsl(ablate), "shaders/globe.wgsl")
 }
 
-/// atmosphere.wgsl with the air prepended, as registered.
+/// atmosphere.wgsl with shared air constants and `air.wgsl` prepended, as registered.
 fn atmosphere_wgsl() -> String {
-    format!("{AIR_WGSL}
-{}", include_str!("../assets/shaders/atmosphere.wgsl"))
+    format!(
+        "{}\n{AIR_WGSL}\n{}",
+        crate::shader_defs::atmosphere_header(),
+        include_str!("../assets/shaders/atmosphere.wgsl"),
+    )
 }
 
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
@@ -72,17 +76,161 @@ pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
 
 #[cfg(test)]
 mod shader_tests {
-    /// Parses and validates a shader as Bevy would, so a WGSL mistake fails
-    /// here instead of as a pink globe or a panic at run time. The WESL
-    /// shaders import Bevy's modules and are not covered.
-    fn validate(name: &str, src: &str) {
+    use bevy::prelude::{UVec4, Vec4};
+    use bevy::render::render_resource::ShaderSize;
+
+    /// Parses and validates a WGSL shader as Bevy would, so a mistake fails
+    /// here instead of as a pink globe or a panic at run time.
+    fn validate(name: &str, src: &str) -> naga::Module {
         let module = naga::front::wgsl::parse_str(src)
-            .unwrap_or_else(|e| panic!("{name}: parse error
-{}", e.emit_to_string(src)));
+            .unwrap_or_else(|e| panic!("{name}: parse error\n{}", e.emit_to_string(src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
             .validate(&module)
-            .unwrap_or_else(|e| panic!("{name}: validation error
-{}", e.emit_to_string(src)));
+            .unwrap_or_else(|e| panic!("{name}: validation error\n{}", e.emit_to_string(src)));
+        module
+    }
+
+    /// Preprocess WESL `@if(FLAG)` directives and stub `bevy_pbr::*` imports
+    /// so `globe_vertex.wesl` can be validated by `naga` across shader variants.
+    fn preprocess_wesl(src: &str, defs: &[&str]) -> String {
+        let stubs = "\
+fn mesh_functions_get_world_from_local(instance_index: u32) -> mat4x4<f32> {
+    let s = f32(instance_index) * 0.0;
+    return mat4x4<f32>(
+        vec4<f32>(1.0 + s, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0, 1.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 1.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 1.0),
+    );
+}
+fn mesh_functions_mesh_position_local_to_world(world_from_local: mat4x4<f32>, pos: vec4<f32>) -> vec4<f32> {
+    return world_from_local * pos;
+}
+fn mesh_functions_mesh_normal_local_to_world(normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
+    return normal + vec3<f32>(f32(instance_index) * 0.0);
+}
+fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
+    return vec4<f32>(pos, 1.0);
+}
+";
+        let mut cleaned = String::from(stubs);
+        for line in src.lines() {
+            if line.trim_start().starts_with("import bevy_pbr::") {
+                continue;
+            }
+            cleaned.push_str(&line.replace("mesh_functions::", "mesh_functions_"));
+            cleaned.push('\n');
+        }
+        let bytes = cleaned.as_bytes();
+        let mut out = String::with_capacity(cleaned.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if cleaned[i..].starts_with("@if(") {
+                let start = i + 4;
+                let end = cleaned[start..].find(')').expect("unclosed @if(") + start;
+                let flag = cleaned[start..end].trim();
+                i = end + 1;
+                if defs.contains(&flag) {
+                    continue;
+                }
+                // Skip whitespace and line comments before the guarded item.
+                while i < bytes.len() {
+                    if bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    } else if cleaned[i..].starts_with("//") {
+                        i += cleaned[i..].find('\n').map_or(bytes.len() - i, |n| n + 1);
+                    } else {
+                        break;
+                    }
+                }
+                // Skip any attributes attached to the guarded item (@group, @binding, @location, ...).
+                while i < bytes.len() && bytes[i] == b'@' {
+                    i += 1;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                    if i < bytes.len() && bytes[i] == b'(' {
+                        let mut p = 0usize;
+                        while i < bytes.len() {
+                            match bytes[i] {
+                                b'(' => p += 1,
+                                b')' => {
+                                    p -= 1;
+                                    if p == 0 {
+                                        i += 1;
+                                        break;
+                                    }
+                                }
+                                _ => {}
+                            }
+                            i += 1;
+                        }
+                    }
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                }
+                // Skip the guarded block, top-level declaration, or struct field.
+                let rest = &cleaned[i..];
+                if rest.starts_with('{') || rest.starts_with("fn ") || rest.starts_with("struct ") {
+                    let mut depth = 0usize;
+                    let mut entered = false;
+                    while i < bytes.len() {
+                        match bytes[i] {
+                            b'{' => {
+                                depth += 1;
+                                entered = true;
+                            }
+                            b'}' => {
+                                depth -= 1;
+                                if entered && depth == 0 {
+                                    i += 1;
+                                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                                        i += 1;
+                                    }
+                                    if i < bytes.len() && bytes[i] == b';' {
+                                        i += 1;
+                                    }
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                } else if rest.starts_with("var") {
+                    while i < bytes.len() && bytes[i] != b';' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                } else {
+                    // Struct field ending with ','.
+                    let mut angle = 0usize;
+                    let mut paren = 0usize;
+                    while i < bytes.len() {
+                        match bytes[i] {
+                            b'<' => angle += 1,
+                            b'>' => angle = angle.saturating_sub(1),
+                            b'(' => paren += 1,
+                            b')' => paren = paren.saturating_sub(1),
+                            b',' if angle == 0 && paren == 0 => {
+                                i += 1;
+                                break;
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                }
+            } else {
+                let ch = cleaned[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        out
     }
 
     #[test]
@@ -95,15 +243,107 @@ mod shader_tests {
     }
 
     #[test]
+    fn globe_vertex_wesl_validates_all_variants() {
+        let src = super::globe_vertex_wesl();
+        for (label, defs) in [
+            ("globe_vertex.wesl (default)", &[][..]),
+            ("globe_vertex.wesl (NEAR_FIELD)", &["NEAR_FIELD"][..]),
+            ("globe_vertex.wesl (PATCH_OVERLAY)", &["PATCH_OVERLAY"][..]),
+        ] {
+            let wgsl = preprocess_wesl(&src, defs);
+            validate(label, &wgsl);
+        }
+    }
+
+    #[test]
+    fn globe_uniform_matches_wgsl_layout() {
+        use bevy::render::render_resource::encase::UniformBuffer;
+
+        let module = validate("globe.wgsl", &super::globe_wgsl(crate::bench::Ablate::Nothing));
+        let (members, span) = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match (&ty.name, &ty.inner) {
+                (Some(name), naga::TypeInner::Struct { members, span }) if name == "Globe" => Some((members, *span)),
+                _ => None,
+            })
+            .expect("struct Globe in globe.wgsl");
+
+        assert_eq!(
+            span as usize,
+            std::mem::size_of::<super::GlobeUniform>(),
+            "WGSL struct Globe span differs from Rust GlobeUniform size",
+        );
+        assert_eq!(
+            span as u64,
+            super::GlobeUniform::SHADER_SIZE.get(),
+            "WGSL struct Globe span differs from ShaderSize",
+        );
+
+        // Write a sentinel GlobeUniform through Bevy's encase UniformBuffer
+        // and verify every WGSL member name and byte offset matches what the
+        // GPU actually receives.
+        let sentinel = super::GlobeUniform {
+            sun: Vec4::splat(1.0),
+            camera: Vec4::splat(2.0),
+            params: Vec4::splat(3.0),
+            detail: Vec4::splat(4.0),
+            slots: UVec4::splat(5),
+            weights: Vec4::splat(6.0),
+            relief: Vec4::splat(7.0),
+            cells: UVec4::splat(8),
+            impacts: [Vec4::splat(9.0); super::IMPACT_SLOTS],
+            impact_info: [Vec4::splat(10.0); super::IMPACT_SLOTS],
+            cursor: Vec4::splat(11.0),
+            cursor_params: Vec4::splat(12.0),
+            focus: Vec4::splat(13.0),
+            near: Vec4::splat(14.0),
+            near_box: Vec4::splat(15.0),
+            air: Vec4::splat(16.0),
+            air_color: Vec4::splat(17.0),
+        };
+        let mut buf = UniformBuffer::new(Vec::<u8>::new());
+        buf.write(&sentinel).expect("encode GlobeUniform");
+        let bytes = buf.into_inner();
+        assert_eq!(bytes.len(), span as usize, "encoded UniformBuffer size differs from WGSL struct Globe");
+
+        let expected: &[(&str, [u8; 4])] = &[
+            ("sun", 1.0f32.to_le_bytes()),
+            ("camera", 2.0f32.to_le_bytes()),
+            ("params", 3.0f32.to_le_bytes()),
+            ("detail", 4.0f32.to_le_bytes()),
+            ("slots", 5u32.to_le_bytes()),
+            ("weights", 6.0f32.to_le_bytes()),
+            ("relief", 7.0f32.to_le_bytes()),
+            ("cells", 8u32.to_le_bytes()),
+            ("impacts", 9.0f32.to_le_bytes()),
+            ("impact_info", 10.0f32.to_le_bytes()),
+            ("cursor", 11.0f32.to_le_bytes()),
+            ("cursor_params", 12.0f32.to_le_bytes()),
+            ("focus", 13.0f32.to_le_bytes()),
+            ("near", 14.0f32.to_le_bytes()),
+            ("near_box", 15.0f32.to_le_bytes()),
+            ("air", 16.0f32.to_le_bytes()),
+            ("air_color", 17.0f32.to_le_bytes()),
+        ];
+        assert_eq!(members.len(), expected.len(), "field count mismatch");
+        for (m, &(name, tag)) in members.iter().zip(expected) {
+            assert_eq!(m.name.as_deref(), Some(name), "field name mismatch");
+            let off = m.offset as usize;
+            assert_eq!(&bytes[off..off + 4], &tag, "field {name} at offset {off} mismatch");
+        }
+    }
+
+    #[test]
     fn globe_vertex_has_the_coast_constants() {
         let src = super::globe_vertex_wesl();
-        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE"] {
+        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "OVERLAY_INNER"] {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }
     }
 
-    /// The noise's constants come from `sim::detail` only: each is defined
-    /// once in the assembled shader, and no shader source keeps its own.
+    /// Single-source constants from `sim::detail` and `shader_defs` appear once
+    /// in the assembled shaders, with no hand-synced copies left in `.wgsl`.
     #[test]
     fn globe_has_the_detail_constants_once() {
         let src = super::globe_wgsl(crate::bench::Ablate::Nothing);
@@ -117,11 +357,31 @@ mod shader_tests {
         for name in names {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }
+        for name in [
+            "AIR_SUN",
+            "WAVE_TILE_WAVES",
+            "WAVE_LOOP_CYCLES",
+            "OVERLAY_INNER",
+            "OVERLAY_OUTER",
+            "PATCH_HOLE",
+            "RIM_FLAT",
+            "IMPACT_SLOTS",
+            "COL_QUARTZ",
+            "COL_FELDSPAR",
+            "COL_CLAY",
+            "COL_CARBONATE",
+            "COL_MAFIC",
+            "COL_EVAPORITE",
+        ] {
+            assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
+        }
     }
 
     #[test]
     fn atmosphere_shader_validates() {
-        validate("atmosphere.wgsl", &super::atmosphere_wgsl());
+        let src = super::atmosphere_wgsl();
+        assert_eq!(src.matches("const AIR_SUN:").count(), 1);
+        validate("atmosphere.wgsl", &src);
     }
 }
 
@@ -296,8 +556,7 @@ pub struct GlobeUniform {
     pub air_color: Vec4,
 }
 
-/// Player effects the globe shader animates at once.
-pub const IMPACT_SLOTS: usize = 8;
+pub use crate::shader_defs::IMPACT_SLOTS;
 
 /// The planet surface: simulation colours plus per-pixel fractal detail.
 /// Vertices come from per-cell keyframe data in `cells` (see

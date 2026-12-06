@@ -46,6 +46,7 @@ mod pick;
 mod rivers;
 mod scenarios;
 mod search;
+mod shader_defs;
 mod shore;
 mod simthread;
 mod smooth;

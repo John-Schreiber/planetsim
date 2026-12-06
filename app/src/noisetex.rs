@@ -97,9 +97,10 @@ const WAVE_N: usize = 128;
 const WAVE_FRAMES: usize = 32;
 const WAVE_TRAINS: usize = 96;
 /// Wavelengths across the tile at the octave's own wavenumber, and how many
-/// cycles a train at that wavenumber makes in one loop.
-const TILE_WAVES: f64 = 8.0;
-const LOOP_CYCLES: f64 = 6.0;
+/// cycles a train at that wavenumber makes in one loop (injected into
+/// `globe.wgsl` by `shader_defs.rs`).
+pub(crate) const TILE_WAVES: f64 = 8.0;
+pub(crate) const LOOP_CYCLES: f64 = 6.0;
 /// Directional spread around +u (cos^(2s) of the angle): the shader's
 /// spread runs 8 (light air) to 20 (gales); the bake takes one between.
 const SPREAD: f64 = 12.0;

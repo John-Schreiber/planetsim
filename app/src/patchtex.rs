@@ -17,6 +17,8 @@ use rayon::prelude::*;
 use sim::noise::{Noise, smoothstep};
 use sim::patch::{Composition, Patch};
 
+use crate::shader_defs::RIM_FLAT;
+
 /// The baked surface: heights for the mesh (m above sea level, already
 /// shifted for display) and ground composition words on a `mesh_n`² grid
 /// spanning the patch.
@@ -129,10 +131,6 @@ impl Fields {
 
 /// Share of the patch's width over which its rim eases into the globe.
 const FEATHER: f64 = 0.12;
-/// Share of the patch's width, from each edge, where the heights are the
-/// starting ones (the near field's): the globe's hole ends there
-/// (patchview.rs HOLE = 1 - 2 x this), so the two meet at one height.
-pub(crate) const RIM_FLAT: f64 = 0.07;
 
 /// Discharge (m³/yr) above which a cell is drawn as river, from the patch.
 fn river_threshold(p: &Patch) -> f64 {

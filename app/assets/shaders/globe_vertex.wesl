@@ -12,50 +12,10 @@
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
-// The coast's constants (app/src/shore.rs, `wgsl_consts`), put in here.
-// @shore-consts
+// Shared constants, structs (`Globe`, `VertexOutput`), and `@group(3)`
+// material bindings (app/src/shader_defs.rs + shore.rs), put in here.
+// @globe-vertex-header
 
-// Must match the fragment shader's `Globe` and `effects::GlobeUniform`.
-struct Globe {
-    sun: vec4<f32>,
-    camera: vec4<f32>,
-    params: vec4<f32>,
-    detail: vec4<f32>,
-    // Keyframe slots j − 2 … j + 1 and their weights.
-    slots: vec4<u32>,
-    weights: vec4<f32>,
-    // x: relief scale, radii per metre; y: 0 globe … 1 flat map; z: map
-    // relief, 1 raised … 0 flat (Shift+M); w: this
-    // copy's offset on the map, radians.
-    relief: vec4<f32>,
-    // x: cells per slot.
-    cells: vec4<u32>,
-    // Player effects and brush ring (interact.rs); impacts: xyz direction,
-    // w seconds since landing; impact_info: x size (radii), y comet,
-    // z plume; cursor: xyz direction, w radius; cursor_params: x ring
-    // opacity, y +1 raise / −1 lower, z time (s), w ring colour (0 plain,
-    // 1 cull, 2 carry, 3 fire).
-    impacts: array<vec4<f32>, 8>,
-    impact_info: array<vec4<f32>, 8>,
-    cursor: vec4<f32>,
-    cursor_params: vec4<f32>,
-    // The focus patch's square (patchview.rs): xyz centre direction, w half
-    // its width in radians on the tangent plane (0 = no patch). The globe
-    // leaves that square to the patch's own mesh.
-    focus: vec4<f32>,
-    // The near-field terrain's square (nearfield.rs), as the fragment
-    // shader's: anchor direction, and the square on its tangent plane.
-    near: vec4<f32>,
-    near_box: vec4<f32>,
-    // The air for haze over the ground (effects.rs GlobeUniform::air): x
-    // column, y dust depth, z scale height, w shell (0 = none); air_color
-    // rgb Rayleigh colour, w twilight.
-    air: vec4<f32>,
-    air_color: vec4<f32>,
-};
-
-@group(3) @binding(0) var<uniform> g: Globe;
-@group(3) @binding(1) var<storage, read> cell_data: array<u32>;
 // The focus patch drawn as part of the near field (patchview.rs, overlay):
 // per patch mesh node, x the near field's detail at the cut (m), y what the
 // patch has changed since its seed (m), zw the gradient of their sum (m per
@@ -161,8 +121,6 @@ fn ground_at(uv: vec2<f32>, lod: f32) -> PatchGround {
     return ground_mix(ground_of(patch_ground_prev, uv, lod), now, g.near.y);
 }
 
-const WORDS: u32 = 14u;
-
 // The close-up coast (app/src/shore.rs, which has the same functions in
 // Rust): the coast height `s` (m, signed) is the cells' code as metres plus
 // the globe's coast noise, so its zero line is the coast the globe paints.
@@ -230,34 +188,6 @@ struct Vertex {
     @location(6) coast_noise: f32,
 };
 
-// Must match the fragment shader's input.
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) world_position: vec4<f32>,
-    @location(1) world_normal: vec3<f32>,
-    @location(2) coast_a: vec2<f32>,
-    @location(3) coast_b: vec2<f32>,
-    @location(5) color: vec4<f32>,
-    // Plant cover, canopy, sea bloom, lights.
-    @location(6) life: vec4<f32>,
-    // Direction on the sphere (Bevy axes): lighting and detail stay in
-    // sphere space on the flat map too.
-    @location(7) sphere_up: vec3<f32>,
-    // Climate: wind east and north (0.5 = calm, ±25 m/s), rain (log), and
-    // temperature (−40…40 °C), for the weather and waves.
-    @location(8) climate: vec4<f32>,
-    // What the ground is made of (prep.rs words 9–12, sim::ground):
-    // A quartz, feldspar, clay, carbonate; B mafic, evaporite, iron, its
-    // oxidation; C organic carbon, regolith cover, wetness, grain;
-    // D ridge, rockiness, age, erosion (the terrain recipe's controls).
-    @location(9) ground_a: vec4<f32>,
-    @location(10) ground_b: vec4<f32>,
-    @location(11) ground_c: vec4<f32>,
-    @location(12) ground_d: vec4<f32>,
-    // Wildfire activity, 0–1 (word 13).
-    @location(13) fire: f32,
-};
-
 @vertex
 fn vertex(v: Vertex) -> VertexOutput {
     var land = 0.0;       // height above sea, m (zero at sea)
@@ -284,7 +214,7 @@ fn vertex(v: Vertex) -> VertexOutput {
             if (w == 0.0) {
                 continue;
             }
-            let base = (g.slots[s] * n + cell) * WORDS;
+            let base = (g.slots[s] * n + cell) * CELL_WORDS;
             let e = bitcast<f32>(cell_data[base]);
             land += w * max(e, 0.0);
             code += w * (0.5 + 0.5 * clamp(e / 6000.0, -1.0, 1.0));
@@ -357,7 +287,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         let node = 2.0 * -g.focus.w / f32(textureDimensions(patch_relief, 0).x - 1u);
         let rim = max(abs(v.uv.x - 0.5), abs(v.uv.y - 0.5)) * 2.0;
         let at_rim = log2(max(g.near.x / node, 1.0));
-        let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, 0.87, rim));
+        let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, OVERLAY_INNER, rim));
         let r = relief_at(v.uv, lod);
         let s = coast_height(code, amp, v.coast_noise);
         let on_land = coast_gate(s);
@@ -376,7 +306,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         // heights carry its valleys, so the shader's faked age and erosion
         // (word D's z, w) go to 0 inside.
         let pg = ground_at(v.uv, lod);
-        let w = 1.0 - smoothstep(0.6, 0.87, rim);
+        let w = 1.0 - smoothstep(0.6, OVERLAY_INNER, rim);
         let on = w * on_land;
         ground_a = clamp(ground_a + (pg.a - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
         ground_b = clamp(ground_b + (pg.b - 0.5) * on, vec4<f32>(0.0), vec4<f32>(1.0));
