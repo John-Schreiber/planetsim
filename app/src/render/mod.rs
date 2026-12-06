@@ -36,6 +36,7 @@ impl Plugin for RenderPlugin {
             .add_plugins((
                 MaterialPlugin::<effects::AtmosphereMaterial>::default(),
                 MaterialPlugin::<effects::GlobeMaterial>::default(),
+                MaterialPlugin::<moon::MoonMaterial>::default(),
                 MaterialPlugin::<nearfield::NearMaterial>::default(),
                 MaterialPlugin::<patchview::OverlayMaterial>::default(),
                 sky::SkyPlugin,
