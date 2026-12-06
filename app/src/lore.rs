@@ -10,9 +10,9 @@
 //!   ones ahead with the forecast's odds ("first forests? 60 % · ~12 Myr"),
 //!   then greyed "?"s, which gives the player goals.
 
-use std::sync::Mutex;
-
 use bevy::prelude::*;
+
+use crate::mailbox::SimMailbox;
 
 // -------------------------------------------------------- milestone track
 
@@ -173,10 +173,6 @@ pub(crate) struct TreeShown {
     pub(crate) clades: bool,
 }
 
-/// The latest tree, handed over directly: the panel shouldn't wait for the
-/// terrain playback, which follows game time.
-pub(crate) static TREE: Mutex<Option<TreeShown>> = Mutex::new(None);
-
 /// The layout of the tree image the panel shows (for hover and click).
 #[derive(Resource, Default)]
 pub(crate) struct TreeLayout {
@@ -196,6 +192,7 @@ pub(crate) fn upload_tree(
     mut commands: Commands,
     fonts: Res<crate::ui::UiFonts>,
     ui_state: Res<crate::ui::UiState>,
+    mailbox: Res<SimMailbox>,
     mut images: ResMut<Assets<Image>>,
     mut layout: ResMut<TreeLayout>,
     image: Query<Entity, With<TreeImage>>,
@@ -203,15 +200,10 @@ pub(crate) fn upload_tree(
     mut shown: Local<u64>,
     mut labelled: Local<Vec<(u32, u32, String)>>,
 ) {
-    let Ok(mut slot) = TREE.lock() else { return };
-    let Some(t) = slot.as_mut() else { return };
-    if t.version == *shown {
-        return;
-    }
-    *shown = t.version;
-    crate::ui::update_tree_image(&ui_state, &mut images, std::mem::take(&mut t.px));
-    layout.rows = std::mem::take(&mut t.rows);
-    layout.bands = std::mem::take(&mut t.bands);
+    let Some(t) = mailbox.take_tree_if_newer(&mut shown) else { return };
+    crate::ui::update_tree_image(&ui_state, &mut images, t.px);
+    layout.rows = t.rows;
+    layout.bands = t.bands;
     layout.clades = t.clades;
     // Labels: rebuilt only when the bands that carry one move or change.
     let want: Vec<(u32, u32, String)> = if layout.clades {

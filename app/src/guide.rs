@@ -1,8 +1,8 @@
 //! The field guide: a linked encyclopedia in a window.
 //!
 //! The sim thread writes pages (`sim_lore::encyclopedia`, `EncyclopediaExt::page`) on
-//! request and hands them over through `GUIDE`; this module shows them and
-//! follows links.
+//! request and hands them over through [`crate::mailbox::SimMailbox`]; this module
+//! shows them and follows links.
 //!
 //! - **Pages.** A living species: its specimen plate (`Evolution::plate`)
 //!   beside its name and linked taxonomy, then appearance, traits, range,
@@ -30,14 +30,13 @@
 //! - **Links elsewhere.** Species named in EVENTS and on the milestone
 //!   chips open their pages (`update_event_links`, `lore::update_track`).
 
-use std::sync::Mutex;
-
 use bevy::picking::events::{PointerClick, PointerScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use sim_lore::encyclopedia::{EncyclopediaExt, Page, Rich, Style, Topic};
 use sim_lore::plate::PlateExt;
 
+use crate::mailbox::SimMailbox;
 use crate::windows::{Dock, Tip, Win};
 
 /// Plate size, pixels.
@@ -61,9 +60,6 @@ pub(crate) struct Guide {
     pub(crate) thumbs: Vec<(u32, String, Vec<u8>)>,
 }
 
-/// The open page, if any (the sim thread writes, the app reads).
-pub(crate) static GUIDE: Mutex<Option<Guide>> = Mutex::new(None);
-
 /// Build the page on `topic`, or None if there's no such thing.
 pub(crate) fn build_page(world: &sim::World, topic: Topic, version: u64) -> Option<Guide> {
     let life = &world.life;
@@ -80,11 +76,6 @@ pub(crate) fn build_page(world: &sim::World, topic: Topic, version: u64) -> Opti
         .map(|l| (l.node, l.name.clone(), life.plate(l, THUMB_PX as usize).rgba))
         .collect();
     Some(Guide { version, page, plate, thumbs })
-}
-
-/// Whether the guide is open (Esc closes it before anything else).
-pub(crate) fn card_open() -> bool {
-    GUIDE.lock().is_ok_and(|g| g.is_some())
 }
 
 /// Ask the sim thread for a page.
@@ -178,7 +169,6 @@ pub(crate) struct RangeShown(pub(crate) Option<u32>);
 /// A range as the sim thread hands it over: (version, tree node, how many
 /// regions the planet has, occupied region centres and population shares).
 pub(crate) type RangeData = (u64, u32, usize, Vec<([f64; 3], f32)>);
-pub(crate) static RANGE: Mutex<Option<RangeData>> = Mutex::new(None);
 
 /// Thumbnail images, reused from page to page.
 #[derive(Resource, Default)]
@@ -334,6 +324,7 @@ fn nav_click(
     mut book: ResMut<Book>,
     mut range: ResMut<RangeShown>,
     link: Res<crate::simthread::Link>,
+    mailbox: Res<SimMailbox>,
 ) {
     ev.propagate(false);
     let Ok(&b) = buttons.get(ev.event_target()) else { return };
@@ -354,14 +345,12 @@ fn nav_click(
             range.0 = if range.0.is_some() && range.0 == here { None } else { here };
             let _ = link.tx.send(crate::simthread::Command::ShowRange(range.0));
         }
-        NavButton::Close => close(&mut book, &mut range, &link),
+        NavButton::Close => close(&mut book, &mut range, &link, &mailbox),
     }
 }
 
-fn close(book: &mut Book, range: &mut RangeShown, link: &crate::simthread::Link) {
-    if let Ok(mut g) = GUIDE.lock() {
-        *g = None;
-    }
+fn close(book: &mut Book, range: &mut RangeShown, link: &crate::simthread::Link, mailbox: &SimMailbox) {
+    mailbox.clear_guide();
     *book = Book::default();
     if range.0.take().is_some() {
         let _ = link.tx.send(crate::simthread::Command::ShowRange(None));
@@ -488,11 +477,12 @@ pub(crate) fn update_card(
     card_image: Res<CardImage>,
     link: Res<crate::simthread::Link>,
     mut book: ResMut<Book>,
-    (mut range, mut page_time, mut thumbs, mut search_box): (
+    (mut range, mut page_time, mut thumbs, mut search_box, mailbox): (
         ResMut<RangeShown>,
         ResMut<PageTime>,
         ResMut<Thumbs>,
         Query<&mut crate::text_input::TextInput, With<crate::search::SearchBox>>,
+        Res<SimMailbox>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut panel: Query<&mut Node, (With<CardPanel>, Without<CardPlate>)>,
@@ -503,9 +493,9 @@ pub(crate) fn update_card(
     mut body: Query<(Entity, &mut ScrollPosition), With<CardBody>>,
     mut shown: Local<u64>,
 ) {
-    let open_now = card_open();
+    let open_now = mailbox.guide_open();
     if open_now && crate::keys::just(crate::keys::Action::Close, &keys) {
-        close(&mut book, &mut range, &link);
+        close(&mut book, &mut range, &link, &mailbox);
     }
     if open_now && mouse.just_pressed(MouseButton::Back) {
         book.go(Going::Back, &link);
@@ -513,114 +503,115 @@ pub(crate) fn update_card(
     if open_now && mouse.just_pressed(MouseButton::Forward) {
         book.go(Going::Forward, &link);
     }
-    let Ok(guide) = GUIDE.lock() else { return };
-    let display = if guide.is_some() { Display::Flex } else { Display::None };
-    if let Ok(mut n) = panel.single_mut()
-        && n.display != display
-    {
-        n.display = display;
-    }
-    let Some(g) = guide.as_ref() else {
-        *shown = 0;
-        page_time.0 = None;
-        return;
-    };
-    if *shown == g.version {
-        return;
-    }
-    *shown = g.version;
-    let same_page = book.current == Some(g.page.topic);
-    book.arrived(g.page.topic);
-    page_time.0 = Some(g.page.time_myr);
-    // Going somewhere from typed hits ends the search; a page opened by
-    // `/` itself keeps the box focused.
-    if let Ok(mut s) = search_box.single_mut()
-        && !s.text.is_empty()
-    {
-        s.clear();
-        s.blur();
-    }
-    // The range follows its species' page: redrawn on refresh, dropped
-    // when the guide moves on.
-    if range.0.is_some() {
-        if g.page.plate.is_some() && g.page.plate == range.0 {
-            let _ = link.tx.send(crate::simthread::Command::ShowRange(range.0));
-        } else {
-            range.0 = None;
-            let _ = link.tx.send(crate::simthread::Command::ShowRange(None));
+    mailbox.with_guide(|guide| {
+        let display = if guide.is_some() { Display::Flex } else { Display::None };
+        if let Ok(mut n) = panel.single_mut()
+            && n.display != display
+        {
+            n.display = display;
         }
-    }
-    // Thumbnails into the pool of images.
-    let mut thumb_of: Vec<(u32, String, Handle<Image>)> = Vec::new();
-    for (k, (node, name, px)) in g.thumbs.iter().enumerate() {
-        if thumbs.0.len() <= k {
-            thumbs.0.push(images.add(crate::widgets::rgba8_blank(THUMB_PX, THUMB_PX, true)));
+        let Some(g) = guide else {
+            *shown = 0;
+            page_time.0 = None;
+            return;
+        };
+        if *shown == g.version {
+            return;
         }
-        if let Some(mut img) = images.get_mut(&thumbs.0[k]) {
+        *shown = g.version;
+        let same_page = book.current == Some(g.page.topic);
+        book.arrived(g.page.topic);
+        page_time.0 = Some(g.page.time_myr);
+        // Going somewhere from typed hits ends the search; a page opened by
+        // `/` itself keeps the box focused.
+        if let Ok(mut s) = search_box.single_mut()
+            && !s.text.is_empty()
+        {
+            s.clear();
+            s.blur();
+        }
+        // The range follows its species' page: redrawn on refresh, dropped
+        // when the guide moves on.
+        if range.0.is_some() {
+            if g.page.plate.is_some() && g.page.plate == range.0 {
+                let _ = link.tx.send(crate::simthread::Command::ShowRange(range.0));
+            } else {
+                range.0 = None;
+                let _ = link.tx.send(crate::simthread::Command::ShowRange(None));
+            }
+        }
+        // Thumbnails into the pool of images.
+        let mut thumb_of: Vec<(u32, String, Handle<Image>)> = Vec::new();
+        for (k, (node, name, px)) in g.thumbs.iter().enumerate() {
+            if thumbs.0.len() <= k {
+                thumbs.0.push(images.add(crate::widgets::rgba8_blank(THUMB_PX, THUMB_PX, true)));
+            }
+            if let Some(mut img) = images.get_mut(&thumbs.0[k]) {
+                img.data = Some(px.clone());
+            }
+            thumb_of.push((*node, name.clone(), thumbs.0[k].clone()));
+        }
+        if let Some(px) = &g.plate
+            && let Some(mut img) = images.get_mut(&card_image.0)
+        {
             img.data = Some(px.clone());
         }
-        thumb_of.push((*node, name.clone(), thumbs.0[k].clone()));
-    }
-    if let Some(px) = &g.plate
-        && let Some(mut img) = images.get_mut(&card_image.0)
-    {
-        img.data = Some(px.clone());
-    }
-    if let Ok(mut n) = plate.single_mut() {
-        n.display = if g.plate.is_some() { Display::Flex } else { Display::None };
-    }
-    if let Ok(mut t) = name.single_mut() {
-        t.0 = g.page.title.clone();
-    }
-    let body_font = fonts.regular(BODY_PX);
-    let small_font = fonts.regular(12.0);
-    let head_font = fonts.bold(11.0);
-    let mut group = 0u32;
-    if let Ok(sub) = subtitle.single() {
-        commands.entity(sub).despawn_related::<Children>();
-        commands.entity(sub).with_children(|s| spawn_rich(s, &g.page.subtitle, &small_font, &mut group));
-    }
-    if let Ok(strip) = sections.single() {
-        commands.entity(strip).despawn_related::<Children>();
-        commands.entity(strip).with_children(|st| {
-            for (k, sec) in g.page.sections.iter().enumerate() {
-                st.spawn((
-                    SectionJump(k),
-                    LinkWord { group: u32::MAX - k as u32, base: crate::ui::fg() },
-                    Text::new(format!("§ {}", sec.heading.to_lowercase())),
-                    small_font.clone(),
-                    TextColor(crate::ui::fg()),
-                ))
-                .observe(jump_to_section);
-            }
-        });
-    }
-    if let Ok((b, mut scroll)) = body.single_mut() {
-        // A refresh keeps the reader's place.
-        if !same_page {
-            scroll.y = 0.0;
+        if let Ok(mut n) = plate.single_mut() {
+            n.display = if g.plate.is_some() { Display::Flex } else { Display::None };
         }
-        commands.entity(b).despawn_related::<Children>();
-        commands.entity(b).with_children(|b| {
-            for (k, sec) in g.page.sections.iter().enumerate() {
-                b.spawn((SectionAnchor(k), Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() })).with_children(|s| {
-                    s.spawn((Text::new(sec.heading.to_uppercase()), head_font.clone(), TextColor(crate::ui::dim())));
-                    for para in &sec.paras {
-                        spawn_rich(s, para, &body_font, &mut group);
-                    }
-                    if !sec.gallery.is_empty() {
-                        s.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(8.0), row_gap: Val::Px(8.0), ..default() })
-                            .with_children(|row| {
-                                for node in &sec.gallery {
-                                    let Some((_, name, handle)) = thumb_of.iter().find(|t| t.0 == *node) else { continue };
-                                    spawn_thumb(row, *node, handle.clone(), name.clone(), &small_font, &mut group);
-                                }
-                            });
-                    }
-                });
+        if let Ok(mut t) = name.single_mut() {
+            t.0 = g.page.title.clone();
+        }
+        let body_font = fonts.regular(BODY_PX);
+        let small_font = fonts.regular(12.0);
+        let head_font = fonts.bold(11.0);
+        let mut group = 0u32;
+        if let Ok(sub) = subtitle.single() {
+            commands.entity(sub).despawn_related::<Children>();
+            commands.entity(sub).with_children(|s| spawn_rich(s, &g.page.subtitle, &small_font, &mut group));
+        }
+        if let Ok(strip) = sections.single() {
+            commands.entity(strip).despawn_related::<Children>();
+            commands.entity(strip).with_children(|st| {
+                for (k, sec) in g.page.sections.iter().enumerate() {
+                    st.spawn((
+                        SectionJump(k),
+                        LinkWord { group: u32::MAX - k as u32, base: crate::ui::fg() },
+                        Text::new(format!("§ {}", sec.heading.to_lowercase())),
+                        small_font.clone(),
+                        TextColor(crate::ui::fg()),
+                    ))
+                    .observe(jump_to_section);
+                }
+            });
+        }
+        if let Ok((b, mut scroll)) = body.single_mut() {
+            // A refresh keeps the reader's place.
+            if !same_page {
+                scroll.y = 0.0;
             }
-        });
-    }
+            commands.entity(b).despawn_related::<Children>();
+            commands.entity(b).with_children(|b| {
+                for (k, sec) in g.page.sections.iter().enumerate() {
+                    b.spawn((SectionAnchor(k), Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() })).with_children(|s| {
+                        s.spawn((Text::new(sec.heading.to_uppercase()), head_font.clone(), TextColor(crate::ui::dim())));
+                        for para in &sec.paras {
+                            spawn_rich(s, para, &body_font, &mut group);
+                        }
+                        if !sec.gallery.is_empty() {
+                            s.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(8.0), row_gap: Val::Px(8.0), ..default() })
+                                .with_children(|row| {
+                                    for node in &sec.gallery {
+                                        let Some((_, name, handle)) = thumb_of.iter().find(|t| t.0 == *node) else { continue };
+                                        spawn_thumb(row, *node, handle.clone(), name.clone(), &small_font, &mut group);
+                                    }
+                                });
+                        }
+                    });
+                }
+            });
+        }
+    });
 }
 
 /// A plate thumbnail with the species' name under it; both open its page.
@@ -688,31 +679,30 @@ type RangeCache = (u64, Vec<(Vec3, f32)>, f32);
 pub(crate) fn draw_range(
     map: Res<crate::mapview::MapView>,
     globe: Res<crate::globe::Globe>,
+    mailbox: Res<SimMailbox>,
     mut gizmos: Gizmos,
     mut cache: Local<RangeCache>,
 ) {
-    if let Ok(slot) = RANGE.lock() {
-        match slot.as_ref() {
-            Some((v, _, count, regions)) if *v != cache.0 => {
-                cache.0 = *v;
-                // A ring about a region wide, lifted onto the ground.
-                cache.2 = 0.5 * (4.0 * std::f32::consts::PI / (*count).max(1) as f32).sqrt();
-                cache.1 = regions
-                    .iter()
-                    .map(|&(p, w)| {
-                        let dir = crate::to_bevy(p).normalize();
-                        let cell = globe.topology.nearest_fast(crate::pick::to_sim(dir)) as usize;
-                        (dir * (globe.surface_radius(cell) + 0.003), w)
-                    })
-                    .collect();
-            }
-            None => {
-                cache.1.clear();
-                cache.0 = 0;
-            }
-            _ => {}
+    mailbox.with_range(|slot| match slot {
+        Some((v, _, count, regions)) if *v != cache.0 => {
+            cache.0 = *v;
+            // A ring about a region wide, lifted onto the ground.
+            cache.2 = 0.5 * (4.0 * std::f32::consts::PI / (*count).max(1) as f32).sqrt();
+            cache.1 = regions
+                .iter()
+                .map(|&(p, w)| {
+                    let dir = crate::to_bevy(p).normalize();
+                    let cell = globe.topology.nearest_fast(crate::pick::to_sim(dir)) as usize;
+                    (dir * (globe.surface_radius(cell) + 0.003), w)
+                })
+                .collect();
         }
-    }
+        None => {
+            cache.1.clear();
+            cache.0 = 0;
+        }
+        _ => {}
+    });
     if map.t > 0.1 {
         return;
     }

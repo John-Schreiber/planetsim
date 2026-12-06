@@ -669,7 +669,7 @@ pub fn update_globe_material(
     let ambient = if day.on { 0.025 } else { crate::camera::lit_ambient(&orbit) };
     let share = globe.as_ref().map_or(1.0, |g| crate::camera::detail_share(g.shown_exaggeration, &orbit));
     let spacing = globe.as_ref().map(|g| g.topology.mean_spacing() as f32);
-    let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
+    let terrain = latest.0.as_ref().is_none_or(|f| f.layer.is_terrain_like());
     for (_, m) in materials.iter_mut() {
         m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
         m.data.camera = cam.translation.extend(ambient);

@@ -407,7 +407,7 @@ pub(crate) fn update_hole(
     mut overlays: Query<&mut Visibility, With<OverlayMesh>>,
     orbit: Res<crate::camera::Orbit>,
 ) {
-    let terrain = latest.0.as_ref().is_none_or(|f| f.layer == sim::render::Layer::Terrain);
+    let terrain = latest.0.as_ref().is_none_or(|f| f.layer.is_terrain_like());
     let frame = on_screen();
     let hole = match frame.as_deref() {
         Some(f) if map.t < 0.1 && terrain => {

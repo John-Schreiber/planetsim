@@ -36,6 +36,7 @@ mod lore;
 mod interact;
 mod keys;
 mod knobpanel;
+mod mailbox;
 mod menus;
 mod nearfield;
 mod noisetex;
@@ -179,7 +180,9 @@ fn main() {
     let (tx, rx) = mpsc::channel();
     let frame = Arc::new(Mutex::new(None));
     let out = frame.clone();
-    thread::spawn(move || run_sim(start, rx, out));
+    let mailbox = mailbox::SimMailbox::new();
+    let sim_mailbox = mailbox.clone();
+    thread::spawn(move || run_sim(start, rx, out, sim_mailbox));
     let (topology, refined) = globe::render_mesh_for(level);
     let prep_link = prep::spawn(topology.clone(), frame.clone());
     patchview::spawn_thread();
@@ -211,6 +214,7 @@ fn main() {
         .insert_resource(cfg.clone())
         .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.04)))
         .insert_resource(Link { tx })
+        .insert_resource(mailbox)
         .insert_resource(PrepLinkRes(prep_link))
         .insert_resource(RenderMesh(Some((topology, refined))))
         .insert_resource(Orbit {

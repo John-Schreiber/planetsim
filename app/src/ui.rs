@@ -100,7 +100,7 @@ pub struct LifeData {
     /// Shown rows and living lineages in the tree image.
     pub tree_rows: usize,
     /// Whether the tree panel shows clade bands (the image and its layout
-    /// come through `lore::TREE`).
+    /// come through `SimMailbox`).
     pub tree_clades: bool,
     /// The present era's name ("Solibiotic").
     pub era: String,

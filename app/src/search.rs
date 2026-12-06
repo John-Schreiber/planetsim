@@ -8,13 +8,12 @@
 //! words, by name or meaning), shown as links under the box. Enter opens
 //! the first hit, Esc leaves the box; opening any page closes the search.
 
-use std::sync::Mutex;
-
 use bevy::picking::events::PointerClick;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use sim_lore::encyclopedia::{Hit, Topic};
 
+use crate::mailbox::SimMailbox;
 use crate::text_input::{TextFilter, TextInput, TextInputFocus, focus_only};
 
 /// Hits shown at most.
@@ -22,7 +21,6 @@ pub(crate) const HITS: usize = 12;
 
 /// Hits for a query: (version, query, hits). The sim thread writes.
 pub(crate) type Found = (u64, String, Vec<Hit>);
-pub(crate) static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 
 /// The search box's last-sent query (its live text & focus live in [`TextInput`]
 /// on [`SearchBox`]).
@@ -89,6 +87,7 @@ pub(crate) fn search_shortcut(
     mut inputs: Query<(Entity, &mut TextInput)>,
     box_ent: Query<Entity, With<SearchBox>>,
     link: Res<crate::simthread::Link>,
+    mailbox: Res<SimMailbox>,
 ) {
     if focus.active {
         return;
@@ -97,7 +96,7 @@ pub(crate) fn search_shortcut(
         && let Ok(e) = box_ent.single()
     {
         focus_only(&mut inputs, e);
-        if !crate::guide::card_open() {
+        if !mailbox.guide_open() {
             crate::guide::open(&link, Topic::Contents);
         }
         keys.reset_all();
@@ -111,6 +110,7 @@ pub(crate) fn update_search(
     mut commands: Commands,
     mut search: ResMut<Search>,
     link: Res<crate::simthread::Link>,
+    mailbox: Res<SimMailbox>,
     fonts: Res<crate::ui::UiFonts>,
     mut boxes: Query<(&mut TextInput, &Children), With<SearchBox>>,
     mut texts: Query<(&mut Text, &mut TextColor)>,
@@ -124,11 +124,7 @@ pub(crate) fn update_search(
         input.clear();
         input.blur();
     } else if input.submitted {
-        let first = FOUND
-            .lock()
-            .ok()
-            .and_then(|f| f.as_ref().and_then(|f| (f.1 == input.text).then(|| f.2.first().map(|h| h.topic)).flatten()));
-        if let Some(t) = first {
+        if let Some(t) = mailbox.first_search_hit(&input.text) {
             crate::guide::open(&link, t);
         }
         input.clear();
@@ -166,21 +162,22 @@ pub(crate) fn update_search(
             p.display = body;
         }
     }
-    let Ok(found) = FOUND.lock() else { return };
-    let Some((version, query, hits)) = found.as_ref() else { return };
-    if *version == *shown || *query != input.text {
-        return;
-    }
-    *shown = *version;
-    let font = fonts.regular(12.0);
-    commands.entity(list).despawn_related::<Children>();
-    commands.entity(list).with_children(|l| {
-        if hits.is_empty() {
-            l.spawn((Text::new("nothing by that name"), font.clone(), TextColor(crate::ui::dim())));
+    mailbox.with_found(|found| {
+        let Some((version, query, hits)) = found else { return };
+        if *version == *shown || *query != input.text {
+            return;
         }
-        let mut group = 5_000_000u32;
-        for h in hits {
-            crate::guide::spawn_rich(l, &h.line, &font, &mut group);
-        }
+        *shown = *version;
+        let font = fonts.regular(12.0);
+        commands.entity(list).despawn_related::<Children>();
+        commands.entity(list).with_children(|l| {
+            if hits.is_empty() {
+                l.spawn((Text::new("nothing by that name"), font.clone(), TextColor(crate::ui::dim())));
+            }
+            let mut group = 5_000_000u32;
+            for h in hits {
+                crate::guide::spawn_rich(l, &h.line, &font, &mut group);
+            }
+        });
     });
 }

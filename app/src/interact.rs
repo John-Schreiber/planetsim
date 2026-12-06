@@ -28,6 +28,7 @@
 use bevy::prelude::*;
 
 use crate::effects::{GlobeMaterial, IMPACT_SLOTS};
+use crate::mailbox::SimMailbox;
 use crate::pick::{CursorHit, to_sim};
 use crate::simthread::{Command, Link};
 
@@ -48,33 +49,8 @@ const IMPACT_KM: f64 = 10.0;
 /// Strength of a player's mantle plume.
 const PLUME_STRENGTH: f64 = 1.5;
 
-thread_local! {
-    /// The rules, read on this thread to show prices and generate shower
-    /// salvos before acting (the sim thread has its own copy and charges).
-    static PRICES: std::cell::RefCell<Option<(rules::Rules, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
-}
-
-fn with_rules<T>(f: impl FnOnce(&rules::Rules, &rules::World) -> T) -> T {
-    PRICES.with(|p| {
-        let mut p = p.borrow_mut();
-        let (r, at) = p.get_or_insert_with(|| (rules::Rules::load(crate::simthread::repo_dir("rules")), std::time::Instant::now()));
-        if at.elapsed().as_secs_f32() > 1.0 {
-            *at = std::time::Instant::now();
-            r.reload_if_changed();
-        }
-        let w = crate::simthread::RULES_WORLD.lock().map(|w| w.clone()).unwrap_or_default();
-        f(r, &w)
-    })
-}
-
-/// What the rules charge for an action (`CostResult::Forbidden` when disallowed).
-pub(crate) fn price(a: &rules::Action) -> rules::CostResult {
-    with_rules(|r, w| r.cost(a, w))
-}
-
-fn shower_drops(seed: u64) -> Vec<rules::ShowerDrop> {
-    with_rules(|r, w| r.shower(w, seed))
-}
+/// Default brush radius, km.
+pub(crate) const DEFAULT_BRUSH_KM: f32 = 500.0;
 /// Share of life the cull brush removes per second at its centre.
 const CULL_PER_S: f64 = 0.8;
 
@@ -93,7 +69,11 @@ pub(crate) enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 9] = [Tool::Impact, Tool::Comet, Tool::Shower, Tool::Raise, Tool::Lower, Tool::Plume, Tool::Cull, Tool::Ignite, Tool::Carry];
+    pub(crate) const ALL: [Tool; 9] = [Tool::Impact, Tool::Comet, Tool::Shower, Tool::Raise, Tool::Lower, Tool::Plume, Tool::Cull, Tool::Ignite, Tool::Carry];
+
+    pub(crate) fn index(self) -> usize {
+        Tool::ALL.iter().position(|&t| t == self).unwrap_or(0)
+    }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -109,21 +89,40 @@ impl Tool {
         }
     }
 
-    /// The action as the rules price it. Brushes are priced per second of
-    /// use at full strength.
-    fn action(self, state: &Interact) -> rules::Action {
-        let (kind, size_km, strength) = match self {
-            Tool::Impact => ("impact", IMPACT_KM, 0.0),
-            Tool::Comet => ("comet", IMPACT_KM, 0.0),
-            Tool::Shower => ("shower", state.brush_km as f64, 0.0),
-            Tool::Raise => ("raise", state.brush_km as f64, BRUSH_RATE_M_S),
-            Tool::Lower => ("lower", state.brush_km as f64, -BRUSH_RATE_M_S),
-            Tool::Plume => ("plume", 0.0, PLUME_STRENGTH),
-            Tool::Cull => ("cull", state.brush_km as f64, 1.0 - (-CULL_PER_S).exp()),
-            Tool::Ignite => ("ignite", state.brush_km as f64, 1.0),
-            Tool::Carry => ("carry", 0.0, 0.0),
-        };
-        rules::Action { kind: kind.into(), size_km, strength, lead_myr: 0.0 }
+    /// Canonical `rules::Action` key for this tool. Single source of truth used
+    /// by both UI price previews and sim-thread charging.
+    pub(crate) fn kind_key(self) -> &'static str {
+        match self {
+            Tool::Impact => "impact",
+            Tool::Comet => "comet",
+            Tool::Shower => "shower",
+            Tool::Raise => "raise",
+            Tool::Lower => "lower",
+            Tool::Plume => "plume",
+            Tool::Cull => "cull",
+            Tool::Ignite => "ignite",
+            Tool::Carry => "carry",
+        }
+    }
+
+    /// Build a `rules::Action` for this tool with explicit parameters.
+    pub(crate) fn action_for(self, size_km: f64, strength: f64) -> rules::Action {
+        rules::Action { kind: self.kind_key().into(), size_km, strength, lead_myr: 0.0 }
+    }
+
+    /// The action as the rules price it at `brush_km`. Brushes are priced per
+    /// second of use at full strength.
+    pub(crate) fn preview_action(self, brush_km: f64) -> rules::Action {
+        match self {
+            Tool::Impact | Tool::Comet => self.action_for(IMPACT_KM, 0.0),
+            Tool::Shower => self.action_for(brush_km, 0.0),
+            Tool::Raise => self.action_for(brush_km, BRUSH_RATE_M_S),
+            Tool::Lower => self.action_for(brush_km, -BRUSH_RATE_M_S),
+            Tool::Plume => self.action_for(0.0, PLUME_STRENGTH),
+            Tool::Cull => self.action_for(brush_km, 1.0 - (-CULL_PER_S).exp()),
+            Tool::Ignite => self.action_for(brush_km, 1.0),
+            Tool::Carry => self.action_for(0.0, 0.0),
+        }
     }
 
     /// One-shot tools: refused up front (no animation) when unaffordable.
@@ -217,7 +216,7 @@ pub(crate) struct Interact {
 impl Default for Interact {
     fn default() -> Self {
         Interact {
-            brush_km: 500.0,
+            brush_km: DEFAULT_BRUSH_KM,
             tool: Tool::Impact,
             effects: Vec::new(),
             queued: Vec::new(),
@@ -267,11 +266,22 @@ impl Interact {
         self.push(Effect { dir, at: now + FALL_S, radius, comet, kind: Kind::Impact });
     }
 
-    /// A salvo of small bodies within the brush around `center`, shaped by `rules.shower`.
-    fn shower(&mut self, now: f32, center: Vec3) {
-        let spread = (self.brush_km / RADIUS_KM).max(0.03);
+    /// Ask the sim thread's rules VM for a salvo around `center`.
+    fn request_shower(&mut self, link: &Link, center: Vec3, free: bool) {
         let seed = self.next_seed();
-        for drop in shower_drops(seed) {
+        let _ = link.tx.send(Command::Shower {
+            center: to_sim(center),
+            brush_km: self.brush_km,
+            seed,
+            free,
+        });
+    }
+
+    /// Queue bolides for a salvo returned by the sim thread.
+    fn enqueue_salvo(&mut self, now: f32, salvo: crate::mailbox::ShowerSalvo) {
+        let center = crate::to_bevy(salvo.center).normalize();
+        let spread = (salvo.brush_km / RADIUS_KM).max(0.03);
+        for drop in salvo.drops {
             let dir = Self::scatter_at(center, spread, drop.spread_frac, drop.angle_rad);
             self.queued.push(Queued {
                 fire_at: now + drop.offset_s,
@@ -306,8 +316,7 @@ impl Interact {
             }
             Tool::Shower if start => {
                 let center = at.map(|h| h.bevy_dir).unwrap_or_else(|| self.random_dir());
-                let _ = link.tx.send(Command::Charge(tool.action(self)));
-                self.shower(now, center);
+                self.request_shower(link, center, false);
             }
             Tool::Raise | Tool::Lower => {
                 self.ring_until = now + 0.6;
@@ -350,11 +359,13 @@ impl Interact {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn interact_controls(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     time: Res<Time>,
     link: Res<Link>,
+    mailbox: Res<SimMailbox>,
     hit: Res<CursorHit>,
     latest: Res<crate::ui::Latest>,
     mut state: ResMut<Interact>,
@@ -415,7 +426,7 @@ pub(crate) fn interact_controls(
         // bolide falls for an impact that won't happen (the sim thread
         // charges and has the last word).
         if start && tool.one_shot() {
-            let refusal = match price(&tool.action(&state)) {
+            let refusal = match mailbox.tool_price(tool) {
                 rules::CostResult::Forbidden(Some(why)) => Some(format!("{}: {why}", tool.name())),
                 rules::CostResult::Forbidden(None) => Some(format!("{}: not allowed by the rules", tool.name())),
                 rules::CostResult::Allowed(c) if c > credits => Some(format!("{} costs {c:.0}; you have {credits:.0}", tool.name())),
@@ -427,6 +438,9 @@ pub(crate) fn interact_controls(
             }
         }
         state.apply(tool, start, &link, now, dt, at);
+    }
+    for salvo in mailbox.take_showers() {
+        state.enqueue_salvo(now, salvo);
     }
     // A brush tool on the mouse keeps its ring up while aiming.
     if state.tool.is_brush() && at.is_some() {
@@ -452,13 +466,19 @@ pub(crate) fn interact_controls(
     }
 
     // , and .: brush size.
+    let mut brush_changed = false;
     if just(A::BrushSmaller, &keys) {
         state.brush_km = (state.brush_km / 1.25).max(100.0);
         state.ring_until = now + 1.5;
+        brush_changed = true;
     }
     if just(A::BrushLarger, &keys) {
         state.brush_km = (state.brush_km * 1.25).min(3000.0);
         state.ring_until = now + 1.5;
+        brush_changed = true;
+    }
+    if brush_changed {
+        let _ = link.tx.send(Command::BrushKm(state.brush_km));
     }
 
     state.effects.retain(|e| now - e.at < AFTERGLOW_S);
@@ -648,24 +668,22 @@ const FIRE_DEMO: &[(f32, &str)] = &[
     (26.0, "shot"),
 ];
 
-/// Where wildfire is fiercest now (simulation axes), for the fire demo.
-static FIRE_PEAK: std::sync::Mutex<Option<[f64; 3]>> = std::sync::Mutex::new(None);
-
 /// Note where fire is fiercest, only when the fire demo runs.
-pub(crate) fn note_fire(world: &sim::World, fire: &[f32]) {
+pub(crate) fn note_fire(world: &sim::World, fire: &[f32], mailbox: &SimMailbox) {
     if crate::util::config::AppConfig::get().demo_name() != Some("fire") {
         return;
     }
-    let best = (0..fire.len()).max_by(|&a, &b| fire[a].total_cmp(&fire[b]));
-    if let (Some(i), Ok(mut peak)) = (best, FIRE_PEAK.lock()) {
-        *peak = Some(world.mesh.pos[i]);
+    if let Some(i) = (0..fire.len()).max_by(|&a, &b| fire[a].total_cmp(&fire[b])) {
+        mailbox.set_fire_peak(world.mesh.pos[i]);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn demo(
     mut commands: Commands,
     time: Res<Time>,
     link: Res<Link>,
+    mailbox: Res<SimMailbox>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     globe: Res<crate::globe::Globe>,
@@ -706,7 +724,7 @@ pub(crate) fn demo(
                 state.brushing = 1.0;
                 let _ = link.tx.send(Command::Reshape(h.dir, state.brush_km as f64 * 1000.0, 3000.0));
             }
-            "shower" => state.shower(now, h.bevy_dir),
+            "shower" => state.request_shower(&link, h.bevy_dir, true),
             "plume" => state.plume(&link, now, h),
             "life" => {
                 let _ = link.tx.send(Command::Layer(sim::render::Layer::Life));
@@ -735,9 +753,7 @@ pub(crate) fn demo(
                 // Lit from over the shoulder, whatever the hour there.
                 day.on = false;
                 let _ = link.tx.send(Command::Layer(sim::render::Layer::Terrain));
-                if let Ok(mut g) = crate::guide::GUIDE.lock() {
-                    *g = None;
-                }
+                mailbox.clear_guide();
             }
             "rugged" => {
                 // The highest land: mountains, where detail shows best.
@@ -781,7 +797,7 @@ pub(crate) fn demo(
             "fire" => {
                 // Face the fiercest fire, with the sun behind the planet,
                 // and hold the hour still.
-                if let Some(p) = FIRE_PEAK.lock().ok().and_then(|p| *p) {
+                if let Some(p) = mailbox.fire_peak() {
                     let d = crate::to_bevy(p).normalize();
                     orbit.spin = false;
                     orbit.pitch = d.y.clamp(-1.0, 1.0).asin();
@@ -796,7 +812,7 @@ pub(crate) fn demo(
             "ignite" => {
                 // Beside the fiercest fire (on land, unlike the screen
                 // centre, which may be sea).
-                let at = FIRE_PEAK.lock().ok().and_then(|p| *p).unwrap_or(h.dir);
+                let at = mailbox.fire_peak().unwrap_or(h.dir);
                 let _ = link.tx.send(Command::Ignite(at, state.brush_radians() * 2.0));
             }
             "closer" => {
@@ -835,7 +851,7 @@ pub(crate) fn demo(
                 let _ = link.tx.send(Command::Page(sim_lore::encyclopedia::Topic::Species));
             }
             "range" => {
-                let lead = crate::inspect::INSPECTED.lock().ok().and_then(|p| p.as_ref().and_then(|p| p.species.first().map(|s| s.0)));
+                let lead = mailbox.inspected().and_then(|p| p.species.first().map(|s| s.0));
                 let _ = link.tx.send(Command::ShowRange(lead));
             }
             "search" => {
@@ -849,7 +865,7 @@ pub(crate) fn demo(
                 });
             }
             "guide" => {
-                let lead = crate::inspect::INSPECTED.lock().ok().and_then(|p| p.as_ref().and_then(|p| p.species.first().map(|s| s.0)));
+                let lead = mailbox.inspected().and_then(|p| p.species.first().map(|s| s.0));
                 if let Some(node) = lead {
                     let _ = link.tx.send(Command::FieldGuide(node));
                 }
@@ -945,11 +961,10 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
         });
 }
 
-/// What the right-click tool costs now, and per what ("" once, "/s" for a
-/// brush held down).
-pub(crate) fn tool_cost(state: &Interact) -> (rules::CostResult, &'static str) {
-    let per = if matches!(state.tool, Tool::Raise | Tool::Lower | Tool::Cull) { "/s" } else { "" };
-    (price(&state.tool.action(state)), per)
+/// What `tool` costs now, and per what ("" once, "/s" for a brush held down).
+pub(crate) fn tool_cost(tool: Tool, mailbox: &SimMailbox) -> (rules::CostResult, &'static str) {
+    let per = if matches!(tool, Tool::Raise | Tool::Lower | Tool::Cull) { "/s" } else { "" };
+    (mailbox.tool_price(tool), per)
 }
 
 /// A row of the tool palette.
@@ -959,6 +974,7 @@ pub(crate) struct PaletteRow(Tool);
 pub(crate) fn update_tool_panel(
     time: Res<Time>,
     state: Res<Interact>,
+    mailbox: Res<SimMailbox>,
     mut text: Query<&mut Text, With<ToolText>>,
     mut rows: Query<(&PaletteRow, &bevy::picking::hover::Hovered, &mut BackgroundColor)>,
 ) {
@@ -970,7 +986,7 @@ pub(crate) fn update_tool_panel(
         }
     }
     let Ok(mut text) = text.single_mut() else { return };
-    let carrying = crate::simthread::CARRYING.lock().ok().and_then(|c| c.clone());
+    let carrying = mailbox.carrying();
     use crate::keys::{Action as A, key_label};
     let mut s = format!(
         "right-click: {} ({} next)\nbrush {:>5.0} km    {} {} size",
@@ -980,7 +996,7 @@ pub(crate) fn update_tool_panel(
         key_label(A::BrushSmaller),
         key_label(A::BrushLarger)
     );
-    s += &match tool_cost(&state) {
+    s += &match tool_cost(state.tool, &mailbox) {
         (rules::CostResult::Allowed(c), per) => format!("\ncost  {c:>5.0}{per} credits"),
         (rules::CostResult::Forbidden(Some(why)), _) => format!("\nnot allowed ({why})"),
         (rules::CostResult::Forbidden(None), _) => "\nnot allowed by the rules".into(),
@@ -999,5 +1015,22 @@ pub(crate) fn update_tool_panel(
     }
     if text.0 != s {
         text.0 = s;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_has_unique_index_and_action_key() {
+        let mut keys = std::collections::HashSet::new();
+        for (i, &tool) in Tool::ALL.iter().enumerate() {
+            assert_eq!(tool.index(), i);
+            let a = tool.preview_action(DEFAULT_BRUSH_KM as f64);
+            assert_eq!(a.kind, tool.kind_key());
+            assert!(keys.insert(a.kind), "duplicate action key for {tool:?}");
+        }
+        assert_eq!(keys.len(), Tool::ALL.len());
     }
 }

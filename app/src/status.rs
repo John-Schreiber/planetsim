@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::keys::{Action, key_label};
+use crate::mailbox::SimMailbox;
 use crate::pick::{CursorHit, Hit};
 use crate::simthread::{Command, Link};
 use crate::windows::{Dock, UiGrab, Win};
@@ -141,8 +142,8 @@ pub(crate) fn where_text(dir: [f64; 3], height_m: f32) -> String {
 }
 
 /// The hint for the globe: what a click and a right-click do here.
-fn globe_hint(state: &crate::interact::Interact) -> String {
-    let cost = match crate::interact::tool_cost(state) {
+fn globe_hint(state: &crate::interact::Interact, mailbox: &SimMailbox) -> String {
+    let cost = match crate::interact::tool_cost(state.tool, mailbox) {
         (rules::CostResult::Allowed(c), per) => format!("{c:.0}{per} credits"),
         (rules::CostResult::Forbidden(Some(why)), _) => format!("not allowed: {why}"),
         (rules::CostResult::Forbidden(None), _) => "not allowed".into(),
@@ -163,6 +164,7 @@ fn show(
     globe: Res<crate::globe::Globe>,
     map: Res<crate::mapview::MapView>,
     tools: Res<crate::interact::Interact>,
+    mailbox: Res<SimMailbox>,
     hints: Query<(&Hint, &Hovered, &ComputedNode, &InheritedVisibility)>,
     mut parts: Query<(&Part, &mut Text, &mut TextColor)>,
 ) {
@@ -174,11 +176,7 @@ fn show(
     let (whr, facts, fresh) = match place {
         Some(h) => {
             let height = globe.elevation.get(h.cell as usize).map_or(0.0, |e| e - globe.sea_level);
-            let (facts, fresh) = crate::inspect::HOVERED
-                .lock()
-                .ok()
-                .and_then(|t| t.as_ref().map(|(c, s)| (s.clone(), *c == h.cell)))
-                .unwrap_or_default();
+            let (facts, fresh) = mailbox.hovered_for(h.cell);
             (where_text(h.dir, height), facts, fresh)
         }
         None => (String::new(), String::new(), false),
@@ -191,7 +189,7 @@ fn show(
         .map(|(t, ..)| t.0.clone());
     let hint = match control {
         Some(t) => t,
-        None if place.is_some() => globe_hint(&tools),
+        None if place.is_some() => globe_hint(&tools, &mailbox),
         None => String::new(),
     };
     let facts_colour = if fresh { crate::ui::fg() } else { crate::ui::dim() };

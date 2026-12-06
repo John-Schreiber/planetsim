@@ -19,9 +19,8 @@ pub(crate) fn draw_rivers(
     map: Res<MapView>,
     mut gizmos: Gizmos,
 ) {
-    use sim::render::Layer;
     let Some(frame) = &latest.0 else { return };
-    if !matches!(frame.layer, Layer::Terrain | Layer::Precipitation) || frame.rivers.is_empty() {
+    if !frame.layer.shows_rivers() || frame.rivers.is_empty() {
         return;
     }
     let topo = &globe.topology;

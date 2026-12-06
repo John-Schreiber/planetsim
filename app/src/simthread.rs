@@ -14,6 +14,8 @@ use sim::{Params, World};
 use sim_lore::encyclopedia::EncyclopediaExt;
 use sim_lore::forecast::ForecastExt;
 
+use crate::interact::Tool;
+use crate::mailbox::{ShowerSalvo, SimMailbox};
 use crate::{fan, tree, ui};
 
 pub(crate) enum KnobOp {
@@ -36,8 +38,16 @@ pub(crate) enum Command {
     /// place), diameter in km, comet or not, already paid for (one body of
     /// a shower).
     Strike(Option<[f64; 3]>, f64, bool, bool),
-    /// Pay for an action made of several commands (a meteor shower).
-    Charge(rules::Action),
+    /// Request a meteor shower salvo from the sim thread's rules VM.
+    Shower {
+        center: [f64; 3],
+        brush_km: f32,
+        seed: u64,
+        /// Demo script fires without charging.
+        free: bool,
+    },
+    /// Update the active brush radius (km) so cached tool prices track it.
+    BrushKm(f32),
     /// Raise (+) or lower (−) the ground around a place: centre, radius m,
     /// height change at the centre m (`World::reshape`).
     Reshape([f64; 3], f64, f64),
@@ -185,8 +195,7 @@ fn refuse(refusal: &mut Option<String>, m: String) {
     *refusal = Some(m);
 }
 
-/// The world as the rules see it (also kept in `RULES_WORLD` for the
-/// price shown before acting).
+/// The world as the rules see it.
 fn rules_world(world: &World) -> rules::World {
     let s = world.rules_world_snapshot();
     let all_milestones = sim::milestones::milestones();
@@ -196,7 +205,7 @@ fn rules_world(world: &World) -> rules::World {
         .iter()
         .filter_map(|r| all_milestones.get(r.milestone as usize).map(|m| m.key.clone()))
         .collect();
-    let w = rules::World {
+    rules::World {
         myr: s.myr,
         biomass: s.biomass,
         alive: s.alive as f64,
@@ -213,69 +222,32 @@ fn rules_world(world: &World) -> rules::World {
         land_share: s.land_share,
         tool_user_share: s.tool_user_share,
         reached_milestones,
-    };
-    if let Ok(mut shared) = RULES_WORLD.lock() {
-        *shared = w.clone();
     }
-    w
 }
 
-/// The world as the rules last saw it, for pricing on the UI thread.
-pub(crate) static RULES_WORLD: std::sync::Mutex<rules::World> = std::sync::Mutex::new(rules::World {
-    myr: 0.0,
-    biomass: 0.0,
-    alive: 0.0,
-    complex: 0.0,
-    temperature_c: 0.0,
-    o2_bar: 0.0,
-    co2_ppm: 0.0,
-    land_biomass: 0.0,
-    fire: 0.0,
-    tool_users: 0.0,
-    oxygenic_share: 0.0,
-    multicellular_share: 0.0,
-    flight_share: 0.0,
-    land_share: 0.0,
-    tool_user_share: 0.0,
-    reached_milestones: Vec::new(),
-});
+/// Evaluate every tool's preview price on the sim thread's sole `Rules` VM and
+/// publish the snapshot to the UI thread via `mailbox`.
+fn publish_tool_prices(world: &World, rules: &rules::Rules, brush_km: f32, mailbox: &SimMailbox) {
+    let w = rules_world(world);
+    let prices = Tool::ALL.map(|tool| rules.cost(&tool.preview_action(brush_km as f64), &w));
+    mailbox.set_tool_prices(prices);
+}
 
 fn credit(world: &mut World, rules: &rules::Rules, dt_myr: f64) -> (f64, Vec<String>) {
-    let mut notes = Vec::new();
     let w = rules_world(world);
     let rate = rules.income(&w);
     world.ledger.earn(rate * dt_myr);
-    let reached = world.life.reached.len() as u32;
-    while world.ledger.milestones_paid < reached {
-        let r = &world.life.reached[world.ledger.milestones_paid as usize];
-        let m = &sim::milestones::milestones()[r.milestone as usize];
-        let bonus = rules.bonus(&rules::Milestone { slug: m.key.clone(), myr: r.time_myr });
-        let myr = r.time_myr;
-        if bonus > 0.0 {
-            world.ledger.reward(myr, bonus, &m.title);
-            notes.push(format!("{}: +{bonus:.0} credits", m.title));
-        }
-        world.ledger.milestones_paid += 1;
-    }
-    // First appearances of any trait (`rules.discovery`), in table order.
-    let new = world.life.discovered & !world.ledger.discoveries_paid;
-    if new != 0 {
-        let myr = world.time_yr / 1e6;
-        for k in 0..world.life.table().len() {
-            if new & sim::traits::bit(k) == 0 {
-                continue;
-            }
-            let spec = world.life.spec(k);
-            let d = rules::Discovery { slug: spec.slug.clone(), name: spec.name.clone(), generated: spec.generated, myr };
-            let pay = rules.discovery(&d);
-            if pay > 0.0 {
-                let what = format!("first {}", spec.name);
-                world.ledger.reward(myr, pay, &what);
-                notes.push(format!("{what}: +{pay:.0} credits"));
-            }
-        }
-        world.ledger.discoveries_paid |= new;
-    }
+    let notes = world.pay_new_rewards(
+        |slug, myr| rules.bonus(&rules::Milestone { slug: slug.to_string(), myr }),
+        |spec, myr| {
+            rules.discovery(&rules::Discovery {
+                slug: spec.slug.clone(),
+                name: spec.name.clone(),
+                generated: spec.generated,
+                myr,
+            })
+        },
+    );
     (rate, notes)
 }
 
@@ -402,11 +374,6 @@ pub(crate) struct Frame {
     pub(crate) notices: Vec<(u64, String)>,
 }
 
-/// The lineage the player is carrying, if any. Shared directly rather than
-/// in `Frame`: frames reach the panels a playback period late, and tool
-/// feedback should be immediate.
-pub(crate) static CARRYING: Mutex<Option<String>> = Mutex::new(None);
-
 #[derive(Resource)]
 pub(crate) struct Link {
     pub(crate) tx: mpsc::Sender<Command>,
@@ -435,46 +402,9 @@ pub(crate) fn view_time(altitude: f32) -> f32 {
     (altitude / crate::camera::HOME_ALTITUDE).powf(0.6).clamp(0.03, 1.0)
 }
 
-/// Per-cell climate for the globe's weather and waves (see `Frame::climate_cells`).
-fn climate_cells(world: &World) -> Vec<[f32; 4]> {
-    let c = &world.climate;
-    (0..c.wind.len())
-        .map(|i| {
-            [
-                c.wind[i][0] as f32,
-                c.wind[i][1] as f32,
-                c.precip_m_yr.get(i).copied().unwrap_or(0.0) as f32,
-                c.temperature_c.get(i).copied().unwrap_or(0.0) as f32,
-            ]
-        })
-        .collect()
-}
-
 /// Game speed (Myr per second) from `rules.pace(w, mode)` (hot-reloadable).
 pub(crate) fn life_pace(world: &World, rules: &rules::Rules) -> f64 {
     rules.pace(&rules_world(world), "gameplay")
-}
-
-/// Average cost per step between two snapshots of the world's timings.
-fn per_step(now: &sim::world::Timings, before: &sim::world::Timings, steps: u32) -> sim::world::Timings {
-    let n = steps.max(1);
-    let d = |a: Duration, b: Duration| a.saturating_sub(b) / n;
-    sim::world::Timings {
-        crust: d(now.crust, before.crust),
-        surface: d(now.surface, before.surface),
-        isostasy: d(now.isostasy, before.isostasy),
-        tectonics: d(now.tectonics, before.tectonics),
-        climate: d(now.climate, before.climate),
-        life: d(now.life, before.life),
-        routing: d(now.routing, before.routing),
-        climate_parts: sim::world::ClimateParts {
-            carbon: d(now.climate_parts.carbon, before.climate_parts.carbon),
-            basin: d(now.climate_parts.basin, before.climate_parts.basin),
-            grid: d(now.climate_parts.grid, before.climate_parts.grid),
-            water: d(now.climate_parts.water, before.climate_parts.water),
-            fertility: d(now.climate_parts.fertility, before.climate_parts.fertility),
-        },
-    }
 }
 
 /// Show a notice right away, during a long load, by updating the waiting
@@ -483,18 +413,6 @@ fn publish_notice(out: &Arc<Mutex<Option<Frame>>>, notices: &[(u64, String)]) {
     if let Some(f) = out.lock().expect("frame slot").as_mut() {
         f.notices = notices.to_vec();
     }
-}
-
-/// Coast weights for the shader: sand (beach, dunes, barrier), rock
-/// (cliffs), mud (delta, tidal flats, marsh, mangroves), ice.
-fn coast_weights(world: &World) -> Vec<[f32; 4]> {
-    let s = &world.coast.scores;
-    if s.len() != world.mesh.len() {
-        return vec![[0.0; 4]; world.mesh.len()];
-    }
-    s.iter()
-        .map(|c| [c[0].max(c[1]).max(c[2]), c[3], c[4].max(c[5]).max(c[6]).max(c[7]), c[9]])
-        .collect()
 }
 
 /// A new planet from `params`; sea level is solved afresh.
@@ -537,14 +455,14 @@ pub(crate) fn cores() -> usize {
 /// Run the simulation thread. The planet steps in its own rayon pool, and
 /// forecasts in another, so neither queues ahead of the render thread's
 /// parallel work in the global pool (that stalled frames for ~70 ms).
-pub(crate) fn run_sim(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
+pub(crate) fn run_sim(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>, mailbox: SimMailbox) {
     let threads = cores().saturating_sub(cores() / 4 + 2).max(2);
     lower_priority(Background::Simulation);
     let pool = background_pool(threads, Background::Simulation);
-    pool.install(move || run_sim_in_pool(start, rx, out));
+    pool.install(move || run_sim_in_pool(start, rx, out, mailbox));
 }
 
-fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>) {
+fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Option<Frame>>>, mailbox: SimMailbox) {
     let mut notices: Vec<(u64, String)> = Vec::new();
     let mut notice_id = 0u64;
     let mut notify = |notices: &mut Vec<(u64, String)>, text: String| {
@@ -569,7 +487,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     }
     // PLANETSIM_CREDITS=n: start with n credits (testing, the demo script).
     if let Some(c) = crate::util::config::AppConfig::get().credits {
-        world.ledger.credits = c;
+        world.ledger.set_credits(c);
     }
     let mut seed = world.seed;
     if fresh {
@@ -577,6 +495,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             notify(&mut notices, n);
         }
     }
+    let mut brush_km = crate::interact::DEFAULT_BRUSH_KM;
+    publish_tool_prices(&world, &rules, brush_km, &mailbox);
     let mut rules_clock = Instant::now();
     let mut refusal: Option<String> = None;
     let mut income_myr = 0.0f64;
@@ -692,23 +612,32 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                         }
                         Command::Strike(pos, d, comet, true) => world.strike(pos, d, comet),
                         Command::Strike(pos, d, comet, false) => {
-                            let kind = if comet { "comet" } else { "impact" };
-                            let a = rules::Action { kind: kind.into(), size_km: d, ..Default::default() };
-                            match charge(&mut world, &rules, &a, &format!("a {d:.0} km {kind}")) {
+                            let tool = if comet { Tool::Comet } else { Tool::Impact };
+                            let a = tool.action_for(d, 0.0);
+                            match charge(&mut world, &rules, &a, &format!("a {d:.0} km {}", tool.kind_key())) {
                                 Ok(()) => world.strike(pos, d, comet),
                                 Err(m) => refuse(&mut refusal, m),
                             }
                         }
-                        Command::Charge(a) => {
-                            let what = a.kind.clone();
-                            if let Err(m) = charge(&mut world, &rules, &a, &what) {
-                                refuse(&mut refusal, m);
+                        Command::Shower { center, brush_km: shower_km, seed, free } => {
+                            let a = Tool::Shower.preview_action(shower_km as f64);
+                            let ok = if free { Ok(()) } else { charge(&mut world, &rules, &a, Tool::Shower.name()) };
+                            match ok {
+                                Ok(()) => {
+                                    let drops = rules.shower(&rules_world(&world), seed);
+                                    mailbox.push_shower(ShowerSalvo { center, brush_km: shower_km, drops });
+                                }
+                                Err(m) => refuse(&mut refusal, m),
                             }
                         }
+                        Command::BrushKm(km) => {
+                            brush_km = km;
+                            publish_tool_prices(&world, &rules, brush_km, &mailbox);
+                        }
                         Command::Reshape(pos, radius_m, dh) => {
-                            let kind = if dh >= 0.0 { "raise" } else { "lower" };
-                            let a = rules::Action { kind: kind.into(), size_km: radius_m / 1000.0, strength: dh, ..Default::default() };
-                            match charge(&mut world, &rules, &a, &format!("{kind} ground")) {
+                            let tool = if dh >= 0.0 { Tool::Raise } else { Tool::Lower };
+                            let a = tool.action_for(radius_m / 1000.0, dh);
+                            match charge(&mut world, &rules, &a, tool.name()) {
                                 Ok(()) => {
                                     world.reshape(pos, radius_m, dh);
                                 }
@@ -716,7 +645,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             }
                         }
                         Command::Plume(pos, strength) => {
-                            let a = rules::Action { kind: "plume".into(), strength, ..Default::default() };
+                            let a = Tool::Plume.action_for(0.0, strength);
                             match charge(&mut world, &rules, &a, "a mantle plume") {
                                 Ok(()) => world.add_plume(pos, strength),
                                 Err(m) => refuse(&mut refusal, m),
@@ -724,7 +653,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                         }
                         Command::Ignite(pos, radius) => {
                             let km = radius * world.params.radius_m / 1000.0;
-                            let a = rules::Action { kind: "ignite".into(), size_km: km, strength: 1.0, ..Default::default() };
+                            let a = Tool::Ignite.action_for(km, 1.0);
                             match charge(&mut world, &rules, &a, "a wildfire") {
                                 Ok(()) => {
                                     if world.ignite(pos, radius) <= 0.0 {
@@ -736,7 +665,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                         }
                         Command::Cull(pos, radius, share) => {
                             let km = radius * world.params.radius_m / 1000.0;
-                            let a = rules::Action { kind: "cull".into(), size_km: km, strength: share, ..Default::default() };
+                            let a = Tool::Cull.action_for(km, share);
                             match charge(&mut world, &rules, &a, "a cull") {
                                 Ok(()) => {
                                     world.life.cull(pos, radius, share);
@@ -753,7 +682,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 None => notify(&mut notices, "nothing lives here to pick up".into()),
                             },
                             Some((node, name)) => {
-                                let a = rules::Action { kind: "carry".into(), ..Default::default() };
+                                let a = Tool::Carry.action_for(0.0, 0.0);
                                 match charge(&mut world, &rules, &a, &format!("planting {name}")) {
                                     Err(m) => {
                                         refuse(&mut refusal, m);
@@ -775,20 +704,14 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             };
                             guide_version += 1;
                             match crate::guide::build_page(&world, topic, guide_version) {
-                                Some(g) => {
-                                    if let Ok(mut slot) = crate::guide::GUIDE.lock() {
-                                        *slot = Some(g);
-                                    }
-                                }
+                                Some(g) => mailbox.set_guide(Some(g)),
                                 None => notify(&mut notices, "nothing in the field guide on that".into()),
                             }
                         }
                         Command::Search(q) => {
                             guide_version += 1;
                             let hits = world.life.search(&q, crate::search::HITS);
-                            if let Ok(mut slot) = crate::search::FOUND.lock() {
-                                *slot = Some((guide_version, q, hits));
-                            }
+                            mailbox.set_found((guide_version, q, hits));
                         }
                         Command::ShowRange(node) => {
                             guide_version += 1;
@@ -796,21 +719,17 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                                 let regions = world.life.lineages.first().map_or(1, |l| l.pop.len());
                                 (guide_version, n, regions, world.life.range_of(n))
                             });
-                            if let Ok(mut slot) = crate::guide::RANGE.lock() {
-                                *slot = data;
-                            }
+                            mailbox.set_range(data);
                         }
                         Command::Inspect(pos) => {
                             inspecting = pos;
-                            if let (Some(p), Ok(mut t)) = (pos, crate::inspect::INSPECTED.lock()) {
-                                *t = Some(crate::inspect::describe_place(&world, p));
+                            if let Some(p) = pos {
+                                mailbox.set_inspected(Some(crate::inspect::describe_place(&world, p)));
                             }
                         }
                         Command::Hover(pos) => {
                             hovering = pos;
-                            if let Ok(mut t) = crate::inspect::HOVERED.lock() {
-                                *t = pos.map(|p| (world.mesh.nearest_fast(p), crate::inspect::describe_brief(&world, p)));
-                            }
+                            mailbox.set_hovered(pos.map(|p| (world.mesh.nearest_fast(p), crate::inspect::describe_brief(&world, p))));
                         }
                         Command::Drop => {
                             if let Some((_, name)) = carrying.take() {
@@ -896,6 +815,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         }
         if dirty {
             pace_target = life_pace(&world, &rules);
+            publish_tool_prices(&world, &rules, brush_km, &mailbox);
         }
         let time_before = world.time_yr;
         let now = Instant::now();
@@ -933,6 +853,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             let dt_myr = (world.time_yr - time_before) / 1e6;
             (income_myr, notes) = credit(&mut world, &rules, dt_myr);
             pace_target = life_pace(&world, &rules);
+            publish_tool_prices(&world, &rules, brush_km, &mailbox);
             for n in notes {
                 notify(&mut notices, n);
             }
@@ -978,7 +899,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             last_publish = Instant::now();
             // At slow speeds most frames hold no step: keep the last costs.
             if steps_since_frame > 0 {
-                step_ms = per_step(&world.timings, &last_timings, steps_since_frame);
+                step_ms = sim::world::Timings::per_step(&world.timings, &last_timings, steps_since_frame);
                 (last_timings, steps_since_frame) = (world.timings, 0);
             }
             let per_step = step_ms;
@@ -1027,14 +948,14 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 vigor: world.plates.vigor,
                 life: life_data(&world),
                 glow: sim::render::volcanic_glow(&world),
-                coast: coast_weights(&world),
+                coast: sim::render::coast_weights(&world),
                 life_cells: sim::render::life_fields(&world),
                 fire_cells: {
                     let fire = sim::render::wildfire(&world);
-                    crate::interact::note_fire(&world, &fire);
+                    crate::interact::note_fire(&world, &fire, &mailbox);
                     fire
                 },
-                climate_cells: climate_cells(&world),
+                climate_cells: sim::render::climate_cells(&world),
                 ground_cells: ground.iter().map(sim::ground::ground_words).collect(),
                 fauna: sim::render::fauna(&world),
                 rivers: sim::render::rivers(&world),
@@ -1048,18 +969,12 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 level: world.mesh.level,
                 notices: notices.clone(),
             };
-            if let Ok(mut c) = CARRYING.lock() {
-                *c = carrying.as_ref().map(|(_, name)| name.clone());
+            mailbox.set_carrying(carrying.as_ref().map(|(_, name)| name.clone()));
+            if let Some(p) = inspecting {
+                mailbox.set_inspected(Some(crate::inspect::describe_place(&world, p)));
             }
-            if let Some(p) = inspecting
-                && let Ok(mut t) = crate::inspect::INSPECTED.lock()
-            {
-                *t = Some(crate::inspect::describe_place(&world, p));
-            }
-            if let Some(p) = hovering
-                && let Ok(mut t) = crate::inspect::HOVERED.lock()
-            {
-                *t = Some((world.mesh.nearest_fast(p), crate::inspect::describe_brief(&world, p)));
+            if let Some(p) = hovering {
+                mailbox.set_hovered(Some((world.mesh.nearest_fast(p), crate::inspect::describe_brief(&world, p))));
             }
             let mut frame = frame;
             (frame.fan, frame.spark, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);
@@ -1080,9 +995,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 };
                 frame.life.tree_rows = if shown.clades { shown.bands.len() } else { shown.rows.len() };
                 frame.life.tree_clades = shown.clades;
-                if let Ok(mut slot) = crate::lore::TREE.lock() {
-                    *slot = Some(shown);
-                }
+                mailbox.set_tree(shown);
             }
             *out.lock().expect("frame lock") = Some(frame);
         }

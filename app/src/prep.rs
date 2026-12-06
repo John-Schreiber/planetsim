@@ -14,8 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sim::render::Layer;
-
 use crate::refine::Refined;
 use crate::simthread::Frame;
 
@@ -209,7 +207,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
     let mut linear: Vec<[f32; 3]> =
         frame.colors.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2])]).collect();
     frame.colors = Vec::new();
-    if frame.layer == Layer::Terrain {
+    if frame.layer.is_terrain_like() {
         // The terrain shader paints the sea itself; give coastal sea cells
         // their land neighbours' colour so land colours run cleanly up to
         // the (fractal) coast instead of blending with water. Ice stays.
@@ -246,7 +244,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
             *e += (g - *e) * if g > *e { up } else { down };
         }
     }
-    let terrain_colors = (frame.layer == Layer::Terrain).then(|| linear.clone());
+    let terrain_colors = frame.layer.is_terrain_like().then(|| linear.clone());
     let above: Vec<f32> = elev.iter().map(|&h| h - sea).collect();
     let land: Vec<f32> = above.iter().map(|&x| x.max(0.0)).collect();
     let grad = land_gradient(topo, &land);
