@@ -316,6 +316,13 @@ telemetry, then by the owner on screen.
 - The parity harness, with today's generic `fbm` as the first function under
   test.
 - A baseline zoom-sweep recording.
+- *Built 2026-12-05 (branch `lod-phase0`):* `crates/sim/src/detail.rs`
+  and the app test `detail_parity`; see
+  [LoD as an optimization](lod-optimization.md#phase-by-phase). The
+  harness is an app test, not `examples/detail_parity.rs`: the app's
+  tests can make a headless wgpu device, and the shader functions are
+  cut from globe.wgsl itself. Parity is within the GPU's texture filter
+  precision (~3e-3), not bit for bit.
 
 **1. CDLOD tiles with today's look.**
 - Tiles replace the static refined globe mesh. No new detail: band 0 only,
