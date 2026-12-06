@@ -1,11 +1,11 @@
 //! Render specimen plates for a world's most abundant lineages, one of each
 //! kind (microbe, producer, animal) first, as PNGs in `out/plates/`.
 //!
-//!   cargo run --release -p sim --example plates -- [level] [seed] [myr] [count]
+//!   cargo run --release -p sim-lore --example plates -- [level] [seed] [myr] [count]
 
 use sim::evolution::Energy;
-use sim::plate::PlateExt;
 use sim::{Params, World};
+use sim_lore::PlateExt;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

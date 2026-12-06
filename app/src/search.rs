@@ -15,7 +15,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::events::PointerClick;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use sim::encyclopedia::{Hit, Topic};
+use sim_lore::encyclopedia::{Hit, Topic};
 
 /// Hits shown at most.
 pub(crate) const HITS: usize = 12;

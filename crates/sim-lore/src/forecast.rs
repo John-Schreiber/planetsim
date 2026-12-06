@@ -9,7 +9,7 @@
 
 use rayon::prelude::*;
 
-use crate::world::{StepOptions, Timings, World};
+use sim::world::{StepOptions, Timings, World};
 
 /// One sample of the planet's vital signs.
 #[derive(Clone, Copy, Debug, Default)]
@@ -286,7 +286,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::Params;
+    use sim::Params;
 
     /// Branches start where the world is and spread apart; the real world
     /// is untouched.

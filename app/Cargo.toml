@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 sim = { path = "../crates/sim" }
+sim-lore = { path = "../crates/sim-lore" }
 rules = { path = "../crates/rules" }
 bevy = "0.20"
 rayon = "1.10"

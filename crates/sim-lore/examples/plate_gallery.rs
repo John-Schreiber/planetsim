@@ -2,14 +2,14 @@
 //! traits and habitat the plan asks for, with every mark its traits bring:
 //! a contact sheet at `out/plate_gallery.png` for checking the drawings.
 //!
-//!   cargo ex plate_gallery -- [extra mark ...]
+//!   cargo run --profile fast -p sim-lore --example plate_gallery -- [extra mark ...]
 //!
 //! Extra marks (e.g. `wings stripes school`) are drawn on every plate.
 
 use sim::bodies::{Chosen, Kind, frame, plans};
 use sim::evolution::{Energy, Habitat};
-use sim::plate::PlateExt;
 use sim::{Params, World};
+use sim_lore::PlateExt;
 
 fn main() {
     let extra: Vec<String> = std::env::args().skip(1).collect();

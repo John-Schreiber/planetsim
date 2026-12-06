@@ -18,10 +18,11 @@
 //! Like field-guide entries, pages are made on demand and never touch the
 //! simulation's random streams.
 
-use crate::evolution::{Evolution, Rank, ROOT};
+use sim::evolution::{Evolution, Rank, ROOT};
+use sim::names;
+use sim::traits::{TraitSpec, bit};
+
 use crate::fieldguide::FieldGuideExt;
-use crate::names;
-use crate::traits::{TraitSpec, bit};
 
 /// What a page is about, and what a link opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -202,7 +203,7 @@ impl Page {
 /// (An authored trait; `Evolution::trait_link` also knows the world's
 /// generated ones.)
 pub fn trait_link(k: usize, text: impl Into<String>) -> Rich {
-    match crate::traits::authored().get(k) {
+    match sim::traits::authored().get(k) {
         Some(spec) => spec_link(k, spec, text),
         None => Rich::text(text),
     }
@@ -405,7 +406,7 @@ fn lineage_list(evo: &Evolution, nodes: &[u32]) -> Rich {
 }
 
 /// Living lineages' tree nodes, most biomass first.
-fn living_by_biomass(evo: &Evolution, keep: impl Fn(&crate::evolution::Lineage) -> bool) -> Vec<u32> {
+fn living_by_biomass(evo: &Evolution, keep: impl Fn(&sim::evolution::Lineage) -> bool) -> Vec<u32> {
     let mut v: Vec<(u32, f64)> = evo.lineages.iter().filter(|l| keep(l)).map(|l| (l.node, l.biomass)).collect();
     v.sort_by(|a, b| b.1.total_cmp(&a.1));
     v.into_iter().map(|x| x.0).collect()
@@ -903,7 +904,7 @@ fn page_word(evo: &Evolution, i: usize) -> Option<Page> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Params, World};
+    use sim::{Params, World};
 
     /// Every page reachable from the contents opens, every link on it
     /// leads to a page, and writing pages changes nothing in the world.

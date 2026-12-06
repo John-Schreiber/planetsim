@@ -822,7 +822,7 @@ pub(crate) fn demo(
             }),
             "fans" => commands.queue(|w: &mut World| w.resource_mut::<crate::ui::ForecastFans>().0 = true),
             "species" => {
-                let _ = link.tx.send(Command::Page(sim::encyclopedia::Topic::Species));
+                let _ = link.tx.send(Command::Page(sim_lore::encyclopedia::Topic::Species));
             }
             "range" => {
                 let lead = crate::inspect::INSPECTED.lock().ok().and_then(|p| p.as_ref().and_then(|p| p.species.first().map(|s| s.0)));

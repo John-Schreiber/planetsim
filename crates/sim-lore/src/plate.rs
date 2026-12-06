@@ -27,13 +27,13 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
-use crate::bodies::{Chosen, Frame, Plan};
-use crate::dmath::DetMath;
-use crate::evolution::innov::*;
-use crate::evolution::{Evolution, Habitat, Lineage};
-use crate::noise::Noise;
-use crate::render::lineage_hue;
-use crate::rng::Rng;
+use sim::bodies::{Chosen, Frame, Plan};
+use sim::dmath::DetMath;
+use sim::evolution::innov::*;
+use sim::evolution::{Evolution, Habitat, Lineage};
+use sim::noise::Noise;
+use sim::render::lineage_hue;
+use sim::rng::Rng;
 
 /// An RGBA8 (sRGB) image, `size` × `size`.
 pub struct Plate {
@@ -1977,8 +1977,8 @@ fn marks_behind(c: &Ctx, k: &Sketch, out: &mut Sketch, bare: &dyn Fn() -> Vec<Op
 /// Marks drawn over the body.
 fn marks_front(c: &Ctx, k: &Sketch, out: &mut Sketch) {
     let (n, s, l) = (c.n, c.s, c.l);
-    let kind = crate::bodies::Kind::of(l);
-    let animal = kind == crate::bodies::Kind::Animal;
+    let kind = sim::bodies::Kind::of(l);
+    let animal = kind == sim::bodies::Kind::Animal;
     let mut r = c.rng(0x3a2c);
     // Eyes: on the head; round the rim of a headless body; in a plant's crown.
     let big = if c.has("big_eyes") { 1.5 } else { 1.0 };
@@ -1988,7 +1988,7 @@ fn marks_front(c: &Ctx, k: &Sketch, out: &mut Sketch) {
         } else {
             out.disc(hx + hr * 0.35, hy - hr * 0.2, 1.8 * s);
         }
-    } else if c.has("eyes") && kind != crate::bodies::Kind::Microbe {
+    } else if c.has("eyes") && kind != sim::bodies::Kind::Microbe {
         let spots: Vec<P> = if animal {
             k.tips.iter().take(8).map(|t| (t.0 - 4.0 * s * t.2.cos_d(), t.1 - 4.0 * s * t.2.sin_d())).collect()
         } else {
@@ -2482,7 +2482,7 @@ fn uncanny(c: &Ctx, k: &Sketch, out: &mut Sketch, r: &mut Rng) {
 #[cfg(test)]
 mod tests {
     use super::PlateExt;
-    use crate::{Params, World};
+    use sim::{Params, World};
 
     /// Plates are deterministic, inked and coloured, and leave the world
     /// unchanged.
@@ -2510,8 +2510,8 @@ mod tests {
         use super::*;
         let w = World::new(3, 2, Params::default());
         let l = w.life.lineages[0].clone();
-        let marks: Vec<&'static str> = crate::bodies::MARKS.iter().map(|m| m.0).collect();
-        for f in crate::bodies::FRAMES {
+        let marks: Vec<&'static str> = sim::bodies::MARKS.iter().map(|m| m.0).collect();
+        for f in sim::bodies::FRAMES {
             for (salt, habitat) in [(1u64, Habitat::Sea), (2, Habitat::Land)] {
                 let mut l = l.clone();
                 l.habitat = habitat;

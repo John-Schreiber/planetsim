@@ -3,8 +3,7 @@
 //!
 //!   cargo run --release -p sim --example life -- [level] [seed] [myr] [key=value ...]
 
-use sim::evolution::Energy;
-use sim::fieldguide::FieldGuideExt;
+use sim::evolution::{Energy, Rank};
 use sim::{Params, World};
 
 fn main() {
@@ -134,12 +133,20 @@ fn main() {
             None => println!("        ?      {}", m.title),
         }
     }
-    println!("\nfield guide:");
+    println!("\ntop lineages:");
+    let show = |l: &sim::evolution::Lineage| {
+        let chain: Vec<&str> = [Rank::Class, Rank::Order, Rank::Family]
+            .into_iter()
+            .map(|r| life.taxa[life.taxon_at(l.genus, r) as usize].name.as_str())
+            .collect();
+        let plan = life.body_plan_name(l).map_or(String::new(), |p| format!("  [{p}]"));
+        println!("  {} ({}): {}{plan}", l.name, chain.join(" › "), life.describe(l));
+    };
     for l in ranked.iter().take(3) {
-        println!("\n{}", life.field_guide(l).text());
+        show(l);
     }
     if let Some(l) = ranked.iter().skip(3).find(|l| l.energy == Energy::Hetero) {
-        println!("\n{}", life.field_guide(l).text());
+        show(l);
     }
     println!("\neras:");
     for e in life.eras.iter().chain(std::iter::once(&life.current_era())) {

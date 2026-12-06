@@ -1,7 +1,7 @@
 //! Run a world and export its natural history as JSON for an offline
 //! chronicle (see `scripts/chronicle.py`).
 //!
-//!   cargo run --release -p sim --example chronicle -- [level] [seed] [myr] [key=value ...]
+//!   cargo run --release -p sim-lore --example chronicle -- [level] [seed] [myr] [key=value ...]
 //!
 //! Writes `out/chronicle-<seed>-<myr>.json`.
 
@@ -27,6 +27,6 @@ fn main() {
     }
     std::fs::create_dir_all("out").expect("out/");
     let path = format!("out/chronicle-{seed}-{myr:.0}.json");
-    std::fs::write(&path, sim::chronicle::export(&world, 12)).expect("write");
+    std::fs::write(&path, sim_lore::chronicle::export(&world, 12)).expect("write");
     println!("{path}");
 }

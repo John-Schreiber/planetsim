@@ -1,6 +1,6 @@
 //! The field guide: a linked encyclopedia in a window.
 //!
-//! The sim thread writes pages (`sim::encyclopedia`, `Evolution::page`) on
+//! The sim thread writes pages (`sim_lore::encyclopedia`, `EncyclopediaExt::page`) on
 //! request and hands them over through `GUIDE`; this module shows them and
 //! follows links.
 //!
@@ -37,8 +37,8 @@ use bevy::picking::events::{PointerClick, PointerScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim::encyclopedia::{EncyclopediaExt, Page, Rich, Style, Topic};
-use sim::plate::PlateExt;
+use sim_lore::encyclopedia::{EncyclopediaExt, Page, Rich, Style, Topic};
+use sim_lore::plate::PlateExt;
 
 use crate::windows::{Dock, Tip, Win};
 

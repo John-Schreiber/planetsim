@@ -7,14 +7,14 @@ use std::collections::BTreeSet;
 
 use sim::evolution::innov::*;
 use sim::evolution::{Energy, Habitat};
-use sim::look::LOOK_GROUPS;
 use sim::names::{self, Group, View};
 use sim::rng::Rng;
-use sim::stand::{Rule, habitus_table, parse_habitus};
+use sim_lore::look::LOOK_GROUPS;
+use sim_lore::stand::{Rule, habitus_table, parse_habitus};
 
 #[test]
 fn table_parses_and_names_lexicon_words() {
-    parse_habitus(include_str!("../data/habitus.toml")).expect("habitus.toml parses");
+    parse_habitus(include_str!("../../sim/data/habitus.toml")).expect("habitus.toml parses");
     let t = habitus_table();
     let lex: BTreeSet<&str> = names::adjectives().iter().map(|a| a.m.as_str()).collect();
     for w in t.file.word.keys() {

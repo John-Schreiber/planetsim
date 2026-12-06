@@ -16,13 +16,14 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use crate::dmath::DetMath;
-use crate::evolution::innov::*;
-use crate::evolution::{Energy, Evolution, Habitat, Lineage, RegionEnv};
+use sim::dmath::DetMath;
+use sim::evolution::innov::*;
+use sim::evolution::{Energy, Evolution, Habitat, Lineage, RegionEnv};
+use sim::names::{self, Adj};
+use sim::noise::smoothstep;
+use sim::world::World;
+
 use crate::look::{Look, Looks};
-use crate::names::{self, Adj};
-use crate::noise::smoothstep;
-use crate::world::World;
 
 // ------------------------------------------------------------ the table
 
@@ -96,7 +97,7 @@ pub struct HabitusTable {
 pub fn habitus_table() -> &'static HabitusTable {
     static TABLE: OnceLock<HabitusTable> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let file = parse_habitus(include_str!("../data/habitus.toml")).expect("data/habitus.toml parses");
+        let file = parse_habitus(include_str!("../../sim/data/habitus.toml")).expect("data/habitus.toml parses");
         let by_adj = names::adjectives().iter().map(|a| file.word.get(&a.m).cloned()).collect();
         HabitusTable { file, by_adj }
     })
@@ -198,8 +199,8 @@ impl Habitus {
 
 /// A plant colour from `data/palette.toml` (shared with the maps'
 /// `render::plant_colour`), as 0–1. Used when a lineage has no colour word.
-fn plant(pick: fn(&crate::palette::Plants) -> [f64; 3]) -> [f64; 3] {
-    pick(&crate::palette::get().plants).map(|c| c / 255.0)
+fn plant(pick: fn(&sim::palette::Plants) -> [f64; 3]) -> [f64; 3] {
+    pick(&sim::palette::get().plants).map(|c| c / 255.0)
 }
 
 fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
@@ -606,7 +607,7 @@ impl StandExt for Evolution {
 /// Packed as canopy habitus index + 1 (12 bits, 0 = none), ground index + 1
 /// (12 bits), and the share of ground under crowns (8 bits).
 pub fn stand_cells(world: &World, stands: &Stands) -> Vec<u32> {
-    crate::render::map_nearest_regions(world, |r| {
+    sim::render::map_nearest_regions(world, |r| {
         let st = &stands.regions[r];
         let id = |x: Option<u16>| x.map_or(0, |i| (i as u32 + 1).min(0xfff));
         id(st.canopy) | id(st.ground) << 12 | ((st.canopy_cover.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 24
@@ -616,9 +617,10 @@ pub fn stand_cells(world: &World, stands: &Stands) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::traits::bit;
+    use sim::{Params, World};
+
     use crate::look::LookExt;
-    use crate::traits::bit;
-    use crate::{Params, World};
 
     fn world() -> World {
         let mut w = World::new(4, 3, Params::default());
@@ -630,7 +632,7 @@ mod tests {
 
     /// A many-celled land producer with `innov` added, from the world's
     /// first lineage (so its other traits are real ones).
-    fn producer(w: &World, innov: crate::traits::Mask, node: u32) -> Lineage {
+    fn producer(w: &World, innov: sim::traits::Mask, node: u32) -> Lineage {
         let mut l = w.life.lineages[0].clone();
         l.node = node;
         l.name = "Testus testus".into();

@@ -8,13 +8,13 @@
 //! the full spread), which the FORECAST window shows until it is clicked
 //! open into the fans.
 
-use sim::forecast::{Forecast, Probe, SERIES};
+use sim_lore::forecast::{Forecast, Probe, SERIES};
 
 use crate::raster::{Raster, Rgb};
 
 pub const FAN_W: u32 = 300;
 pub const ROW_H: u32 = 52;
-/// Series shown, as indices into `sim::forecast::SERIES`.
+/// Series shown, as indices into `sim_lore::forecast::SERIES`.
 pub const ROWS: [usize; 4] = [0, 1, 2, 3];
 pub const FAN_H: u32 = ROW_H * ROWS.len() as u32;
 

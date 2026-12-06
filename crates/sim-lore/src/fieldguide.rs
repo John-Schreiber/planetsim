@@ -9,14 +9,15 @@
 //! Entries are made on demand (when a card opens), from a hash of the world
 //! and the lineage: they never touch the simulation's random streams.
 
-use crate::dmath::DetMath;
+use sim::dmath::DetMath;
+use sim::evolution::innov::*;
+use sim::evolution::{Energy, Evolution, Habitat, Lineage, ROOT, article};
+use sim::names::{self, Gender, Group, View};
+use sim::rng::Rng;
+use sim::traits as sim_traits;
+
 use crate::encyclopedia::{EncyclopediaExt, Rich, Style, Topic, list, trait_link, word_link};
-use crate::evolution::innov::*;
-use crate::evolution::{Energy, Evolution, Habitat, Lineage, ROOT, article};
 use crate::look::{Look, look_and_rng};
-use crate::names::{self, Gender, Group, View};
-use crate::rng::Rng;
-use crate::traits as sim_traits;
 
 /// One lineage's entry. Each field is a finished sentence or two.
 #[derive(Clone, Debug, Default)]
@@ -440,7 +441,7 @@ fn diagnosis(v: &View, look: &Look, rng: &mut Rng) -> Rich {
 #[cfg(test)]
 mod tests {
     use super::FieldGuideExt;
-    use crate::{Params, World};
+    use sim::{Params, World};
 
     /// Every living lineage gets a complete entry, and making entries
     /// changes nothing in the world.

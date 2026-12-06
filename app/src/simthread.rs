@@ -9,10 +9,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::Resource;
-use sim::encyclopedia::EncyclopediaExt;
-use sim::forecast::ForecastExt;
 use sim::render::Layer;
 use sim::{Params, World};
+use sim_lore::encyclopedia::EncyclopediaExt;
+use sim_lore::forecast::ForecastExt;
 
 use crate::{fan, tree, ui};
 
@@ -61,7 +61,7 @@ pub(crate) enum Command {
     /// Open the field-guide page of the lineage at this tree node.
     FieldGuide(u32),
     /// Open a field-guide page (`guide.rs`).
-    Page(sim::encyclopedia::Topic),
+    Page(sim_lore::encyclopedia::Topic),
     /// Search the field guide (`search.rs`).
     Search(String),
     /// Draw a living species' range on the globe, or stop (`guide.rs`).
@@ -617,11 +617,11 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     // Forecasts run on their own thread and thread pool, so the live
     // planet keeps its pace. Each request carries a generation so results
     // from before a restart are dropped.
-    let fparams = sim::forecast::ForecastParams::default();
+    let fparams = sim_lore::forecast::ForecastParams::default();
     // Each request carries its own settings: the branch count follows the
     // achieved pace (`ForecastParams::branches_at`).
-    let (req_tx, req_rx) = mpsc::channel::<(World, sim::forecast::ForecastParams, u64, u64)>();
-    let (res_tx, res_rx) = mpsc::channel::<(sim::forecast::Forecast, u64, f64)>();
+    let (req_tx, req_rx) = mpsc::channel::<(World, sim_lore::forecast::ForecastParams, u64, u64)>();
+    let (res_tx, res_rx) = mpsc::channel::<(sim_lore::forecast::Forecast, u64, f64)>();
     {
         thread::spawn(move || {
             let threads = (cores() / 4).max(2);
@@ -629,7 +629,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             let pool = background_pool(threads, Background::Forecast);
             while let Ok((w, fparams, seed, generation)) = req_rx.recv() {
                 let t = Instant::now();
-                let f = pool.install(|| sim::forecast::run(&w, &fparams, seed));
+                let f = pool.install(|| sim_lore::forecast::run(&w, &fparams, seed));
                 if res_tx.send((f, generation, t.elapsed().as_secs_f64())).is_err() {
                     return;
                 }
@@ -637,7 +637,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         });
     }
     let (mut generation, mut forecast_seed) = (0u64, 0x5eed_f04e_ca57u64);
-    let mut forecast: Option<sim::forecast::Forecast> = None;
+    let mut forecast: Option<sim_lore::forecast::Forecast> = None;
     let mut forecasting = false;
     let mut forecast_secs: Option<f64> = None;
     // Wall time per branch of the last ensemble, s.
@@ -646,7 +646,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let (mut last_timings, mut steps_since_frame) = (world.timings, 0u32);
     let mut step_ms = sim::world::Timings::default();
     let mut last_request = Instant::now() - Duration::from_secs(60);
-    let mut history: Vec<sim::forecast::Probe> = vec![world.probe()];
+    let mut history: Vec<sim_lore::forecast::Probe> = vec![world.probe()];
     let (mut last_publish, mut rate_clock, mut rate_steps, mut steps_per_sec) =
         (Instant::now() - Duration::from_secs(1), Instant::now(), 0u32, 0.0);
     loop {
@@ -775,7 +775,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                         Command::FocusPatch(at) => crate::patchview::request(Some(&world), at),
                         Command::FieldGuide(_) | Command::Page(_) => {
                             let topic = match cmd {
-                                Command::FieldGuide(node) => sim::encyclopedia::Topic::Lineage(node),
+                                Command::FieldGuide(node) => sim_lore::encyclopedia::Topic::Lineage(node),
                                 Command::Page(t) => t,
                                 _ => unreachable!(),
                             };

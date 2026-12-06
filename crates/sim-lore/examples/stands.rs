@@ -3,13 +3,13 @@
 //! to review the words → look mapping without the app
 //! (docs/procedural-vegetation.md, part A).
 //!
-//!   cargo ex stands -- [level] [seed] [myr]
+//!   cargo run --profile fast -p sim-lore --example stands -- [level] [seed] [myr]
 
 use std::collections::BTreeMap;
 
-use sim::look::{LookExt, Looks};
-use sim::stand::StandExt;
 use sim::{Params, World};
+use sim_lore::look::{LookExt, Looks};
+use sim_lore::stand::StandExt;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

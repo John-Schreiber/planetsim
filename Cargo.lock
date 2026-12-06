@@ -261,6 +261,7 @@ dependencies = [
  "rules",
  "serde",
  "sim",
+ "sim-lore",
  "thread-priority",
  "toml",
  "wgpu",
@@ -4928,6 +4929,7 @@ dependencies = [
  "mlua",
  "serde",
  "sim",
+ "sim-lore",
 ]
 
 [[package]]
@@ -5129,6 +5131,17 @@ dependencies = [
  "tiff",
  "toml",
  "uom",
+]
+
+[[package]]
+name = "sim-lore"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rayon",
+ "serde",
+ "sim",
+ "toml",
 ]
 
 [[package]]

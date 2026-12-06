@@ -574,7 +574,7 @@ pub fn update_ui(
                 }
             }
             Body::SparkRow(k) => {
-                let series = &sim::forecast::SERIES[crate::fan::ROWS[k as usize]];
+                let series = &sim_lore::forecast::SERIES[crate::fan::ROWS[k as usize]];
                 if let Some(l) = f.fan_labels.get(k as usize) {
                     sp.push((format!("{:<9}", series.name), dim()));
                     sp.push((format!("{:>7} {:<5}", sig(l.now), series.units), bright()));
@@ -584,7 +584,7 @@ pub fn update_ui(
                 }
             }
             Body::FanRow(k) => {
-                let series = &sim::forecast::SERIES[crate::fan::ROWS[k as usize]];
+                let series = &sim_lore::forecast::SERIES[crate::fan::ROWS[k as usize]];
                 if let Some(l) = f.fan_labels.get(k as usize) {
                     sp.push((format!("{}\n", series.name), dim()));
                     sp.push((format!("{} {}\n", sig(l.now), series.units), bright()));
@@ -595,7 +595,7 @@ pub fn update_ui(
                 }
             }
             Body::FanStatus => {
-                let horizon = sim::forecast::ForecastParams::default();
+                let horizon = sim_lore::forecast::ForecastParams::default();
                 match f.forecast_from {
                     Some(t) => {
                         sp.push((format!("{} futures, {:.0} Myr ahead, from {:.1} Myr", horizon.branches, horizon.horizon_myr, t), dim()));

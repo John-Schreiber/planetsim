@@ -1,7 +1,7 @@
 //! Time a forecast ensemble, by step phase, and show how far its branches
 //! spread.
 //!
-//!   cargo run --release -p sim --example forecast -- [level] [seed] [key=value ...]
+//!   cargo run --release -p sim-lore --example forecast -- [level] [seed] [key=value ...]
 //!
 //! Keys for the run itself: `threads=N` (default: all; the app gives
 //! forecasts a quarter of the cores), `runs=N` (time N ensembles), `warm=N`
@@ -12,8 +12,8 @@
 
 use std::time::{Duration, Instant};
 
-use sim::forecast::{ForecastParams, SERIES, run};
 use sim::{Params, World};
+use sim_lore::forecast::{ForecastParams, SERIES, run};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

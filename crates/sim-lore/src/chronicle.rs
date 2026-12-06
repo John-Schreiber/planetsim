@@ -8,10 +8,11 @@
 
 use std::fmt::Write;
 
-use crate::evolution::{EventKind, Rank};
+use sim::evolution::{EventKind, Rank};
+use sim::milestones::milestones;
+use sim::world::World;
+
 use crate::fieldguide::FieldGuideExt;
-use crate::milestones::milestones;
-use crate::world::World;
 
 /// JSON string literal.
 fn q(s: &str) -> String {
@@ -163,7 +164,7 @@ pub fn export(world: &World, top: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Params;
+    use sim::Params;
 
     #[test]
     fn export_is_balanced_json() {

@@ -24,9 +24,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::evolution::{Evolution, Lineage};
-use crate::names::{self, Adj, Group, View};
-use crate::rng::Rng;
+use sim::evolution::{Evolution, Lineage};
+use sim::names::{self, Adj, Group, View};
+use sim::rng::Rng;
 
 /// The words that describe a lineage, as indices into
 /// [`names::adjectives`].
@@ -211,9 +211,10 @@ impl Looks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::names::Group;
+    use sim::{Params, World};
+
     use crate::fieldguide::FieldGuideExt;
-    use crate::names::Group;
-    use crate::{Params, World};
 
     /// A lineage keeps its look while its traits stand still, the cache
     /// agrees with a fresh draw, looks change nothing in the world, and the
@@ -233,7 +234,7 @@ mod tests {
         for (l, &(_, _, look)) in w.life.lineages.iter().zip(&first) {
             assert_eq!(w.life.look(l), look, "a fresh draw matches the cache");
             assert_eq!(looks.get(&w.life, l), look);
-            if l.energy == crate::evolution::Energy::Photo && l.has(crate::evolution::innov::MULTICELLULAR) {
+            if l.energy == sim::evolution::Energy::Photo && l.has(sim::evolution::innov::MULTICELLULAR) {
                 assert!(look.habit.is_some(), "many-celled producers always have a habit word");
             }
             let entry = w.life.field_guide(l);
@@ -244,7 +245,7 @@ mod tests {
             }
             // The name and the description agree.
             if let Some(e) = look.epithet {
-                let a = &crate::names::adjectives()[e as usize];
+                let a = &sim::names::adjectives()[e as usize];
                 assert!(l.name.ends_with(a.m.as_str()) || l.name.ends_with(a.f.as_str()) || l.name.ends_with(a.n.as_str()));
                 if let Some(g) = LOOK_GROUPS.iter().find(|g| g.key() == a.group) {
                     assert_eq!(look.index(*g), Some(e), "the epithet takes its group's place");
