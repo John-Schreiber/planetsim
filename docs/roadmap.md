@@ -2,7 +2,7 @@
 
 The one place to look for what is planned, what comes next, and what waits
 on the owner. Checked against master and the branch list on
-2026-12-06 (after merging `softer-light`, `arch-cleanup`, and `companion`). Detail stays in the linked docs. This page holds the status, the
+2026-12-06 (after merging `softer-light`, `arch-cleanup`, `companion`, and `moon-tex`). Detail stays in the linked docs. This page holds the status, the
 order and the list of open questions, and no other page repeats them.
 DESIGN.md's to-do items keep their numbers (`DESIGN 23` = item 23 under
 [Unfinished work](DESIGN.md#unfinished-work-as-of-2026-12-01)).
@@ -68,7 +68,7 @@ are folded into **work packages** so nothing is built twice (owner, 2026-12-05:
 
 ```
 Graphics / LoD / Perf
-  G1 (Softer light done; Moon open) ─┐
+  G1 (Softer light + Moon ✓) ────────┐
   G0 (GlobeUniform + WESL + tests ✓) ┴──► G2 (LoD 1→2→6 + 102 km patch + glitches)
                                           │
                                           ▼
@@ -99,7 +99,7 @@ UI, Rules & Tooling (mostly orthogonal)
 | ID | Package (folded items) | Status | Depends on | Unlocks |
 |---|---|---|---|---|
 | **G0** | **Shader & Test One-Source Foundation** (`DESIGN 22` shader audit + `.cargo/config.toml` fix): `struct Globe` (`GlobeUniform`), `VertexOutput`, `CELL_WORDS`, shared material bindings, wave/rim/mineral constants (`shader_defs.rs`) and `AIR_*`/`AIR_SUN` (`skylut::wgsl_consts()`) emitted from one Rust source; `globe_vertex.wesl` WESL validation and `GlobeUniform` `encase` layout test in `shader_tests`; `cargo lint` covers all workspace crates and `cargo ftest-all` tests all non-app crates. (`patch.wesl` retired.) | done | — | G2, G3 |
-| **G1** | **Softer Light & Moon** (`DESIGN 35`, `DESIGN 23`, `DESIGN 24`): sun-driven ground bounce, multiple-scattering skylight in `skylut.rs`/`air.wgsl`, sim-driven haze/dust diffusion, unified optical constants, and inside-shell `DESIGN 24` horizon wedge fix are **done** (`softer-light` merged). **Open:** baked lunar albedo/normal map, rays and opposition surge (`DESIGN 23`, `moon-texture`). | partly done (Moon open) | — | G4 |
+| **G1** | **Softer Light & Moon** (`DESIGN 35`, `DESIGN 23`, `DESIGN 24`): sun-driven ground bounce, multiple-scattering skylight in `skylut.rs`/`air.wgsl`, sim-driven haze/dust diffusion, unified optical constants, inside-shell `DESIGN 24` horizon wedge fix (`softer-light`), and CPU-baked `512×512×6` lunar albedo/normal cubemaps, young-crater rays, `brdf.wgsl` opposition surge, Lommel-Seeliger lunar backscattering, earthshine & eclipse tint (`moon-tex`) are **done**. *(Night-side moonlight/ocean moon-glint hook on `globe.wgsl` deferred cleanly to `G4`.)* | done | — | G4 |
 | **G2** | **LoD Core — Build Only Once** (`DESIGN 31` Phases 1 → 2 → 6 + `DESIGN 32` close-up glitches + `V3` 102 km patch; `patch.wesl` / `PLANETSIM_PATCH_OLD` already retired): CDLOD globe tiles (Phase 1, −5 to −6 ms globe quad overshading) → retire `nearfield.rs` and move coarse bump to vertices (Phase 2, fixes pops & far-edge line) → 102 km (`512²`) coarse-to-fine focus patch inside tiles, retiring `OverlayMaterial` (Phase 6, fixes dark pit & double-shading). Re-check `DESIGN 24` horizon wedge on tiles. *(Also good time to split `globe.wgsl` into modular fragment includes now that `softer-light` has merged.)* | open (next) | G0 ✓ | G3, G4, G5 |
 | **G3** | **Post-LoD Shader Budget Trim & 4K Verification** (`DESIGN 36` + `gpu-ports` #2 + `DESIGN 32` quiet release checks): audit & trim remaining close-up fragment cost (`ground_detail`/`fbm3` colour loops at ~7–9 ms — move coarse colour octaves to vertices or baked tile surfaces), cut register pressure and redundant noise/haze taps, and record quiet-machine release + fullscreen 4K baseline. | open | G2 | G4, G5 |
 | **G4** | **Water, Coasts, Rivers & Horizons on Tiles** (`DESIGN 28` waterline & tides + Light Phase 2 water light + Light Phase 3 / `DESIGN 21` 3D river ribbons + Light Phase 1 CPU-baked horizon shadows & alpenglow + `close-up-look` step 2): built once on the unified tile surface; water silt/plankton hooks connect when S4 lands. | open | G1, G2, G3 | G5 |

@@ -2249,6 +2249,13 @@ renumbered or deleted.
     earthshine on the moon's dark side from the planet's day-side albedo,
     and perhaps a small phase readout in the HUD. Orbit and month stay
     shortened for viewing.
+    *Built* (branch `moon-tex`, 2026-12-06; `worklogs/2026-12-06-moon-tex.md`):
+    deterministic CPU-baked `512×512×6` mipmapped lunar albedo + object-space
+    normal cubemaps (9 near-side-biased maria, ~1,607 multi-scale craters, 7
+    rayed young craters; ~119 ms startup bake) and dedicated `moon.wgsl`
+    reusing `brdf.wgsl`'s opposition surge with Lommel-Seeliger backscattering,
+    live planet-albedo earthshine, and umbral/penumbral eclipse tint. Night-side
+    moonlight / ocean moon glint on `globe.wgsl` waits for `G4`.
 24. **Aliasing at the horizon** (owner, 2026-12-05: "the horizon has some
     aliasing, or something"). *Screenshot 2026-12-05, low view over the
     sea at dusk:* a dashed dark line along the horizon, dashes evenly
