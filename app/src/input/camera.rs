@@ -373,9 +373,10 @@ pub(crate) fn orbit_camera(
     let rot = Quat::from_rotation_y(orbit.yaw) * Quat::from_rotation_x(-orbit.pitch);
     let out = rot * Vec3::Z;
     let north = rot * Vec3::Y;
-    // Altitude is above the shown ground under the camera.
-    let c = globe.topology.nearest_fast(crate::util::math::to_sim(out)) as usize;
-    let ground = globe.ground_height_radii(c);
+    // Altitude is above the shown ground under the camera (Rust twin matching
+    // the displaced CDLOD tile surface).
+    let v_spacing = (orbit.altitude * 0.004).max(1e-5);
+    let ground = globe.ground_height_radii_at(out, v_spacing);
     let eye = out * (1.0 + ground + orbit.altitude);
     // Close to the ground the view tilts up toward the horizon, plus where
     // the player looks; it faces along the heading.

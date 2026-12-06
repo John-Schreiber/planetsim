@@ -143,10 +143,8 @@ fn inland(s: f64) -> f64 {
 }
 
 /// The height drawn (m above sea; 0 on the sea) for surface height `f` at
-/// coast height `s` (globe_vertex.wesl `coast_draw`; the shader draws,
-/// this checks it in tests).
-#[cfg(test)]
-pub(crate) fn draw(f: f64, s: f64) -> f64 {
+/// coast height `s` (globe_vertex.wesl `coast_draw`).
+pub(crate) fn draw_height(f: f64, s: f64) -> f64 {
     let t = inland(s);
     f.max(0.0) * (1.0 - t) + f * t
 }

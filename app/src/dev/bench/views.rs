@@ -26,7 +26,6 @@ pub(super) enum Site {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Hide {
     Nothing,
-    NearField,
     Overlay,
 }
 
@@ -83,7 +82,6 @@ const VIEWS: &[View] = &[
     View { name: "land-100km", altitude: 0.016, ..STILL },
     View { name: "land-38km", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "land-38km-no-overlay", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None, flow: FlowMode::Off, ..STILL },
-    View { name: "land-38km-no-near", site: Site::Rugged, altitude: 0.006, pan: 0.0, hide: Hide::NearField, settle: 1.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Nothing, settle: 4.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "land-lowest-no-overlay", site: Site::Rugged, altitude: MIN_ALTITUDE, pan: 0.0, hide: Hide::Overlay, settle: 1.0, sun: None, flow: FlowMode::Off, ..STILL },
     View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, hide: Hide::Nothing, settle: 2.0, sun: None, flow: FlowMode::Off, ..STILL },

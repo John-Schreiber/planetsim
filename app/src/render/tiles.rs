@@ -28,7 +28,7 @@
 //!   existing refined mesh (`refine.rs`) renders during the globe↔map blend,
 //!   on the flat map, or when `PLANETSIM_LEGACY_GLOBE=1` is set.
 
-use std::f32::consts::{FRAC_PI_4, PI};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -94,8 +94,8 @@ const INITIAL_POOL: usize = 384;
 /// `shader_defs.rs`.
 pub(crate) fn wgsl_consts() -> String {
     format!(
-        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\n",
-        FRAC_PI_4
+        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\nconst TILE_FRAC_PI_2: f32 = {:?};\n",
+        FRAC_PI_4, FRAC_PI_2
     )
 }
 
@@ -419,8 +419,6 @@ pub(crate) struct SelectInput {
     pub(crate) target_px_at_4k: f32,
     /// Conservative upper bound on terrain relief height above unit sphere (planet radii).
     pub(crate) max_relief_radii: f32,
-    /// Active near-field cutout square (tiles wholly inside are skipped).
-    pub(crate) near_hole: Option<TangentSquare>,
     /// Active focus-patch cutout square (tiles wholly inside are skipped).
     pub(crate) focus_hole: Option<TangentSquare>,
 }
@@ -543,8 +541,8 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
             return;
         }
 
-        // Skip tiles wholly inside the active near-field or focus-patch cutout.
-        if level >= 2 && (ctx.input.near_hole.is_some() || ctx.input.focus_hole.is_some()) {
+        // Skip tiles wholly inside the active focus-patch cutout.
+        if level >= 2 && let Some(h) = ctx.input.focus_hole {
             let samples = [
                 pc,
                 c00,
@@ -557,9 +555,7 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
                 cube_to_sphere(face, u0 + size, v0 + half),
             ];
             let margin = 0.95;
-            let in_near = ctx.input.near_hole.is_some_and(|h| samples.iter().all(|&p| h.contains_dir(p, margin)));
-            let in_focus = ctx.input.focus_hole.is_some_and(|h| samples.iter().all(|&p| h.contains_dir(p, margin)));
-            if in_near || in_focus {
+            if samples.iter().all(|&p| h.contains_dir(p, margin)) {
                 return;
             }
         }
@@ -821,28 +817,19 @@ pub(crate) fn update_tiles(
         _ => 0.70,
     };
 
-    // Copy the fully updated GlobeUniform (including focus & near cutouts) from
+    // Copy the fully updated GlobeUniform (including focus cutout) from
     // the primary GlobeMaterial (relief.w == 0.0).
     let primary_data = globe_materials
         .iter()
         .find(|(_, m)| m.data.relief.w == 0.0)
         .map(|(_, m)| m.data.clone());
-    let (near_hole, focus_hole) = match &primary_data {
-        Some(d) => {
-            let near = if d.near.w > 0.0 {
-                TangentSquare::new(d.near.truncate(), Vec2::new(d.near_box.x, d.near_box.y), d.near_box.z)
-            } else {
-                None
-            };
-            let focus = if d.focus.w > 0.0 {
-                TangentSquare::new(d.focus.truncate(), Vec2::ZERO, d.focus.w)
-            } else {
-                None
-            };
-            (near, focus)
+    let focus_hole = primary_data.as_ref().and_then(|d| {
+        if d.focus.w > 0.0 {
+            TangentSquare::new(d.focus.truncate(), Vec2::ZERO, d.focus.w)
+        } else {
+            None
         }
-        None => (None, None),
-    };
+    });
     if let (Some(data), Some(mut tm)) = (primary_data, tile_materials.get_mut(&state.material)) {
         tm.data = data;
     }
@@ -854,7 +841,8 @@ pub(crate) fn update_tiles(
         .iter()
         .fold(0.0f32, |a, &e| a.max(e - globe.sea_level))
         .max(6_000.0);
-    let max_relief_radii = ((max_elev_m + 1_500.0) * globe.shown_exaggeration.max(1.0) / globe.radius_m).clamp(0.002, 0.12);
+    // Add generous margin for Phase 2 vertex displacement over high peaks.
+    let max_relief_radii = ((max_elev_m + 3_500.0) * globe.shown_exaggeration.max(1.0) / globe.radius_m).clamp(0.002, 0.14);
     let input = SelectInput {
         cam_pos: cam_tf.translation,
         frustum: FrustumPlanes::from_clip_from_world(clip_from_world),
@@ -862,7 +850,6 @@ pub(crate) fn update_tiles(
         viewport_height_px: viewport_h,
         target_px_at_4k: state.target_px_at_4k,
         max_relief_radii,
-        near_hole,
         focus_hole,
     };
     let mut scratch = std::mem::take(&mut state.scratch);
@@ -922,7 +909,7 @@ mod tests {
         fov_y: f32,
         viewport_h: f32,
         aspect: f32,
-        near_hole: Option<TangentSquare>,
+        focus_hole: Option<TangentSquare>,
     ) -> SelectInput {
         let cam_pos = Vec3::new(0.0, 0.0, 1.0 + altitude);
         // Look straight down at planet center when tilt_rad == 0; pitch up
@@ -948,8 +935,7 @@ mod tests {
             viewport_height_px: viewport_h,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii,
-            near_hole,
-            focus_hole: None,
+            focus_hole,
         }
     }
 
@@ -1126,13 +1112,12 @@ mod tests {
             viewport_height_px: 2160.0,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii: 0.02,
-            near_hole: None,
             focus_hole: None,
         };
         select_tiles(&away, &mut out);
         assert_eq!(out.len(), 0, "camera looking away from planet must cull all tiles");
 
-        // Near-field cutout skips tiles wholly inside the square.
+        // Focus-patch cutout skips tiles wholly inside the square.
         let base_in = test_camera_input(0.006, 0.0, 1.0, 2160.0, 16.0 / 9.0, None);
         select_tiles(&base_in, &mut out);
         let without_hole = out.len();
@@ -1142,7 +1127,7 @@ mod tests {
         let with_hole = out.len();
         assert!(
             with_hole < without_hole,
-            "near cutout should skip covered tiles ({with_hole} vs {without_hole})"
+            "focus cutout should skip covered tiles ({with_hole} vs {without_hole})"
         );
     }
 

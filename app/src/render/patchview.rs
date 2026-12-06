@@ -157,16 +157,17 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
     } else {
         (w.elevation.iter().map(|&e| e as f32).collect(), w.params.sea_level_m)
     };
-    let rough = crate::render::nearfield::roughness(topology, &elevation, sea as f32);
-    let amps = crate::render::shore::cell_noise_amp(topology, &elevation.iter().map(|&e| e - sea as f32).collect::<Vec<_>>());
-    let tris_of = crate::render::nearfield::tris_of(topology);
-    let noise = sim::noise::Noise::new(crate::render::nearfield::DETAIL_SEED);
+    let above_cells: Vec<f32> = elevation.iter().map(|&e| e - sea as f32).collect();
+    let rough = sim::detail::cell_roughness(topology, &above_cells);
+    let amps = crate::render::shore::cell_noise_amp(topology, &above_cells);
+    let recipes: Vec<[f32; 4]> = sim::ground::ground_cells(w).iter().map(|g| sim::ground::ground_words(g)[3]).collect();
     let cell = topology.mean_spacing();
     let radius = w.params.radius_m;
     let (east, north) = sim::mesh::tangent_frame(center);
     let n = p.g.n;
     let half = 0.5 * n as f64 * p.g.dx;
     let min_wavelength = detail_min_wavelength(p.g.dx, radius);
+    let v_spacing = (0.5 * min_wavelength) as f32;
     // The overlay's nodes are half a cell apart (`patchtex::amplify`).
     let node = 0.5 * p.g.dx / radius;
     let (detail, start): (Vec<f64>, Vec<(f64, f64)>) = (0..n * n)
@@ -174,14 +175,31 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
         .map(|i| {
             let (x, y) = ((i % n) as f64 * p.g.dx - half, (i / n) as f64 * p.g.dx - half);
             let d = sim::mesh::normalize([0, 1, 2].map(|k| center[k] + (x * east[k] + y * north[k]) / radius));
-            let (tri, wts) = crate::render::nearfield::locate(topology, &tris_of, d);
-            let r = tri.iter().zip(wts).map(|(&c, w)| rough[c as usize] * w as f64).sum::<f64>();
+            let (tri, wts) = locate_cell(topology, d);
+            let r = tri.iter().zip(wts).map(|(&c, w)| rough[c as usize] * w).sum::<f32>();
             let above = tri.map(|c| elevation[c as usize] as f64 - sea);
+            let code: f64 = (0..3).map(|k| wts[k] as f64 * crate::render::shore::code_of(above[k])).sum();
+            let mut rec = [0.0f32; 4];
+            if recipes.len() == topology.len() {
+                for k in 0..3 {
+                    let g = recipes[tri[k] as usize];
+                    for j in 0..4 {
+                        rec[j] += wts[k] * g[j];
+                    }
+                }
+            }
             let up = crate::to_bevy(d).normalize();
-            let a = crate::render::nearfield::detail(&noise, up, r, cell, min_wavelength, 1.0);
+            let a = if r > 0.0 {
+                let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
+                let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
+                let ds = sim::detail::disp_recipe(up.to_array(), sim::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
+                ds.h as f64 * r as f64 * sim::detail::DISP_SCALE as f64
+            } else {
+                0.0
+            };
             let coast = crate::render::shore::vertex_noise(up, node) as f64;
-            // The near field's surface here, as the overlay draws it at the
-            // cut (`Patch::from_world`'s own fine relief is replaced).
+            // The tile surface here, as the overlay draws it at the cut
+            // (`Patch::from_world`'s own fine relief is replaced).
             (a, crate::render::shore::surface(above, tri.map(|c| amps[c as usize]), wts, coast, a, 0.0))
         })
         .unzip();
@@ -196,8 +214,18 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
     detail
 }
 
+/// Locate the simulation triangle containing `d` (simulation axes) and its
+/// barycentric weights, falling back to the nearest cell on degenerate edges.
+fn locate_cell(topology: &sim::mesh::Mesh, d: [f64; 3]) -> ([u32; 3], [f32; 3]) {
+    let hint = topology.hint(d);
+    match topology.locate(d, hint) {
+        (_, Some((tri, w))) => (tri, w.map(|x| x as f32)),
+        (c, None) => ([c, c, c], [1.0, 0.0, 0.0]),
+    }
+}
+
 /// The shortest wavelength of the patch's starting detail, radians: two
-/// cells (the near field uses the same over the patch, so the two meet).
+/// cells (the tiles use the same over the patch, so the two meet).
 pub(crate) fn detail_min_wavelength(dx: f64, radius_m: f64) -> f64 {
     2.0 * dx / radius_m
 }
@@ -430,12 +458,12 @@ pub(crate) fn update_hole(
         // the softer bump), and fades at its rim (focus.w < 0: minus its
         // half width).
         let mut data = g.data.clone();
-        // x: the near field's finest vertex spacing, radians (the overlay
-        // smooths its relief to about that).
-        let spacing = (orbit.altitude as f64 * crate::render::nearfield::SPACING_PER_ALTITUDE).max(2e-6);
+        // x: surrounding tile vertex spacing, radians (the overlay smooths its
+        // relief to about that).
+        let spacing = (orbit.altitude as f64 * 0.02).max(2e-6);
         // y: how far the relief has morphed from the one published before.
         let morph = f32::from_bits(MORPH.load(std::sync::atomic::Ordering::Relaxed));
-        data.near = Vec4::new(spacing as f32, morph, 0.0, -1.0);
+        data.patch_lod = Vec4::new(spacing as f32, morph, 0.0, 0.0);
         data.focus = crate::to_bevy(f.center).normalize().extend(-(0.5 * (f.n - 1) as f64 * f.dx / globe.radius_m as f64) as f32);
         for (_, m) in overlay_materials.iter_mut() {
             m.data = data.clone();
@@ -550,10 +578,8 @@ type OverlayResult = (Arc<PatchFrame>, Option<[Mesh; 2]>, Image, Image);
 
 /// The overlay being prepared on a persistent background worker (`AsyncJob`).
 pub(crate) struct OverlayBuild {
-    /// The simulation mesh and triangles per vertex, when the near field
-    /// (which shares its own) isn't running.
-    #[allow(clippy::type_complexity)]
-    topology: Option<(Arc<sim::mesh::Mesh>, Arc<Vec<Vec<u32>>>)>,
+    /// Cached simulation mesh for building overlay meshes on the worker.
+    topology: Option<Arc<sim::mesh::Mesh>>,
     shown: Option<(Placement, u64)>,
     job: crate::util::async_job::AsyncJob<(Placement, u64), OverlayResult>,
     /// When the relief on screen arrived, and how long it morphs in.
@@ -593,7 +619,7 @@ const MORPH_AFTER_S: f32 = 1.5;
 /// (eased), for the overlay's material (`update_hole`).
 static MORPH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
 
-/// Bring a newly published patch on screen as part of the near field.
+/// Bring a newly published patch on screen over the CDLOD tiles.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_overlay(
     mut commands: Commands,
@@ -602,7 +628,6 @@ pub(crate) fn update_overlay(
     globe_materials: Res<Assets<crate::render::effects::GlobeMaterial>>,
     mut images: ResMut<Assets<Image>>,
     globe: Res<crate::render::globe::Globe>,
-    near: Res<crate::render::nearfield::NearField>,
     shown: Query<(Entity, &OverlayMesh, &Mesh3d, &MeshMaterial3d<OverlayMaterial>)>,
     mut state: Local<OverlayBuild>,
 ) {
@@ -669,21 +694,14 @@ pub(crate) fn update_overlay(
     if state.shown == Some(key) {
         return;
     }
-    let (topology, tris_of) = match near.shared() {
-        Some(t) => t,
-        None => {
-            if state.topology.as_ref().is_none_or(|t| t.0.len() != globe.topology.len()) {
-                let t = globe.topology.clone();
-                let tris = crate::render::nearfield::tris_of(&t);
-                state.topology = Some((Arc::new(t), Arc::new(tris)));
-            }
-            state.topology.clone().expect("just set")
-        }
-    };
+    if state.topology.as_ref().is_none_or(|t| t.len() != globe.topology.len()) {
+        state.topology = Some(Arc::new(globe.topology.clone()));
+    }
+    let topology = state.topology.clone().expect("just set");
     let with_mesh = state.shown.is_none_or(|(p, _)| p != key.0) || shown.is_empty();
     let radius_m = globe.radius_m as f64;
     state.job.submit(key, move || {
-        let mesh = with_mesh.then(|| overlay_mesh(&f, radius_m, &topology, &tris_of));
+        let mesh = with_mesh.then(|| overlay_mesh(&f, radius_m, &topology));
         let relief = relief_map(&f, radius_m);
         let ground = ground_map(&f);
         (f, mesh, relief, ground)
@@ -703,7 +721,7 @@ fn node_dir(f: &PatchFrame, m: usize, i: usize, radius_m: f64) -> [f64; 3] {
 /// globe's vertex shader blends the cells there and adds the patch's relief.
 /// Two meshes: the quads wholly inside `OVERLAY_INNER` (opaque), and the
 /// rest (the blended rim), each with only the vertices it uses.
-fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_of: &[Vec<u32>]) -> [Mesh; 2] {
+fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh) -> [Mesh; 2] {
     use rayon::prelude::*;
     let m = f.surface.mesh_n;
     // The coast noise at the nodes' spacing (`shore`).
@@ -713,7 +731,7 @@ fn overlay_mesh(f: &PatchFrame, radius_m: f64, topology: &sim::mesh::Mesh, tris_
         .into_par_iter()
         .map(|i| {
             let d = node_dir(f, m, i, radius_m);
-            let (tri, w) = crate::render::nearfield::locate(topology, tris_of, d);
+            let (tri, w) = locate_cell(topology, d);
             let up = crate::to_bevy(d);
             (up.to_array(), tri, w, crate::render::shore::vertex_noise(up.normalize(), node))
         })
@@ -905,7 +923,7 @@ mod tests {
     /// overlay: the patch's change since its seed). Returns (surface m,
     /// coast height m).
     #[allow(clippy::too_many_arguments)]
-    fn live_surface(w: &sim::World, tris_of: &[Vec<u32>], center: [f64; 3], n: usize, dx: f64, i: usize, detail: f64, delta: f64) -> (f64, f64) {
+    fn live_surface(w: &sim::World, center: [f64; 3], n: usize, dx: f64, i: usize, detail: f64, delta: f64) -> (f64, f64) {
         let sea = w.params.sea_level_m as f32;
         let above: Vec<f32> = w.elevation.iter().map(|&e| e as f32 - sea).collect();
         let amps = crate::render::shore::cell_noise_amp(&w.mesh, &above);
@@ -914,7 +932,7 @@ mod tests {
         let half = 0.5 * n as f64 * dx;
         let (x, y) = ((i % n) as f64 * dx - half, (i / n) as f64 * dx - half);
         let d = sim::mesh::normalize([0, 1, 2].map(|k| center[k] + (x * east[k] + y * north[k]) / radius));
-        let (tri, wts) = crate::render::nearfield::locate(&w.mesh, tris_of, d);
+        let (tri, wts) = locate_cell(&w.mesh, d);
         let coast = crate::render::shore::vertex_noise(crate::to_bevy(d).normalize(), 0.5 * dx / radius) as f64;
         crate::render::shore::surface(tri.map(|c| above[c as usize] as f64), tri.map(|c| amps[c as usize]), wts, coast, detail, delta)
     }
@@ -941,13 +959,11 @@ mod tests {
         let detail = add_near_detail(&w, &focus, &mut patch);
         patch.reset_sea();
         let h0 = patch.h.clone();
-        let tris_of = crate::render::nearfield::tris_of(&w.mesh);
-        // At the cut, the patch is the near field's surface, so its sea is
-        // the near field's.
+        // At the cut, the patch is the tile surface, so its sea is the tiles'.
         let mut sea_cells = 0;
         for i in 0..n * n {
-            let (f, s) = live_surface(&w, &tris_of, at, n, dx, i, detail[i], 0.0);
-            assert!((f - h0[i]).abs() < 0.5, "cell {i}: seed {} vs near field {f}", h0[i]);
+            let (f, s) = live_surface(&w, at, n, dx, i, detail[i], 0.0);
+            assert!((f - h0[i]).abs() < 0.5, "cell {i}: seed {} vs tile surface {f}", h0[i]);
             if s < crate::render::shore::EASE_M {
                 assert_eq!(h0[i] > 0.0, crate::render::shore::is_land(f, s), "cell {i}");
             }
@@ -956,7 +972,7 @@ mod tests {
         assert!(sea_cells > 0 && sea_cells < n * n, "the cut should hold land and sea ({sea_cells} sea)");
 
         // The world moves on, and the patch carves alongside.
-        let shown_before: Vec<(f64, f64)> = (0..n * n).map(|i| live_surface(&w, &tris_of, at, n, dx, i, detail[i], 0.0)).collect();
+        let shown_before: Vec<(f64, f64)> = (0..n * n).map(|i| live_surface(&w, at, n, dx, i, detail[i], 0.0)).collect();
         for _ in 0..30 {
             w.step(1e5);
             for _ in 0..5 {
@@ -966,8 +982,8 @@ mod tests {
         let (mut moved, mut flipped) = (0.0f64, 0);
         for i in 0..n * n {
             let delta = patch.h[i] - h0[i];
-            let (fo, so) = live_surface(&w, &tris_of, at, n, dx, i, detail[i], delta);
-            let (fnear, snear) = live_surface(&w, &tris_of, at, n, dx, i, detail[i], 0.0);
+            let (fo, so) = live_surface(&w, at, n, dx, i, detail[i], delta);
+            let (fnear, snear) = live_surface(&w, at, n, dx, i, detail[i], 0.0);
             // One coast height for both: the overlay changes only the height.
             assert_eq!(so.to_bits(), snear.to_bits());
             // Where the patch hasn't changed the ground, one coast.
@@ -976,7 +992,7 @@ mod tests {
             }
             // The patch's sea lies at the live sea level.
             if !crate::render::shore::is_land(fo, so) {
-                assert_eq!(crate::render::shore::draw(fo, so), 0.0, "cell {i}");
+                assert_eq!(crate::render::shore::draw_height(fo, so), 0.0, "cell {i}");
             }
             moved = moved.max((fnear - shown_before[i].0).abs());
             flipped += usize::from(crate::render::shore::is_land(fnear, snear) != crate::render::shore::is_land(shown_before[i].0, shown_before[i].1));

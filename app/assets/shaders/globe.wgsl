@@ -231,24 +231,9 @@ fn life_tile(p: vec3<f32>, period: f32, footprint: f32) -> vec4<f32> {
 }
 
 // The old value-noise fractal sum (smooth only), kept for the coastline:
-// patchview.rs has a Rust copy of it and coast_fbm, so the focus patch's
-// coast lands where the globe draws it. Move both together or neither.
+// delegates to `noise.wgsl`'s `fbm_v_s`.
 fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
-    var sum = 0.0;
-    var amp = 0.5;
-    var freq = base;
-    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
-    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
-        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
-        if (fade <= 0.0) {
-            break;
-        }
-        let n = vnoise(p * freq + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w));
-        sum += amp * fade * (n * 2.0 - 1.0);
-        amp *= 0.5;
-        freq *= FBM_LACUNARITY;
-    }
-    return sum;
+    return fbm_v_s(p, base, footprint, g.params.w);
 }
 
 // ------------------------------------------------------- ground (phase 3)
@@ -271,9 +256,7 @@ fn close_up(footprint: f32) -> f32 {
     return smoothstep(1.4e-5, 5e-6, footprint);
 }
 
-fn band(freq: f32, footprint: f32) -> f32 {
-    return clamp(2.0 - freq * footprint / FBM_NYQUIST, 0.0, 1.0);
-}
+// (`band` lives in `noise.wgsl` so vertex displacement and fragment bump share it.)
 
 // Relief bump shaped by the cell's terrain recipe (word D): x value, yzw
 // gradient, like fbm_d.
@@ -317,6 +300,59 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
         sum += w * v;
         grad += w * dv;
         acc += amp * diffuse * damp * dv / base;
+        amp *= gain;
+        freq *= FBM_LACUNARITY;
+        m = OCTAVE_ROT * m;
+    }
+    return vec4<f32>(sum, grad);
+}
+
+// Frequency-split `fbm_recipe` (LoD Phase 2): skips coarse octaves already
+// displaced by tile vertices (`band(freq, v_spacing) >= 1.0`), blends the
+// transition octave continuously (`max(w_total - w_vert, 0.0)`), and carries
+// over the vertex erosion damping (`disp_acc2`). Reduces to `fbm_recipe`
+// when `v_spacing <= 0.0`.
+fn fbm_recipe_split(
+    p: vec3<f32>,
+    base: f32,
+    footprint: f32,
+    v_spacing: f32,
+    ridge: f32,
+    rock: f32,
+    age: f32,
+    erode: f32,
+    disp_acc2: f32,
+) -> vec4<f32> {
+    var sum = 0.0;
+    var grad = vec3<f32>(0.0);
+    var acc = vec3<f32>(0.0);
+    var amp = 0.5;
+    var freq = base;
+    var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
+        let w_total = band(freq, footprint);
+        if (w_total <= 0.0) {
+            break;
+        }
+        let w_vert = select(0.0, band(freq, v_spacing), v_spacing > 0.0);
+        let w_frag = max(w_total - w_vert, 0.0);
+        if (w_frag > 0.0) {
+            let k = freq * GN_FREQ;
+            let nd = tnoise(m * p * k + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w)) * GN_GAIN;
+            let dn = transpose(m) * nd.yzw * k;
+            let an = sqrt(nd.x * nd.x + soft * soft);
+            let v = mix(nd.x, 1.0 - 2.0 * an, ridge);
+            let dv = mix(dn, -2.0 * (nd.x / an) * dn, ridge);
+            let fa = freq / RECIPE_DIFFUSE_FREQ;
+            let diffuse = max(exp(-age * fa * fa * RECIPE_DIFFUSE_RATE), RECIPE_DIFFUSE_FLOOR);
+            let damp = 1.0 / (1.0 + erode * RECIPE_ERODE * (disp_acc2 + dot(acc, acc)));
+            let w = amp * w_frag * diffuse * damp;
+            sum += w * v;
+            grad += w * dv;
+            acc += amp * diffuse * damp * dv / base;
+        }
         amp *= gain;
         freq *= FBM_LACUNARITY;
         m = OCTAVE_ROT * m;
@@ -489,26 +525,7 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
 // below COAST_AMP / (1 - COAST_GAIN).
 
 fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
-    let fw = max(footprint, COAST_WARP_FOOTPRINT);
-    let q = p + COAST_WARP * vec3<f32>(
-        fbm_v(p, COAST_WARP_BASE, fw),
-        fbm_v(p + COAST_WARP_OFFSET1, COAST_WARP_BASE, fw),
-        fbm_v(p + COAST_WARP_OFFSET2, COAST_WARP_BASE, fw));
-    var sum = 0.0;
-    var amp = COAST_AMP;
-    var freq = COAST_BASE;
-    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
-    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
-        let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
-        if (fade <= 0.0) {
-            break;
-        }
-        let n = vnoise(q * freq + vec3<f32>(f32(i) * COAST_SHIFT + g.params.w + COAST_SALT));
-        sum += amp * fade * (n * 2.0 - 1.0);
-        amp *= COAST_GAIN;
-        freq *= COAST_LACUNARITY;
-    }
-    return sum;
+    return coast_fbm_s(p, footprint, g.params.w);
 }
 
 // The coast noise's octaves finer than `spacing` (radians; a vertex
@@ -640,18 +657,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    // The near-field terrain draws its own ground here (nearfield.rs), in
-    // a square on its anchor's frame.
-    if (g.near.w > 0.0) {
-        let c = normalize(g.near.xyz);
-        let pe = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
-        let pn = cross(c, pe);
-        let along = dot(up, c);
-        let q = vec2<f32>(dot(up, pe), dot(up, pn)) / max(along, 1e-6) - g.near_box.xy;
-        if (along > 0.0 && abs(q.x) < g.near_box.z && abs(q.y) < g.near_box.z) {
-            discard;
-        }
-    }
     // Bench ablation (bench.rs `Ablate`; the constant is prepended by
     // effects.rs and false outside the bench, so this folds away): the
     // ground at its vertex colour, unlit, so vertex and raster cost can be
@@ -684,15 +689,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // shores. (The sea's depth warp loses its coast share away from them.)
     var coast_noise = 0.0;
     var coast_shift = coast_amp;
-    if (g.near.w < 0.0) {
-        // The near field and the patch (near.w < 0): their vertices carry
-        // the coast already (globe_vertex.wesl, `coast_code`), with the
-        // noise down to their spacing. Only the octaves below it wiggle
-        // the shore here, by up to about a vertex spacing (near.x is the
-        // finest; coarser rings are further, so the pixel's footprint
-        // stands in), so the paint stays on the geometry's coast.
-        let spacing = max(g.near.x, footprint * 16.0);
-        coast_shift = slope / max(g.detail.x, 1e-7) * spacing * COAST_FINE_SPACINGS;
+    let has_vert_lod = in.lod_info.w > 0.5;
+    if (has_vert_lod) {
+        // CDLOD tiles and the focus patch (`lod_info.w > 0.5`): vertices carry
+        // the coast already (`globe_vertex.wesl`, `coast_code`), with noise
+        // down to their spacing `lod_info.x`. Only sub-vertex octaves wiggle
+        // the shore here so the paint stays locked to the displaced geometry.
+        let spacing = max(in.lod_info.x, footprint * 2.0);
+        coast_shift = min(coast_amp, slope / max(g.detail.x, 1e-7) * spacing * COAST_FINE_SPACINGS);
         if (abs(hc0 - 0.5) < coast_shift * COAST_MAX + 0.002) {
             coast_noise = coast_fine(up, footprint, spacing);
         }
@@ -731,11 +735,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Ridged relief, rougher with height; bump the normal by its
         // gradient along two tangents (analytic, from the same fbm call).
         // Flat on the map with its relief off (relief.z, Shift+M).
-        // On the near field (near.w < 0) real geometry carries the relief,
-        // so the pixel bump keeps only a share of its strength there (more
-        // than before, now that close-up relief stays exaggerated and the
-        // low sun wants the fine shading).
-        let rough = (0.25 + 1.75 * height + 1.5 * rock + 0.6 * in.ground_d.y) * g.params.y * mix(1.0, g.relief.z, g.relief.y) * select(1.0, 0.7, g.near.w < 0.0);
+        let rough = (0.25 + 1.75 * height + 1.5 * rock + 0.6 * in.ground_d.y) * g.params.y * mix(1.0, g.relief.z, g.relief.y);
         let t1 = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0) + up * 0.001));
         let t2 = cross(up, t1);
         // The terrain recipe (word D): ridge, rockiness, age, erosion.
@@ -746,9 +746,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // to price what phase 2 of docs/lod-optimization.md moves to vertices.
         var hd = vec4<f32>(0.0);
         if (!BENCH_NO_BUMP) {
-            hd = fbm_recipe(up, 60.0, footprint, r, rec.y, rec.z, rec.w);
+            hd = fbm_recipe_split(up, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
         }
-        let h0 = hd.x;
+        let h0 = in.lod_info.y + hd.x;
         let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
         // Gradient in units of the planet radius; scale to a visible bump.
         let slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;

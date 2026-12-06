@@ -32,15 +32,10 @@ pub(crate) fn active() -> bool {
     crate::util::config::AppConfig::get().is_bench()
 }
 
-/// Which part the current bench view hides (0 nothing, 1 near field,
-/// 2 patch overlay). The near field and the patch set their own visibility
-/// every frame, so they ask this rather than the bench overriding them.
+/// Which part the current bench view hides (0 nothing, 2 patch overlay).
+/// The patch sets its own visibility every frame, so it asks this rather
+/// than the bench overriding it.
 static HIDING: AtomicU8 = AtomicU8::new(0);
-
-/// Whether the bench is hiding the near field.
-pub(crate) fn hides_near() -> bool {
-    HIDING.load(Ordering::Relaxed) == 1
-}
 
 /// Whether the bench is hiding the focus-patch overlay.
 pub(crate) fn hides_overlay() -> bool {

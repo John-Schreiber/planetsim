@@ -16,7 +16,7 @@
 // the same physics.
 
 // The sky and multiple-scattering table (skylut.rs), bound at 11/12 on
-// AtmosphereMaterial, GlobeMaterial, NearMaterial, and OverlayMaterial.
+// AtmosphereMaterial, GlobeMaterial, TileMaterial, and OverlayMaterial.
 @group(3) @binding(11) var sky_tex: texture_3d<f32>;
 @group(3) @binding(12) var sky_samp: sampler;
 
