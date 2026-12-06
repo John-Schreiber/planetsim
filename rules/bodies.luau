@@ -16,7 +16,7 @@
 --   seed, count, world, traits, capabilities, random  (as for rules.traits)
 --   frames = { { name, kind, habitat, note, params = { name = { lo, hi } } } },
 --   marks = { "eyes", "fur", ... },
---   own_traits = { { slug, name, provides } },  (made by rules.traits)
+--   own_traits = { { slug, name, provides, kind } },  (made by rules.traits)
 --   plans = { slug, ... },                 (the authored plans)
 -- }
 --
@@ -26,24 +26,8 @@
 --   marks = { { trait, mark, kinds } },
 -- }
 
-local function pick<T>(ctx: any, list: { T }): T
-	return list[1 + math.floor(ctx.random() * #list)]
-end
-
-local function weighted(ctx: any, list: { any }): any
-	local total = 0
-	for _, x in list do
-		total += x.w
-	end
-	local t = ctx.random() * total
-	for _, x in list do
-		t -= x.w
-		if t <= 0 then
-			return x
-		end
-	end
-	return list[#list]
-end
+local pick = rules.util.pick
+local weighted = rules.util.weighted
 
 -- What each frame is called in a plan's name.
 local nouns = {
@@ -78,6 +62,13 @@ local uncanny = {
 	microbe = { "many_eyes", "maw", "veins" },
 }
 
+-- Exposed for cross-file sync checks (frames/marks against sim::bodies).
+rules.body_tables = {
+	nouns = nouns,
+	decorations = decorations,
+	uncanny = uncanny,
+}
+
 -- Strangeness: the chance a mark is drawn from `uncanny`.
 local STRANGE = 0.7
 
@@ -88,11 +79,12 @@ local function mark_for(ctx: any, kind: string): string
 	return pick(ctx, decorations[kind])
 end
 
--- Own traits are named w_<group>_...: their group says what they grow on.
-local function kind_of_trait(slug: string): string
-	if string.find(slug, "_plants_") then
+-- Map a trait's coarse organism kind (`TraitName.kind` from Rust) to a
+-- body plan kind ("producer", "animal", or "microbe").
+local function body_kind(t: any): string
+	if t.kind == "plant" or t.kind == "producer" then
 		return "producer"
-	elseif string.find(slug, "_sea_animals_") or string.find(slug, "_land_animals_") then
+	elseif t.kind == "animal" or t.kind == "sea_animal" or t.kind == "land_animal" then
 		return "animal"
 	end
 	return "microbe"
@@ -174,7 +166,7 @@ rules.bodies = function(ctx: any): any
 		local weight = 1.5 + 1.5 * ctx.random()
 		local own = {}
 		for _, t in ctx.own_traits do
-			if kind_of_trait(t.slug) == kind then
+			if body_kind(t) == kind then
 				table.insert(own, t)
 			end
 		end
@@ -194,7 +186,7 @@ rules.bodies = function(ctx: any): any
 		end
 		table.insert(plans, {
 			slug = slug,
-			name = shape .. " " .. nouns[f.name],
+			name = shape .. " " .. (nouns[f.name] or f.name),
 			note = note,
 			kind = kind,
 			frame = f.name,
@@ -208,7 +200,7 @@ rules.bodies = function(ctx: any): any
 	-- Each of this world's own traits shows: one mark, on its kind.
 	local marks = {}
 	for _, t in ctx.own_traits do
-		local kind = kind_of_trait(t.slug)
+		local kind = body_kind(t)
 		local m = mark_for(ctx, kind)
 		-- A world's own capability shows as one of its marks
 		-- (data/capabilities.toml).

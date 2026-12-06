@@ -13,33 +13,19 @@
 --
 -- ctx = {
 --   seed, count,                       (how many to make: a suggestion)
+--   generated_price,                   (upkeep price per unit benefit)
 --   world = { temperature_c, o2_bar, co2_ppm, land,   (at creation)
 --             biosphere },  ("lifeless", "primordial", "modern")
---   traits = { { slug, name, provides }, ... },  (the table so far)
+--   traits = { { slug, name, provides, kind }, ... },  (the table so far)
 --   capabilities = { { slug, note, marks, grow = { pressure, channel,
 --       signal, k, land, nouns } } },  (data/capabilities.toml)
 --   random = function() -> 0..1,       (seeded by the world: use this,
 --                                       not math.random)
 -- }
 
-local function pick<T>(ctx: any, list: { T }): T
-	return list[1 + math.floor(ctx.random() * #list)]
-end
-
-local function weighted(ctx: any, list: { any }): any
-	local total = 0
-	for _, x in list do
-		total += x.w
-	end
-	local t = ctx.random() * total
-	for _, x in list do
-		t -= x.w
-		if t <= 0 then
-			return x
-		end
-	end
-	return list[#list]
-end
+local pick = rules.util.pick
+local weighted = rules.util.weighted
+local find_by_key = rules.util.find_by_key
 
 local function round(x: number, step: number): number
 	return math.floor(x / step + 0.5) * step
@@ -156,7 +142,7 @@ local function pressures(w: any): { any }
 		{ key = "fire", w = if w.o2_bar > 0.15 then 0.8 else 0 },
 		{ key = "crowd", w = 1.2 },
 		{ key = "dominance", w = 0.8 },
-		{ key = "vent", w = 1, early = 3, w = 0.5 },
+		{ key = "vent", w = if w.biosphere ~= "modern" then 1.5 else 0.5 },
 		{ key = "coast", w = 0.6 },
 	}
 end
@@ -191,6 +177,14 @@ end
 rules.traits = function(ctx: any): { any }
 	local out = {}
 	local used: { [string]: boolean } = {}
+	local price = ctx.generated_price or 0.15
+	local function upkeep_for(helpful: number): number
+		local ceiling = math.max(1 - price * helpful, 0.05)
+		local target = round(math.max(1 - price * helpful - 0.01, 0.05), 0.005)
+		return math.max(math.min(target, ceiling), 0.05)
+	end
+	local sea_animals = assert(find_by_key(groups, "sea_animals"), "missing sea_animals group")
+	local land_animals = assert(find_by_key(groups, "land_animals"), "missing land_animals group")
 	local tries = 0
 	while #out < ctx.count and tries < 200 do
 		tries += 1
@@ -198,7 +192,7 @@ rules.traits = function(ctx: any): { any }
 			local cap = pick(ctx, ctx.capabilities)
 			local c = cap.grow
 			local sea = not c.land and ctx.random() < 0.5
-			local group = if sea then groups[5] else groups[6]
+			local group = if sea then sea_animals else land_animals
 			local noun = pick(ctx, c.nouns)
 			local driver = pick(ctx, drivers[c.pressure])
 			local name = driver .. " " .. noun
@@ -217,7 +211,7 @@ rules.traits = function(ctx: any): { any }
 				phrase = noun,
 				requires = { "multicellularity" },
 				provides = { cap.slug },
-				upkeep = round(1 - 0.16 * helpful - 0.01, 0.005),
+				upkeep = upkeep_for(helpful),
 				rarity = round(0.25 + 0.3 * ctx.random(), 0.05),
 				transferable = false,
 				theme = themes[c.pressure],
@@ -275,7 +269,7 @@ rules.traits = function(ctx: any): { any }
 				name = name,
 				note = capitalise(noun) .. ", evolved by " .. group.who .. " " .. against[pr.key] .. "; found on no other world" .. cost .. ".",
 				requires = group.requires,
-				upkeep = round(1 - 0.16 * helpful - 0.01, 0.005),
+				upkeep = upkeep_for(helpful),
 				rarity = round(0.2 + 0.3 * ctx.random(), 0.05),
 				transferable = group.tag == "microbe" or group.tag == "plankton",
 				theme = themes[pr.key],

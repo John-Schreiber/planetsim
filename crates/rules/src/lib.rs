@@ -673,4 +673,162 @@ mod tests {
         assert!(r.take_runtime_error().is_some());
         assert_eq!(r.runtime_error(), None);
     }
+
+    #[test]
+    fn credits_milestones_match_sim_milestones() {
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        let bonuses: Table = r.rules().unwrap().get("bonuses").expect("rules.bonuses table");
+        let valid: std::collections::BTreeSet<&str> =
+            sim::milestones::milestones().iter().map(|m| m.key.as_str()).collect();
+        let mut count = 0usize;
+        for pair in bonuses.pairs::<String, f64>() {
+            let (key, val) = pair.unwrap();
+            assert!(valid.contains(key.as_str()), "rules/credits.luau milestone `{key}` missing from crates/sim/data/milestones.toml");
+            assert!(val >= 0.0, "milestone `{key}` bonus must be non-negative");
+            count += 1;
+        }
+        assert!(count > 0, "rules.bonuses should not be empty");
+    }
+
+    #[test]
+    fn bodies_frames_and_marks_match_sim_bodies() {
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        let tables: Table = r.rules().unwrap().get("body_tables").expect("rules.body_tables");
+        let nouns: Table = tables.get("nouns").expect("nouns");
+        let valid_frames: std::collections::BTreeSet<&str> = sim::bodies::FRAMES.iter().map(|f| f.name).collect();
+        let mut lua_frames = std::collections::BTreeSet::new();
+        for pair in nouns.pairs::<String, String>() {
+            let (frame, noun) = pair.unwrap();
+            assert!(valid_frames.contains(frame.as_str()), "rules/bodies.luau noun for unknown frame `{frame}`");
+            assert!(!noun.is_empty(), "empty noun for frame `{frame}`");
+            lua_frames.insert(frame);
+        }
+        for frame in &valid_frames {
+            assert!(lua_frames.contains(*frame), "sim::bodies::FRAMES entry `{frame}` missing from rules/bodies.luau nouns");
+        }
+        let valid_marks: std::collections::BTreeSet<&str> = sim::bodies::MARKS.iter().map(|(m, _)| *m).collect();
+        for table_name in ["decorations", "uncanny"] {
+            let by_kind: Table = tables.get(table_name).unwrap_or_else(|_| panic!("missing {table_name}"));
+            for pair in by_kind.pairs::<String, Vec<String>>() {
+                let (kind, marks) = pair.unwrap();
+                assert!(!marks.is_empty(), "rules/bodies.luau {table_name}.{kind} is empty");
+                for m in marks {
+                    assert!(
+                        valid_marks.contains(m.as_str()),
+                        "rules/bodies.luau {table_name}.{kind} mark `{m}` missing from sim::bodies::MARKS"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn actions_all_nine_evaluate_and_ignite_explains_refusal() {
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        let costs: Table = r.rules().unwrap().get("cost").expect("rules.cost");
+        let lush = World { biomass: 1.0, land_biomass: 0.4, alive: 200.0, o2_bar: 0.21, fire: 0.4, ..Default::default() };
+        let actions = [
+            Action { kind: "impact".into(), size_km: 10.0, strength: 0.0, lead_myr: 0.0 },
+            Action { kind: "comet".into(), size_km: 10.0, strength: 0.0, lead_myr: 0.0 },
+            Action { kind: "shower".into(), size_km: 500.0, strength: 0.0, lead_myr: 0.0 },
+            Action { kind: "raise".into(), size_km: 500.0, strength: 1500.0, lead_myr: 0.0 },
+            Action { kind: "lower".into(), size_km: 500.0, strength: -1500.0, lead_myr: 0.0 },
+            Action { kind: "plume".into(), size_km: 0.0, strength: 1.5, lead_myr: 0.0 },
+            Action { kind: "cull".into(), size_km: 500.0, strength: 0.5, lead_myr: 0.0 },
+            Action { kind: "carry".into(), size_km: 0.0, strength: 0.0, lead_myr: 0.0 },
+            Action { kind: "ignite".into(), size_km: 500.0, strength: 1.0, lead_myr: 0.0 },
+        ];
+        for a in &actions {
+            assert!(costs.get::<Function>(a.kind.as_str()).is_ok(), "rules.cost.{} must be defined", a.kind);
+            let res = r.cost(a, &lush);
+            match res {
+                CostResult::Allowed(c) => assert!(c > 0.0 && c.is_finite(), "{}: cost {c}", a.kind),
+                CostResult::Forbidden(why) => panic!("{} unexpectedly forbidden on lush world: {why:?}", a.kind),
+            }
+        }
+        let ignite = &actions[8];
+        let denied = r.cost(ignite, &World { o2_bar: 0.05, ..lush });
+        assert!(matches!(denied, CostResult::Forbidden(Some(ref s)) if !s.is_empty()), "expected reason, got {denied:?}");
+        assert_eq!(r.runtime_error(), None);
+    }
+
+    #[test]
+    fn shipped_pace_covers_eras_and_modes() {
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        let lifeless = World::default();
+        let early = World { biomass: 0.2, alive: 5.0, ..Default::default() };
+        let modern = World {
+            biomass: 1.0,
+            alive: 200.0,
+            oxygenic_share: 0.5,
+            multicellular_share: 0.5,
+            land_share: 0.4,
+            flight_share: 0.05,
+            tool_user_share: 0.05,
+            ..Default::default()
+        };
+        let (gl, ge, gm) = (r.pace(&lifeless, "gameplay"), r.pace(&early, "gameplay"), r.pace(&modern, "gameplay"));
+        let (sl, se, sm) = (r.pace(&lifeless, "snowglobe"), r.pace(&early, "snowglobe"), r.pace(&modern, "snowglobe"));
+        assert!((gl - 4.0).abs() < 1e-9, "lifeless gameplay pace {gl}");
+        assert!((ge - 2.0).abs() < 1e-9, "early gameplay pace {ge}");
+        let expected_modern = 2.0 * 0.5 * 0.5 * 0.5 * 0.7 * 0.3;
+        assert!((gm - expected_modern).abs() < 1e-9, "modern gameplay pace {gm} vs {expected_modern}");
+        assert!(gl > ge && ge > gm && gm > 0.01);
+        assert!(sl > se && se > sm && sm > 0.01);
+        assert!(sl > gl && se > ge && sm > gm, "snowglobe should run brisker than gameplay");
+        assert_eq!(r.runtime_error(), None);
+    }
+
+    #[test]
+    fn shipped_shower_is_deterministic_and_valid() {
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        assert!(r.rules().unwrap().get::<Function>("shower").is_ok(), "rules.shower must be defined");
+        let w = World::default();
+        for seed in 0..20u64 {
+            let drops = r.shower(&w, seed);
+            let again = r.shower(&w, seed);
+            assert_eq!(drops, again, "seed {seed}: rules.shower must be deterministic");
+            assert!((7..=10).contains(&drops.len()), "seed {seed}: {} drops", drops.len());
+            for d in &drops {
+                assert!(d.offset_s >= 0.0 && d.offset_s < 4.0, "offset_s {}", d.offset_s);
+                assert!((0.0..=1.0).contains(&d.spread_frac), "spread_frac {}", d.spread_frac);
+                assert!((0.0..=std::f32::consts::TAU + 1e-5).contains(&d.angle_rad), "angle_rad {}", d.angle_rad);
+                assert!((4.0..=18.0).contains(&d.diameter_km), "diameter_km {}", d.diameter_km);
+            }
+        }
+        assert_eq!(r.runtime_error(), None);
+    }
+
+    #[test]
+    fn shipped_world_traits_respect_generated_price() {
+        use sim::traits::{LifeContext, TraitName, TraitRow, WorldAtBirth, authored, capabilities, check_generated, resolve};
+        let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+        assert_eq!(r.error, None);
+        for price in [0.05, 0.15, 0.35, 0.60] {
+            for seed in 0..8u64 {
+                let ctx = LifeContext {
+                    seed,
+                    count: 16,
+                    generated_price: price,
+                    world: WorldAtBirth { temperature_c: 14.0, o2_bar: 0.21, co2_ppm: 280.0, land: 0.3, biosphere: "modern".into() },
+                    traits: authored().iter().map(TraitName::of).collect(),
+                    capabilities: capabilities().to_vec(),
+                };
+                let rows: Vec<TraitRow> = r.generate("traits", &ctx, seed).unwrap().unwrap();
+                let mut known: Vec<String> = ctx.traits.iter().map(|t| t.slug.clone()).collect();
+                for row in &rows {
+                    known.push(row.slug.clone());
+                    let names: Vec<&str> = known.iter().map(|s| s.as_str()).collect();
+                    let mut spec = resolve(row, &names).unwrap_or_else(|e| panic!("price {price} seed {seed}: {e}"));
+                    let note = check_generated(&mut spec, price).unwrap_or_else(|e| panic!("price {price} seed {seed}: {e}"));
+                    assert_eq!(note, None, "price {price} seed {seed}: unexpected repricing for {}", row.slug);
+                }
+            }
+        }
+    }
 }
