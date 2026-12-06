@@ -255,7 +255,30 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
         ground: std::mem::take(&mut frame.ground_cells),
         fire: std::mem::take(&mut frame.fire_cells),
     };
+    // Pack compact per-cell audio cues (4 bytes/cell) on the prep thread so
+    // the render thread reads live forest, rain, ice and volcanic glow with
+    // zero extra work on the main thread.
+    frame.audio_cells = pack_audio_cells(above.len(), glow_env, &extras);
     let amp = crate::render::shore::cell_noise_amp(topo, &above);
     let cells = pack_cells(&above, &grad, &linear, glow_env, &amp, &extras);
     Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea, terrain_colors }
+}
+
+/// Quantize per-cell surface cues for the procedural audio engine:
+/// `[forest_canopy, precip_norm (0..5 m/yr), ice_cover, volcanic_glow]`.
+fn pack_audio_cells(n: usize, glow: &[f32], x: &CellExtras) -> Vec<[u8; 4]> {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    (0..n)
+        .map(|i| {
+            let life = x.life.get(i).copied().unwrap_or([0.0; 4]);
+            let forest = life[1].max(life[0] * 0.35);
+            let climate = x.climate.get(i).copied().unwrap_or([0.0, 0.0, 0.0, 14.0]);
+            let precip = climate[2] / 5.0;
+            let freeze = ((2.0 - climate[3]) / 10.0).clamp(0.0, 1.0);
+            let coast_ice = x.coast.get(i).map_or(0.0, |c| c[3]);
+            let ice = freeze.max(coast_ice);
+            let vol = glow.get(i).copied().unwrap_or(0.0);
+            [q(forest), q(precip), q(ice), q(vol)]
+        })
+        .collect()
 }

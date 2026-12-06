@@ -39,7 +39,7 @@ actions! {
     LayerTerrain = "layer_terrain", LayerPrecipitation = "layer_precipitation", LayerTemperature = "layer_temperature",
     LayerPlates = "layer_plates", LayerFertility = "layer_fertility", LayerLife = "layer_life", LayerCoast = "layer_coast",
     Map = "map", ReliefDown = "relief_down", ReliefUp = "relief_up", DayNight = "day_night", Flow = "flow",
-    Animals = "animals", Fullscreen = "fullscreen",
+    Animals = "animals", Fullscreen = "fullscreen", Mute = "mute",
     Impact = "impact", Shower = "shower", Raise = "raise", Plume = "plume", Cull = "cull", Ignite = "ignite",
     Carry = "carry", BrushSmaller = "brush_smaller", BrushLarger = "brush_larger", NextTool = "next_tool",
     KnobRotation = "knob_rotation", KnobCo2 = "knob_co2", KnobObliquity = "knob_obliquity", KnobSolar = "knob_solar",

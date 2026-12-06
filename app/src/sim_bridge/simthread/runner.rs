@@ -388,6 +388,9 @@ impl SimLoopState {
                 crate::input::keys::knob_nudges().iter().map(|k| (k.knob, world.params.knob(k.knob).unwrap_or(f64::NAN))).collect()
             },
             impacts: world.impacts.len(),
+            last_impact: world.impacts.last().map(|imp| {
+                ([imp.pos[0] as f32, imp.pos[1] as f32, imp.pos[2] as f32], imp.diameter_km as f32, imp.comet)
+            }),
             comet_water_m: world.delivered_water_m3 / world.area_m2.iter().sum::<f64>(),
             pressure_bar: world.params.climate.surface_pressure_bar(),
             dust_g_m2: world.climate_grid.climate.dust_column_g_m2,
@@ -408,6 +411,7 @@ impl SimLoopState {
                 fire
             },
             climate_cells: sim::render::climate_cells(world),
+            audio_cells: Vec::new(),
             ground_cells: ground.iter().map(sim::ground::ground_words).collect(),
             fauna: sim::render::fauna(world),
             rivers: sim::render::rivers(world),
