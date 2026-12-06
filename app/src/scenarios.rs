@@ -33,13 +33,12 @@
 
 use std::time::Instant;
 
-use bevy::input::ButtonState;
-use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::events::PointerClick;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 use crate::simthread::{Command, Link, Start, repo_dir};
+use crate::text_input::{TextFilter, TextInput, focus_only};
 use crate::windows::{Dock, Win, title_bar};
 
 /// Longest name and description the form takes, characters.
@@ -54,7 +53,7 @@ impl Plugin for ScenarioMenuPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Files::from_env())
             .add_systems(Startup, spawn.after(crate::ui::spawn_ui))
-            .add_systems(PreUpdate, (form_keys, menu_keys).chain().after(bevy::input::InputSystems).before(crate::search::search_keys))
+            .add_systems(PreUpdate, menu_keys.after(crate::text_input::drive_text_inputs).after(crate::menus::MenuClose))
             .add_systems(Update, (show, fill_menu, update_form, update_confirm, hover_colours));
     }
 }
@@ -76,7 +75,7 @@ impl Files {
         let mut f = Files::default();
         match crate::util::config::AppConfig::get().menu_name() {
             Some("scenarios") => open_menu(&mut f, true),
-            Some("save") => f.form = Some(Form::default()),
+            Some("save") => f.form = Some(Form::open(None)),
             Some("discard") => f.confirm = Some(Discard::Restart(true)),
             _ => {}
         }
@@ -86,12 +85,16 @@ impl Files {
 
 #[derive(Default)]
 struct Form {
-    name: String,
-    description: String,
-    /// Typing into the description (else the name).
-    on_description: bool,
     /// Run after saving ("Save first").
     then: Option<Discard>,
+    /// Newly opened: reset and focus the name field on the next update.
+    fresh: bool,
+}
+
+impl Form {
+    fn open(then: Option<Discard>) -> Self {
+        Self { then, fresh: true }
+    }
 }
 
 /// An action that replaces the running world.
@@ -150,27 +153,11 @@ struct ConfirmText;
 #[derive(Component)]
 struct Choice;
 
-fn font(fonts: &crate::ui::UiFonts, size: f32, bold: bool) -> TextFont {
-    let f = if bold { &fonts.bold } else { &fonts.regular };
-    TextFont { font: f.clone().into(), font_size: FontSize::Px(size), ..default() }
-}
-
 fn panel(width: f32) -> (Node, BackgroundColor, BorderColor) {
-    use crate::ui::{line, panel_bg};
-    (
-        Node {
-            width: Val::Px(width),
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-            row_gap: Val::Px(6.0),
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-            display: Display::None,
-            ..default()
-        },
-        BackgroundColor(panel_bg()),
-        BorderColor::all(line()),
-    )
+    let (mut node, bg, border) = crate::widgets::panel_bundle((width > 0.0).then_some(Val::Px(width)));
+    node.row_gap = Val::Px(6.0);
+    node.display = Display::None;
+    (node, bg, border)
 }
 
 fn row() -> Node {
@@ -198,7 +185,14 @@ fn button<'a>(p: &'a mut ChildSpawnerCommands, label: &str, f: TextFont) -> Enti
 }
 
 /// A text box for the form.
-fn text_box(p: &mut ChildSpawnerCommands, marker: impl Component, f: TextFont, height: f32, description: bool) {
+fn text_box<M: Component>(
+    p: &mut ChildSpawnerCommands,
+    marker: M,
+    f: TextFont,
+    height: f32,
+    filter: TextFilter,
+    max_len: usize,
+) {
     use crate::ui::{fg, line};
     p.spawn((
         Hovered::default(),
@@ -213,12 +207,12 @@ fn text_box(p: &mut ChildSpawnerCommands, marker: impl Component, f: TextFont, h
         BorderColor::all(line()),
     ))
     .with_children(|b| {
-        b.spawn((marker, Text::new(""), f, TextColor(fg())));
+        b.spawn((marker, TextInput::new(filter, Some(max_len)), Text::new(""), f, TextColor(fg())));
     })
-    .observe(move |mut ev: On<PointerClick>, mut files: ResMut<Files>| {
+    .observe(|mut ev: On<PointerClick>, mut inputs: Query<(Entity, &mut TextInput)>, target: Query<Entity, With<M>>| {
         ev.propagate(false);
-        if let Some(form) = &mut files.form {
-            form.on_description = description;
+        if let Ok(e) = target.single() {
+            focus_only(&mut inputs, e);
         }
     });
 }
@@ -239,11 +233,10 @@ fn open_menu(files: &mut Files, on: bool) {
 
 fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     use crate::ui::{bright, dim};
-    let (title, body, small) = (font(&fonts, 12.0, true), font(&fonts, 13.0, false), font(&fonts, 12.0, false));
+    let (title, body, small) = (fonts.bold(12.0), fonts.regular(13.0), fonts.regular(12.0));
 
     // The two buttons.
     let (mut node, bg, border) = panel(0.0);
-    node.width = Val::Auto;
     node.display = Display::Flex;
     node.flex_direction = FlexDirection::Row;
     node.column_gap = Val::Px(6.0);
@@ -256,7 +249,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
         button(p, "Save scenario…", body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
             ev.propagate(false);
             open_menu(&mut files, false);
-            files.form = Some(Form::default());
+            files.form = Some(Form::open(None));
         });
         button(p, &format!("Scenarios… ({})", crate::keys::key_label(crate::keys::Action::Scenarios)), body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
             ev.propagate(false);
@@ -295,7 +288,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
             button(r, "Save first…", body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
                 ev.propagate(false);
                 let then = files.confirm.take();
-                files.form = Some(Form { then, ..default() });
+                files.form = Some(Form::open(then));
             });
             button(r, "Discard", body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>, link: Res<Link>| {
                 ev.propagate(false);
@@ -314,9 +307,9 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     commands.spawn((FormWin, Win::new("save-scenario", Dock::Centre, 2).toggled_by(crate::keys::Action::Close), panel(520.0))).with_children(|p| {
         title_bar(p, "SAVE SCENARIO", title.clone(), bright());
         p.spawn((Text::new("Name"), small.clone(), TextColor(dim())));
-        text_box(p, NameBox, body.clone(), 18.0, false);
+        text_box(p, NameBox, body.clone(), 18.0, TextFilter::Filename, NAME_MAX);
         p.spawn((Text::new("Description (a line or two: what it is, what to try)"), small.clone(), TextColor(dim())));
-        text_box(p, DescriptionBox, body.clone(), 54.0, true);
+        text_box(p, DescriptionBox, body.clone(), 54.0, TextFilter::Any, DESCRIPTION_MAX);
         p.spawn((
             Text::new("Saved to scenarios/: exact on this build, editable maps for later ones.  Tab: next field   Enter: save   Esc: cancel"),
             small.clone(),
@@ -324,9 +317,15 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
         ));
         p.spawn(row()).with_children(|r| {
             button(r, "Save", body.clone()).insert(SaveButton).observe(
-                |mut ev: On<PointerClick>, mut files: ResMut<Files>, link: Res<Link>| {
+                |mut ev: On<PointerClick>,
+                 mut files: ResMut<Files>,
+                 link: Res<Link>,
+                 name_q: Query<&TextInput, (With<NameBox>, Without<DescriptionBox>)>,
+                 desc_q: Query<&TextInput, (With<DescriptionBox>, Without<NameBox>)>| {
                     ev.propagate(false);
-                    submit(&mut files, &link);
+                    if let (Ok(name), Ok(desc)) = (name_q.single(), desc_q.single()) {
+                        submit(&mut files, &link, &name.text, &desc.text);
+                    }
                 },
             );
             button(r, "Cancel", body.clone()).observe(|mut ev: On<PointerClick>, mut files: ResMut<Files>| {
@@ -338,53 +337,18 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
 }
 
 /// Save if the form has a name, then run what was waiting for it.
-fn submit(files: &mut Files, link: &Link) {
-    let Some(form) = &files.form else { return };
-    if form.name.trim().is_empty() {
-        return;
+/// Returns `true` when the form was submitted and closed.
+fn submit(files: &mut Files, link: &Link, name: &str, description: &str) -> bool {
+    let Some(form) = &files.form else { return false };
+    if name.trim().is_empty() {
+        return false;
     }
-    let _ = link.tx.send(Command::SaveScenario(form.name.trim().to_string(), form.description.trim().to_string()));
+    let _ = link.tx.send(Command::SaveScenario(name.trim().to_string(), description.trim().to_string()));
     if let Some(d) = form.then.clone() {
         let _ = link.tx.send(d.command());
     }
     files.form = None;
-}
-
-/// Typing into the form. Runs before everything else reads the keyboard
-/// and swallows every key while the form is open.
-fn form_keys(mut typed: ResMut<Messages<KeyboardInput>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut files: ResMut<Files>, link: Res<Link>) {
-    if files.form.is_none() {
-        return;
-    }
-    let mut enter = false;
-    for ev in typed.drain() {
-        if ev.state != ButtonState::Pressed {
-            continue;
-        }
-        let Some(form) = &mut files.form else { break };
-        let (text, max) = if form.on_description { (&mut form.description, DESCRIPTION_MAX) } else { (&mut form.name, NAME_MAX) };
-        match &ev.logical_key {
-            Key::Character(c) => {
-                for ch in c.chars().filter(|c| !c.is_control()) {
-                    if text.chars().count() < max {
-                        text.push(ch);
-                    }
-                }
-            }
-            Key::Space if text.chars().count() < max => text.push(' '),
-            Key::Backspace => {
-                text.pop();
-            }
-            Key::Tab => form.on_description = !form.on_description,
-            Key::Enter => enter = true,
-            Key::Escape => files.form = None,
-            _ => {}
-        }
-    }
-    if enter {
-        submit(&mut files, &link);
-    }
-    keys.reset_all();
+    true
 }
 
 /// F3 opens and closes the menu; Esc closes the confirm, then the menu;
@@ -399,7 +363,7 @@ fn menu_keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut files: ResMut<Files>, l
     // Menu-bar items (no keys: they discard the world, or open the form).
     if just(A::SaveScenario, &keys) {
         open_menu(&mut files, false);
-        files.form = Some(Form::default());
+        files.form = Some(Form::open(None));
     }
     if just(A::Restart, &keys) {
         ask(&mut files, Discard::Restart(false));
@@ -540,14 +504,14 @@ fn fill_menu(mut commands: Commands, mut files: ResMut<Files>, fonts: Res<crate:
     commands.entity(list).despawn_related::<Children>();
     commands.entity(list).with_children(|l| {
         if all.is_empty() {
-            l.spawn((Text::new("Nothing in scenarios/ or saves/ yet."), font(&fonts, 13.0, false), TextColor(dim())));
+            l.spawn((Text::new("Nothing in scenarios/ or saves/ yet."), fonts.regular(13.0), TextColor(dim())));
         }
         let mut heading = "";
         for e in all {
             let h = if matches!(e.start, Some(Start::Load(_))) { "SAVES" } else { "SCENARIOS" };
             if h != heading {
                 heading = h;
-                l.spawn((Text::new(h), font(&fonts, 12.0, true), TextColor(dim())));
+                l.spawn((Text::new(h), fonts.bold(12.0), TextColor(dim())));
             }
             let usable = e.start.is_some();
             let mut line = l.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(1.0), ..default() }, Hovered::default()));
@@ -555,10 +519,10 @@ fn fill_menu(mut commands: Commands, mut files: ResMut<Files>, fonts: Res<crate:
                 line.insert(Choice);
             }
             line.with_children(|r| {
-                r.spawn((Text::new(e.name.clone()), font(&fonts, 13.0, true), TextColor(if usable { fg() } else { dim() })));
-                r.spawn((Text::new(e.facts.clone()), font(&fonts, 12.0, false), TextColor(if usable { dim() } else { err() })));
+                r.spawn((Text::new(e.name.clone()), fonts.bold(13.0), TextColor(if usable { fg() } else { dim() })));
+                r.spawn((Text::new(e.facts.clone()), fonts.regular(12.0), TextColor(if usable { dim() } else { err() })));
                 if !e.description.is_empty() {
-                    r.spawn((Text::new(e.description.clone()), font(&fonts, 12.0, false), TextColor(dim())));
+                    r.spawn((Text::new(e.description.clone()), fonts.regular(12.0), TextColor(dim())));
                 }
             });
             if let Some(start) = e.start {
@@ -573,29 +537,77 @@ fn fill_menu(mut commands: Commands, mut files: ResMut<Files>, fonts: Res<crate:
 }
 
 /// The form's text, with a caret in the field being typed into; Save is
-/// dim until there is a name.
-#[allow(clippy::type_complexity)]
+/// dim until there is a name. Also handles Tab / Enter / Esc from [`TextInput`].
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update_form(
-    files: Res<Files>,
-    mut name: Query<&mut Text, (With<NameBox>, Without<DescriptionBox>)>,
-    mut description: Query<&mut Text, (With<DescriptionBox>, Without<NameBox>)>,
+    mut files: ResMut<Files>,
+    link: Res<Link>,
+    mut inputs: Query<(Entity, &mut TextInput)>,
+    mut name: Query<(Entity, &mut Text), (With<NameBox>, Without<DescriptionBox>)>,
+    mut description: Query<(Entity, &mut Text), (With<DescriptionBox>, Without<NameBox>)>,
     save: Query<&Children, With<SaveButton>>,
     mut colours: Query<&mut TextColor>,
 ) {
-    let Some(form) = &files.form else { return };
-    let caret = |s: &str, on: bool| if on { format!("{s}▏") } else { s.to_string() };
-    let want = (caret(&form.name, !form.on_description), caret(&form.description, form.on_description));
-    if let Ok(mut t) = name.single_mut()
-        && t.0 != want.0
-    {
-        t.0 = want.0;
+    let (Ok((name_e, mut name_text)), Ok((desc_e, mut desc_text))) = (name.single_mut(), description.single_mut()) else {
+        return;
+    };
+    let Some(form) = &mut files.form else {
+        for (e, mut inp) in &mut inputs {
+            if (e == name_e || e == desc_e) && inp.focused {
+                inp.blur();
+            }
+        }
+        return;
+    };
+    if form.fresh {
+        form.fresh = false;
+        if let Ok((_, mut inp)) = inputs.get_mut(name_e) {
+            inp.clear();
+        }
+        if let Ok((_, mut inp)) = inputs.get_mut(desc_e) {
+            inp.clear();
+        }
+        focus_only(&mut inputs, name_e);
     }
-    if let Ok(mut t) = description.single_mut()
-        && t.0 != want.1
-    {
-        t.0 = want.1;
+    let (n_cancel, n_submit, n_tab) = inputs.get(name_e).map_or((false, false, false), |(_, i)| (i.cancelled, i.submitted, i.tabbed));
+    let (d_cancel, d_submit, d_tab) = inputs.get(desc_e).map_or((false, false, false), |(_, i)| (i.cancelled, i.submitted, i.tabbed));
+    if n_cancel || d_cancel {
+        files.form = None;
+        for e in [name_e, desc_e] {
+            if let Ok((_, mut inp)) = inputs.get_mut(e) {
+                inp.blur();
+            }
+        }
+        return;
     }
-    let ready = !form.name.trim().is_empty();
+    if n_tab {
+        focus_only(&mut inputs, desc_e);
+    } else if d_tab {
+        focus_only(&mut inputs, name_e);
+    }
+    if n_submit || d_submit {
+        let name_val = inputs.get(name_e).map_or_else(|_| String::new(), |(_, i)| i.text.clone());
+        let desc_val = inputs.get(desc_e).map_or_else(|_| String::new(), |(_, i)| i.text.clone());
+        if submit(&mut files, &link, &name_val, &desc_val) {
+            for e in [name_e, desc_e] {
+                if let Ok((_, mut inp)) = inputs.get_mut(e) {
+                    inp.blur();
+                }
+            }
+            return;
+        }
+        focus_only(&mut inputs, name_e);
+    }
+    let (want_name, want_desc, ready) = match (inputs.get(name_e), inputs.get(desc_e)) {
+        (Ok((_, n)), Ok((_, d))) => (n.with_caret("▏"), d.with_caret("▏"), !n.text.trim().is_empty()),
+        _ => return,
+    };
+    if name_text.0 != want_name {
+        name_text.0 = want_name;
+    }
+    if desc_text.0 != want_desc {
+        desc_text.0 = want_desc;
+    }
     for children in &save {
         for c in children.iter() {
             if let Ok(mut tc) = colours.get_mut(c) {

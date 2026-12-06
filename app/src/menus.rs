@@ -140,6 +140,10 @@ struct MenuTitle(usize);
 #[derive(Component)]
 struct Dropdown(usize);
 
+/// System set for [`menu_close`] so other `PreUpdate` Esc handlers can run after it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct MenuClose;
+
 pub(crate) struct MenuBarPlugin;
 
 impl Plugin for MenuBarPlugin {
@@ -147,18 +151,14 @@ impl Plugin for MenuBarPlugin {
         app.insert_resource(OpenMenu::from_env())
             .add_systems(Startup, spawn.after(crate::ui::spawn_ui))
             .add_systems(First, crate::keys::advance_presses)
-            .add_systems(PreUpdate, menu_close.after(bevy::input::InputSystems).before(crate::search::search_keys))
+            .add_systems(PreUpdate, menu_close.in_set(MenuClose).after(crate::text_input::drive_text_inputs))
             .add_systems(Update, ((window_list, switch_on_hover, show).chain(), time_buttons));
     }
 }
 
-fn font(fonts: &crate::ui::UiFonts, size: f32) -> TextFont {
-    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(size), ..default() }
-}
-
 fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     use crate::ui::{dim, fg, line, panel_bg};
-    let f = font(&fonts, 13.0);
+    let f = fonts.regular(13.0);
     let mut bar = commands.spawn((
         Win::new("menubar", Dock::Top, 0),
         Node {
@@ -172,8 +172,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
             border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
             ..default()
         },
-        BackgroundColor(panel_bg()),
-        BorderColor::all(line()),
+        crate::widgets::panel_colors(),
     ));
     crate::windows::handle(&mut bar);
     bar.with_children(|p| {
@@ -316,7 +315,7 @@ fn window_list(
             return;
         }
         entries.sort_by_key(|x| x.2);
-        let f = font(&fonts, 13.0);
+        let f = fonts.regular(13.0);
         commands.entity(list).with_children(|d| {
             for (e, name, _) in entries {
                 d.spawn((

@@ -146,7 +146,7 @@ pub(crate) struct Inspecting(pub(crate) Option<Vec3>);
 /// The panel is a window in the right column under LIFE, in place of
 /// EVENTS while open (`ui::update_ui` hides those).
 pub(crate) fn spawn_inspect_panel(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
-    use crate::ui::{bright, fg, line, panel_bg};
+    use crate::ui::{bright, fg};
     commands
         .spawn((
             InspectPanel,
@@ -154,37 +154,25 @@ pub(crate) fn spawn_inspect_panel(mut commands: Commands, fonts: Res<crate::ui::
             Node { width: Val::Px(420.0), display: Display::None, ..default() },
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    width: Val::Percent(100.0),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                    row_gap: Val::Px(4.0),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-                    ..default()
-                },
-                BackgroundColor(panel_bg()),
-                BorderColor::all(line()),
-            ))
+            root.spawn(crate::widgets::panel_bundle(Some(Val::Percent(100.0))))
             .with_children(|p| {
                 crate::windows::title_bar(
                     p,
                     "PLACE   (Esc closes)",
-                    TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                    fonts.bold(12.0),
                     bright(),
                 );
                 p.spawn((
                     InspectText,
                     Text::new(""),
-                    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                    fonts.regular(13.0),
                     TextColor(fg()),
                 ));
                 p.spawn((SpeciesList, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }));
                 p.spawn((
                     InspectTail,
                     Text::new(""),
-                    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                    fonts.regular(12.0),
                     TextColor(crate::ui::dim()),
                 ));
             });
@@ -281,7 +269,7 @@ pub(crate) fn update_inspect_panel(
                     .with_children(|b| {
                         b.spawn((
                             Text::new(line.clone()),
-                            TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                            fonts.regular(13.0),
                             TextColor(crate::ui::fg()),
                         ));
                     })

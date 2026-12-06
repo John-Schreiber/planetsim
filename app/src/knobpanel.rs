@@ -19,8 +19,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bevy::input::ButtonState;
-use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerDragStart};
 use bevy::picking::hover::Hovered;
 use bevy::picking::pointer::PointerButton;
@@ -29,6 +27,7 @@ use sim::knobs::{Category, Knob};
 
 use crate::keys::{Action, Nudge};
 use crate::simthread::{Command, Link};
+use crate::text_input::{TextFilter, TextInput, focus_only};
 
 /// Pixels of drag per nudge step.
 const DRAG_PX: f32 = 24.0;
@@ -42,12 +41,15 @@ pub(crate) fn want_all() -> bool {
     WANT_ALL.load(Ordering::Relaxed)
 }
 
-/// The value being typed, if any.
+/// The value being typed, if any (buffer lives in [`KnobEditInput`]'s [`TextInput`]).
 #[derive(Resource, Default)]
 struct Editing {
     knob: Option<&'static str>,
-    text: String,
 }
+
+/// Entity carrying the shared [`TextInput`] for typing a knob value.
+#[derive(Component)]
+struct KnobEditInput;
 
 /// The value being dragged: its knob, where it started, where it is now
 /// (shown until the next frame from the sim says so), and whether the
@@ -90,8 +92,7 @@ impl Plugin for KnobPanelPlugin {
             .init_resource::<Dragging>()
             .init_resource::<OpenGroups>()
             .add_systems(Startup, (fill, open_from_env).after(crate::ui::spawn_ui))
-            .add_systems(PreUpdate, type_value.after(bevy::input::InputSystems).before(crate::search::search_keys))
-            .add_systems(Update, (show_values, hover, show_groups));
+            .add_systems(Update, ((handle_edit, show_values).chain(), hover, show_groups));
     }
 }
 
@@ -147,23 +148,52 @@ fn value_cell(p: &mut ChildSpawnerCommands, key: &'static str, group: Option<u8>
     .with_children(|v| {
         v.spawn((Value(key, group), Text::new(""), f.clone(), TextColor(fg())));
     })
-    .observe(move |mut ev: On<PointerClick>, mut edit: ResMut<Editing>, drag: Res<Dragging>, latest: Res<crate::ui::Latest>| {
-        ev.propagate(false);
-        if drag.moved {
-            return;
-        }
-        edit.knob = Some(key);
-        edit.text = latest.0.as_ref().and_then(|f| f.knobs.iter().find(|(k, _)| *k == key)).map(|(_, v)| shown(key, *v)).unwrap_or_default();
-    })
-    .observe(move |mut ev: On<PointerDragStart>, mut drag: ResMut<Dragging>, mut edit: ResMut<Editing>, latest: Res<crate::ui::Latest>| {
-        if ev.button != PointerButton::Primary {
-            return;
-        }
-        ev.propagate(false);
-        let Some(v) = latest.0.as_ref().and_then(|f| f.knobs.iter().find(|(k, _)| *k == key)).map(|x| x.1) else { return };
-        edit.knob = None;
-        *drag = Dragging { knob: Some(key), start: v, now: v, moved: false };
-    })
+    .observe(
+        move |mut ev: On<PointerClick>,
+              mut edit: ResMut<Editing>,
+              drag: Res<Dragging>,
+              latest: Res<crate::ui::Latest>,
+              mut inputs: Query<(Entity, &mut TextInput)>,
+              edit_ent: Query<Entity, With<KnobEditInput>>| {
+            ev.propagate(false);
+            if drag.moved {
+                return;
+            }
+            edit.knob = Some(key);
+            let initial = latest
+                .0
+                .as_ref()
+                .and_then(|f| f.knobs.iter().find(|(k, _)| *k == key))
+                .map(|(_, v)| shown(key, *v))
+                .unwrap_or_default();
+            if let Ok(e) = edit_ent.single() {
+                if let Ok((_, mut inp)) = inputs.get_mut(e) {
+                    inp.set_text(initial);
+                }
+                focus_only(&mut inputs, e);
+            }
+        },
+    )
+    .observe(
+        move |mut ev: On<PointerDragStart>,
+              mut drag: ResMut<Dragging>,
+              mut edit: ResMut<Editing>,
+              latest: Res<crate::ui::Latest>,
+              mut input: Query<&mut TextInput, With<KnobEditInput>>| {
+            if ev.button != PointerButton::Primary {
+                return;
+            }
+            ev.propagate(false);
+            let Some(v) = latest.0.as_ref().and_then(|f| f.knobs.iter().find(|(k, _)| *k == key)).map(|x| x.1) else {
+                return;
+            };
+            edit.knob = None;
+            if let Ok(mut inp) = input.single_mut() {
+                inp.blur();
+            }
+            *drag = Dragging { knob: Some(key), start: v, now: v, moved: false };
+        },
+    )
     .observe(move |mut ev: On<PointerDrag>, mut drag: ResMut<Dragging>, keys: Res<ButtonInput<KeyCode>>, link: Res<Link>| {
         if ev.button != PointerButton::Primary || drag.knob != Some(key) {
             return;
@@ -190,9 +220,10 @@ fn value_cell(p: &mut ChildSpawnerCommands, key: &'static str, group: Option<u8>
 
 fn fill(mut commands: Commands, fonts: Res<crate::ui::UiFonts>, panel: Query<Entity, With<crate::ui::KnobsBody>>) {
     use crate::ui::{dim, fg, line};
+    commands.spawn((KnobEditInput, TextInput::new(TextFilter::Any, Some(64))));
     let Ok(body) = panel.single() else { return };
-    let f = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() };
-    let small = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() };
+    let f = fonts.regular(13.0);
+    let small = fonts.regular(12.0);
     let button = |p: &mut ChildSpawnerCommands, label: &str, action: Action, shift: bool, f: &TextFont| {
         p.spawn((
             Nudger,
@@ -336,25 +367,31 @@ fn three_digits(v: f64) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_values(
     edit: Res<Editing>,
     drag: Res<Dragging>,
     open: Res<OpenGroups>,
     ui: Res<crate::ui::UiState>,
     latest: Res<crate::ui::Latest>,
+    input: Query<&TextInput, With<KnobEditInput>>,
+    input_changed: Query<(), (With<KnobEditInput>, Changed<TextInput>)>,
     mut values: Query<(&Value, &mut Text, &mut TextColor)>,
 ) {
-    if !ui.knobs || !(latest.is_changed() || edit.is_changed() || drag.is_changed() || open.is_changed() || ui.is_changed()) {
+    if !ui.knobs
+        || !(latest.is_changed() || edit.is_changed() || drag.is_changed() || open.is_changed() || ui.is_changed() || !input_changed.is_empty())
+    {
         return;
     }
     let Some(f) = &latest.0 else { return };
+    let editing_text = input.single().ok().map(|i| i.with_caret("_"));
     let now: HashMap<&str, f64> = f.knobs.iter().map(|(k, v)| (*k, *v)).collect();
     for (v, mut text, mut colour) in &mut values {
         if v.1.is_some_and(|g| !open.0.contains(&g)) {
             continue;
         }
         let (want, c) = if edit.knob == Some(v.0) {
-            (format!("{}_", edit.text), crate::ui::bright())
+            (editing_text.clone().unwrap_or_default(), crate::ui::bright())
         } else if drag.knob == Some(v.0) {
             (shown(v.0, drag.now), crate::ui::bright())
         } else {
@@ -378,42 +415,35 @@ fn hover(mut buttons: Query<(&Hovered, &mut BackgroundColor), With<Nudger>>) {
     }
 }
 
-/// Typing into a value: Enter sends it to the sim thread, Esc cancels, a
-/// click elsewhere cancels. Swallows the keys while typing.
-fn type_value(
-    mut typed: ResMut<Messages<KeyboardInput>>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+/// Commit or cancel a knob edit driven by [`TextInput`]. A click outside the
+/// value cells also cancels editing.
+fn handle_edit(
     buttons: Res<ButtonInput<MouseButton>>,
     values: Query<&Hovered, With<ValueCell>>,
     mut edit: ResMut<Editing>,
+    mut input: Query<&mut TextInput, With<KnobEditInput>>,
     link: Res<Link>,
 ) {
-    let Some(knob) = edit.knob else { return };
+    let Ok(mut inp) = input.single_mut() else { return };
+    let Some(knob) = edit.knob else {
+        if inp.focused {
+            inp.blur();
+        }
+        return;
+    };
     if buttons.get_just_pressed().next().is_some() && !values.iter().any(|h| h.get()) {
+        edit.knob = None;
+        inp.blur();
+        return;
+    }
+    if inp.cancelled {
         edit.knob = None;
         return;
     }
-    let mut send = false;
-    for ev in typed.drain() {
-        if ev.state != ButtonState::Pressed {
-            continue;
-        }
-        match &ev.logical_key {
-            Key::Character(c) => edit.text.extend(c.chars().filter(|c| !c.is_control())),
-            Key::Space => edit.text.push(' '),
-            Key::Backspace => {
-                edit.text.pop();
-            }
-            Key::Enter => send = true,
-            Key::Escape => edit.knob = None,
-            _ => {}
-        }
-    }
-    if send {
-        let _ = link.tx.send(Command::KnobText(knob, std::mem::take(&mut edit.text)));
+    if inp.submitted {
+        let _ = link.tx.send(Command::KnobText(knob, std::mem::take(&mut inp.text)));
         edit.knob = None;
     }
-    keys.reset_all();
 }
 
 #[cfg(test)]

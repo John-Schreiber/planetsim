@@ -62,8 +62,7 @@ fn ladder_y(altitude: f32) -> f32 {
 }
 
 pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
-    use crate::ui::{bright, dim, fg, line, panel_bg};
-    let small = |size: f32| TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(size), ..default() };
+    use crate::ui::{bright, dim, fg};
     let mut legend = commands.spawn(({
         let (dock, order) = crate::windows::telemetry(2, (crate::windows::Dock::Bottom, 1));
         crate::windows::Win::new("legend", dock, order).listed("legend")
@@ -71,19 +70,10 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
     crate::windows::handle(&mut legend);
     legend
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    max_width: Val::Px(640.0),
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                    row_gap: Val::Px(4.0),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-                    ..default()
-                },
-                BackgroundColor(panel_bg()),
-                BorderColor::all(line()),
-            ))
+            let (mut node, bg, border) = crate::widgets::panel_bundle(None);
+            node.max_width = Val::Px(640.0);
+            node.padding = UiRect::axes(Val::Px(10.0), Val::Px(6.0));
+            root.spawn((node, bg, border))
             .with_children(|p| {
                 // Its title row is a title bar, so the legend can roll up
                 // when there's no room for it (the telemetry strip on a
@@ -93,13 +83,13 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
                     t.spawn((
                         LegendTitle,
                         Text::new(""),
-                        TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                        fonts.bold(12.0),
                         TextColor(bright()),
                     ));
                 });
                 crate::windows::handle(&mut title);
                 p.spawn((LegendRow, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }));
-                p.spawn((LegendNote, Text::new(""), small(11.0), TextColor(dim())));
+                p.spawn((LegendNote, Text::new(""), fonts.regular(11.0), TextColor(dim())));
             });
         });
 
@@ -110,24 +100,16 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
     }, Node::default()));
     crate::windows::handle(&mut alt);
     alt.with_children(|root| {
-        root.spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                row_gap: Val::Px(6.0),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-                ..default()
-            },
-            BackgroundColor(panel_bg()),
-            BorderColor::all(line()),
-        ))
+        let (mut node, bg, border) = crate::widgets::panel_bundle(None);
+        node.padding = UiRect::axes(Val::Px(10.0), Val::Px(6.0));
+        node.row_gap = Val::Px(6.0);
+        root.spawn((node, bg, border))
         .with_children(|p| {
             // The readout is a title bar: rolled up, the altimeter keeps it.
             let mut title = p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::Baseline, ..default() });
             title.with_children(|row| {
-                row.spawn((Text::new("ALTITUDE"), TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(11.0), ..default() }, TextColor(dim())));
-                row.spawn((AltLabel, Text::new(""), small(12.0), TextColor(bright())));
+                row.spawn((Text::new("ALTITUDE"), fonts.bold(11.0), TextColor(dim())));
+                row.spawn((AltLabel, Text::new(""), fonts.regular(12.0), TextColor(bright())));
             });
             crate::windows::handle(&mut title);
             p.spawn(Node { width: Val::Px(LADDER_W), height: Val::Px(LADDER_PX), ..default() }).with_children(|ladder| {
@@ -152,7 +134,7 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
             p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::Center, ..default() })
                 .with_children(|row| {
                     row.spawn((ScaleBar, Node { width: Val::Px(BAR_PX), height: Val::Px(3.0), ..default() }, BackgroundColor(bright())));
-                    row.spawn((ScaleLabel, Text::new(""), small(12.0), TextColor(fg())));
+                    row.spawn((ScaleLabel, Text::new(""), fonts.regular(12.0), TextColor(fg())));
                 });
         });
     });
@@ -207,7 +189,7 @@ pub(crate) fn update_altimeter(
     }
     let Ok(marks) = marks.single() else { return };
     *built_for = radius_km;
-    let font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(10.0), ..default() };
+    let font = fonts.regular(10.0);
     commands.entity(marks).despawn_related::<Children>();
     commands.entity(marks).with_children(|m| {
         // Ticks at whole powers of ten km, labelled to the left.
@@ -255,14 +237,13 @@ pub(crate) fn update_legend(
         t.0 = legend.note.to_string();
     }
     let Ok(row) = row.single() else { return };
-    let font = |size: f32| TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(size), ..default() };
     commands.entity(row).despawn_related::<Children>();
     commands.entity(row).with_children(|r| {
         // Continuous scales: a label, a gradient bar of slices, ticks below.
         for sc in legend.scales {
             r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(6.0), align_items: AlignItems::FlexStart, ..default() })
                 .with_children(|line| {
-                    line.spawn((Text::new(sc.label), font(11.0), TextColor(crate::ui::fg()), Node { width: Val::Px(84.0), ..default() }));
+                    line.spawn((Text::new(sc.label), fonts.regular(11.0), TextColor(crate::ui::fg()), Node { width: Val::Px(84.0), ..default() }));
                     line.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(SCALE_PX), ..default() }).with_children(|col| {
                         col.spawn(Node { flex_direction: FlexDirection::Row, height: Val::Px(9.0), ..default() }).with_children(|bar| {
                             for [cr, cg, cb] in &sc.colours {
@@ -282,7 +263,7 @@ pub(crate) fn update_legend(
                                 } else {
                                     node.left = Val::Px(pos * SCALE_PX - 14.0);
                                 }
-                                ticks.spawn((Text::new(label), font(10.0), TextColor(crate::ui::dim()), node));
+                                ticks.spawn((Text::new(label), fonts.regular(10.0), TextColor(crate::ui::dim()), node));
                             }
                         });
                     });
@@ -300,7 +281,7 @@ pub(crate) fn update_legend(
                                     BackgroundColor(Color::linear_rgb(cr, cg, cb)),
                                     BorderColor::all(crate::ui::line()),
                                 ));
-                                e.spawn((Text::new(label), font(11.0), TextColor(crate::ui::fg())));
+                                e.spawn((Text::new(label), fonts.regular(11.0), TextColor(crate::ui::fg())));
                             });
                     }
                 });

@@ -5,10 +5,8 @@
 //! The planet stays fixed and the sun sweeps round it (`camera::DayNight`),
 //! so the stars turn with the sun, as they would seen from the ground.
 
-use bevy::asset::RenderAssetUsages;
 use bevy::light::Skybox;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
 
 use crate::Sun;
 use crate::camera::DayNight;
@@ -149,15 +147,7 @@ fn spawn_sky(
             data.extend_from_slice(&[srgb(c.x), srgb(c.y), srgb(c.z), 255]);
         }
     }
-    let mut image = Image::new(
-        Extent3d { width: FACE as u32, height: FACE as u32, depth_or_array_layers: 6 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.texture_view_descriptor =
-        Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    let image = crate::widgets::rgba8_cubemap(FACE as u32, data, true);
     commands.insert_resource(SkyImage(images.add(image)));
 
     // The sun: an unlit disc bright enough to bloom.

@@ -33,7 +33,6 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::globe::Globe;
 use crate::{to_bevy, pick::to_sim};
@@ -199,13 +198,7 @@ fn streak_texture() -> Image {
             px[i..i + 4].copy_from_slice(&[l, l, l, (a.clamp(0.0, 1.0) * 255.0) as u8]);
         }
     }
-    Image::new(
-        Extent3d { width: TEX_W as u32, height: TEX_H as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        px,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
+    crate::widgets::rgba8_static(TEX_W as u32, TEX_H as u32, px, true)
 }
 
 /// The streaks' mesh.

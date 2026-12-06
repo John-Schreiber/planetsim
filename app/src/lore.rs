@@ -92,7 +92,7 @@ pub(crate) fn update_track(
     row: Query<Entity, With<MilestoneRow>>,
     mut shown: Local<(Vec<MilestoneShown>, Vec<(u16, u32, u32)>)>,
 ) {
-    use crate::ui::{bright, dim, fg, line, panel_bg};
+    use crate::ui::{bright, dim, fg};
     let Some(f) = &latest.0 else { return };
     let ms = &f.life.milestones;
     // Odds for milestones not yet reached, rounded so the strip only
@@ -113,7 +113,7 @@ pub(crate) fn update_track(
     let mut reached: Vec<&MilestoneShown> = ms.iter().filter(|m| m.reached.is_some()).collect();
     reached.sort_by(|a, b| a.reached.as_ref().map(|r| r.0).unwrap_or(0.0).total_cmp(&b.reached.as_ref().map(|r| r.0).unwrap_or(0.0)));
     let ahead = ms.len() - reached.len();
-    let font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(11.0), ..default() };
+    let font = fonts.regular(11.0);
     commands.entity(row).despawn_related::<Children>();
     commands.entity(row).with_children(|r| {
         // A chip; one naming who reached a milestone opens their page.
@@ -127,8 +127,7 @@ pub(crate) fn update_track(
                     flex_shrink: 0.0,
                     ..default()
                 },
-                BackgroundColor(panel_bg()),
-                BorderColor::all(line()),
+                crate::widgets::panel_colors(),
             ))
             .with_children(|c| {
                 let mut t = c.spawn((Text::new(text), font.clone(), TextColor(colour)));
@@ -236,36 +235,11 @@ pub(crate) fn upload_tree(
             ChildOf(img),
             Node { position_type: PositionType::Absolute, left: Val::Px(6.0), top: Val::Px(top), ..default() },
             Text::new(name.clone()),
-            TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(11.0), ..default() },
+            fonts.bold(11.0),
             TextColor(Color::srgb(0.95, 0.92, 0.85)),
             TextShadow::default(),
         ));
     }
-}
-
-#[derive(Component)]
-pub(crate) struct TreeTip;
-
-pub(crate) fn spawn_tree_tip(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
-    use crate::ui::{bright, line, panel_bg};
-    commands
-        .spawn((
-            TreeTip,
-            Node {
-                position_type: PositionType::Absolute,
-                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::px(3.0, 3.0, 3.0, 3.0),
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(panel_bg().with_alpha(0.96)),
-            BorderColor::all(line()),
-            GlobalZIndex(20),
-        ))
-        .with_children(|t| {
-            t.spawn((Text::new(""), TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() }, TextColor(bright())));
-        });
 }
 
 /// The pointer's height over the tree image, in image pixels.
@@ -303,11 +277,9 @@ pub(crate) fn tree_hover(
     layout: Res<TreeLayout>,
     link: Res<crate::simthread::Link>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    image: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform, &InheritedVisibility), With<TreeImage>>,
-    mut tip: Query<(&mut Node, &Children), With<TreeTip>>,
-    mut text: Query<&mut Text>,
+    mut image: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform, &InheritedVisibility, &mut crate::windows::Tip), With<TreeImage>>,
 ) {
-    let (Ok(window), Ok((node, at, visible)), Ok((mut tip_node, tip_children))) = (window.single(), image.single(), tip.single_mut()) else {
+    let (Ok(window), Ok((node, at, visible, mut tip))) = (window.single(), image.single_mut()) else {
         return;
     };
     // What's under the pointer: a clade band, or a lineage row.
@@ -323,8 +295,8 @@ pub(crate) fn tree_hover(
         row_under(window, node, at, &layout.rows).map(|k| Hit::Row(&layout.rows[k]))
     };
     let Some(hit) = hit else {
-        if tip_node.display != Display::None {
-            tip_node.display = Display::None;
+        if !tip.0.is_empty() {
+            tip.0.clear();
         }
         return;
     };
@@ -338,22 +310,13 @@ pub(crate) fn tree_hover(
         }
         Hit::Band(b) => {
             let click = if b.rank == "order" { "click: its families" } else { "click: close the order" };
-            let ety = if b.etymology.is_empty() { String::new() } else { format!("
-{}", b.etymology) };
+            let ety = if b.etymology.is_empty() { String::new() } else { format!("\n{}", b.etymology) };
             format!("{} ({})   {} alive, {} ever, since {:.1} Myr   {click}{ety}", b.name, b.rank, b.alive, b.ever, b.born_myr)
         }
     };
-    if let Some(&child) = tip_children.first()
-        && let Ok(mut t) = text.get_mut(child)
-        && t.0 != label
-    {
-        t.0 = label;
+    if tip.0 != label {
+        tip.0 = label;
     }
-    if let Some(cursor) = window.cursor_position() {
-        tip_node.left = Val::Px(cursor.x + 14.0);
-        tip_node.top = Val::Px(cursor.y + 10.0);
-    }
-    tip_node.display = Display::Flex;
     if buttons.just_pressed(MouseButton::Left) {
         match hit {
             Hit::Row(row) => {

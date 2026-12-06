@@ -840,9 +840,12 @@ pub(crate) fn demo(
             }
             "search" => {
                 commands.queue(|w: &mut World| {
-                    let mut s = w.resource_mut::<crate::search::Search>();
-                    s.active = true;
-                    s.query = "rhiz".into();
+                    let mut q = w.query_filtered::<&mut crate::text_input::TextInput, With<crate::search::SearchBox>>();
+                    if let Some(mut inp) = q.iter_mut(w).next() {
+                        inp.text = "rhiz".into();
+                        inp.focused = true;
+                        inp.changed = true;
+                    }
                 });
             }
             "guide" => {
@@ -892,7 +895,7 @@ pub(crate) struct ToolText;
 /// A small panel, bottom left: the tool on the right mouse button, the
 /// brush size, and the species being carried.
 pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
-    use crate::ui::{bright, fg, line, panel_bg};
+    use crate::ui::{bright, fg, line};
     commands
         .spawn(({
             use crate::windows::Dock;
@@ -900,27 +903,16 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
             crate::windows::Win::new("tool", dock, order).listed("tool")
         }, Node::default()))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                    row_gap: Val::Px(4.0),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-                    ..default()
-                },
-                BackgroundColor(panel_bg()),
-                BorderColor::all(line()),
-            ))
+            root.spawn(crate::widgets::panel_bundle(None))
             .with_children(|p| {
                 crate::windows::title_bar(
                     p,
                     "TOOL",
-                    TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                    fonts.bold(12.0),
                     bright(),
                 );
                 // The palette: a row per tool, the one on right-click lit.
-                let f = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() };
+                let f = fonts.regular(13.0);
                 for tool in Tool::ALL {
                     let (a, shift) = tool.key();
                     let k = crate::keys::key_label(a);

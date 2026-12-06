@@ -52,6 +52,7 @@ mod simthread;
 mod smooth;
 mod status;
 mod telemetry;
+mod text_input;
 mod theme;
 mod moon;
 mod notices;
@@ -63,6 +64,7 @@ mod skylut;
 mod tree;
 mod ui;
 mod util;
+mod widgets;
 mod windows;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
 use effects::{AtmosphereMaterial, GlobeMaterial};
@@ -241,7 +243,8 @@ fn main() {
         .init_resource::<guide::RangeShown>()
         .init_resource::<guide::Thumbs>()
         .init_resource::<search::Search>()
-        .add_systems(PreUpdate, search::search_keys.after(bevy::input::InputSystems))
+        .add_plugins(text_input::TextInputPlugin)
+        .add_systems(PreUpdate, search::search_shortcut.after(text_input::drive_text_inputs))
         .add_systems(Update, (search::update_search, guide::update_stamp, guide::draw_range, guide::update_event_links))
         .add_plugins(windows::WindowsPlugin)
         .add_plugins(scenarios::ScenarioMenuPlugin)
@@ -263,7 +266,7 @@ fn main() {
         .add_plugins(knobpanel::KnobPanelPlugin)
         .add_systems(Startup, (effects::spawn_atmosphere, fauna::spawn_glyphs, flow::spawn_streaks))
         .add_systems(Update, camera::camera_keys.before(orbit_camera))
-        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track, lore::spawn_tree_tip).after(ui::spawn_ui))
+        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track).after(ui::spawn_ui))
         .add_systems(
             Update,
             (

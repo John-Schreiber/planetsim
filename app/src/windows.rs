@@ -420,7 +420,17 @@ impl Plugin for WindowsPlugin {
             .add_systems(Startup, spawn_tip.after(crate::ui::spawn_ui))
             .add_systems(
                 Update,
-                (track_grab.before(crate::camera::orbit_camera), (window_actions, arrange).chain(), save_places.after(arrange), show_tip, title_cursor, chrome_labels, add_grips, hook_bodies, grip_colours),
+                (
+                    track_grab.before(crate::camera::orbit_camera),
+                    (window_actions, arrange).chain(),
+                    save_places.after(arrange),
+                    show_tip.after(crate::lore::tree_hover),
+                    title_cursor,
+                    chrome_labels,
+                    add_grips,
+                    hook_bodies,
+                    grip_colours,
+                ),
             );
     }
 }
@@ -1202,7 +1212,7 @@ fn spawn_tip(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
         .with_children(|t| {
             t.spawn((
                 Text::new(""),
-                TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() },
+                fonts.regular(12.0),
                 TextColor(bright()),
                 bevy::picking::Pickable::IGNORE,
             ));
@@ -1216,7 +1226,7 @@ fn show_tip(
     mut text: Query<&mut Text>,
 ) {
     let Ok((mut node, computed, children)) = tip_box.single_mut() else { return };
-    let hovered = tips.iter().find(|(_, h, v)| h.get() && v.get()).map(|(t, ..)| t.0.as_str());
+    let hovered = tips.iter().find(|(t, h, v)| h.get() && v.get() && !t.0.is_empty()).map(|(t, ..)| t.0.as_str());
     let (Some(tip), Ok(window)) = (hovered, window.single()) else {
         if node.display != Display::None {
             node.display = Display::None;

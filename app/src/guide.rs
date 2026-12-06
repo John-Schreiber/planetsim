@@ -32,11 +32,9 @@
 
 use std::sync::Mutex;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::picking::events::{PointerClick, PointerScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim_lore::encyclopedia::{EncyclopediaExt, Page, Rich, Style, Topic};
 use sim_lore::plate::PlateExt;
 
@@ -229,38 +227,22 @@ fn hover_colour() -> Color {
 
 pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>, mut images: ResMut<Assets<Image>>) {
     use crate::ui::{bright, dim, fg, line, panel_bg};
-    let image = images.add(Image::new(
-        Extent3d { width: PLATE_PX, height: PLATE_PX, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        vec![0; (PLATE_PX * PLATE_PX * 4) as usize],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    ));
-    let font = |bold: bool, size: f32| TextFont {
-        font: if bold { fonts.bold.clone() } else { fonts.regular.clone() }.into(),
-        font_size: FontSize::Px(size),
-        ..default()
-    };
+    let image = images.add(crate::widgets::rgba8_blank(PLATE_PX, PLATE_PX, true));
+    let mut node = crate::widgets::panel_node(Some(Val::Px(CARD_W)));
+    node.row_gap = Val::Px(8.0);
+    node.padding = UiRect::all(Val::Px(10.0));
+    node.display = Display::None;
     commands
         .spawn((
             CardPanel,
             Win::new("guide", Dock::Centre, 0),
-            Node {
-                width: Val::Px(CARD_W),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(10.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-                display: Display::None,
-                ..default()
-            },
+            node,
             BackgroundColor(panel_bg().with_alpha(1.0)),
             BorderColor::all(line()),
             GlobalZIndex(10),
         ))
         .with_children(|card| {
-            let mut bar = crate::windows::plain_title_bar(card, "FIELD GUIDE", font(true, 11.0), dim());
+            let mut bar = crate::windows::plain_title_bar(card, "FIELD GUIDE", fonts.bold(11.0), dim());
             bar.with_children(|bar| {
                 bar.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|b| {
                     for (label, what) in [
@@ -277,10 +259,10 @@ pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>,
                         ("× close", NavButton::Close),
                     ] {
                         if label == "|" {
-                            b.spawn((Text::new(label), font(false, 12.0), TextColor(dim())));
+                            b.spawn((Text::new(label), fonts.regular(12.0), TextColor(dim())));
                             continue;
                         }
-                        b.spawn((what, Hovered::default(), Text::new(label), font(false, 12.0), TextColor(fg()))).observe(nav_click);
+                        b.spawn((what, Hovered::default(), Text::new(label), fonts.regular(12.0), TextColor(fg()))).observe(nav_click);
                     }
                 });
             });
@@ -295,13 +277,13 @@ pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>,
             .with_children(|row| {
                 row.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), align_items: AlignItems::Center, ..default() })
                     .with_children(|l| {
-                        l.spawn((CardStamp, Text::new(""), font(false, 12.0), TextColor(dim())));
-                        l.spawn((NavButton::Refresh, Hovered::default(), Text::new("↻ refresh"), font(false, 12.0), TextColor(fg())))
+                        l.spawn((CardStamp, Text::new(""), fonts.regular(12.0), TextColor(dim())));
+                        l.spawn((NavButton::Refresh, Hovered::default(), Text::new("↻ refresh"), fonts.regular(12.0), TextColor(fg())))
                             .observe(nav_click);
-                        l.spawn((NavButton::Range, Hovered::default(), Text::new("show range"), font(false, 12.0), TextColor(fg())))
+                        l.spawn((NavButton::Range, Hovered::default(), Text::new("show range"), fonts.regular(12.0), TextColor(fg())))
                             .observe(nav_click);
                     });
-                crate::search::spawn_box(row, font(false, 12.0));
+                crate::search::spawn_box(row, fonts.regular(12.0));
             });
             crate::search::spawn_results(card);
             card.spawn((CardPage, Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() })).with_children(|row| {
@@ -312,7 +294,7 @@ pub(crate) fn spawn_card(mut commands: Commands, fonts: Res<crate::ui::UiFonts>,
                 ));
                 row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), flex_grow: 1.0, flex_shrink: 1.0, min_width: Val::Px(0.0), ..default() })
                     .with_children(|text| {
-                        text.spawn((CardName, Text::new(""), font(true, 17.0), TextColor(bright())));
+                        text.spawn((CardName, Text::new(""), fonts.bold(17.0), TextColor(bright())));
                         text.spawn((CardSubtitle, Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Column, ..default() }));
                         text.spawn((
                             CardSections,
@@ -506,11 +488,11 @@ pub(crate) fn update_card(
     card_image: Res<CardImage>,
     link: Res<crate::simthread::Link>,
     mut book: ResMut<Book>,
-    (mut range, mut page_time, mut thumbs, mut search): (
+    (mut range, mut page_time, mut thumbs, mut search_box): (
         ResMut<RangeShown>,
         ResMut<PageTime>,
         ResMut<Thumbs>,
-        ResMut<crate::search::Search>,
+        Query<&mut crate::text_input::TextInput, With<crate::search::SearchBox>>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut panel: Query<&mut Node, (With<CardPanel>, Without<CardPlate>)>,
@@ -552,8 +534,11 @@ pub(crate) fn update_card(
     page_time.0 = Some(g.page.time_myr);
     // Going somewhere from typed hits ends the search; a page opened by
     // `/` itself keeps the box focused.
-    if !search.query.is_empty() {
-        search.close();
+    if let Ok(mut s) = search_box.single_mut()
+        && !s.text.is_empty()
+    {
+        s.clear();
+        s.blur();
     }
     // The range follows its species' page: redrawn on refresh, dropped
     // when the guide moves on.
@@ -569,13 +554,7 @@ pub(crate) fn update_card(
     let mut thumb_of: Vec<(u32, String, Handle<Image>)> = Vec::new();
     for (k, (node, name, px)) in g.thumbs.iter().enumerate() {
         if thumbs.0.len() <= k {
-            thumbs.0.push(images.add(Image::new(
-                Extent3d { width: THUMB_PX, height: THUMB_PX, depth_or_array_layers: 1 },
-                TextureDimension::D2,
-                vec![0; (THUMB_PX * THUMB_PX * 4) as usize],
-                TextureFormat::Rgba8UnormSrgb,
-                RenderAssetUsages::default(),
-            )));
+            thumbs.0.push(images.add(crate::widgets::rgba8_blank(THUMB_PX, THUMB_PX, true)));
         }
         if let Some(mut img) = images.get_mut(&thumbs.0[k]) {
             img.data = Some(px.clone());
@@ -593,9 +572,9 @@ pub(crate) fn update_card(
     if let Ok(mut t) = name.single_mut() {
         t.0 = g.page.title.clone();
     }
-    let body_font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(BODY_PX), ..default() };
-    let small_font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() };
-    let head_font = TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(11.0), ..default() };
+    let body_font = fonts.regular(BODY_PX);
+    let small_font = fonts.regular(12.0);
+    let head_font = fonts.bold(11.0);
     let mut group = 0u32;
     if let Ok(sub) = subtitle.single() {
         commands.entity(sub).despawn_related::<Children>();
@@ -832,7 +811,7 @@ pub(crate) fn update_event_links(
     }
     *shown = key;
     let Ok(list) = list.single() else { return };
-    let font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() };
+    let font = fonts.regular(13.0);
     commands.entity(list).despawn_related::<Children>();
     commands.entity(list).with_children(|l| {
         if events.is_empty() {

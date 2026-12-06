@@ -10,9 +10,7 @@
 //! Each panel is a window (`windows.rs`): drag it by its title, double-click
 //! the title to send it home; windows never overlap.
 
-use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::evolution::EventKind;
 
 use crate::simthread::Frame;
@@ -196,39 +194,17 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
         regular: font(include_bytes!("../assets/fonts/MonaspaceNeon-Regular.otf")),
         bold: font(include_bytes!("../assets/fonts/MonaspaceNeon-SemiBold.otf")),
     };
-    let mut canvas = |w: u32, h: u32| {
-        images.add(Image::new(
-            Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            TextureDimension::D2,
-            vec![0; (w * h * 4) as usize],
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        ))
-    };
+    let mut canvas = |w: u32, h: u32| images.add(crate::widgets::rgba8_blank(w, h, true));
     let tree_image = canvas(TREE_W, TREE_H);
     let fan_image = canvas(crate::fan::FAN_W, crate::fan::FAN_H);
     let spark_image = canvas(crate::fan::SPARK_W, crate::fan::SPARKS_H);
 
-    let panel = |width: f32| {
-        (
-            Node {
-                width: if width > 0.0 { Val::Px(width) } else { Val::Auto },
-                flex_direction: FlexDirection::Column,
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                row_gap: Val::Px(4.0),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::px(4.0, 4.0, 4.0, 4.0),
-                ..default()
-            },
-            BackgroundColor(panel_bg()),
-            BorderColor::all(line()),
-        )
-    };
-    let body = |b: Body| (b, Text::new(""), TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() }, TextColor(fg()));
+    let panel = |width: f32| crate::widgets::panel_bundle((width > 0.0).then_some(Val::Px(width)));
+    let body = |b: Body| (b, Text::new(""), fonts.regular(13.0), TextColor(fg()));
 
     use crate::windows::{Dock, Win, handle, title_bar};
-    let title_font = TextFont { font: fonts.bold.clone().into(), font_size: FontSize::Px(12.0), ..default() };
-    let small_font = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() };
+    let title_font = fonts.bold(12.0);
+    let small_font = fonts.regular(12.0);
     // A window with a draggable title.
     let mut window = |key: &'static str, dock: Dock, order: u8, width: f32, title: &str, fill: &dyn Fn(&mut ChildSpawnerCommands)| -> Entity {
         let mut win = Win::new(key, dock, order);
@@ -371,7 +347,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     let tree = window("tree", Dock::BottomRight, 0, TREE_W as f32 + 22.0, "TREE OF LIFE", &|p| {
         p.spawn((
             crate::lore::TreeImage,
-            bevy::picking::hover::Hovered::default(),
+            crate::windows::Tip(String::new()),
             ImageNode::new(tree_image.clone()),
             Node { width: Val::Px(TREE_W as f32), height: Val::Px(TREE_H as f32), ..default() },
         ));
@@ -640,7 +616,7 @@ pub fn update_ui(
             for (text, colour) in sp {
                 t.spawn((
                     TextSpan::new(text),
-                    TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(13.0), ..default() },
+                    fonts.regular(13.0),
                     TextColor(colour),
                 ));
             }

@@ -25,7 +25,6 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::render::FaunaSpot;
 
 use crate::camera::Orbit;
@@ -202,7 +201,7 @@ fn glyph_atlas() -> Image {
             }
         }
     }
-    Image::new(Extent3d { width: w as u32, height: GLYPH_PX as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)
+    crate::widgets::rgba8_static(w as u32, GLYPH_PX as u32, px, true)
 }
 
 /// The glyph mesh (empty until there are specks) and its unlit, blended

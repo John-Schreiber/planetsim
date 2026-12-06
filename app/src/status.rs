@@ -50,8 +50,8 @@ impl Plugin for StatusPlugin {
 }
 
 fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
-    use crate::ui::{bright, dim, fg, line, panel_bg};
-    let f = TextFont { font: fonts.regular.clone().into(), font_size: FontSize::Px(12.0), ..default() };
+    use crate::ui::{bright, dim, fg};
+    let f = fonts.regular(12.0);
     let mut bar = commands.spawn((
         StatusBar,
         Win::new("status", Dock::Bottom, 0),
@@ -67,8 +67,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(panel_bg()),
-        BorderColor::all(line()),
+        crate::widgets::panel_colors(),
     ));
     crate::windows::handle(&mut bar);
     bar.with_children(|p| {
