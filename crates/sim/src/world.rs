@@ -509,11 +509,16 @@ impl World {
         (self.plates.plumes.iter().map(|p| p.pos).collect(), self.plates.plates.iter().map(|p| p.omega).collect())
     }
 
-    /// Advance life by `dt_yr` and let it change the air.
-    fn evolve(&mut self, dt_yr: f64) {
+    /// Advance life by `dt_yr`, applying any short-term impact-winter
+    /// extinction pulse from peak airborne dust, and let life change the air.
+    fn evolve(&mut self, dt_yr: f64, impact_dust_kg_m2: f64) {
         let vent = self.vent_field();
         let (plumes, omega) = self.plate_inputs();
         let ep = self.params.evolution.clone();
+        if impact_dust_kg_m2 > 0.0 {
+            let ip = self.params.impacts.clone();
+            self.life.impact_winter(&ep, &ip, impact_dust_kg_m2);
+        }
         {
             let env = environment!(self, &vent, &plumes, &omega);
             self.life.step(&ep, &env, dt_yr);
@@ -526,9 +531,12 @@ impl World {
         // an Earth-like planet the sinks turn the stock over once per
         // `o2_residence_myr`, and the steady level is `o2_bar_per_biomass ×
         // oxygenic + o2_per_coal × coal`; more volcanism or more eroding
-        // mountains draw it down. The sink is taken implicitly. Methane's
-        // short lifetime puts it at balance at once, far higher in anoxic
-        // air.
+        // mountains draw it down. The sink is taken implicitly.
+        //
+        // Methane is a physical stock too: methanogens and abiotic vents /
+        // serpentinization supply it (µbar/yr), while photochemistry destroys
+        // it on a lifetime that collapses as oxygen rises (~10 kyr in anoxic
+        // air, ~10 yr at 0.21 bar O2).
         let t = self.life.totals;
         let c = ep.coupling.clamp(0.0, 1.0);
         let g = &self.geochem;
@@ -539,8 +547,10 @@ impl World {
         let source = per_yr * (ep.o2_bar_per_biomass * t.oxygenic + ep.o2_per_coal * t.coal);
         let cp = &mut self.params.climate;
         cp.o2_bar = (cp.o2_bar + c * dt_yr * In::new(source)) / (1.0 + c * dt_yr * sink);
-        let ch4_target = ep.ch4_abiotic_ubar + ep.ch4_ubar_per_biomass * t.methanogens / (1.0 + cp.o2_bar.get() / ep.ch4_o2_half_bar.max(1e-12));
-        cp.ch4_ubar += c * (In::new(ch4_target) - cp.ch4_ubar);
+        let ch4_sink = 1.0 / ep.ch4_lifetime_yr(cp.o2_bar.get());
+        let ch4_source = ep.ch4_flux_per_biomass.get() * t.methanogens
+            + ep.ch4_abiotic_flux.get() * relative(g.outgassing_now);
+        cp.ch4_ubar = (cp.ch4_ubar + c * dt_yr * In::new(ch4_source)) / (1.0 + c * dt_yr * ch4_sink);
         self.apply_life();
         self.update_erodibility();
     }
@@ -808,7 +818,8 @@ impl World {
             // would brighten the planet as much on average.
             let total_area: f64 = self.area_m2.iter().sum();
             let k = self.params.climate.dust_albedo_per_g_m2.max(1e-12);
-            let column_g_m2 = self.impact_dust_kg * 1000.0 / total_area;
+            let impact_dust_kg_m2 = self.impact_dust_kg / total_area;
+            let column_g_m2 = impact_dust_kg_m2 * 1000.0;
             let veil = DUST_VEIL_MAX_ALBEDO * (1.0 - (-k * column_g_m2 / DUST_VEIL_MAX_ALBEDO).exp_d());
             let aloft = (self.params.impacts.dust_residence_yr / interval_yr).min(1.0);
             self.climate_grid.climate.impact_dust_g_m2 = veil * aloft / k;
@@ -823,7 +834,7 @@ impl World {
             self.update_fertility();
             timings.climate_parts.fertility += t_fert.elapsed();
             lap(&mut timings.climate);
-            self.evolve(interval_yr);
+            self.evolve(interval_yr, impact_dust_kg_m2);
             // Coasts are only drawn, never fed back, so they are classified
             // every few climate updates (they change slowly), and never in
             // forecast branches.
@@ -1444,5 +1455,52 @@ mod tests {
         assert!(w.params.climate.o2_bar.get() < 0.02, "O2 {:.3}", w.params.climate.o2_bar);
         let veg = w.climate.vegetation.iter().cloned().fold(0.0, f64::max);
         assert!(veg < 1e-6, "vegetation without plants: {veg}");
+    }
+
+    /// Methane behaves as a physical stock (fluxes vs O2-dependent
+    /// photochemical destruction): ~10 kyr lifetime in anoxic air, ~10 yr in
+    /// modern oxic air, decaying smoothly over short steps and scaling with
+    /// lifetime rather than relaxing to a fixed target.
+    #[test]
+    fn ch4_is_a_physical_stock() {
+        let ep = EvolutionParams::default();
+        assert!((ep.ch4_lifetime_yr(0.0) - 10_000.0).abs() < 1e-6);
+        assert!((ep.ch4_lifetime_yr(0.21) - 9.5147).abs() < 0.1, "oxic lifetime {:.2} yr", ep.ch4_lifetime_yr(0.21));
+
+        // Anoxic lifeless planet starting with a 1000 µbar CH4 pulse decays on
+        // the 10 kyr timescale (not jumping to equilibrium in one 5 kyr step).
+        let mut p = Params::default();
+        p.evolution.biosphere = "lifeless".into();
+        p.climate.o2_bar = crate::units::In::new(0.0);
+        p.climate.ch4_ubar = In::new(1000.0);
+        let mut w = World::new(3, 1, p.clone());
+        w.step(5_000.0); // 0.5 anoxic lifetimes -> ~1000 / 1.5 ≈ 667 µbar
+        let after_half = w.params.climate.ch4_ubar.get();
+        assert!((550.0..750.0).contains(&after_half), "expected gradual decay after 5 kyr, got {after_half:.1} µbar");
+
+        // At steady state in anoxic air, abiotic CH4 scales with lifetime.
+        for _ in 0..30 {
+            w.step(1e5);
+        }
+        let steady_1x = w.params.climate.ch4_ubar.get();
+        assert!((5.0..20.0).contains(&steady_1x), "anoxic abiotic CH4 {steady_1x:.2} µbar");
+
+        let mut p2 = p.clone();
+        p2.evolution.ch4_lifetime_anoxic_kyr = In::new(20.0);
+        let mut w2 = World::new(3, 1, p2);
+        for _ in 0..40 {
+            w2.step(1e5);
+        }
+        let steady_2x = w2.params.climate.ch4_ubar.get();
+        assert!(
+            (steady_2x / steady_1x - 2.0).abs() < 0.1,
+            "doubling anoxic lifetime should double steady CH4: {steady_1x:.2} vs {steady_2x:.2}"
+        );
+
+        // Raising O2 to modern 0.21 bar collapses CH4 by ~1000×.
+        w.params.climate.o2_bar = crate::units::In::new(0.21);
+        w.step(1e5);
+        let oxic = w.params.climate.ch4_ubar.get();
+        assert!(oxic < 0.05 && oxic > 0.001, "oxic abiotic CH4 {oxic:.5} µbar");
     }
 }

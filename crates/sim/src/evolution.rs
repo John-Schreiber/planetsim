@@ -30,6 +30,7 @@ use crate::mesh::{Mesh, V3, cross, dot, normalize, sub};
 use crate::milestones::{self, Reached, Test};
 use crate::names;
 use crate::rng::Rng;
+use crate::units::{In, Kyr, MicrobarPerYr};
 
 // ------------------------------------------------------------- parameters
 
@@ -153,11 +154,16 @@ pub struct EvolutionParams {
     /// Share of oxygen's sink from reduced volcanic gases on an Earth-like
     /// planet (the rest is weathering of exposed reduced rock).
     pub o2_volcanic_share: f64,
-    /// Methane partial pressure per unit of global methanogen biomass in
-    /// anoxic air, µbar.
-    pub ch4_ubar_per_biomass: f64,
-    /// Abiotic methane (serpentinization, volcanoes), µbar.
-    pub ch4_abiotic_ubar: f64,
+    /// Methane production flux per unit of global methanogen biomass, µbar/yr.
+    /// At the default 10 kyr anoxic lifetime this gives 3000 µbar per unit
+    /// methanogen biomass in anoxic air (~1000+ ppm) and ~1–2 ppm in oxic air.
+    pub ch4_flux_per_biomass: In<MicrobarPerYr>,
+    /// Abiotic methane flux from hydrothermal vents / serpentinization, µbar/yr
+    /// (scaled by tectonic outgassing; ~10 ppm anoxic, ~0.01 ppm oxic).
+    pub ch4_abiotic_flux: In<MicrobarPerYr>,
+    /// Photochemical lifetime of atmospheric methane in anoxic air (no O2), kyr.
+    /// Oxygen shortens it by `1 + O2 / ch4_o2_half_bar` (~10 yr at 0.21 bar).
+    pub ch4_lifetime_anoxic_kyr: In<Kyr>,
     /// Oxygen that halves methane's lifetime, bar.
     pub ch4_o2_half_bar: f64,
     /// Land cover per unit of producer density on land.
@@ -317,8 +323,9 @@ impl Default for EvolutionParams {
             o2_bar_per_biomass: 0.6,
             o2_residence_myr: 4.0,
             o2_volcanic_share: 0.5,
-            ch4_ubar_per_biomass: 3000.0,
-            ch4_abiotic_ubar: 0.1,
+            ch4_flux_per_biomass: In::new(0.3),
+            ch4_abiotic_flux: In::new(0.001),
+            ch4_lifetime_anoxic_kyr: In::new(10.0),
             ch4_o2_half_bar: 2e-4,
             cover_per_density: 4.0,
             pigment_albedo: 0.08,
@@ -399,6 +406,14 @@ impl EvolutionParams {
     /// boiling point at the surface pressure.
     pub fn max_temp_c(&self, pressure_bar: f64) -> f64 {
         self.t_max_c.min(boiling_point_c(pressure_bar))
+    }
+
+    /// Photochemical lifetime of atmospheric methane (years) at `o2_bar`:
+    /// `ch4_lifetime_anoxic_kyr` in anoxic air (~10 kyr), shortened by
+    /// `1 + o2_bar / ch4_o2_half_bar` (~10 yr at modern 0.21 bar O2).
+    pub fn ch4_lifetime_yr(&self, o2_bar: f64) -> f64 {
+        let anoxic_yr = self.ch4_lifetime_anoxic_kyr.get().max(1e-6) * 1e3;
+        anoxic_yr / (1.0 + o2_bar.max(0.0) / self.ch4_o2_half_bar.max(1e-12))
     }
 }
 
@@ -2545,6 +2560,67 @@ impl Evolution {
         if lost >= 0.1 {
             let body = if comet { "comet" } else { "asteroid" };
             let text = format!("a {diameter_km:.0} km {body} struck: {:.0} % of all life lost", lost * 100.0);
+            self.event(EventKind::Milestone, None, text);
+        }
+        lost
+    }
+
+    /// Short-term impact-winter extinction pulse driven by peak airborne
+    /// impact dust (`dust_kg_m2`, kg/m²). Because a dust winter lasts years—
+    /// far shorter than a 100 kyr climate step—its bite on life runs here
+    /// rather than as a climate swing. Photosynthetic surface producers,
+    /// large bodies, and thermal specialists are hit hardest; vent
+    /// chemotrophs, burrowers, spore/seed-formers, and thermal generalists
+    /// survive best. Returns the share of global biomass lost.
+    pub fn impact_winter(&mut self, p: &EvolutionParams, ip: &crate::impacts::ImpactParams, dust_kg_m2: f64) -> f64 {
+        let severity = ip.winter_severity(dust_kg_m2);
+        let base_kill = (ip.winter_kill * severity).clamp(0.0, 0.999);
+        if base_kill <= 1e-6 {
+            return 0.0;
+        }
+        let before = self.totals_biomass();
+        if before <= 0.0 {
+            return 0.0;
+        }
+        for li in 0..self.lineages.len() {
+            let l = &self.lineages[li];
+            let fold = self.fold(p, l);
+            let has = |e: Effect| fold.has(e);
+            let spared = if l.energy == Energy::Chemo {
+                ip.vent_survival
+            } else if !l.has(MULTICELLULAR) || has(Effect::Burrowing) || l.has(SPORES) {
+                ip.microbe_survival
+            } else {
+                ip.microbe_survival * (l.size / MULTICELL_MIN_LOG_KG).clamp(0.0, 1.0)
+            };
+            let photo = if l.energy == Energy::Photo {
+                let f = ip.winter_photo_factor.max(0.0);
+                if l.has(SPORES) { 1.0 + 0.5 * (f - 1.0) } else { f }
+            } else {
+                1.0
+            };
+            let mut eff_tol = l.t_tol * fold.cold_tolerance;
+            if has(Effect::ColdTolerance) {
+                eff_tol *= p.antifreeze_tolerance;
+            }
+            if has(Effect::Endothermy) {
+                eff_tol *= p.endotherm_tolerance;
+            }
+            let specialist = (p.reference_tolerance_k / eff_tol.max(1.0)).powf_d(ip.winter_specialist_exponent);
+            let size = 1.0 + ip.impact_size_exponent * l.size.max(0.0);
+            let exposure = (photo * specialist * size).max(0.0);
+            let kill = ((1.0 - (1.0 - base_kill).powf_d(exposure)) * (1.0 - spared.clamp(0.0, 1.0))).clamp(0.0, 1.0);
+            let l = &mut self.lineages[li];
+            for pop in &mut l.pop {
+                if *pop > 0.0 {
+                    *pop *= (1.0 - kill) as f32;
+                }
+            }
+            self.recount(li);
+        }
+        let lost = (1.0 - self.totals_biomass() / before).clamp(0.0, 1.0);
+        if lost >= 0.1 {
+            let text = format!("impact winter darkened the sky: {:.0} % of life lost", lost * 100.0);
             self.event(EventKind::Milestone, None, text);
         }
         lost

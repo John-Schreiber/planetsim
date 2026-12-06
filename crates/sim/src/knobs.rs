@@ -271,6 +271,10 @@ knobs! {
     "life.impact_extinction_size": impacts.extinction_diameter_km, "km", [0.1, 1000.0], Life, "Impactor size that kills 63 % of exposed life worldwide.";
     "life.impact_vent_survival": impacts.vent_survival, "", [0.0, 1.0], Life, "Share of vent chemotrophs spared a strike's global die-off.";
     "life.impact_microbe_survival": impacts.microbe_survival, "", [0.0, 1.0], Life, "Share of single-celled life spared a strike's global die-off.";
+    "life.impact_winter_column": impacts.winter_column_kg_m2, "kg/m²", [0.1, 1.0e5], Life, "Impact dust column that produces a 63 % peak impact winter.";
+    "life.impact_winter_kill": impacts.winter_kill, "", [0.0, 1.0], Life, "Maximum share of exposed life killed by a saturated impact winter.";
+    "life.impact_winter_photo": impacts.winter_photo_factor, "×", [0.0, 10.0], Life, "Extra impact-winter exposure of photosynthetic surface producers.";
+    "life.impact_winter_specialist": impacts.winter_specialist_exponent, "", [0.0, 3.0], Life, "How much worse thermal specialists fare in an impact winter.";
     "interior.keel_drag": tectonics.keel_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a fully continental plate.";
     "interior.collision_drag": tectonics.collision_drag_cm_yr, "cm/yr", [0.0, 50.0], Interior, "Speed lost by a plate whose whole edge is in continental collision.";
     "interior.plate_relaxation": tectonics.plate_relaxation_myr, "Myr", [0.01, 1000.0], Interior, "Time for plate speed to follow its forces.";
@@ -396,8 +400,9 @@ knobs! {
     "life.o2_residence": evolution.o2_residence_myr, "Myr", [0.01, 1000.0], Life, "Oxygen residence time against its sinks on an Earth-like planet.";
     "life.o2_volcanic_share": evolution.o2_volcanic_share, "", [0.0, 1.0], Life, "Share of oxygen's sink from volcanic gases (the rest: weathering of fresh rock).";
     "surface.erosion_reference": geochem.erosion_reference, "", [1e-12, 1e6], Surface, "Earth today's erosion index (runoff and relief per m² of planet); scales oxygen's weathering sink.";
-    "life.ch4_per_biomass": evolution.ch4_ubar_per_biomass, "µbar", [0.0, 1.0e6], Life, "Methane per unit of methanogen biomass in anoxic air.";
-    "life.ch4_abiotic": evolution.ch4_abiotic_ubar, "µbar", [0.0, 1.0e4], Life, "Methane from rock and volcanoes.";
+    "life.ch4_per_biomass": evolution.ch4_flux_per_biomass, "µbar/yr", [0.0, 100.0], Life, "Methane production flux per unit of methanogen biomass.";
+    "life.ch4_abiotic": evolution.ch4_abiotic_flux, "µbar/yr", [0.0, 10.0], Life, "Abiotic methane flux from hydrothermal vents and volcanoes.";
+    "atmosphere.ch4_lifetime_anoxic": evolution.ch4_lifetime_anoxic_kyr, "kyr", [0.01, 1000.0], Atmosphere, "Methane photochemical lifetime in anoxic air (shortened by oxygen).";
     "life.ch4_o2_half": evolution.ch4_o2_half_bar, "bar", [1e-8, 10.0], Life, "Oxygen that halves methane's lifetime.";
     "life.cover": evolution.cover_per_density, "", [0.0, 100.0], Life, "Land cover per unit of producer density.";
     "life.pigment_albedo": evolution.pigment_albedo, "", [0.0, 1.0], Life, "Albedo change per unit of pigment and density.";
