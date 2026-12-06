@@ -17,6 +17,7 @@
 - [LoD as an optimization](lod-optimization.md)
 - [Tectonic landforms](tectonic-landforms.md)
 - [Procedural vegetation](procedural-vegetation.md)
+- [Procedural 3D organisms](procedural-3d-organisms.md)
 - [Life expansion](life-expansion.md)
 - [Procedural evolution](procedural-evolution.md)
 - [Early Earth: crust, air and first life](early-earth.md)
