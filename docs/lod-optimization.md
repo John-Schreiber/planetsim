@@ -410,10 +410,12 @@ glitches waiting on the landform work.
 - **Fragment cost moves, not vanishes.** Octaves moved to vertices add
   vertex work (about 20 octaves × ~0.4 M vertices). Cheap at that count,
   but measure with the `-flat` views.
-- **Shared code.** `GlobeUniform` is declared three times (Rust and two
-  shaders): a hand-synced copy, against the one-source rule. Tiles add
-  fields; generate the WGSL struct from Rust, or add a layout test, before
-  adding them. `patchview.rs` belongs to planetsim-24.
+- **Shared code.** *(Resolved on `arch-cleanup`, `G0`)*: `struct Globe`
+  (`GlobeUniform`), `struct VertexOutput`, shared `@group(3)` bindings,
+  `CELL_WORDS`, `AIR_SUN`, wave/rim constants, and linear mineral colours
+  are now emitted from one Rust source (`app/src/render/shader_defs.rs`)
+  with a `naga` WESL validator (`globe_vertex.wesl`) and an `encase`
+  byte-offset layout test in `shader_tests`.
 - **Bench noise.** All numbers so far were taken with other sessions on the
   machine. Differences under ~0.3 ms need interleaved repeat runs.
 

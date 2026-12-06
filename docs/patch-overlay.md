@@ -1,6 +1,6 @@
 # Focus patch as an overlay on the near field
 
-> **Now (2026-12-05):** Partly done: steps 1–2 are in master (5651515, 711dda9). Step 3, retiring the old patch mesh, is queued. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-06, `arch-cleanup`):** Done: steps 1–2 are in master (5651515, 711dda9), and step 3 (retiring `PLANETSIM_PATCH_OLD`, `patch.wesl`, `PatchMaterial`, and unused RGBA patch texture baking) landed on `arch-cleanup`. See the [roadmap](roadmap.md) for order and open decisions.
 
 Status (2026-12-05): approved by the owner 2026-12-03.
 
@@ -8,7 +8,7 @@ Status (2026-12-05): approved by the owner 2026-12-03.
 |---|---|
 | 1, relief | Built (5651515; opaque inside, blended rim f250383). The relief morphs between publishes (b5b41ce). |
 | 2, the patch's ground | Built on branch `overlay-ground` from planetsim-24's unfinished patch (`docs/patches/overlay-step2-wip.patch`, kept for reference), with a fix for the empty square while the overlay builds. See "Step 2 as built" below. |
-| 3, retire the old patch mesh | Not started. `PLANETSIM_PATCH_OLD=1` still draws the old patch. |
+| 3, retire the old patch mesh | Built on `arch-cleanup`: removed `PLANETSIM_PATCH_OLD`, `patch.wesl`, `PatchMaterial`, `PatchMesh`, and unused RGBA `tex`/`surf` baking in `patchtex::amplify`. |
 | Naming the ground in the inspect panel | Done another way (5958fba): `sim::ground::describe(world, cell)` names the ground of any land cell ("red laterite over basalt") from the same derivation the globe colours it by, so it works everywhere, not only inside the patch. The `Patch::describe` interface below wasn't needed. |
 
 ## Step 2 as built
