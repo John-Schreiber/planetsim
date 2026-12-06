@@ -9,7 +9,7 @@
 
 use rayon::prelude::*;
 
-use crate::world::{Timings, World};
+use crate::world::{StepOptions, Timings, World};
 
 /// One sample of the planet's vital signs.
 #[derive(Clone, Copy, Debug, Default)]
@@ -188,7 +188,7 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
         .map(|b| {
             let mut w = world.clone();
             // Branches are only measured, never drawn.
-            w.skip_coast = true;
+            let opts = StepOptions { coast: false, ..StepOptions::default() };
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));
             w.params.climate_every_steps = p.climate_every_steps;
             w.timings = Timings::default();
@@ -196,7 +196,7 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
             out.push(w.probe());
             for _ in 0..samples {
                 for _ in 0..steps_per_sample {
-                    w.step(p.dt_yr);
+                    w.step_with(p.dt_yr, opts);
                 }
                 out.push(w.probe());
             }

@@ -158,6 +158,7 @@ impl World {
     pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<World, SnapshotError> {
         let mut world: World = postcard::from_bytes(bytes).map_err(SnapshotError::Decode)?;
         world.climate_grid.restore_geometry(&world.mesh);
+        world.update_coast();
         Ok(world)
     }
 }

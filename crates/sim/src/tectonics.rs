@@ -936,48 +936,16 @@ impl Tectonics {
         // lone thin continental cell is an artifact, not a rift. Raise it to
         // its thinnest continental neighbor (as `World::step` does for the
         // full thickness).
-        for i in 0..n {
-            if !self.continental[i] {
-                continue;
-            }
-            let floor = mesh
-                .neighbors(i)
-                .iter()
-                .map(|&j| j as usize)
-                .filter(|&j| self.continental[j])
-                .map(|j| self.tectonic_m[j])
-                .fold(f64::INFINITY, f64::min);
-            if floor.is_finite() && self.tectonic_m[i] < floor {
-                self.tectonic_m[i] = floor;
-            }
-        }
+        smooth_continental_pits(mesh, &self.continental, &mut self.tectonic_m);
     }
 
     /// Lower-crustal flow on the tectonic thickness over `dt_yr`: crust past
     /// the maximum thickness spreads to thinner neighbors, conserving
-    /// volume. The same rule as `World::crustal_flow`, applied once per plate
+    /// volume. The same rule as [`apply_crustal_flow`], applied once per plate
     /// step with the rate compounded over the interval.
     fn tectonic_flow(&mut self, mesh: &Mesh, p: &TectonicParams, dt_yr: f64) {
-        let n = mesh.len();
         let frac = 1.0 - (-p.crustal_flow_per_myr * dt_yr / 1e6).exp_d();
-        let thick = &self.tectonic_m;
-        let mut delta = vec![0.0; n];
-        for i in 0..n {
-            let excess = thick[i] - p.max_crust_thickness_m;
-            if excess <= 0.0 {
-                continue;
-            }
-            let lower: Vec<usize> = mesh.neighbors(i).iter().map(|&j| j as usize).filter(|&j| thick[j] < thick[i]).collect();
-            if lower.is_empty() {
-                continue;
-            }
-            let out = excess * frac;
-            delta[i] -= out;
-            let total_area: f64 = lower.iter().map(|&j| mesh.area[j]).sum();
-            for &j in &lower {
-                delta[j] += out * mesh.area[i] / total_area;
-            }
-        }
+        let delta = crustal_flow_delta(mesh, &self.tectonic_m, p.max_crust_thickness_m, frac);
         for (t, d) in self.tectonic_m.iter_mut().zip(&delta) {
             *t = (*t + d).max(0.0);
         }
@@ -1210,6 +1178,84 @@ impl Tectonics {
     pub fn continental_fraction(&self, mesh: &Mesh) -> f64 {
         let total: f64 = mesh.area.iter().sum();
         (0..mesh.len()).filter(|&i| self.continental[i]).map(|i| mesh.area[i]).sum::<f64>() / total
+    }
+}
+
+/// Lower-crustal flow delta for a thickness field: crust above `max_thickness_m`
+/// spreads fraction `frac` of its excess to thinner neighbors, conserving volume.
+pub(crate) fn crustal_flow_delta(mesh: &Mesh, thick: &[f64], max_thickness_m: f64, frac: f64) -> Vec<f64> {
+    let n = mesh.len();
+    let mut delta = vec![0.0; n];
+    let mut lower = Vec::with_capacity(8);
+    for i in 0..n {
+        let excess = thick[i] - max_thickness_m;
+        if excess <= 0.0 {
+            continue;
+        }
+        lower.clear();
+        for &j in mesh.neighbors(i) {
+            let j = j as usize;
+            if thick[j] < thick[i] {
+                lower.push(j);
+            }
+        }
+        if lower.is_empty() {
+            continue;
+        }
+        let out = excess * frac;
+        delta[i] -= out;
+        let total_area: f64 = lower.iter().map(|&j| mesh.area[j]).sum();
+        for &j in &lower {
+            // Volume-conserving: thickness gain scales with area ratio.
+            delta[j] += out * mesh.area[i] / total_area;
+        }
+    }
+    delta
+}
+
+/// Lower-crustal flow on `thick`, adjusting `elevation` by local Airy buoyancy.
+/// Flattens orogenic plateaus while conserving crustal volume.
+pub(crate) fn apply_crustal_flow(
+    mesh: &Mesh,
+    tp: &TectonicParams,
+    sea: f64,
+    elevation: &mut [f64],
+    thick: &mut [f64],
+    cont: &[bool],
+    dt: f64,
+) {
+    let frac = (tp.crustal_flow_per_myr * dt / 1e6).clamp(0.0, 1.0);
+    let delta = crustal_flow_delta(mesh, thick, tp.max_crust_thickness_m, frac);
+    for (i, &d) in delta.iter().enumerate() {
+        if d == 0.0 {
+            continue;
+        }
+        let t = thick[i];
+        let before = tp.isostatic_elevation(t, cont[i], sea);
+        let after_t = (t + d).max(0.0);
+        elevation[i] += tp.isostatic_elevation(after_t, cont[i], sea) - before;
+        thick[i] = after_t;
+    }
+}
+
+/// Raise any single continental cell thinner than all its continental neighbors
+/// to the thinnest of them (removes nearest-cell resampling artifacts without
+/// touching multi-cell basins or rifts).
+pub(crate) fn smooth_continental_pits(mesh: &Mesh, continental: &[bool], thick: &mut [f64]) {
+    for i in 0..mesh.len() {
+        if !continental[i] {
+            continue;
+        }
+        let floor = mesh
+            .neighbors(i)
+            .iter()
+            .map(|&j| j as usize)
+            .filter(|&j| continental[j])
+            .map(|j| thick[j])
+            .fold(f64::INFINITY, f64::min);
+        if floor.is_finite() && thick[i] < floor {
+            thick[i] = floor;
+        }
     }
 }
 

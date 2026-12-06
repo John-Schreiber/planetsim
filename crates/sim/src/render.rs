@@ -39,9 +39,23 @@ pub enum Layer {
     Life,
 }
 
+impl Layer {
+    /// Whether this layer draws rivers on top of the surface.
+    pub fn shows_rivers(&self) -> bool {
+        matches!(self, Layer::Terrain | Layer::Precipitation)
+    }
+
+    /// Whether this layer renders physical terrain (rather than a data overlay).
+    pub fn is_terrain_like(&self) -> bool {
+        matches!(self, Layer::Terrain)
+    }
+}
+
 /// Per region, the colour of the dominant land and sea lineage scaled by
-/// density.
-fn life_palette(world: &World) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
+/// density: `(on_land, at_sea)`.
+type LifePalette = (Vec<[f64; 3]>, Vec<[f64; 3]>);
+
+fn life_palette(world: &World) -> LifePalette {
     use crate::evolution::Habitat;
     let life = &world.life;
     let n = life.mesh.len();
@@ -532,6 +546,91 @@ pub(crate) fn sample_grid(mesh: &Mesh, width: usize, height: usize) -> Vec<Sampl
     out
 }
 
+/// Inputs to [`layer_color_and_shade`]: either a single mesh cell or an
+/// interpolated equirectangular pixel.
+struct ColorSample {
+    elev: f64,
+    temp_c: f64,
+    precip_m_yr: f64,
+    vegetation: f64,
+    basin_depth: f64,
+    lake_fraction: f64,
+    soil_fertility: f64,
+    sea_fertility: f64,
+    dry_rgb: [f64; 3],
+    plant_rgb: Option<[f64; 3]>,
+    cell: usize,
+}
+
+/// Shared per-cell / per-pixel colouring for both `cell_colors_with` and `equirect`.
+/// Returns `(srgb_0_255, equirect_shade)`.
+fn layer_color_and_shade(
+    world: &World,
+    layer: Layer,
+    s: &ColorSample,
+    life_pal: Option<&LifePalette>,
+    lambert: f64,
+) -> ([f64; 3], f64) {
+    use crate::tectonics::Boundary;
+    let sea = world.params.sea_level_m;
+    let ice_t = world.params.climate.ice_temp_c;
+    let land = s.elev > sea;
+    let land_shade = 0.45 + 0.75 * lambert;
+    match layer {
+        Layer::Terrain => {
+            if !land {
+                let col = if s.temp_c < ice_t { pal().colour.sea_ice } else { ramp(&pal().ocean.stops, sea - s.elev) };
+                (col, 0.85 + 0.15 * lambert)
+            } else if s.temp_c < ice_t {
+                (pal().colour.ice, land_shade)
+            } else if s.basin_depth > world.params.lake_min_depth_m {
+                (mix(pal().colour.salt, pal().colour.lake, s.lake_fraction.clamp(0.0, 1.0)), 1.0)
+            } else {
+                // Plants take the colour of the lineages living there; high
+                // ground keeps its alpine tones.
+                let alpine = ramp(&pal().land.stops, s.elev - sea);
+                let green = match s.plant_rgb {
+                    Some(p) => mix(p, alpine, smoothstep(1500.0, 3500.0, s.elev - sea)),
+                    None => alpine,
+                };
+                // Snow and rock stay as they are above ~3 km.
+                let t = s.vegetation.max(smoothstep(2800.0, 4000.0, s.elev - sea));
+                (mix(s.dry_rgb, green, t), land_shade)
+            }
+        }
+        Layer::Precipitation => {
+            let col = ramp(&pal().precip.stops, s.precip_m_yr.max(1e-3).log10_d());
+            if land { (col, land_shade) } else { (mix(col, [20.0, 25.0, 35.0], 0.45), 1.0) }
+        }
+        Layer::Temperature => {
+            let col = ramp(&pal().temp.stops, s.temp_c);
+            if land { (col, land_shade) } else { (mix(col, [20.0, 25.0, 35.0], 0.3), 1.0) }
+        }
+        Layer::Fertility => (fertility_color(world, land, s.soil_fertility, s.sea_fertility), if land { land_shade } else { 1.0 }),
+        Layer::Coast => (coast_color(world, s.cell, land), if land { land_shade } else { 1.0 }),
+        Layer::Life => {
+            let (on_land, at_sea) = life_pal.expect("built for this layer");
+            let r = world.life.owner[s.cell] as usize;
+            if land { (on_land[r], land_shade) } else { (at_sea[r], 1.0) }
+        }
+        Layer::Plates => {
+            let t = &world.plates;
+            let c = s.cell;
+            match t.boundary[c] {
+                Boundary::Spreading => (pal().boundary.spreading, 1.0),
+                Boundary::Subduction => (pal().boundary.subduction, 1.0),
+                Boundary::Collision => (pal().boundary.collision, 1.0),
+                Boundary::IslandArc => (pal().boundary.island_arc, 1.0),
+                Boundary::Interior => {
+                    let hue = plate_color(t.plate[c]);
+                    let base = if t.continental[c] { hue } else { mix(hue, [15.0, 20.0, 35.0], 0.6) };
+                    (base, if land { land_shade } else { 1.0 })
+                }
+            }
+        }
+    }
+}
+
 /// Colour of every cell for a layer, linear 0–1 RGB, without hillshade
 /// (a 3D viewer lights the surface itself).
 pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
@@ -542,9 +641,6 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
 /// [`cell_colors`] with the ground already derived
 /// ([`crate::ground::ground_cells`]; only read for [`Layer::Terrain`]).
 pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::CellGround]) -> Vec<[f32; 3]> {
-    use crate::tectonics::Boundary;
-    let sea = world.params.sea_level_m;
-    let ice_t = world.params.climate.ice_temp_c;
     let c = &world.climate;
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     let plants = if layer == Layer::Terrain { Some(plant_colours(world)) } else { None };
@@ -552,61 +648,46 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
         .into_par_iter()
         .map(|i| {
             let e = world.elevation[i];
-            let land = e > sea;
-            let rgb = match layer {
-                Layer::Terrain => {
-                    let t = c.temperature_c[i];
-                    let basin = world.flow.filled[i] - e;
-                    if !land {
-                        if t < ice_t { pal().colour.sea_ice } else { ramp(&pal().ocean.stops, sea - e) }
-                    } else if t < ice_t {
-                        pal().colour.ice
-                    } else if basin > world.params.lake_min_depth_m {
-                        mix(pal().colour.salt, pal().colour.lake, world.flow.lake_fraction[i].clamp(0.0, 1.0))
-                    } else {
-                        // Plants take the colour of the lineages living
-                        // there; high ground keeps its alpine tones.
-                        let alpine = ramp(&pal().land.stops, e - sea);
-                        let green = match plants.as_ref().expect("built for this layer")[i] {
-                            Some(p) => mix(p, alpine, smoothstep(1500.0, 3500.0, e - sea)),
-                            None => alpine,
-                        };
-                        // Bare ground: the colour of what it is made of.
-                        let dry = ground[i].comp.colour();
-                        let t = c.vegetation[i].max(smoothstep(2800.0, 4000.0, e - sea));
-                        mix(dry, green, t)
-                    }
-                }
-                Layer::Precipitation => {
-                    let col = ramp(&pal().precip.stops, c.precip_m_yr[i].max(1e-3).log10_d());
-                    if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.45) }
-                }
-                Layer::Temperature => {
-                    let col = ramp(&pal().temp.stops, c.temperature_c[i]);
-                    if land { col } else { mix(col, [20.0, 25.0, 35.0], 0.3) }
-                }
-                Layer::Fertility => fertility_color(world, land, world.soil_fertility[i], world.sea_fertility[i]),
-                Layer::Coast => coast_color(world, i, land),
-                Layer::Life => {
-                    let (on_land, at_sea) = palette.as_ref().expect("built for this layer");
-                    let r = world.life.owner[i] as usize;
-                    if land { on_land[r] } else { at_sea[r] }
-                }
-                Layer::Plates => {
-                    let t = &world.plates;
-                    match t.boundary[i] {
-                        Boundary::Spreading => pal().boundary.spreading,
-                        Boundary::Subduction => pal().boundary.subduction,
-                        Boundary::Collision => pal().boundary.collision,
-                        Boundary::IslandArc => pal().boundary.island_arc,
-                        Boundary::Interior => {
-                            let hue = plate_color(t.plate[i]);
-                            if t.continental[i] { hue } else { mix(hue, [15.0, 20.0, 35.0], 0.6) }
-                        }
-                    }
-                }
+            let sample = ColorSample {
+                elev: e,
+                temp_c: c.temperature_c[i],
+                precip_m_yr: c.precip_m_yr[i],
+                vegetation: c.vegetation[i],
+                basin_depth: world.flow.filled[i] - e,
+                lake_fraction: world.flow.lake_fraction[i],
+                soil_fertility: world.soil_fertility[i],
+                sea_fertility: world.sea_fertility[i],
+                dry_rgb: if layer == Layer::Terrain { ground[i].comp.colour() } else { [0.0; 3] },
+                plant_rgb: plants.as_ref().and_then(|ps| ps[i]),
+                cell: i,
             };
+            let (rgb, _) = layer_color_and_shade(world, layer, &sample, palette.as_ref(), 1.0);
             rgb.map(|x| (x / 255.0) as f32)
+        })
+        .collect()
+}
+
+/// Shader coast weights per cell: `[sand, rock, mud, ice]` (0–1).
+pub fn coast_weights(world: &World) -> Vec<[f32; 4]> {
+    let n = world.mesh.len();
+    if world.coast.scores.len() != n {
+        return vec![[0.0; 4]; n];
+    }
+    (0..n).map(|i| world.coast.layer_weights(i)).collect()
+}
+
+/// Per-cell climate for the globe's weather and waves:
+/// `[wind_east, wind_north (m/s), precipitation (m/yr), temperature (°C)]`.
+pub fn climate_cells(world: &World) -> Vec<[f32; 4]> {
+    let c = &world.climate;
+    (0..c.wind.len())
+        .map(|i| {
+            [
+                c.wind[i][0] as f32,
+                c.wind[i][1] as f32,
+                c.precip_m_yr.get(i).copied().unwrap_or(0.0) as f32,
+                c.temperature_c.get(i).copied().unwrap_or(0.0) as f32,
+            ]
         })
         .collect()
 }
@@ -615,7 +696,6 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
 pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec<u8> {
     let mesh = &world.mesh;
     let sea = world.params.sea_level_m;
-    let ice_t = world.params.climate.ice_temp_c;
     let climate = &world.climate;
     let lake_depth: Vec<f64> = (0..mesh.len())
         .map(|i| {
@@ -626,6 +706,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
 
     let samples = sample_grid(mesh, width, height);
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
+    let plants = if layer == Layer::Terrain { Some(plant_colours(world)) } else { None };
     let elev: Vec<f32> = samples.par_iter().map(|s| s.of(&world.elevation) as f32).collect();
     // Bare ground's colour per cell, one channel per field so samples blend it.
     let ground: [Vec<f64>; 3] = if layer == Layer::Terrain {
@@ -677,79 +758,45 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
             let gy = (elev[yu * width + x] - elev[yd * width + x]) as f64 / (2.0 * dy) * EXAGGERATION;
             let l = (gx * gx + gy * gy + 1.0).sqrt();
             let lambert = ((-gx * light[0] - gy * light[1] + light[2]) / l).max(0.0);
-            let land = e > sea;
-            let land_shade = 0.45 + 0.75 * lambert;
 
-            let (base, shade) = match layer {
-                Layer::Terrain => {
-                    let temp = s.of(&climate.temperature_c);
-                    if !land {
-                        let c = if temp < ice_t { pal().colour.sea_ice } else { ramp(&pal().ocean.stops, sea - e) };
-                        (c, 0.85 + 0.15 * lambert)
-                    } else if temp < ice_t {
-                        (pal().colour.ice, land_shade)
-                    } else if s.of(&lake_depth) > world.params.lake_min_depth_m {
-                        // Wet lake, or a dry basin (playa / salt flat) where
-                        // evaporation outruns inflow.
-                        let wet = s.of(&world.flow.lake_fraction).clamp(0.0, 1.0);
-                        (mix(pal().colour.salt, pal().colour.lake, wet), 1.0)
-                    } else {
-                        let p = s.of(&climate.precip_m_yr);
-                        let wet = smoothstep(0.15, 0.8, p);
-                        let green = ramp(&pal().land.stops, e - sea);
-                        let dry = [s.of(&ground[0]), s.of(&ground[1]), s.of(&ground[2])];
-                        // Snow and rock stay as they are above ~3 km.
-                        let t = wet.max(smoothstep(2800.0, 4000.0, e - sea));
-                        (mix(dry, green, t), land_shade)
-                    }
-                }
-                Layer::Precipitation => {
-                    let p = s.of(&climate.precip_m_yr).max(1e-3);
-                    let c = ramp(&pal().precip.stops, p.log10_d());
-                    if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.45), 1.0) }
-                }
-                Layer::Temperature => {
-                    let c = ramp(&pal().temp.stops, s.of(&climate.temperature_c));
-                    if land { (c, land_shade) } else { (mix(c, [20.0, 25.0, 35.0], 0.3), 1.0) }
-                }
-                Layer::Coast => (coast_color(world, s.nearest(), land), if land { land_shade } else { 1.0 }),
-                Layer::Fertility => {
-                    let c = fertility_color(world, land, s.of(&world.soil_fertility), s.of(&world.sea_fertility));
-                    (c, if land { land_shade } else { 1.0 })
-                }
-                Layer::Life => {
-                    let (on_land, at_sea) = palette.as_ref().expect("built for this layer");
-                    let r = world.life.owner[s.nearest()] as usize;
-                    if land { (on_land[r], land_shade) } else { (at_sea[r], 1.0) }
-                }
-                Layer::Plates => {
-                    use crate::tectonics::Boundary;
-                    let t = &world.plates;
-                    let c = s.nearest();
-                    let edge = match t.boundary[c] {
-                        Boundary::Spreading => Some(pal().boundary.spreading),
-                        Boundary::Subduction => Some(pal().boundary.subduction),
-                        Boundary::Collision => Some(pal().boundary.collision),
-                        Boundary::IslandArc => Some(pal().boundary.island_arc),
-                        Boundary::Interior => None,
-                    };
-                    match edge {
-                        Some(col) => (col, 1.0),
-                        None => {
-                            let hue = plate_color(t.plate[c]);
-                            let base = if t.continental[c] { hue } else { mix(hue, [15.0, 20.0, 35.0], 0.6) };
-                            (base, if land { land_shade } else { 1.0 })
+            let plant_rgb = plants.as_ref().and_then(|ps| {
+                let (mut acc, mut wsum) = ([0.0; 3], 0.0);
+                for k in 0..3 {
+                    if let Some(p) = ps[s.tri[k] as usize] {
+                        let w = s.w[k] as f64;
+                        for d in 0..3 {
+                            acc[d] += w * p[d];
                         }
+                        wsum += w;
                     }
                 }
+                (wsum > 0.0).then(|| acc.map(|v| v / wsum))
+            });
+            let sample = ColorSample {
+                elev: e,
+                temp_c: s.of(&climate.temperature_c),
+                precip_m_yr: s.of(&climate.precip_m_yr),
+                vegetation: s.of(&climate.vegetation),
+                basin_depth: s.of(&lake_depth),
+                lake_fraction: s.of(&world.flow.lake_fraction),
+                soil_fertility: s.of(&world.soil_fertility),
+                sea_fertility: s.of(&world.sea_fertility),
+                dry_rgb: if layer == Layer::Terrain {
+                    [s.of(&ground[0]), s.of(&ground[1]), s.of(&ground[2])]
+                } else {
+                    [0.0; 3]
+                },
+                plant_rgb,
+                cell: s.nearest(),
             };
+            let (base, shade) = layer_color_and_shade(world, layer, &sample, palette.as_ref(), lambert);
             for k in 0..3 {
                 row[x * 3 + k] = (base[k] * shade).clamp(0.0, 255.0) as u8;
             }
         }
     });
 
-    if matches!(layer, Layer::Terrain | Layer::Precipitation) {
+    if layer.shows_rivers() {
         draw_rivers(world, &mut rgb, width, height);
     }
     if layer == Layer::Precipitation {

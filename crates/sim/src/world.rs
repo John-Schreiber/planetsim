@@ -15,7 +15,7 @@ use crate::impacts::{self, Impact, ImpactParams};
 use crate::noise::Noise;
 use crate::rng::Rng;
 use crate::tectonics::{PlateFields, TectonicParams, Tectonics};
-use crate::units::{In, Microbar};
+use crate::units::In;
 
 /// Starting-world generation. Used only when a planet is created.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -195,6 +195,99 @@ pub struct ClimateParts {
     pub fertility: Duration,
 }
 
+impl Timings {
+    /// Average wall time per step between `before` and `self`.
+    pub fn per_step(&self, before: &Self, steps: u32) -> Self {
+        let n = steps.max(1);
+        let d = |a: Duration, b: Duration| a.saturating_sub(b) / n;
+        Timings {
+            crust: d(self.crust, before.crust),
+            surface: d(self.surface, before.surface),
+            isostasy: d(self.isostasy, before.isostasy),
+            tectonics: d(self.tectonics, before.tectonics),
+            climate: d(self.climate, before.climate),
+            life: d(self.life, before.life),
+            routing: d(self.routing, before.routing),
+            climate_parts: ClimateParts {
+                carbon: d(self.climate_parts.carbon, before.climate_parts.carbon),
+                basin: d(self.climate_parts.basin, before.climate_parts.basin),
+                grid: d(self.climate_parts.grid, before.climate_parts.grid),
+                water: d(self.climate_parts.water, before.climate_parts.water),
+                fertility: d(self.climate_parts.fertility, before.climate_parts.fertility),
+            },
+        }
+    }
+}
+
+/// Which phases [`World::step_with`] runs. `Default` enables everything
+/// (identical to [`World::step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepOptions {
+    pub erosion: bool,
+    pub impacts: bool,
+    pub tectonics: bool,
+    pub coast: bool,
+}
+
+impl Default for StepOptions {
+    fn default() -> Self {
+        StepOptions { erosion: true, impacts: true, tectonics: true, coast: true }
+    }
+}
+
+/// A species present at an inspected cell (most abundant first).
+#[derive(Clone, Debug)]
+pub struct InspectedSpecies {
+    pub node: u32,
+    pub name: String,
+    pub description: String,
+    pub habitat: crate::evolution::Habitat,
+    pub pop: f32,
+    pub share: f32,
+    pub genus_name: String,
+    pub genus_etymology: String,
+}
+
+/// Structured summary of a single mesh cell for UI inspection panels and status lines.
+#[derive(Clone, Debug)]
+pub struct CellInspection {
+    pub cell: usize,
+    pub pos: crate::mesh::V3,
+    /// Height relative to sea level, m (negative = sea depth).
+    pub elevation_m: f64,
+    pub is_land: bool,
+    pub temperature_c: f64,
+    pub precip_m_yr: f64,
+    pub vegetation: f64,
+    pub soil_fertility: f64,
+    pub sea_fertility: f64,
+    pub ground_description: String,
+    pub region: usize,
+    pub era: String,
+    pub species: Vec<InspectedSpecies>,
+}
+
+/// Planet-wide scalars needed by the game rules (`rules::World`) and automatic pace.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RulesWorldSnapshot {
+    pub myr: f64,
+    pub biomass: f64,
+    pub alive: usize,
+    pub complex: usize,
+    pub temperature_c: f64,
+    pub o2_bar: f64,
+    pub co2_ppm: f64,
+    pub land_biomass: f64,
+    pub fire: f64,
+    pub tool_users: f64,
+    pub oxygenic_share: f64,
+    pub multicellular_share: f64,
+    pub flight_share: f64,
+    pub land_share: f64,
+    pub tool_user_share: f64,
+    pub reached_milestones: usize,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Stats {
     pub land_fraction: f64,
@@ -284,12 +377,10 @@ pub struct World {
     /// The player's credits (the game layer prices; the sim only keeps them).
     pub ledger: crate::game::Ledger,
     /// Coast type per shoreline cell, from the climate, rivers and relief.
-    /// Derived, so not saved: it is recomputed with the next climate update.
+    /// Derived, so not saved: it is recomputed with the next climate update
+    /// and on snapshot load.
     #[serde(skip)]
     pub coast: crate::coast::Coast,
-    /// Don't classify coasts (forecast branches: nobody draws them).
-    #[serde(skip)]
-    pub skip_coast: bool,
 }
 
 use crate::noise::smoothstep;
@@ -446,7 +537,6 @@ impl World {
             erodibility: vec![1.0; n],
             ledger: crate::game::Ledger::default(),
             coast: crate::coast::Coast::default(),
-            skip_coast: false,
         };
         world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
@@ -610,15 +700,21 @@ impl World {
         (p.threshold_slope * r.powf_d(-p.threshold_slope_scale_exp), p.kappa_m2_per_yr * r.powf_d(p.kappa_scale_exp))
     }
 
-    /// Advance by `dt` years:
+    /// Advance by `dt` years with all phases enabled (see [`World::step_with`]).
+    pub fn step(&mut self, dt: f64) {
+        self.step_with(dt, StepOptions::default());
+    }
+
+    /// Advance by `dt` years, running only the phases enabled in `opts`:
     /// 1. Crust thickens; the surface rises by its buoyancy (local Airy).
-    /// 2. Rivers incise and deposit; hillslopes diffuse; landslides.
+    /// 2. Rivers incise and deposit; hillslopes diffuse; landslides (`opts.erosion`);
+    ///    impacts (`opts.impacts`).
     /// 3. Those surface loads change crustal thickness, and the isostatic
     ///    response spreads flexurally and relaxes on the mantle's timescale.
-    /// 5. Plates move when their clock is due.
-    /// 6. The climate updates on its own schedule.
-    /// 7. Water is re-routed, so `flow` always matches the current surface.
-    pub fn step(&mut self, dt: f64) {
+    /// 4. Plates move when their clock is due (`opts.tectonics`).
+    /// 5. The climate, life and (when `opts.coast`) coasts update on schedule.
+    /// 6. Water is re-routed, so `flow` always matches the current surface.
+    pub fn step_with(&mut self, dt: f64, opts: StepOptions) {
         let mut clock = Instant::now();
         let mut lap = |slot: &mut Duration| {
             let now = Instant::now();
@@ -654,49 +750,62 @@ impl World {
                     *h += tp.isostatic_elevation(*t, cont[i], sea) - before;
                 });
         }
-        Self::crustal_flow(&self.mesh, tp, sea, &mut self.elevation, &mut self.plates.thickness_m, &self.plates.continental, dt);
+        crate::tectonics::apply_crustal_flow(
+            &self.mesh,
+            tp,
+            sea,
+            &mut self.elevation,
+            &mut self.plates.thickness_m,
+            &self.plates.continental,
+            dt,
+        );
         self.surface_change.copy_from_slice(&self.elevation);
         lap(&mut timings.crust);
 
-        self.pre_incision.copy_from_slice(&self.elevation);
-        erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, &self.erodibility, p.m_exp, dt);
-        let dep = erosion::Deposition {
-            g: p.deposition_g,
-            alluvial_slope: p.alluvial_slope * (self.spacing_km / p.reference_spacing_km).max(1e-6).powf_d(-p.threshold_slope_scale_exp),
-            marine_depth_m: p.marine_fill_depth_m,
-            marine_hops: p.marine_hops,
-            lake_trap: p.lake_trap,
-            lake_min_depth_m: p.lake_min_depth_m,
-        };
-        self.sediment_to_deep_ocean_m3 +=
-            erosion::deposit(&self.mesh, &mut self.elevation, &self.pre_incision, &self.flow, &self.area_m2, sea, dt, &dep);
-        // Wind: deflation of bare dry ground, dust fall downwind and in basins.
-        {
-            let (src, fall) = (&self.climate.dust_source_m_yr, &self.climate.dust_deposition_m_yr);
-            self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| *h += (fall[i] - src[i]) * dt);
-        }
-        let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
-        erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
-        erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
-        // Bombardment: craters are surface loads (big basins rebound
-        // flexurally); comets add water to the oceans.
-        // Thick air shields the surface from small bodies (airbursts); every
-        // impact lofts dust.
-        let pressure = p.climate.surface_pressure_bar();
-        let mut arrived = impacts::sample(&p.impacts, &mut self.rng, dt, self.time_yr, pressure);
-        arrived.append(&mut self.pending_impacts);
-        for imp in &arrived {
-            if !imp.airburst {
-                impacts::apply_crater(&self.mesh, &mut self.elevation, &self.params.impacts, imp, self.params.radius_m);
-                // Life near the strike and, by its size, worldwide.
-                let ip = &self.params.impacts;
-                let rim = 0.5 * ip.crater_ratio * imp.diameter_km * 1000.0 / self.params.radius_m;
-                self.life.impact(imp.pos, imp.diameter_km, imp.comet, rim * ip.local_kill_radii, ip);
+        if opts.erosion {
+            self.pre_incision.copy_from_slice(&self.elevation);
+            erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, &self.erodibility, p.m_exp, dt);
+            let dep = erosion::Deposition {
+                g: p.deposition_g,
+                alluvial_slope: p.alluvial_slope
+                    * (self.spacing_km / p.reference_spacing_km).max(1e-6).powf_d(-p.threshold_slope_scale_exp),
+                marine_depth_m: p.marine_fill_depth_m,
+                marine_hops: p.marine_hops,
+                lake_trap: p.lake_trap,
+                lake_min_depth_m: p.lake_min_depth_m,
+            };
+            self.sediment_to_deep_ocean_m3 +=
+                erosion::deposit(&self.mesh, &mut self.elevation, &self.pre_incision, &self.flow, &self.area_m2, sea, dt, &dep);
+            // Wind: deflation of bare dry ground, dust fall downwind and in basins.
+            {
+                let (src, fall) = (&self.climate.dust_source_m_yr, &self.climate.dust_deposition_m_yr);
+                self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| *h += (fall[i] - src[i]) * dt);
             }
-            self.delivered_water_m3 += imp.water_m3;
-            self.impact_dust_kg += imp.mass_kg * self.params.impacts.dust_mass_ratio;
+            let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
+            erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
+            erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
         }
-        self.impacts.extend(arrived);
+        if opts.impacts {
+            // Bombardment: craters are surface loads (big basins rebound
+            // flexurally); comets add water to the oceans.
+            // Thick air shields the surface from small bodies (airbursts); every
+            // impact lofts dust.
+            let pressure = p.climate.surface_pressure_bar();
+            let mut arrived = impacts::sample(&p.impacts, &mut self.rng, dt, self.time_yr, pressure);
+            arrived.append(&mut self.pending_impacts);
+            for imp in &arrived {
+                if !imp.airburst {
+                    impacts::apply_crater(&self.mesh, &mut self.elevation, &self.params.impacts, imp, self.params.radius_m);
+                    // Life near the strike and, by its size, worldwide.
+                    let ip = &self.params.impacts;
+                    let rim = 0.5 * ip.crater_ratio * imp.diameter_km * 1000.0 / self.params.radius_m;
+                    self.life.impact(imp.pos, imp.diameter_km, imp.comet, rim * ip.local_kill_radii, ip);
+                }
+                self.delivered_water_m3 += imp.water_m3;
+                self.impact_dust_kg += imp.mass_kg * self.params.impacts.dust_mass_ratio;
+            }
+            self.impacts.extend(arrived);
+        }
         lap(&mut timings.surface);
 
         // Surface loads: material removed or added changes crustal thickness,
@@ -751,50 +860,34 @@ impl World {
         }
         lap(&mut timings.isostasy);
 
-        self.tectonic_clock_yr += dt;
-        if p.tectonics.plate_count > 0 && self.tectonic_clock_yr >= p.tectonics.step_yr {
-            let tdt = std::mem::take(&mut self.tectonic_clock_yr);
-            self.plates.step(
-                &self.mesh,
-                &self.params.tectonics,
-                sea,
-                self.params.radius_m,
-                tdt,
-                &mut self.elevation,
-                &mut self.surface_load,
-                &mut self.uplift,
-                &mut self.scratch,
-            );
-            // Re-sampling crust onto the nearest cell leaves cell-scale jitter
-            // in thickness. A lone thin cell would float as a pit (a fake
-            // lake). Real deformation is continuous, so raise any continental
-            // cell thinner than all its continental neighbors to the thinnest
-            // of them. Multi-cell basins and rifts are untouched.
-            let t = &mut self.plates;
-            for i in 0..self.mesh.len() {
-                if !t.continental[i] {
-                    continue;
-                }
-                let floor = self
-                    .mesh
-                    .neighbors(i)
-                    .iter()
-                    .map(|&j| j as usize)
-                    .filter(|&j| t.continental[j])
-                    .map(|j| t.thickness_m[j])
-                    .fold(f64::INFINITY, f64::min);
-                if floor.is_finite() && t.thickness_m[i] < floor {
-                    t.thickness_m[i] = floor;
-                }
+        if opts.tectonics {
+            self.tectonic_clock_yr += dt;
+            if p.tectonics.plate_count > 0 && self.tectonic_clock_yr >= p.tectonics.step_yr {
+                let tdt = std::mem::take(&mut self.tectonic_clock_yr);
+                self.plates.step(
+                    &self.mesh,
+                    &self.params.tectonics,
+                    sea,
+                    self.params.radius_m,
+                    tdt,
+                    &mut self.elevation,
+                    &mut self.surface_load,
+                    &mut self.uplift,
+                    &mut self.scratch,
+                );
+                // Re-sampling crust onto the nearest cell leaves cell-scale jitter
+                // in thickness; raise any lone thin continental cell to its
+                // thinnest continental neighbor.
+                crate::tectonics::smooth_continental_pits(&self.mesh, &self.plates.continental, &mut self.plates.thickness_m);
+                self.water_cycle(tdt);
             }
-            self.water_cycle(tdt);
         }
 
         lap(&mut timings.tectonics);
 
         self.steps += 1;
         let every = self.params.climate_every_steps.max(1);
-        if self.steps % every as u64 == 0 {
+        if self.steps.is_multiple_of(every as u64) {
             let interval_yr = every as f64 * dt;
             let t_carbon = Instant::now();
             self.carbon_cycle(interval_yr);
@@ -824,9 +917,9 @@ impl World {
             lap(&mut timings.climate);
             self.evolve(interval_yr);
             // Coasts are only drawn, never fed back, so they are classified
-            // every few climate updates (they change slowly), and never in
-            // forecast branches.
-            if !self.skip_coast && (self.steps / every as u64) % COAST_EVERY_UPDATES == 0 {
+            // every few climate updates (they change slowly), and never when
+            // `opts.coast` is false (forecast branches).
+            if opts.coast && (self.steps / every as u64).is_multiple_of(COAST_EVERY_UPDATES) {
                 self.update_coast();
             }
             lap(&mut timings.life);
@@ -838,145 +931,44 @@ impl World {
         self.time_yr += dt;
     }
 
-    /// Deep water cycle and escape, once per plate step; also tracks the
-    /// tectonic activity that drives volcanic outgassing.
+    /// Deep water cycle and escape, once per plate step (`geochem::GeochemState::step_water`).
     fn water_cycle(&mut self, dt_yr: f64) {
-        let g = &self.params.geochem;
-        let sea = self.params.sea_level_m;
-        let r2 = self.params.radius_m * self.params.radius_m;
-        let (mut volume, mut ocean_area, mut total_area) = (0.0, 0.0, 0.0);
-        for (&h, &a) in self.elevation.iter().zip(&self.area_m2) {
-            total_area += a;
-            if h < sea {
-                volume += (sea - h) * a;
-                ocean_area += a;
-            }
-        }
-        let depth = if ocean_area > 0.0 { volume / ocean_area } else { 0.0 };
-        let st = &mut self.geochem;
-        st.plate_steps += 1;
-        let calibrated = st.plate_steps > g.calibration_plate_steps;
-        if calibrated && st.reference_ocean_depth_m.get() <= 0.0 {
-            // The planet as it is now is the balanced reference.
-            st.reference_ocean_depth_m = In::new(depth.max(1.0));
-            st.activity_ref = st.activity;
-            let regas = g.water_regas_m.get() * st.activity[1];
-            st.regas_balance = if regas > 0.0 { g.water_degas_m.get() * st.activity[0] / regas } else { 1.0 };
-        }
-        if calibrated {
-            let depth_ratio = depth / st.reference_ocean_depth_m.get();
-            st.degassed_m3 += g.water_degas_m.get() * self.plates.spread_area_sr * r2 * g.outgassing;
-            st.regassed_m3 += st.regas_balance
-                * g.water_regas_m.get()
-                * self.plates.subducted_area_sr
-                * r2
-                * depth_ratio.max(0.0).powf_d(g.regas_depth_exponent);
-        }
-        let t = self.climate.global_mean_c;
-        st.escaped_m3 += g.escape_m_per_myr.get()
-            * ((t - g.escape_reference_c.get()) / g.escape_efold_k.get().max(1e-6)).min(50.0).exp_d()
-            * total_area
-            * dt_yr
-            / 1e6;
-
-        let now = [self.plates.spread_area_sr, self.plates.subducted_area_sr, self.plates.plumes.len() as f64];
-        for k in 0..3 {
-            if st.activity[k] == 0.0 {
-                st.activity[k] = now[k];
-            } else {
-                st.activity[k] += g.activity_smoothing * (now[k] - st.activity[k]);
-            }
-        }
+        self.geochem.step_water(
+            &self.params.geochem,
+            crate::geochem::WaterInputs {
+                elevation: &self.elevation,
+                area_m2: &self.area_m2,
+                sea_level_m: self.params.sea_level_m,
+                radius_m: self.params.radius_m,
+                spread_area_sr: self.plates.spread_area_sr,
+                subducted_area_sr: self.plates.subducted_area_sr,
+                plume_count: self.plates.plumes.len(),
+                global_mean_c: self.climate.global_mean_c,
+            },
+            dt_yr,
+        );
     }
 
-    /// The slow carbon cycle as a stock and its fluxes: volcanic outgassing
-    /// in, silicate weathering and burial out. Weathering depends on
-    /// temperature, runoff, relief, plants and CO2, and temperature depends
-    /// on CO2, so the stock settles where the flows balance without being
-    /// told where that is (the silicate-weathering feedback).
+    /// The slow carbon cycle (`geochem::GeochemState::step_carbon`).
     fn carbon_cycle(&mut self, dt_yr: f64) {
-        let g = self.params.geochem.clone();
-        let sea = self.params.sea_level_m;
-        let c = &self.climate;
-        if c.temperature_c.is_empty() {
-            return;
-        }
-        let ice = self.params.climate.ice_temp_c;
-        let ep = &self.params.evolution;
-        let coupling = ep.coupling.clamp(0.0, 1.0);
-        // Plants (and rock-eating life) weather less as CO2 nears the level
-        // they can't grow at: the drawdown slows itself instead of running
-        // the planet into a snowball.
-        let growth = |co2: In<Microbar>| {
-            let x = (co2 - g.plant_co2_floor_ubar).get().max(0.0);
-            x / (x + g.plant_co2_half_ubar.get().max(1e-9))
-        };
-        let starve = growth(self.params.climate.co2_ubar) / growth(In::new(280.0)).max(1e-9);
-        let life_weathering = coupling * ep.rock_weathering * starve;
-        let plant_weathering = g.weathering_vegetation * starve;
-        // Shelled sea life buries carbonate: an extra sink.
-        // ... and undecayed wood is buried as coal.
-        let lt = self.life.totals;
-        let burial = 1.0
-            + coupling * ep.shell_burial * (1.0 - (-4.0 * lt.shells).exp_d())
-            + coupling * ep.wood_burial * (1.0 - (-4.0 * lt.coal).exp_d());
-        // Per-cell terms in parallel, summed in a fixed order: a parallel
-        // float sum depends on thread scheduling and breaks determinism.
-        // Per cell: (silicate weathering, erosion). Erosion (runoff and
-        // relief only) is what exposes reduced rock to oxygen.
-        let per_cell: Vec<(f64, f64)> = (0..self.mesh.len())
-            .into_par_iter()
-            .map(|i| {
-                if !(self.elevation[i] > sea && c.temperature_c[i] > ice) {
-                    return (0.0, 0.0);
-                }
-                let erosion = self.area_m2[i]
-                    * c.runoff_m_yr[i].max(0.0).powf_d(g.weathering_runoff_exponent)
-                    * (1.0 + g.weathering_relief_per_km.get() * (self.elevation[i] - sea) / 1000.0);
-                let silicate = erosion
-                    * (c.temperature_c[i] / g.weathering_temp_efold_k.get()).exp_d()
-                    * (1.0 + plant_weathering * c.vegetation[i])
-                    * (1.0 + life_weathering * self.life.rock[self.life.owner[i] as usize]);
-                (silicate, erosion)
-            })
-            .collect();
-        let weathering: f64 = per_cell.iter().map(|x| x.0).sum();
-        let planet_area: f64 = self.area_m2.iter().sum();
-        let erosion_index = per_cell.iter().map(|x| x.1).sum::<f64>() / planet_area.max(1e-9);
-        let cp = &mut self.params.climate;
-        let st = &mut self.geochem;
-        if st.weathering_ref <= 0.0 {
-            if weathering <= 0.0 {
-                return;
-            }
-            st.weathering_ref = weathering;
-            st.co2_ref = cp.co2_ubar.max(In::new(1e-6));
-        }
-        let co2 = cp.co2_ubar.max(In::new(1e-6));
-        let w_now =
-            (weathering / st.weathering_ref).max(1e-9) * (co2 / st.co2_ref).powf_d(g.weathering_co2_exponent) * burial;
-
-        let ratio = |k: usize| if st.activity_ref[k] > 0.0 { st.activity[k] / st.activity_ref[k] } else { 1.0 };
-        let weights = (g.ridge_weight + g.arc_weight + g.plume_weight).max(1e-9);
-        let activity = (g.ridge_weight * ratio(0) + g.arc_weight * ratio(1) + g.plume_weight * ratio(2)) / weights;
-        let outgassing = g.outgassing * activity;
-
-        // Mass balance on the surface carbon stock (air and ocean, measured
-        // as CO2 in the air): volcanoes add, weathering and burial remove,
-        // each at the rate the planet supports right now. Nothing aims at a
-        // balance point; the feedback closes through the climate, which
-        // sets weathering from the CO2 it is given. The reference flux
-        // turns the stock over once per `carbon_timescale_kyr`. The sink is
-        // taken implicitly (per unit of stock), so a long step can't drive
-        // the stock negative, and a short cold spell only lets this
-        // interval's outgassing pile up.
-        // µbar per yr.
-        let flux = st.co2_ref.get() / (g.carbon_timescale_kyr.get() * 1e3).max(1.0);
-        let sink_rate = flux * w_now / co2.get();
-        cp.co2_ubar = (co2 + In::new(dt_yr * flux * outgassing)) / (1.0 + dt_yr * sink_rate);
-        st.outgassing_now = outgassing;
-        st.weathering_now = w_now;
-        st.exposure_now = erosion_index / g.erosion_reference.max(1e-12);
+        self.geochem.step_carbon(
+            &self.params.geochem,
+            crate::geochem::CarbonInputs {
+                elevation: &self.elevation,
+                area_m2: &self.area_m2,
+                sea_level_m: self.params.sea_level_m,
+                ice_temp_c: self.params.climate.ice_temp_c,
+                temperature_c: &self.climate.temperature_c,
+                runoff_m_yr: &self.climate.runoff_m_yr,
+                vegetation: &self.climate.vegetation,
+                life_rock: &self.life.rock,
+                life_owner: &self.life.owner,
+                life_totals: self.life.totals,
+                evolution: &self.params.evolution,
+            },
+            &mut self.params.climate.co2_ubar,
+            dt_yr,
+        );
     }
 
     /// Rough nutrient indices. Soil: weathering (scaled by what the parent
@@ -1158,49 +1150,122 @@ impl World {
         0.5 * (lo + hi)
     }
 
-    /// Lower-crustal flow: crust above the maximum thickness spreads to
-    /// thinner neighbors, conserving volume. Elevation follows by buoyancy.
-    /// This is what flattens orogenic plateaus.
-    fn crustal_flow(
-        mesh: &Mesh,
-        tp: &TectonicParams,
-        sea: f64,
-        elevation: &mut [f64],
-        thick: &mut [f64],
-        cont: &[bool],
-        dt: f64,
-    ) {
-        let n = mesh.len();
-        let frac = (tp.crustal_flow_per_myr * dt / 1e6).clamp(0.0, 1.0);
-        let mut delta = vec![0.0; n];
-        for i in 0..n {
-            let excess = thick[i] - tp.max_crust_thickness_m;
-            if excess <= 0.0 {
-                continue;
+    /// Structured summary of mesh cell `cell` (climate, ground, and local
+    /// species sorted most abundant first).
+    pub fn inspect_cell(&self, cell: usize) -> CellInspection {
+        let sea = self.params.sea_level_m;
+        let elevation_m = self.elevation[cell] - sea;
+        let is_land = elevation_m >= 0.0;
+        let c = &self.climate;
+        let temperature_c = c.temperature_c.get(cell).copied().unwrap_or(f64::NAN);
+        let precip_m_yr = c.precip_m_yr.get(cell).copied().unwrap_or(0.0);
+        let vegetation = c.vegetation.get(cell).copied().unwrap_or(0.0);
+        let soil_fertility = self.soil_fertility.get(cell).copied().unwrap_or(0.0);
+        let sea_fertility = self.sea_fertility.get(cell).copied().unwrap_or(0.0);
+        let ground_description = if is_land { crate::ground::describe(self, cell) } else { String::new() };
+        let life = &self.life;
+        let region = life.owner.get(cell).copied().unwrap_or(0) as usize;
+        let mut here: Vec<(usize, f32)> = life
+            .lineages
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.pop.get(region).copied().unwrap_or(0.0) > 0.0)
+            .map(|(k, l)| (k, l.pop[region]))
+            .collect();
+        here.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let total: f32 = here.iter().map(|x| x.1).sum::<f32>().max(1e-9);
+        let species = here
+            .into_iter()
+            .map(|(k, pop)| {
+                let l = &life.lineages[k];
+                let (genus_name, genus_etymology) = life
+                    .taxa
+                    .get(l.genus as usize)
+                    .map(|t| (t.name.clone(), t.etymology.clone()))
+                    .unwrap_or_default();
+                InspectedSpecies {
+                    node: l.node,
+                    name: l.name.clone(),
+                    description: life.describe(l),
+                    habitat: l.habitat,
+                    pop,
+                    share: pop / total,
+                    genus_name,
+                    genus_etymology,
+                }
+            })
+            .collect();
+        CellInspection {
+            cell,
+            pos: self.mesh.pos[cell],
+            elevation_m,
+            is_land,
+            temperature_c,
+            precip_m_yr,
+            vegetation,
+            soil_fertility,
+            sea_fertility,
+            ground_description,
+            region,
+            era: life.current_era().name,
+            species,
+        }
+    }
+
+    /// Inspect the cell nearest unit direction `pos`.
+    pub fn inspect_pos(&self, pos: crate::mesh::V3) -> CellInspection {
+        self.inspect_cell(self.mesh.nearest_fast(pos) as usize)
+    }
+
+    /// Planet-wide scalars for game rules (`rules::World`) and automatic pace.
+    pub fn rules_world_snapshot(&self) -> RulesWorldSnapshot {
+        use crate::evolution::innov::{FLIGHT, MULTICELLULAR};
+        use crate::traits::bit;
+        let life = &self.life;
+        let t = life.totals;
+        let multi = bit(MULTICELLULAR);
+        let flight = bit(FLIGHT);
+        let (mut complex, mut multi_bio, mut flight_bio) = (0usize, 0.0f64, 0.0f64);
+        for l in &life.lineages {
+            if l.innov & multi != 0 {
+                if l.biomass > 0.0 {
+                    complex += 1;
+                }
+                multi_bio += l.biomass;
             }
-            let nb = mesh.neighbors(i);
-            let lower: Vec<usize> = nb.iter().map(|&j| j as usize).filter(|&j| thick[j] < thick[i]).collect();
-            if lower.is_empty() {
-                continue;
-            }
-            let out = excess * frac;
-            delta[i] -= out;
-            let total_area: f64 = lower.iter().map(|&j| mesh.area[j]).sum();
-            for &j in &lower {
-                // Volume-conserving: thickness gain scales with area ratio.
-                delta[j] += out * mesh.area[i] / total_area;
+            if l.innov & flight != 0 {
+                flight_bio += l.biomass;
             }
         }
-        for i in 0..n {
-            if delta[i] == 0.0 {
-                continue;
-            }
-            let t = thick[i];
-            let before = tp.isostatic_elevation(t, cont[i], sea);
-            let after_t = (t + delta[i]).max(0.0);
-            elevation[i] += tp.isostatic_elevation(after_t, cont[i], sea) - before;
-            thick[i] = after_t;
+        let share = |x: f64| if t.biomass > 0.0 { x / t.biomass } else { 0.0 };
+        RulesWorldSnapshot {
+            myr: self.time_yr / 1e6,
+            biomass: t.biomass,
+            alive: t.alive,
+            complex,
+            temperature_c: self.climate.global_mean_c,
+            o2_bar: self.params.climate.o2_bar.get(),
+            co2_ppm: self.params.climate.co2_ppm(),
+            land_biomass: t.land_biomass,
+            fire: t.fire,
+            tool_users: t.tool_users,
+            oxygenic_share: share(t.oxygenic),
+            multicellular_share: share(multi_bio),
+            flight_share: share(flight_bio),
+            land_share: share(t.land_biomass),
+            tool_user_share: share(t.tool_users),
+            reached_milestones: life.reached.len(),
         }
+    }
+
+    /// Pay rewards for newly reached milestones and newly discovered traits
+    /// (`Ledger::pay_new_rewards`).
+    pub fn pay_new_rewards(
+        &mut self,
+        milestone_bonus: impl FnMut(&str, f64) -> f64,
+        discovery_bonus: impl FnMut(&crate::traits::TraitSpec, f64) -> f64,
+    ) -> Vec<String> {
+        self.ledger.pay_new_rewards(&self.life, self.time_yr / 1e6, milestone_bonus, discovery_bonus)
     }
 
     /// What the rules see when making this world's own traits.
@@ -1444,5 +1509,38 @@ mod tests {
         assert!(w.params.climate.o2_bar.get() < 0.02, "O2 {:.3}", w.params.climate.o2_bar);
         let veg = w.climate.vegetation.iter().cloned().fold(0.0, f64::max);
         assert!(veg < 1e-6, "vegetation without plants: {veg}");
+    }
+
+    #[test]
+    fn facade_methods_match_world_state() {
+        let mut w = World::new(3, 7, Params::default());
+        let before = w.timings;
+        for _ in 0..3 {
+            w.step(1e5);
+        }
+        let per = w.timings.per_step(&before, 3);
+        assert!(per.routing <= w.timings.routing);
+
+        let snap = w.rules_world_snapshot();
+        assert!((snap.myr - 0.3).abs() < 1e-9);
+        assert_eq!(snap.alive, w.life.totals.alive);
+        assert_eq!(snap.reached_milestones, w.life.reached.len());
+        assert!((0.0..=1.0).contains(&snap.oxygenic_share));
+        assert!((0.0..=1.0).contains(&snap.multicellular_share));
+
+        let cell = w.inspect_cell(0);
+        assert_eq!(cell.cell, 0);
+        assert!((cell.elevation_m - (w.elevation[0] - w.params.sea_level_m)).abs() < 1e-12);
+        assert_eq!(cell.is_land, w.elevation[0] >= w.params.sea_level_m);
+
+        let cw = crate::render::coast_weights(&w);
+        assert_eq!(cw.len(), w.mesh.len());
+        let cc = crate::render::climate_cells(&w);
+        assert_eq!(cc.len(), w.mesh.len());
+
+        // `pay_new_rewards` is idempotent once paid.
+        let _ = w.pay_new_rewards(|_, _| 10.0, |_, _| 5.0);
+        let notes = w.pay_new_rewards(|_, _| 10.0, |_, _| 5.0);
+        assert!(notes.is_empty());
     }
 }
