@@ -51,6 +51,9 @@ pub(crate) enum Command {
     Drop,
     /// Describe a place in the inspect panel (None closes it).
     Inspect(Option<[f64; 3]>),
+    /// Describe the place under the pointer for the status line (None:
+    /// off the planet).
+    Hover(Option<[f64; 3]>),
     /// Open the field-guide page of the lineage at this tree node.
     FieldGuide(u32),
     /// Open a field-guide page (`guide.rs`).
@@ -362,8 +365,9 @@ pub(crate) struct Frame {
     pub(crate) fauna: Vec<sim::render::FaunaSpot>,
     /// River reaches: cell, downstream cell, strength (`sim::render::rivers`).
     pub(crate) rivers: Vec<(u32, u32, f32)>,
-    /// Forecast fan pixels and the numbers beside each row.
+    /// Forecast fan and sparkline pixels, and the numbers beside each row.
     pub(crate) fan: Vec<u8>,
+    pub(crate) spark: Vec<u8>,
     pub(crate) fan_labels: Vec<fan::RowLabel>,
     /// When the shown forecast split from the real timeline, and whether a
     /// new one is being computed.
@@ -602,6 +606,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let mut carrying: Option<(u32, String)> = None;
     // The place shown in the inspect panel.
     let mut inspecting: Option<[f64; 3]> = None;
+    // The place under the pointer (status line).
+    let mut hovering: Option<[f64; 3]> = None;
     // Field-guide cards built so far (the app uploads each plate once).
     let mut guide_version: u64 = 0;
     // Forecasts run on their own thread and thread pool, so the live
@@ -795,6 +801,12 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                             inspecting = pos;
                             if let (Some(p), Ok(mut t)) = (pos, crate::inspect::INSPECTED.lock()) {
                                 *t = Some(crate::inspect::describe_place(&world, p));
+                            }
+                        }
+                        Command::Hover(pos) => {
+                            hovering = pos;
+                            if let Ok(mut t) = crate::inspect::HOVERED.lock() {
+                                *t = pos.map(|p| (world.mesh.nearest_fast(p), crate::inspect::describe_brief(&world, p)));
                             }
                         }
                         Command::Drop => {
@@ -1011,6 +1023,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
                 fauna: sim::render::fauna(&world),
                 rivers: sim::render::rivers(&world),
                 fan: Vec::new(),
+                spark: Vec::new(),
                 fan_labels: Vec::new(),
                 forecast_from: forecast.as_ref().map(|f| f.start_myr),
                 forecasting,
@@ -1027,8 +1040,13 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             {
                 *t = Some(crate::inspect::describe_place(&world, p));
             }
+            if let Some(p) = hovering
+                && let Ok(mut t) = crate::inspect::HOVERED.lock()
+            {
+                *t = Some((world.mesh.nearest_fast(p), crate::inspect::describe_brief(&world, p)));
+            }
             let mut frame = frame;
-            (frame.fan, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);
+            (frame.fan, frame.spark, frame.fan_labels) = fan::draw(&history, forecast.as_ref(), world.probe(), fparams.horizon_myr);
             if let Some(f) = forecast.as_ref() {
                 frame.life.milestone_odds =
                     f.milestone_odds().into_iter().map(|o| (o.milestone, o.share, o.median_wait_myr)).collect();

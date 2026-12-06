@@ -33,9 +33,9 @@ pub(crate) fn spawn_notices(mut commands: Commands) {
                 NoticeText,
                 Text::new(""),
                 TextFont { font_size: FontSize::Px(14.0), ..default() },
-                TextColor(Color::srgb_u8(0xe0, 0xb9, 0x7c)),
+                TextColor(crate::ui::bright()),
                 TextLayout { justify: Justify::Center, ..default() },
-                BackgroundColor(Color::srgb_u8(0x20, 0x19, 0x0f).with_alpha(0.0)),
+                BackgroundColor(crate::ui::panel_bg().with_alpha(0.0)),
                 Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), ..default() },
             ));
         });
@@ -71,6 +71,7 @@ pub(crate) fn update_notices(
     if text.0 != joined {
         text.0 = joined;
     }
-    colour.0 = colour.0.with_alpha(fade);
-    bg.0 = bg.0.with_alpha(0.86 * fade);
+    // The theme's colours (a reload changes them), faded.
+    colour.0 = crate::ui::bright().with_alpha(fade);
+    bg.0 = crate::ui::panel_bg().with_alpha(0.86 * fade);
 }

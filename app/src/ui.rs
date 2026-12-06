@@ -62,7 +62,21 @@ pub struct UiState {
     pub knobs: bool,
     tree_image: Handle<Image>,
     fan_image: Handle<Image>,
+    spark_image: Handle<Image>,
 }
+
+/// FORECAST shows the full fans (true) or the sparklines (false); a click
+/// on either switches (`forecast_fans` in `assets/layout.toml` at start).
+#[derive(Resource)]
+pub struct ForecastFans(pub bool);
+
+/// The FORECAST window's two views.
+#[derive(Component)]
+pub struct ForecastView(bool);
+
+/// PLANET's table: a column per group, a line per number
+/// (`planet_table`).
+const PLANET_GROUPS: [&str; 3] = ["climate", "surface", "interior"];
 
 /// The latest frame's small fields (big arrays already taken by the globe).
 #[derive(Resource, Default)]
@@ -104,8 +118,11 @@ pub enum Body {
     TimeBar,
     /// Label beside forecast row k.
     FanRow(u8),
+    /// The numbers beside sparkline k.
+    SparkRow(u8),
+    /// A column of PLANET's table (`PLANET_GROUPS`).
+    PlanetGroup(u8),
     FanStatus,
-    Planet,
     Life,
     TreeAxis,
     /// The one-line hint strip.
@@ -190,11 +207,12 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     };
     let tree_image = canvas(TREE_W, TREE_H);
     let fan_image = canvas(crate::fan::FAN_W, crate::fan::FAN_H);
+    let spark_image = canvas(crate::fan::SPARK_W, crate::fan::SPARKS_H);
 
     let panel = |width: f32| {
         (
             Node {
-                width: Val::Px(width),
+                width: if width > 0.0 { Val::Px(width) } else { Val::Auto },
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
                 row_gap: Val::Px(4.0),
@@ -242,11 +260,52 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
 
     // Left column.
     let (dock, order) = crate::windows::telemetry(0, (Dock::Left, 0));
-    window("planet", dock, order, 350.0, "PLANET", &|p| {
-        p.spawn(body(Body::Planet));
+    window("planet", dock, order, 590.0, "PLANET", &|p| {
+        p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(18.0), ..default() }).with_children(|row| {
+            for (g, title) in PLANET_GROUPS.iter().enumerate() {
+                row.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+                    col.spawn((Text::new(*title), small_font.clone(), TextColor(dim())));
+                    col.spawn(body(Body::PlanetGroup(g as u8)));
+                });
+            }
+        });
     });
     let (dock, order) = crate::windows::telemetry(1, (Dock::Left, 1));
-    window("forecast", dock, order, 350.0 + 120.0, "FORECAST", &|p| {
+    let fans_open = crate::windows::layout().forecast_fans;
+    // Width 0: sized to its content in either view (the fans are wider).
+    window("forecast", dock, order, 0.0, "FORECAST", &|p| {
+        // The sparklines: name and now, the line, the median ahead.
+        let mut sparks = p.spawn((
+            ForecastView(false),
+            crate::status::Hint("click: open the fans (every future, the middle half, the spread)".into()),
+            Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(1.0), display: if fans_open { Display::None } else { Display::Flex }, ..default() },
+        ));
+        sparks.with_children(|col| {
+            for k in 0..crate::fan::ROWS.len() {
+                col.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(8.0), ..default() }).with_children(|r| {
+                    let h = crate::fan::SPARK_H as f32;
+                    r.spawn((
+                        ImageNode::new(spark_image.clone()).with_rect(Rect::new(0.0, k as f32 * h, crate::fan::SPARK_W as f32, (k + 1) as f32 * h)),
+                        Node { width: Val::Px(crate::fan::SPARK_W as f32), height: Val::Px(h), ..default() },
+                    ));
+                    r.spawn(body(Body::SparkRow(k as u8)));
+                });
+            }
+        });
+        sparks.observe(|mut ev: On<bevy::picking::events::PointerClick>, mut fans: ResMut<ForecastFans>| {
+            ev.propagate(false);
+            fans.0 = true;
+        });
+        let mut full = p.spawn((
+            ForecastView(true),
+            crate::status::Hint("click: back to the sparklines".into()),
+            Node { flex_direction: FlexDirection::Column, display: if fans_open { Display::Flex } else { Display::None }, ..default() },
+        ));
+        full.observe(|mut ev: On<bevy::picking::events::PointerClick>, mut fans: ResMut<ForecastFans>| {
+            ev.propagate(false);
+            fans.0 = false;
+        });
+        full.with_children(|p| {
         p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
             row.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(150.0), ..default() }).with_children(|labels| {
                 for k in 0..crate::fan::ROWS.len() {
@@ -265,6 +324,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
                     ..default()
                 },
             ));
+        });
         });
         p.spawn(body(Body::FanStatus));
     });
@@ -313,7 +373,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     // Key help, bottom (H).
     // The hint strip, if the key table asks for it (`hint_strip`).
     if crate::keys::controls().hint_strip {
-        window("hints", Dock::Bottom, 0, 1180.0, "", &|p| {
+        window("hints", Dock::Bottom, 1, 1180.0, "", &|p| {
             p.spawn(body(Body::Hints));
         });
     }
@@ -339,7 +399,8 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
     commands.entity(help).insert(HelpPanel);
 
     // The key sheet starts closed (docs/ui-review.md decision 3); H opens it.
-    commands.insert_resource(UiState { help: false, tree: false, knobs: false, tree_image, fan_image });
+    commands.insert_resource(UiState { help: false, tree: false, knobs: false, tree_image, fan_image, spark_image });
+    commands.insert_resource(ForecastFans(fans_open));
     commands.insert_resource(fonts);
 }
 
@@ -379,6 +440,46 @@ pub(crate) fn sig(x: f64) -> String {
         format!("{x:.2}")
     } else {
         format!("{x:.3}")
+    }
+}
+
+/// PLANET's numbers by group (`PLANET_GROUPS`): (label, value).
+fn planet_table(f: &Frame, altitude_km: f32, relief: f32) -> [Vec<(&'static str, String)>; 3] {
+    let s = &f.stats;
+    [
+        vec![
+            ("temp", format!("{:.1} °C", s.global_mean_temp_c)),
+            ("land rain", format!("{:.2} m/yr", s.mean_land_precip_m_yr)),
+            ("air", format!("{:.3} bar", f.pressure_bar)),
+            ("CO2", format!("{} ppm", sig(f.co2))),
+            ("outgassing", format!("×{:.2}", f.outgassing)),
+            ("weathering", format!("×{:.2}", f.weathering)),
+        ],
+        vec![
+            ("sea level", format!("{:+.0} m", s.sea_level_m)),
+            ("land", format!("{:.1} %", 100.0 * s.land_fraction)),
+            ("lakes", format!("{:.1} %", 100.0 * s.lake_fraction_of_land)),
+            ("mean land", format!("{:.0} m", s.mean_land_elevation_m)),
+            ("peak", format!("{:.0} m", s.max_elevation_m)),
+            ("relief", format!("×{relief:.1}")),
+        ],
+        vec![
+            ("mantle", format!("×{:.2}", f.vigor)),
+            ("plates", format!("{}", f.plates)),
+            ("impacts", format!("{}", f.impacts)),
+            ("comet water", format!("{:.0} m", f.comet_water_m)),
+            ("altitude", format!("{altitude_km:.0} km")),
+        ],
+    ]
+}
+
+/// Show FORECAST's chosen view: the sparklines or the fans.
+pub fn forecast_view(fans: Res<ForecastFans>, mut views: Query<(&ForecastView, &mut Node)>) {
+    for (v, mut n) in &mut views {
+        let want = if v.0 == fans.0 { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
     }
 }
 
@@ -423,7 +524,8 @@ pub fn update_ui(
     fps.1 = std::time::Instant::now();
     telemetry.ui_rebuilds += 1;
     let Some(f) = &latest.0 else { return };
-    let s = &f.stats;
+    let shown = crate::camera::shown_exaggeration(exaggeration.0, &orbit);
+    let planet = planet_table(f, orbit.altitude * globe.radius_m / 1000.0, shown);
     for (entity, &b) in &bodies {
         let mut sp: Spans = Vec::new();
         match b {
@@ -456,19 +558,22 @@ pub fn update_ui(
                 sp.push((format!("   seed {}", f.seed), dim()));
                 sp.push((if day.on { "   day/night".into() } else { "   lit".into() }, dim()));
             }
-            Body::Planet => {
-                kv(&mut sp, "temp", format!("{:.1} °C", s.global_mean_temp_c));
-                kv(&mut sp, "sea level", format!("{:+.0} m", s.sea_level_m));
-                kv(&mut sp, "land", format!("{:.1} %   lakes {:.1} %", 100.0 * s.land_fraction, 100.0 * s.lake_fraction_of_land));
-                kv(&mut sp, "relief", format!("mean {:.0} m   peak {:.0} m", s.mean_land_elevation_m, s.max_elevation_m));
-                kv(&mut sp, "land rain", format!("{:.2} m/yr", s.mean_land_precip_m_yr));
-                kv(&mut sp, "air", format!("{:.3} bar", f.pressure_bar));
-                kv(&mut sp, "CO2", format!("{} ppm", sig(f.co2)));
-                kv(&mut sp, "carbon", format!("out ×{:.2}  weather ×{:.2}", f.outgassing, f.weathering));
-                kv(&mut sp, "mantle", format!("vigor {:.2}   {} plates", f.vigor, f.plates));
-                kv(&mut sp, "impacts", format!("{}   comet water {:.0} m", f.impacts, f.comet_water_m));
-                let shown = crate::camera::shown_exaggeration(exaggeration.0, &orbit);
-                kv(&mut sp, "view", format!("{:.0} km up   relief ×{:.1}", orbit.altitude * globe.radius_m / 1000.0, shown));
+            Body::PlanetGroup(g) => {
+                for (label, value) in &planet[g as usize] {
+                    sp.push((format!("{label:<11}"), dim()));
+                    sp.push((format!("{value:>10}
+"), bright()));
+                }
+            }
+            Body::SparkRow(k) => {
+                let series = &sim::forecast::SERIES[crate::fan::ROWS[k as usize]];
+                if let Some(l) = f.fan_labels.get(k as usize) {
+                    sp.push((format!("{:<9}", series.name), dim()));
+                    sp.push((format!("{:>7} {:<5}", sig(l.now), series.units), bright()));
+                    if let Some([mid, ..]) = l.ahead {
+                        sp.push((format!(" →{}", short(mid)), crate::theme::get().future.color()));
+                    }
+                }
             }
             Body::FanRow(k) => {
                 let series = &sim::forecast::SERIES[crate::fan::ROWS[k as usize]];
@@ -542,9 +647,14 @@ pub fn update_tree_image(state: &UiState, images: &mut Assets<Image>, rgba: Vec<
     }
 }
 
-/// Copy the forecast raster into its image.
-pub fn update_fan_image(state: &UiState, images: &mut Assets<Image>, rgba: Vec<u8>) {
+/// Copy the forecast rasters (fans, sparklines) into their images.
+pub fn update_fan_image(state: &UiState, images: &mut Assets<Image>, fans: Vec<u8>, sparks: Vec<u8>) {
     if let Some(mut img) = images.get_mut(&state.fan_image) {
-        img.data = Some(rgba);
+        img.data = Some(fans);
+    }
+    if !sparks.is_empty()
+        && let Some(mut img) = images.get_mut(&state.spark_image)
+    {
+        img.data = Some(sparks);
     }
 }

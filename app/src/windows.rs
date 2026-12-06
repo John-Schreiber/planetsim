@@ -54,7 +54,7 @@ use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
 
 /// Space between windows and from the screen edge, logical px.
 const GAP: f32 = 6.0;
-const EDGE: f32 = 8.0;
+pub(crate) const EDGE: f32 = 8.0;
 /// A dragged window snaps to an edge this close, logical px.
 const SNAP: f32 = 10.0;
 /// How fast windows glide to a new place, per second.
@@ -88,6 +88,8 @@ pub(crate) enum Dock {
 pub(crate) struct Layout {
     pub(crate) telemetry_strip: bool,
     pub(crate) life_tab: crate::ui::LifeTab,
+    pub(crate) status_line: bool,
+    pub(crate) forecast_fans: bool,
 }
 
 pub(crate) fn layout() -> &'static Layout {
@@ -683,8 +685,9 @@ fn homes(items: &[Item], screen: Vec2) -> Vec<Vec2> {
             Dock::BottomLeft => Vec2::new(EDGE, above(&bars, EDGE, width[g]) - size.y - s),
             Dock::BottomRight => Vec2::new(right_x(size.x), above(&bars, right_x(width[g]), width[g]) - size.y - s),
             Dock::Centre => Vec2::new(0.5 * (screen.x - size.x), below(&bars, 0.5 * (screen.x - size.x), size.x) + s),
-            // Side by side along the bottom, bottoms aligned.
-            Dock::Strip => Vec2::new(EDGE + s, screen.y - EDGE - size.y),
+            // Side by side along the bottom, bottoms aligned, above the
+            // bottom bars (the status line).
+            Dock::Strip => Vec2::new(EDGE + s, above(&bars, EDGE + s, size.x) - size.y),
         };
         if it.dock.is_bar() {
             bars.push(Rect::from_corners(out[k], out[k] + size));

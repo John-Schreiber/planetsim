@@ -48,6 +48,7 @@ mod search;
 mod shore;
 mod simthread;
 mod smooth;
+mod status;
 mod telemetry;
 mod theme;
 mod moon;
@@ -255,8 +256,9 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_plugins(menus::MenuBarPlugin)
+        .add_plugins(status::StatusPlugin)
         .insert_resource(windows::layout().life_tab)
-        .add_systems(Update, ui::life_tabs)
+        .add_systems(Update, (ui::life_tabs, ui::forecast_view))
         .add_plugins(knobpanel::KnobPanelPlugin)
         .add_systems(Startup, (effects::spawn_atmosphere, fauna::spawn_glyphs, flow::spawn_streaks))
         .add_systems(Update, camera::camera_keys.before(orbit_camera))

@@ -3,6 +3,10 @@
 //! middle half and the full spread as bands, and the median. Time runs left
 //! to right with "now" in the middle; the window spans one horizon back and
 //! one forward.
+//!
+//! The same curves are drawn small as sparklines (the past, the median and
+//! the full spread), which the FORECAST window shows until it is clicked
+//! open into the fans.
 
 use sim::forecast::{Forecast, Probe, SERIES};
 
@@ -36,79 +40,94 @@ pub struct RowLabel {
     pub ahead: Option<[f64; 3]>,
 }
 
-pub fn draw(history: &[Probe], forecast: Option<&Forecast>, now: Probe, horizon_myr: f64) -> (Vec<u8>, Vec<RowLabel>) {
-    let mut r = Raster::new(FAN_W as usize, FAN_H as usize);
+/// Sparklines: the same rows, small (`draw`'s second image), for the
+/// FORECAST window's compact view.
+pub const SPARK_W: u32 = 150;
+pub const SPARK_H: u32 = 20;
+pub const SPARKS_H: u32 = SPARK_H * ROWS.len() as u32;
+
+/// One row's curves, in plotted units (logs for log series).
+struct Curves {
+    /// The past, then now: (time, value).
+    past: Vec<(f64, f64)>,
+    /// Quantile bands of the futures: time, [min, q25, median, q75, max].
+    bands: Vec<(f64, [f64; 5])>,
+    /// Every future: (time, value).
+    branches: Vec<Vec<(f64, f64)>>,
+    now_t: f64,
+    lo: f64,
+    hi: f64,
+}
+
+/// Draw `c` into rows `top .. top + height` of `r`, over times
+/// `t0 .. t0 + span`. `full` adds the frame, the branches and the inner
+/// band; a sparkline has the past, the median and the full spread.
+fn plot(r: &mut Raster, c: &Curves, top: f32, height: f32, t0: f64, span: f64, full: bool) {
+    let w = r.w as f64;
+    let x_of = |t: f64| ((t - t0) / span * (w - 1.0)) as f32;
+    let y_of = |v: f64| top + ((c.hi - v) / (c.hi - c.lo).max(1e-12)) as f32 * height;
+    if full {
+        r.hline(0, r.w as i32 - 1, (top + height + 2.0) as i32, 1, grid_ink(), 1.0);
+    }
+    r.vline(x_of(c.now_t) as i32, top as i32, (top + height) as i32, now_mark(), if full { 0.8 } else { 0.45 });
+    // Spread bands, column by column between samples.
+    for win in c.bands.windows(2) {
+        let ((ta, a), (tb, b)) = (win[0], win[1]);
+        let (xa, xb) = (x_of(ta), x_of(tb));
+        for x in xa.ceil() as i32..=xb.floor() as i32 {
+            let s = ((x as f32 - xa) / (xb - xa).max(1e-6)) as f64;
+            let lerp = |i: usize| a[i] + (b[i] - a[i]) * s;
+            r.vline(x, y_of(lerp(4)) as i32, y_of(lerp(0)) as i32, future_ink(), if full { 0.14 } else { 0.2 });
+            if full {
+                r.vline(x, y_of(lerp(3)) as i32, y_of(lerp(1)) as i32, future_ink(), 0.22);
+            }
+        }
+    }
+    if full {
+        for b in &c.branches {
+            for win in b.windows(2) {
+                r.line(x_of(win[0].0), y_of(win[0].1), x_of(win[1].0), y_of(win[1].1), future_ink(), 0.35);
+            }
+        }
+    }
+    for win in c.bands.windows(2) {
+        r.line(x_of(win[0].0), y_of(win[0].1[2]), x_of(win[1].0), y_of(win[1].1[2]), future_ink(), 1.0);
+    }
+    // The past, on top.
+    for win in c.past.windows(2) {
+        r.line(x_of(win[0].0), y_of(win[0].1), x_of(win[1].0), y_of(win[1].1), past_ink(), 1.0);
+    }
+}
+
+/// The fans (`FAN_W` × `FAN_H`), the sparklines (`SPARK_W` × `SPARKS_H`),
+/// both RGBA, and the numbers beside each row.
+pub fn draw(history: &[Probe], forecast: Option<&Forecast>, now: Probe, horizon_myr: f64) -> (Vec<u8>, Vec<u8>, Vec<RowLabel>) {
+    let mut fans = Raster::new(FAN_W as usize, FAN_H as usize);
+    let mut sparks = Raster::new(SPARK_W as usize, SPARKS_H as usize);
     let t0 = now.time_myr - horizon_myr;
     let span = 2.0 * horizon_myr;
-    let x_of = |t: f64| ((t - t0) / span * (FAN_W as f64 - 1.0)) as f32;
     let mut labels = Vec::new();
 
     for (row, &k) in ROWS.iter().enumerate() {
         let series = &SERIES[k];
-        let f = |p: &Probe| {
-            let v = (series.get)(p);
-            if series.log { v.max(1e-6).ln() } else { v }
-        };
-        let past: Vec<&Probe> = history.iter().filter(|p| p.time_myr >= t0).collect();
-        let bands = forecast.map(|fc| fc.bands(series.get)).unwrap_or_default();
+        let plotted = |v: f64| if series.log { v.max(1e-6).ln() } else { v };
+        let f = |p: &Probe| plotted((series.get)(p));
+        let mut past: Vec<(f64, f64)> = history.iter().filter(|p| p.time_myr >= t0).map(|p| (p.time_myr, f(p))).collect();
+        past.push((now.time_myr, f(&now)));
+        let raw_bands = forecast.map(|fc| fc.bands(series.get)).unwrap_or_default();
+        let bands: Vec<(f64, [f64; 5])> = raw_bands.iter().map(|(t, b)| (*t, b.map(plotted))).collect();
+        let branches: Vec<Vec<(f64, f64)>> =
+            forecast.map(|fc| fc.branches.iter().map(|b| b.iter().map(|p| (p.time_myr, f(p))).collect()).collect()).unwrap_or_default();
         // Vertical range over everything shown, padded.
-        let mut lo = f(&now);
-        let mut hi = lo;
-        for p in &past {
-            lo = lo.min(f(p));
-            hi = hi.max(f(p));
-        }
-        if let Some(fc) = forecast {
-            for b in &fc.branches {
-                for p in b {
-                    lo = lo.min(f(p));
-                    hi = hi.max(f(p));
-                }
-            }
-        }
+        let all = past.iter().chain(branches.iter().flatten()).map(|x| x.1);
+        let (lo, hi) = all.fold((f(&now), f(&now)), |(lo, hi), v| (lo.min(v), hi.max(v)));
         let pad = ((hi - lo) * 0.12).max(if series.log { 0.05 } else { 1e-3 * hi.abs().max(1.0) });
-        let (lo, hi) = (lo - pad, hi + pad);
-        let top = (row as u32 * ROW_H) as f32 + 2.0;
-        let height = ROW_H as f32 - 5.0;
-        let y_of = |v: f64| top + ((hi - v) / (hi - lo).max(1e-12)) as f32 * height;
+        let curves = Curves { past, bands, branches, now_t: now.time_myr, lo: lo - pad, hi: hi + pad };
+        plot(&mut fans, &curves, (row as u32 * ROW_H) as f32 + 2.0, ROW_H as f32 - 5.0, t0, span, true);
+        plot(&mut sparks, &curves, (row as u32 * SPARK_H) as f32 + 2.0, SPARK_H as f32 - 4.0, t0, span, false);
 
-        // Row frame and the "now" line.
-        r.hline(0, FAN_W as i32 - 1, (top + height + 2.0) as i32, 1, grid_ink(), 1.0);
-        r.vline(x_of(now.time_myr) as i32, top as i32, (top + height) as i32, now_mark(), 0.8);
-
-        // Spread bands, column by column between samples.
-        let q = |b: &[f64; 5]| b.map(|v| if series.log { v.max(1e-6).ln() } else { v });
-        for w in bands.windows(2) {
-            let (ta, a) = (w[0].0, q(&w[0].1));
-            let (tb, b) = (w[1].0, q(&w[1].1));
-            let (xa, xb) = (x_of(ta), x_of(tb));
-            for x in xa.ceil() as i32..=xb.floor() as i32 {
-                let s = ((x as f32 - xa) / (xb - xa).max(1e-6)) as f64;
-                let lerp = |i: usize| a[i] + (b[i] - a[i]) * s;
-                r.vline(x, y_of(lerp(4)) as i32, y_of(lerp(0)) as i32, future_ink(), 0.14);
-                r.vline(x, y_of(lerp(3)) as i32, y_of(lerp(1)) as i32, future_ink(), 0.22);
-            }
-        }
-        if let Some(fc) = forecast {
-            for b in &fc.branches {
-                for w in b.windows(2) {
-                    r.line(x_of(w[0].time_myr), y_of(f(&w[0])), x_of(w[1].time_myr), y_of(f(&w[1])), future_ink(), 0.35);
-                }
-            }
-        }
-        for w in bands.windows(2) {
-            let (a, b) = (q(&w[0].1)[2], q(&w[1].1)[2]);
-            r.line(x_of(w[0].0), y_of(a), x_of(w[1].0), y_of(b), future_ink(), 1.0);
-        }
-        // The past, on top.
-        let mut pts: Vec<(f32, f32)> = past.iter().map(|p| (x_of(p.time_myr), y_of(f(p)))).collect();
-        pts.push((x_of(now.time_myr), y_of(f(&now))));
-        for w in pts.windows(2) {
-            r.line(w[0].0, w[0].1, w[1].0, w[1].1, past_ink(), 1.0);
-        }
-
-        let ahead = forecast.and_then(|fc| fc.bands(series.get).last().map(|(_, b)| [b[2], b[0], b[4]]));
+        let ahead = raw_bands.last().map(|(_, b)| [b[2], b[0], b[4]]);
         labels.push(RowLabel { now: (series.get)(&now), ahead });
     }
-    (r.px, labels)
+    (fans.px, sparks.px, labels)
 }

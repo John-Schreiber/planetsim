@@ -9,3 +9,11 @@ telemetry_strip = true
 # life_tab         the LIFE window's tab at start: "biosphere" or "events"
 #                  (docs/ui-review.md, right column tabs).
 life_tab = "biosphere"
+# status_line      a thin bar along the bottom: the place under the pointer
+#                  (position, height, climate, ground, life) and a hint for
+#                  what the pointer is over (docs/ui-review.md, "Layout").
+status_line = true
+# forecast_fans    FORECAST at start: false shows a sparkline per vital
+#                  sign, which a click opens into the full fans; true
+#                  starts with the fans.
+forecast_fans = false
