@@ -39,6 +39,8 @@ struct Inner {
     fire_peak: Mutex<Option<[f64; 3]>>,
     tool_prices: Mutex<[rules::CostResult; Tool::ALL.len()]>,
     showers: Mutex<Vec<ShowerSalvo>>,
+    camera_focus: Mutex<Option<[f64; 3]>>,
+    companion_events: Mutex<Option<companion::EventsSender>>,
 }
 
 /// Thread-safe handle to the sim↔UI side-channel slots.
@@ -59,6 +61,8 @@ impl SimMailbox {
             fire_peak: Mutex::new(None),
             tool_prices: Mutex::new(prices),
             showers: Mutex::new(Vec::new()),
+            camera_focus: Mutex::new(None),
+            companion_events: Mutex::new(None),
         }))
     }
 
@@ -216,6 +220,36 @@ impl SimMailbox {
     pub(crate) fn take_showers(&self) -> Vec<ShowerSalvo> {
         self.0.showers.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default()
     }
+
+    // --------------------------------------------------- companion bridge
+
+    pub(crate) fn set_camera_focus(&self, dir: [f64; 3]) {
+        if let Ok(mut slot) = self.0.camera_focus.lock() {
+            *slot = Some(dir);
+        }
+    }
+
+    pub(crate) fn take_camera_focus(&self) -> Option<[f64; 3]> {
+        self.0.camera_focus.lock().ok().and_then(|mut s| s.take())
+    }
+
+    pub(crate) fn set_companion_events(&self, tx: companion::EventsSender) {
+        if let Ok(mut slot) = self.0.companion_events.lock() {
+            *slot = Some(tx);
+        }
+    }
+
+    pub(crate) fn has_companion(&self) -> bool {
+        self.0.companion_events.lock().is_ok_and(|s| s.is_some())
+    }
+
+    pub(crate) fn publish_companion_state(&self, state: companion::StateDto) {
+        if let Ok(slot) = self.0.companion_events.lock()
+            && let Some(tx) = slot.as_ref()
+        {
+            let _ = tx.send(Some(state));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -246,5 +280,9 @@ mod tests {
         mb.push_shower(ShowerSalvo { center: [0.0, 0.0, 1.0], brush_km: 500.0, drops: Vec::new() });
         assert_eq!(mb.take_showers().len(), 1);
         assert!(mb.take_showers().is_empty());
+
+        mb.set_camera_focus([0.0, 1.0, 0.0]);
+        assert_eq!(mb.take_camera_focus(), Some([0.0, 1.0, 0.0]));
+        assert_eq!(mb.take_camera_focus(), None);
     }
 }

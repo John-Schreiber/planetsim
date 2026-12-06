@@ -40,6 +40,8 @@ pub(crate) struct AppConfig {
     pub(crate) no_near: bool,
     /// `PLANETSIM_CREDITS`: optional starting credits override.
     pub(crate) credits: Option<f64>,
+    /// `PLANETSIM_COMPANION`: optional HTTP companion server port (`"1"` → 7373).
+    pub(crate) companion_port: Option<u16>,
 }
 
 static CONFIG: OnceLock<AppConfig> = OnceLock::new();
@@ -74,6 +76,7 @@ impl AppConfig {
                 .collect()
         });
         let credits = get("PLANETSIM_CREDITS").and_then(|v| v.parse::<f64>().ok());
+        let companion_port = get("PLANETSIM_COMPANION").and_then(|v| parse_companion_port(&v));
         AppConfig {
             run_label,
             window,
@@ -90,6 +93,7 @@ impl AppConfig {
             bench_views,
             no_near: get("PLANETSIM_NO_NEAR").is_some(),
             credits,
+            companion_port,
         }
     }
 
@@ -111,6 +115,17 @@ impl AppConfig {
 
     pub(crate) fn menu_name(&self) -> Option<&str> {
         self.menu.as_deref()
+    }
+}
+
+fn parse_companion_port(raw: &str) -> Option<u16> {
+    let s = raw.trim();
+    if s.is_empty() || s == "0" || s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("off") {
+        None
+    } else if s == "1" || s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("on") {
+        Some(companion::DEFAULT_PORT)
+    } else {
+        s.parse::<u16>().ok()
     }
 }
 
@@ -136,6 +151,7 @@ mod tests {
             "PLANETSIM_BENCH_VIEWS" => Some("globe, land-38km ".into()),
             "PLANETSIM_NO_NEAR" => Some("1".into()),
             "PLANETSIM_CREDITS" => Some("250.5".into()),
+            "PLANETSIM_COMPANION" => Some("8080".into()),
             _ => None,
         });
         assert_eq!(cfg.run_label.as_deref(), Some("smoke"));
@@ -155,6 +171,14 @@ mod tests {
         assert_eq!(cfg.bench_views.as_deref(), Some(&["globe".to_string(), "land-38km".to_string()][..]));
         assert!(cfg.no_near);
         assert_eq!(cfg.credits, Some(250.5));
+        assert_eq!(cfg.companion_port, Some(8080));
+    }
+
+    #[test]
+    fn companion_port_parsing_variants() {
+        assert_eq!(AppConfig::from_lookup(|k| (k == "PLANETSIM_COMPANION").then(|| "1".into())).companion_port, Some(7373));
+        assert_eq!(AppConfig::from_lookup(|k| (k == "PLANETSIM_COMPANION").then(|| "0".into())).companion_port, None);
+        assert_eq!(AppConfig::from_lookup(|k| (k == "PLANETSIM_COMPANION").then(|| "9123".into())).companion_port, Some(9123));
     }
 
     #[test]
@@ -169,5 +193,6 @@ mod tests {
         assert!(!cfg.is_bench());
         assert!(!cfg.no_near);
         assert_eq!(cfg.credits, None);
+        assert_eq!(cfg.companion_port, None);
     }
 }
