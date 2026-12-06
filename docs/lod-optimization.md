@@ -1,9 +1,10 @@
 # Level of detail as an optimization (DESIGN 31)
 
 > **Now (2026-12-06):** Partly done: bench additions (`2095e49`), Phase 0
-> (`c7480ac`), and Phase 1 CDLOD globe tiles (`lod-phase1`) are in master;
-> Phases 2 → 6 are next. See the [roadmap](roadmap.md) for order and open
-> decisions.
+> (`c7480ac`), Phase 1 CDLOD globe tiles (`lod-phase1`), and Phase 2 vertex
+> displacement + retiring `nearfield.rs` (`lod-phase2`) are in master; Phase 6
+> (102 km patch inside tiles) is next. See the [roadmap](roadmap.md) for order
+> and open decisions.
 
 Written by the `lod-writeup` session, 2026-12-05, from master 103bc97. It
 reads the LoD plan ([fractal-lod-and-landforms.md](fractal-lod-and-landforms.md),
@@ -229,6 +230,17 @@ hardcode).
   ablation view (below). The colour loops (`ground_detail`, `fbm3`) stay
   per pixel; their coarse octaves could move to vertices too, as a later
   step, if the bench shows they dominate.
+
+  > **Built** (branch `lod-phase2`, 2026-12-06; worklog
+  > `worklogs/2026-12-06-lod-phase2.md`): `sim::detail::disp_recipe` (ALU
+  > `gnoise`, zero-mean ridged crests, analytic gradient) + `fbm_recipe_split`
+  > in Rust and WGSL (`detail_parity` on RTX 3070 `< 4.2e-5` / `< 0.06 m`),
+  > `cell_roughness` packed in `cell_data` word 13, tile vertex displacement
+  > and unified `shore.rs` coastal shaping with seam-continuous `v_spacing`
+  > frequency handoff to `globe.wgsl`, camera ground clamp & picking routed
+  > through the Rust twin, and `app/src/render/nearfield.rs` (`NearField`,
+  > `NearMaterial`, CPU worker pool, 0.6 s morph, `near`/`near_box` cutouts)
+  > retired.
 - **Phases 3–5 (landform record, landforms, rock on screen):** these add
   cost. Gates and shapes run per vertex (top two gates only), materials per
   pixel. The plan's budget is ≤ 2.5 ms of GPU for tile vertices plus detail
