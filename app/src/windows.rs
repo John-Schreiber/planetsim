@@ -54,9 +54,11 @@ use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
 
 /// Space between windows and from the screen edge, logical px.
 const GAP: f32 = 6.0;
-const EDGE: f32 = 8.0;
+pub(crate) const EDGE: f32 = 8.0;
 /// A dragged window snaps to an edge this close, logical px.
 const SNAP: f32 = 10.0;
+/// The smallest size a window can be dragged to, logical px.
+const MIN_SIZE: Vec2 = Vec2::new(180.0, 90.0);
 /// How fast windows glide to a new place, per second.
 const GLIDE: f32 = 16.0;
 /// Windows first shown this soon after start were there from the start,
@@ -88,6 +90,8 @@ pub(crate) enum Dock {
 pub(crate) struct Layout {
     pub(crate) telemetry_strip: bool,
     pub(crate) life_tab: crate::ui::LifeTab,
+    pub(crate) status_line: bool,
+    pub(crate) forecast_fans: bool,
 }
 
 pub(crate) fn layout() -> &'static Layout {
@@ -161,6 +165,18 @@ pub(crate) struct Win {
     shut: bool,
     /// The action that shows and hides it, for its × button.
     toggle: Option<crate::keys::Action>,
+    /// Its height while rolled up (with `width`).
+    height: Option<Val>,
+    /// It has a resize grip (`resizable`).
+    resizable: bool,
+    /// The size the player gave it (logical px; None: its own).
+    size: Option<Vec2>,
+    /// `size` as last written to `Places`.
+    remembered_size: Option<Vec2>,
+    /// Its own width and height, from before the player sized it.
+    natural: Option<(Val, Val)>,
+    /// Its name in the Window menu's show/hide list (None: not listed).
+    name: Option<String>,
 }
 
 impl Win {
@@ -186,6 +202,53 @@ impl Win {
             pinned: false,
             shut: false,
             toggle: None,
+            height: None,
+            resizable: false,
+            size: None,
+            remembered_size: None,
+            natural: None,
+            name: None,
+        }
+    }
+
+    /// Give it a resize grip in its bottom-right corner. Its `WinBody`
+    /// child, if any, takes the height and scrolls.
+    pub(crate) fn resizable(mut self) -> Self {
+        self.resizable = true;
+        self
+    }
+
+    /// Size it as the player would with its grip (None: its own size).
+    pub(crate) fn resize_to(&mut self, size: Option<Vec2>) {
+        self.size = size;
+    }
+
+    /// List it in the Window menu's show/hide list under `name`.
+    pub(crate) fn listed(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Its line in the Window menu: name, shown, and where it sorts.
+    pub(crate) fn list_entry(&self, node: &Node) -> Option<(&str, bool, (u8, u8))> {
+        self.name.as_deref().map(|n| (n, self.shown(node), (self.dock.group(), self.order)))
+    }
+
+    /// Shown: not closed, not hidden by its toggle.
+    pub(crate) fn shown(&self, node: &Node) -> bool {
+        !self.shut && node.display != Display::None
+    }
+
+    /// Show it or hide it: by its toggle where it has one, else by
+    /// shutting it (as its ×).
+    pub(crate) fn set_shown(&mut self, show: bool, node: &Node) {
+        if self.shown(node) == show {
+            return;
+        }
+        match self.toggle {
+            // Shift: close at once (see the × button).
+            Some(a) => crate::keys::press(a, !show),
+            None => self.shut = !show,
         }
     }
 
@@ -209,6 +272,9 @@ pub(crate) struct WinDrag {
     win: Option<Entity>,
     from: Vec2,
     clock: u32,
+    /// The window being resized, and its size when the drag began.
+    sizing: Option<Entity>,
+    size_from: Vec2,
 }
 
 impl WinDrag {
@@ -230,13 +296,15 @@ pub(crate) struct UiGrab {
 // ------------------------------------------------------- remembered places
 
 /// Where the player put a window: its distance from the left or right
-/// screen edge, and from the top or bottom, whichever was nearer.
+/// screen edge, and from the top or bottom, whichever was nearer; and the
+/// size they gave it, if they resized it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
     right: bool,
     x: f32,
     bottom: bool,
     y: f32,
+    size: Option<Vec2>,
 }
 
 impl Place {
@@ -249,6 +317,7 @@ impl Place {
             x: if right { screen.x - (top_left.x + size.x) } else { top_left.x },
             bottom,
             y: if bottom { screen.y - (top_left.y + size.y) } else { top_left.y },
+            size: None,
         }
     }
 
@@ -260,7 +329,11 @@ impl Place {
     }
 
     fn line(self, key: &str) -> String {
-        format!("{key} {} {:.0} {} {:.0}", if self.right { "R" } else { "L" }, self.x, if self.bottom { "B" } else { "T" }, self.y)
+        let mut s = format!("{key} {} {:.0} {} {:.0}", if self.right { "R" } else { "L" }, self.x, if self.bottom { "B" } else { "T" }, self.y);
+        if let Some(size) = self.size {
+            s += &format!(" {:.0} {:.0}", size.x, size.y);
+        }
+        s
     }
 
     fn parse(line: &str) -> Option<(String, Self)> {
@@ -278,7 +351,13 @@ impl Place {
             _ => return None,
         };
         let y = w.next()?.parse().ok()?;
-        Some((key, Place { right, x, bottom, y }))
+        // An optional size (older files have none).
+        let size = match (w.next().map(str::parse::<f32>), w.next().map(str::parse::<f32>)) {
+            (Some(Ok(sx)), Some(Ok(sy))) => Some(Vec2::new(sx, sy)),
+            (None, _) => None,
+            _ => return None,
+        };
+        Some((key, Place { right, x, bottom, y, size }))
     }
 }
 
@@ -339,7 +418,10 @@ impl Plugin for WindowsPlugin {
             .init_resource::<UiGrab>()
             .insert_resource(Places::load())
             .add_systems(Startup, spawn_tip.after(crate::ui::spawn_ui))
-            .add_systems(Update, (track_grab.before(crate::camera::orbit_camera), (window_actions, arrange).chain(), save_places.after(arrange), show_tip, title_cursor, chrome_labels));
+            .add_systems(
+                Update,
+                (track_grab.before(crate::camera::orbit_camera), (window_actions, arrange).chain(), save_places.after(arrange), show_tip, title_cursor, chrome_labels, add_grips, hook_bodies, grip_colours),
+            );
     }
 }
 
@@ -403,6 +485,7 @@ fn on_title_click(ev: On<PointerClick>, mut drag: ResMut<WinDrag>, mut wins: Que
         win.focus = stamp;
         if ev.count >= 2 {
             win.placed = None;
+            win.size = None;
         }
     }
 }
@@ -432,16 +515,147 @@ pub(crate) fn title_bar<'a>(p: &'a mut ChildSpawnerCommands, title: &str, font: 
                         match which {
                             Chrome::Roll => win.shade = !win.shade,
                             Chrome::Pin => win.pinned = !win.pinned,
-                            Chrome::Close => match win.toggle {
-                                Some(a) => crate::keys::press(a, false),
-                                None => win.shut = true,
-                            },
+                            Chrome::Close => {
+                                // × closes a pinned window too, and unpins it
+                                // (its key alone wouldn't hide it).
+                                win.pinned = false;
+                                if let (Some(a), Ok(mut p)) = (win.toggle, PINNED.lock()) {
+                                    p.retain(|x| *x != a);
+                                }
+                                // With Shift: a toggle that cycles (Tab: rows,
+                                // clades, off) closes at once.
+                                match win.toggle {
+                                    Some(a) => crate::keys::press(a, true),
+                                    None => win.shut = true,
+                                }
+                            }
                         }
                     });
             }
         });
     });
     row
+}
+
+// ------------------------------------------------------------- resizing
+
+/// The resize grip in a resizable window's bottom-right corner.
+#[derive(Component)]
+struct Grip;
+
+/// The part of a window that takes its height when the player sizes it,
+/// and scrolls with the wheel when its content is longer.
+#[derive(Component)]
+pub(crate) struct WinBody;
+
+const GRIP_PX: f32 = 11.0;
+
+/// A grip for each new resizable window.
+fn add_grips(mut commands: Commands, wins: Query<(Entity, &Win), Added<Win>>) {
+    for (e, win) in &wins {
+        if !win.resizable {
+            continue;
+        }
+        commands.entity(e).with_children(|p| {
+            p.spawn((
+                Grip,
+                crate::status::Hint("drag: resize   double-click: its own size".into()),
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(2.0),
+                    bottom: Val::Px(2.0),
+                    width: Val::Px(GRIP_PX),
+                    height: Val::Px(GRIP_PX),
+                    border: UiRect { right: Val::Px(2.0), bottom: Val::Px(2.0), ..default() },
+                    ..default()
+                },
+                BorderColor::all(crate::ui::dim()),
+            ))
+            .observe(on_grip_start)
+            .observe(on_grip_drag)
+            .observe(on_grip_end)
+            .observe(on_grip_click);
+        });
+    }
+}
+
+fn grip_colours(mut grips: Query<(&Hovered, &mut BorderColor), With<Grip>>, drag: Res<WinDrag>) {
+    for (h, mut b) in &mut grips {
+        let want = BorderColor::all(if h.get() || drag.sizing.is_some() { crate::ui::bright() } else { crate::ui::dim() });
+        if *b != want {
+            *b = want;
+        }
+    }
+}
+
+fn on_grip_start(mut ev: On<PointerDragStart>, mut drag: ResMut<WinDrag>, mut wins: Query<&mut Win>, parents: Query<&ChildOf>) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    ev.propagate(false);
+    let Some(w) = window_of(ev.event_target(), &wins, &parents) else { return };
+    let stamp = drag.tick();
+    let Ok(mut win) = wins.get_mut(w) else { return };
+    let Some(at) = win.at else { return };
+    // It stays where it is and the others make room.
+    win.placed = Some(at);
+    win.focus = stamp;
+    drag.sizing = Some(w);
+    drag.size_from = win.size.unwrap_or(win.full);
+}
+
+fn on_grip_drag(mut ev: On<PointerDrag>, drag: Res<WinDrag>, mut wins: Query<&mut Win>) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    ev.propagate(false);
+    let Some(w) = drag.sizing else { return };
+    if let Ok(mut win) = wins.get_mut(w) {
+        win.size = Some((drag.size_from + ev.distance).max(MIN_SIZE));
+    }
+}
+
+fn on_grip_end(mut ev: On<PointerDragEnd>, mut drag: ResMut<WinDrag>) {
+    if ev.button == PointerButton::Primary {
+        ev.propagate(false);
+        drag.sizing = None;
+    }
+}
+
+/// A double-click on the grip gives the window its own size back.
+fn on_grip_click(mut ev: On<PointerClick>, mut wins: Query<&mut Win>, parents: Query<&ChildOf>) {
+    ev.propagate(false);
+    if ev.button != PointerButton::Primary || ev.count < 2 {
+        return;
+    }
+    if let Some(w) = window_of(ev.event_target(), &wins, &parents)
+        && let Ok(mut win) = wins.get_mut(w)
+    {
+        win.size = None;
+    }
+}
+
+/// Window bodies shrink to the window's height and scroll.
+fn hook_bodies(mut commands: Commands, mut bodies: Query<(Entity, &mut Node), Added<WinBody>>) {
+    for (e, mut n) in &mut bodies {
+        n.min_height = Val::Px(0.0);
+        n.overflow = Overflow::scroll_y();
+        commands.entity(e).insert(ScrollPosition::default()).observe(scroll_body);
+    }
+}
+
+fn scroll_body(mut ev: On<bevy::picking::events::PointerScroll>, mut body: Query<(&mut ScrollPosition, &ComputedNode), With<WinBody>>) {
+    let Ok((mut pos, node)) = body.get_mut(ev.event_target()) else { return };
+    let max = ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);
+    if max <= 0.0 {
+        return;
+    }
+    ev.propagate(false);
+    let px = match ev.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => ev.y * 3.0 * 17.0,
+        bevy::input::mouse::MouseScrollUnit::Pixel => ev.y,
+    };
+    pos.y = (pos.y - px).clamp(0.0, max);
 }
 
 /// A title-bar button.
@@ -490,6 +704,25 @@ fn chrome_labels(
     }
 }
 
+/// The toggle actions of pinned windows (`keeps_shown`), from `arrange`.
+static PINNED: std::sync::Mutex<Vec<crate::keys::Action>> = std::sync::Mutex::new(Vec::new());
+
+/// A pinned window stays shown when its key is pressed (docs/ui-review.md,
+/// "Window chrome"): its toggle's handler asks this before hiding it. Its
+/// × still closes it (and unpins it).
+pub(crate) fn keeps_shown(a: crate::keys::Action) -> bool {
+    PINNED.lock().is_ok_and(|p| p.contains(&a))
+}
+
+fn note_pinned(wins: &Query<(Entity, &mut Win, &mut Node, &ComputedNode, &UiGlobalTransform, &mut Visibility)>) {
+    let now: Vec<crate::keys::Action> = wins.iter().filter(|w| w.1.pinned).filter_map(|w| w.1.toggle).collect();
+    if let Ok(mut p) = PINNED.lock()
+        && *p != now
+    {
+        *p = now;
+    }
+}
+
 /// Window menu actions: show closed panels; reset the layout.
 fn window_actions(keys: Res<ButtonInput<KeyCode>>, mut wins: Query<&mut Win>, mut places: ResMut<Places>) {
     use crate::keys::{Action as A, just};
@@ -503,6 +736,8 @@ fn window_actions(keys: Res<ButtonInput<KeyCode>>, mut wins: Query<&mut Win>, mu
             places.set(w.key, None);
             w.placed = None;
             w.remembered = None;
+            w.size = None;
+            w.remembered_size = None;
             w.shade = false;
             w.pinned = false;
             w.shut = false;
@@ -683,8 +918,9 @@ fn homes(items: &[Item], screen: Vec2) -> Vec<Vec2> {
             Dock::BottomLeft => Vec2::new(EDGE, above(&bars, EDGE, width[g]) - size.y - s),
             Dock::BottomRight => Vec2::new(right_x(size.x), above(&bars, right_x(width[g]), width[g]) - size.y - s),
             Dock::Centre => Vec2::new(0.5 * (screen.x - size.x), below(&bars, 0.5 * (screen.x - size.x), size.x) + s),
-            // Side by side along the bottom, bottoms aligned.
-            Dock::Strip => Vec2::new(EDGE + s, screen.y - EDGE - size.y),
+            // Side by side along the bottom, bottoms aligned, above the
+            // bottom bars (the status line).
+            Dock::Strip => Vec2::new(EDGE + s, above(&bars, EDGE + s, size.x) - size.y),
         };
         if it.dock.is_bar() {
             bars.push(Rect::from_corners(out[k], out[k] + size));
@@ -692,6 +928,33 @@ fn homes(items: &[Item], screen: Vec2) -> Vec<Vec2> {
         run[g] += if it.dock == Dock::Strip { size.x } else { size.y } + GAP;
     }
     out
+}
+
+/// Give a window the size the player chose (kept on screen), or its own
+/// size back. Clips what doesn't fit; its `WinBody` scrolls.
+fn apply_size(win: &mut Win, node: &mut Node, screen: Vec2) {
+    match win.size {
+        Some(s) => {
+            let natural = (node.width, node.height);
+            win.natural.get_or_insert(natural);
+            let s = s.min(screen - Vec2::splat(2.0 * EDGE)).max(MIN_SIZE);
+            let (w, h) = (Val::Px(s.x.round()), Val::Px(s.y.round()));
+            if node.width != w || node.height != h {
+                node.width = w;
+                node.height = h;
+            }
+            if node.overflow != Overflow::clip() {
+                node.overflow = Overflow::clip();
+            }
+        }
+        None => {
+            if let Some((w, h)) = win.natural.take() {
+                node.width = w;
+                node.height = h;
+                node.overflow = Overflow::visible();
+            }
+        }
+    }
 }
 
 /// Roll a window up to its title bar, or unroll it: show or hide the title
@@ -725,6 +988,7 @@ fn arrange(
 ) {
     let Ok(window) = window.single() else { return };
     let screen = Vec2::new(window.width(), window.height());
+    note_pinned(&wins);
     // Each window's title bar (windows dragged by their whole body have
     // none of their own and can't roll up).
     // (window, title bar, its rectangle, the width of what's in it)
@@ -766,6 +1030,9 @@ fn arrange(
                     if let Some(w) = win.width.take() {
                         node.width = w;
                     }
+                    if let Some(h) = win.height.take() {
+                        node.height = h;
+                    }
                     if let Some(&(_, t, ..)) = title_of.iter().find(|x| x.0 == e) {
                         set_rolled(t, false, &parents, &children, &mut nodes);
                     }
@@ -790,19 +1057,29 @@ fn arrange(
         if !win.seen
             && let Some(p) = places.get(win.key)
         {
-            // Back where the player left it last time.
-            let at = p.top_left(size, screen);
+            // Back where the player left it last time, at the size they
+            // gave it.
+            let at = p.top_left(p.size.unwrap_or(size), screen);
             win.placed = Some(at);
             win.remembered = Some(at);
+            if win.resizable {
+                win.size = p.size;
+                win.remembered_size = p.size;
+            }
+        }
+        if !win.rolled {
+            apply_size(&mut win, &mut node, screen);
         }
         win.seen = true;
         if !win.rolled {
             win.full = size;
         }
-        // Remember a drop or a trip home (not every step of a drag).
-        if drag.win != Some(e) && win.placed != win.remembered {
+        // Remember a drop, a resize or a trip home (not every step of a
+        // drag).
+        if drag.win != Some(e) && drag.sizing != Some(e) && (win.placed != win.remembered || win.size != win.remembered_size) {
             win.remembered = win.placed;
-            let place = win.placed.map(|p| Place::of(p, win.full, screen));
+            win.remembered_size = win.size;
+            let place = win.placed.map(|p| Place { size: win.size, ..Place::of(p, win.full, screen) });
             places.set(win.key, place);
         }
         // Rolled up, it keeps only its title and the padding around it.
@@ -822,7 +1099,7 @@ fn arrange(
             3
         } else if it.dock.is_bar() {
             0
-        } else if win.pinned {
+        } else if win.pinned || drag.sizing == Some(it.e) {
             1
         } else {
             2
@@ -855,9 +1132,16 @@ fn arrange(
             win.rolled = rolled;
             if rolled {
                 win.width = Some(node.width);
+                win.height = Some(node.height);
                 node.width = Val::Auto;
-            } else if let Some(w) = win.width.take() {
-                node.width = w;
+                node.height = Val::Auto;
+            } else {
+                if let Some(w) = win.width.take() {
+                    node.width = w;
+                }
+                if let Some(h) = win.height.take() {
+                    node.height = h;
+                }
             }
             if let Some(&(_, t, ..)) = title_of.iter().find(|x| x.0 == it.e) {
                 set_rolled(t, rolled, &parents, &children, &mut nodes);

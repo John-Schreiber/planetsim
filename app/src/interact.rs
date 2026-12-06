@@ -551,6 +551,17 @@ const DEMO: &[(f32, &str)] = &[
     (92.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=ui`: the panels (status line, telemetry strip, knobs
+/// panel, forecast fans), with a place inspected.
+const UI_DEMO: &[(f32, &str)] = &[
+    (8.0, "inspect"),
+    (10.0, "shot"),
+    (10.1, "knobs"),
+    (10.2, "fans"),
+    (10.3, "small-knobs"),
+    (12.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.
 const FOCUS_DEMO: &[(f32, &str)] = &[
     (5.0, "rugged"),
@@ -670,6 +681,7 @@ pub(crate) fn demo(
         Ok("fire") => FIRE_DEMO,
         Ok("descend") => DESCEND_DEMO,
         Ok("coast") => COAST_DEMO,
+        Ok("ui") => UI_DEMO,
         _ => DEMO,
     };
     while let Some(&(at, what)) = script.get(*step) {
@@ -798,6 +810,17 @@ pub(crate) fn demo(
                 // Where the camera looks, as the real trigger does.
                 let _ = link.tx.send(Command::FocusPatch(Some(crate::patchview::Focus::at(h.dir, &globe))));
             }
+            "knobs" => ui_state.knobs = true,
+            "small-knobs" => commands.queue(|w: &mut World| {
+                // As if the player dragged its grip: a short window that scrolls.
+                let mut q = w.query::<&mut crate::windows::Win>();
+                for mut win in q.iter_mut(w) {
+                    if win.key == "knobs" {
+                        win.resize_to(Some(Vec2::new(460.0, 180.0)));
+                    }
+                }
+            }),
+            "fans" => commands.queue(|w: &mut World| w.resource_mut::<crate::ui::ForecastFans>().0 = true),
             "species" => {
                 let _ = link.tx.send(Command::Page(sim::encyclopedia::Topic::Species));
             }
@@ -864,7 +887,7 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
         .spawn(({
             use crate::windows::Dock;
             let (dock, order) = crate::windows::beside_strip((Dock::Left, 0), (Dock::BottomLeft, 0));
-            crate::windows::Win::new("tool", dock, order)
+            crate::windows::Win::new("tool", dock, order).listed("tool")
         }, Node::default()))
         .with_children(|root| {
             root.spawn((
@@ -920,6 +943,13 @@ pub(crate) fn spawn_tool_panel(mut commands: Commands, fonts: Res<crate::ui::UiF
         });
 }
 
+/// What the right-click tool costs now, and per what ("" once, "/s" for a
+/// brush held down); None: the rules forbid it.
+pub(crate) fn tool_cost(state: &Interact) -> Option<(f64, &'static str)> {
+    let per = if matches!(state.tool, Tool::Raise | Tool::Lower | Tool::Cull) { "/s" } else { "" };
+    price(&state.tool.action(state)).map(|c| (c, per))
+}
+
 /// A row of the tool palette.
 #[derive(Component)]
 pub(crate) struct PaletteRow(Tool);
@@ -948,9 +978,8 @@ pub(crate) fn update_tool_panel(
         key_label(A::BrushSmaller),
         key_label(A::BrushLarger)
     );
-    let per = if matches!(state.tool, Tool::Raise | Tool::Lower | Tool::Cull) { "/s" } else { "" };
-    s += &match price(&state.tool.action(&state)) {
-        Some(c) => format!("\ncost  {c:>5.0}{per} credits"),
+    s += &match tool_cost(&state) {
+        Some((c, per)) => format!("\ncost  {c:>5.0}{per} credits"),
         None => "\nnot allowed by the rules".into(),
     };
     if let Some((m, until)) = &state.refused

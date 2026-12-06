@@ -82,13 +82,14 @@ owner-set order (2026-12-05). The rest is placed by these rules:
    ([shot](shots/coast-rough-2026-12-05.png))
 3. **DESIGN 35, softer light** (owner, 2026-12-05): ground bounce from the
    sun, multiple-scattering skylight, haze and dust diffusion. Next
-   feature after the UI leftovers below (agent on `ui-leftovers` now).
+   feature.
 4. **UI shell leftovers** (DESIGN 27, 25, 19; [ui-shell-status.md](ui-shell-status.md#decisions-for-review)):
-   - the status line (cursor place, hints);
-   - PLANET as a compact table and FORECAST as sparklines that open into fans;
-   - window resizing, and a show/hide list in the Window menu;
-   - pinned windows stay shown on their key;
-   - drag on knob values, and registry knobs in the panel;
+   - *done, merged from `ui-leftovers`*: the status line (cursor place,
+     hints); PLANET as a compact table and FORECAST as sparklines that
+     open into fans; window resizing (KNOBS, LIFE) and a show/hide list in
+     the Window menu; pinned windows stay shown on their key; drag on knob
+     values, and registry knobs in the panel;
+   - resizing the field guide, the scenario menu and the tree;
    - in-game rebinding and a settings screen for the camera feel;
    - a command palette, if the owner wants one (decision U2);
    - scenario thumbnails;

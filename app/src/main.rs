@@ -49,6 +49,7 @@ mod search;
 mod shore;
 mod simthread;
 mod smooth;
+mod status;
 mod telemetry;
 mod theme;
 mod moon;
@@ -256,8 +257,9 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .insert_resource(FlowField::default())
         .add_plugins(menus::MenuBarPlugin)
+        .add_plugins(status::StatusPlugin)
         .insert_resource(windows::layout().life_tab)
-        .add_systems(Update, ui::life_tabs)
+        .add_systems(Update, (ui::life_tabs, ui::forecast_view))
         .add_plugins(knobpanel::KnobPanelPlugin)
         .add_systems(Startup, (effects::spawn_atmosphere, fauna::spawn_glyphs, flow::spawn_streaks))
         .add_systems(Update, camera::camera_keys.before(orbit_camera))
@@ -418,7 +420,9 @@ fn controls(
     if just(A::DayNight, &keys) {
         day.on = !day.on;
     }
-    if just(A::Help, &keys) {
+    // A pinned window stays shown on its key (windows::keeps_shown).
+    let keep = |a: A, shown: bool| shown && windows::keeps_shown(a);
+    if just(A::Help, &keys) && !keep(A::Help, ui_state.help) {
         ui_state.help = !ui_state.help;
     }
     // Quick save (Shift: a new named save). Opening, quick load and the
@@ -426,14 +430,17 @@ fn controls(
     if just(A::QuickSave, &keys) {
         let _ = link.tx.send(Command::Save(keys::shift(&keys)));
     }
-    if just(A::KnobsPanel, &keys) {
+    if just(A::KnobsPanel, &keys) && !keep(A::KnobsPanel, ui_state.knobs) {
         ui_state.knobs = !ui_state.knobs;
     }
-    // Tab: tree of life off → lineage rows → clade bands → off.
+    // Tab: tree of life off → lineage rows → clade bands → off (pinned:
+    // rows ↔ clades, never off). Shift+Tab (and its ×) closes it.
     if just(A::Tree, &keys) {
         let (tree, clades) = match (ui_state.tree, *tree_clades) {
+            (true, _) if keys::shift(&keys) => (false, false),
             (false, _) => (true, false),
             (true, false) => (true, true),
+            (true, true) if keep(A::Tree, true) => (true, false),
             (true, true) => (false, false),
         };
         ui_state.tree = tree;

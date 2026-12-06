@@ -3,6 +3,7 @@
 # Each [[menu]] has a title and items. An item is an action id from
 # controls.toml (its label and key come from there; a tool's key is named
 # by the tool, as in the tool palette), "-" for a separator,
+# "@windows" for the list of windows to show or hide (Window menu),
 # or a table { action, shift, label }: `shift = true` runs the action's
 # Shift variant (lowering a knob, a comet), and `label` replaces the
 # table's label.
@@ -87,7 +88,7 @@ items = [
 
 [[menu]]
 title = "Window"
-items = ["show_panels", "reset_layout"]
+items = ["show_panels", "reset_layout", "-", "@windows"]
 
 [[menu]]
 title = "Help"

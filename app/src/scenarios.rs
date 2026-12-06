@@ -249,7 +249,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     node.column_gap = Val::Px(6.0);
     let mut bar = commands.spawn(({
         let (dock, order) = crate::windows::beside_strip((Dock::Left, 1), (Dock::BottomLeft, 1));
-        Win::new("files", dock, order)
+        Win::new("files", dock, order).listed("files")
     }, node, bg, border));
     crate::windows::handle(&mut bar);
     bar.with_children(|p| {
@@ -266,7 +266,7 @@ fn spawn(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) {
     });
 
     // The menu.
-    commands.spawn((MenuWin, Win::new("scenarios", Dock::Centre, 1).toggled_by(crate::keys::Action::Scenarios), panel(620.0))).with_children(|p| {
+    commands.spawn((MenuWin, Win::new("scenarios", Dock::Centre, 1).toggled_by(crate::keys::Action::Scenarios).listed("scenarios"), panel(620.0))).with_children(|p| {
         use crate::keys::{Action, key_label};
         title_bar(p, &format!("SCENARIOS   ({} or {} closes)", key_label(Action::Scenarios), key_label(Action::Close)), title.clone(), bright());
         p.spawn(row()).with_children(|r| {
@@ -392,7 +392,7 @@ fn form_keys(mut typed: ResMut<Messages<KeyboardInput>>, mut keys: ResMut<Button
 /// close the inspect panel.
 fn menu_keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut files: ResMut<Files>, link: Res<Link>, mut f9: Local<Option<Instant>>) {
     use crate::keys::{Action as A, just};
-    if just(A::Scenarios, &keys) {
+    if just(A::Scenarios, &keys) && !(files.menu && crate::windows::keeps_shown(A::Scenarios)) {
         let on = !files.menu;
         open_menu(&mut files, on);
     }

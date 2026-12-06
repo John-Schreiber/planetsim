@@ -189,7 +189,7 @@ refused in thin air.
 |-----|--------|
 | menu | show closed panels |
 | menu | reset window layout |
-| Tab | tree of life: rows, clades, off |
+| Tab | tree of life: rows, clades, off (Shift: off) |
 | / | search the field guide |
 | Esc | close the dialog, page or panel |
 | H | show or hide this help |

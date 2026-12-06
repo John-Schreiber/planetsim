@@ -200,7 +200,7 @@ pub(crate) fn apply_frame(
     flow.land = std::mem::take(&mut frame.land);
     shell.pressure_bar = frame.pressure_bar as f32;
     shell.dust_g_m2 = frame.dust_g_m2 as f32;
-    ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan));
+    ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan), std::mem::take(&mut frame.spark));
     fauna.set_spots(std::mem::take(&mut frame.fauna));
     globe.elevation = std::mem::take(&mut p.elevation);
     globe.sea_level = p.sea_level;

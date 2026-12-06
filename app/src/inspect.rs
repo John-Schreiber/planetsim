@@ -92,6 +92,37 @@ pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
     Place { head: s, species, tail }
 }
 
+/// The place in direction `pos` in one line, for the status line under
+/// the pointer (`status.rs`): the cell's climate, ground and how much
+/// lives there. Its position and height the status line adds itself.
+pub(crate) fn describe_brief(world: &World, pos: [f64; 3]) -> String {
+    let i = world.mesh.nearest_fast(pos) as usize;
+    let c = &world.climate;
+    let temp = c.temperature_c.get(i).copied().unwrap_or(f64::NAN);
+    let mut s = format!("{temp:.0} °C");
+    if world.elevation[i] >= world.params.sea_level_m {
+        let rain = c.precip_m_yr.get(i).copied().unwrap_or(0.0);
+        let plants = c.vegetation.get(i).copied().unwrap_or(0.0);
+        s += &format!("  ·  rain {rain:.2} m/yr  ·  {}  ·  plants {:.0} %", sim::ground::describe(world, i), plants * 100.0);
+    } else {
+        let fert = world.sea_fertility.get(i).copied().unwrap_or(0.0);
+        s += &format!("  ·  nutrients {:.0} %", fert * 100.0);
+    }
+    let life = &world.life;
+    let r = life.region_of(pos);
+    let n = life.lineages.iter().filter(|l| l.pop[r] > 0.0).count();
+    s += &match n {
+        0 => "  ·  lifeless".to_string(),
+        1 => "  ·  1 species".to_string(),
+        n => format!("  ·  {n} species"),
+    };
+    s
+}
+
+/// The place under the pointer, described by the sim thread: the cell it
+/// was asked about and its line (`describe_brief`).
+pub(crate) static HOVERED: Mutex<Option<(u32, String)>> = Mutex::new(None);
+
 // ------------------------------------------------------------------ panel
 
 #[derive(Component)]
