@@ -157,94 +157,14 @@ pub(crate) fn is_land(f: f64, s: f64) -> bool {
     f > 0.0
 }
 
-/// The globe's coastline noise (noise.wgsl, globe.wgsl), in the same f32
-/// arithmetic, so the near field, the patch and the globe draw one coast.
-/// Assumes the globe's noise seed (`params.w`) is 0, as it is.
-pub(crate) mod noise {
-    fn pcg3(v: [u32; 3]) -> [u32; 3] {
-        let mut v = v.map(|x| x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223));
-        v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
-        v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
-        v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
-        v = v.map(|x| x ^ (x >> 16));
-        v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
-        v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
-        v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
-        v
-    }
-
-    fn hash(c: [i32; 3]) -> f32 {
-        (pcg3(c.map(|x| x as u32))[0] & 0xff_ffff) as f32 / 16_777_215.0
-    }
-
-    fn mix(a: f32, b: f32, t: f32) -> f32 {
-        a * (1.0 - t) + b * t
-    }
-
-    pub(crate) fn vnoise(p: [f32; 3]) -> f32 {
-        let i = p.map(|x| x.floor() as i32);
-        let f = [0, 1, 2].map(|k| p[k] - p[k].floor());
-        let u = f.map(|f| f * f * f * (f * (f * 6.0 - 15.0) + 10.0));
-        let h = |dx: i32, dy: i32, dz: i32| hash([i[0] + dx, i[1] + dy, i[2] + dz]);
-        let a = mix(mix(h(0, 0, 0), h(1, 0, 0), u[0]), mix(h(0, 1, 0), h(1, 1, 0), u[0]), u[1]);
-        let b = mix(mix(h(0, 0, 1), h(1, 0, 1), u[0]), mix(h(0, 1, 1), h(1, 1, 1), u[0]), u[1]);
-        mix(a, b, u[2])
-    }
-
-    fn add(p: [f32; 3], q: [f32; 3]) -> [f32; 3] {
-        [p[0] + q[0], p[1] + q[1], p[2] + q[2]]
-    }
-
-    /// `fbm_v` (globe.wgsl).
-    fn fbm(p: [f32; 3], base: f32, footprint: f32) -> f32 {
-        let (mut sum, mut amp, mut freq) = (0.0f32, 0.5f32, base);
-        let limit = 0.35 / footprint.max(1e-7);
-        for i in 0..16 {
-            let fade = (2.0 - freq / limit).clamp(0.0, 1.0);
-            if fade <= 0.0 {
-                break;
-            }
-            let o = i as f32 * 17.31;
-            let n = vnoise(add(p.map(|x| x * freq), [o; 3]));
-            sum += amp * fade * (n * 2.0 - 1.0);
-            amp *= 0.5;
-            freq *= 2.03;
-        }
-        sum
-    }
-
-    /// `coast_fbm`: the globe's coastline noise at Bevy direction `p`, with
-    /// octaves down to `footprint` (radians).
-    pub(crate) fn coast_fbm(p: [f32; 3], footprint: f32) -> f32 {
-        let fw = footprint.max(0.004);
-        let w = [
-            fbm(p, 14.0, fw),
-            fbm(add(p, [5.2, 1.3, 2.8]), 14.0, fw),
-            fbm(add(p, [1.7, 9.2, 3.1]), 14.0, fw),
-        ];
-        let q = [0, 1, 2].map(|k| p[k] + 0.016 * w[k]);
-        let (mut sum, mut amp, mut freq) = (0.0f32, 0.45f32, 22.0f32);
-        let limit = 0.35 / footprint.max(1e-7);
-        for i in 0..16 {
-            let fade = (2.0 - freq / limit).clamp(0.0, 1.0);
-            if fade <= 0.0 {
-                break;
-            }
-            let o = i as f32 * 23.17 + 3.0;
-            let n = vnoise(add(q.map(|x| x * freq), [o; 3]));
-            sum += amp * fade * (n * 2.0 - 1.0);
-            amp *= 0.6;
-            freq *= 2.07;
-        }
-        sum
-    }
-}
-
 /// The coast noise a vertex `spacing` (radians) apart carries at Bevy
 /// direction `up`: octaves down to about twice the spacing (finer ones
 /// would alias between vertices; the fragment shader adds them).
+/// The noise is the globe shader's `coast_fbm` through its Rust twin
+/// (`sim::detail`, same f32 arithmetic), at the globe's noise seed
+/// (`params.w`), which is 0.
 pub(crate) fn vertex_noise(up: Vec3, spacing: f64) -> f32 {
-    noise::coast_fbm(up.to_array(), (2.0 * spacing) as f32)
+    sim::detail::coast_fbm(up.to_array(), (2.0 * spacing) as f32, 0.0)
 }
 
 /// The close-up surface at one place from the cells' state: their heights

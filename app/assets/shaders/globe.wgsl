@@ -179,8 +179,7 @@ fn sun_light(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
 // texels a cell. One filtered read instead of eight hashes per octave.
 @group(3) @binding(3) var noise_tex: texture_3d<f32>;
 @group(3) @binding(4) var noise_samp: sampler;
-const TN_PERIOD: f32 = 16.0;
-const TN_TEXELS: f32 = 4.0;
+// TN_PERIOD and TN_TEXELS come from sim::detail (prepended).
 
 // `gnoise` from the texture: x value, yzw gradient (lattice units).
 fn tnoise(p: vec3<f32>) -> vec4<f32> {
@@ -199,15 +198,15 @@ fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
     var amp = 0.5;
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    let limit = 0.25 / max(footprint, 1e-7);
-    for (var i = 0; i < 16; i = i + 1) {
+    let limit = FBM_NYQUIST / max(footprint, 1e-7);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         // Fade octaves out as they approach the pixel size.
         let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
         if (fade <= 0.0) {
             break;
         }
         let k = freq * GN_FREQ;
-        let nd = tnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
+        let nd = tnoise(m * p * k + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w)) * GN_GAIN;
         // Back to p's frame: the chain rule through the rotation and scale.
         let dn = transpose(m) * nd.yzw * k;
         let s = select(1.0, -1.0, nd.x < 0.0);
@@ -216,7 +215,7 @@ fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
         sum += amp * fade * v;
         grad += amp * fade * dv;
         amp *= 0.5;
-        freq *= 2.03;
+        freq *= FBM_LACUNARITY;
         m = OCTAVE_ROT * m;
     }
     return vec4<f32>(sum, grad);
@@ -241,21 +240,21 @@ fn fbm3(p: vec3<f32>, base: f32, footprint: f32, y_from: i32, z_from: i32, z_rid
     var amp = vec3<f32>(0.5);
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    let limit = 0.25 / max(footprint, 1e-7);
+    let limit = FBM_NYQUIST / max(footprint, 1e-7);
     let size = TN_PERIOD * TN_TEXELS;
-    for (var i = 0; i < 16; i = i + 1) {
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
         if (fade <= 0.0) {
             break;
         }
-        let q = m * p * (freq * GN_FREQ) + vec3<f32>(f32(i) * 17.31 + g.params.w);
+        let q = m * p * (freq * GN_FREQ) + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w);
         let n = textureSampleLevel(noise4_tex, noise_samp, (q * TN_TEXELS + vec3<f32>(0.5)) / size, 0.0).xyz * GN_GAIN;
         let v = vec3<f32>(n.x, n.y, mix(n.z, 1.0 - abs(n.z) * 2.0, z_ridged));
         let on = vec3<f32>(1.0, select(0.0, 1.0, i >= y_from), select(0.0, 1.0, i >= z_from));
         sum += on * amp * fade * v;
         // Each channel's amplitude halves from where it joined.
         amp = mix(vec3<f32>(0.5), amp * 0.5, vec3<f32>(1.0, select(0.0, 1.0, i >= y_from), select(0.0, 1.0, i >= z_from)));
-        freq *= 2.03;
+        freq *= FBM_LACUNARITY;
         m = OCTAVE_ROT * m;
     }
     return sum;
@@ -302,16 +301,16 @@ fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
     var sum = 0.0;
     var amp = 0.5;
     var freq = base;
-    let limit = 0.35 / max(footprint, 1e-7);
-    for (var i = 0; i < 16; i = i + 1) {
+    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
         if (fade <= 0.0) {
             break;
         }
-        let n = vnoise(p * freq + vec3<f32>(f32(i) * 17.31 + g.params.w));
+        let n = vnoise(p * freq + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w));
         sum += amp * fade * (n * 2.0 - 1.0);
         amp *= 0.5;
-        freq *= 2.03;
+        freq *= FBM_LACUNARITY;
     }
     return sum;
 }
@@ -337,7 +336,7 @@ fn close_up(footprint: f32) -> f32 {
 }
 
 fn band(freq: f32, footprint: f32) -> f32 {
-    return clamp(2.0 - freq * footprint / 0.25, 0.0, 1.0);
+    return clamp(2.0 - freq * footprint / FBM_NYQUIST, 0.0, 1.0);
 }
 
 // Relief bump shaped by the cell's terrain recipe (word D): x value, yzw
@@ -357,33 +356,33 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
     var amp = 0.5;
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
-    let gain = mix(0.5, 0.56, rock);
+    let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
     // Crest softness grows with age: an old range's crests are rounded.
-    let soft = 0.02 + 0.06 * sqrt(age);
-    for (var i = 0; i < 16; i = i + 1) {
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let fade = band(freq, footprint);
         if (fade <= 0.0) {
             break;
         }
         let k = freq * GN_FREQ;
-        let nd = tnoise(m * p * k + vec3<f32>(f32(i) * 17.31 + g.params.w)) * GN_GAIN;
+        let nd = tnoise(m * p * k + vec3<f32>(f32(i) * FBM_SHIFT + g.params.w)) * GN_GAIN;
         let dn = transpose(m) * nd.yzw * k;
         // Soft |n| for the ridge, so crests can be sharp or rounded.
         let an = sqrt(nd.x * nd.x + soft * soft);
         let v = mix(nd.x, 1.0 - 2.0 * an, ridge);
         let dv = mix(dn, -2.0 * (nd.x / an) * dn, ridge);
-        let fa = freq / 8000.0;
-        let diffuse = max(exp(-age * fa * fa * 3.0), 0.25);
+        let fa = freq / RECIPE_DIFFUSE_FREQ;
+        let diffuse = max(exp(-age * fa * fa * RECIPE_DIFFUSE_RATE), RECIPE_DIFFUSE_FLOOR);
         // The damping reads the octaves below at full weight, not as the
         // footprint fades them, so ridges keep their shape as the camera
         // moves and zooms.
-        let damp = 1.0 / (1.0 + erode * 0.5 * dot(acc, acc));
+        let damp = 1.0 / (1.0 + erode * RECIPE_ERODE * dot(acc, acc));
         let w = amp * fade * diffuse * damp;
         sum += w * v;
         grad += w * dv;
         acc += amp * diffuse * damp * dv / base;
         amp *= gain;
-        freq *= 2.03;
+        freq *= FBM_LACUNARITY;
         m = OCTAVE_ROT * m;
     }
     return vec4<f32>(sum, grad);
@@ -554,29 +553,29 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
 // Coastline noise (value noise; see fbm_v): domain-warped (so it curls into bays and headlands
 // rather than wobbling) with a slow amplitude falloff (rough at every
 // scale). Roughly −1 … 1.
-// The most coast_fbm can reach either way: its octaves' amplitudes, 0.45
-// falling by 0.6 each, sum to below 0.45 / 0.4.
-const COAST_MAX: f32 = 1.125;
+// The most coast_fbm can reach either way (COAST_MAX, from sim::detail):
+// its octaves' amplitudes, COAST_AMP falling by COAST_GAIN each, sum to
+// below COAST_AMP / (1 - COAST_GAIN).
 
 fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
-    let fw = max(footprint, 0.004);
-    let q = p + 0.016 * vec3<f32>(
-        fbm_v(p, 14.0, fw),
-        fbm_v(p + vec3<f32>(5.2, 1.3, 2.8), 14.0, fw),
-        fbm_v(p + vec3<f32>(1.7, 9.2, 3.1), 14.0, fw));
+    let fw = max(footprint, COAST_WARP_FOOTPRINT);
+    let q = p + COAST_WARP * vec3<f32>(
+        fbm_v(p, COAST_WARP_BASE, fw),
+        fbm_v(p + COAST_WARP_OFFSET1, COAST_WARP_BASE, fw),
+        fbm_v(p + COAST_WARP_OFFSET2, COAST_WARP_BASE, fw));
     var sum = 0.0;
-    var amp = 0.45;
-    var freq = 22.0;
-    let limit = 0.35 / max(footprint, 1e-7);
-    for (var i = 0; i < 16; i = i + 1) {
+    var amp = COAST_AMP;
+    var freq = COAST_BASE;
+    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
+    for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
         if (fade <= 0.0) {
             break;
         }
-        let n = vnoise(q * freq + vec3<f32>(f32(i) * 23.17 + g.params.w + 3.0));
+        let n = vnoise(q * freq + vec3<f32>(f32(i) * COAST_SHIFT + g.params.w + COAST_SALT));
         sum += amp * fade * (n * 2.0 - 1.0);
-        amp *= 0.6;
-        freq *= 2.07;
+        amp *= COAST_GAIN;
+        freq *= COAST_LACUNARITY;
     }
     return sum;
 }
@@ -586,18 +585,18 @@ fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
 // coarser ones. Roughly −1 … 1, like `coast_fbm`.
 fn coast_fine(p: vec3<f32>, footprint: f32, spacing: f32) -> f32 {
     var sum = 0.0;
-    var amp = 0.45;
-    var freq = 0.35 / max(spacing, 1e-7);
-    let limit = 0.35 / max(footprint, 1e-7);
-    for (var i = 0; i < 8; i = i + 1) {
+    var amp = COAST_AMP;
+    var freq = VFBM_NYQUIST / max(spacing, 1e-7);
+    let limit = VFBM_NYQUIST / max(footprint, 1e-7);
+    for (var i = 0; i < COAST_FINE_OCTAVES; i = i + 1) {
         let fade = clamp(2.0 - freq / limit, 0.0, 1.0);
         if (fade <= 0.0) {
             break;
         }
-        let n = vnoise(p * freq + vec3<f32>(f32(i) * 23.17 + g.params.w + 7.0));
+        let n = vnoise(p * freq + vec3<f32>(f32(i) * COAST_SHIFT + g.params.w + COAST_FINE_SALT));
         sum += amp * fade * (n * 2.0 - 1.0);
-        amp *= 0.6;
-        freq *= 2.07;
+        amp *= COAST_GAIN;
+        freq *= COAST_LACUNARITY;
     }
     return sum;
 }
@@ -747,7 +746,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // trace the cells, and flat shelves don't break into specks.
     let hc0 = in.color.a;
     let slope = length(fwidth(hc0)) / max(length(fwidth(up)), 1e-7) * g.detail.x;
-    let coast_amp = clamp(slope * 2.4, 0.003, 0.6);
+    let coast_amp = clamp(slope * COAST_NOISE_PER_SLOPE, COAST_NOISE_AMP_MIN, COAST_NOISE_AMP_MAX);
     // The coast noise is at most COAST_MAX either way, so a pixel further
     // than that (times its amplitude) from the coast can't cross it: skip
     // the noise there. It cost ~5 ms a 4K frame everywhere; now only near

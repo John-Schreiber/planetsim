@@ -28,113 +28,31 @@ use rayon::prelude::*;
 /// The noise texture, shared by every material drawn with globe.wgsl.
 pub const NOISE_TEXTURE: Handle<Image> = bevy::asset::uuid_handle!("7a41c0d2-3e95-4f6b-b8a1-5c2e9d0f4a76");
 
-/// Lattice cells per period, and texels per lattice cell: 16 × 4 = 64
-/// texels a side, 2 MB at 8 bytes a texel. Must match `TN_PERIOD` and
-/// `TN_TEXELS` in globe.wgsl.
-const PERIOD: i32 = 16;
-const PER_CELL: usize = 4;
+/// The noise and its lattice are `sim::detail`'s (the shader's twin), so the
+/// bake, the shader and the CPU's `detail::tnoise` read one definition:
+/// `TN_PERIOD` lattice cells per period, `TN_TEXELS` texels a cell (64
+/// texels a side, 2 MB at 8 bytes a texel).
+pub(crate) use sim::detail::f16_bits;
+use sim::detail::pcg3;
+use sim::detail::TN_SIZE;
+#[cfg(test)]
+use sim::detail::TN_PERIOD as PERIOD;
 
-fn pcg3(v: [u32; 3]) -> [u32; 3] {
-    let mut v = v.map(|x| x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223));
-    v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
-    v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
-    v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
-    v = v.map(|x| x ^ (x >> 16));
-    v[0] = v[0].wrapping_add(v[1].wrapping_mul(v[2]));
-    v[1] = v[1].wrapping_add(v[2].wrapping_mul(v[0]));
-    v[2] = v[2].wrapping_add(v[0].wrapping_mul(v[1]));
-    v
-}
-
-/// noise.wgsl `grad12`, on the lattice wrapped to the period; `salt` picks
-/// an independent lattice (0 is the shader's own).
-fn grad12(c: [i32; 3], salt: u32) -> [f32; 3] {
-    let c = c.map(|x| x.rem_euclid(PERIOD) as u32);
-    let h = pcg3([c[0], c[1], c[2] ^ salt.wrapping_mul(0x9e37_79b9)])[0] % 12;
-    let s1 = if h & 1 != 0 { -1.0 } else { 1.0 };
-    let s2 = if h & 2 != 0 { -1.0 } else { 1.0 };
-    match h >> 2 {
-        0 => [s1, s2, 0.0],
-        1 => [s1, 0.0, s2],
-        _ => [0.0, s1, s2],
-    }
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// noise.wgsl `gnoise`, periodic: value and gradient.
+#[cfg(test)]
 fn gnoise(p: [f32; 3]) -> [f32; 4] {
-    gnoise_salted(p, 0)
+    sim::detail::gnoise_periodic(p, 0)
 }
 
-/// `gnoise` on the lattice `salt` picks.
+#[cfg(test)]
 fn gnoise_salted(p: [f32; 3], salt: u32) -> [f32; 4] {
-    let i = p.map(|x| x.floor() as i32);
-    let f = [p[0] - i[0] as f32, p[1] - i[1] as f32, p[2] - i[2] as f32];
-    let u = f.map(|f| f * f * f * (f * (f * 6.0 - 15.0) + 10.0));
-    let du = f.map(|f| 30.0 * f * f * (f * (f - 2.0) + 1.0));
-    let corner = |dx: i32, dy: i32, dz: i32| {
-        let g = grad12([i[0] + dx, i[1] + dy, i[2] + dz], salt);
-        (g, dot(g, [f[0] - dx as f32, f[1] - dy as f32, f[2] - dz as f32]))
-    };
-    let (ga, va) = corner(0, 0, 0);
-    let (gb, vb) = corner(1, 0, 0);
-    let (gc, vc) = corner(0, 1, 0);
-    let (gd, vd) = corner(1, 1, 0);
-    let (ge, ve) = corner(0, 0, 1);
-    let (gf, vf) = corner(1, 0, 1);
-    let (gg, vg) = corner(0, 1, 1);
-    let (gh, vh) = corner(1, 1, 1);
-    let k1 = vb - va;
-    let k2 = vc - va;
-    let k3 = ve - va;
-    let k4 = va - vb - vc + vd;
-    let k5 = va - vc - ve + vg;
-    let k6 = va - vb - ve + vf;
-    let k7 = -va + vb + vc - vd + ve - vf - vg + vh;
-    let v = va + k1 * u[0] + k2 * u[1] + k3 * u[2] + k4 * u[0] * u[1] + k5 * u[1] * u[2] + k6 * u[2] * u[0] + k7 * u[0] * u[1] * u[2];
-    let mut g = [0.0f32; 3];
-    for a in 0..3 {
-        g[a] = ga[a]
-            + u[0] * (gb[a] - ga[a])
-            + u[1] * (gc[a] - ga[a])
-            + u[2] * (ge[a] - ga[a])
-            + u[0] * u[1] * (ga[a] - gb[a] - gc[a] + gd[a])
-            + u[1] * u[2] * (ga[a] - gc[a] - ge[a] + gg[a])
-            + u[2] * u[0] * (ga[a] - gb[a] - ge[a] + gf[a])
-            + u[0] * u[1] * u[2] * (-ga[a] + gb[a] + gc[a] - gd[a] + ge[a] - gf[a] - gg[a] + gh[a]);
-    }
-    g[0] += du[0] * (k1 + k4 * u[1] + k6 * u[2] + k7 * u[1] * u[2]);
-    g[1] += du[1] * (k2 + k5 * u[2] + k4 * u[0] + k7 * u[2] * u[0]);
-    g[2] += du[2] * (k3 + k6 * u[0] + k5 * u[1] + k7 * u[0] * u[1]);
-    [v, g[0], g[1], g[2]]
+    sim::detail::gnoise_periodic(p, salt)
 }
 
-/// f32 to IEEE half, rounded to nearest (values here are small and normal).
-pub(crate) fn f16_bits(x: f32) -> u16 {
-    let b = x.to_bits();
-    let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xff) as i32 - 127 + 15;
-    let man = b & 0x007f_ffff;
-    if exp <= 0 {
-        return sign;
-    }
-    if exp >= 31 {
-        return sign | 0x7c00;
-    }
-    let mut h = (sign as u32) | ((exp as u32) << 10) | (man >> 13);
-    if man & 0x1000 != 0 {
-        h += 1;
-    }
-    h as u16
-}
-
-/// The baked texture: texel `i` along each axis holds the noise at lattice
-/// coordinate `i / PER_CELL`, wrapping every `PERIOD` cells.
+/// The baked texture (`sim::detail::noise_texels`): texel `i` along each
+/// axis holds the noise at lattice coordinate `i / TN_TEXELS`, wrapping
+/// every `TN_PERIOD` cells.
 pub fn noise_image() -> Image {
-    noise_texture(gnoise)
+    noise_texture(sim::detail::noise_texels())
 }
 
 /// Four independent noises in one texture.
@@ -145,19 +63,12 @@ pub const NOISE4_TEXTURE: Handle<Image> = bevy::asset::uuid_handle!("2b6f9e14-8c
 /// crowns, snow line) take one channel each, so one read per octave serves
 /// all three instead of three octave loops.
 pub fn noise4_image() -> Image {
-    noise_texture(|p| [1, 2, 3, 4].map(|salt| gnoise_salted(p, salt)[0]))
+    noise_texture(sim::detail::bake(|p| [1, 2, 3, 4].map(|salt| sim::detail::gnoise_periodic(p, salt)[0])))
 }
 
-fn noise_texture(at: impl Fn([f32; 3]) -> [f32; 4] + Sync) -> Image {
-    let n = PERIOD as usize * PER_CELL;
-    let bytes: Vec<u8> = (0..n * n * n)
-        .into_par_iter()
-        .flat_map_iter(|k| {
-            let (x, y, z) = (k % n, (k / n) % n, k / (n * n));
-            let p = [x, y, z].map(|c| c as f32 / PER_CELL as f32);
-            at(p).into_iter().flat_map(|v| f16_bits(v).to_le_bytes())
-        })
-        .collect();
+fn noise_texture(texels: Vec<[u16; 4]>) -> Image {
+    let n = TN_SIZE;
+    let bytes: Vec<u8> = texels.into_iter().flat_map(|t| t.into_iter().flat_map(u16::to_le_bytes)).collect();
     let mut image = Image::new(
         Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: n as u32 },
         TextureDimension::D3,
