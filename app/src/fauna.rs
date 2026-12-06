@@ -74,12 +74,12 @@ pub(crate) struct Fauna {
     near: Vec<u32>,
     cumulative: Vec<f32>,
     specks: Vec<Speck>,
-    rng: u64,
+    rng: sim::rng::Rng,
 }
 
 impl Default for Fauna {
     fn default() -> Self {
-        Fauna { on: true, spots: Vec::new(), near: Vec::new(), cumulative: Vec::new(), specks: Vec::new(), rng: 0x5eed_fa0a }
+        Fauna { on: true, spots: Vec::new(), near: Vec::new(), cumulative: Vec::new(), specks: Vec::new(), rng: sim::rng::Rng::new(0x5eed_fa0a) }
     }
 }
 
@@ -107,11 +107,7 @@ impl Fauna {
     }
 
     fn random(&mut self) -> f64 {
-        // xorshift64*
-        self.rng ^= self.rng >> 12;
-        self.rng ^= self.rng << 25;
-        self.rng ^= self.rng >> 27;
-        (self.rng.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / (1u64 << 53) as f64
+        self.rng.f64()
     }
 
     /// A random unit vector in the tangent plane at `p`.
@@ -198,8 +194,8 @@ fn glyph_atlas() -> Image {
                 let p = Vec2::new((x as f32 + 0.5) / GLYPH_PX as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / GLYPH_PX as f32 * 2.0);
                 let d = shape(p);
                 // Ink rim, pale body; soft edge over about a texel.
-                let alpha = 1.0 - smooth(-0.04, 0.04, d);
-                let shade = 0.3 + 0.7 * smooth(-0.2, -0.1, -d);
+                let alpha = 1.0 - crate::util::math::smoothstep(-0.04, 0.04, d);
+                let shade = 0.3 + 0.7 * crate::util::math::smoothstep(-0.2, -0.1, -d);
                 let i = (y * w + g * GLYPH_PX + x) * 4;
                 let v = (shade * 255.0) as u8;
                 px[i..i + 4].copy_from_slice(&[v, v, v, (alpha * 255.0) as u8]);
@@ -207,11 +203,6 @@ fn glyph_atlas() -> Image {
         }
     }
     Image::new(Extent3d { width: w as u32, height: GLYPH_PX as u32, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// The glyph mesh (empty until there are specks) and its unlit, blended
@@ -247,8 +238,7 @@ pub(crate) fn update_fauna(
         fauna.on = !fauna.on;
     }
     // Fade in from 1,000 km up; full below about 300 km.
-    let t = ((orbit.altitude - 0.05) / (0.16 - 0.05)).clamp(0.0, 1.0);
-    let shown = 1.0 - t * t * (3.0 - 2.0 * t);
+    let shown = 1.0 - crate::util::math::smoothstep(0.05, 0.16, orbit.altitude);
     if !fauna.on || map.t > 0.0 || shown <= 0.0 || globe.elevation.len() != globe.topology.len() || fauna.spots.is_empty() {
         fauna.specks.clear();
         if *vis != Visibility::Hidden {
@@ -277,7 +267,6 @@ pub(crate) fn update_fauna(
         fauna.spawn_group(&globe, spacing);
     }
     let dt = time.delta_secs().min(0.1);
-    let relief = globe.shown_exaggeration / globe.radius_m;
     let topo = &globe.topology;
     let mut specks = std::mem::take(&mut fauna.specks);
     specks.retain_mut(|s| {
@@ -316,13 +305,12 @@ pub(crate) fn update_fauna(
     // draw far to near by their origin). Depth still hides it behind hills.
     anchor.translation = eye;
     for s in &specks {
-        let e = (globe.elevation[s.cell as usize] - globe.sea_level).max(0.0);
         let (lift, g, wide) = match s.kind {
             Kind::Herd => (0.0002, 0.0, 1.0),
             Kind::Flock => (0.0015, 1.0, 1.3),
             Kind::Shoal => (0.0001, 2.0, 1.0),
         };
-        let r = 1.0 + relief * e + lift;
+        let r = globe.surface_radius(s.cell as usize) + lift;
         let fade = (s.age / 0.6).min(1.0) * ((s.life - s.age) / 0.8).clamp(0.0, 1.0);
         let up = to_bevy(s.pos);
         let ground = up * r;

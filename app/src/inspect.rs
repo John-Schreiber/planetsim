@@ -32,14 +32,11 @@ const SHOWN: usize = 6;
 /// Describe the place in direction `pos` (simulation coordinates).
 pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
     let i = world.mesh.nearest_fast(pos) as usize;
-    let lat = pos[2].clamp(-1.0, 1.0).asin().to_degrees();
-    let lon = pos[1].atan2(pos[0]).to_degrees();
-    let ns = if lat >= 0.0 { "N" } else { "S" };
-    let ew = if lon >= 0.0 { "E" } else { "W" };
+    let (lat, lon) = crate::util::math::dir_to_lat_lon_deg(pos);
     let sea = world.params.sea_level_m;
     let h = world.elevation[i] - sea;
     let c = &world.climate;
-    let mut s = format!("{:.1}°{ns} {:.1}°{ew}\n", lat.abs(), lon.abs());
+    let mut s = format!("{}\n", crate::util::math::lat_lon_string(lat, lon));
     let temp = c.temperature_c.get(i).copied().unwrap_or(f64::NAN);
     if h >= 0.0 {
         let rain = c.precip_m_yr.get(i).copied().unwrap_or(0.0);
@@ -308,12 +305,7 @@ pub(crate) fn draw_marker(
         return;
     }
     let cell = globe.topology.nearest_fast(crate::pick::to_sim(dir)) as usize;
-    let ground = if globe.elevation.len() == globe.topology.len() {
-        globe.shown_exaggeration / globe.radius_m * (globe.elevation[cell] - globe.sea_level).max(0.0)
-    } else {
-        0.0
-    };
-    let at = dir * (1.002 + ground);
+    let at = dir * (globe.surface_radius(cell) + 0.002);
     let rot = Quat::from_rotation_arc(Vec3::Z, dir);
     gizmos.circle(Isometry3d::new(at, rot), 0.012, Color::linear_rgb(0.9, 1.6, 1.0));
     gizmos.circle(Isometry3d::new(at, rot), 0.004, Color::linear_rgb(0.9, 1.6, 1.0));

@@ -37,6 +37,22 @@ pub(crate) struct Globe {
     pub(crate) blend: Blend,
 }
 
+impl Globe {
+    /// Shown ground height above sea level at `cell`, in planet radii (0 over
+    /// sea or before elevation data has arrived).
+    pub(crate) fn ground_height_radii(&self, cell: usize) -> f32 {
+        if self.elevation.len() != self.topology.len() {
+            return 0.0;
+        }
+        self.shown_exaggeration / self.radius_m * (self.elevation[cell] - self.sea_level).max(0.0)
+    }
+
+    /// Shown surface radius from planet centre at `cell`, in planet radii.
+    pub(crate) fn surface_radius(&self, cell: usize) -> f32 {
+        1.0 + self.ground_height_radii(cell)
+    }
+}
+
 /// Which keyframe slots the vertex shader blends, and with what weights.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Blend {

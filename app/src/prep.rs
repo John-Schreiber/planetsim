@@ -94,10 +94,7 @@ pub(crate) fn spawn(mut topology: sim::mesh::Mesh, input: Arc<Mutex<Option<Frame
     link
 }
 
-/// sRGB component (0–1) to linear, which is what vertex colours expect.
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
+use crate::util::math::srgb_to_linear;
 
 /// Words per cell in the packed record (see [`pack_cells`]).
 pub(crate) const CELL_WORDS: usize = 14;

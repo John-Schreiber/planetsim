@@ -62,6 +62,7 @@ mod sky;
 mod skylut;
 mod tree;
 mod ui;
+mod util;
 mod windows;
 use camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
 use effects::{AtmosphereMaterial, GlobeMaterial};
@@ -77,9 +78,7 @@ pub(crate) struct Exaggeration(pub(crate) f32);
 pub(crate) struct Sun;
 
 /// Simulation coordinates have z as the polar axis; Bevy has y up.
-pub(crate) fn to_bevy(p: [f64; 3]) -> Vec3 {
-    Vec3::new(p[0] as f32, p[2] as f32, -p[1] as f32)
-}
+pub(crate) use util::math::to_bevy;
 
 const USAGE: &str = "planetsim: a live planet you can poke.
 
@@ -155,7 +154,7 @@ fn parse_args() -> (Start, u32) {
 /// profile's `dev` feature) names the checkout it was built from, e.g. the
 /// worktree folder `scenario-menu`. The play build stays plain.
 fn window_title() -> String {
-    let run = std::env::var("PLANETSIM_RUN").ok().filter(|s| !s.trim().is_empty());
+    let run = util::config::AppConfig::get().run_label.clone();
     #[cfg(feature = "dev")]
     let run = run.or_else(|| {
         // CARGO_MANIFEST_DIR is <checkout>/app; the checkout's folder name is
@@ -171,6 +170,7 @@ fn window_title() -> String {
 
 fn main() {
     let (start, level) = parse_args();
+    let cfg = util::config::AppConfig::get();
 
     // sim thread ─▶ prep thread ─▶ render thread, each hand-off a one-slot
     // mailbox; rendering never waits on either (see prep.rs).
@@ -186,19 +186,18 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: window_title(),
-                resolution: std::env::var("PLANETSIM_WINDOW")
-                    .ok()
-                    .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))))
+                resolution: cfg
+                    .window
                     .map_or_else(Default::default, |(w, h)| bevy::window::WindowResolution::new(w, h)),
                 // PLANETSIM_NOVSYNC=1 renders as fast as possible (for profiling).
-                present_mode: if std::env::var_os("PLANETSIM_NOVSYNC").is_some() {
+                present_mode: if cfg.no_vsync {
                     bevy::window::PresentMode::AutoNoVsync
                 } else {
                     bevy::window::PresentMode::AutoVsync
                 },
                 // PLANETSIM_FULLSCREEN=1 starts borderless on the main screen,
                 // at that screen's own size (F11 toggles it).
-                mode: if std::env::var_os("PLANETSIM_FULLSCREEN").is_some() {
+                mode: if cfg.fullscreen {
                     bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
                 } else {
                     bevy::window::WindowMode::Windowed
@@ -207,6 +206,7 @@ fn main() {
             }),
             ..default()
         }))
+        .insert_resource(cfg.clone())
         .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.04)))
         .insert_resource(Link { tx })
         .insert_resource(PrepLinkRes(prep_link))
@@ -516,7 +516,7 @@ fn controls(
 /// doesn't change speed when another window takes focus.
 fn winit_settings() -> bevy::winit::WinitSettings {
     use bevy::winit::{UpdateMode, WinitSettings};
-    let v = std::env::var("PLANETSIM_UNFOCUSED_FPS").unwrap_or_default();
+    let v = util::config::AppConfig::get().unfocused_fps.as_deref().unwrap_or("");
     // A frame bench always runs at full rate.
     let unfocused = match v.trim() {
         _ if bench::active() => UpdateMode::Continuous,
@@ -540,7 +540,7 @@ struct FrameCap {
 
 impl FrameCap {
     fn from_env() -> Self {
-        let fps = std::env::var("PLANETSIM_FPS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
+        let fps = util::config::AppConfig::get().fps_cap;
         let interval = (fps > 0.0).then(|| Duration::from_secs_f64(1.0 / fps));
         FrameCap { interval, next: Instant::now() }
     }

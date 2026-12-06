@@ -38,11 +38,6 @@ fn wgsl_f32(v: f32) -> String {
     format!("{v:?}")
 }
 
-fn srgb8_to_linear(v: f64) -> f32 {
-    let c = (v / 255.0).clamp(0.0, 1.0) as f32;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
 /// Air/sky constants shared between `atmosphere.wgsl` and `globe.wgsl`.
 pub(crate) fn air_consts_wgsl() -> String {
     format!("const AIR_SUN: f32 = {};\n", wgsl_f32(AIR_SUN))
@@ -86,7 +81,7 @@ pub(crate) fn mineral_colors_wgsl() -> String {
     ];
     let mut out = String::from("// Mineral colours, linear (derived from sim::patch::geology::Composition::colour).\n");
     for (name, comp) in pure {
-        let [r, g, b] = comp.colour().map(srgb8_to_linear);
+        let [r, g, b] = crate::util::math::srgb8_to_linear_rgb(comp.colour());
         let _ = writeln!(out, "const {name}: vec3<f32> = vec3<f32>({}, {}, {});", wgsl_f32(r), wgsl_f32(g), wgsl_f32(b));
     }
     out

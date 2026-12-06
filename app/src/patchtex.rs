@@ -163,14 +163,6 @@ fn height(f: &Fields, noise: &Noise, river_lnq: f64, fx: f64, fy: f64) -> f64 {
     h
 }
 
-/// sRGB 0–255 to linear 0–1.
-fn linear(c: [f64; 3]) -> [f32; 3] {
-    c.map(|x| {
-        let v = (x / 255.0) as f32;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    })
-}
-
 /// Bake the amplified surface. `shift` is subtracted from heights for
 /// display (the edges keep their starting level); `weathering` 0 (fresh,
 /// cold or dry) … 1 (humid tropics), the climate's where the patch was cut.
@@ -238,7 +230,7 @@ fn ground_words(p: &Patch, f: &Fields, river_lnq: f64, mesh_n: usize, weathering
             (Some((comp, o, wet, grain)), cover)
         })
         .collect();
-    let colour = |c: &Composition| linear(c.colour());
+    let colour = |c: &Composition| crate::util::math::srgb8_to_linear_rgb(c.colour());
     let words = |c: &Composition, o: f64, wet: f64, grain: f64| -> [f64; 12] {
         [c.quartz, c.feldspar, c.clay, c.carbonate, c.mafic, c.evaporite, c.fe, c.ox, c.corg, o, wet, grain]
     };

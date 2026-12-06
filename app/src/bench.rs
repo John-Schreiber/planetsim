@@ -30,7 +30,7 @@ mod frame_diff;
 
 /// Whether the bench runs (`PLANETSIM_BENCH` set to anything).
 pub(crate) fn active() -> bool {
-    std::env::var_os("PLANETSIM_BENCH").is_some()
+    crate::util::config::AppConfig::get().is_bench()
 }
 
 /// Which part the current bench view hides (0 nothing, 1 near field,
@@ -51,9 +51,8 @@ pub(crate) fn hides_overlay() -> bool {
 /// The views to run: all, or those named in `PLANETSIM_BENCH_VIEWS`
 /// (comma-separated, e.g. `globe,land-38km`).
 fn views() -> Vec<&'static View> {
-    let only = std::env::var("PLANETSIM_BENCH_VIEWS").ok();
-    let wanted: Option<Vec<String>> = only.map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
-    VIEWS.iter().filter(|v| wanted.as_ref().is_none_or(|w| w.iter().any(|n| n == v.name))).collect()
+    let wanted = crate::util::config::AppConfig::get().bench_views.as_deref();
+    VIEWS.iter().filter(|v| wanted.is_none_or(|w| w.iter().any(|n| n == v.name))).collect()
 }
 
 /// Adds Bevy's render diagnostics (GPU timestamp queries per pass) when the
@@ -476,7 +475,7 @@ pub(crate) fn run(
         state.views = views();
         state.run_id = format!(
             "{}@{}",
-            std::env::var("PLANETSIM_BENCH").unwrap_or_default().replace('"', "'"),
+            crate::util::config::AppConfig::get().bench_label().replace('"', "'"),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
         );
         let Some(first) = state.views.first().copied() else {
@@ -552,7 +551,7 @@ pub(crate) fn run(
                 // out/bench/shots/<label>-<view>.png. Not for the sweep,
                 // whose first frames would carry the readback.
                 if !view.sweep {
-                    let label = std::env::var("PLANETSIM_BENCH").unwrap_or_default().replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_");
+                    let label = crate::util::config::AppConfig::get().bench_label().replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_");
                     let dir = crate::simthread::repo_dir("out").join("bench").join("shots");
                     let _ = std::fs::create_dir_all(&dir);
                     commands
@@ -842,7 +841,7 @@ fn write_line(
         "{{\"bench\":\"{}\",\"run\":\"{}\",\"view\":\"{}\",\"ablate\":\"{:?}\",\"window\":\"{size}\",\"adapter\":\"{gpu}\",\"profile\":\"{}\",\"frames\":{},\
          \"frame_ms_mean\":{mean:.3},\"frame_ms_p50\":{:.3},\"frame_ms_p99\":{:.3},\"patch\":{},\
          \"tris\":{{\"near\":{},\"overlay\":{},\"patch_mesh\":{},\"other\":{},\"globe\":{},\"rest\":{},\"total\":{}}},{extra},\"passes_ms\":{{{}}}}}",
-        std::env::var("PLANETSIM_BENCH").unwrap_or_default().replace('"', "'"),
+        crate::util::config::AppConfig::get().bench_label().replace('"', "'"),
         state.run_id,
         view.name,
         view.ablate,

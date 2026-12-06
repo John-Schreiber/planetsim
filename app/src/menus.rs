@@ -129,8 +129,8 @@ impl OpenMenu {
     /// `PLANETSIM_MENU=<title>` (e.g. `knobs`) opens that menu at start, for
     /// screenshots.
     fn from_env() -> Self {
-        let want = std::env::var("PLANETSIM_MENU").unwrap_or_default();
-        OpenMenu(menus().iter().position(|m| m.title.eq_ignore_ascii_case(&want)))
+        let want = crate::util::config::AppConfig::get().menu_name().unwrap_or("");
+        OpenMenu(menus().iter().position(|m| m.title.eq_ignore_ascii_case(want)))
     }
 }
 

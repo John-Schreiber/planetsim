@@ -29,7 +29,7 @@ pub(crate) struct MapView {
 impl Default for MapView {
     /// `PLANETSIM_MAP=1` starts on the map.
     fn default() -> Self {
-        MapView { on: std::env::var_os("PLANETSIM_MAP").is_some(), t: 0.0, relief: true, relief_t: 1.0 }
+        MapView { on: crate::util::config::AppConfig::get().start_map, t: 0.0, relief: true, relief_t: 1.0 }
     }
 }
 
@@ -107,8 +107,7 @@ pub(crate) fn update_map(
     map.relief_t += (goal - map.relief_t) * ease;
     let step = time.delta_secs() / UNROLL_S;
     *progress = if map.on { (*progress + step).min(1.0) } else { (*progress - step).max(0.0) };
-    let p = *progress;
-    map.t = p * p * (3.0 - 2.0 * p);
+    map.t = crate::util::math::smoothstep01(*progress);
     let shown = if map.t < 0.5 { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut sphere_only {
         if *v != shown {

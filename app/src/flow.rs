@@ -100,7 +100,7 @@ struct Tracer {
     height: f32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct FlowField {
     pub mode: FlowMode,
     /// Latest wind and current per cell, [east, north] m/s.
@@ -112,7 +112,22 @@ pub struct FlowField {
     /// Mean speed of the tracers on screen, eased (m/s; 0 = not yet seen).
     seen: f32,
     frames: Vec<([f64; 3], [f64; 3])>,
-    rng: u64,
+    rng: sim::rng::Rng,
+}
+
+impl Default for FlowField {
+    fn default() -> Self {
+        FlowField {
+            mode: FlowMode::default(),
+            wind: Vec::new(),
+            current: Vec::new(),
+            land: Vec::new(),
+            tracers: Vec::new(),
+            seen: 0.0,
+            frames: Vec::new(),
+            rng: sim::rng::Rng::new(0x9e37_79b9_7f4a_7c15),
+        }
+    }
 }
 
 /// The camera's lens, enough to cast screen points and test what is on
@@ -138,11 +153,7 @@ impl Lens {
 
 impl FlowField {
     fn random(&mut self) -> f32 {
-        // xorshift64*
-        self.rng ^= self.rng >> 12;
-        self.rng ^= self.rng << 25;
-        self.rng ^= self.rng >> 27;
-        (self.rng.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 40) as f32 / (1u32 << 24) as f32
+        self.rng.f64() as f32
     }
 
     /// A tracer at a random point of the screen that lands on the globe
@@ -249,7 +260,7 @@ pub(crate) fn update_flow(
     };
     if flow.frames.len() != topo.len() {
         flow.frames = topo.pos.iter().map(|&p| sim::mesh::tangent_frame(p)).collect();
-        flow.rng = 0x9e37_79b9_7f4a_7c15;
+        flow.rng = sim::rng::Rng::new(0x9e37_79b9_7f4a_7c15);
     }
     for _ in 0..SPAWN_PER_FRAME {
         if flow.tracers.len() >= STREAKS {
@@ -266,8 +277,6 @@ pub(crate) fn update_flow(
     };
     let (slow, fast) = (slow.color().to_linear(), fast.color().to_linear());
     let dt = time.delta_secs().min(0.1);
-    let relief = globe.shown_exaggeration / globe.radius_m;
-    let has_elevation = globe.elevation.len() == topo.len();
     let wind = flow.mode == FlowMode::Wind;
     // The time-lapse follows the view: in calm air (a still plateau, slack
     // water) it speeds up, to as little as `CALM_FLOOR` of the typical
@@ -288,8 +297,8 @@ pub(crate) fn update_flow(
         // The wind rides over the highest shown ground of the cell and its
         // neighbours (so over ridges, not into them), easing between cells.
         let target = lift
-            + if wind && has_elevation {
-                let shown = |i: usize| WIND_CLEAR * relief * (globe.elevation[i] - globe.sea_level).max(0.0);
+            + if wind {
+                let shown = |i: usize| WIND_CLEAR * globe.ground_height_radii(i);
                 topo.neighbors(c).iter().fold(shown(c), |m, &j| m.max(shown(j as usize)))
             } else {
                 0.0
@@ -337,7 +346,7 @@ pub(crate) fn update_flow(
         let m = t.filled + 1;
         let fade = (t.age / 0.5).min(1.0) * ((t.life - t.age) / 0.7).clamp(0.0, 1.0);
         let s = (t.speed / (2.0 * typical)).clamp(0.0, 1.0);
-        let rgb = slow.mix(&fast, s * s * (3.0 - 2.0 * s));
+        let rgb = slow.mix(&fast, crate::util::math::smoothstep01(s));
         let colour = rgb.with_alpha(fade).to_f32_array();
         // The texture's tail end sits at the full trail's length, so a
         // young streak shows only its head part.

@@ -185,7 +185,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
             (a, crate::shore::surface(above, tri.map(|c| amps[c as usize]), wts, coast, a, 0.0))
         })
         .unzip();
-    if std::env::var_os("PLANETSIM_DEMO").is_some() {
+    if crate::util::config::AppConfig::get().is_demo() {
         let c = topology.nearest_fast(center) as usize;
         let (lo, hi) = detail.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         let sea_share = start.iter().filter(|&&(f, s)| !crate::shore::is_land(f, s)).count() as f64 / start.len().max(1) as f64;
@@ -367,8 +367,7 @@ pub(crate) fn focus_trigger(
         return;
     }
     let (Ok(window), Ok((cam, tf))) = (window.single(), camera.single()) else { return };
-    let centre = Vec2::new(window.width(), window.height()) * 0.5;
-    let Some(hit) = crate::pick::surface_under(centre, cam, tf, &globe, map.t) else { return };
+    let Some(hit) = crate::pick::screen_center(window, cam, tf, &globe, &map) else { return };
     let here = hit.bevy_dir;
     // Half the patch's width, in radians.
     let reach = (0.5 * PATCH_N as f64 * PATCH_DX / globe.radius_m as f64) as f32;
@@ -547,19 +546,29 @@ impl Material for OverlayMaterial {
 pub(crate) struct OverlayMesh(bool);
 
 /// The overlay being prepared on a worker thread (as `PatchBuild`).
-#[derive(Default)]
+type OverlayResult = (Arc<PatchFrame>, Option<[Mesh; 2]>, Image, Image);
+
+/// The overlay being prepared on a persistent background worker (`AsyncJob`).
 pub(crate) struct OverlayBuild {
     /// The simulation mesh and triangles per vertex, when the near field
     /// (which shares its own) isn't running.
     #[allow(clippy::type_complexity)]
     topology: Option<(Arc<sim::mesh::Mesh>, Arc<Vec<Vec<u32>>>)>,
     shown: Option<(Placement, u64)>,
-    #[allow(clippy::type_complexity)]
-    pending: Option<((Placement, u64), Arc<Mutex<Option<(Option<[Mesh; 2]>, Image, Image)>>>)>,
+    job: crate::util::async_job::AsyncJob<(Placement, u64), OverlayResult>,
     /// When the relief on screen arrived, and how long it morphs in.
     arrived: Option<(Instant, f32)>,
-    /// The frame the pending build is made from.
-    building: Option<Arc<PatchFrame>>,
+}
+
+impl Default for OverlayBuild {
+    fn default() -> Self {
+        OverlayBuild {
+            topology: None,
+            shown: None,
+            job: crate::util::async_job::AsyncJob::new("patch-overlay"),
+            arrived: None,
+        }
+    }
 }
 
 /// The patch frame the overlay on screen was built from. The holes the
@@ -603,18 +612,14 @@ pub(crate) fn update_overlay(
             commands.entity(e).despawn();
         }
         state.shown = None;
-        state.pending = None;
+        state.job.clear();
         if let Ok(mut s) = ON_SCREEN.lock() {
             *s = None;
         }
         return;
     };
-    let done = state.pending.as_ref().and_then(|(_, slot)| slot.lock().ok().and_then(|mut m| m.take()));
-    if let Some((mesh, relief, ground)) = done
-        && let Some((key, _)) = state.pending.take()
-    {
+    if let Some((key, (built, mesh, relief, ground))) = state.job.poll() {
         state.shown = Some(key);
-        let built = state.building.take();
         if !shown.is_empty() {
             // Both parts share one relief and one ground image; those
             // shown so far become the ones to morph from.
@@ -631,7 +636,7 @@ pub(crate) fn update_overlay(
             }
             state.arrived = Some((Instant::now(), if f.spinning_up { MORPH_SPIN_UP_S } else { MORPH_AFTER_S }));
             if let Ok(mut s) = ON_SCREEN.lock() {
-                *s = built;
+                *s = Some(built);
             }
         } else if let Some(parts) = mesh
             && let Some((_, g)) = globe_materials.iter().next()
@@ -651,7 +656,7 @@ pub(crate) fn update_overlay(
                 ));
             }
             if let Ok(mut s) = ON_SCREEN.lock() {
-                *s = built;
+                *s = Some(built);
             }
         } else {
             // Not ready to show it yet: build it again.
@@ -659,16 +664,7 @@ pub(crate) fn update_overlay(
         }
     }
     let t = state.arrived.map_or(1.0, |(at, dur)| (at.elapsed().as_secs_f32() / dur).min(1.0));
-    MORPH.store((t * t * (3.0 - 2.0 * t)).to_bits(), std::sync::atomic::Ordering::Relaxed);
-    if let Some((_, slot)) = &state.pending
-        && Arc::strong_count(slot) == 1
-        && slot.lock().map(|m| m.is_none()).unwrap_or(true)
-    {
-        state.pending = None;
-    }
-    if state.pending.is_some() {
-        return;
-    }
+    MORPH.store(crate::util::math::smoothstep01(t).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let key = (placement(&f), f.version);
     if state.shown == Some(key) {
         return;
@@ -685,19 +681,13 @@ pub(crate) fn update_overlay(
         }
     };
     let with_mesh = state.shown.is_none_or(|(p, _)| p != key.0) || shown.is_empty();
-    let slot = Arc::new(Mutex::new(None));
-    let out = slot.clone();
     let radius_m = globe.radius_m as f64;
-    state.building = Some(f.clone());
-    std::thread::spawn(move || {
+    state.job.submit(key, move || {
         let mesh = with_mesh.then(|| overlay_mesh(&f, radius_m, &topology, &tris_of));
         let relief = relief_map(&f, radius_m);
         let ground = ground_map(&f);
-        if let Ok(mut m) = out.lock() {
-            *m = Some((mesh, relief, ground));
-        }
+        (f, mesh, relief, ground)
     });
-    state.pending = Some((key, slot));
 }
 
 /// Direction (simulation axes) of node `i` of an `m`² grid over the patch.

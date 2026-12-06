@@ -332,8 +332,7 @@ pub(crate) fn update_scale(
     let distance = if map.t > 0.5 {
         eye.z.max(1e-6)
     } else {
-        let centre = Vec2::new(window.width(), window.height()) * 0.5;
-        match crate::pick::surface_under(centre, cam, tf, &globe, map.t) {
+        match crate::pick::screen_center(window, cam, tf, &globe, &map) {
             Some(h) => (eye - h.bevy_dir).length(),
             None => (eye.length() - 1.0).max(1e-6),
         }

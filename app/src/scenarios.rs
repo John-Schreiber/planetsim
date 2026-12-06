@@ -74,10 +74,10 @@ impl Files {
     /// Nothing open, or the window `PLANETSIM_MENU` names.
     fn from_env() -> Self {
         let mut f = Files::default();
-        match std::env::var("PLANETSIM_MENU").as_deref() {
-            Ok("scenarios") => open_menu(&mut f, true),
-            Ok("save") => f.form = Some(Form::default()),
-            Ok("discard") => f.confirm = Some(Discard::Restart(true)),
+        match crate::util::config::AppConfig::get().menu_name() {
+            Some("scenarios") => open_menu(&mut f, true),
+            Some("save") => f.form = Some(Form::default()),
+            Some("discard") => f.confirm = Some(Discard::Restart(true)),
             _ => {}
         }
         f

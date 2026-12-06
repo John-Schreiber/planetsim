@@ -390,7 +390,8 @@ pub(crate) fn update_near(
 ) {
     let Some(globe) = globe else { return };
     let Ok(cam) = camera.single() else { return };
-    let active = orbit.altitude < NEAR_ALTITUDE && map.t < 0.05 && std::env::var_os("PLANETSIM_NO_NEAR").is_none();
+    let cfg = crate::util::config::AppConfig::get();
+    let active = orbit.altitude < NEAR_ALTITUDE && map.t < 0.05 && !cfg.no_near;
     let mut square = Vec4::ZERO;
     let mut near_box = Vec4::ZERO;
     if active {
@@ -494,7 +495,7 @@ pub(crate) fn update_near(
             let from = state.from.replace(config.clone());
             let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
             let out = slot.clone();
-            let timing = std::env::var_os("PLANETSIM_DEMO").is_some() || crate::bench::active();
+            let timing = cfg.is_demo() || crate::bench::active();
             build_pool().spawn(move || {
                 let t0 = std::time::Instant::now();
                 let mesh = build(&topology, &tris, &config, from.as_deref());
@@ -549,7 +550,7 @@ pub(crate) fn update_near(
         // fragment shader wiggles the coast below it; `shore`).
         let t = state.arrived.map_or(1.0, |a| (a.elapsed().as_secs_f32() / MORPH_S).min(1.0));
         let spacing = state.built.map_or(0.0, |b| b.spacing as f32);
-        d.near = Vec4::new(spacing, t * t * (3.0 - 2.0 * t), 0.0, -1.0);
+        d.near = Vec4::new(spacing, crate::util::math::smoothstep01(t), 0.0, -1.0);
         // A smaller hole for the focus patch than the globe's: the near
         // field sinks under the patch (`PatchSquare::sink`), so the patch
         // draws over it where it stands, and where the patch's fading rim

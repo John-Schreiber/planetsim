@@ -101,13 +101,13 @@ fn pointer_place(
     window: &Window,
     camera: &Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     globe: &crate::globe::Globe,
-    map_t: f32,
+    map: &crate::mapview::MapView,
 ) -> Option<Hit> {
-    if std::env::var_os("PLANETSIM_DEMO").is_none() {
+    if !crate::util::config::AppConfig::get().is_demo() {
         return if grab.hovering { None } else { hit.0 };
     }
     let (cam, tf) = camera.single().ok()?;
-    crate::pick::surface_under(Vec2::new(window.width(), window.height()) * 0.5, cam, tf, globe, map_t)
+    crate::pick::screen_center(window, cam, tf, globe, map)
 }
 
 /// Ask the sim thread about the cell under the pointer when it changes.
@@ -124,7 +124,7 @@ fn ask_place(
     mut asked: Local<(Option<u32>, f32)>,
 ) {
     let Ok(window) = window.single() else { return };
-    let place = pointer_place(&hit, &grab, window, &camera, &globe, map.t);
+    let place = pointer_place(&hit, &grab, window, &camera, &globe, &map);
     let cell = place.map(|h| h.cell);
     let now = time.elapsed_secs();
     if cell == asked.0 || now - asked.1 < ASK_EVERY_S {
@@ -136,12 +136,9 @@ fn ask_place(
 
 /// Latitude and longitude, and the height above or depth below the sea.
 pub(crate) fn where_text(dir: [f64; 3], height_m: f32) -> String {
-    let lat = dir[2].clamp(-1.0, 1.0).asin().to_degrees();
-    let lon = dir[1].atan2(dir[0]).to_degrees();
-    let ns = if lat >= 0.0 { "N" } else { "S" };
-    let ew = if lon >= 0.0 { "E" } else { "W" };
+    let (lat, lon) = crate::util::math::dir_to_lat_lon_deg(dir);
     let h = if height_m >= 0.0 { format!("{height_m:.0} m up") } else { format!("{:.0} m deep", -height_m) };
-    format!("{:>4.1}°{ns} {:>5.1}°{ew}  {h}", lat.abs(), lon.abs())
+    format!("{}  {h}", crate::util::math::lat_lon_aligned(lat, lon))
 }
 
 /// The hint for the globe: what a click and a right-click do here.
@@ -171,7 +168,7 @@ fn show(
     mut parts: Query<(&Part, &mut Text, &mut TextColor)>,
 ) {
     let Ok(window) = window.single() else { return };
-    let place = pointer_place(&hit, &grab, window, &camera, &globe, map.t);
+    let place = pointer_place(&hit, &grab, window, &camera, &globe, &map);
     // The sim thread answers between steps, so on a turning globe its
     // facts may be for a cell the pointer has just left: those show dim
     // until the answer for this one comes.

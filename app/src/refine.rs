@@ -114,7 +114,7 @@ impl Refined {
             .zip(h)
             .map(|(p, &h)| {
                 let s = 1.0 + k * h;
-                [p[0] as f32 * s, p[2] as f32 * s, -p[1] as f32 * s]
+                (crate::util::math::to_bevy(*p) * s).to_array()
             })
             .collect()
     }

@@ -28,14 +28,12 @@ pub(crate) fn draw_rivers(
     if globe.elevation.len() != topo.len() {
         return;
     }
-    let k = globe.shown_exaggeration / globe.radius_m;
     let t = map.t;
     let place = |c: u32| -> (Vec3, f32) {
         let c = c as usize;
         let p = topo.pos[c];
         let dir = crate::to_bevy(p);
-        let land = (globe.elevation[c] - globe.sea_level).max(0.0) * k;
-        let on_sphere = dir * (1.0 + land + LIFT);
+        let on_sphere = dir * (globe.surface_radius(c) + LIFT);
         let lon = p[1].atan2(p[0]) as f32;
         (on_sphere, lon)
     };

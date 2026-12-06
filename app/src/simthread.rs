@@ -568,7 +568,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         notify(&mut notices, note);
     }
     // PLANETSIM_CREDITS=n: start with n credits (testing, the demo script).
-    if let Some(c) = std::env::var("PLANETSIM_CREDITS").ok().and_then(|v| v.parse::<f64>().ok()) {
+    if let Some(c) = crate::util::config::AppConfig::get().credits {
         world.ledger.credits = c;
     }
     let mut seed = world.seed;

@@ -211,7 +211,7 @@ pub(crate) struct Interact {
     ring_kind: f32,
     /// Why the last action was refused, and until when to say so.
     refused: Option<(String, f32)>,
-    rng: u64,
+    rng: sim::rng::Rng,
 }
 
 impl Default for Interact {
@@ -225,21 +225,18 @@ impl Default for Interact {
             ring_until: 0.0,
             brushing: 0.0,
             ring_kind: RING_PLAIN,
-            rng: 0x2545_f491_4f6c_dd1d,
+            rng: sim::rng::Rng::new(0x2545_f491_4f6c_dd1d),
         }
     }
 }
 
 impl Interact {
     fn next_seed(&mut self) -> u64 {
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 7;
-        self.rng ^= self.rng << 17;
-        self.rng
+        self.rng.next_u64()
     }
 
     fn random(&mut self) -> f32 {
-        (self.next_seed() >> 40) as f32 / (1u64 << 24) as f32
+        self.rng.f64() as f32
     }
 
     fn random_dir(&mut self) -> Vec3 {
@@ -656,7 +653,7 @@ static FIRE_PEAK: std::sync::Mutex<Option<[f64; 3]>> = std::sync::Mutex::new(Non
 
 /// Note where fire is fiercest, only when the fire demo runs.
 pub(crate) fn note_fire(world: &sim::World, fire: &[f32]) {
-    if !std::env::var("PLANETSIM_DEMO").is_ok_and(|v| v == "fire") {
+    if crate::util::config::AppConfig::get().demo_name() != Some("fire") {
         return;
     }
     let best = (0..fire.len()).max_by(|&a, &b| fire[a].total_cmp(&fire[b]));
@@ -681,20 +678,20 @@ pub(crate) fn demo(
     mut shots: Local<u32>,
     mut inspected: Local<Option<Vec3>>,
 ) {
-    if std::env::var_os("PLANETSIM_DEMO").is_none() {
+    let cfg = crate::util::config::AppConfig::get();
+    if !cfg.is_demo() {
         return;
     }
     let now = time.elapsed_secs();
     let (Ok(window), Ok((cam, tf))) = (window.single(), camera.single()) else { return };
-    let centre = Vec2::new(window.width(), window.height()) * 0.5;
-    let Some(h) = crate::pick::surface_under(centre, cam, tf, &globe, map.t) else { return };
+    let Some(h) = crate::pick::screen_center(window, cam, tf, &globe, &map) else { return };
     // Keep the brush ring up through the raise step.
-    let script = match std::env::var("PLANETSIM_DEMO").as_deref() {
-        Ok("focus") => FOCUS_DEMO,
-        Ok("fire") => FIRE_DEMO,
-        Ok("descend") => DESCEND_DEMO,
-        Ok("coast") => COAST_DEMO,
-        Ok("ui") => UI_DEMO,
+    let script = match cfg.demo_name() {
+        Some("focus") => FOCUS_DEMO,
+        Some("fire") => FIRE_DEMO,
+        Some("descend") => DESCEND_DEMO,
+        Some("coast") => COAST_DEMO,
+        Some("ui") => UI_DEMO,
         _ => DEMO,
     };
     while let Some(&(at, what)) = script.get(*step) {
@@ -724,7 +721,7 @@ pub(crate) fn demo(
             "clades" => {
                 ui_state.tree = true;
                 let _ = link.tx.send(Command::ShowTree(true));
-                let _ = link.tx.send(Command::TreeClades(std::env::var_os("PLANETSIM_DEMO_ROWS").is_none()));
+                let _ = link.tx.send(Command::TreeClades(!cfg.demo_rows));
             }
             "zoom" => {
                 // Down near the ground, so the focus patch is worth seeing.
@@ -748,11 +745,11 @@ pub(crate) fn demo(
                 let sea = globe.sea_level;
                 // PLANETSIM_DEMO_SITE=tropics: the highest land within 25°
                 // of the equator, mostly below the snow, to see rock colours.
-                let tropics = std::env::var("PLANETSIM_DEMO_SITE").is_ok_and(|v| v == "tropics");
+                let tropics = cfg.demo_site.as_deref() == Some("tropics");
                 let warm = |i: usize| !tropics || crate::to_bevy(t.pos[i]).normalize().y.abs() < 0.42;
                 // PLANETSIM_DEMO_SITE=coast: a low shore cell (land with sea
                 // beside it) under the highest land, to see the coast.
-                let coast = std::env::var("PLANETSIM_DEMO_SITE").is_ok_and(|v| v == "coast") || std::env::var("PLANETSIM_DEMO").is_ok_and(|v| v == "coast");
+                let coast = cfg.demo_site.as_deref() == Some("coast") || cfg.demo_name() == Some("coast");
                 let e = &globe.elevation;
                 let n = t.len().min(e.len());
                 let score = |i: usize| -> f32 {

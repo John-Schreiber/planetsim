@@ -236,7 +236,7 @@ pub(crate) fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
     let regional = base * (0.15 + 0.85 * t * t);
     let a = orbit.altitude.max(RELIEF_HOLD_ALTITUDE);
     let g = ((CLOSE_ALTITUDE / a).ln() / (CLOSE_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
-    let s = g * g * (3.0 - 2.0 * g);
+    let s = crate::util::math::smoothstep01(g);
     (regional.max(1.0).ln() * (1.0 - s)).exp()
 }
 
@@ -244,7 +244,7 @@ pub(crate) fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
 /// (log scale, eased).
 fn below_hold(orbit: &Orbit) -> f32 {
     let g = ((RELIEF_HOLD_ALTITUDE / orbit.altitude).ln() / (RELIEF_HOLD_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
-    g * g * (3.0 - 2.0 * g)
+    crate::util::math::smoothstep01(g)
 }
 
 /// The share of the shown relief scale that sub-cell detail (near-field
@@ -319,8 +319,13 @@ pub(crate) fn orbit_camera(
     }
     // Near the ground, left drag looks around instead of orbiting.
     let c = orbit.closeness();
-    let w = ((c - feel.mouselook_from) / (1.0 - feel.mouselook_from)).clamp(0.0, 1.0);
-    let look_share = if looking { 1.0 } else if dragging { w * w * (3.0 - 2.0 * w) } else { 0.0 };
+    let look_share = if looking {
+        1.0
+    } else if dragging {
+        crate::util::math::smoothstep(feel.mouselook_from, 1.0, c)
+    } else {
+        0.0
+    };
     if (dragging || looking) && look_share > 0.0 {
         let y = if feel.invert_y { -1.0 } else { 1.0 };
         orbit.heading += motion.delta.x * feel.look_sensitivity * look_share;
@@ -369,13 +374,8 @@ pub(crate) fn orbit_camera(
     let out = rot * Vec3::Z;
     let north = rot * Vec3::Y;
     // Altitude is above the shown ground under the camera.
-    let ground = if globe.elevation.len() != globe.topology.len() {
-        0.0
-    } else {
-        let sim_dir = [out.x as f64, -out.z as f64, out.y as f64];
-        let c = globe.topology.nearest_fast(sim_dir) as usize;
-        globe.shown_exaggeration / globe.radius_m * (globe.elevation[c] - globe.sea_level).max(0.0)
-    };
+    let c = globe.topology.nearest_fast(crate::util::math::to_sim(out)) as usize;
+    let ground = globe.ground_height_radii(c);
     let eye = out * (1.0 + ground + orbit.altitude);
     // Close to the ground the view tilts up toward the horizon, plus where
     // the player looks; it faces along the heading.

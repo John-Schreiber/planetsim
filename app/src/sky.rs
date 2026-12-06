@@ -140,8 +140,7 @@ fn spawn_sky(
 ) {
     let faces = starfield();
     let srgb = |x: f32| {
-        let x = (x / RANGE).clamp(0.0, 1.0);
-        let y = if x <= 0.003_130_8 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+        let y = crate::util::math::linear_to_srgb(x / RANGE);
         (y * 255.0 + 0.5) as u8
     };
     let mut data = Vec::with_capacity(6 * FACE * FACE * 4);

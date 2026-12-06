@@ -31,9 +31,7 @@ pub(crate) struct Hit {
 pub(crate) struct CursorHit(pub(crate) Option<Hit>);
 
 /// Bevy coordinates to simulation coordinates (inverse of `crate::to_bevy`).
-pub(crate) fn to_sim(v: Vec3) -> [f64; 3] {
-    [v.x as f64, -v.z as f64, v.y as f64]
-}
+pub(crate) use crate::util::math::to_sim;
 
 /// Where the ray first meets a sphere of radius `r` about the origin.
 pub(crate) fn ray_sphere(origin: Vec3, dir: Vec3, r: f32) -> Option<Vec3> {
@@ -55,21 +53,30 @@ pub(crate) fn surface_under(cursor: Vec2, camera: &Camera, camera_tf: &GlobalTra
     if map_t > 0.5 {
         return map_under(origin, dir, globe);
     }
-    let relief = globe.shown_exaggeration / globe.radius_m;
     let has_elevation = globe.elevation.len() == globe.topology.len();
     let mut point = ray_sphere(origin, dir, 1.0)?;
     let mut cell = globe.topology.nearest_fast(to_sim(point.normalize()));
     if has_elevation {
         for _ in 0..2 {
-            let ground = relief * (globe.elevation[cell as usize] - globe.sea_level).max(0.0);
             // Missing the raised sphere at the limb: keep the unit-sphere hit.
-            let Some(p) = ray_sphere(origin, dir, 1.0 + ground) else { break };
+            let Some(p) = ray_sphere(origin, dir, globe.surface_radius(cell as usize)) else { break };
             point = p;
             cell = globe.topology.nearest(to_sim(point.normalize()), cell);
         }
     }
     let bevy_dir = point.normalize();
     Some(Hit { dir: to_sim(bevy_dir), bevy_dir, cell })
+}
+
+/// The place on the shown globe under the centre of `window`, if any.
+pub(crate) fn screen_center(
+    window: &Window,
+    camera: &Camera,
+    camera_tf: &GlobalTransform,
+    globe: &Globe,
+    map: &crate::mapview::MapView,
+) -> Option<Hit> {
+    surface_under(Vec2::new(window.width(), window.height()) * 0.5, camera, camera_tf, globe, map.t)
 }
 
 /// The place on the flat map under a ray.

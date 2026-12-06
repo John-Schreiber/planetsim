@@ -723,12 +723,7 @@ pub(crate) fn draw_range(
                     .map(|&(p, w)| {
                         let dir = crate::to_bevy(p).normalize();
                         let cell = globe.topology.nearest_fast(crate::pick::to_sim(dir)) as usize;
-                        let ground = if globe.elevation.len() == globe.topology.len() {
-                            globe.shown_exaggeration / globe.radius_m * (globe.elevation[cell] - globe.sea_level).max(0.0)
-                        } else {
-                            0.0
-                        };
-                        (dir * (1.003 + ground), w)
+                        (dir * (globe.surface_radius(cell) + 0.003), w)
                     })
                     .collect();
             }

@@ -303,13 +303,13 @@ fn show_groups(
 /// panel at start, for screenshots; `knobs-registry` opens the panel with
 /// its first registry group unfolded.
 fn open_from_env(mut ui: ResMut<crate::ui::UiState>, mut open: ResMut<OpenGroups>) {
-    match std::env::var("PLANETSIM_MENU").as_deref() {
-        Ok("knobs-panel") => ui.knobs = true,
-        Ok("knobs-registry") => {
+    match crate::util::config::AppConfig::get().menu_name() {
+        Some("knobs-panel") => ui.knobs = true,
+        Some("knobs-registry") => {
             ui.knobs = true;
             open.0.push(0);
         }
-        Ok("keys") => ui.help = true,
+        Some("keys") => ui.help = true,
         _ => {}
     }
 }
