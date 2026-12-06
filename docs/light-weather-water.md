@@ -145,7 +145,12 @@ sky term, and foam from three noise taps.
    sunlight × a water colour. It costs nothing; the inputs are already
    there.
 4. **Glint coloured by the sun's transmittance** (phase 0), so the glint
-   is gold and then red at sunset. The moon's glint at night is optional.
+   is gold and then red at sunset. Include **phase-scaled moonlight on the
+   planet's night side and ocean moon glint** (`DESIGN 23` / `G4`), plus
+   **daytime moon visibility** through the foreground sky scattering (sunlit
+   lunar face visible against the daytime sky, dark side blending into the sky)
+   and **lunar phases** driving moonlight, tides (`DESIGN 28`), and a HUD
+   phase readout.
 5. **Foam:** a baked foam tile (one more `noisetex.rs` layer) instead of
    three value-noise taps, placed by the same wind bins as the waves.
 6. **Shallow caustics:** optional and close-up only. Use a baked looping

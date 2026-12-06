@@ -2257,8 +2257,13 @@ renumbered or deleted.
     normal cubemaps (9 near-side-biased maria, ~1,607 multi-scale craters, 7
     rayed young craters; ~119 ms startup bake) and dedicated `moon.wgsl`
     reusing `brdf.wgsl`'s opposition surge with Lommel-Seeliger backscattering,
-    live planet-albedo earthshine, and umbral/penumbral eclipse tint. Night-side
-    moonlight / ocean moon glint on `globe.wgsl` waits for `G4`.
+    live planet-albedo earthshine, and umbral/penumbral eclipse tint.
+    *Planned in `G4` (owner, 2026-12-06):* phase-scaled **moonlight on the
+    planet** (night-side diffuse fill + ocean moon glint in `globe.wgsl`),
+    **moon visible in the daytime sky** (transmitted through foreground sky
+    scattering so the sunlit face reads against blue sky while the dark side
+    blends into the sky), and full **lunar phases** (driving moonlight,
+    `DESIGN 28` tides, and a compact HUD phase readout).
 24. **Aliasing at the horizon** (owner, 2026-12-05: "the horizon has some
     aliasing, or something"). *Screenshot 2026-12-05, low view over the
     sea at dusk:* a dashed dark line along the horizon, dashes evenly
