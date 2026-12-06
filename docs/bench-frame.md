@@ -126,7 +126,7 @@ apart. The script sets `PLANETSIM_RUN` to `bench <label>` unless it is set.
 The list is `VIEWS` in `app/src/bench.rs` (the one definition):
 
 ```rust
-{{#include ../app/src/bench.rs:views}}
+{{#include ../app/src/dev/bench/views.rs:views}}
 ```
 
 New in this step:

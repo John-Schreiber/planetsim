@@ -32,6 +32,12 @@ aren't queued.
 `pwsh -File scripts/cargo-queue.ps1 -Status` shows the hold (below), how
 many slots are busy, and the jobs waiting or running.
 
+When invoking the queue inside a worktree from the main repo root, prefer
+`-WorkingDirectory` instead of chaining `Set-Location; ...` so the command
+stays single-binary and prefix-matchable:
+
+    pwsh -WorkingDirectory .claude/worktrees/<name> -File scripts/cargo-queue.ps1 -Brief fast-build
+
 ### Holding the queue for performance numbers
 
 When you measure performance, hold the queue so no other session's build
@@ -68,9 +74,11 @@ Run each of these through the queue: `pwsh -File scripts/cargo-queue.ps1 [-Brief
 | Build the app only | `cargo fast-build` |
 | Run a sim example | `cargo ex life -- 6 1 500` |
 | Sim tests | `cargo ftest` (filter: `cargo ftest -- name`) |
+| All non-app workspace tests | `cargo ftest-all` (`sim-core`, `sim`, `sim-lore`, `rules`, `companion`) |
 | One test file | `cargo ftest --test determinism` |
-| Lint | `cargo lint` |
-| App tests (shader validation) | `cargo test --profile fast -p app --features dev -- shader_tests` |
+| Single crate tests | `cargo test --profile fast -p <sim-core\|sim-lore\|rules\|companion>` |
+| Lint (all crates) | `cargo lint` |
+| App tests (shader/WESL/UI/parity) | `cargo test --profile fast -p app --features dev` |
 | Check scenarios load | `cargo ex scenario -- check scenarios/*` |
 | Type-check only | `cargo check -p sim` (fastest feedback; no codegen) |
 | API docs (rustdoc) | `cargo docs` (output `target/doc`) |
@@ -190,11 +198,11 @@ warns.
   the worktree tool). It block-clones the newest `fast` folder (seconds,
   ~0.1 GB of real disk), after which only `sim`, `rules` and `app` compile.
   Measured 2026-12-03: first `cargo fast-build` 62 s seeded vs 8 m 33 s
-  unseeded. Add `-Build` to run and time that build. D: is 51 GB: when you remove a worktree, delete its
+  unseeded. Add `-Build` to run and time that build. D: is 150 GB: when you remove a worktree, delete its
   `D:\cargo-build` folder too (`scripts/cache-check.ps1` shows which folder
   belongs to which worktree and marks orphaned ones).
 - **Growing D:.** D: is `C:\Users\bzbb4\rusty.vhdx`, a ReFS Dev Drive
-  (51 GB as of 2026-12-04). The owner grows it from an administrator
+  (150 GB as of 2026-12-05). The owner grows it from an administrator
   PowerShell with `pwsh -File scripts/grow-build-drive.ps1 -SizeGB <n>` while
   no build is running. Agents can't do this; suggest it when pruning keeps
   coming up.

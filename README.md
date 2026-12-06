@@ -65,6 +65,7 @@ schtasks /Create /SC HOURLY /TN "planetsim cache-check" /TR "pwsh -NoProfile -Wi
 | `SEED`   | 1       | World seed. The same level and seed always give the same planet, on any platform. |
 | `--scenario DIR` | | Build a scenario folder (`scenarios/<name>/`). Make a test one with `cargo run --release -p sim --example scenario -- export scenarios/test 6 1 2`. |
 | `--load FILE` | | Continue a `.psnap` save. |
+| `--companion [PORT]` | off (`7373`) | Start the localhost HTTP/JSON companion window server (`PLANETSIM_COMPANION=1\|PORT`). |
 
 Saves and scenarios carry their own mesh level, which overrides `LEVEL`.
 

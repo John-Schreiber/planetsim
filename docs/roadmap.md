@@ -1,8 +1,8 @@
 # Roadmap: plans, work queue and open decisions
 
 The one place to look for what is planned, what comes next, and what waits
-on the owner. Checked against master 942a5b6 and the branch list on
-2026-12-05. Detail stays in the linked docs. This page holds the status, the
+on the owner. Checked against master and the branch list on
+2026-12-06 (after merging `softer-light`, `arch-cleanup`, and `companion`). Detail stays in the linked docs. This page holds the status, the
 order and the list of open questions, and no other page repeats them.
 DESIGN.md's to-do items keep their numbers (`DESIGN 23` = item 23 under
 [Unfinished work](DESIGN.md#unfinished-work-as-of-2026-12-01)).
@@ -18,14 +18,14 @@ Status: **done**, **partly done**, **open** (planned, not started),
 
 | Plan | Status | In one line | Doc |
 |---|---|---|---|
-| Data tables | partly done | Content tables out of Rust into TOML. A–G in master (palettes, theme, name parts, epithets, milestones, biospheres). H (platform strata) and I (regolith mixes) are open. | [data-tables.md](data-tables.md) |
-| One source of truth | partly done | DESIGN 22: audit hand-synced ids, tables and palettes, derive the copies, and add checks. Done so far: data tables A–G, the key table (`controls.toml`, README generated), the sky table layout injected into WGSL. | [DESIGN 22](DESIGN.md#viewer-performance-and-tooling) |
+| Data tables | partly done | Content tables out of Rust into TOML. A–G, I (regolith mixes / `rocks.toml` labels), and `data/knobs/*.toml` are in master. H (dynamic platform strata generator, V1) is open. | [data-tables.md](data-tables.md) |
+| One source of truth | partly done | DESIGN 22: audit hand-synced ids, tables and palettes, derive the copies, and add checks. Done: data tables A–G & I, `data/knobs/*.toml`, `controls.toml` (+ README), `G0` shader headers (`shader_defs.rs`, `skylut::wgsl_consts()`, WESL + `GlobeUniform` layout tests), and live Luau sync tests. Left: data table H (`S6`) and `CRATER_RATIO` (`G5`). | [DESIGN 22](DESIGN.md#viewer-performance-and-tooling) |
 | Light, weather and water | partly done | Physical light, water, rivers, glow, clouds and optics, all driven by the sim. Phase 0 (sun through the air, sky table) is in master (a55e82d). Phases 1–7 are open. | [light-weather-water.md](light-weather-water.md) |
 | Close-up look below 64 km | partly done (paused) | Relief, light and texture below 64 km, with no zoom stop. Steps 1–2 and a first pass of step 3 are in master. The rest of step 3, and steps 4–5, are open. | [close-up-look.md](close-up-look.md) |
 | Rock to ground | partly done | Rock layers → regolith → fertility → colour in the focus patch. Phases 1–5 and 7 are in master. Phase 6 (the globe) is partly done: the cells' composition colours the globe (globe texture phase 2), and fertility follows the parent rock. Rock erodibility and rock albedo are open. Phase 8 waits for the tier 1 record. | [rock-to-ground.md](rock-to-ground.md) |
 | Globe surface texture | done (phases 1–4) | Gradient noise, composition per cell, material layers, and one BRDF for land and water, all in master. Phase 5 (owner tuning, legend swatches) and "Later" (leaching on colour is built; minerals into nutrient cycles waits for DESIGN 2) are open. | [globe-surface-texture.md](globe-surface-texture.md) |
-| Patch overlay | partly done | The focus patch is drawn as part of the near field. Steps 1–2 are in master (5651515, 711dda9). Step 3, retiring the old patch mesh, is open. | [patch-overlay.md](patch-overlay.md) |
-| Fractal LOD and landforms | open | CDLOD tiles and GPU detail with a Rust twin, landforms gated by rock and tectonics, and a patch hand-over with no pop. Plan only. It is now DESIGN 31's route (LoD for frame time). | [fractal-lod-and-landforms.md](fractal-lod-and-landforms.md) |
+| Patch overlay | done | The focus patch is drawn as part of the near field. Steps 1–2 (5651515, 711dda9) and step 3 (retiring `PLANETSIM_PATCH_OLD`, `patch.wesl`, `PatchMaterial`, and dead RGBA baking) are in master. | [patch-overlay.md](patch-overlay.md) |
+| Fractal LOD and landforms | partly done | CDLOD tiles and GPU detail with a Rust twin, landforms gated by rock and tectonics, and a patch hand-over with no pop. Bench additions (`2095e49`) and Phase 0 (`c7480ac`) are in master; Phases 1 → 2 → 6 are queued next ahead of surface-heavy visual features ("build only once", owner 2026-12-05). | [fractal-lod-and-landforms.md](fractal-lod-and-landforms.md), [lod-optimization.md](lod-optimization.md) |
 | Tectonic landforms | partly done | Faults, rifts, basin and range, and karst. B and C are in master. Part A is a proxy. A4, C1's globe feedback and D are open. Strike-slip is on hold (owner). | [tectonic-landforms.md](tectonic-landforms.md), [landforms-status.md](landforms-status.md) |
 | Procedural vegetation | partly done | Stands from the lineages' adjectives. Part A (sim) is in master. B (globe shader hookup), C (patch), D and E are open. | [procedural-vegetation.md](procedural-vegetation.md) |
 | Life expansion | done | Traits as data (`traits.toml`), channels, 57 authored traits, a world's own traits in Luau, plates as data. All in master. Leftovers fold into DESIGN 3. | [life-expansion.md](life-expansion.md) |
@@ -35,180 +35,101 @@ Status: **done**, **partly done**, **open** (planned, not started),
 | 4K frame | partly done | 4K frame 32–81 → 8–13.5 ms, sky and haze, morphs. Its open list feeds DESIGN 32 and the optimization track. | [frame-4k.md](frame-4k.md) |
 | Frame bench | done | `scripts/bench-frame.ps1`, fixed world and views, GPU time per pass. | [bench-frame.md](bench-frame.md) |
 | GPU ports | partly done | 1 (the bench) is built. 2 (bake the near field's surface) and 3 (near-field mesh on the GPU) are open and belong to DESIGN 31. 4 (model-changing climate speedups) is the optimization track's last item. | [gpu-ports.md](gpu-ports.md) |
-| Optimization | partly done | Faster steps; slight drift is allowed if measured (owner, 7d5cfd5). The climate, the stream-power powers and the coasts are done (L6 step 26.3 → 17.6 ms). DESIGN 16 (rest), 15 and 31 are next. | [optimization-plan.md](optimization-plan.md), [perf-baseline.md](perf-baseline.md) |
+| Optimization | partly done | Faster steps; slight drift is allowed if measured (owner, 7d5cfd5). Climate, stream-power, coasts, DESIGN 16 (`opt2`), DESIGN 15 (`opt-forecast`) and LoD phase 0 are in master. LoD phases 1 → 2 → 6 and post-LoD shader trim (DESIGN 36) are next. | [optimization-plan.md](optimization-plan.md), [perf-baseline.md](perf-baseline.md) |
 | Cross-platform check | done | DESIGN 17: snapshot hash, `crossplatform.ps1`, `linux-check.sh`, an opt-in pre-push hook (8f77478). | [perf-baseline.md](perf-baseline.md) |
 | Units as types | partly done | DESIGN 17a: consistency pass, `In<U>` in the core, units at the edges, all built. Left: typing the remaining fields. | [units-as-types-status.md](units-as-types-status.md) |
-| Crate split and build times | partly done | Split crates when an interface is ready. The build-cache decisions are built. Open: the first split (`sim-lore`), 256 codegen units, remote builds. | [crate-split-plan.md](crate-split-plan.md) |
+| Crate split and build times | partly done | Split crates when an interface is ready. Build-cache decisions, `crates/sim-lore` (5.6k LOC), `crates/sim-core` (1.9k LOC), and `crates/companion` are in master. Open: later splits (`sim-life`, `sim-surface`, `sim-physics`), 256 codegen units, remote builds. | [crate-split-plan.md](crate-split-plan.md) |
 | Scenario menu and biospheres | done | DESIGN 26: save and open scenarios, discard confirm, F9 double tap, a scenario chooses the biosphere (5267f89). | [scenario-menu-status.md](scenario-menu-status.md) (archive), [biospheres.md](biospheres.md) |
 | Camera and key table | done | DESIGN 25: `controls.toml`, W A R S walk, mouselook, focus (C), views, roll (3b477d7, 0becdb8). Open: in-game rebinding. | [scenario-menu-status.md](scenario-menu-status.md) (archive), [ui-shell-status.md](ui-shell-status.md) |
-| UI review and shell | partly done | DESIGN 27: review (5e02949) and all six build steps (to 1bcc3d7). Leftovers are in the feature queue. | [ui-review.md](ui-review.md), [ui-shell-status.md](ui-shell-status.md) |
-| Stand-ins | partly done | DESIGN 30: the animals are glyphs (942a5b6). Life tiles, wind and current streaks, and impacts are open (an agent is on `standins2`). | [standins-status.md](standins-status.md) |
-| Fullscreen 4K and a second screen | partly done | DESIGN 19: fullscreen (F11, `PLANETSIM_FULLSCREEN`) and movable windows are built. UI scale, real-pixel images and the companion window are open. | [DESIGN 19](DESIGN.md#planned-fullscreen-4k-and-a-second-screen-2026-12-01) |
+| UI review and shell | partly done | DESIGN 27: review (5e02949), all six build steps (to 1bcc3d7), and `ui-leftovers` (2f7cafd) are in master. Guiding style (brass/mahogany/minicomputer, e3ea791) and remaining leftovers are in progress (`ui-rules`). | [ui-review.md](ui-review.md), [ui-shell-status.md](ui-shell-status.md) |
+| Stand-ins | partly done | DESIGN 30: animal glyphs (942a5b6), wind/current streaks and baked life tiles (a2898fa) are in master. Society lights, body-plan glyphs and impacts ([impacts-plan.md](impacts-plan.md)) are open. | [standins-status.md](standins-status.md), [impacts-plan.md](impacts-plan.md) |
+| Fullscreen 4K and a second screen | partly done | DESIGN 19: fullscreen (F11, `PLANETSIM_FULLSCREEN`), movable windows, and the HTTP/JSON/SSE companion second-screen window (`crates/companion` + `companion/`, `--companion`) are in master. UI scale and real-pixel images are open. | [DESIGN 19](DESIGN.md#planned-fullscreen-4k-and-a-second-screen-2026-12-01), [companion.md](companion.md) |
 | Coasts | partly done | DESIGN 9: the classifier, the map layer and the shore in the shader are built. The Shore habitat, coastal feedbacks and coast-mix calibration are open. | [DESIGN 9](DESIGN.md#planned-coasts-as-a-biome-and-in-the-graphics) |
 | Names, milestones, tree, field guide | done (core) | DESIGN 4, 6, 20: names, plates, milestones, eras, the clade tree and the field guide are built. Lore leftovers are open. | [DESIGN](DESIGN.md#planned-scientific-names-milestones-and-an-interactive-tree-2026-12-01) |
 | Fire | done | Wildfire milestone, night glow, fire-making, rules. Open: fire as a real feedback. | [fire-2026-12-03.md](fire-2026-12-03.md) (archive) |
 | Sound design | open | Notes only, no audio code. | [DESIGN](DESIGN.md#planned-sound-design-a-starting-point-2026-12-01) |
-| Declarative play | open (exploratory) | Goals with plan and apply, and controllers. A side thread; the main loop is unchanged. | [DESIGN](DESIGN.md#side-thread-declarative-play-exploratory-2026-12-01) |
+| Early Earth | open (approved) | DESIGN 34: planet age, faint young Sun, early carbon cycle, magma ocean box model, lid regimes, dawn of life, oxygenation. Approved as written (owner, 2026-12-05); Phases 0–1 queued in Sim. | [early-earth.md](early-earth.md) |
+| Genesis | open (research) | Birthplaces, prebiotic paths, aimed panspermia, Moon return, shadow biosphere. Needs deeper planning/investigation before implementation (owner, 2026-12-05). | [genesis.md](genesis.md) |
+| Timescales | open | DESIGN 33: `climate_every_steps = 2` (34–40 % faster steps), snowglobe vs gameplay pace modes, CO2 freeze-out / runaway tuning (owner, 2026-12-05). | [timescales.md](timescales.md) |
+| Declarative play | open (exploratory) | Goals with plan and apply, and controllers. Not on the implementation list (owner, 2026-12-05); the main loop is unchanged. | [DESIGN](DESIGN.md#side-thread-declarative-play-exploratory-2026-12-01) |
 | Rendering and LOD research | done (analysis) | The options, the tier 1–3 geology record, the canyon. It feeds fractal LOD, rock to ground and DESIGN 13a. | [rendering-and-lod.md](rendering-and-lod.md) |
 | Mesh and tectonics research | on hold | DESIGN 10: variable mesh and SPH. It waits until the game loop exists. | [mesh-and-tectonics.md](mesh-and-tectonics.md) |
 
-## Work to be done
+## Work to be done (folded packages and dependencies)
 
-One queue per track. One agent per track at a time, in this order. Item
-numbers are DESIGN's. The first items in Feature and Optimization are the
-owner-set order (2026-12-05). The rest is placed by these rules:
-- shader work that touches `globe.wgsl` goes one item at a time;
-- viewer items come before sim-model items, since model changes need
-  regression runs;
-- an item follows the one it depends on.
+Overlapping items from the earlier Feature, Optimization, Sim, and Data tracks
+are folded into **work packages** so nothing is built twice (owner, 2026-12-05:
+"build only once"). Item numbers stay DESIGN's. Rules:
+- one agent per active track (`G` graphics/LoD, `S` sim/model, `U` UI/rules/tooling);
+- shader work that touches `globe.wgsl` runs one package at a time;
+- every package lists its **Depends on** and **Unlocks** links.
 
-### Feature (viewer and play)
+### Dependency overview
 
-1. **Rest of DESIGN 30, stand-ins** (streaks and life tiles merged a2898fa; society lights, body-plan glyphs and impacts still open):
-   - life tiles: bloom swirl and canopy from baked tiles;
-   - society lights only where the sim has societies;
-   - glyphs per lineage body plan;
-   - wind and current streaks;
-   - impacts, which need a plan doc first.
+```
+Graphics / LoD / Perf
+  G1 (Softer light done; Moon open) ─┐
+  G0 (GlobeUniform + WESL + tests ✓) ┴──► G2 (LoD 1→2→6 + 102 km patch + glitches)
+                                          │
+                                          ▼
+                                        G3 (Post-LoD shader trim & 4K budget)
+                                          │
+                          ┌───────────────┴───────────────┐
+                          ▼                               ▼
+                 G4 (Water, coasts,              G5 (3D veg, stand-ins, glow,
+                     rivers, horizons)               clouds/optics, aurora)
+                                                       ▲
+                                                       │ (LoD 3–5 landforms)
+Sim & Model                                            │
+  S1 (Boiling pt, CH4, shocks, in progress)            │
+    │                                                  │
+    ▼                                                  │
+  S2 (CO2 freeze-out + Early Earth 0–1 + Timescales)   │
+    ├──► S3 (Early Earth 2–4 & 6–7) ──► S6 (Tier-1 geology + landforms + H/I) ──┘
+    ├──► S4 (Nutrients/salinity + Coasts + DESIGN 38 feedbacks) ──► feeds G4 & G5
+    └──► S5 (Proc. evolution 2–4 + Early Earth 5 / Genesis) ◄── R1 (Genesis research)
 
-   The canopy tile is the same work as procedural vegetation Part B1, so
-   build it to that plan's stand format
-   ([standins-status.md](standins-status.md#open-where-to-start)).
-2. **Rough coasts as isostasy and sea level move** (fixed, merged b84bba7; owner screenshot
-   2026-12-05, DESIGN 28 first bullet): blocky land and sea steps, flat
-   plains at sea level, and holes where the patch, near field and globe
-   disagree. A bug the owner sees, so it comes before the UI work; it
-   starts item 28, and the waterline look follows in item 5 below.
-   ([shot](shots/coast-rough-2026-12-05.png))
-3. **DESIGN 35, softer light** (owner, 2026-12-05): ground bounce from the
-   sun, multiple-scattering skylight, haze and dust diffusion. Next
-   feature.
-4. **UI shell leftovers** (DESIGN 27, 25, 19; [ui-shell-status.md](ui-shell-status.md#decisions-for-review)):
-   - *done, merged from `ui-leftovers`*: the status line (cursor place,
-     hints); PLANET as a compact table and FORECAST as sparklines that
-     open into fans; window resizing (KNOBS, LIFE) and a show/hide list in
-     the Window menu; pinned windows stay shown on their key; drag on knob
-     values, and registry knobs in the panel;
-   - resizing the field guide, the scenario menu and the tree;
-   - in-game rebinding and a settings screen for the camera feel;
-   - a command palette, if the owner wants one (decision U2);
-   - scenario thumbnails;
-   - then DESIGN 19's rest: UI scale, real-pixel images, the companion window.
-5. **DESIGN 23, moon texture**: a baked albedo and normal map, rays and
-   the opposition surge. Its phases part (moonlight, earthshine) goes with
-   light-weather-water.
-6. **DESIGN 28, waterline and tides**, together with light-weather-water
-   phase 2 (water light), which it pairs with.
-7. **DESIGN 24, dark wedge** at the far horizon (`dusk-land-lowest`; the
-   sliver part is fixed in a55e82d). It goes with DESIGN 32's close-up
-   glitches: the dark pit at the lowest camera, the thin black line, and a
-   morph-pop check.
+UI, Rules & Tooling (mostly orthogonal)
+  U1 (Guiding style, leftovers, Luau audit, in progress) ──► U2 (Rebinding, thumbnails, companion)
+  U3 (Audio thread, Units 17a rest, Crate split) — independent
+```
 
-Then (placed by this pass):
+### Graphics, LoD and Frame Budget (`G`)
 
-8. **Light-weather-water phase 1**: horizon shadows and alpenglow. It also
-   covers close-up look step 2's optional horizon shadows.
-9. **Light-weather-water phase 3: river ribbons** (DESIGN 21), then
-   **phase 4: fire, lava and light glow**. Stop and look before phases 5–7
-   (clouds, lightning, optics; approved with a feel-and-budget gate).
-10. **Procedural vegetation Part B** (globe hookup: the 10th cell word, the
-   habitus buffer, colours in `plant_colours`), then **Part C** (patch).
-11. **Close-up look**: the rest of step 3 (A/B gains, 4K footprints), step 4
-   (patch seam), step 5 (numbers in `viewer.jsonl`). Then **patch overlay
-   step 3** (retire the old patch mesh and `patch.wesl`), and a **bigger
-   focus patch** once the owner picks an option (decision V3).
-12. **Game layer**:
-    - DESIGN 11, the Luau game loop: check the cost formula with lead time
-      and which first actions reach play;
-    - DESIGN 12, the fragility layer and forecast-ahead naming;
-    - DESIGN 6, actions on life;
-    - DESIGN 20, field-guide leftovers;
-    - DESIGN 4, lore leftovers.
-13. **Aurora phase 1** (knobs and look), once decisions A1–A4 are answered
-    or defaulted.
-14. **Haze from humidity** and **dust and smoke coloured by their source**
-    ([frame-4k.md](frame-4k.md#open)). Viewer only.
-15. **Sound** (DESIGN, sound design), when the owner picks it up.
+| ID | Package (folded items) | Status | Depends on | Unlocks |
+|---|---|---|---|---|
+| **G0** | **Shader & Test One-Source Foundation** (`DESIGN 22` shader audit + `.cargo/config.toml` fix): `struct Globe` (`GlobeUniform`), `VertexOutput`, `CELL_WORDS`, shared material bindings, wave/rim/mineral constants (`shader_defs.rs`) and `AIR_*`/`AIR_SUN` (`skylut::wgsl_consts()`) emitted from one Rust source; `globe_vertex.wesl` WESL validation and `GlobeUniform` `encase` layout test in `shader_tests`; `cargo lint` covers all workspace crates and `cargo ftest-all` tests all non-app crates. (`patch.wesl` retired.) | done | — | G2, G3 |
+| **G1** | **Softer Light & Moon** (`DESIGN 35`, `DESIGN 23`, `DESIGN 24`): sun-driven ground bounce, multiple-scattering skylight in `skylut.rs`/`air.wgsl`, sim-driven haze/dust diffusion, unified optical constants, and inside-shell `DESIGN 24` horizon wedge fix are **done** (`softer-light` merged). **Open:** baked lunar albedo/normal map, rays and opposition surge (`DESIGN 23`, `moon-texture`). | partly done (Moon open) | — | G4 |
+| **G2** | **LoD Core — Build Only Once** (`DESIGN 31` Phases 1 → 2 → 6 + `DESIGN 32` close-up glitches + `V3` 102 km patch; `patch.wesl` / `PLANETSIM_PATCH_OLD` already retired): CDLOD globe tiles (Phase 1, −5 to −6 ms globe quad overshading) → retire `nearfield.rs` and move coarse bump to vertices (Phase 2, fixes pops & far-edge line) → 102 km (`512²`) coarse-to-fine focus patch inside tiles, retiring `OverlayMaterial` (Phase 6, fixes dark pit & double-shading). Re-check `DESIGN 24` horizon wedge on tiles. *(Also good time to split `globe.wgsl` into modular fragment includes now that `softer-light` has merged.)* | open (next) | G0 ✓ | G3, G4, G5 |
+| **G3** | **Post-LoD Shader Budget Trim & 4K Verification** (`DESIGN 36` + `gpu-ports` #2 + `DESIGN 32` quiet release checks): audit & trim remaining close-up fragment cost (`ground_detail`/`fbm3` colour loops at ~7–9 ms — move coarse colour octaves to vertices or baked tile surfaces), cut register pressure and redundant noise/haze taps, and record quiet-machine release + fullscreen 4K baseline. | open | G2 | G4, G5 |
+| **G4** | **Water, Coasts, Rivers & Horizons on Tiles** (`DESIGN 28` waterline & tides + Light Phase 2 water light + Light Phase 3 / `DESIGN 21` 3D river ribbons + Light Phase 1 CPU-baked horizon shadows & alpenglow + `close-up-look` step 2): built once on the unified tile surface; water silt/plankton hooks connect when S4 lands. | open | G1, G2, G3 | G5 |
+| **G5** | **3D Triangle Spend, Landforms, Stand-Ins, Weather & Sky** (`DESIGN 37` triangle spend + LoD Phases 3–5 + Procedural Vegetation B/C + `DESIGN 30` rest & [impacts-plan.md](impacts-plan.md) removing `CRATER_RATIO` + Light Phase 4 fire/lava/smoke glow + `frame-4k` source-coloured dust/smoke & humidity haze + Light Phases 5–7 clouds/lightning/optics under feel-and-budget gate + Aurora Phase 1 `A1–A4` + `close-up-look` steps 3 & 5): instanced 3D close-up vegetation/reefs, 3D fauna & society landmarks, glacier fronts/icebergs, 3D ejecta/plumes, multi-layer cloud towers, 3D aurora curtains, and displaced rock landforms. | open | G2, G3 (LoD 3–5 also needs S6; sim clouds need S4) | — |
 
-### Optimization
+### Simulation and Model (`S`) — changes results; regression runs each
 
-1. **DESIGN 16, rest** (agent on `opt2`): drainage routing (the
-   level-by-level accumulation) and the evolution competition loop
-   (candidate 3).
-2. **DESIGN 15, forecast cost**: re-measure (3.8 s per ensemble at step 0)
-   and propose options to the owner.
-3. **DESIGN 31, LoD write-up**: the open decisions of fractal LOD (L1–L2
-   below) for the owner, then build phases 0–2, measured under the bench
-   hold. GPU ports 2 (bake the near field's surface) and 3 (the near-field
-   mesh on the GPU) are this item's first candidates. Finer tiles at the
-   limb help DESIGN 24 too.
+| ID | Package (folded items) | Status | Depends on | Unlocks |
+|---|---|---|---|---|
+| **S1** | **Pressure Boiling Point, Endogenous Shocks & Lifeless Fix** (`DESIGN 1` + `DESIGN 7a` + `DESIGN 8` / `M2` + `generated-lifeless` 0 Myr O2 bug): boiling point from surface pressure via `DetMath`, physical `CH4` mass-balance stock, short-term impact-winter extinction pulse in `evolution.rs`, `generated-lifeless` O2 fix, and Earth-today / parent-rock CO2 baseline check. | in progress (`sim-improvements`) | — | S2 |
+| **S2** | **Early Earth 0–1 + CO2 Freeze-Out Tuning + Timescales Cadence** (`DESIGN 34` Phases 0–1 + `DESIGN 33` `T2`/`T13` + `DESIGN 7` crust budget + `DESIGN 37` Level 7 check): fix primordial freeze-out (−25 to −39 °C at 1.75–2.25 Gyr) and modern cooling (~10 °C/Gyr); land planet age, faint young Sun, `radiogenic.toml`, age-based impact decay (Phase 0) and absolute carbon calibration, seafloor weathering, mantle/crust carbon stocks, OLR runaway limit and organic haze (Phase 1); calibrate `climate_every_steps = 2` once against the resulting carbon τ (saving 34–40 %/step), add snowglobe/gameplay pace modes, check 2–3 Gyr crust budget, and evaluate Level 7 (`164k` cells) default. | open (next; Early Earth approved) | S1 | S3, S4, S5 |
+| **S3** | **Early Earth 2–4 & 6–7: Cooling World → Lithosphere → Oxygenation** (`DESIGN 34` Phases 2, 3, 4, 6, 7): magma ocean box model & steam collapse + `generated-hadean` (Phase 2); mantle temperature stock, lid regimes, felsic crust maturation & komatiite/TTG rocks (Phase 3); mantle water/N2 stocks & ocean-boiling impacts (Phase 4); ocean ferrous iron, banded iron formations, crust oxidation & emergent GOE (Phase 6); opening viewer layers & planet milestones (Phase 7). *(Phase 5 waits on R1.)* | open | S2 | S5, S6 |
+| **S4** | **Ocean/Nutrient/Coast Cycles & Coupled Feedbacks** (`DESIGN 2` + `DESIGN 29` + `M1` + `DESIGN 9` rest + `DESIGN 6` salinity + `DESIGN 38` coupled feedbacks + `rock-to-ground` Phase 6 rest): N:P:K + Fe nutrient stocks & salinity advected by currents, eutrophication/anoxia, Shore habitat & 1/3 beach calibration (`M3`), rock erodibility & albedo into climate, and the approved coupled feedbacks within sim CPU budget (real local wildfire bistability, ozone/UV shield, thermohaline circulation ↔ polar melt/anoxia, methane hydrates/clathrates, ocean pH ↔ calcifiers/reefs, soil water-holding ↔ ET, deglaciation volcanic CO2 pulse, and dynamic cloud-albedo/aerosol feedback in `climate.rs`). | open | S2 | G4 water colour, G5 clouds |
+| **S5** | **Procedural Evolution 2–4, Genesis & Life → Geology** (`DESIGN 3` + Early Earth Phase 5 + [genesis.md](genesis.md) + `DESIGN 5` + `Ledger` determinism isolation): richer per-world trait grammar, bodies from parts, continuous trait axes, complex cell / mergers, biota-join disease spike, `on_extinction`/`on_merge` hooks, decoupling `Ledger` from cross-OS sim hashes before headless rules runs, origin hazard + birthplaces/paths/aimed panspermia/Moon return/shadow biosphere, and carbonate/organic-burial/reef geology feedbacks. | open | S2, S3, R1 | — |
+| **S6** | **Tier-1 Geology Record, Tectonic Landforms & Dynamic Strata** ([rendering-and-lod.md](rendering-and-lod.md) Tier 1 + `DESIGN 13a` / `rock-to-ground` Phase 8 + Tectonic Landforms Part A/A4/C1/D + Data tables H `V1`; Step I already done): per-cell stratigraphic rock columns riding with crust, dynamic strata generator (`H`), real shear/strain/collapse/back-arc/karst landforms (strike-slip stays on hold), feeding real rock columns into patches and LoD landforms. | open | S3 (rocks/crust) | G5 (LoD 3–5) |
 
-Then (placed by this pass):
+### UI, Luau Rules and Tooling (`U`)
 
-4. **Frame checks**:
-   - release-build and fullscreen numbers on a quiet machine (DESIGN 32,
-     frame-4k);
-   - re-measure light-weather-water's `dusk-land-38km` +1.5 ms;
-   - the CPU frame cost that seemed 1–3 ms higher after `life`.
-5. **Model-changing climate speedups** (GPU ports 4: fewer moisture
-   iterations, climate every 2 steps). They are allowed now if the drift
-   is measured on several seeds (owner, 7d5cfd5).
-6. **Build times**:
-   - measure 256 codegen units for sim speed, then adopt or drop them;
-   - the first crate split, `sim-lore`;
-   - remote builds only if the owner says go (decision B3).
+| ID | Package (folded items) | Status | Depends on | Unlocks |
+|---|---|---|---|---|
+| **U1** | **UI Guiding Style, Leftovers & Luau Audit** (`DESIGN` 2026-12-05 brass/mahogany/leather/minicomputer style + `ui-shell-status.md` leftovers + `DESIGN 19` `ui_scale` + field-guide article bug + Luau sync fixes): theme & chrome pass, `ui_scale` setting, resizable field guide/scenario menu/tree, status-line brush/mouselook hints, `fieldguide.rs` article fix, `rules/life.luau:159` fix, and `credits.luau`/`actions.luau` sync tests. | in progress (`ui-rules`) | — | U2 |
+| **U2** | **UI Polish, Settings & Companion Window** (`DESIGN 25` rebinding + `DESIGN 19` rest + `DESIGN 18` + `V4` + `DESIGN 20`/`4` leftovers): companion second-screen HTTP/JSON/SSE window (`crates/companion` + `companion/`, [companion.md](companion.md)) and declarative Luau UI bridge prototype (`rules/ui.luau`) are **done**; open: in-game key rebinding and camera-feel settings screen, scenario thumbnails, optional command palette (`U2`), real-pixel images, Monaspace OFL licence beside fonts, globe-texture Phase 5 owner tuning, and field-guide/lore leftovers. | partly done | U1 | — |
+| **U3** | **Procedural Audio, Typed Units & Build Speed** (`DESIGN` Sound design / `DESIGN 37` CPU spend + `DESIGN 17a` rest + `crate-split-plan.md`): `crates/sim-lore` and `crates/sim-core` splits, `data/knobs/*.toml` codegen, and internal `sim`/`app` module splits are **done**; open: dedicated `fundsp` procedural audio thread, finishing `In<U>` types on remaining sim structs, measuring 256 CGUs, and later crate splits. | partly done | — | — |
 
-### Sim and model (changes results; regression runs each)
+### Research & Deferred (`R` / `Deferred`)
 
-No agent is assigned yet. Take items in this order when a third slot
-frees up, or after the feature track's item 10.
-
-1. **DESIGN 1, boiling point from surface pressure.** Small and self-contained.
-2. **DESIGN 8, Earth-today calibration**: start with plant cover, and
-   settle the parent-rock CO2 shift (decision M2). Then **DESIGN 7**
-   (crust budget over 2–3 Gyr) and **DESIGN 7a** (the rest of the
-   thermostat audit, and an extinction pulse for impact winters).
-3. **DESIGN 9 rest**: the Shore habitat, coastal feedbacks, coast-mix
-   calibration (decision M3).
-4. **DESIGN 2 and 29 together**: nutrient cycles, salinity and sea
-   nutrients as stocks moved by the current field. This also takes in
-   DESIGN 6's salinity niches and globe-texture "Later" (minerals into
-   nutrients). It needs decision M1.
-5. **Rock to ground phase 6 rest**: rock erodibility, rock albedo into the
-   climate.
-6. **Fire as a real feedback**: burn land producers locally instead of the
-   O2 ceiling ([fire-2026-12-03.md](fire-2026-12-03.md#open)).
-7. **DESIGN 3**:
-   - procedural evolution phases 2–4;
-   - trait axes other than body size, mergers, the complex cell;
-   - the disease spike when biotas join;
-   - the `on_extinction` and `on_merge` callbacks;
-   - `describe()` and `seed()` stop naming innovations.
-
-   Then **DESIGN 5**, life → geology.
-8. **Tectonic landforms**:
-   - Part A (A1 shear, A2 strain, A3 collapse and back-arc; this replaces
-     the proxy);
-   - A4;
-   - C1's globe feedback;
-   - Part D.
-
-   Strike-slip stays on hold.
-9. **The tier 1 geology record** ([rendering-and-lod.md](rendering-and-lod.md)),
-   then **DESIGN 13a** (rock to ground phase 8, real rock columns). Fractal
-   LOD phase 3 onward reads it.
-10. **DESIGN 10**, mesh research: after the game loop exists.
-
-### Data and tooling
-
-Small items, each a short session:
-
-1. **DESIGN 22 audit** with data tables **H** and **I** (decision D1).
-2. **DESIGN 17a rest**: type the tectonics, evolution, impacts, coast and
-   erosion fields, the fertility coefficients and the water budget.
-3. **DESIGN 18**: ship the Monaspace OFL licence text beside the fonts.
-4. The field guide's "An of middle size spire" article bug (`fieldguide.rs`,
-   `guide_appearance`).
+- **R1. Genesis deep-dive investigation** *(in progress, research agent)*: birthplace/path normalization so vents don't dominate, shadow-biosphere food-web isolation, aimed panspermia & Moon-ejecta math, and `origins.toml`/`rules/life.luau` frozen-accident interface before scheduling `S5`.
+- **Deferred — Game Loop Cost Ladder & Lead Time (`DESIGN 11`, `DESIGN 12`, `DESIGN 6` life actions)**: not a priority yet (owner, 2026-12-05).
+- **Deferred — Declarative Play & Controllers**: stays exploratory, not on the implementation list (owner, 2026-12-05).
+- **Deferred — Variable Mesh & SPH Tectonics (`DESIGN 10`)**: on hold until the game loop exists.
 
 ## Open questions and decisions for the owner
 
@@ -237,13 +158,12 @@ be reversed.
 - **A3. CO2 worlds**: a faint glow or nothing? *Decided 2026-12-05 (owner):* a faint glow.
 - **A4. Storms**: visible and schedulable, or ambience only? *Decided 2026-12-05 (owner):* ambience only.
 
-**Early Earth (DESIGN 34, [early-earth.md](early-earth.md))**: defaults in
-the plan, not yet decided by the owner:
-- **E1.** Magma ocean as a box model, not on the mesh. *Default:* yes.
+**Early Earth (DESIGN 34, [early-earth.md](early-earth.md))**: *approved as written (owner, 2026-12-05)*:
+- **E1.** Magma ocean as a box model, not on the mesh. *Decided 2026-12-05 (owner):* yes.
 - **E2.** Lid regime set by mantle temperature alone (keeps continents
-  predictable). *Default:* yes.
+  predictable). *Decided 2026-12-05 (owner):* yes.
 - **E3.** Earth before ~3 Ga: `earth-primordial` stays "today's map, early
-  conditions"; a new `generated-hadean` is the real start. *Default:* yes.
+  conditions"; a new `generated-hadean` is the real start. *Decided 2026-12-05 (owner):* yes.
 - **E4.** Origin-of-life rate: Earth-like, mean wait ~150 Myr once the
   surface is habitable. *Decided 2026-12-05 (owner):* yes.
 - **E5.** Can the player place life? *Decided 2026-12-05 (owner):* no
@@ -251,9 +171,9 @@ the plan, not yet decided by the owner:
   choose where and how, the sim decides whether it carries life and
   whether it takes ([genesis](genesis.md#panspermia-as-a-player-action-aimed-impacts)).
 - **E6.** Income before life from planet milestones (crust, ocean, craton,
-  plates). *Default:* yes.
+  plates). *Decided 2026-12-05 (owner):* yes.
 - **E7.** `generated-lifeless` sets `life.origin_rate = 0`. *Decided 2026-12-05 (owner):* yes.
-- **E8.** Starting water: 2 ocean masses in total. *Default:* yes.
+- **E8.** Starting water: 2 ocean masses in total. *Decided 2026-12-05 (owner):* yes.
 - **E9.** Several origins of life? *Decided 2026-12-05 (owner):* once, unless
   sterilized: the rate is off while anything lives and returns if all
   life dies.
@@ -265,7 +185,8 @@ the plan, not yet decided by the owner:
 - **G1–G4. Genesis** ([genesis.md](genesis.md#open-questions-defaults-taken)):
   birthplace weights, shadow biosphere off in Earth scenarios, aimed
   panspermia priced like a targeted asteroid plus cargo, return from the
-  Moon on. Owner liked all the ideas (2026-12-05); defaults unreviewed.
+  Moon on. *Owner (2026-12-05):* plan and investigate deeper before
+  scheduling implementation.
 - **E11. Game mode switch** (owner, 2026-12-05): snowglobe/toy (fast) vs
   gameplay (paced for decisions), switchable at any time, never faster
   than the physics can compute at full fidelity. Planned in
@@ -279,7 +200,9 @@ the plan, not yet decided by the owner:
   T8 display delay cap 3 s; T9 zoom slow-down floor 0.03; T10 no automatic
   speed-up for stalled worlds; T11 no tighter cadence after shocks; T12
   clock in Ga, display only; T13 if the carbon thermostat is retuned
-  faster, the cadence follows (at most τ/5).
+  faster, the cadence follows (at most τ/5). *Note (owner, 2026-12-05):*
+  tuning priority here is the CO2 runaway / freeze-out drift (see "Found
+  while measuring" below), not changing the overall game timeline.
 
 **Optimization (opt2, DESIGN 16; [worklog](../worklogs/2026-12-05-opt2.md))**, unattended:
 - **O1.** Kept routing and competition bit-identical though drift is allowed;
@@ -301,8 +224,7 @@ the plan, not yet decided by the owner:
 screen, calm-view speed-up, wind height, theme colours, meshes anchored at
 the camera, cube-axis tile projection, tile scales, impacts plan only, extra
 bench views). Open: streaks hidden under near ground over high mountains;
-crowns need a look by eye; hand-synced `noisetex.rs` `PERIOD`/`PER_CELL`
-vs `globe.wgsl` `TN_PERIOD`/`TN_TEXELS` (data track); `CRATER_RATIO` copy
+crowns need a look by eye; `CRATER_RATIO` copy
 in `interact.rs` (impacts plan step 1).
 
 **Forecast (opt-forecast, DESIGN 15)**, unattended:
@@ -314,9 +236,11 @@ in `interact.rs` (impacts plan step 1).
   as a pace-mode setting.
 
 **LoD as an optimization (DESIGN 31, [lod-optimization.md](lod-optimization.md))**,
-defaults taken:
-- **LD1.** Build phase 6 (patch inside the tiles, 102 km) before phases 3–5. *Default:* yes.
-- **LD2.** Retire the near field in phase 2 (slightly different noise). *Default:* yes.
+defaults taken (build-only-once sequencing confirmed by owner, 2026-12-05):
+- **LD1.** Build phase 6 (patch inside the tiles, 102 km) before phases 3–5,
+  and sequence LoD 1 → 2 → 6 ahead of horizon shadows, rivers and
+  Vegetation Part B so each is built only once. *Decided 2026-12-05 (owner):* yes.
+- **LD2.** Retire the near field in phase 2 (slightly different noise). *Decided 2026-12-05 (owner):* yes.
 - **LD3.** Tile density a setting in pixels scaled by screen height. *Default:* 8 px edge at 4K.
 - **LD4.** Keep today's mesh for the flat map and the globe↔map blend. *Default:* yes.
 - **LD5.** Fix rough coasts now on today's code. *Default:* now (agent on `rough-coasts`).
