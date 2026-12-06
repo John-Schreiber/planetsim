@@ -239,7 +239,7 @@ impl SimLoopState {
             Command::Inspect(pos) => {
                 self.inspecting = pos;
                 if let Some(p) = pos {
-                    mailbox.set_inspected(Some(crate::ui::inspect::describe_place(&self.world, p)));
+                    mailbox.set_inspected(Some(crate::ui::inspect::describe_place_with_rules(&self.world, p, Some(&self.rules))));
                 }
             }
             Command::Hover(pos) => {
@@ -375,7 +375,7 @@ impl SimLoopState {
         };
         mailbox.set_carrying(self.carrying.as_ref().map(|(_, name)| name.clone()));
         if let Some(p) = self.inspecting {
-            mailbox.set_inspected(Some(crate::ui::inspect::describe_place(world, p)));
+            mailbox.set_inspected(Some(crate::ui::inspect::describe_place_with_rules(world, p, Some(&self.rules))));
         }
         if let Some(p) = self.hovering {
             mailbox.set_hovered(Some((world.mesh.nearest_fast(p), crate::ui::inspect::describe_brief(world, p))));

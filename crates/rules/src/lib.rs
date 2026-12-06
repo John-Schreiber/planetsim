@@ -24,11 +24,13 @@
 //! ```
 
 mod types;
+pub mod ui;
 
 #[cfg(test)]
 mod tests;
 
 pub use types::{Action, CostResult, Discovery, Milestone, ShowerDrop, World};
+pub use ui::{UiNode, UiPanelSpec, UiRole};
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -329,6 +331,42 @@ impl Rules {
             }
         }
     }
+
+    /// Evaluate `rules.ui.<panel>(ctx)` into a declarative [`UiPanelSpec`].
+    ///
+    /// Returns `None` when `rules.ui.<panel>` is absent, returns `nil`, or
+    /// fails (recording any runtime error via [`Self::runtime_error`]), so
+    /// callers always have a clean Rust fallback.
+    pub fn ui_panel<C: serde::Serialize>(&self, panel: &str, ctx: &C) -> Option<UiPanelSpec> {
+        let ui = self.rules().and_then(|r| r.get::<Table>("ui").ok())?;
+        let label = format!("ui.{panel}");
+        let f = match ui.get::<Value>(panel) {
+            Ok(Value::Function(f)) => f,
+            Ok(Value::Nil) | Err(_) => return None,
+            Ok(other) => {
+                self.record_runtime_error(&label, format!("expected function, got {}", other.type_name()));
+                return None;
+            }
+        };
+        let ctx_val = self.to_lua(&label, ctx)?;
+        match f.call::<Value>(ctx_val) {
+            Ok(Value::Nil) => None,
+            Ok(out) => {
+                let options = mlua::serde::DeserializeOptions::new().deny_unsupported_types(false);
+                match self.lua.from_value_with(out, options) {
+                    Ok(spec) => Some(spec),
+                    Err(e) => {
+                        self.record_runtime_error(&label, e);
+                        None
+                    }
+                }
+            }
+            Err(e) => {
+                self.record_runtime_error(&label, e);
+                None
+            }
+        }
+    }
 }
 
 fn fallback_shower(seed: u64) -> Vec<ShowerDrop> {
@@ -349,6 +387,7 @@ fn fallback_shower(seed: u64) -> Vec<ShowerDrop> {
 fn fresh_table(lua: &Lua) -> mlua::Result<()> {
     let r = lua.create_table()?;
     r.set("cost", lua.create_table()?)?;
+    r.set("ui", lua.create_table()?)?;
     lua.globals().set("rules", r)
 }
 

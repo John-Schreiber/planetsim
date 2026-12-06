@@ -7,6 +7,7 @@ pub(crate) mod hud;
 pub(crate) mod inspect;
 pub(crate) mod knobpanel;
 pub(crate) mod lore;
+pub(crate) mod luau_ui;
 pub(crate) mod menus;
 pub(crate) mod notices;
 pub(crate) mod panel;
@@ -85,6 +86,7 @@ impl Plugin for UiPlugin {
                     guide::update_event_links,
                     guide::update_card,
                     guide::hover_links,
+                    luau_ui::hover_buttons,
                     inspect::update_inspect_panel,
                     hud::update_legend,
                     hud::update_scale,

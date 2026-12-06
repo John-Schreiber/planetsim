@@ -20,16 +20,48 @@ pub(crate) struct Place {
     pub(crate) head: String,
     pub(crate) species: Vec<(u32, String)>,
     pub(crate) tail: String,
+    pub(crate) spec: Option<rules::ui::UiPanelSpec>,
+}
+
+#[derive(serde::Serialize)]
+struct InspectSpeciesCtx {
+    name: String,
+    kind: &'static str,
+    share_pct: f64,
+    lineage_id: u32,
+}
+
+#[derive(serde::Serialize)]
+struct InspectCtx {
+    lat_lon: String,
+    elevation_m: f64,
+    is_land: bool,
+    temp_c: f64,
+    precip_m_yr: f64,
+    ground: String,
+    fertility: f64,
+    vegetation_pct: f64,
+    era: String,
+    total_species: usize,
+    lead_genus: String,
+    lead_etymology: String,
+    species: Vec<InspectSpeciesCtx>,
 }
 
 /// Lineages listed for a place.
 const SHOWN: usize = 6;
 
-/// Describe the place in direction `pos` (simulation coordinates).
-pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
+/// Describe the place in direction `pos` (simulation coordinates), using
+/// `rules.ui.inspect(ctx)` when available and keeping Rust text as fallback.
+pub(crate) fn describe_place_with_rules(
+    world: &World,
+    pos: [f64; 3],
+    rules: Option<&rules::Rules>,
+) -> Place {
     let info = world.inspect_pos(pos);
     let (lat, lon) = crate::util::math::dir_to_lat_lon_deg(pos);
-    let mut s = format!("{}\n", crate::util::math::lat_lon_string(lat, lon));
+    let lat_lon = crate::util::math::lat_lon_string(lat, lon);
+    let mut s = format!("{lat_lon}\n");
     if info.is_land {
         s += &format!(
             "land {:.0} m   {:.0} °C   rain {:.2} m/yr\n",
@@ -42,9 +74,48 @@ pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
         s += &format!("nutrients {:.0} %\n", info.sea_fertility * 100.0);
     }
 
+    let species_ctx: Vec<InspectSpeciesCtx> = info
+        .species
+        .iter()
+        .take(SHOWN)
+        .map(|sp| InspectSpeciesCtx {
+            name: sp.description.clone(),
+            kind: match sp.habitat {
+                Habitat::Sea => "sea",
+                Habitat::Land => "land",
+            },
+            share_pct: 100.0 * sp.share as f64,
+            lineage_id: sp.node,
+        })
+        .collect();
+    let (lead_genus, lead_etymology) = info
+        .species
+        .first()
+        .map_or((String::new(), String::new()), |lead| {
+            (lead.genus_name.clone(), lead.genus_etymology.clone())
+        });
+    let spec = rules.and_then(|r| {
+        let ctx = InspectCtx {
+            lat_lon: lat_lon.clone(),
+            elevation_m: info.elevation_m,
+            is_land: info.is_land,
+            temp_c: info.temperature_c,
+            precip_m_yr: info.precip_m_yr,
+            ground: if info.is_land { info.ground_description.clone() } else { String::new() },
+            fertility: if info.is_land { info.soil_fertility } else { info.sea_fertility },
+            vegetation_pct: info.vegetation * 100.0,
+            era: info.era.to_string(),
+            total_species: info.species.len(),
+            lead_genus,
+            lead_etymology,
+            species: species_ctx,
+        };
+        r.ui_panel("inspect", &ctx)
+    });
+
     if info.species.is_empty() {
         s += "\nnothing lives here";
-        return Place { head: s, ..Default::default() };
+        return Place { head: s, spec, ..Default::default() };
     }
     s += &format!("\n{} species here, {} era (click one for its field guide)", info.species.len(), info.era);
     let species = info
@@ -69,7 +140,13 @@ pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
     if info.species.len() > SHOWN {
         tail += &format!("\n… and {} more", info.species.len() - SHOWN);
     }
-    Place { head: s, species, tail }
+    Place { head: s, species, tail, spec }
+}
+
+/// Describe the place in direction `pos` (simulation coordinates).
+#[allow(dead_code)]
+pub(crate) fn describe_place(world: &World, pos: [f64; 3]) -> Place {
+    describe_place_with_rules(world, pos, None)
 }
 
 /// The place in direction `pos` in one line, for the status line under
@@ -98,8 +175,12 @@ pub(crate) fn describe_brief(world: &World, pos: [f64; 3]) -> String {
 
 // ------------------------------------------------------------------ panel
 
-#[derive(Component)]
-pub(crate) struct InspectPanel;
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InspectPart {
+    Panel,
+    LuauBody,
+    FallbackBody,
+}
 
 #[derive(Component)]
 pub(crate) struct InspectText;
@@ -125,33 +206,43 @@ pub(crate) fn spawn_inspect_panel(mut commands: Commands, fonts: Res<crate::ui::
     use crate::ui::{bright, fg};
     commands
         .spawn((
-            InspectPanel,
+            InspectPart::Panel,
             crate::ui::windows::Win::new("place", crate::ui::windows::Dock::Right, 0).toggled_by(crate::input::keys::Action::Close),
             Node { width: Val::Px(420.0), display: Display::None, ..default() },
         ))
         .with_children(|root| {
             root.spawn(crate::ui::widgets::panel_bundle(Some(Val::Percent(100.0))))
-            .with_children(|p| {
-                crate::ui::windows::title_bar(
-                    p,
-                    "PLACE   (Esc closes)",
-                    fonts.bold(12.0),
-                    bright(),
-                );
-                p.spawn((
-                    InspectText,
-                    Text::new(""),
-                    fonts.regular(13.0),
-                    TextColor(fg()),
-                ));
-                p.spawn((SpeciesList, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }));
-                p.spawn((
-                    InspectTail,
-                    Text::new(""),
-                    fonts.regular(12.0),
-                    TextColor(crate::ui::dim()),
-                ));
-            });
+                .with_children(|p| {
+                    crate::ui::windows::title_bar(
+                        p,
+                        "PLACE   (Esc closes)",
+                        fonts.bold(12.0),
+                        bright(),
+                    );
+                    p.spawn((
+                        InspectPart::LuauBody,
+                        Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), display: Display::None, ..default() },
+                    ));
+                    p.spawn((
+                        InspectPart::FallbackBody,
+                        Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() },
+                    ))
+                    .with_children(|fb| {
+                        fb.spawn((
+                            InspectText,
+                            Text::new(""),
+                            fonts.regular(13.0),
+                            TextColor(fg()),
+                        ));
+                        fb.spawn((SpeciesList, Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }));
+                        fb.spawn((
+                            InspectTail,
+                            Text::new(""),
+                            fonts.regular(12.0),
+                            TextColor(crate::ui::dim()),
+                        ));
+                    });
+                });
         });
 }
 
@@ -198,19 +289,33 @@ pub(crate) fn update_inspect_panel(
     mut commands: Commands,
     fonts: Res<crate::ui::UiFonts>,
     mailbox: Res<SimMailbox>,
-    mut panel: Query<&mut Node, With<InspectPanel>>,
+    mut parts: Query<(Entity, &InspectPart, &mut Node)>,
     mut text: Query<&mut Text, (With<InspectText>, Without<InspectTail>)>,
     mut tail: Query<&mut Text, (With<InspectTail>, Without<InspectText>)>,
     list: Query<Entity, With<SpeciesList>>,
     hovered: Query<(&Hovered, &Children), (With<SpeciesButton>, Changed<Hovered>)>,
     mut colours: Query<&mut TextColor>,
     mut shown_species: Local<Vec<(u32, String)>>,
+    mut shown_spec: Local<Option<rules::ui::UiPanelSpec>>,
 ) {
     let shown = mailbox.inspected();
-    if let Ok(mut node) = panel.single_mut() {
-        let display = if shown.is_some() { Display::Flex } else { Display::None };
-        if node.display != display {
-            node.display = display;
+    let use_luau = shown.as_ref().is_some_and(|p| p.spec.is_some());
+    let mut luau_entity = None;
+    for (e, part, mut node) in &mut parts {
+        let want = match part {
+            InspectPart::Panel => {
+                if shown.is_some() { Display::Flex } else { Display::None }
+            }
+            InspectPart::LuauBody => {
+                luau_entity = Some(e);
+                if use_luau { Display::Flex } else { Display::None }
+            }
+            InspectPart::FallbackBody => {
+                if !use_luau { Display::Flex } else { Display::None }
+            }
+        };
+        if node.display != want {
+            node.display = want;
         }
     }
     // Species lines brighten under the pointer (clicks: the observer below).
@@ -222,7 +327,20 @@ pub(crate) fn update_inspect_panel(
             }
         }
     }
-    let Some(place) = shown else { return };
+    let Some(place) = shown else {
+        *shown_spec = None;
+        return;
+    };
+    if let Some(spec) = &place.spec {
+        if shown_spec.as_ref() != Some(spec)
+            && let Some(entity) = luau_entity
+        {
+            *shown_spec = Some(spec.clone());
+            crate::ui::luau_ui::render_ui_spec(&mut commands, entity, spec, &fonts);
+        }
+        return;
+    }
+    *shown_spec = None;
     if let Ok(mut t) = text.single_mut()
         && t.0 != place.head
     {
@@ -274,3 +392,24 @@ pub(crate) fn draw_marker(
     gizmos.circle(Isometry3d::new(at, rot), 0.012, Color::linear_rgb(0.9, 1.6, 1.0));
     gizmos.circle(Isometry3d::new(at, rot), 0.004, Color::linear_rgb(0.9, 1.6, 1.0));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describe_place_populates_luau_spec_and_falls_back_cleanly() {
+        let sim_world = sim::World::new(3, 1, sim::Params::default());
+        let pos = [1.0, 0.0, 0.0];
+        let fallback = describe_place(&sim_world, pos);
+        assert_eq!(fallback.spec, None);
+        assert!(!fallback.head.is_empty());
+
+        let r = rules::Rules::load(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rules"));
+        assert_eq!(r.error, None);
+        let with_rules = describe_place_with_rules(&sim_world, pos, Some(&r));
+        assert!(with_rules.spec.is_some());
+        assert_eq!(r.runtime_error(), None);
+    }
+}
+

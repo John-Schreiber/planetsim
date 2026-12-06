@@ -361,3 +361,101 @@ fn shipped_world_traits_respect_generated_price() {
         }
     }
 }
+
+#[test]
+fn shipped_ui_specs_evaluate_and_deserialize() {
+    #[derive(serde::Serialize)]
+    struct InspectSpecies<'a> {
+        name: &'a str,
+        kind: &'a str,
+        share_pct: f64,
+        lineage_id: u32,
+    }
+    #[derive(serde::Serialize)]
+    struct InspectCtx<'a> {
+        lat_lon: &'a str,
+        elevation_m: f64,
+        is_land: bool,
+        temp_c: f64,
+        precip_m_yr: f64,
+        ground: &'a str,
+        fertility: f64,
+        species: Vec<InspectSpecies<'a>>,
+    }
+    #[derive(serde::Serialize)]
+    struct StatusCtx<'a> {
+        where_text: &'a str,
+        altitude_km: f64,
+        layer: &'a str,
+        tool: &'a str,
+        cost: &'a str,
+        paused: bool,
+        mouselook: bool,
+    }
+
+    let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
+    assert_eq!(r.error, None);
+
+    let inspect_ctx = InspectCtx {
+        lat_lon: "12.0° N  34.0° E",
+        elevation_m: 420.0,
+        is_land: true,
+        temp_c: 18.5,
+        precip_m_yr: 1.25,
+        ground: "loam soil",
+        fertility: 0.72,
+        species: vec![
+            InspectSpecies { name: "reed-like grazers", kind: "land", share_pct: 64.0, lineage_id: 7 },
+            InspectSpecies { name: "burrowing detritivores", kind: "land", share_pct: 36.0, lineage_id: 12 },
+        ],
+    };
+    let inspect_spec = r.ui_panel("inspect", &inspect_ctx).expect("rules.ui.inspect returned None");
+    assert_eq!(inspect_spec.title.as_deref(), Some("12.0° N  34.0° E"));
+    assert!(!inspect_spec.nodes.is_empty());
+    let has_button = inspect_spec.nodes.iter().any(|n| match n {
+        UiNode::Col { children, .. } => children.iter().any(|c| matches!(c, UiNode::Button { action, .. } if action == "guide_lineage:7")),
+        _ => false,
+    });
+    assert!(has_button, "expected species guide button in inspect spec: {inspect_spec:?}");
+    assert!(inspect_spec.nodes.iter().any(|n| matches!(n, UiNode::Divider)));
+
+    let status_ctx = StatusCtx {
+        where_text: "12.0° N   34.0° E  420 m up",
+        altitude_km: 1200.0,
+        layer: "Terrain",
+        tool: "raise",
+        cost: "40 credits",
+        paused: true,
+        mouselook: false,
+    };
+    let status_spec = r.ui_panel("status", &status_ctx).expect("rules.ui.status returned None");
+    assert_eq!(status_spec.nodes.len(), 1);
+    let UiNode::Row { children, .. } = &status_spec.nodes[0] else {
+        panic!("expected top-level Row in status spec: {status_spec:?}");
+    };
+    assert!(children.iter().any(|c| matches!(c, UiNode::Text { text, role: Some(UiRole::Warn), .. } if text == "PAUSED")));
+    assert_eq!(r.runtime_error(), None);
+}
+
+#[test]
+fn ui_panel_returns_none_and_records_errors_cleanly() {
+    let r = Rules::from_source(
+        "ui_err",
+        r#"
+            rules.ui.broken = function(ctx) error("ui boom") end
+            rules.ui.bad_shape = function(ctx) return { nodes = { { kind = "unknown_widget" } } } end
+            rules.ui.empty = function(ctx) return nil end
+        "#,
+    )
+    .unwrap();
+    let ctx = World::default();
+    assert_eq!(r.ui_panel("missing", &ctx), None);
+    assert_eq!(r.runtime_error(), None);
+    assert_eq!(r.ui_panel("empty", &ctx), None);
+    assert_eq!(r.runtime_error(), None);
+    assert_eq!(r.ui_panel("broken", &ctx), None);
+    assert!(r.take_runtime_error().is_some_and(|e| e.contains("ui boom")));
+    assert_eq!(r.ui_panel("bad_shape", &ctx), None);
+    assert!(r.take_runtime_error().is_some());
+}
+
