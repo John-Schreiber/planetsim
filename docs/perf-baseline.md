@@ -231,3 +231,16 @@ yet; a feature, not a tweak); sharing plate kinematics between branches
 (plate decisions read only `tectonic_m`, so they agree across branches,
 but the plate step also resamples every branch's own fields; ~15 % of a
 branch step); the Linux box (outward-facing, excluded).
+
+## Frame baseline (LoD step 1, 2026-12-05)
+
+Measured by the `bench-lod` session (branch `bench-lod`) with the frame
+bench ([Frame bench](bench-frame.md#lod-additions-2026-12-05)): release
+build, 3840×2160, vsync off, RTX 3070 (Vulkan), world L6 S1 400 Myr,
+`scripts/bench-frame.ps1 -Repeat 3`, three runs inside one queue hold.
+These are the "before" numbers for every phase of
+[LoD as an optimization](lod-optimization.md). The table is kept once,
+in [bench-frame.md](bench-frame.md#release-baseline-2026-12-05), and
+included here:
+
+{{#include bench-frame.md:baseline}}

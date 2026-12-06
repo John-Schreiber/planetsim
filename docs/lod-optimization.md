@@ -296,6 +296,15 @@ landforms' 2.5 ms.
 
 ### Bench additions (before phase 1)
 
+> **Built** (branch `bench-lod`, 2026-12-05): all six below, with a
+> release baseline. See [Frame bench](bench-frame.md#lod-additions-2026-12-05)
+> for the schema, the table and what the ablations show. In short: the
+> globe view's cost is pixel shading multiplied by small triangles (flat:
+> 0.55 of 7.62 ms opaque), and the bump noise is 0.9 ms at 38 km and
+> 1.8 ms at the lowest camera, so phase 2's bump saving is ~0.7–1.3 ms,
+> the low end of the estimate. The sweep finds two pops, both the near
+> field (its first appearance at ~382 km, and a ring step at ~219 km).
+
 All in `app/src/bench.rs`, measured under the bench's own queue hold, one
 hold per run, release build for reported numbers:
 
