@@ -54,13 +54,24 @@ panel opens with the planet group unfolded.
   `status::tests::where_reads_as_a_place`,
   `knobpanel::tests::drags_step_and_stay_in_range`,
   `knobpanel::tests::registry_groups_cover_every_knob`).
-- `cargo ftest`: see the commit that adds this log.
+- `cargo ftest`: all pass.
 - `cargo lint`: no new warnings (the app's ten are older).
 - Frame cost: see "Bench" below.
 
 ## Bench
 
-BENCH
+`scripts/bench-frame.ps1 -Fast -Size 2560x1440 -Views globe -Repeat 3`
+(fast profile; the change is CPU-side UI work, so fast is enough to see
+a cost), minimum of three runs:
+
+| build | mean ms | p99 ms |
+|---|---|---|
+| master ed25459 (`ui-before`) | 7.42 | 8.65 |
+| `ui-leftovers` (`ui-after`) | 7.31 | 8.26 |
+
+No measurable cost (the difference is noise; the base's runs spread
+7.42–15.9 ms from other load). Not measured: the knobs panel with a
+registry group open (frames then carry ~500 knob values).
 
 ## What's open
 
