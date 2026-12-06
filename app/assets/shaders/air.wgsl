@@ -11,8 +11,9 @@
 // Sunlight reaching each sample is dimmed by the air it crossed (analytic
 // column, air_sun_column) and cut by the planet's shadow (exact, air_shadow).
 // Multiple scattering (orders >= 2, Hillaire 2020) is precomputed into
-// `sky_tex` slots `SKY_MS_SLOT..SKY_SLOTS` by `skylut.rs` and sampled per
-// step, so sky, haze, and ground skylight share the same physics.
+// `sky_tex` slots `SKY_MS_SLOT..SKY_SLOTS` by `skylut.rs` and sampled at
+// the density-weighted midpoint, so sky, haze, and ground skylight share
+// the same physics.
 
 // The sky and multiple-scattering table (skylut.rs), bound at 11/12 on
 // AtmosphereMaterial, GlobeMaterial, NearMaterial, and OverlayMaterial.
@@ -44,18 +45,19 @@ struct Air {
 fn air_make(sun: vec3<f32>, h: f32, shell: f32, color: vec3<f32>, column: f32, dust: f32) -> Air {
     var a: Air;
     a.sun = sun;
-    a.h = max(h, 1e-4);
+    a.h = max(h, AIR_H_MIN);
     a.shell = shell;
     a.dust = max(dust, 0.0);
-    let rel = color / max(max(color.r, color.g), color.b);
-    // Vertical optical depth at the surface: blue about 0.3 per unit
-    // column; background haze 0.035 per unit column, plus the dust.
-    a.beta_r = rel * rel * 0.30 * column / a.h;
-    let haze = 0.035 * column / a.h;
+    let col = max(column, 0.0);
+    let rel = color / max(max(color.r, max(color.g, color.b)), 1e-6);
+    // Vertical optical depth at the surface: Rayleigh + background haze + dust
+    // (constants injected from skylut::wgsl_consts()).
+    a.beta_r = rel * rel * AIR_RAYLEIGH_TAU * col / a.h;
+    let haze = AIR_HAZE_TAU * col / a.h;
     let d = a.dust / a.h;
-    a.beta_m = vec3<f32>(haze) + d * vec3<f32>(1.0, 0.8, 0.55);
-    a.ext_m = vec3<f32>(haze * 1.1) + d * vec3<f32>(1.05, 1.15, 1.35);
-    a.ext_clear = a.beta_r + vec3<f32>(haze * 1.1);
+    a.beta_m = vec3<f32>(haze) + d * AIR_DUST_SCAT;
+    a.ext_m = vec3<f32>(haze * AIR_HAZE_EXT) + d * AIR_DUST_EXT;
+    a.ext_clear = a.beta_r + vec3<f32>(haze * AIR_HAZE_EXT);
     return a;
 }
 
@@ -139,9 +141,9 @@ fn air_sun_column(p: vec3<f32>, sun: vec3<f32>, h: f32) -> f32 {
     let r = length(p);
     let hgt = max(r - 1.0, 0.0) / h;
     let x = r / h;
-    let cos_z = dot(p, sun) / r;
+    let cos_z = dot(p, sun) / max(r, 1e-6);
     let y = sqrt(0.5 * x) * abs(cos_z);
-    let k = 2.911;
+    let k = AIR_ERFCX_K;
     let erfcx = k / ((k - 1.0) * sqrt(AIR_PI) * y + sqrt(AIR_PI * y * y + k * k));
     let up = sqrt(0.5 * AIR_PI * x) * erfcx;
     if (cos_z >= 0.0) {
@@ -243,4 +245,17 @@ fn air_scatter(a: Air, cam: vec3<f32>, ray: vec3<f32>, t0: f32, t1: f32, steps: 
     out.light = light;
     out.transmit = transmit;
     return out;
+}
+
+// Converts scattered radiance from `air_scatter` into scene RGB: scales by
+// `AIR_SUN`, adds lit-mode night-side air glow (`sun_bias < 1`), adds the
+// twilight red tint (`twilight`), and applies the day/night dim factor
+// (`dim`), shared by `atmosphere.wgsl` and `globe.wgsl` aerial perspective.
+fn air_tint(sc: Scatter, color: vec3<f32>, sun_bias: f32, twilight: f32, dim: f32) -> vec3<f32> {
+    let rel = color / max(max(color.r, max(color.g, color.b)), 1e-6);
+    // Without a real sun (lit mode), keep a soft glow on the night side too.
+    let fill = (1.0 - sun_bias) * 0.3 * (1.0 - sc.transmit) * rel;
+    // A touch more red in the twilight band, scaled by the twilight knob.
+    let tw = twilight * 0.5 * sc.light.r * vec3<f32>(1.0, 0.4, 0.15);
+    return (sc.light * AIR_SUN + fill + tw) * mix(1.0, 0.85, dim);
 }

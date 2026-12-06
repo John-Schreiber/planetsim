@@ -105,8 +105,6 @@ struct Globe {
 // Haze samples along the line of sight (the sky takes 16; the ground's
 // shorter paths need fewer). The air toward the sun is analytic (air.wgsl).
 const AIR_STEPS: i32 = 6;
-// Sunlight in the air's units (atmosphere.wgsl SUN).
-const AIR_SUN: f32 = 9.0;
 
 // The sky seen from sea level (skylut.rs, rebuilt when the air changes):
 // `sky_tex` and `sky_samp` (bindings 11/12) and `sky_row` come from
@@ -140,7 +138,7 @@ const SKY_FILL: f32 = 1.0;
 fn sky_directional(nu: f32, su: f32, nds: f32, cavity: f32, e_up: vec3<f32>, row: f32) -> vec3<f32> {
     let horiz_dot = nds - nu * su;
     let denom = max((1.0 - nu * nu) * (1.0 - su * su), 0.0);
-    let c = select(0.0, clamp(horiz_dot * inverseSqrt(denom), -1.0, 1.0), denom > 1e-10);
+    let c = select(0.0, clamp(horiz_dot * inverseSqrt(max(denom, 1e-10)), -1.0, 1.0), denom > 1e-10);
     // Texel 1 = sun-facing wall (c = +1), texel 2 = anti-sun wall (c = -1).
     let u = (2.0 - 0.5 * c) / SKY_AZ;
     let e_h = textureSampleLevel(sky_tex, sky_samp, vec3<f32>(u, 0.5 / SKY_SLOTS, row), 0.0).rgb;
@@ -172,8 +170,10 @@ fn sun_light(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let up = pos / max(length(pos), 1e-6);
     let dip = acos(clamp(1.0 / r, 0.0, 1.0));
     let el = asin(clamp(dot(up, sun), -1.0, 1.0));
-    let soft = min(SUN_SOFT_BASE + SUN_SOFT_AIR * g.air.x + SUN_SOFT_DUST * g.air.y, SUN_SOFT_MAX);
-    let refract = SUN_REFRACT * min(g.air.x, 3.0);
+    let col_air = max(g.air.x, 0.0);
+    let dust_air = max(g.air.y, 0.0);
+    let soft = min(SUN_SOFT_BASE + SUN_SOFT_AIR * col_air + SUN_SOFT_DUST * dust_air, SUN_SOFT_MAX);
+    let refract = SUN_REFRACT * min(col_air, 3.0);
     let lit = smoothstep(-soft, soft, el + dip + refract);
     if (lit <= 0.0) {
         return vec3<f32>(0.0);
@@ -998,9 +998,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (!(nn > 0.25 && nn < 4.0)) {
         n = up;
     }
-    let nds = dot(n, s);
+    let nds = clamp(dot(n, s), -1.0, 1.0);
     let ndl = max(nds, 0.0);
-    let su = dot(up, s);
+    let su = clamp(dot(up, s), -1.0, 1.0);
     // Soften the terminator a little: light wraps where the air scatters.
     // It applies to diffuse and specular alike.
     let wrap = clamp((su + 0.08) / 1.08, 0.0, 1.0);
@@ -1016,7 +1016,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Bump normals can face away from a grazing view at the horizon;
         // keep n·v off zero there so the retro-reflection can't blow up.
         let ndv = max(dot(n, v), 0.2);
-        let ldh = max(dot(s, normalize(s + v)), 0.0);
+        let hv = s + v;
+        let ldh = select(0.0, max(dot(s, normalize(hv)), 0.0), dot(hv, hv) > 1e-8);
         let burley = mix(1.0, brdf_burley(ndl, ndv, ldh, rough_l), 0.6);
         let rough_diffuse = burley * brdf_opposition(v, s, surge);
         diffuse = ndl * mix(rough_diffuse, 1.0, map);
@@ -1037,7 +1038,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ambient: base hemisphere floor (`g.camera.w`), physical directional
     // skylight from `skylut.rs` (single + multiple scattering), and
     // sun/sky-driven ground bounce off the surrounding terrain (DESIGN 35).
-    let nu = dot(n, up);
+    let nu = clamp(dot(n, up), -1.0, 1.0);
     let facing = cavity * (0.5 + 0.5 * nu);
     let has_air = g.air.w > 0.0 && map < 0.5;
     let fallback_on = select(0.0, 1.0, g.detail.z < 0.5 || map >= 0.5);
@@ -1120,12 +1121,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (span.x <= span.y && t1 > t0) {
             let air = air_make(normalize(g.sun.xyz), g.air.z, g.air.w, g.air_color.rgb, g.air.x, g.air.y);
             let sc = air_scatter(air, cam, ray, t0, t1, AIR_STEPS);
-            let rel = g.air_color.rgb / max(max(g.air_color.r, g.air_color.g), g.air_color.b);
-            // As the sky shader: the sun's brightness, its lit-mode glow
-            // and the twilight band (atmosphere.wgsl).
-            let fill = (1.0 - mix(0.7, 1.0, g.detail.z)) * 0.3 * (1.0 - sc.transmit) * rel;
-            let tw = g.air_color.w * 0.5 * sc.light.r * vec3<f32>(1.0, 0.4, 0.15);
-            let haze = (sc.light * AIR_SUN + fill + tw) * mix(1.0, 0.85, g.detail.z);
+            let haze = air_tint(sc, g.air_color.rgb, mix(0.7, 1.0, g.detail.z), g.air_color.w, g.detail.z);
             rgb = rgb * sc.transmit + haze * (1.0 - map);
         }
     }

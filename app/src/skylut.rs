@@ -56,6 +56,25 @@ pub const SLOTS: usize = MS_SLOT + MS_ALTS;
 /// wall), radiance by elevation-major order, and `MS_ALTS` Ψ_ms values.
 pub const STRIDE: usize = 3 + VIEW_EL_DEG.len() * AZ_DEG.len() + MS_ALTS;
 
+/// Minimum atmospheric scale height, planet radii.
+pub const AIR_H_MIN: f64 = 1e-4;
+/// Rayleigh vertical optical depth at sea level per unit air column.
+pub const AIR_RAYLEIGH_TAU: f64 = 0.30;
+/// Background haze vertical optical depth at sea level per unit air column.
+pub const AIR_HAZE_TAU: f64 = 0.035;
+/// Background haze extinction-to-scattering ratio.
+pub const AIR_HAZE_EXT: f64 = 1.1;
+/// Mineral dust scattering spectrum per unit optical depth (ochre: scatters
+/// red most, blue least).
+pub const AIR_DUST_SCAT: [f64; 3] = [1.0, 0.8, 0.55];
+/// Mineral dust extinction spectrum per unit optical depth (dust absorbs blue).
+pub const AIR_DUST_EXT: [f64; 3] = [1.05, 1.15, 1.35];
+/// Ren & MacKenzie rational `erfcx` shape parameter in `air_sun_column`.
+pub const AIR_ERFCX_K: f64 = 2.911;
+/// Sunlight brightness in `air_scatter` / `sky_radiance` units (matches
+/// `globe.wgsl` lit surface).
+pub const AIR_SUN: f64 = 9.0;
+
 /// Two-lobe Henyey–Greenstein Mie phase function (injected into `air.wgsl`
 /// from here, one source of truth). Fine aerosols keep a sharp forward peak
 /// (`MIE_G_CORE`), while dust adds a broader forward aureole (`MIE_G_WIDE`),
@@ -131,17 +150,17 @@ struct Air {
 }
 
 fn air_make(sun: V3, p: &AirParams) -> Air {
-    let h = (p.h as f64).max(1e-4);
+    let h = (p.h as f64).max(AIR_H_MIN);
     let c = p.color.map(|x| x as f64);
     let m = c[0].max(c[1]).max(c[2]).max(1e-9);
     let rel = c.map(|x| x / m);
-    let column = p.column as f64;
-    let beta_r = rel.map(|x| x * x * 0.30 * column / h);
-    let haze = 0.035 * column / h;
+    let column = (p.column as f64).max(0.0);
+    let beta_r = rel.map(|x| x * x * AIR_RAYLEIGH_TAU * column / h);
+    let haze = AIR_HAZE_TAU * column / h;
     let dust = (p.dust as f64).max(0.0);
     let d = dust / h;
-    let beta_m = [haze + d, haze + d * 0.8, haze + d * 0.55];
-    let ext_m = [haze * 1.1 + d * 1.05, haze * 1.1 + d * 1.15, haze * 1.1 + d * 1.35];
+    let beta_m = [0, 1, 2].map(|i| haze + d * AIR_DUST_SCAT[i]);
+    let ext_m = [0, 1, 2].map(|i| haze * AIR_HAZE_EXT + d * AIR_DUST_EXT[i]);
     Air { sun, h, dust, beta_r, beta_m, ext_m }
 }
 
@@ -215,7 +234,7 @@ fn air_sun_column(p: V3, sun: V3, h: f64) -> f64 {
     let x = r / h;
     let cos_z = dot(p, sun) / r;
     let y = (0.5 * x).sqrt() * cos_z.abs();
-    let k = 2.911;
+    let k = AIR_ERFCX_K;
     let erfcx = k / ((k - 1.0) * PI.sqrt() * y + (PI * y * y + k * k).sqrt());
     let up = (0.5 * PI * x).sqrt() * erfcx;
     if cos_z >= 0.0 {
@@ -557,6 +576,14 @@ const SKY_AZ: f32 = {}.0;
 const SKY_EL_MIN: f32 = {:?};
 const SKY_MS_SLOT: f32 = {MS_SLOT}.0;
 const SKY_MS_ALTS: f32 = {MS_ALTS}.0;
+const AIR_H_MIN: f32 = {:?};
+const AIR_RAYLEIGH_TAU: f32 = {:?};
+const AIR_HAZE_TAU: f32 = {:?};
+const AIR_HAZE_EXT: f32 = {:?};
+const AIR_DUST_SCAT: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
+const AIR_DUST_EXT: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
+const AIR_ERFCX_K: f32 = {:?};
+const AIR_SUN: f32 = {:?};
 const MIE_G_CORE: f32 = {:?};
 const MIE_G_WIDE: f32 = {:?};
 const MIE_WIDE_CLEAR: f32 = {:?};
@@ -568,6 +595,18 @@ fn sky_view_coord(d: f32) -> f32 {{
 ",
         AZ_DEG.len(),
         EL_MIN_DEG.to_radians() as f32,
+        AIR_H_MIN as f32,
+        AIR_RAYLEIGH_TAU as f32,
+        AIR_HAZE_TAU as f32,
+        AIR_HAZE_EXT as f32,
+        AIR_DUST_SCAT[0] as f32,
+        AIR_DUST_SCAT[1] as f32,
+        AIR_DUST_SCAT[2] as f32,
+        AIR_DUST_EXT[0] as f32,
+        AIR_DUST_EXT[1] as f32,
+        AIR_DUST_EXT[2] as f32,
+        AIR_ERFCX_K as f32,
+        AIR_SUN as f32,
         MIE_G_CORE as f32,
         MIE_G_WIDE as f32,
         MIE_WIDE_CLEAR as f32,
@@ -783,6 +822,18 @@ mod tests {
         assert!(c.contains(&format!("SKY_SLOTS: f32 = {SLOTS}.0;")));
         assert!(c.contains(&format!("SKY_MS_SLOT: f32 = {MS_SLOT}.0;")));
         assert!(c.contains(&format!("SKY_MS_ALTS: f32 = {MS_ALTS}.0;")));
+        for name in [
+            "AIR_H_MIN",
+            "AIR_RAYLEIGH_TAU",
+            "AIR_HAZE_TAU",
+            "AIR_HAZE_EXT",
+            "AIR_DUST_SCAT",
+            "AIR_DUST_EXT",
+            "AIR_ERFCX_K",
+            "AIR_SUN",
+        ] {
+            assert!(c.contains(&format!("const {name}:")), "missing {name}");
+        }
         assert_eq!(c.matches("clamp((d").count(), VIEW_EL_DEG.len() - 1);
     }
 
@@ -791,5 +842,42 @@ mod tests {
         let mut p = earth();
         p.shell = 0.0;
         assert!(build(&p).iter().all(|v| *v == Vec4::ZERO));
+        let mut p = earth();
+        p.column = 0.0;
+        assert!(build(&p).iter().all(|v| *v == Vec4::ZERO));
+    }
+
+    /// Extreme dust (optical depth > 2) stays finite, non-negative, dark at
+    /// row 0, and transfers most light into diffuse skylight.
+    #[test]
+    fn extreme_dust_stays_finite_and_diffuse() {
+        for dust in [2.5, 4.0, 10.0] {
+            let mut p = earth();
+            p.dust = dust;
+            let t = build(&p);
+            for (idx, v) in t.iter().enumerate() {
+                assert!(v.is_finite(), "dust={dust} idx={idx} not finite: {v:?}");
+                assert!(v.x >= 0.0 && v.y >= 0.0 && v.z >= 0.0, "dust={dust} idx={idx} negative: {v:?}");
+            }
+            for (k, v) in t.iter().take(STRIDE).enumerate() {
+                assert_eq!(*v, Vec4::ZERO, "dust={dust} night row 0 slot {k} leaked: {v:?}");
+            }
+            let r = row_of(35.0) * STRIDE;
+            let diff = t[r];
+            let direct = direct_horiz(&p, 35.0);
+            let frac = lum(diff) / (lum(diff) + lum(direct));
+            assert!(frac > 0.85, "dust={dust} should be mostly diffuse: {frac:.3}");
+        }
+    }
+
+    /// At zenith (90 deg sun), sun-facing and anti-sun vertical walls receive
+    /// equal irradiance.
+    #[test]
+    fn zenith_directional_irradiance_is_symmetric() {
+        let t = build(&earth());
+        let r = row_of(90.0) * STRIDE;
+        let e_fwd = t[r + 1];
+        let e_back = t[r + 2];
+        assert!((e_fwd - e_back).length() < 1e-5, "zenith asymmetry: fwd={e_fwd:?} back={e_back:?}");
     }
 }

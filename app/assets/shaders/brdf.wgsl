@@ -40,7 +40,12 @@ fn brdf_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: f32, 
         return 0.0;
     }
     let ndv = max(dot(n, v), 0.05);
-    let h = normalize(l + v);
+    let lv = l + v;
+    let lv2 = dot(lv, lv);
+    if (lv2 <= 1e-8) {
+        return 0.0;
+    }
+    let h = lv * inverseSqrt(lv2);
     let ndh = max(dot(n, h), 0.0);
     let vdh = max(dot(v, h), 0.0);
     let a = sqrt(rough * rough * rough * rough + extra_a2);
