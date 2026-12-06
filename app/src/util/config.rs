@@ -42,6 +42,10 @@ pub(crate) struct AppConfig {
     pub(crate) credits: Option<f64>,
     /// `PLANETSIM_COMPANION`: optional HTTP companion server port (`"1"` → 7373).
     pub(crate) companion_port: Option<u16>,
+    /// `PLANETSIM_NO_AUDIO`: disable hardware audio output (silent headless mode).
+    pub(crate) no_audio: bool,
+    /// `PLANETSIM_MUTE`: start with procedural audio muted.
+    pub(crate) mute: bool,
 }
 
 static CONFIG: OnceLock<AppConfig> = OnceLock::new();
@@ -94,6 +98,8 @@ impl AppConfig {
             no_near: get("PLANETSIM_NO_NEAR").is_some(),
             credits,
             companion_port,
+            no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),
+            mute: is_truthy(get("PLANETSIM_MUTE").as_deref()),
         }
     }
 
@@ -116,6 +122,13 @@ impl AppConfig {
     pub(crate) fn menu_name(&self) -> Option<&str> {
         self.menu.as_deref()
     }
+}
+
+fn is_truthy(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| {
+        let s = v.trim();
+        !s.is_empty() && s != "0" && !s.eq_ignore_ascii_case("false") && !s.eq_ignore_ascii_case("off")
+    })
 }
 
 fn parse_companion_port(raw: &str) -> Option<u16> {
@@ -152,6 +165,8 @@ mod tests {
             "PLANETSIM_NO_NEAR" => Some("1".into()),
             "PLANETSIM_CREDITS" => Some("250.5".into()),
             "PLANETSIM_COMPANION" => Some("8080".into()),
+            "PLANETSIM_NO_AUDIO" => Some("1".into()),
+            "PLANETSIM_MUTE" => Some("1".into()),
             _ => None,
         });
         assert_eq!(cfg.run_label.as_deref(), Some("smoke"));
@@ -172,6 +187,8 @@ mod tests {
         assert!(cfg.no_near);
         assert_eq!(cfg.credits, Some(250.5));
         assert_eq!(cfg.companion_port, Some(8080));
+        assert!(cfg.no_audio);
+        assert!(cfg.mute);
     }
 
     #[test]

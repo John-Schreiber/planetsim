@@ -128,6 +128,7 @@ The tables below are generated from that file (a test checks them).
 | F | wind, then ocean currents |
 | L | animals |
 | F11 | fullscreen |
+| Alt+M | mute audio |
 <!-- end keys -->
 
 **Time** (the game starts at 1 Myr per second)

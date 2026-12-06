@@ -264,6 +264,11 @@ action = "fullscreen"
 keys = ["F11"]
 label = "fullscreen"
 help = "fullscreen"
+[[key]]
+action = "mute"
+keys = ["Alt+KeyM"]
+label = "mute audio"
+help = ""
 
 # ------------------------------------------------------------------ tools
 [[key]]

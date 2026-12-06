@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 
+mod audio;
 mod companion;
 mod dev;
 mod input;
@@ -80,6 +81,8 @@ Environment:
   PLANETSIM_FULLSCREEN=1  start borderless fullscreen on the main screen (F11 toggles)
   PLANETSIM_MENU=NAME   open a window at start: scenarios, save or discard
   PLANETSIM_COMPANION=1|PORT  start local web companion (1 → 7373, 0/unset → off)
+  PLANETSIM_NO_AUDIO=1  run without hardware audio output (silent headless mode)
+  PLANETSIM_MUTE=1      start with procedural audio muted
   PLANETSIM_DEMO=1      try the player's tools at the screen centre, save
                         screenshots to out/demo-*.png, then quit";
 
@@ -214,6 +217,7 @@ fn main() {
             input::InputPlugin,
             render::RenderPlugin,
             ui::UiPlugin,
+            audio::AudioPlugin,
             companion::CompanionPlugin { cli_port: cli_companion_port },
             dev::DevPlugin,
         ))

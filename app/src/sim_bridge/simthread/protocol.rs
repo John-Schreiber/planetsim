@@ -130,6 +130,8 @@ pub(crate) struct Frame {
     pub(crate) layer: Layer,
     pub(crate) knobs: Vec<(&'static str, f64)>,
     pub(crate) impacts: usize,
+    /// Most recent impact recorded by the simulation: `(sim_pos, diameter_km, comet)`.
+    pub(crate) last_impact: Option<([f32; 3], f32, bool)>,
     /// Comet water as a global-equivalent layer, m.
     pub(crate) comet_water_m: f64,
     pub(crate) pressure_bar: f64,
@@ -155,6 +157,9 @@ pub(crate) struct Frame {
     /// Climate per cell for the weather and waves: wind east, wind north
     /// (m/s), precipitation (m/yr), temperature (°C).
     pub(crate) climate_cells: Vec<[f32; 4]>,
+    /// Compact per-cell surface cues packed on the prep thread for the audio
+    /// engine: `[forest_canopy, precip_norm, ice_cover, volcanic_glow]` (`0..=255`).
+    pub(crate) audio_cells: Vec<[u8; 4]>,
     /// What the ground is made of, per cell: words A–D of
     /// `sim::ground::ground_words` (land only; zero at sea).
     pub(crate) ground_cells: Vec<[[f32; 4]; 4]>,

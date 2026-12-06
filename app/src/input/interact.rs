@@ -194,6 +194,14 @@ struct Queued {
     diameter_km: f64,
 }
 
+/// A scheduled sound cue emitted by a player tool (impacts wait until the
+/// bolide reaches the surface so the flash precedes the shockwave boom).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AudioCue {
+    Impact { dir: Vec3, at: f32, diameter_km: f32, comet: bool },
+    Plume { dir: Vec3, at: f32, strength: f32 },
+}
+
 #[derive(Resource)]
 pub(crate) struct Interact {
     /// Brush radius, km.
@@ -202,6 +210,7 @@ pub(crate) struct Interact {
     pub(crate) tool: Tool,
     effects: Vec<Effect>,
     queued: Vec<Queued>,
+    audio_cues: Vec<AudioCue>,
     /// Show the brush ring until this time (after resizing or brushing).
     pub(crate) ring_until: f32,
     /// +1 raising, −1 lowering, 0 idle (ring colour and pulse).
@@ -220,6 +229,7 @@ impl Default for Interact {
             tool: Tool::Impact,
             effects: Vec::new(),
             queued: Vec::new(),
+            audio_cues: Vec::new(),
             refused: None,
             ring_until: 0.0,
             brushing: 0.0,
@@ -264,6 +274,7 @@ impl Interact {
         let _ = link.tx.send(Command::Strike(Some(to_sim(dir)), diameter_km, comet, paid));
         let radius = 0.5 * diameter_km as f32 * CRATER_RATIO / RADIUS_KM;
         self.push(Effect { dir, at: now + FALL_S, radius, comet, kind: Kind::Impact });
+        self.audio_cues.push(AudioCue::Impact { dir, at: now + FALL_S, diameter_km: diameter_km as f32, comet });
     }
 
     /// Ask the sim thread's rules VM for a salvo around `center`.
@@ -294,6 +305,24 @@ impl Interact {
     pub(crate) fn plume(&mut self, link: &Link, now: f32, h: crate::input::pick::Hit) {
         let _ = link.tx.send(Command::Plume(h.dir, PLUME_STRENGTH));
         self.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / RADIUS_KM, comet: false, kind: Kind::Plume });
+        self.audio_cues.push(AudioCue::Plume { dir: h.bevy_dir, at: now, strength: PLUME_STRENGTH as f32 });
+    }
+
+    /// Drain audio cues whose trigger time has arrived (`at <= now`).
+    pub(crate) fn take_due_audio_cues(&mut self, now: f32) -> Vec<AudioCue> {
+        let mut due = Vec::new();
+        let mut i = 0;
+        while i < self.audio_cues.len() {
+            let at = match self.audio_cues[i] {
+                AudioCue::Impact { at, .. } | AudioCue::Plume { at, .. } => at,
+            };
+            if at <= now {
+                due.push(self.audio_cues.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        due
     }
 
     fn push(&mut self, e: Effect) {
