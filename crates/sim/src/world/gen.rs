@@ -1,0 +1,174 @@
+//! Planet creation: noise continents, mountain belts, and assembling a
+//! world from starting fields.
+
+use rayon::prelude::*;
+
+use super::{Params, Timings, World};
+use crate::climate_grid::{ClimateFields, ClimateGrid};
+use crate::dmath::DetMath;
+use crate::erosion::Flow;
+use crate::evolution::Evolution;
+use crate::geochem::GeochemState;
+use crate::mesh::{Mesh, scale};
+use crate::noise::{Noise, smoothstep};
+use crate::rng::Rng;
+use crate::tectonics::{PlateFields, Tectonics};
+
+/// Per-cell starting fields for a new planet, from the noise generator or a
+/// scenario.
+#[derive(Clone, Debug, Default)]
+pub struct InitialFields {
+    /// Meters relative to the sea-level datum.
+    pub elevation: Vec<f64>,
+    /// Crustal thickening rate, m/yr.
+    pub uplift: Vec<f64>,
+    /// Plates, crust age, continents and thickness; whatever is left out is
+    /// derived from elevation (see `Tectonics::from_fields`).
+    pub plates: PlateFields,
+}
+
+impl World {
+    /// A fresh planet: noise continents, ridged starting mountain belts, plates.
+    pub fn new(level: u32, seed: u32, params: Params) -> Self {
+        let mesh = Mesh::icosphere(level);
+        let fields = Self::noise_fields(&mesh, seed, &params);
+        Self::assemble(mesh, fields, seed, params)
+    }
+
+    /// The generator's starting fields: noise continents with ocean floor
+    /// aged by depth, and ridged mountain belts as uplift.
+    pub fn noise_fields(mesh: &Mesh, seed: u32, params: &Params) -> InitialFields {
+        let n = mesh.len();
+        let g = &params.generation;
+        let continents = Noise::new(seed);
+        let belts = Noise::new(seed ^ 0x9e37_79b9);
+
+        let raw: Vec<f64> = mesh
+            .pos
+            .par_iter()
+            .map(|&p| {
+                // Compress z so features stretch north–south.
+                let q = [p[0], p[1], p[2] / g.meridional_stretch.max(1e-3)];
+                continents.fbm(scale(q, g.continent_freq), g.continent_octaves)
+                    + g.macro_weight * continents.fbm(scale(q, g.macro_freq), g.macro_octaves)
+            })
+            .collect();
+        let mut sorted = raw.clone();
+        sorted.sort_by(f64::total_cmp);
+        let q = sorted[((1.0 - g.land_fraction).clamp(0.0, 1.0) * (n - 1) as f64) as usize];
+        let vmax = sorted[n - 1];
+        let sea = params.sea_level_m;
+
+        let ocean_cells = sorted.partition_point(|&x| x <= q).max(1);
+        let elevation: Vec<f64> = raw
+            .iter()
+            .map(|&v| {
+                let d = v - q;
+                if d > 0.0 {
+                    sea + g.land_relief_m * (d / (vmax - q)).powf_d(g.land_relief_exp)
+                } else {
+                    // Rank among ocean cells: 0 = deepest noise (mid-ocean),
+                    // 1 = next to the coast. Invert the triangular area–age
+                    // distribution so ages run young at mid-ocean ridges to
+                    // old along the coasts.
+                    let u = (sorted.partition_point(|&x| x < v) as f64 / ocean_cells as f64).clamp(0.0, 1.0);
+                    let age = g.initial_ocean_max_age_myr * (1.0 - (1.0 - u).sqrt());
+                    Tectonics::ocean_floor(&params.tectonics, sea, age)
+                }
+            })
+            .collect();
+
+        let uplift: Vec<f64> = mesh
+            .pos
+            .par_iter()
+            .zip(&raw)
+            .map(|(&p, &v)| {
+                let belt = smoothstep(g.belt_lo, g.belt_hi, belts.ridged(scale(p, g.belt_freq), g.belt_octaves));
+                let land = smoothstep(-0.05, 0.2, (v - q) / (vmax - q));
+                g.background_uplift_m_yr + g.belt_uplift_m_yr * belt * belt * land
+            })
+            .collect();
+        InitialFields { elevation, uplift, plates: PlateFields::default() }
+    }
+
+    /// Build a planet from starting fields on `mesh`: plates, climate
+    /// spin-up, life. Every way of making a world (generator, scenario) ends
+    /// here.
+    pub fn assemble(mesh: Mesh, fields: InitialFields, seed: u32, params: Params) -> Self {
+        let n = mesh.len();
+        let level = mesh.level;
+        let InitialFields { elevation, uplift, plates } = fields;
+        assert_eq!(elevation.len(), n, "elevation has {} cells, mesh has {n}", elevation.len());
+        assert_eq!(uplift.len(), n, "uplift has {} cells, mesh has {n}", uplift.len());
+        let sea = params.sea_level_m;
+
+        let r2 = params.radius_m * params.radius_m;
+        let area_m2: Vec<f64> = mesh.area.iter().map(|a| a * r2).collect();
+        let spacing_km = mesh.mean_spacing() * params.radius_m / 1000.0;
+        let plates = Tectonics::from_fields(&mesh, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates);
+        let life = Evolution::new(&mesh, &params.evolution, seed as u64);
+        let climate_grid = ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset));
+        let climate_region = climate_grid.mesh.pos.iter().map(|&x| life.region_of(x) as u32).collect();
+
+        let mut world = World {
+            flow: Flow::new(n),
+            climate: ClimateFields::default(),
+            climate_grid,
+            plates,
+            mesh,
+            params,
+            seed,
+            elevation,
+            uplift,
+            area_m2,
+            spacing_km,
+            time_yr: 0.0,
+            steps: 0,
+            tectonic_clock_yr: 0.0,
+            runoff: vec![0.0; n],
+            lake_evaporation: vec![0.0; n],
+            erosive_floor: vec![0.0; n],
+            scratch: Vec::new(),
+            surface_load: vec![0.0; n],
+            timings: Timings::default(),
+            surface_change: vec![0.0; n],
+            pre_incision: vec![0.0; n],
+            sediment_to_deep_ocean_m3: 0.0,
+            initial_ocean_volume_m3: 0.0,
+            delivered_water_m3: 0.0,
+            impact_dust_kg: 0.0,
+            geochem: GeochemState::default(),
+            soil_fertility: vec![0.5; n],
+            sea_fertility: vec![0.5; n],
+            impacts: Vec::new(),
+            pending_impacts: Vec::new(),
+            rng: Rng::new(seed as u64 ^ 0x1a9_ac75),
+            life,
+            climate_region,
+            erodibility: vec![1.0; n],
+            ledger: crate::game::Ledger::default(),
+            coast: crate::coast::Coast::default(),
+        };
+        world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
+        let spinup = world.params.climate.spinup_iterations;
+        world.update_climate(spinup);
+        world.update_fertility();
+        // Seed life into that climate, then let the climate see its cover.
+        {
+            let vent = world.vent_field();
+            let (plumes, omega) = world.plate_inputs();
+            let ep = world.params.evolution.clone();
+            let env = environment!(world, &vent, &plumes, &omega);
+            world.life.seed(&ep, &env);
+        }
+        // The founders' traits were never "discovered" here: no reward.
+        world.ledger.discoveries_paid = world.life.discovered;
+        world.apply_life();
+        world.update_climate((spinup / 4).max(1));
+        world.update_fertility();
+        world.update_erodibility();
+        world.route();
+        world.update_coast();
+        world
+    }
+}
