@@ -169,7 +169,7 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
 }
 
 /// Give a freshly cut patch the CDLOD tiles' twin surface (`sim::detail::disp_recipe`
-/// + `shore`): cell heights as shown, unified coastal shaping, and fractal
+/// and `shore`): cell heights as shown, unified coastal shaping, and fractal
 /// relief down to the patch's spacing, so `delta == 0` at `t == 0` and
 /// erosion carves seamlessly from what was already on screen.
 fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
@@ -405,9 +405,9 @@ fn edge_mean(p: &Patch) -> f64 {
 fn edge_mean_slice(h: &[f64], n: usize) -> f64 {
     let mut sum = 0.0;
     let mut count = 0usize;
-    for i in 0..n * n {
+    for (i, &val) in h.iter().enumerate().take(n * n) {
         if i % n == 0 || i % n == n - 1 || i / n == 0 || i / n == n - 1 {
-            sum += h[i];
+            sum += val;
             count += 1;
         }
     }
