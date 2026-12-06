@@ -12,6 +12,10 @@ serde = { version = "1.0.229", features = ["derive"] }
 tiff = { version = "0.11.3", default-features = false, features = ["deflate", "lzw"] }
 toml = "1.2.3"
 
+[build-dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+
 [features]
 # Dev builds: let the app swap the map palette (data/palette.toml) while it
 # runs. Visual only; switched on by the app's `dev` feature.
