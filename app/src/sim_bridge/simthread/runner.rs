@@ -69,12 +69,27 @@ struct SimLoopState {
     inspecting: Option<[f64; 3]>,
     hovering: Option<[f64; 3]>,
     guide_version: u64,
+    highlighted_lineage_id: Option<u32>,
+    selected_topic: Option<companion::dto::TopicRefDto>,
     generation: u64,
     forecast: Option<sim_lore::forecast::Forecast>,
     history: Vec<sim_lore::forecast::Probe>,
 }
 
 impl SimLoopState {
+    fn sim_meta(&self, target_myr_s: f64) -> companion::SimMeta {
+        companion::SimMeta {
+            paused: self.paused,
+            pace_bias: self.pace_bias,
+            target_myr_s: target_myr_s.is_finite().then_some(target_myr_s),
+            unthrottled: self.unthrottled,
+            income_myr: self.income_myr,
+            highlighted_lineage_id: self.highlighted_lineage_id,
+            inspected_pos: self.inspecting,
+            selected_topic: self.selected_topic.clone(),
+        }
+    }
+
     fn notify(&mut self, text: String) {
         self.notice_id += 1;
         self.notices.push((self.notice_id, text));
@@ -217,6 +232,7 @@ impl SimLoopState {
                     Command::Page(t) => t,
                     _ => unreachable!(),
                 };
+                self.selected_topic = Some(companion::query::topic_to_ref(topic));
                 self.guide_version += 1;
                 match crate::ui::guide::build_page(&self.world, topic, self.guide_version) {
                     Some(g) => mailbox.set_guide(Some(g)),
@@ -229,6 +245,7 @@ impl SimLoopState {
                 mailbox.set_found((self.guide_version, q, hits));
             }
             Command::ShowRange(node) => {
+                self.highlighted_lineage_id = node;
                 self.guide_version += 1;
                 let data = node.map(|n| {
                     let regions = self.world.life.lineages.first().map_or(1, |l| l.pop.len());
@@ -291,6 +308,37 @@ impl SimLoopState {
                 }
             }
             Command::Notice(m) => self.notify(m),
+            Command::Companion(req) => {
+                let target_myr_s = if self.unthrottled { f64::INFINITY } else { self.pace * self.pace_bias * self.view_factor };
+                let meta = self.sim_meta(target_myr_s);
+                let (reply, effect) = companion::execute_query(&mut self.world, &meta, req.query);
+                match effect {
+                    companion::CompanionEffect::None => {}
+                    companion::CompanionEffect::SetPaused(p) => self.paused = p,
+                    companion::CompanionEffect::AdjustSpeed(f) => {
+                        if self.unthrottled {
+                            self.unthrottled = f >= 1.0;
+                        } else if self.pace_bias * f > MAX_PACE_BIAS {
+                            self.unthrottled = true;
+                        } else {
+                            self.pace_bias = (self.pace_bias * f).max(MIN_PACE_BIAS);
+                        }
+                    }
+                    companion::CompanionEffect::SetRange(node) => {
+                        self.highlighted_lineage_id = node;
+                        self.guide_version += 1;
+                        let data = node.map(|n| {
+                            let regions = self.world.life.lineages.first().map_or(1, |l| l.pop.len());
+                            (self.guide_version, n, regions, self.world.life.range_of(n))
+                        });
+                        mailbox.set_range(data);
+                    }
+                    companion::CompanionEffect::FocusDir(dir) => mailbox.set_camera_focus(dir),
+                    companion::CompanionEffect::SelectTopic(t) => self.selected_topic = Some(t),
+                    companion::CompanionEffect::KnobChanged => {}
+                }
+                let _ = req.reply.send(reply);
+            }
         }
     }
 
@@ -469,6 +517,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         inspecting: None,
         hovering: None,
         guide_version: 0,
+        highlighted_lineage_id: None,
+        selected_topic: None,
         generation: 0,
         forecast: None,
         history,
@@ -499,8 +549,13 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let (mut last_timings, mut steps_since_frame) = (s.world.timings, 0u32);
     let mut step_ms = sim::world::Timings::default();
     let mut last_request = Instant::now() - Duration::from_secs(60);
-    let (mut last_publish, mut rate_clock, mut rate_steps, mut steps_per_sec) =
-        (Instant::now() - Duration::from_secs(1), Instant::now(), 0u32, 0.0);
+    let (mut last_publish, mut last_companion, mut rate_clock, mut rate_steps, mut steps_per_sec) = (
+        Instant::now() - Duration::from_secs(1),
+        Instant::now() - Duration::from_secs(2),
+        Instant::now(),
+        0u32,
+        0.0,
+    );
 
     loop {
         let mut dirty = false;
@@ -622,6 +677,10 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             }
             let frame = s.build_frame(dt, steps_per_sec, target_myr_s, step_ms, forecasting, forecast_secs, &fparams, &mailbox);
             *out.lock().expect("frame lock") = Some(frame);
+        }
+        if mailbox.has_companion() && (dirty || last_companion.elapsed() >= Duration::from_secs(1)) {
+            last_companion = Instant::now();
+            mailbox.publish_companion_state(companion::build_state_dto(&s.world, &s.sim_meta(target_myr_s)));
         }
     }
 }

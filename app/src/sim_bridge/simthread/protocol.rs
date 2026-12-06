@@ -89,6 +89,8 @@ pub(crate) enum Command {
     SaveScenario(String, String),
     /// Open a scenario folder or a save (the scenario menu).
     Open(Start),
+    /// Execute a query or control command for the HTTP Companion server.
+    Companion(companion::CompanionRequest),
 }
 
 /// How the planet starts.

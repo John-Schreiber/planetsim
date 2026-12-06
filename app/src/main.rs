@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 
+mod companion;
 mod dev;
 mod input;
 mod render;
@@ -55,6 +56,7 @@ const USAGE: &str = "planetsim: a live planet you can poke.
 Usage: app [LEVEL] [SEED]   the default generated scenario at this level and seed
        app --scenario DIR      build a scenario folder (e.g. scenarios/test)
        app --load FILE         continue a .psnap save (e.g. saves/quick.psnap)
+       app --companion [PORT]  start local web companion (default 127.0.0.1:7373)
 
   LEVEL  mesh subdivision level (default 6, about 41k cells). Each step
          quadruples the cell count and roughly quadruples the cost.
@@ -77,13 +79,14 @@ Environment:
                         show their checkout's folder name without it)
   PLANETSIM_FULLSCREEN=1  start borderless fullscreen on the main screen (F11 toggles)
   PLANETSIM_MENU=NAME   open a window at start: scenarios, save or discard
+  PLANETSIM_COMPANION=1|PORT  start local web companion (1 → 7373, 0/unset → off)
   PLANETSIM_DEMO=1      try the player's tools at the screen centre, save
                         screenshots to out/demo-*.png, then quit";
 
-/// Parse the command line into how the planet starts and the mesh level the
-/// view is built for (a save or scenario carries its own level).
-fn parse_args() -> (Start, u32) {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+/// Parse the command line into how the planet starts, mesh level, and
+/// optional companion server port.
+fn parse_args() -> (Start, u32, Option<u16>) {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     let fail = |msg: String| -> ! {
         eprintln!("{msg}\n\n{USAGE}");
         std::process::exit(2)
@@ -92,17 +95,42 @@ fn parse_args() -> (Start, u32) {
         println!("{USAGE}");
         std::process::exit(0);
     }
+    let mut companion_port: Option<u16> = None;
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(val) = args[i].strip_prefix("--companion=") {
+            let p = val.parse::<u16>().unwrap_or_else(|_| fail(format!("--companion port must be 0..65535, got {val:?}")));
+            companion_port = Some(p);
+            args.remove(i);
+            continue;
+        }
+        if args[i] == "--companion" {
+            args.remove(i);
+            // Leave 1..=9 for positional LEVEL unless `--companion=PORT` was used.
+            if let Some(next) = args.get(i)
+                && let Ok(p) = next.parse::<u16>()
+                && (p == 0 || p >= 10)
+            {
+                companion_port = Some(p);
+                args.remove(i);
+            } else {
+                companion_port = Some(::companion::DEFAULT_PORT);
+            }
+            continue;
+        }
+        i += 1;
+    }
     let value = |flag: &str| -> Option<std::path::PathBuf> {
         let i = args.iter().position(|a| a == flag)?;
         Some(args.get(i + 1).map(std::path::PathBuf::from).unwrap_or_else(|| fail(format!("{flag} needs a path"))))
     };
     if let Some(dir) = value("--scenario") {
         let scenario = sim::scenario::Scenario::read(&dir).unwrap_or_else(|e| fail(format!("can't open scenario: {e}")));
-        return (Start::Scenario(dir), scenario.manifest.level);
+        return (Start::Scenario(dir), scenario.manifest.level, companion_port);
     }
     if let Some(file) = value("--load") {
         let info = sim::snapshot::peek(&file).unwrap_or_else(|e| fail(format!("can't load {}: {e}", file.display())));
-        return (Start::Load(file), info.level);
+        return (Start::Load(file), info.level, companion_port);
     }
     if let Some(flag) = args.iter().find(|a| a.starts_with('-')) {
         fail(format!("unknown option {flag}"));
@@ -114,7 +142,7 @@ fn parse_args() -> (Start, u32) {
     if !(1..=9).contains(&level) {
         fail(format!("LEVEL must be 1 to 9, got {level}"));
     }
-    (Start::Generate(level, number(1, "SEED", 1)), level)
+    (Start::Generate(level, number(1, "SEED", 1)), level, companion_port)
 }
 
 /// The window title: "planetsim", plus a run name so test windows can be told
@@ -137,7 +165,7 @@ fn window_title() -> String {
 }
 
 fn main() {
-    let (start, level) = parse_args();
+    let (start, level, cli_companion_port) = parse_args();
     let cfg = util::config::AppConfig::get();
 
     App::new()
@@ -186,6 +214,7 @@ fn main() {
             input::InputPlugin,
             render::RenderPlugin,
             ui::UiPlugin,
+            companion::CompanionPlugin { cli_port: cli_companion_port },
             dev::DevPlugin,
         ))
         .run();

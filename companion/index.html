@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>planetsim — Field Desk &amp; Companion</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="desk-shell">
+    <!-- Top Mahogany & Brass Campaign Header -->
+    <header class="campaign-bar">
+      <div class="brand-block">
+        <span class="brass-rivet" aria-hidden="true"></span>
+        <div class="brand-titles">
+          <h1 class="brand-title">PLANETSIM</h1>
+          <span class="brand-sub">Natural History Field Desk</span>
+        </div>
+      </div>
+
+      <nav class="tab-rail" role="tablist" aria-label="Companion Sections">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="encyclopedia">
+          <span class="tab-index">I</span> Encyclopedia &amp; Field Guide
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="tree">
+          <span class="tab-index">II</span> Clade Tree &amp; History
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="telemetry">
+          <span class="tab-index">III</span> Telemetry &amp; Planet
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="knobs">
+          <span class="tab-index">IV</span> Knobs Editor
+        </button>
+      </nav>
+
+      <div class="status-bezel">
+        <div class="bezel-readout">
+          <span class="bezel-label">TIME</span>
+          <span class="bezel-val" id="hdr-time">— Myr</span>
+        </div>
+        <div class="bezel-readout">
+          <span class="bezel-label">ERA</span>
+          <span class="bezel-val" id="hdr-era">—</span>
+        </div>
+        <div class="bezel-readout">
+          <span class="bezel-label">SPECIES</span>
+          <span class="bezel-val" id="hdr-species">—</span>
+        </div>
+        <div class="bezel-controls">
+          <button class="brass-btn small" id="hdr-pause-btn" title="Pause or resume simulation">Pause</button>
+          <span class="sse-dot" id="sse-indicator" title="Live SSE connection status"></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="desk-body">
+      <!-- TAB 1: ENCYCLOPEDIA & FIELD GUIDE -->
+      <section class="tab-panel active" id="tab-encyclopedia" role="tabpanel">
+        <div class="guide-toolbar">
+          <div class="nav-cluster">
+            <button class="brass-btn small" id="guide-back" disabled title="Back">‹ Back</button>
+            <button class="brass-btn small" id="guide-fwd" disabled title="Forward">Forward ›</button>
+            <button class="brass-btn small" id="guide-refresh" title="Refresh entry from live world">↻ Refresh</button>
+          </div>
+
+          <div class="index-pills">
+            <button class="pill-btn" data-topic-kind="index" data-topic-id="contents">Contents</button>
+            <button class="pill-btn" data-topic-kind="index" data-topic-id="species">Species</button>
+            <button class="pill-btn" data-topic-kind="index" data-topic-id="taxa">Taxa</button>
+            <button class="pill-btn" data-topic-kind="index" data-topic-id="traits">Traits</button>
+            <button class="pill-btn" data-topic-kind="index" data-topic-id="glossary">Glossary</button>
+            <button class="pill-btn" data-topic-kind="index" data-topic-id="fossils">Fossils</button>
+          </div>
+
+          <div class="search-wrap">
+            <input
+              type="search"
+              id="guide-search"
+              class="brass-input"
+              placeholder="/ Search species, taxa, traits, milestones…"
+              autocomplete="off"
+              aria-label="Search encyclopedia"
+            />
+            <div class="search-dropdown hidden" id="search-results" role="listbox"></div>
+          </div>
+
+          <label class="sync-toggle" title="Follow pages opened in the 3D globe viewer">
+            <input type="checkbox" id="follow-viewer-toggle" checked />
+            <span>Follow Globe</span>
+          </label>
+        </div>
+
+        <div class="guide-layout">
+          <!-- Browsable Directory Sidebar -->
+          <aside class="directory-frame">
+            <div class="directory-tabs">
+              <button class="dir-tab active" data-dir="living">Living</button>
+              <button class="dir-tab" data-dir="fossils">Fossils</button>
+              <button class="dir-tab" data-dir="traits">Traits</button>
+              <button class="dir-tab" data-dir="milestones">Milestones</button>
+            </div>
+            <div class="directory-scroll" id="directory-list">
+              <p class="muted-note">Loading directory…</p>
+            </div>
+          </aside>
+
+          <!-- Laid-Paper Field Guide Folio -->
+          <article class="folio-frame">
+            <div class="laid-paper" id="folio-page">
+              <div class="folio-header">
+                <div class="folio-titles">
+                  <div class="folio-kicker" id="page-stamp">Field Guide</div>
+                  <h2 class="folio-title" id="page-title">Contents</h2>
+                  <div class="folio-subtitle" id="page-subtitle"></div>
+                </div>
+                <div class="folio-actions hidden" id="lineage-actions">
+                  <button class="paper-btn" id="btn-highlight-range" title="Highlight species range on 3D globe">
+                    ◎ Highlight Range
+                  </button>
+                  <button class="paper-btn" id="btn-focus-globe" title="Fly 3D globe camera to this species">
+                    ⌖ Focus Globe
+                  </button>
+                </div>
+              </div>
+
+              <div class="section-jumps" id="page-jumps"></div>
+
+              <div class="folio-content-grid">
+                <figure class="specimen-plate hidden" id="plate-figure">
+                  <div class="plate-mat">
+                    <img id="plate-img" alt="Natural-science specimen engraving" />
+                  </div>
+                  <figcaption id="plate-caption"></figcaption>
+                </figure>
+
+                <div class="folio-sections" id="page-sections"></div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 2: CLADE TREE & HISTORY -->
+      <section class="tab-panel" id="tab-tree" role="tabpanel">
+        <div class="tree-toolbar">
+          <div class="tree-meta">
+            <span class="brass-tag" id="tree-summary">— lineages</span>
+            <label class="sync-toggle">
+              <input type="checkbox" id="tree-living-only" />
+              <span>Living Lineages &amp; Ancestors Only</span>
+            </label>
+          </div>
+          <div class="tree-controls">
+            <button class="brass-btn small" id="tree-zoom-out">− Zoom</button>
+            <button class="brass-btn small" id="tree-zoom-reset">Fit</button>
+            <button class="brass-btn small" id="tree-zoom-in">+ Zoom</button>
+            <button class="brass-btn small" id="tree-refresh">↻ Reload Tree</button>
+          </div>
+        </div>
+
+        <div class="tree-split">
+          <div class="tree-canvas-frame" id="tree-scroll">
+            <svg id="tree-svg" class="tree-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
+
+          <aside class="ledger-frame">
+            <div class="ledger-section">
+              <h3 class="ledger-heading">Eras &amp; Extinctions</h3>
+              <div id="tree-eras-list" class="ledger-list"></div>
+            </div>
+            <div class="ledger-section">
+              <h3 class="ledger-heading">Evolutionary Milestones</h3>
+              <div id="tree-milestones-list" class="ledger-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 3: TELEMETRY & PLANET -->
+      <section class="tab-panel" id="tab-telemetry" role="tabpanel">
+        <div class="telemetry-grid">
+          <div class="crt-well">
+            <div class="crt-header">
+              <span>PLANETARY TELEMETRY // LIVE</span>
+              <span class="crt-badge" id="tele-sse-badge">SSE LINKED</span>
+            </div>
+            <div class="crt-metrics" id="tele-planet-grid"></div>
+            <div class="crt-actions">
+              <button class="phosphor-btn" id="tele-toggle-pause">Pause / Resume</button>
+              <button class="phosphor-btn" id="tele-slow">Speed ×0.5</button>
+              <button class="phosphor-btn" id="tele-fast">Speed ×2</button>
+              <button class="phosphor-btn" id="tele-clear-range">Clear Globe Range</button>
+            </div>
+          </div>
+
+          <div class="crt-well">
+            <div class="crt-header">
+              <span>BIOSPHERE &amp; ATMOSPHERE</span>
+              <span class="crt-badge" id="tele-era-badge">—</span>
+            </div>
+            <div class="crt-metrics" id="tele-life-grid"></div>
+          </div>
+
+          <div class="crt-well">
+            <div class="crt-header">
+              <span>GLOBE INSPECTOR // BIDIRECTIONAL LINK</span>
+              <button class="phosphor-btn small hidden" id="tele-focus-place">⌖ Focus Place</button>
+            </div>
+            <div id="tele-inspected" class="crt-inspect-body">
+              <p class="crt-dim">Click any cell on the 3D globe to inspect its climate, rock, and resident species here.</p>
+            </div>
+          </div>
+
+          <div class="crt-well">
+            <div class="crt-header">
+              <span>RECENT CHRONICLE EVENTS</span>
+            </div>
+            <div id="tele-events" class="crt-events"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: KNOBS EDITOR -->
+      <section class="tab-panel" id="tab-knobs" role="tabpanel">
+        <div class="knobs-toolbar">
+          <div class="knob-cats" id="knob-categories"></div>
+          <div class="knob-search-wrap">
+            <input type="search" id="knob-filter" class="brass-input" placeholder="Filter knobs by key, name, or description…" />
+            <button class="brass-btn small" id="knob-reload">↻ Reload</button>
+          </div>
+        </div>
+
+        <div class="crt-well knobs-table-well">
+          <div class="crt-header">
+            <span>SIMULATION PARAMETERS // DIRECT TUNING</span>
+            <span class="crt-dim" id="knobs-count">— knobs</span>
+          </div>
+          <div class="knobs-scroll">
+            <table class="knobs-table">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th>Key</th>
+                  <th>Value (number or unit text)</th>
+                  <th>Units</th>
+                  <th>Range</th>
+                  <th>Default</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="knobs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Floating hover tooltip for rich Encyclopedia links and SVG tree nodes -->
+  <div id="hover-tip" class="hover-tip hidden" role="tooltip"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
