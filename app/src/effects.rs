@@ -31,13 +31,14 @@ const BRDF_WGSL: &str = include_str!("../assets/shaders/brdf.wgsl");
 /// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
 /// outside the bench, where the branches they guard fold away).
 fn globe_wgsl(ablate: crate::bench::Ablate) -> String {
-    // The sky table's layout (skylut.rs) and the noise's constants and
-    // octave tables (sim::detail, the shader's Rust twin) go in as constants.
+    // The sky table's layout and Mie constants (skylut.rs, used by air.wgsl
+    // and globe.wgsl) and the noise's constants and octave tables
+    // (sim::detail, the shader's Rust twin) go in as constants.
     format!("{}
 {NOISE_WGSL}
 {BRDF_WGSL}
-{AIR_WGSL}
 {}
+{AIR_WGSL}
 {}
 {}
 {}
@@ -57,10 +58,11 @@ pub(crate) fn globe_shader(ablate: crate::bench::Ablate) -> bevy::shader::Shader
     bevy::shader::Shader::from_wgsl(globe_wgsl(ablate), "shaders/globe.wgsl")
 }
 
-/// atmosphere.wgsl with the air prepended, as registered.
+/// atmosphere.wgsl with the sky constants and air prepended, as registered.
 fn atmosphere_wgsl() -> String {
-    format!("{AIR_WGSL}
-{}", include_str!("../assets/shaders/atmosphere.wgsl"))
+    format!("{}
+{AIR_WGSL}
+{}", crate::skylut::wgsl_consts(), include_str!("../assets/shaders/atmosphere.wgsl"))
 }
 
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
@@ -126,6 +128,24 @@ mod shader_tests {
     fn atmosphere_shader_validates() {
         validate("atmosphere.wgsl", &super::atmosphere_wgsl());
     }
+
+    /// The sky table's layout and Mie constants come from `skylut` only:
+    /// each appears once in both the globe and atmosphere shaders.
+    #[test]
+    fn shaders_have_the_sky_constants_once() {
+        let generated = crate::skylut::wgsl_consts();
+        let names: Vec<&str> = generated
+            .lines()
+            .filter_map(|l| l.strip_prefix("const "))
+            .map(|l| l.split(':').next().unwrap())
+            .collect();
+        assert!(names.len() >= 10, "{names:?}");
+        for (label, src) in [("globe.wgsl", super::globe_wgsl(crate::bench::Ablate::Nothing)), ("atmosphere.wgsl", super::atmosphere_wgsl())] {
+            for name in &names {
+                assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{label}: {name}");
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------- atmosphere
@@ -149,6 +169,11 @@ const SHELL_RADIUS: f32 = 1.06;
 pub struct AtmosphereMaterial {
     #[uniform(0)]
     pub data: AtmosphereUniform,
+    /// The sky and multiple-scattering table (`skylut.rs`), bound at the
+    /// same slots as `GlobeMaterial` so `air.wgsl` shares one lookup.
+    #[texture(11, dimension = "3d")]
+    #[sampler(12)]
+    pub sky: Handle<Image>,
 }
 
 impl Material for AtmosphereMaterial {
@@ -197,6 +222,7 @@ pub fn spawn_atmosphere(
             params: Vec4::new(1.0, 5.0, 0.7, 0.0),
             sun: Vec4::new(1.0, 1.0, 1.0, 0.0),
         },
+        sky: crate::skylut::SKY_TABLE,
     });
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(5).expect("icosphere"))),
