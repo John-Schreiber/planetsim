@@ -1,20 +1,70 @@
 // Globe vertices from per-cell data on the GPU.
 //
-// The render mesh is static: each vertex carries only its direction on the
-// unit sphere, the three simulation cells it lies among and their weights.
-// Everything that changes lives per cell in one storage buffer holding up
-// to five keyframes (see app/src/prep.rs, `pack_cells`, for the record
-// layout, and app/src/smooth.rs for the keyframes). Each vertex gathers its
-// three cells in the four keyframes being blended, mixes them with the
-// minimum-jerk weights, and places itself at the current relief scale, so
-// the CPU uploads data once per keyframe and a few numbers per frame.
+// Two geometry paths share this vertex shader and emit the exact same
+// `VertexOutput` for `globe.wgsl`:
+//
+// - **CDLOD globe tiles (`@if(GLOBE_TILES)`):** one shared 33×33 grid mesh
+//   instanced per visible cube-sphere leaf tile (`tiles.rs`). Each vertex
+//   computes its continuous distance+limb morph, projects to the unit sphere
+//   via the tangent cube projection, bilinearly reads its domain-warped cell
+//   indices and barycentric weights from `cell_lookup`, and gathers keyframes
+//   from `cell_data`.
+// - **Static refined / near-field / patch-overlay meshes (`@if(!GLOBE_TILES)`):**
+//   each vertex carries its unit-sphere direction, three simulation cells and
+//   weights, and flat-map longitude shift directly as vertex attributes.
 
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 // Shared constants, structs (`Globe`, `VertexOutput`), and `@group(3)`
-// material bindings (app/src/shader_defs.rs + shore.rs), put in here.
+// material bindings (app/src/shader_defs.rs + shore.rs + tiles.rs), put in here.
 // @globe-vertex-header
+
+// ------------------------------------------------------------ CDLOD tiles
+
+@if(GLOBE_TILES)
+struct TileGpu {
+    // xy: tile origin (u0, v0) in [0, 1]², z: span size, w: face index 0..5.
+    rect: vec4<f32>,
+    // x: morph_start, y: morph_end, z: limb_min, w: limb_ndotv_width.
+    morph: vec4<f32>,
+};
+
+@if(GLOBE_TILES)
+@group(3) @binding(15) var cell_lookup: texture_2d_array<u32>;
+@if(GLOBE_TILES)
+@group(3) @binding(16) var<storage, read> tile_data: array<TileGpu>;
+
+// Tangent (equiangular) cube-face projection matching `tiles::cube_to_sphere`.
+// Right-handed bases (right × up == normal) in Bevy axes (Y up).
+@if(GLOBE_TILES)
+fn cube_to_sphere(face: u32, uv01: vec2<f32>) -> vec3<f32> {
+    let s = tan((uv01.x * 2.0 - 1.0) * TILE_FRAC_PI_4);
+    let t = tan((uv01.y * 2.0 - 1.0) * TILE_FRAC_PI_4);
+    var p: vec3<f32>;
+    if (face == 0u) {
+        p = vec3<f32>(1.0, t, -s);
+    } else if (face == 1u) {
+        p = vec3<f32>(-1.0, t, s);
+    } else if (face == 2u) {
+        p = vec3<f32>(s, 1.0, -t);
+    } else if (face == 3u) {
+        p = vec3<f32>(s, -1.0, t);
+    } else if (face == 4u) {
+        p = vec3<f32>(s, t, 1.0);
+    } else {
+        p = vec3<f32>(-s, t, -1.0);
+    }
+    return normalize(p);
+}
+
+@if(GLOBE_TILES)
+fn unpack_lookup_weights(t: vec4<u32>) -> vec3<f32> {
+    let w01 = unpack2x16unorm(t.w);
+    return vec3<f32>(w01.x, w01.y, max(1.0 - w01.x - w01.y, 0.0));
+}
+
+// ---------------------------------------------------------- patch overlay
 
 // The focus patch drawn as part of the near field (patchview.rs, overlay):
 // per patch mesh node, x the near field's detail at the cut (m), y what the
@@ -121,6 +171,8 @@ fn ground_at(uv: vec2<f32>, lod: f32) -> PatchGround {
     return ground_mix(ground_of(patch_ground_prev, uv, lod), now, g.near.y);
 }
 
+// ------------------------------------------------------------------ coast
+
 // The close-up coast (app/src/shore.rs, which has the same functions in
 // Rust): the coast height `s` (m, signed) is the cells' code as metres plus
 // the globe's coast noise, so its zero line is the coast the globe paints.
@@ -164,12 +216,85 @@ fn coast_code(f: f32, s: f32) -> f32 {
     return 0.5 + 0.5 * clamp(fl / 6000.0, -1.0, 1.0);
 }
 
+// ------------------------------------------------------------ cell gather
+
+struct CellSample {
+    land: f32,
+    code: f32,
+    grad: vec3<f32>,
+    rgb: vec3<f32>,
+    glow: f32,
+    coast: vec4<f32>,
+    life: vec4<f32>,
+    climate: vec4<f32>,
+    ground_a: vec4<f32>,
+    ground_b: vec4<f32>,
+    ground_c: vec4<f32>,
+    ground_d: vec4<f32>,
+    fire: f32,
+    amp: f32,
+};
+
+fn accum_tri(cells: vec3<u32>, weights: vec3<f32>, scale: f32, acc: ptr<function, CellSample>) {
+    if (scale <= 0.0) {
+        return;
+    }
+    let n = g.cells.x;
+    for (var c = 0u; c < 3u; c = c + 1u) {
+        let cell = cells[c];
+        let wc = weights[c] * scale;
+        if (wc == 0.0) {
+            continue;
+        }
+        for (var s = 0u; s < 4u; s = s + 1u) {
+            let w = wc * g.weights[s];
+            if (w == 0.0) {
+                continue;
+            }
+            let base = (g.slots[s] * n + cell) * CELL_WORDS;
+            let e = bitcast<f32>(cell_data[base]);
+            (*acc).land += w * max(e, 0.0);
+            (*acc).code += w * (0.5 + 0.5 * clamp(e / 6000.0, -1.0, 1.0));
+            (*acc).grad += w * vec3<f32>(
+                bitcast<f32>(cell_data[base + 1u]),
+                bitcast<f32>(cell_data[base + 2u]),
+                bitcast<f32>(cell_data[base + 3u]),
+            );
+            let rg = unpack2x16unorm(cell_data[base + 4u]);
+            let b_glow = unpack2x16unorm(cell_data[base + 5u]);
+            (*acc).rgb += w * vec3<f32>(rg, b_glow.x);
+            (*acc).glow += w * b_glow.y;
+            (*acc).coast += w * unpack4x8unorm(cell_data[base + 6u]);
+            (*acc).life += w * unpack4x8unorm(cell_data[base + 7u]);
+            (*acc).climate += w * unpack4x8unorm(cell_data[base + 8u]);
+            (*acc).ground_a += w * unpack4x8unorm(cell_data[base + 9u]);
+            (*acc).ground_b += w * unpack4x8unorm(cell_data[base + 10u]);
+            (*acc).ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
+            (*acc).ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
+            let w13 = cell_data[base + 13u];
+            (*acc).fire += w * unpack4x8unorm(w13).x;
+            // Only close up (the globe paints its coast per pixel).
+            @if(NEAR_FIELD) {
+                (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            }
+            @if(PATCH_OVERLAY) {
+                (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            }
+        }
+    }
+}
+
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
+    // Under GLOBE_TILES: (gx, gy, 0) integer tile grid coordinates 0..=TILE_QUADS.
+    // Otherwise: unit direction on the sphere (Bevy axes).
     @location(0) dir: vec3<f32>,
+    @if(!GLOBE_TILES)
     @location(1) cells: vec3<u32>,
+    @if(!GLOBE_TILES)
     @location(2) cell_weights: vec3<f32>,
     // Longitude shift on the flat map for triangles split at the date line.
+    @if(!GLOBE_TILES)
     @location(3) lon_shift: f32,
     // Near-field terrain only (nearfield.rs): fractal detail below the
     // cells, x height m, yz slope east and north in metres per radian.
@@ -190,60 +315,90 @@ struct Vertex {
 
 @vertex
 fn vertex(v: Vertex) -> VertexOutput {
-    var land = 0.0;       // height above sea, m (zero at sea)
-    var code = 0.0;       // height code: 0.5 at the coast, 0 / 1 at ∓6 km
-    var grad = vec3<f32>(0.0);
-    var rgb = vec3<f32>(0.0);
-    var glow = 0.0;
-    var coast = vec4<f32>(0.0);
-    var life = vec4<f32>(0.0);
-    var climate = vec4<f32>(0.0);
-    var ground_a = vec4<f32>(0.0);
-    var ground_b = vec4<f32>(0.0);
-    var ground_c = vec4<f32>(0.0);
-    var ground_d = vec4<f32>(0.0);
-    var fire = 0.0;
-    // The coast noise's amplitude (word 13's top 16 bits).
-    var amp = 0.0;
-    let n = g.cells.x;
-    for (var c = 0u; c < 3u; c = c + 1u) {
-        let cell = v.cells[c];
-        let wc = v.cell_weights[c];
-        for (var s = 0u; s < 4u; s = s + 1u) {
-            let w = wc * g.weights[s];
-            if (w == 0.0) {
-                continue;
-            }
-            let base = (g.slots[s] * n + cell) * CELL_WORDS;
-            let e = bitcast<f32>(cell_data[base]);
-            land += w * max(e, 0.0);
-            code += w * (0.5 + 0.5 * clamp(e / 6000.0, -1.0, 1.0));
-            grad += w * vec3<f32>(
-                bitcast<f32>(cell_data[base + 1u]),
-                bitcast<f32>(cell_data[base + 2u]),
-                bitcast<f32>(cell_data[base + 3u]),
-            );
-            let rg = unpack2x16unorm(cell_data[base + 4u]);
-            let b_glow = unpack2x16unorm(cell_data[base + 5u]);
-            rgb += w * vec3<f32>(rg, b_glow.x);
-            glow += w * b_glow.y;
-            coast += w * unpack4x8unorm(cell_data[base + 6u]);
-            life += w * unpack4x8unorm(cell_data[base + 7u]);
-            climate += w * unpack4x8unorm(cell_data[base + 8u]);
-            ground_a += w * unpack4x8unorm(cell_data[base + 9u]);
-            ground_b += w * unpack4x8unorm(cell_data[base + 10u]);
-            ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
-            ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
-            let w13 = cell_data[base + 13u];
-            fire += w * unpack4x8unorm(w13).x;
-            // Only close up (the globe paints its coast per pixel).
-            @if(NEAR_FIELD) {
-                amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
-            }
-            @if(PATCH_OVERLAY) {
-                amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+    var acc = CellSample(
+        0.0,
+        0.0,
+        vec3<f32>(0.0),
+        vec3<f32>(0.0),
+        0.0,
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        0.0,
+        0.0,
+    );
+    var up = vec3<f32>(0.0, 1.0, 0.0);
+
+    @if(GLOBE_TILES) {
+        let tile_idx = mesh_functions::get_tag(v.instance_index);
+        let tile = tile_data[tile_idx];
+        let grid = v.dir.xy;
+        let step = tile.rect.z / f32(TILE_QUADS);
+        let uv0 = tile.rect.xy + grid * step;
+        let face = u32(tile.rect.w + 0.5);
+        let up0 = cube_to_sphere(face, uv0);
+
+        // Continuous distance+limb morph over the outer 30% of each LOD range.
+        let to_cam = g.camera.xyz - up0;
+        let dist = length(to_cam);
+        let abs_ndotv = abs(dot(up0, to_cam / max(dist, 1e-6)));
+        let limb_t = smoothstep(0.0, tile.morph.w, abs_ndotv);
+        let d_eff = dist * mix(tile.morph.z, 1.0, limb_t);
+        let morph = clamp((d_eff - tile.morph.x) / max(tile.morph.y - tile.morph.x, 1e-6), 0.0, 1.0);
+
+        let gx = u32(grid.x + 0.5);
+        let gy = u32(grid.y + 0.5);
+        var dx = -f32(gx & 1u);
+        let dy = -f32(gy & 1u);
+        // On the 4 reversed cube-face seams, flip u collapse so adjacent faces
+        // morph boundary odd vertices to the exact same 3D point for all morph.
+        if ((gx & 1u) == 1u && (gy & 1u) == 0u) {
+            let at_bottom = uv0.y <= 1e-6 && (face == 0u || face == 5u);
+            let at_top = uv0.y >= 1.0 - 1e-6 && (face == 1u || face == 5u);
+            if (at_bottom || at_top) {
+                dx = 1.0;
             }
         }
+        let uv = clamp(uv0 + vec2<f32>(dx, dy) * (morph * step), vec2<f32>(0.0), vec2<f32>(1.0));
+        up = cube_to_sphere(face, uv);
+
+        // Bilinear lookup from the 6-layer node-centered cell lookup texture.
+        let dim = vec2<i32>(textureDimensions(cell_lookup));
+        let p = uv * vec2<f32>(dim - 1);
+        let i0 = vec2<i32>(floor(p));
+        let f = p - floor(p);
+        let i1 = min(i0 + 1, dim - 1);
+        let layer = i32(face);
+        let t00 = textureLoad(cell_lookup, i0, layer, 0);
+        let t10 = textureLoad(cell_lookup, vec2<i32>(i1.x, i0.y), layer, 0);
+        let t01 = textureLoad(cell_lookup, vec2<i32>(i0.x, i1.y), layer, 0);
+        let t11 = textureLoad(cell_lookup, i1, layer, 0);
+        let w00 = (1.0 - f.x) * (1.0 - f.y);
+        let w10 = f.x * (1.0 - f.y);
+        let w01 = (1.0 - f.x) * f.y;
+        let w11 = f.x * f.y;
+        let same = all(t00.xyz == t10.xyz) && all(t00.xyz == t01.xyz) && all(t00.xyz == t11.xyz);
+        if (same) {
+            let bw = unpack_lookup_weights(t00) * w00
+                + unpack_lookup_weights(t10) * w10
+                + unpack_lookup_weights(t01) * w01
+                + unpack_lookup_weights(t11) * w11;
+            accum_tri(t00.xyz, bw, 1.0, &acc);
+        } else {
+            accum_tri(t00.xyz, unpack_lookup_weights(t00), w00, &acc);
+            accum_tri(t10.xyz, unpack_lookup_weights(t10), w10, &acc);
+            accum_tri(t01.xyz, unpack_lookup_weights(t01), w01, &acc);
+            accum_tri(t11.xyz, unpack_lookup_weights(t11), w11, &acc);
+        }
+    }
+
+    @if(!GLOBE_TILES) {
+        up = normalize(v.dir);
+        accum_tri(v.cells, v.cell_weights, 1.0, &acc);
     }
 
     // Down to sea level at the coast: `land` blends the cells' heights
@@ -253,11 +408,18 @@ fn vertex(v: Vertex) -> VertexOutput {
     // the fragment shader's coastline uses) falls to sea level over its
     // last 300 m. The near field and the patch ease on the coast height
     // instead (`coast_base`), which also has the coast noise.
-    let floored = land;
-    land *= smoothstep(0.5, 0.5 + 0.5 * COAST_EASE_M / 6000.0, code);
+    let floored = acc.land;
+    var land = acc.land * smoothstep(0.5, 0.5 + 0.5 * COAST_EASE_M / 6000.0, acc.code);
     // The height code the fragment shader draws by: the cells' here, the
     // close-up surface's on the near field and the patch.
-    var shown_code = code;
+    var shown_code = acc.code;
+    var grad = acc.grad;
+    var rgb = acc.rgb;
+    var life = acc.life;
+    var ground_a = acc.ground_a;
+    var ground_b = acc.ground_b;
+    var ground_c = acc.ground_c;
+    var ground_d = acc.ground_d;
 
     // Sub-cell detail (near field, patch) at its share of the relief scale
     // (detail.w; camera.rs `detail_share`): the cells' heights carry the
@@ -266,11 +428,11 @@ fn vertex(v: Vertex) -> VertexOutput {
     // Near-field terrain: the fractal detail on land, eased in from the
     // coast so the shore stays where the cells put it.
     @if(NEAR_FIELD) {
-        let up0 = normalize(v.dir);
+        let up0 = up;
         let e0 = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up0) + vec3<f32>(1e-5, 0.0, 0.0));
         let n0 = cross(up0, e0);
         let det = mix(v.detail_from, v.detail, g.near.y);
-        let s = coast_height(code, amp, det.w);
+        let s = coast_height(acc.code, acc.amp, det.w);
         let on = coast_gate(s);
         let f = coast_base(floored, s) + det.x * on * fine;
         land = coast_draw(f, s);
@@ -289,7 +451,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         let at_rim = log2(max(g.near.x / node, 1.0));
         let lod = mix(at_rim - 1.0, at_rim, smoothstep(0.6, OVERLAY_INNER, rim));
         let r = relief_at(v.uv, lod);
-        let s = coast_height(code, amp, v.coast_noise);
+        let s = coast_height(acc.code, acc.amp, v.coast_noise);
         let on_land = coast_gate(s);
         // The near field's detail faded at the coast, and the patch's own
         // change, over the live cells (`shore`).
@@ -320,37 +482,39 @@ fn vertex(v: Vertex) -> VertexOutput {
     }
 
     let k = g.relief.x;
-    // On the map, relief can be switched off (relief.z: 1 raised … 0 flat).
-    let k_map = k * g.relief.z;
-    let up = normalize(v.dir);
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
     var out: VertexOutput;
-    // On the flat map: x longitude (plus this vertex's date-line shift and
-    // this copy's offset), y latitude, relief standing up out of the plane.
-    let lon = atan2(-up.z, up.x);
-    let lat = asin(clamp(up.y, -1.0, 1.0));
-    let x = lon + v.lon_shift + g.relief.w;
-    let on_sphere = up * (1.0 + k * land);
-    let on_map = vec3<f32>(x, lat, k_map * land);
-    let local = mix(on_sphere, on_map, g.relief.y);
+    var local = up * (1.0 + k * land);
+    var k_n = k;
+    @if(!GLOBE_TILES) {
+        // On the map, relief can be switched off (relief.z: 1 raised … 0 flat).
+        let k_map = k * g.relief.z;
+        // On the flat map: x longitude (plus this vertex's date-line shift and
+        // this copy's offset), y latitude, relief standing up out of the plane.
+        let lon = atan2(-up.z, up.x);
+        let lat = asin(clamp(up.y, -1.0, 1.0));
+        let x = lon + v.lon_shift + g.relief.w;
+        let on_map = vec3<f32>(x, lat, k_map * land);
+        local = mix(local, on_map, g.relief.y);
+        k_n = mix(k, k_map, g.relief.y);
+    }
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(local, 1.0));
     out.sphere_up = up;
     out.position = position_world_to_clip(out.world_position.xyz);
     // Tilt the radial normal by the height gradient at this relief scale.
     let along = grad - up * dot(grad, up);
-    let k_n = mix(k, k_map, g.relief.y);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(up - k_n * along), v.instance_index);
     out.color = vec4<f32>(rgb, shown_code);
-    out.coast_a = coast.xy;
+    out.coast_a = acc.coast.xy;
     // Ice-coast weight minus volcanic glow: the fragment shader reads
     // positive as ice, negative as glow.
-    out.coast_b = vec2<f32>(coast.z, max(coast.w, 0.0) - clamp(glow, 0.0, 1.0));
+    out.coast_b = vec2<f32>(acc.coast.z, max(acc.coast.w, 0.0) - clamp(acc.glow, 0.0, 1.0));
     out.life = clamp(life, vec4<f32>(0.0), vec4<f32>(1.0));
-    out.climate = climate;
+    out.climate = acc.climate;
     out.ground_a = ground_a;
     out.ground_b = ground_b;
     out.ground_c = ground_c;
     out.ground_d = ground_d;
-    out.fire = fire;
+    out.fire = acc.fire;
     return out;
 }

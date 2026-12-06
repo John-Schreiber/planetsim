@@ -38,6 +38,9 @@ pub(crate) struct AppConfig {
     pub(crate) bench_views: Option<Vec<String>>,
     /// `PLANETSIM_NO_NEAR`: disable near-field terrain mesh.
     pub(crate) no_near: bool,
+    /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
+    /// CDLOD globe tiles (A/B comparison escape hatch).
+    pub(crate) legacy_globe: bool,
     /// `PLANETSIM_CREDITS`: optional starting credits override.
     pub(crate) credits: Option<f64>,
     /// `PLANETSIM_COMPANION`: optional HTTP companion server port (`"1"` → 7373).
@@ -96,6 +99,7 @@ impl AppConfig {
             bench: get("PLANETSIM_BENCH"),
             bench_views,
             no_near: get("PLANETSIM_NO_NEAR").is_some(),
+            legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
             credits,
             companion_port,
             no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),
@@ -163,6 +167,7 @@ mod tests {
             "PLANETSIM_BENCH" => Some("baseline".into()),
             "PLANETSIM_BENCH_VIEWS" => Some("globe, land-38km ".into()),
             "PLANETSIM_NO_NEAR" => Some("1".into()),
+            "PLANETSIM_LEGACY_GLOBE" => Some("1".into()),
             "PLANETSIM_CREDITS" => Some("250.5".into()),
             "PLANETSIM_COMPANION" => Some("8080".into()),
             "PLANETSIM_NO_AUDIO" => Some("1".into()),
@@ -185,6 +190,7 @@ mod tests {
         assert_eq!(cfg.bench_label(), "baseline");
         assert_eq!(cfg.bench_views.as_deref(), Some(&["globe".to_string(), "land-38km".to_string()][..]));
         assert!(cfg.no_near);
+        assert!(cfg.legacy_globe);
         assert_eq!(cfg.credits, Some(250.5));
         assert_eq!(cfg.companion_port, Some(8080));
         assert!(cfg.no_audio);
@@ -209,6 +215,7 @@ mod tests {
         assert!(!cfg.is_demo());
         assert!(!cfg.is_bench());
         assert!(!cfg.no_near);
+        assert!(!cfg.legacy_globe);
         assert_eq!(cfg.credits, None);
         assert_eq!(cfg.companion_port, None);
     }

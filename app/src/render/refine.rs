@@ -80,24 +80,36 @@ const WARP_CELLS: f64 = 1.6;
 /// Wavelength of the warp's largest octave, in cell spacings.
 const WARP_WAVELENGTH_CELLS: f64 = 3.0;
 
+/// Fixed noise generators for the cell-edge domain warp (shared between
+/// `refine.rs` and the CDLOD cube-map lookup bake in `tiles.rs`).
+pub(crate) fn warp_noises() -> [Noise; 3] {
+    [Noise::new(0x51a7), Noise::new(0x9e37), Noise::new(0x2c6b)]
+}
+
+/// Displace a unit direction `d` (simulation axes) tangentially by the fractal
+/// cell-edge warp for a mesh with mean cell spacing `spacing` (radians).
+pub(crate) fn warp_dir(d: [f64; 3], spacing: f64, noise: &[Noise; 3]) -> [f64; 3] {
+    let freq = 1.0 / (WARP_WAVELENGTH_CELLS * spacing);
+    let amp = WARP_CELLS * spacing;
+    let q = d.map(|c| c * freq);
+    let v: [f64; 3] = std::array::from_fn(|k| noise[k].fbm(q, 4));
+    // Tangential part only, and never more than a cell.
+    let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+    let mut t = [0, 1, 2].map(|k| (v[k] - along * d[k]) * amp);
+    let len = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+    if len > spacing {
+        t = t.map(|c| c * spacing / len);
+    }
+    normalize([d[0] + t[0], d[1] + t[1], d[2] + t[2]])
+}
+
 /// Move each render vertex's sample point by a fractal vector field and
 /// re-locate it on the simulation mesh.
 fn warp_sources(mesh: &Mesh, dir: &[[f64; 3]], source: &mut [([u32; 3], [f32; 3])]) {
     let spacing = mesh.mean_spacing();
-    let freq = 1.0 / (WARP_WAVELENGTH_CELLS * spacing);
-    let amp = WARP_CELLS * spacing;
-    let noise = [Noise::new(0x51a7), Noise::new(0x9e37), Noise::new(0x2c6b)];
+    let noise = warp_noises();
     source.par_iter_mut().zip(dir).for_each(|(src, &d)| {
-        let q = d.map(|c| c * freq);
-        let v: [f64; 3] = std::array::from_fn(|k| noise[k].fbm(q, 4));
-        // Tangential part only, and never more than a cell.
-        let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
-        let mut t = [0, 1, 2].map(|k| (v[k] - along * d[k]) * amp);
-        let len = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
-        if len > spacing {
-            t = t.map(|c| c * spacing / len);
-        }
-        let p = normalize([d[0] + t[0], d[1] + t[1], d[2] + t[2]]);
+        let p = warp_dir(d, spacing, &noise);
         let hint = src.0[(0..3).max_by(|&a, &b| src.1[a].total_cmp(&src.1[b])).unwrap_or(0)];
         if let (_, Some((tri, w))) = mesh.locate(p, hint) {
             *src = (tri, w.map(|x| x as f32));

@@ -166,6 +166,7 @@ type Drawn<'w, 's> = Query<
         Has<crate::render::nearfield::NearMesh>,
         Has<crate::render::patchview::OverlayMesh>,
         Has<MeshMaterial3d<crate::render::effects::GlobeMaterial>>,
+        Has<crate::render::tiles::TileMesh>,
     ),
 >;
 
@@ -527,7 +528,7 @@ fn triangles(drawn: &Drawn) -> [usize; 5] {
     let mut t = [0usize; 5];
     let Ok(counts) = MESH_TRIANGLES.lock() else { return t };
     let Some(counts) = counts.as_ref() else { return t };
-    for (m, vis, near, overlay, globe) in drawn {
+    for (m, vis, near, overlay, globe, tile) in drawn {
         if !vis.get() {
             continue;
         }
@@ -536,7 +537,7 @@ fn triangles(drawn: &Drawn) -> [usize; 5] {
             0
         } else if overlay {
             1
-        } else if globe {
+        } else if globe || tile {
             3
         } else {
             4
