@@ -116,7 +116,10 @@ pub struct ThemePlugin;
 impl bevy::app::Plugin for ThemePlugin {
     fn build(&self, _app: &mut bevy::app::App) {
         #[cfg(feature = "dev")]
-        _app.add_systems(bevy::app::Update, (hot_reload, hot_reload_palette));
+        {
+            use bevy::prelude::IntoScheduleConfigs;
+            _app.add_systems(bevy::app::Update, (hot_reload, hot_reload_palette).in_set(crate::AppSet::Ui));
+        }
     }
 }
 

@@ -54,7 +54,7 @@ impl Plugin for ScenarioMenuPlugin {
         app.insert_resource(Files::from_env())
             .add_systems(Startup, spawn.after(crate::ui::spawn_ui))
             .add_systems(PreUpdate, menu_keys.after(crate::ui::text_input::drive_text_inputs).after(crate::ui::menus::MenuClose))
-            .add_systems(Update, (show, fill_menu, update_form, update_confirm, hover_colours));
+            .add_systems(Update, (show, fill_menu, update_form, update_confirm, hover_colours).in_set(crate::AppSet::Ui));
     }
 }
 

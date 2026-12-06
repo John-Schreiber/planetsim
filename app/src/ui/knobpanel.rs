@@ -92,7 +92,7 @@ impl Plugin for KnobPanelPlugin {
             .init_resource::<Dragging>()
             .init_resource::<OpenGroups>()
             .add_systems(Startup, (fill, open_from_env).after(crate::ui::spawn_ui))
-            .add_systems(Update, ((handle_edit, show_values).chain(), hover, show_groups));
+            .add_systems(Update, ((handle_edit, show_values).chain(), hover, show_groups).in_set(crate::AppSet::Ui));
     }
 }
 

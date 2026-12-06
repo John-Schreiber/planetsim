@@ -45,7 +45,7 @@ const CRATER_RATIO: f32 = 15.0;
 const BRUSH_RATE_M_S: f64 = 1500.0;
 /// Impactor size for I and the impact/comet tools, km: Chicxulub-class, a
 /// mass extinction but not the end of complex life (50 km would be).
-const IMPACT_KM: f64 = 10.0;
+pub(crate) const IMPACT_KM: f64 = 10.0;
 /// Strength of a player's mantle plume.
 const PLUME_STRENGTH: f64 = 1.5;
 
@@ -203,9 +203,9 @@ pub(crate) struct Interact {
     effects: Vec<Effect>,
     queued: Vec<Queued>,
     /// Show the brush ring until this time (after resizing or brushing).
-    ring_until: f32,
+    pub(crate) ring_until: f32,
     /// +1 raising, −1 lowering, 0 idle (ring colour and pulse).
-    brushing: f32,
+    pub(crate) brushing: f32,
     /// Ring colour (`RING_*`).
     ring_kind: f32,
     /// Why the last action was refused, and until when to say so.
@@ -254,11 +254,11 @@ impl Interact {
         (around + (e * angle_rad.cos() + n * angle_rad.sin()) * r).normalize()
     }
 
-    fn brush_radians(&self) -> f64 {
+    pub(crate) fn brush_radians(&self) -> f64 {
         (self.brush_km / RADIUS_KM) as f64
     }
 
-    fn strike(&mut self, link: &Link, now: f32, dir: Vec3, diameter_km: f64, comet: bool, paid: bool) {
+    pub(crate) fn strike(&mut self, link: &Link, now: f32, dir: Vec3, diameter_km: f64, comet: bool, paid: bool) {
         // The sim digs the crater next step; the viewer shows it a playback
         // period later, so the bolide's fall roughly covers the delay.
         let _ = link.tx.send(Command::Strike(Some(to_sim(dir)), diameter_km, comet, paid));
@@ -267,7 +267,7 @@ impl Interact {
     }
 
     /// Ask the sim thread's rules VM for a salvo around `center`.
-    fn request_shower(&mut self, link: &Link, center: Vec3, free: bool) {
+    pub(crate) fn request_shower(&mut self, link: &Link, center: Vec3, free: bool) {
         let seed = self.next_seed();
         let _ = link.tx.send(Command::Shower {
             center: to_sim(center),
@@ -291,7 +291,7 @@ impl Interact {
         }
     }
 
-    fn plume(&mut self, link: &Link, now: f32, h: crate::input::pick::Hit) {
+    pub(crate) fn plume(&mut self, link: &Link, now: f32, h: crate::input::pick::Hit) {
         let _ = link.tx.send(Command::Plume(h.dir, PLUME_STRENGTH));
         self.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / RADIUS_KM, comet: false, kind: Kind::Plume });
     }
@@ -536,370 +536,6 @@ pub(crate) fn update_shader(
         m.data.impact_info = info;
         m.data.cursor = cursor;
         m.data.cursor_params = Vec4::new(ring, state.brushing, now, state.ring_kind);
-    }
-}
-
-/// `PLANETSIM_DEMO=1`: try every tool at the middle of the screen on a
-/// script and save screenshots to `out/demo-*.png`, so the effects can be
-/// checked without a mouse. The steps are (time s, what):
-const DEMO: &[(f32, &str)] = &[
-    (8.0, "impact"),
-    (8.4, "shot"),
-    (8.9, "shot"),
-    (9.3, "shot"),
-    (10.5, "shot"),
-    (14.0, "shot"),
-    (20.0, "raise"),
-    (21.0, "shot"),
-    (23.0, "shower"),
-    (24.5, "shot"),
-    (28.0, "plume"),
-    (30.0, "shot"),
-    (36.0, "shot"),
-    (37.0, "life"),
-    (39.0, "shot"),
-    (39.5, "cull"),
-    (42.0, "shot"),
-    (43.0, "pick"),
-    (44.0, "plant"),
-    (45.0, "shot"),
-    (52.0, "shot"),
-    (53.0, "inspect"),
-    (54.5, "shot"),
-    (55.0, "guide"),
-    (57.0, "shot"),
-    (57.05, "range"),
-    (57.4, "shot"),
-    (57.45, "species"),
-    (57.75, "search"),
-    (57.95, "shot"),
-    (58.0, "zoom"),
-    (62.0, "focus"),
-    (66.0, "shot"),
-    (78.0, "shot"),
-    (79.0, "clades"),
-    (92.0, "shot"),
-];
-
-/// `PLANETSIM_DEMO=ui`: the panels (status line, telemetry strip, knobs
-/// panel, forecast fans), with a place inspected.
-const UI_DEMO: &[(f32, &str)] = &[
-    (8.0, "inspect"),
-    (10.0, "shot"),
-    (10.1, "knobs"),
-    (10.2, "fans"),
-    (10.3, "small-knobs"),
-    (12.0, "shot"),
-];
-
-/// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.
-const FOCUS_DEMO: &[(f32, &str)] = &[
-    (5.0, "rugged"),
-    (6.0, "zoom"),
-    (7.5, "uninspect"),
-    (7.6, "bare"),
-    (8.6, "shot"),
-    (9.0, "focus"),
-    (14.0, "shot"),
-    (24.0, "shot"),
-    (25.0, "low"),
-    (30.0, "shot"),
-    (36.0, "shot"),
-];
-
-/// `PLANETSIM_DEMO=coast`: a steep shore (as `PLANETSIM_DEMO_SITE=coast`),
-/// patch and all, shot low over a minute while the land and sea move, to
-/// see the coast change (DESIGN 28, rough coasts).
-const COAST_DEMO: &[(f32, &str)] = &[
-    (5.0, "rugged"),
-    (5.5, "zoom"),
-    (5.6, "alt=0.03"),
-    (5.7, "look=-0.45"),
-    (5.8, "uninspect"),
-    (5.9, "bare"),
-    (9.0, "shot"),
-    (9.1, "alt=0.006"),
-    (12.0, "shot"),
-    (12.5, "focus"),
-    (18.0, "shot"),
-    (20.0, "alt=0.0045"),
-    (26.0, "shot"),
-    (34.0, "shot"),
-    (42.0, "shot"),
-    (50.0, "shot"),
-    (60.0, "shot"),
-];
-
-/// `PLANETSIM_DEMO=descend`: the most rugged land, shot at a ladder of
-/// camera heights (globe radii) on the way down, to compare the look
-/// through the close-up range.
-const DESCEND_DEMO: &[(f32, &str)] = &[
-    (5.0, "rugged"),
-    (5.1, "uninspect"),
-    (5.2, "bare"),
-    (5.25, "zoom"),
-    (5.3, "alt=0.04"),
-    (9.0, "shot"),
-    (9.1, "alt=0.02"),
-    (13.0, "shot"),
-    (13.1, "alt=0.012"),
-    (17.0, "shot"),
-    (24.0, "shot"),
-    (24.1, "alt=0.008"),
-    (28.0, "shot"),
-    (28.1, "alt=0.006"),
-    (32.0, "shot"),
-    (32.1, "alt=0.004"),
-    (36.0, "shot"),
-    (44.0, "shot"),
-];
-
-#[allow(clippy::too_many_arguments)]
-/// `PLANETSIM_DEMO=fire`: the most fire-prone land at midnight, from afar
-/// and closer.
-const FIRE_DEMO: &[(f32, &str)] = &[
-    (6.0, "bare"),
-    (6.1, "fire"),
-    (10.0, "shot"),
-    (11.0, "closer"),
-    (16.0, "shot"),
-    (17.0, "ignite"),
-    (19.0, "shot"),
-    (26.0, "shot"),
-];
-
-/// Note where fire is fiercest, only when the fire demo runs.
-pub(crate) fn note_fire(world: &sim::World, fire: &[f32], mailbox: &SimMailbox) {
-    if crate::util::config::AppConfig::get().demo_name() != Some("fire") {
-        return;
-    }
-    if let Some(i) = (0..fire.len()).max_by(|&a, &b| fire[a].total_cmp(&fire[b])) {
-        mailbox.set_fire_peak(world.mesh.pos[i]);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn demo(
-    mut commands: Commands,
-    time: Res<Time>,
-    link: Res<Link>,
-    mailbox: Res<SimMailbox>,
-    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    globe: Res<crate::render::globe::Globe>,
-    map: Res<crate::input::mapview::MapView>,
-    mut orbit: ResMut<crate::input::camera::Orbit>,
-    mut day: ResMut<crate::input::camera::DayNight>,
-    mut ui_state: ResMut<crate::ui::UiState>,
-    mut state: ResMut<Interact>,
-    mut step: Local<usize>,
-    mut shots: Local<u32>,
-    mut inspected: Local<Option<Vec3>>,
-) {
-    let cfg = crate::util::config::AppConfig::get();
-    if !cfg.is_demo() {
-        return;
-    }
-    let now = time.elapsed_secs();
-    let (Ok(window), Ok((cam, tf))) = (window.single(), camera.single()) else { return };
-    let Some(h) = crate::input::pick::screen_center(window, cam, tf, &globe, &map) else { return };
-    // Keep the brush ring up through the raise step.
-    let script = match cfg.demo_name() {
-        Some("focus") => FOCUS_DEMO,
-        Some("fire") => FIRE_DEMO,
-        Some("descend") => DESCEND_DEMO,
-        Some("coast") => COAST_DEMO,
-        Some("ui") => UI_DEMO,
-        _ => DEMO,
-    };
-    while let Some(&(at, what)) = script.get(*step) {
-        if now < at {
-            break;
-        }
-        *step += 1;
-        match what {
-            "impact" => state.strike(&link, now, h.bevy_dir, IMPACT_KM, false, false),
-            "raise" => {
-                state.ring_until = now + 2.0;
-                state.brushing = 1.0;
-                let _ = link.tx.send(Command::Reshape(h.dir, state.brush_km as f64 * 1000.0, 3000.0));
-            }
-            "shower" => state.request_shower(&link, h.bevy_dir, true),
-            "plume" => state.plume(&link, now, h),
-            "life" => {
-                let _ = link.tx.send(Command::Layer(sim::render::Layer::Life));
-            }
-            "cull" => {
-                let _ = link.tx.send(Command::Cull(h.dir, state.brush_radians() * 2.0, 0.95));
-            }
-            "inspect" => {
-                *inspected = Some(h.bevy_dir);
-                let _ = link.tx.send(Command::Inspect(Some(h.dir)));
-            }
-            "clades" => {
-                ui_state.tree = true;
-                let _ = link.tx.send(Command::ShowTree(true));
-                let _ = link.tx.send(Command::TreeClades(!cfg.demo_rows));
-            }
-            "zoom" => {
-                // Down near the ground, so the focus patch is worth seeing.
-                orbit.spin = false;
-                orbit.target_altitude = 0.006;
-                // Over the place inspected earlier (land, with life).
-                if let Some(d) = *inspected {
-                    orbit.pitch = d.y.clamp(-1.0, 1.0).asin();
-                    orbit.yaw = d.x.atan2(d.z);
-                }
-                // Lit from over the shoulder, whatever the hour there.
-                day.on = false;
-                let _ = link.tx.send(Command::Layer(sim::render::Layer::Terrain));
-                mailbox.clear_guide();
-            }
-            "rugged" => {
-                // The highest land: mountains, where detail shows best.
-                let t = &globe.topology;
-                let sea = globe.sea_level;
-                // PLANETSIM_DEMO_SITE=tropics: the highest land within 25°
-                // of the equator, mostly below the snow, to see rock colours.
-                let tropics = cfg.demo_site.as_deref() == Some("tropics");
-                let warm = |i: usize| !tropics || crate::to_bevy(t.pos[i]).normalize().y.abs() < 0.42;
-                // PLANETSIM_DEMO_SITE=coast: a low shore cell (land with sea
-                // beside it) under the highest land, to see the coast.
-                let coast = cfg.demo_site.as_deref() == Some("coast") || cfg.demo_name() == Some("coast");
-                let e = &globe.elevation;
-                let n = t.len().min(e.len());
-                let score = |i: usize| -> f32 {
-                    if !coast {
-                        return e[i];
-                    }
-                    let nb = t.neighbors(i);
-                    // A low shore (within 300 m of the sea), backed by hills.
-                    if e[i] > sea + 300.0 || !nb.iter().any(|&j| (j as usize) < n && e[j as usize] < sea) {
-                        return f32::MIN;
-                    }
-                    nb.iter().filter(|&&j| (j as usize) < n).map(|&j| e[j as usize]).fold(e[i], f32::max)
-                };
-                let best = (0..n).filter(|&i| e[i] > sea && warm(i)).max_by(|&a, &b| score(a).total_cmp(&score(b)));
-                if let Some(i) = best {
-                    *inspected = Some(crate::to_bevy(t.pos[i]).normalize());
-                }
-            }
-            "bare" => {
-                // No panels over the shot (they fill a small window).
-                ui_state.help = false;
-                commands.queue(|w: &mut World| {
-                    let mut q = w.query_filtered::<&mut Node, With<crate::ui::windows::Win>>();
-                    for mut n in q.iter_mut(w) {
-                        n.display = Display::None;
-                    }
-                });
-            }
-            "fire" => {
-                // Face the fiercest fire, with the sun behind the planet,
-                // and hold the hour still.
-                if let Some(p) = mailbox.fire_peak() {
-                    let d = crate::to_bevy(p).normalize();
-                    orbit.spin = false;
-                    orbit.pitch = d.y.clamp(-1.0, 1.0).asin();
-                    orbit.yaw = d.x.atan2(d.z);
-                    orbit.target_altitude = 0.8;
-                    day.on = true;
-                    day.season = 0.0;
-                    day.day_seconds = 1e9;
-                    day.hour_angle = (p[1].atan2(p[0]) as f32 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
-                }
-            }
-            "ignite" => {
-                // Beside the fiercest fire (on land, unlike the screen
-                // centre, which may be sea).
-                let at = mailbox.fire_peak().unwrap_or(h.dir);
-                let _ = link.tx.send(Command::Ignite(at, state.brush_radians() * 2.0));
-            }
-            "closer" => {
-                orbit.target_altitude = 0.15;
-            }
-            "uninspect" => {
-                let _ = link.tx.send(Command::Inspect(None));
-            }
-            _ if what.starts_with("look=") => {
-                orbit.look_pitch = what[5..].parse().unwrap_or(orbit.look_pitch);
-            }
-            _ if what.starts_with("alt=") => {
-                orbit.spin = false;
-                orbit.target_altitude = what[4..].parse().unwrap_or(orbit.target_altitude);
-            }
-            "low" => {
-                // As low as the camera goes, to see the patch's detail.
-                orbit.target_altitude = crate::input::camera::MIN_ALTITUDE;
-            }
-            "focus" => {
-                // Where the camera looks, as the real trigger does.
-                let _ = link.tx.send(Command::FocusPatch(Some(crate::render::patchview::Focus::at(h.dir, &globe))));
-            }
-            "knobs" => ui_state.knobs = true,
-            "small-knobs" => commands.queue(|w: &mut World| {
-                // As if the player dragged its grip: a short window that scrolls.
-                let mut q = w.query::<&mut crate::ui::windows::Win>();
-                for mut win in q.iter_mut(w) {
-                    if win.key == "knobs" {
-                        win.resize_to(Some(Vec2::new(460.0, 180.0)));
-                    }
-                }
-            }),
-            "fans" => commands.queue(|w: &mut World| w.resource_mut::<crate::ui::ForecastFans>().0 = true),
-            "species" => {
-                let _ = link.tx.send(Command::Page(sim_lore::encyclopedia::Topic::Species));
-            }
-            "range" => {
-                let lead = mailbox.inspected().and_then(|p| p.species.first().map(|s| s.0));
-                let _ = link.tx.send(Command::ShowRange(lead));
-            }
-            "search" => {
-                commands.queue(|w: &mut World| {
-                    let mut q = w.query_filtered::<&mut crate::ui::text_input::TextInput, With<crate::ui::search::SearchBox>>();
-                    if let Some(mut inp) = q.iter_mut(w).next() {
-                        inp.text = "rhiz".into();
-                        inp.focused = true;
-                        inp.changed = true;
-                    }
-                });
-            }
-            "guide" => {
-                let lead = mailbox.inspected().and_then(|p| p.species.first().map(|s| s.0));
-                if let Some(node) = lead {
-                    let _ = link.tx.send(Command::FieldGuide(node));
-                }
-            }
-            "pick" => {
-                let _ = link.tx.send(Command::Carry(h.dir, state.brush_radians()));
-            }
-            "plant" => {
-                // Somewhere else: a stretch east of the centre.
-                let there = Quat::from_rotation_y(1.0) * h.bevy_dir;
-                let _ = link.tx.send(Command::Carry(to_sim(there), state.brush_radians() * 2.0));
-            }
-            _ => {
-                if let Some(f) = crate::render::patchview::SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref()) {
-                    let c = crate::to_bevy(f.center).normalize();
-                    eprintln!(
-                        "demo: patch {:.1} Myr, {:.2}° from the screen centre, h {:.0}..{:.0} m, altitude {:.4}",
-                        f.myr,
-                        c.angle_between(h.bevy_dir).to_degrees(),
-                        f.surface.mesh_h.iter().cloned().fold(f32::MAX, f32::min),
-                        f.surface.mesh_h.iter().cloned().fold(f32::MIN, f32::max),
-                        orbit.altitude
-                    );
-                }
-                let path = crate::sim_bridge::simthread::repo_dir("out").join(format!("demo-{:02}-{:.1}s.png", *shots, now));
-                *shots += 1;
-                commands
-                    .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-                    .observe(bevy::render::view::screenshot::save_to_disk(path));
-            }
-        }
-    }
-    if *step >= script.len() && now > script[script.len() - 1].0 + 2.0 {
-        std::process::exit(0);
     }
 }
 

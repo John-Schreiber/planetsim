@@ -64,7 +64,8 @@ impl Plugin for DiagnosticsPlugin {
         if active() {
             app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
                 .add_systems(Startup, frame_diff::register_shader)
-                .add_systems(Update, (ablate_shaders, frame_diff::capture.after(run)));
+                .add_systems(Update, ablate_shaders.in_set(crate::AppSet::Render))
+                .add_systems(Update, frame_diff::capture.in_set(crate::AppSet::PostUi));
             if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
                 use bevy::core_pipeline::{Core3d, Core3dSystems};
                 render.add_systems(bevy::render::Render, count_triangles).add_systems(

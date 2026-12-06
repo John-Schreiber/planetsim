@@ -12,11 +12,11 @@ use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 
 use crate::input::camera::{DayNight, Orbit, shown_exaggeration};
-use crate::render::effects::AtmosphereShell;
+use crate::render::effects::{AtmosphereShell, GlobeMaterial};
 use crate::render::flow::FlowField;
-use crate::sim_bridge::prep::PrepLink;
 use crate::render::refine;
-use crate::{Exaggeration, ui};
+use crate::sim_bridge::prep::PrepLink;
+use crate::{Exaggeration, Sun, ui};
 
 #[derive(Resource)]
 pub(crate) struct Globe {
@@ -225,4 +225,79 @@ pub(crate) fn apply_frame(
         globe.terrain_colors = c;
     }
     latest.0 = Some(p.frame);
+}
+
+/// The simulation mesh and its render refinement, built at startup (the prep
+/// thread needs them too) and moved into [`Globe`] in [`setup`].
+#[derive(Resource)]
+pub(crate) struct RenderMesh(pub(crate) Option<(sim::mesh::Mesh, Arc<refine::Refined>)>);
+
+pub(crate) fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<GlobeMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut render_mesh: ResMut<RenderMesh>,
+) {
+    let (topology, refined) = render_mesh.0.take().expect("render mesh built in SimBridgePlugin");
+    let handle = meshes.add(static_mesh(&refined));
+    // Per-cell keyframes, filled in by the smoother (see smooth.rs).
+    let cells = buffers.add(ShaderBuffer::new(
+        vec![0u32; crate::sim_bridge::prep::CELL_WORDS],
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    ));
+    // The globe's mesh is swapped for a render-world-only one on every
+    // upload, so its bounds can't be recomputed; it's never off screen anyway.
+    use bevy::camera::visibility::NoFrustumCulling;
+
+    commands.spawn((
+        Mesh3d(handle.clone()),
+        MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), 0.0))),
+        Transform::default(),
+        NoFrustumCulling,
+    ));
+    // Copies one map-width east and west, shown only on the flat map, so it
+    // scrolls without an edge (see mapview.rs).
+    for offset in [std::f32::consts::TAU, -std::f32::consts::TAU] {
+        commands.spawn((
+            Mesh3d(handle.clone()),
+            MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), offset))),
+            Transform::default(),
+            NoFrustumCulling,
+            Visibility::Hidden,
+            crate::input::mapview::MapCopy,
+        ));
+    }
+    commands.insert_resource(Globe {
+        mesh: handle,
+        topology,
+        radius_m: 6.371e6,
+        elevation: Vec::new(),
+        sea_level: 0.0,
+        terrain_colors: Vec::new(),
+        shown_exaggeration: 0.0,
+        refined,
+        cells,
+        blend: Blend::default(),
+    });
+
+    // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).
+    // HDR so the volcanic glow can exceed white and bloom softly.
+    commands.spawn((
+        Camera3d::default(),
+        Msaa::Sample4,
+        bevy::camera::Hdr,
+        bevy::post_process::bloom::Bloom {
+            intensity: 0.25,
+            // Only light brighter than white blooms: lava, not the day side.
+            prefilter: bevy::post_process::bloom::BloomPrefilter { threshold: 1.0, threshold_softness: 0.3 },
+            ..bevy::post_process::bloom::Bloom::NATURAL
+        },
+        Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    commands.spawn((
+        Sun,
+        DirectionalLight { illuminance: 9000.0, ..default() },
+        Transform::from_xyz(1.0, 1.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
 }

@@ -7,19 +7,17 @@
 //!
 //!   cargo run --release -p app -- \[level\] \[seed\]
 //!
-//! Controls: every key is bound in `assets/controls.toml` (`keys.rs`),
+//! Controls: every key is bound in `assets/controls.toml` (`input/keys.rs`),
 //! which the help bar (H) shows. The mouse: left drag orbits (and looks
 //! around near the ground), middle drag looks around, the wheel zooms, a
 //! click without a drag inspects the place, right-click uses the tool
-//! (`interact.rs`). Nothing that discards the world is a single key
-//! (`scenarios.rs`).
+//! (`input/interact.rs`). Nothing that discards the world is a single key
+//! (`ui/scenarios.rs`).
 
-use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use sim::render::Layer;
 
 mod dev;
 mod input;
@@ -28,16 +26,19 @@ mod sim_bridge;
 mod ui;
 mod util;
 
-use dev::{bench, telemetry};
-use input::camera::{DayNight, HOME_ALTITUDE, HOME_PITCH, Orbit, advance_day, orbit_camera};
-use input::{camera, interact, keys, mapview, pick};
-use render::effects::{AtmosphereMaterial, GlobeMaterial};
-use render::flow::{FlowField, FlowMode};
-use render::globe::{Globe, PrepLinkRes, apply_frame, reshape_globe};
-use render::{effects, fauna, flow, globe, moon, nearfield, noisetex, patchview, refine, rivers, sky, skylut};
-use sim_bridge::simthread::{Command, KnobOp, Link, Start, run_sim};
-use sim_bridge::{mailbox, prep};
-use ui::{guide, hud, inspect, knobpanel, lore, menus, notices, scenarios, search, status, text_input, theme, windows};
+use dev::bench;
+use sim_bridge::simthread::Start;
+
+/// Ordered phases within each `Update` tick.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AppSet {
+    Input,
+    SimSync,
+    Camera,
+    Render,
+    Ui,
+    PostUi,
+}
 
 /// Vertical exaggeration of relief on the globe (adjustable with - and =).
 #[derive(Resource)]
@@ -84,9 +85,7 @@ Environment:
 fn parse_args() -> (Start, u32) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let fail = |msg: String| -> ! {
-        eprintln!("{msg}
-
-{USAGE}");
+        eprintln!("{msg}\n\n{USAGE}");
         std::process::exit(2)
     };
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help" | "/?" | "-?" | "help")) {
@@ -141,18 +140,6 @@ fn main() {
     let (start, level) = parse_args();
     let cfg = util::config::AppConfig::get();
 
-    // sim thread ─▶ prep thread ─▶ render thread, each hand-off a one-slot
-    // mailbox; rendering never waits on either (see prep.rs).
-    let (tx, rx) = mpsc::channel();
-    let frame = Arc::new(Mutex::new(None));
-    let out = frame.clone();
-    let mailbox = mailbox::SimMailbox::new();
-    let sim_mailbox = mailbox.clone();
-    thread::spawn(move || run_sim(start, rx, out, sim_mailbox));
-    let (topology, refined) = globe::render_mesh_for(level);
-    let prep_link = prep::spawn(topology.clone(), frame.clone());
-    patchview::spawn_thread();
-
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -177,309 +164,32 @@ fn main() {
             }),
             ..default()
         }))
-        .insert_resource(cfg.clone())
-        .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.04)))
-        .insert_resource(Link { tx })
-        .insert_resource(mailbox)
-        .insert_resource(PrepLinkRes(prep_link))
-        .insert_resource(RenderMesh(Some((topology, refined))))
-        .insert_resource(Orbit {
-            yaw: 0.0,
-            pitch: HOME_PITCH,
-            altitude: HOME_ALTITUDE,
-            target_altitude: HOME_ALTITUDE,
-            spin: true,
-            flying: None,
-            roll: 0.0,
-            heading: 0.0,
-            look_pitch: 0.0,
-        })
-        .insert_resource(Exaggeration(15.0))
-        .insert_resource(DayNight::default())
-        .init_resource::<mapview::MapView>()
-        .init_resource::<fauna::Fauna>()
-        .insert_resource(FrameCap::from_env())
-        .insert_resource(winit_settings())
-        .add_systems(Last, cap_frame_rate)
-        .add_systems(Startup, (effects::register_shaders, noisetex::register, skylut::register, setup, ui::spawn_ui, moon::spawn_moon, notices::spawn_notices))
-        .init_resource::<ui::Latest>()
-        .init_resource::<skylut::SkyTableState>()
-        .init_resource::<pick::CursorHit>()
-        .init_resource::<interact::Interact>()
-        .init_resource::<inspect::Inspecting>()
-        .init_resource::<lore::TreeLayout>()
-        .init_resource::<guide::Book>()
-        .init_resource::<guide::PageTime>()
-        .init_resource::<guide::RangeShown>()
-        .init_resource::<guide::Thumbs>()
-        .init_resource::<search::Search>()
-        .add_plugins(text_input::TextInputPlugin)
-        .add_systems(PreUpdate, search::search_shortcut.after(text_input::drive_text_inputs))
-        .add_systems(Update, (search::update_search, guide::update_stamp, guide::draw_range, guide::update_event_links))
-        .add_plugins(windows::WindowsPlugin)
-        .add_plugins(scenarios::ScenarioMenuPlugin)
-        .add_plugins(theme::ThemePlugin)
-        // GPU time per render pass (timestamp queries), for the bench only.
-        .add_plugins(bench::DiagnosticsPlugin)
-        .init_resource::<telemetry::Telemetry>()
-        .add_plugins(MaterialPlugin::<AtmosphereMaterial>::default())
-        .add_plugins(MaterialPlugin::<GlobeMaterial>::default())
-        .add_plugins(MaterialPlugin::<nearfield::NearMaterial>::default())
-        .add_plugins(MaterialPlugin::<patchview::OverlayMaterial>::default())
-        .init_resource::<nearfield::NearField>()
-        .add_plugins(sky::SkyPlugin)
-        .insert_resource(FlowField::default())
-        .add_plugins(menus::MenuBarPlugin)
-        .add_plugins(status::StatusPlugin)
-        .insert_resource(windows::layout().life_tab)
-        .add_systems(Update, (ui::life_tabs, ui::forecast_view))
-        .add_plugins(knobpanel::KnobPanelPlugin)
-        .add_systems(Startup, (effects::spawn_atmosphere, fauna::spawn_glyphs, flow::spawn_streaks))
-        .add_systems(Update, camera::camera_keys.before(orbit_camera))
-        .add_systems(Startup, (interact::spawn_tool_panel, inspect::spawn_inspect_panel, hud::spawn_hud, guide::spawn_card, lore::spawn_track).after(ui::spawn_ui))
-        .add_systems(
+        .configure_sets(
             Update,
             (
-                controls,
-                toggle_fullscreen,
-                advance_day,
-                mapview::update_map,
-                orbit_camera,
-                pick::update_cursor,
-                (interact::interact_controls, inspect::inspect_controls, interact::demo, bench::run).chain(),
-                apply_frame,
-                reshape_globe,
-                effects::update_atmosphere,
-                skylut::update.after(effects::update_atmosphere),
-                effects::update_globe_material,
-                (
-                    interact::update_shader,
-                    interact::draw_bolides,
-                    interact::update_tool_panel,
-                    guide::update_card,
-                    guide::hover_links,
-                    inspect::update_inspect_panel,
-                    inspect::draw_marker,
-                    rivers::draw_rivers,
-                    hud::update_legend,
-                    lore::update_track,
-                    lore::expand_track,
-                    lore::upload_tree,
-                    lore::tree_hover,
-                    hud::update_scale,
-                    hud::update_altimeter,
-                    patchview::focus_trigger,
-                    patchview::update_overlay,
-                    patchview::update_hole,
-                    nearfield::update_near,
-                )
-                    .chain(),
-                moon::update_moon,
-                flow::update_flow,
-                fauna::update_fauna,
-                ui::update_ui,
-                notices::update_notices,
-                telemetry::write_telemetry,
+                AppSet::Input,
+                AppSet::SimSync,
+                AppSet::Camera,
+                AppSet::Render,
+                AppSet::Ui,
+                AppSet::PostUi,
             )
                 .chain(),
         )
+        .insert_resource(cfg.clone())
+        .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.04)))
+        .insert_resource(FrameCap::from_env())
+        .insert_resource(winit_settings())
+        .add_systems(Last, cap_frame_rate)
+        .add_plugins((
+            sim_bridge::SimBridgePlugin { start, level },
+            input::InputPlugin,
+            render::RenderPlugin,
+            ui::UiPlugin,
+            dev::DevPlugin,
+        ))
         .run();
 }
-
-
-/// The simulation mesh and its render refinement, built in `main` (the prep
-/// thread needs them too) and moved into `Globe` at startup.
-#[derive(Resource)]
-struct RenderMesh(Option<(sim::mesh::Mesh, Arc<refine::Refined>)>);
-
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<GlobeMaterial>>,
-    mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
-    mut render_mesh: ResMut<RenderMesh>,
-) {
-    let (topology, refined) = render_mesh.0.take().expect("render mesh built in main");
-    let handle = meshes.add(globe::static_mesh(&refined));
-    // Per-cell keyframes, filled in by the smoother (see smooth.rs).
-    let cells = buffers.add(bevy::render::storage::ShaderBuffer::new(
-        vec![0u32; crate::sim_bridge::prep::CELL_WORDS],
-        bevy::asset::RenderAssetUsages::RENDER_WORLD,
-    ));
-    // The globe's mesh is swapped for a render-world-only one on every
-    // upload, so its bounds can't be recomputed; it's never off screen anyway.
-    use bevy::camera::visibility::NoFrustumCulling;
-
-    commands.spawn((
-        Mesh3d(handle.clone()),
-        MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), 0.0))),
-        Transform::default(),
-        NoFrustumCulling,
-    ));
-    // Copies one map-width east and west, shown only on the flat map, so it
-    // scrolls without an edge (see mapview.rs).
-    for offset in [std::f32::consts::TAU, -std::f32::consts::TAU] {
-        commands.spawn((
-            Mesh3d(handle.clone()),
-            MeshMaterial3d(materials.add(GlobeMaterial::new(cells.clone(), offset))),
-            Transform::default(),
-            NoFrustumCulling,
-            Visibility::Hidden,
-            mapview::MapCopy,
-        ));
-    }
-    commands.insert_resource(Globe {
-        mesh: handle,
-        topology,
-        radius_m: 6.371e6,
-        elevation: Vec::new(),
-        sea_level: 0.0,
-        terrain_colors: Vec::new(),
-        shown_exaggeration: 0.0,
-        refined,
-        cells,
-        blend: globe::Blend::default(),
-    });
-
-    // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).
-    // HDR so the volcanic glow can exceed white and bloom softly.
-    commands.spawn((
-        Camera3d::default(),
-        Msaa::Sample4,
-        bevy::camera::Hdr,
-        bevy::post_process::bloom::Bloom {
-            intensity: 0.25,
-            // Only light brighter than white blooms: lava, not the day side.
-            prefilter: bevy::post_process::bloom::BloomPrefilter { threshold: 1.0, threshold_softness: 0.3 },
-            ..bevy::post_process::bloom::Bloom::NATURAL
-        },
-        Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    commands.spawn((
-        Sun,
-        DirectionalLight { illuminance: 9000.0, ..default() },
-        Transform::from_xyz(1.0, 1.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-
-}
-
-/// F11: borderless fullscreen on the window's current screen, or back to
-/// a window.
-fn toggle_fullscreen(keys: Res<ButtonInput<KeyCode>>, mut window: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
-    if !keys::just(keys::Action::Fullscreen, &keys) {
-        return;
-    }
-    if let Ok(mut w) = window.single_mut() {
-        w.mode = match w.mode {
-            bevy::window::WindowMode::Windowed => bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current),
-            _ => bevy::window::WindowMode::Windowed,
-        };
-    }
-}
-
-fn controls(
-    keys: Res<ButtonInput<KeyCode>>,
-    link: Res<Link>,
-    mut orbit: ResMut<Orbit>,
-    mut exaggeration: ResMut<Exaggeration>,
-    mut flow: ResMut<FlowField>,
-    mut day: ResMut<DayNight>,
-    mut ui_state: ResMut<ui::UiState>,
-    mut tree_clades: Local<bool>,
-) {
-    // D: day/night with a real sun, or light from over the shoulder.
-    use keys::{Action as A, just};
-    if just(A::DayNight, &keys) {
-        day.on = !day.on;
-    }
-    // A pinned window stays shown on its key (windows::keeps_shown).
-    let keep = |a: A, shown: bool| shown && windows::keeps_shown(a);
-    if just(A::Help, &keys) && !keep(A::Help, ui_state.help) {
-        ui_state.help = !ui_state.help;
-    }
-    // Quick save (Shift: a new named save). Opening, quick load and the
-    // scenario menu are in scenarios.rs.
-    if just(A::QuickSave, &keys) {
-        let _ = link.tx.send(Command::Save(keys::shift(&keys)));
-    }
-    if just(A::KnobsPanel, &keys) && !keep(A::KnobsPanel, ui_state.knobs) {
-        ui_state.knobs = !ui_state.knobs;
-    }
-    // Tab: tree of life off → lineage rows → clade bands → off (pinned:
-    // rows ↔ clades, never off). Shift+Tab (and its ×) closes it.
-    if just(A::Tree, &keys) {
-        let (tree, clades) = match (ui_state.tree, *tree_clades) {
-            (true, _) if keys::shift(&keys) => (false, false),
-            (false, _) => (true, false),
-            (true, false) => (true, true),
-            (true, true) if keep(A::Tree, true) => (true, false),
-            (true, true) => (false, false),
-        };
-        ui_state.tree = tree;
-        *tree_clades = clades;
-        let _ = link.tx.send(Command::ShowTree(tree));
-        let _ = link.tx.send(Command::TreeClades(clades));
-    }
-    // F: flow particles off → wind → ocean currents.
-    if just(A::Flow, &keys) {
-        flow.mode = match flow.mode {
-            FlowMode::Off => FlowMode::Wind,
-            FlowMode::Wind => FlowMode::Currents,
-            FlowMode::Currents => FlowMode::Off,
-        };
-    }
-    let send = |c: Command| {
-        let _ = link.tx.send(c);
-    };
-    let lower = keys::shift(&keys);
-    if just(A::Pause, &keys) {
-        send(Command::TogglePause);
-    }
-    if just(A::Faster, &keys) {
-        send(Command::Speed(2.0));
-    }
-    if just(A::Slower, &keys) {
-        send(Command::Speed(0.5));
-    }
-    if just(A::Spin, &keys) {
-        orbit.spin = !orbit.spin;
-    }
-    // Home view: north up, level, whole globe (keeps the longitude you are over).
-    if just(A::HomeView, &keys) {
-        orbit.flying = Some(orbit.home());
-    }
-    if just(A::ReliefUp, &keys) {
-        exaggeration.0 = (exaggeration.0 * 1.5).min(200.0);
-    }
-    if just(A::ReliefDown, &keys) {
-        exaggeration.0 = (exaggeration.0 / 1.5).max(1.0);
-    }
-    // Tools and the brush: see interact.rs; moving the camera: camera.rs.
-    for (action, layer) in [
-        (A::LayerTerrain, Layer::Terrain),
-        (A::LayerPrecipitation, Layer::Precipitation),
-        (A::LayerTemperature, Layer::Temperature),
-        (A::LayerPlates, Layer::Plates),
-        (A::LayerFertility, Layer::Fertility),
-        (A::LayerLife, Layer::Life),
-        (A::LayerCoast, Layer::Coast),
-    ] {
-        if just(action, &keys) {
-            send(Command::Layer(layer));
-        }
-    }
-    // Knob nudges: the knob and step are in the key table.
-    for k in keys::knob_nudges() {
-        if just(k.action, &keys) {
-            let op = match k.nudge {
-                keys::Nudge::Times(f) => KnobOp::Scale(if lower { 1.0 / f } else { f }),
-                keys::Nudge::Plus(d) => KnobOp::Add(if lower { -d } else { d }),
-            };
-            send(Command::Knob(k.knob, op));
-        }
-    }
-}
-
 
 /// How often to redraw. Focused: every frame, paced by vsync to the screen's
 /// own refresh (nothing hard-coded). In the background (unfocused or

@@ -46,7 +46,7 @@ impl Plugin for StatusPlugin {
             return;
         }
         app.add_systems(Startup, spawn.after(crate::ui::spawn_ui))
-            .add_systems(Update, (ask_place.after(crate::input::pick::update_cursor), show, fit_width));
+            .add_systems(Update, (ask_place, show, fit_width).in_set(crate::AppSet::Ui));
     }
 }
 

@@ -34,7 +34,7 @@ pub(crate) struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_sky).add_systems(Update, update_sky);
+        app.add_systems(Startup, spawn_sky).add_systems(Update, update_sky.in_set(crate::AppSet::Render));
     }
 }
 

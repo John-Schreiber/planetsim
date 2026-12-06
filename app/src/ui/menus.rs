@@ -150,9 +150,8 @@ impl Plugin for MenuBarPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(OpenMenu::from_env())
             .add_systems(Startup, spawn.after(crate::ui::spawn_ui))
-            .add_systems(First, crate::input::keys::advance_presses)
             .add_systems(PreUpdate, menu_close.in_set(MenuClose).after(crate::ui::text_input::drive_text_inputs))
-            .add_systems(Update, ((window_list, switch_on_hover, show).chain(), time_buttons));
+            .add_systems(Update, ((window_list, switch_on_hover, show).chain(), time_buttons).in_set(crate::AppSet::Ui));
     }
 }
 
