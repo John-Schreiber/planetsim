@@ -2631,6 +2631,15 @@ renumbered or deleted.
     - *Dynamic cloud-albedo and biological/dust aerosol feedback* in
       `climate.rs` (single source for both climate sensitivity and Light
       Phase 5 clouds).
+39. **Per-scenario goals** (owner, 2026-12-06). Allow each scenario
+    (`scenarios/<name>/scenario.toml`, single source of truth) to declare
+    optional goals/objectives tailored to that world — for example,
+    terraforming a lifeless start, escaping or surviving a snowball, reaching
+    oxygenation or tool-using societies within a window, or keeping a modern
+    climate stable. Goal evaluation and progress/reward policy live in Luau
+    (`rules/`) reading world summaries and milestones (never hardcoded in
+    Rust); the UI (and companion window) shows goal status, progress, and
+    optional forecast odds, while sandbox/snowglobe scenarios may omit goals.
 
 ### Open decisions (for the owner)
 
