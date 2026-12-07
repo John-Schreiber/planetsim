@@ -504,3 +504,12 @@ max = 1000.0
 category = "Atmosphere"
 doc = "Time impact dust stays aloft."
 
+[[knob]]
+key = "atmosphere.ch4_lifetime_anoxic"
+field = "evolution.ch4_lifetime_anoxic_kyr"
+units = "kyr"
+min = 0.01
+max = 1000.0
+category = "Atmosphere"
+doc = "Methane photochemical lifetime in anoxic air (shortened by oxygen)."
+

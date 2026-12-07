@@ -220,15 +220,17 @@ impl Evolution {
             }
             self.discovered |= innov;
             // Start at capacity alone; competition settles the rest.
+            let t_max = p.max_temp_c(env.surface_pressure_bar);
             let food = [1.0, 0.5];
             for r in 0..self.mesh.len() {
                 let fold = self.fold(p, &l);
-                l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, food, [0.0; 2], ecology::Local::default()) as f32;
+                l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, food, [0.0; 2], ecology::Local::default()) as f32;
             }
             self.lineages.push(l);
         }
+        let t_max = p.max_temp_c(env.surface_pressure_bar);
         for _ in 0..10 {
-            self.ecology(p, 0.5, env.o2_bar);
+            self.ecology(p, 0.5, env.o2_bar, t_max);
         }
         // A starting biosphere arrives with its milestones already behind it.
         if let Some(first) = self.lineages.first() {
@@ -334,16 +336,17 @@ impl Evolution {
     pub fn step(&mut self, p: &EvolutionParams, env: &Environment, dt_yr: f64) -> f64 {
         let dt = dt_yr / 1e6;
         self.time_myr += dt;
+        let t_max = p.max_temp_c(env.surface_pressure_bar);
         self.update_env(env);
         self.ride_plates(env, dt_yr);
         self.disperse(p, dt);
-        let stats = self.ecology(p, dt, env.o2_bar);
-        self.innovate(p, dt, env.o2_bar, &stats);
-        self.lose(p, dt, env.o2_bar, &stats);
+        let stats = self.ecology(p, dt, env.o2_bar, t_max);
+        self.innovate(p, dt, env.o2_bar, t_max, &stats);
+        self.lose(p, dt, env.o2_bar, t_max, &stats);
         self.transfer(p, dt);
-        self.split_ranges(p);
-        self.bud(p, dt);
-        self.adapt(p, dt, &stats);
+        self.split_ranges(p, t_max);
+        self.bud(p, dt, t_max);
+        self.adapt(p, dt, t_max, &stats);
         // Body size follows the body plan, however it was gained or lost
         // (founding, transfer, loss): many cells are at least a speck, a
         // single cell stays microscopic.

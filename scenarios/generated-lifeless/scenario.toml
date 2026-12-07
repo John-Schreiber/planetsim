@@ -1,7 +1,10 @@
 name = "Generated, lifeless"
-description = "A new planet grown from noise at this level and seed, with Earth-default knobs and no life. Watch the rock, water and air on their own, or bring life later."
+description = "A new planet grown from noise at this level and seed, with anoxic air and no life. Watch the rock, water and air on their own, or bring life later."
 level = 6
 seed = 1
+
+[knobs]
+"planet.o2" = 0.0
 
 [life]
 biosphere = "lifeless"

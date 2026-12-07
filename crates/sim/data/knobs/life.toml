@@ -46,6 +46,42 @@ category = "Life"
 doc = "Share of single-celled life spared a strike's global die-off."
 
 [[knob]]
+key = "life.impact_winter_column"
+field = "impacts.winter_column_kg_m2"
+units = "kg/m²"
+min = 0.1
+max = 1.0e5
+category = "Life"
+doc = "Impact dust column that produces a 63 % peak impact winter."
+
+[[knob]]
+key = "life.impact_winter_kill"
+field = "impacts.winter_kill"
+units = ""
+min = 0.0
+max = 1.0
+category = "Life"
+doc = "Maximum share of exposed life killed by a saturated impact winter."
+
+[[knob]]
+key = "life.impact_winter_photo"
+field = "impacts.winter_photo_factor"
+units = "×"
+min = 0.0
+max = 10.0
+category = "Life"
+doc = "Extra impact-winter exposure of photosynthetic surface producers."
+
+[[knob]]
+key = "life.impact_winter_specialist"
+field = "impacts.winter_specialist_exponent"
+units = ""
+min = 0.0
+max = 3.0
+category = "Life"
+doc = "How much worse thermal specialists fare in an impact winter."
+
+[[knob]]
 key = "life.regions_level"
 field = "evolution.region_level"
 units = ""
@@ -524,21 +560,21 @@ doc = "Share of oxygen's sink from volcanic gases (the rest: weathering of fresh
 
 [[knob]]
 key = "life.ch4_per_biomass"
-field = "evolution.ch4_ubar_per_biomass"
-units = "µbar"
+field = "evolution.ch4_flux_per_biomass"
+units = "µbar/yr"
 min = 0.0
-max = 1.0e6
+max = 100.0
 category = "Life"
-doc = "Methane per unit of methanogen biomass in anoxic air."
+doc = "Methane production flux per unit of methanogen biomass."
 
 [[knob]]
 key = "life.ch4_abiotic"
-field = "evolution.ch4_abiotic_ubar"
-units = "µbar"
+field = "evolution.ch4_abiotic_flux"
+units = "µbar/yr"
 min = 0.0
-max = 1.0e4
+max = 10.0
 category = "Life"
-doc = "Methane from rock and volcanoes."
+doc = "Abiotic methane flux from hydrothermal vents and volcanoes."
 
 [[knob]]
 key = "life.ch4_o2_half"

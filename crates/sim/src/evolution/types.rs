@@ -1,7 +1,9 @@
 //! Core parameters, data structures, and constants for the evolution subsystem.
 
+use crate::dmath::DetMath;
 use crate::mesh::{Mesh, V3};
 use crate::names;
+use crate::units::{In, Kyr, MicrobarPerYr};
 pub use crate::traits::{Mask, TraitSpec, bit};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -124,11 +126,16 @@ pub struct EvolutionParams {
     /// Share of oxygen's sink from reduced volcanic gases on an Earth-like
     /// planet (the rest is weathering of exposed reduced rock).
     pub o2_volcanic_share: f64,
-    /// Methane partial pressure per unit of global methanogen biomass in
-    /// anoxic air, µbar.
-    pub ch4_ubar_per_biomass: f64,
-    /// Abiotic methane (serpentinization, volcanoes), µbar.
-    pub ch4_abiotic_ubar: f64,
+    /// Methane production flux per unit of global methanogen biomass, µbar/yr.
+    /// At the default 10 kyr anoxic lifetime this gives 3000 µbar per unit
+    /// methanogen biomass in anoxic air (~1000+ ppm) and ~1–2 ppm in oxic air.
+    pub ch4_flux_per_biomass: In<MicrobarPerYr>,
+    /// Abiotic methane flux from hydrothermal vents / serpentinization, µbar/yr
+    /// (scaled by tectonic outgassing; ~10 ppm anoxic, ~0.01 ppm oxic).
+    pub ch4_abiotic_flux: In<MicrobarPerYr>,
+    /// Photochemical lifetime of atmospheric methane in anoxic air (no O2), kyr.
+    /// Oxygen shortens it by `1 + O2 / ch4_o2_half_bar` (~10 yr at 0.21 bar).
+    pub ch4_lifetime_anoxic_kyr: In<Kyr>,
     /// Oxygen that halves methane's lifetime, bar.
     pub ch4_o2_half_bar: f64,
     /// Land cover per unit of producer density on land.
@@ -288,8 +295,9 @@ impl Default for EvolutionParams {
             o2_bar_per_biomass: 0.6,
             o2_residence_myr: 4.0,
             o2_volcanic_share: 0.5,
-            ch4_ubar_per_biomass: 3000.0,
-            ch4_abiotic_ubar: 0.1,
+            ch4_flux_per_biomass: In::new(0.3),
+            ch4_abiotic_flux: In::new(0.001),
+            ch4_lifetime_anoxic_kyr: In::new(10.0),
             ch4_o2_half_bar: 2e-4,
             cover_per_density: 4.0,
             pigment_albedo: 0.08,
@@ -336,6 +344,48 @@ impl Default for EvolutionParams {
             size_o2_slope: 6.0,
             size_speciation_exponent: 0.25,
         }
+    }
+}
+
+/// Liquid-water boiling point (°C) at atmospheric pressure `pressure_bar`
+/// (bar), from the Clausius–Clapeyron relation anchored at 100 °C at
+/// 1.01325 bar and passing through the triple point (0.01 °C at
+/// 0.00611657 bar), capped at the critical point (220.64 bar). Below the
+/// triple point it drops smoothly below 0 °C (brine stability) and falls
+/// below `t_min_c` near 1 mbar; zero or negative pressure returns −273.15 °C.
+pub fn boiling_point_c(pressure_bar: f64) -> f64 {
+    if pressure_bar <= 0.0 {
+        return -273.15;
+    }
+    // Physical constants of H2O (not knobs): standard boiling point and
+    // mean ΔH_vap / R across 0–100 °C matching the triple point.
+    const P_ATM_BAR: f64 = 1.01325;
+    const T_BOIL_K: f64 = 373.15;
+    const DH_OVER_R_K: f64 = 5209.0;
+    const P_CRIT_BAR: f64 = 220.64;
+    const T_CRIT_C: f64 = 373.95;
+    let p = pressure_bar.min(P_CRIT_BAR);
+    let inv_t = 1.0 / T_BOIL_K - (p / P_ATM_BAR).ln_d() / DH_OVER_R_K;
+    if inv_t <= 0.0 {
+        return T_CRIT_C;
+    }
+    (1.0 / inv_t - 273.15).clamp(-273.15, T_CRIT_C)
+}
+
+impl EvolutionParams {
+    /// Upper thermal limit for liquid-water life (°C) at `pressure_bar`:
+    /// capped at both the biochemical ceiling (`t_max_c`) and water's
+    /// boiling point at the surface pressure.
+    pub fn max_temp_c(&self, pressure_bar: f64) -> f64 {
+        self.t_max_c.min(boiling_point_c(pressure_bar))
+    }
+
+    /// Photochemical lifetime of atmospheric methane (years) at `o2_bar`:
+    /// `ch4_lifetime_anoxic_kyr` in anoxic air (~10 kyr), shortened by
+    /// `1 + o2_bar / ch4_o2_half_bar` (~10 yr at modern 0.21 bar O2).
+    pub fn ch4_lifetime_yr(&self, o2_bar: f64) -> f64 {
+        let anoxic_yr = self.ch4_lifetime_anoxic_kyr.get().max(1e-6) * 1e3;
+        anoxic_yr / (1.0 + o2_bar.max(0.0) / self.ch4_o2_half_bar.max(1e-12))
     }
 }
 
@@ -605,6 +655,7 @@ pub struct Environment<'a> {
     pub plate_omega: &'a [V3],
     pub ice_temp_c: f64,
     pub o2_bar: f64,
+    pub surface_pressure_bar: f64,
     pub radius_m: f64,
 }
 

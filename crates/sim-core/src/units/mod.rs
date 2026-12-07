@@ -270,6 +270,7 @@ sim_units! {
     WPerM2PerSqrtUbar = "W/m²/√µbar", sqrt((w() / m2()) * (w() / m2()) / ubar());
     Bar = "bar", q(bar());
     Microbar = "µbar", q(ubar());
+    MicrobarPerYr = "µbar/yr", q(ubar() / yr());
     KmPerBar = "km/bar", q(km() / bar());
 
     // ------------------------------------------------- angle
@@ -334,6 +335,7 @@ macro_rules! unit_of {
     ("W/m²/√µbar") => { $crate::units::WPerM2PerSqrtUbar };
     ("bar") => { $crate::units::Bar };
     ("µbar") => { $crate::units::Microbar };
+    ("µbar/yr") => { $crate::units::MicrobarPerYr };
     ("km/bar") => { $crate::units::KmPerBar };
     ("°") => { $crate::units::Deg };
 }

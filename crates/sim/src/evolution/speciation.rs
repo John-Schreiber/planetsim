@@ -16,7 +16,7 @@ use crate::traits::Effect;
 impl Evolution {
     /// Pressure-driven innovations: each founds a new lineage where the
     /// pressure is felt, with an adaptive-radiation boost.
-    pub(super) fn innovate(&mut self, p: &EvolutionParams, dt: f64, o2: f64, stats: &[Pressures]) {
+    pub(super) fn innovate(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64, stats: &[Pressures]) {
         let count = self.lineages.len();
         let o2_ratio = (o2 / 0.21).min(1.0);
         for li in 0..count {
@@ -57,7 +57,7 @@ impl Evolution {
                     break;
                 }
             }
-            self.found_with(p, li, pick);
+            self.found_with(p, li, pick, t_max);
         }
     }
 
@@ -66,7 +66,7 @@ impl Evolution {
     /// kept, as are traits that set the energy source (losing them would
     /// leave the lineage with no way to live). Losing a habitat shift goes
     /// back (desiccation tolerance lost: a return to the sea).
-    pub(super) fn lose(&mut self, p: &EvolutionParams, dt: f64, o2: f64, stats: &[Pressures]) {
+    pub(super) fn lose(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64, stats: &[Pressures]) {
         // Lineages founded by `innovate` this step have no stats yet.
         let count = stats.len().min(self.lineages.len());
         let o2_ratio = (o2 / 0.21).min(1.0);
@@ -116,13 +116,13 @@ impl Evolution {
                     break;
                 }
             }
-            self.found_without(p, li, pick);
+            self.found_without(p, li, pick, t_max);
         }
     }
 
     /// A daughter lineage that has lost innovation `k`, undoing what gaining
     /// it did.
-    fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize) {
+    fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize, t_max: f64) {
         let gain = self.spec(k).gain;
         // A lineage returning to the sea starts where land meets water.
         let back = gain.habitat.is_some();
@@ -135,7 +135,7 @@ impl Evolution {
             self.random_occupied(li, p.occupancy)
         };
         let Some(region) = region else { return };
-        let mut d = self.daughter(p, li, region, 0.3);
+        let mut d = self.daughter(p, li, region, 0.3, t_max);
         d.innov &= !bit(k);
         d.radiation = 0.5;
         if back {
@@ -171,7 +171,7 @@ impl Evolution {
     }
 
     /// A daughter lineage carrying innovation `k`.
-    pub(super) fn found_with(&mut self, p: &EvolutionParams, li: usize, k: usize) {
+    pub(super) fn found_with(&mut self, p: &EvolutionParams, li: usize, k: usize, t_max: f64) {
         let (gain, founds) = (self.spec(k).gain, self.spec(k).founds);
         // Land founders start on the most coastal occupied region.
         let region = if gain.at_coast {
@@ -195,7 +195,7 @@ impl Evolution {
         let view = self.view_of(&self.lineages[li]).gained(k, &gain).founding_on(self.spec(k));
         let genus = self.found_taxa(p, founds, parent, &view, Some(k));
         let founded = self.taxa[self.taxon_at(genus, founds) as usize].name.clone();
-        let mut d = self.daughter_in(p, li, region, 0.3, Some((genus, k)));
+        let mut d = self.daughter_in(p, li, region, 0.3, Some((genus, k)), t_max);
         d.innov |= bit(k);
         if k == MULTICELLULAR {
             d.size = d.size.max(MULTICELL_MIN_LOG_KG);
@@ -245,8 +245,8 @@ impl Evolution {
 
     /// A new lineage budded from `li` in `region`, taking `share` of the
     /// population there, with drifted traits.
-    pub(super) fn daughter(&mut self, p: &EvolutionParams, li: usize, region: usize, share: f32) -> Lineage {
-        self.daughter_in(p, li, region, share, None)
+    pub(super) fn daughter(&mut self, p: &EvolutionParams, li: usize, region: usize, share: f32, t_max: f64) -> Lineage {
+        self.daughter_in(p, li, region, share, None, t_max)
     }
 
     /// As `daughter`; `founding` is the genus and innovation of a daughter
@@ -260,6 +260,7 @@ impl Evolution {
         region: usize,
         share: f32,
         founding: Option<(u32, usize)>,
+        t_max: f64,
     ) -> Lineage {
         let parent_genus = self.lineages[li].genus;
         let parent_node = self.lineages[li].node;
@@ -275,7 +276,8 @@ impl Evolution {
         d.node = node;
         d.radiation = 0.0;
         // Peripheral populations start adapted to where they split off.
-        d.t_opt = (0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0]).clamp(p.t_min_c, p.t_max_c);
+        let t_hi = t_max.max(p.t_min_c);
+        d.t_opt = (0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0]).clamp(p.t_min_c, t_hi);
         d.t_tol = (d.t_tol * (p.mutation_trait * g[1]).exp_d()).clamp(2.0, 40.0);
         d.water_need = (d.water_need * (p.mutation_trait * g[2]).exp_d()).clamp(0.1, 5.0);
         d.dispersal = (d.dispersal * (p.mutation_trait * g[3]).exp_d()).clamp(0.05, 20.0);
@@ -401,7 +403,7 @@ impl Evolution {
 
     /// Allopatric speciation: a range broken into separate pieces becomes
     /// separate lineages.
-    pub(super) fn split_ranges(&mut self, p: &EvolutionParams) {
+    pub(super) fn split_ranges(&mut self, p: &EvolutionParams, t_max: f64) {
         let n = self.mesh.len();
         let count = self.lineages.len();
         let mut comp = vec![u32::MAX; n];
@@ -443,7 +445,7 @@ impl Evolution {
                 if mass < p.split_min_share * total || self.lineages.len() >= p.max_lineages as usize {
                     continue;
                 }
-                let mut d = self.daughter(p, li, cells[0], 1.0);
+                let mut d = self.daughter(p, li, cells[0], 1.0, t_max);
                 // `daughter` already moved cells[0]; take the rest of the piece.
                 for &r in &cells {
                     d.pop[r] += self.lineages[li].pop[r];
@@ -451,14 +453,14 @@ impl Evolution {
                 }
                 // Isolated populations drift from where they are, not toward it.
                 d.t_opt = (self.lineages[li].t_opt + p.mutation_temp_k * 0.5 * self.rng.gaussian())
-                    .clamp(p.t_min_c, p.t_max_c);
+                    .clamp(p.t_min_c, t_max.max(p.t_min_c));
                 self.lineages.push(d);
             }
         }
     }
 
     /// Background (peripatric) speciation, faster during radiations.
-    pub(super) fn bud(&mut self, p: &EvolutionParams, dt: f64) {
+    pub(super) fn bud(&mut self, p: &EvolutionParams, dt: f64, t_max: f64) {
         let count = self.lineages.len();
         for li in 0..count {
             let room = 1.0 - self.lineages.len() as f64 / p.max_lineages.max(1) as f64;
@@ -475,17 +477,18 @@ impl Evolution {
                 continue;
             }
             let Some(r) = self.random_occupied(li, p.occupancy) else { continue };
-            let d = self.daughter(p, li, r, 0.5);
+            let d = self.daughter(p, li, r, 0.5, t_max);
             self.lineages.push(d);
         }
     }
 
-    pub(super) fn adapt(&mut self, p: &EvolutionParams, dt: f64, stats: &[Pressures]) {
+    pub(super) fn adapt(&mut self, p: &EvolutionParams, dt: f64, t_max: f64, stats: &[Pressures]) {
         let f = 1.0 - (-p.adaptation_per_myr * dt).exp_d();
         let decay = (-dt / p.radiation_decay_myr.max(1e-6)).exp_d();
+        let t_hi = t_max.max(p.t_min_c);
         for (l, s) in self.lineages.iter_mut().zip(stats) {
             if s.w > 0.0 {
-                l.t_opt = (l.t_opt + (s.temp - l.t_opt) * f).clamp(p.t_min_c, p.t_max_c);
+                l.t_opt = (l.t_opt + (s.temp - l.t_opt) * f).clamp(p.t_min_c, t_hi);
             }
             l.radiation *= decay;
         }

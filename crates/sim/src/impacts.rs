@@ -50,6 +50,16 @@ pub struct ImpactParams {
     /// Large bodies fare worse: survival is raised to the power 1 + this ×
     /// (log10 body mass in kg, above 1 kg).
     pub impact_size_exponent: f64,
+    /// Impact dust column (kg/m²) producing a 63 % peak impact winter.
+    pub winter_column_kg_m2: f64,
+    /// Maximum share of exposed life killed by a saturated impact winter.
+    pub winter_kill: f64,
+    /// Extra impact-winter exposure of photosynthetic surface producers
+    /// (sunlight blockage), relative.
+    pub winter_photo_factor: f64,
+    /// How much worse thermal specialists fare in an impact winter: exposure
+    /// scales as (reference_tolerance_k / effective_tolerance)^this.
+    pub winter_specialist_exponent: f64,
 }
 
 impl Default for ImpactParams {
@@ -76,6 +86,10 @@ impl Default for ImpactParams {
             vent_survival: 0.9,
             microbe_survival: 0.6,
             impact_size_exponent: 0.3,
+            winter_column_kg_m2: 30.0,
+            winter_kill: 0.6,
+            winter_photo_factor: 1.5,
+            winter_specialist_exponent: 0.5,
         }
     }
 }
@@ -86,6 +100,15 @@ impl ImpactParams {
     pub fn global_kill(&self, diameter_km: f64) -> f64 {
         let x = diameter_km / self.extinction_diameter_km.max(1e-6);
         1.0 - (-x * x * x).exp_d()
+    }
+
+    /// Peak impact-winter severity (0–1) from an airborne dust column
+    /// (`dust_kg_m2`, kg/m²), saturating exponentially.
+    pub fn winter_severity(&self, dust_kg_m2: f64) -> f64 {
+        if dust_kg_m2 <= 0.0 || self.winter_kill <= 0.0 {
+            return 0.0;
+        }
+        1.0 - (-dust_kg_m2 / self.winter_column_kg_m2.max(1e-6)).exp_d()
     }
 }
 

@@ -9,10 +9,11 @@ fn world_like(level: u32) -> (Mesh, Evolution) {
     (fine, evo)
 }
 
-/// Capacity with the shipped table and no wood or fire.
+/// Capacity with the shipped table and no wood or fire, at high enough
+/// pressure that `p.t_max_c` is the binding ceiling.
 fn cap(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
     let f = crate::traits::base().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep);
-    capacity(p, l, &f, e, o2, prod, het, Local { wood, ..Local::default() })
+    capacity(p, l, &f, e, o2, p.t_max_c, prod, het, Local { wood, ..Local::default() })
 }
 
 fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: Mask) -> Lineage {
@@ -67,24 +68,24 @@ fn taxonomy_traces_lineages() {
     let g0 = evo.lineages[0].genus;
     let fam0 = evo.taxon_at(g0, Rank::Family);
 
-    let young = evo.daughter(&p, 0, r, 0.5);
+    let young = evo.daughter(&p, 0, r, 0.5, p.t_max_c);
     assert_eq!(young.genus, g0, "a young genus keeps its daughters");
     assert!(young.name.starts_with(&evo.taxa[g0 as usize].name));
 
     evo.time_myr = p.genus_span_myr + 1.0;
-    let old = evo.daughter(&p, 0, r, 0.5);
+    let old = evo.daughter(&p, 0, r, 0.5, p.t_max_c);
     assert_ne!(old.genus, g0, "an old genus founds a new one");
     assert_eq!(evo.taxon_at(old.genus, Rank::Family), fam0, "in the same family");
 
     evo.time_myr = p.family_span_myr + 1.0;
-    let older = evo.daughter(&p, 0, r, 0.5);
+    let older = evo.daughter(&p, 0, r, 0.5, p.t_max_c);
     assert_ne!(evo.taxon_at(older.genus, Rank::Family), fam0, "an old family founds a new one");
     assert_eq!(evo.taxon_at(older.genus, Rank::Order), evo.taxon_at(g0, Rank::Order));
 
     // Photosynthesis is a major transition: a new order, named from
     // the same stem as its founding genus.
     let before = evo.lineages.len();
-    evo.found_with(&p, 0, innov::PHOTOSYNTHESIS);
+    evo.found_with(&p, 0, innov::PHOTOSYNTHESIS, p.t_max_c);
     let d = &evo.lineages[before];
     let order = &evo.taxa[evo.taxon_at(d.genus, Rank::Order) as usize];
     let family = &evo.taxa[evo.taxon_at(d.genus, Rank::Family) as usize];
@@ -242,7 +243,7 @@ fn split_range_speciates() {
         }
     }
     evo.lineages.push(l);
-    evo.split_ranges(&p);
+    evo.split_ranges(&p, p.t_max_c);
     assert_eq!(evo.lineages.len(), 2);
     let (p0, p1) = (&evo.lineages[0], &evo.lineages[1]);
     assert!((p0.pop[a] > 0.0) != (p1.pop[a] > 0.0), "each patch belongs to one lineage");
@@ -301,7 +302,7 @@ fn unneeded_traits_are_lost() {
     l.pop[3] = 1.0;
     evo.lineages.push(l);
     let stats = vec![Pressures { w: 1.0, ..Default::default() }];
-    evo.lose(&p, 1.0, 0.21, &stats);
+    evo.lose(&p, 1.0, 0.21, p.t_max_c, &stats);
     assert_eq!(evo.lineages.len(), 2, "a daughter dropped a trait");
     let d = &evo.lineages[1];
     // Roots (nothing here needs them) and antifreeze carry the same
@@ -331,6 +332,52 @@ fn habitability_window() {
     assert_eq!(k(&land, 1.0, p.t_max_c + 1.0), 0.0, "boiling land is dead");
     assert!(k(&sea, 0.0, -40.0) > 0.0, "the sea under ice stays liquid");
     assert_eq!(k(&sea, 0.0, -40.0), k(&sea, 0.0, p.sea_min_temp_c), "at its freezing point");
+}
+
+/// Surface pressure sets water's boiling point and caps upper thermal
+/// habitability at `min(life.t_max, boiling_point_c(pressure))`.
+#[test]
+fn boiling_point_and_pressure_cap() {
+    let p = EvolutionParams::default();
+    // 1 atm = 100 °C; triple point (~0.006117 bar) ≈ 0 °C.
+    assert!((boiling_point_c(1.01325) - 100.0).abs() < 1e-9);
+    assert!((boiling_point_c(0.00611657) - 0.01).abs() < 0.05);
+    assert!(boiling_point_c(0.0) < p.t_min_c);
+    // Low pressure (0.05 bar ≈ 33–34 °C) lowers cap well below 122 °C.
+    let low_bp = boiling_point_c(0.05);
+    assert!((30.0..38.0).contains(&low_bp), "0.05 bar boiling point: {low_bp:.2} °C");
+    assert_eq!(p.max_temp_c(0.05), low_bp);
+    // High pressure stays capped at life.t_max (122 °C).
+    assert!(boiling_point_c(10.0) > p.t_max_c);
+    assert_eq!(p.max_temp_c(10.0), p.t_max_c);
+    assert_eq!(p.max_temp_c(500.0), p.t_max_c);
+
+    // Lineages respect the pressure-lowered cap in capacity and adaptation.
+    let (_, mut evo) = world_like(3);
+    let mut land = lineage(&mut evo, Habitat::Land, Energy::Chemo, 0);
+    land.t_opt = 30.0;
+    let f = crate::traits::base().fold(land.innov, land.habitat, land.energy, &p.trait_upkeep);
+    let warm = RegionEnv { land: 1.0, temp_c: 50.0, soil_fertility: 0.5, ..Default::default() };
+    let cool = RegionEnv { land: 1.0, temp_c: 20.0, soil_fertility: 0.5, ..Default::default() };
+    assert!(capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(1.01325), [0.0; 2], [0.0; 2], Local::default()) > 0.0);
+    assert_eq!(
+        capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default()),
+        0.0,
+        "50 °C water boils at 0.05 bar"
+    );
+    assert!(capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default()) > 0.0);
+    // Near-vacuum kills even 20 °C and never panics when adapting t_opt.
+    assert_eq!(
+        capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.0005), [0.0; 2], [0.0; 2], Local::default()),
+        0.0,
+        "vacuum has no liquid water"
+    );
+    evo.lineages.push(land);
+    let stats = vec![Pressures { w: 1.0, temp: 80.0, ..Default::default() }];
+    evo.adapt(&p, 100.0, p.max_temp_c(0.05), &stats);
+    assert!(evo.lineages[0].t_opt <= p.max_temp_c(0.05) + 1e-12);
+    evo.adapt(&p, 100.0, p.max_temp_c(0.0), &stats);
+    assert!((evo.lineages[0].t_opt - p.t_min_c).abs() < 1e-12);
 }
 
 /// Oxygen poisons anaerobes; respiration protects; complex life needs it.

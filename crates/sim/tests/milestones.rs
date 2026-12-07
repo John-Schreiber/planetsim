@@ -76,3 +76,19 @@ fn unknown_innovation_is_an_error() {
     let typo = "[[milestone]]\nkey = \"x\"\ntitle = \"x\"\ntest = { o2_abov = 0.1 }\n";
     assert!(parse(typo).is_err());
 }
+
+#[test]
+fn lifeless_world_does_not_record_great_oxidation() {
+    // Even if a lifeless world starts with 0.21 bar O2 (e.g., earth-today-bare),
+    // the Great Oxidation is a milestone in the history of life and must not fire.
+    let mut p = sim::Params::default();
+    p.evolution.biosphere = "lifeless".into();
+    let w = sim::World::new(3, 1, p);
+    assert!(w.life.reached_at("great_oxidation").is_none(), "lifeless world reached great_oxidation");
+
+    // And the generated-lifeless scenario itself starts anoxic (planet.o2 = 0).
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/generated-lifeless");
+    let scen = sim::scenario::Scenario::read(&dir).expect("generated-lifeless scenario");
+    let sp = scen.params().expect("generated-lifeless params");
+    assert_eq!(sp.climate.o2_bar.get(), 0.0, "generated-lifeless should start with 0 O2");
+}

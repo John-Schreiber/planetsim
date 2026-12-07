@@ -114,4 +114,65 @@ impl Evolution {
         }
         lost
     }
+
+    /// Short-term impact-winter extinction pulse driven by peak airborne
+    /// impact dust (`dust_kg_m2`, kg/m²). Because a dust winter lasts years—
+    /// far shorter than a 100 kyr climate step—its bite on life runs here
+    /// rather than as a climate swing. Photosynthetic surface producers,
+    /// large bodies, and thermal specialists are hit hardest; vent
+    /// chemotrophs, burrowers, spore/seed-formers, and thermal generalists
+    /// survive best. Returns the share of global biomass lost.
+    pub fn impact_winter(&mut self, p: &EvolutionParams, ip: &crate::impacts::ImpactParams, dust_kg_m2: f64) -> f64 {
+        let severity = ip.winter_severity(dust_kg_m2);
+        let base_kill = (ip.winter_kill * severity).clamp(0.0, 0.999);
+        if base_kill <= 1e-6 {
+            return 0.0;
+        }
+        let before = self.totals_biomass();
+        if before <= 0.0 {
+            return 0.0;
+        }
+        for li in 0..self.lineages.len() {
+            let l = &self.lineages[li];
+            let fold = self.fold(p, l);
+            let has = |e: Effect| fold.has(e);
+            let spared = if l.energy == Energy::Chemo {
+                ip.vent_survival
+            } else if !l.has(MULTICELLULAR) || has(Effect::Burrowing) || l.has(SPORES) {
+                ip.microbe_survival
+            } else {
+                ip.microbe_survival * (l.size / MULTICELL_MIN_LOG_KG).clamp(0.0, 1.0)
+            };
+            let photo = if l.energy == Energy::Photo {
+                let f = ip.winter_photo_factor.max(0.0);
+                if l.has(SPORES) { 1.0 + 0.5 * (f - 1.0) } else { f }
+            } else {
+                1.0
+            };
+            let mut eff_tol = l.t_tol * fold.cold_tolerance;
+            if has(Effect::ColdTolerance) {
+                eff_tol *= p.antifreeze_tolerance;
+            }
+            if has(Effect::Endothermy) {
+                eff_tol *= p.endotherm_tolerance;
+            }
+            let specialist = (p.reference_tolerance_k / eff_tol.max(1.0)).powf_d(ip.winter_specialist_exponent);
+            let size = 1.0 + ip.impact_size_exponent * l.size.max(0.0);
+            let exposure = (photo * specialist * size).max(0.0);
+            let kill = ((1.0 - (1.0 - base_kill).powf_d(exposure)) * (1.0 - spared.clamp(0.0, 1.0))).clamp(0.0, 1.0);
+            let l = &mut self.lineages[li];
+            for pop in &mut l.pop {
+                if *pop > 0.0 {
+                    *pop *= (1.0 - kill) as f32;
+                }
+            }
+            self.recount(li);
+        }
+        let lost = (1.0 - self.totals_biomass() / before).clamp(0.0, 1.0);
+        if lost >= 0.1 {
+            let text = format!("impact winter darkened the sky: {:.0} % of life lost", lost * 100.0);
+            self.event(EventKind::Milestone, None, text);
+        }
+        lost
+    }
 }

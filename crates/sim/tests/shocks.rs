@@ -84,3 +84,72 @@ fn big_strikes_hit_life_small_ones_barely() {
     let had: f32 = w0.life.lineages.iter().map(|l| l.pop[r]).sum();
     assert!(left < 0.1 * had.max(1e-9), "ground zero: {had:.3} → {left:.3}");
 }
+
+#[test]
+fn impact_winter_selectivity_and_recovery() {
+    use sim::evolution::{Energy, Habitat, innov};
+    use sim::traits::bit;
+
+    // 1. Direct selectivity check: photosynthetic surface producers and
+    //    large thermal specialists take heavier winter losses than vent
+    //    chemotrophs, burrowers, and thermal generalists.
+    let mut w = base();
+    let ep = w.params.evolution.clone();
+    let ip = w.params.impacts.clone();
+    // Pick a template lineage and construct controlled representatives.
+    let template = w.life.lineages[0].clone();
+    let make = |habitat: Habitat, energy: Energy, innov_mask: sim::traits::Mask, t_tol: f64, size: f64| {
+        let mut l = template.clone();
+        l.habitat = habitat;
+        l.energy = energy;
+        l.innov = innov_mask;
+        l.t_tol = t_tol;
+        l.size = size;
+        l.pop.iter_mut().for_each(|x| *x = 0.5);
+        l.biomass = 0.5;
+        l
+    };
+    let mc = bit(innov::MULTICELLULAR) | bit(innov::DESICCATION);
+    w.life.lineages = vec![
+        make(Habitat::Sea, Energy::Chemo, 0, 10.0, -12.0),                         // 0: vent chemotroph
+        make(Habitat::Land, Energy::Hetero, mc | bit(innov::BURROWING), 10.0, -2.0), // 1: small burrower
+        make(Habitat::Land, Energy::Hetero, mc, 25.0, -1.0),                       // 2: thermal generalist
+        make(Habitat::Land, Energy::Hetero, mc, 5.0, 2.0),                         // 3: large thermal specialist
+        make(Habitat::Land, Energy::Photo, mc | bit(innov::PHOTOSYNTHESIS), 10.0, 0.0), // 4: surface photosynthesizer
+    ];
+    let lost = w.life.impact_winter(&ep, &ip, 25.0);
+    assert!(lost > 0.15, "25 kg/m² dust winter should noticeably hit life: lost {:.1} %", lost * 100.0);
+    let b: Vec<f64> = w.life.lineages.iter().map(|l| l.biomass).collect();
+    assert!(b[0] > b[4], "vent chemotrophs ({:.3}) survive better than surface photosynthesizers ({:.3})", b[0], b[4]);
+    assert!(b[1] > b[3], "burrowers ({:.3}) survive better than large specialists ({:.3})", b[1], b[3]);
+    assert!(b[2] > b[3], "thermal generalists ({:.3}) survive better than large specialists ({:.3})", b[2], b[3]);
+    assert!(b[0] > 0.45, "vent chemotrophs barely scratched: {:.3}", b[0]);
+
+    // 2. End-to-end step check: a big strike causes a sharp extinction/biomass
+    //    pulse and subsequent recovery, while a small strike barely dents life.
+    let mut big_w = base();
+    big_w.params.impacts.rate_per_myr = 0.0;
+    let at = big_w.mesh.pos[(0..big_w.mesh.len()).find(|&i| big_w.elevation[i] > 300.0).expect("land")];
+    let b0 = big_w.life.totals.biomass;
+    big_w.strike(Some(at), 25.0, false);
+    big_w.step(1.0e5);
+    let b_hit = big_w.life.totals.biomass;
+    assert!(b_hit < 0.7 * b0, "25 km strike + winter should drop biomass sharply: {b0:.4} → {b_hit:.4}");
+    assert!(
+        big_w.life.events.iter().any(|e| e.text.contains("impact winter")),
+        "impact winter event should be logged"
+    );
+    for _ in 0..30 {
+        big_w.step(1.0e5);
+    }
+    let b_rec = big_w.life.totals.biomass;
+    assert!(b_rec > b_hit * 1.15, "biosphere should recover after the pulse: {b_hit:.4} → {b_rec:.4}");
+
+    let mut small_w = base();
+    small_w.params.impacts.rate_per_myr = 0.0;
+    let bs0 = small_w.life.totals.biomass;
+    small_w.strike(Some(at), 4.0, false);
+    small_w.step(1.0e5);
+    let bs1 = small_w.life.totals.biomass;
+    assert!(bs1 > 0.85 * bs0, "4 km strike should not wipe the biosphere: {bs0:.4} → {bs1:.4}");
+}

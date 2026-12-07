@@ -194,7 +194,7 @@ impl Evolution {
     }
 
     /// Growth and competition. Returns per-lineage pressure statistics.
-    pub(super) fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64) -> Vec<Pressures> {
+    pub(super) fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64) -> Vec<Pressures> {
         let n = self.mesh.len();
         let count = self.lineages.len();
         // Each region lists its lineages in index order, on its own, in
@@ -253,7 +253,7 @@ impl Evolution {
                 let local = Local { wood: wood[r], undecayed: undecayed[r], fire: fire.get(r).copied().unwrap_or(0.0) };
                 let k: Vec<f64> = list
                     .iter()
-                    .map(|&li| capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, prod, het, local))
+                    .map(|&li| capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, t_max, prod, het, local))
                     .collect();
                 list.iter()
                     .enumerate()
@@ -474,6 +474,7 @@ pub(super) fn capacity(
     f: &Fold,
     e: &RegionEnv,
     o2: f64,
+    t_max: f64,
     prod: [f64; 2],
     het: [f64; 2],
     local: Local,
@@ -490,7 +491,7 @@ pub(super) fn capacity(
     }
     // No liquid water, no life.
     let temp = e.temp_for(l.habitat, p);
-    if temp < p.t_min_c || temp > p.t_max_c {
+    if temp < p.t_min_c || temp > t_max {
         return 0.0;
     }
     let water = match l.habitat {
