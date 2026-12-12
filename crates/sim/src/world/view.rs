@@ -16,11 +16,11 @@ pub struct InspectedSpecies {
     pub genus_etymology: String,
 }
 
-/// Structured summary of a single mesh cell for UI inspection panels and status lines.
+/// Structured summary of a single space cell for UI inspection panels and status lines.
 #[derive(Clone, Debug)]
 pub struct CellInspection {
     pub cell: usize,
-    pub pos: crate::mesh::V3,
+    pub pos: crate::geom::V3,
     /// Height relative to sea level, m (negative = sea depth).
     pub elevation_m: f64,
     pub is_land: bool,
@@ -70,7 +70,7 @@ pub struct Stats {
 }
 
 impl World {
-    /// Structured summary of mesh cell `cell` (climate, ground, and local
+    /// Structured summary of space cell `cell` (climate, ground, and local
     /// species sorted most abundant first).
     pub fn inspect_cell(&self, cell: usize) -> CellInspection {
         let sea = self.params.sea_level_m;
@@ -117,7 +117,7 @@ impl World {
             .collect();
         CellInspection {
             cell,
-            pos: self.mesh.pos[cell],
+            pos: self.space.sample_pos(cell),
             elevation_m,
             is_land,
             temperature_c,
@@ -133,8 +133,8 @@ impl World {
     }
 
     /// Inspect the cell nearest unit direction `pos`.
-    pub fn inspect_pos(&self, pos: crate::mesh::V3) -> CellInspection {
-        self.inspect_cell(self.mesh.nearest_fast(pos) as usize)
+    pub fn inspect_pos(&self, pos: crate::geom::V3) -> CellInspection {
+        self.inspect_cell(self.space.locate(pos) as usize)
     }
 
     /// Planet-wide scalars for game rules (`rules::World`) and automatic pace.
@@ -237,7 +237,7 @@ impl World {
         let sea = self.params.sea_level_m;
         let (mut land_area, mut sum_h, mut sum_p, mut lake_area, mut max_h) = (0.0, 0.0, 0.0, 0.0, f64::MIN);
         let total: f64 = self.area_m2.iter().sum();
-        for i in 0..self.mesh.len() {
+        for i in 0..self.space.len() {
             let h = self.elevation[i];
             max_h = max_h.max(h - sea);
             if h > sea {
@@ -252,7 +252,7 @@ impl World {
         let per_land = |x: f64| if land_area > 0.0 { x / land_area } else { 0.0 };
         Stats {
             land_fraction: land_area / total,
-            continental_fraction: self.plates.continental_fraction(&self.mesh),
+            continental_fraction: self.plates.continental_fraction(&self.space),
             max_elevation_m: max_h,
             mean_land_elevation_m: per_land(sum_h),
             lake_fraction_of_land: per_land(lake_area),
@@ -292,9 +292,9 @@ mod tests {
         assert_eq!(cell.is_land, w.elevation[0] >= w.params.sea_level_m);
 
         let cw = crate::render::coast_weights(&w);
-        assert_eq!(cw.len(), w.mesh.len());
+        assert_eq!(cw.len(), w.space.len());
         let cc = crate::render::climate_cells(&w);
-        assert_eq!(cc.len(), w.mesh.len());
+        assert_eq!(cc.len(), w.space.len());
 
         // `pay_new_rewards` is idempotent once paid.
         let _ = w.pay_new_rewards(|_, _| 10.0, |_, _| 5.0);

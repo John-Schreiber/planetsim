@@ -1,4 +1,4 @@
-//! Pick the mesh resolution from the machine's speed.
+//! Pick the space resolution from the machine's speed.
 //!
 //! Time a full coupled step (erosion, climate and tectonics, amortized over
 //! their schedules) on two small meshes. Fit cost ∝ cells^α, predict upward,
@@ -33,7 +33,7 @@ pub fn time_level(level: u32, params: &Params, dt: f64) -> LevelTiming {
     }
     LevelTiming {
         level,
-        cells: world.mesh.len(),
+        cells: world.space.len(),
         spacing_km: world.spacing_km,
         ms_per_step: t.elapsed().as_secs_f64() * 1e3 / steps as f64,
         measured: true,

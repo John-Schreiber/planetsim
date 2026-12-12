@@ -9,7 +9,7 @@
 //! scenario (settling it if the manifest asks), prints how far settling
 //! moved it, then optionally runs it on for `myr` and prints the stats.
 //! `check` reads each scenario as the app would (manifest, knobs, rasters on
-//! the mesh, plates) without building or settling the world, and exits 1 if
+//! the space, plates) without building or settling the world, and exits 1 if
 //! any fails: the test `scripts/scenarios.ps1` uses to rebuild stale ones.
 //! `list` prints each scenario's name, key facts and description, as the
 //! app's scenario menu shows them (`Scenario::summary`;
@@ -92,8 +92,8 @@ fn main() {
             for dir in &args[1..] {
                 let result = Scenario::read(dir).and_then(|s| {
                     let params = s.params()?;
-                    let mesh = sim::mesh::Mesh::icosphere(s.manifest.level);
-                    s.fields(&mesh, &params).map(|_| s.manifest.name.clone())
+                    let space = sim::grid::uniform(s.manifest.level as u8, s.manifest.seed as u64);
+                    s.fields(&space, &params).map(|_| s.manifest.name.clone())
                 });
                 match result {
                     Ok(name) => println!("ok      {dir} ({name})"),

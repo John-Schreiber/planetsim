@@ -1,18 +1,22 @@
-//! Run the climate on a coarser mesh than the terrain.
+//! Run the climate on a coarse view of the world's space.
 //!
 //! Climate fields (temperature, rain, wind, currents) are smooth, so the
-//! climate can run one or two icosphere levels coarser than the terrain at a
-//! fraction of the cost. Terrain is averaged down to the climate mesh, the
-//! climate runs there, and its fields are interpolated back to every terrain
-//! cell. Temperature gets a lapse-rate correction for each cell's own
-//! elevation, so a peak stays colder than the valley beside it.
+//! climate runs on the tree seen at `numerics.climate_level` (cube level 5
+//! by default, ~290 km) at a fraction of the leaves' cost. Terrain is
+//! restricted onto the view (area-weighted mean, and the deepest basin per
+//! node), the climate runs there, and its fields are prolonged back to
+//! every leaf with the space's smooth kernel (`sample` at the leaf's
+//! sample point), so node edges never show. Temperature gets a lapse-rate
+//! correction for each leaf's own elevation, so a peak stays colder than
+//! the valley beside it.
 
 use rayon::prelude::*;
 
 use crate::climate::{Climate, ClimateParams};
-use crate::mesh::{Mesh, V3, dot, tangent_frame};
+use crate::geom::{V3, dot, tangent_frame};
+use sim_space::{CoarseView, Space, Stencils};
 
-/// Climate fields on the terrain mesh.
+/// Climate fields on the leaves.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ClimateFields {
     pub temperature_c: Vec<f64>,
@@ -32,116 +36,99 @@ pub struct ClimateFields {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ClimateGrid {
-    pub mesh: Mesh,
+    /// The view's level (cube level; leaves coarser than it stay leaves).
+    pub level: u8,
     pub climate: Climate,
-    // Fine ↔ climate mesh lookups: pure geometry, rebuilt on load
-    // (`restore_geometry`).
-    /// Fine cell → climate cell that averages it.
+    /// The view and the leaf ↔ node lookups: pure geometry, rebuilt on
+    /// load (`restore_geometry`).
     #[serde(skip)]
-    owner: Vec<u32>,
-    /// Fine cell → climate triangle and weights for interpolation.
-    #[serde(skip)]
-    stencil: Vec<([u32; 3], [f64; 3])>,
-    #[serde(skip)]
+    geo: Option<Box<GridGeometry>>,
+}
+
+#[derive(Clone)]
+struct GridGeometry {
+    view: CoarseView,
+    /// Leaf → node interpolation stencil.
+    stencil: Stencils,
     fine_frame: Vec<(V3, V3)>,
-    #[serde(skip)]
     coarse_frame: Vec<(V3, V3)>,
 }
 
-impl ClimateGrid {
-    pub fn new(fine: &Mesh, level: u32) -> Self {
-        let mesh = Mesh::icosphere(level.min(fine.level));
-        let climate = Climate::new(&mesh);
-        let mut grid =
-            ClimateGrid { mesh, climate, owner: Vec::new(), stencil: Vec::new(), fine_frame: Vec::new(), coarse_frame: Vec::new() };
-        grid.build_lookups(fine);
-        grid
+impl GridGeometry {
+    fn new(fine: &Space, level: u8) -> Self {
+        let view = fine.level_view(level);
+        let stencil = Stencils::new(view.space(), fine.samples());
+        let fine_frame = fine.samples().iter().map(|&p| tangent_frame(p)).collect();
+        let coarse_frame = view.space().samples().iter().map(|&p| tangent_frame(p)).collect();
+        GridGeometry { view, stencil, fine_frame, coarse_frame }
     }
 
-    /// The fine ↔ climate mesh lookups.
-    fn build_lookups(&mut self, fine: &Mesh) {
-        let mesh = &self.mesh;
-        self.owner = fine.pos.par_iter().map(|&p| mesh.nearest_fast(p)).collect();
-        self.stencil = fine
-            .pos
-            .par_iter()
-            .map(|&p| {
-                let (v, loc) = mesh.locate(p, mesh.hint(p));
-                loc.unwrap_or(([v; 3], [1.0, 0.0, 0.0]))
-            })
-            .collect();
-        self.fine_frame = fine.pos.iter().map(|&p| tangent_frame(p)).collect();
-        self.coarse_frame = mesh.pos.iter().map(|&p| tangent_frame(p)).collect();
-    }
-
-    /// Rebuild the geometry a snapshot leaves out.
-    pub(crate) fn restore_geometry(&mut self, fine: &Mesh) {
-        self.build_lookups(fine);
-        self.climate.restore_geometry(&self.mesh);
-    }
-
-    /// Average a fine field onto the climate mesh (area-weighted).
-    fn down_mean(&self, fine: &Mesh, f: &[f64]) -> Vec<f64> {
-        let n = self.mesh.len();
-        let (mut sum, mut w) = (vec![0.0; n], vec![0.0; n]);
-        for (i, &o) in self.owner.iter().enumerate() {
-            sum[o as usize] += f[i] * fine.area[i];
-            w[o as usize] += fine.area[i];
-        }
-        (0..n).map(|c| if w[c] > 0.0 { sum[c] / w[c] } else { 0.0 }).collect()
-    }
-
-    /// Largest fine value in each climate cell.
-    fn down_max(&self, f: &[f64]) -> Vec<f64> {
-        let mut m = vec![0.0f64; self.mesh.len()];
-        for (i, &o) in self.owner.iter().enumerate() {
-            m[o as usize] = m[o as usize].max(f[i]);
-        }
-        m
-    }
-
-    /// A climate field at fine cell `i` (its triangle's weights).
+    /// A climate field at leaf `i`.
     #[inline]
     fn up_at(&self, i: usize, c: &[f64]) -> f64 {
-        let (t, w) = &self.stencil[i];
-        (0..3).map(|k| w[k] * c[t[k] as usize]).sum()
+        self.stencil.apply(i, c)
     }
 
-    /// A vector field (local east/north) at fine cell `i`, interpolated
+    /// A vector field (local east/north) at leaf `i`, interpolated
     /// through 3D.
     #[inline]
     fn up_vec_at(&self, i: usize, c: &[[f64; 2]]) -> [f64; 2] {
-        let (t, w) = &self.stencil[i];
         let mut v = [0.0; 3];
-        for k in 0..3 {
-            let j = t[k] as usize;
+        for (j, w) in self.stencil.row(i) {
             let (e, n) = self.coarse_frame[j];
             for d in 0..3 {
-                v[d] += w[k] * (e[d] * c[j][0] + n[d] * c[j][1]);
+                v[d] += w * (e[d] * c[j][0] + n[d] * c[j][1]);
             }
         }
         let (e, n) = self.fine_frame[i];
         [dot(v, e), dot(v, n)]
     }
+}
 
-    /// Run the climate on the coarse mesh and return fields on the fine one.
+impl ClimateGrid {
+    pub fn new(fine: &Space, level: u8) -> Self {
+        let geo = GridGeometry::new(fine, level.min(fine.finest_level()));
+        let climate = Climate::new(geo.view.space());
+        ClimateGrid { level: geo.view.level(), climate, geo: Some(Box::new(geo)) }
+    }
+
+    /// Rebuild the geometry a snapshot leaves out.
+    pub(crate) fn restore_geometry(&mut self, fine: &Space) {
+        let geo = GridGeometry::new(fine, self.level);
+        self.climate.restore_geometry(geo.view.space());
+        self.geo = Some(Box::new(geo));
+    }
+
+    /// The climate's own space (the view's nodes).
+    pub fn space(&self) -> &Space {
+        self.view().space()
+    }
+
+    /// The coarse view the climate runs on.
+    pub fn view(&self) -> &CoarseView {
+        &self.geo.as_deref().expect("climate grid geometry is built at creation and on load").view
+    }
+
+    /// Run the climate on the view and return fields on the leaves.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         p: &ClimateParams,
-        fine: &Mesh,
+        fine: &Space,
         h: &[f64],
         basin_depth: &[f64],
         sea: f64,
         radius_m: f64,
         iterations: usize,
     ) -> ClimateFields {
-        let h_c = self.down_mean(fine, h);
-        let basin_c = self.down_max(basin_depth);
-        self.climate.update(p, &self.mesh, &h_c, sea, radius_m, iterations, Some(&basin_c));
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        let h_c = geo.view.restrict_mean(fine, h);
+        let basin_c = geo.view.restrict_max(basin_depth);
+        self.climate.update(p, geo.view.space(), &h_c, sea, radius_m, iterations, Some(&basin_c));
         let c = &self.climate;
+        let this = geo;
 
-        // Back to the fine mesh in one parallel pass (each output was its
+        // Back to the leaves in one parallel pass (each output was its
         // own pass, and with this little work per cell the passes' start-up
         // was most of the time). Every value is the same expression as
         // before, per cell, so the results are bit-identical.
@@ -181,23 +168,23 @@ impl ClimateGrid {
             .enumerate()
             .for_each(|(i, ((temp, precip, runoff, veg), (wind, cur, gyre), (sst, upw, dsrc, ddep)))| {
                 let land = h[i] > sea;
-                // Lapse-rate correction from the climate cell's mean surface
-                // to the fine cell's own surface.
-                *temp = self.up_at(i, &c.temperature_c);
-                *temp -= p.lapse_k_per_km * (h[i].max(sea) - self.up_at(i, &surf_c)) / 1000.0;
+                // Lapse-rate correction from the climate node's mean surface
+                // to the leaf's own surface.
+                *temp = this.up_at(i, &c.temperature_c);
+                *temp -= p.lapse_k_per_km * (h[i].max(sea) - this.up_at(i, &surf_c)) / 1000.0;
                 // Land-only fields are zero at sea; runoff is recomputed on
                 // the fine mesh so coastlines are sharp.
-                *precip = self.up_at(i, &c.precip_m_yr);
-                let v = self.up_at(i, &c.vegetation);
+                *precip = this.up_at(i, &c.precip_m_yr);
+                let v = this.up_at(i, &c.vegetation);
                 *runoff = if land { *precip * (1.0 - p.et_fraction(*precip, *temp, v)) } else { 0.0 };
                 *veg = if h[i] <= sea || *temp < p.ice_temp_c { 0.0 } else { v };
-                *wind = self.up_vec_at(i, &c.wind);
-                *cur = if land { [0.0; 2] } else { self.up_vec_at(i, &c.current) };
-                *gyre = if land { [0.0; 2] } else { self.up_vec_at(i, &c.gyre_current) };
-                *sst = if land { 0.0 } else { self.up_at(i, &c.sst_anomaly) };
-                *upw = if land { 0.0 } else { self.up_at(i, &c.upwelling_k) };
-                *dsrc = if h[i] <= sea { 0.0 } else { self.up_at(i, &c.dust_source_m_yr) };
-                *ddep = self.up_at(i, &c.dust_deposition_m_yr);
+                *wind = this.up_vec_at(i, &c.wind);
+                *cur = if land { [0.0; 2] } else { this.up_vec_at(i, &c.current) };
+                *gyre = if land { [0.0; 2] } else { this.up_vec_at(i, &c.gyre_current) };
+                *sst = if land { 0.0 } else { this.up_at(i, &c.sst_anomaly) };
+                *upw = if land { 0.0 } else { this.up_at(i, &c.upwelling_k) };
+                *dsrc = if h[i] <= sea { 0.0 } else { this.up_at(i, &c.dust_source_m_yr) };
+                *ddep = this.up_at(i, &c.dust_deposition_m_yr);
             });
 
         ClimateFields {

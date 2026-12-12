@@ -99,7 +99,7 @@ min = 1.0
 max = 6.0
 default = 4.0
 category = "Life"
-doc = "Ecoregion icosphere level (4 = 2562 regions; at creation)."
+doc = "Cube level of the life regions (4 = 1,536 regions, ~580 km; at creation)."
 
 [[knob]]
 key = "life.max_lineages"

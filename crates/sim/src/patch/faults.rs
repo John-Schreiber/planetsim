@@ -4,7 +4,7 @@
 //! focus patch (B2).
 //!
 //! **Where faults live.** Each fault belongs to one *rest-frame cell* of one
-//! plate: the mesh cell nearest the fault's midpoint after undoing the
+//! plate: the space cell nearest the fault's midpoint after undoing the
 //! plate's cumulative rotation. A cell's faults are drawn on a lattice in
 //! its rest-frame tangent plane, from a generator keyed by (seed, plate,
 //! rest cell), and kept only when their midpoint falls in that cell. So the
@@ -31,7 +31,7 @@
 
 use crate::dmath::DetMath;
 use crate::landforms::{Deformation, DeformationSource, Regime};
-use crate::mesh::{V3, cross, dot, normalize, scale, tangent};
+use crate::geom::{V3, cross, dot, normalize, scale, tangent};
 use crate::rng::Rng;
 use crate::world::World;
 
@@ -181,8 +181,8 @@ pub fn current_cell(world: &World, plate: u16, rest: u32) -> Option<usize> {
     if (plate as usize) >= world.plates.plates.len() {
         return None;
     }
-    let now = world.plates.to_now(plate as usize, world.mesh.pos[rest as usize]);
-    let c = world.mesh.nearest_fast(now) as usize;
+    let now = world.plates.to_now(plate as usize, world.space.sample_pos(rest as usize));
+    let c = world.space.locate(now) as usize;
     (world.plates.plate[c] == plate).then_some(c)
 }
 
@@ -201,10 +201,10 @@ pub fn faults_for(world: &World, def: &Deformation, seed: u32, plate: u16, rest:
     if def.rate <= 0.0 || def.total <= 0.0 {
         return Vec::new();
     }
-    let mesh = &world.mesh;
+    let space = &world.space;
     let radius = world.params.radius_m;
-    let cell_m = mesh.mean_spacing() * radius;
-    let p0 = mesh.pos[rest as usize];
+    let cell_m = crate::grid::mean_spacing(&space) * radius;
+    let p0 = space.sample_pos(rest as usize);
     // The principal axis in the rest frame, in this cell's tangent plane.
     let Some(axis) = tangent(p0, world.plates.to_rest(plate as usize, def.axis)) else { return Vec::new() };
     let mut rng = Rng::new(key(seed, plate, rest));
@@ -271,7 +271,7 @@ pub fn faults_for(world: &World, def: &Deformation, seed: u32, plate: u16, rest:
             let id = idx;
             idx += 1;
             let mid = normalize([0, 1, 2].map(|k| p0[k] + (across_dir[k] * a + along_dir[k] * centre) / radius));
-            if mesh.nearest_fast(mid) != rest {
+            if space.locate(mid) as u32 != rest {
                 continue;
             }
             let Some(strike) = tangent(mid, along_dir) else { continue };
@@ -332,14 +332,14 @@ impl FaultSet {
     /// Gather the faults that can reach any point within `radius_m` of
     /// direction `center` (current frame).
     pub fn gather(world: &World, src: &dyn DeformationSource, seed: u32, center: V3, radius_m: f64) -> FaultSet {
-        let mesh = &world.mesh;
+        let space = &world.space;
         let r = world.params.radius_m;
-        let cell = mesh.mean_spacing();
+        let cell = crate::grid::mean_spacing(&space);
         let center = normalize(center);
         // Plates present: any cell within the region (plus a cell).
         let plates = {
             let reach = (radius_m / r + cell).cos_d();
-            let mut ps: Vec<u16> = mesh.disc(center, reach).into_iter().map(|c| world.plates.plate[c]).collect();
+            let mut ps: Vec<u16> = space.disc(center, reach).into_iter().map(|c| world.plates.plate[c]).collect();
             ps.sort_unstable();
             ps.dedup();
             ps
@@ -350,7 +350,7 @@ impl FaultSet {
         let mut faults = Vec::new();
         for &k in &plates {
             let rest_center = world.plates.to_rest(k as usize, center);
-            for rest in mesh.disc(rest_center, owners_within) {
+            for rest in space.disc(rest_center, owners_within) {
                 faults.extend(cell_faults(world, src, seed, k, rest as u32));
             }
         }
@@ -378,7 +378,7 @@ impl FaultSet {
     /// there now.
     pub fn sample(&self, world: &World, d: V3) -> FaultSample {
         let d = normalize(d);
-        let k = world.plates.plate[world.mesh.nearest_fast(d) as usize];
+        let k = world.plates.plate[world.space.locate(d) as usize];
         let p = world.plates.to_rest(k as usize, d);
         let mut s = FaultSample::default();
         for f in self.of_plate(k) {
@@ -428,7 +428,7 @@ impl PatchFaults {
             })
             .unzip();
         let until_yr = set.faults.iter().map(|f| f.active_yr).fold(0.0, f64::max);
-        let regime = src.deformation(world, world.mesh.nearest_fast(center) as usize).regime;
+        let regime = src.deformation(world, world.space.locate(center) as usize).regime;
         PatchFaults { set, rate, throw_m, until_yr, regime }
     }
 

@@ -6,7 +6,8 @@
 //! Crater changes are surface loads, so big basins rebound flexurally.
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, V3, dot};
+use crate::geom::{V3, dot};
+use sim_space::Space;
 use crate::rng::Rng;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -166,17 +167,13 @@ pub fn impact(p: &ImpactParams, pos: V3, diameter_km: f64, comet: bool, time_yr:
 /// Dig the crater and lay the ejecta: a parabolic bowl inside the rim and an
 /// ejecta blanket thinning as (distance / radius)^−3 out to three radii,
 /// which balances the excavated volume.
-pub fn apply_crater(mesh: &Mesh, elevation: &mut [f64], p: &ImpactParams, imp: &Impact, radius_m: f64) {
+pub fn apply_crater(space: &Space, elevation: &mut [f64], p: &ImpactParams, imp: &Impact, radius_m: f64) {
     let crater_km = imp.diameter_km * p.crater_ratio;
     let depth = p.depth_coefficient_km * crater_km.powf_d(p.depth_exponent) * 1000.0;
     let rim_angle = crater_km * 500.0 / radius_m;
     let ejecta = 0.375 * depth;
-    let cos_limit = (3.0 * rim_angle).min(std::f64::consts::PI).cos_d();
-    for (i, &q) in mesh.pos.iter().enumerate() {
-        let c = dot(q, imp.pos);
-        if c < cos_limit {
-            continue;
-        }
+    for i in space.disc(imp.pos, 3.0 * rim_angle) {
+        let c = dot(space.sample_pos(i), imp.pos);
         let x = c.clamp(-1.0, 1.0).acos_d() / rim_angle;
         elevation[i] += if x < 1.0 { -depth * (1.0 - x * x) } else { ejecta / (x * x * x) };
     }

@@ -9,7 +9,8 @@ use crate::dmath::DetMath;
 use crate::erosion::Flow;
 use crate::evolution::Evolution;
 use crate::geochem::GeochemState;
-use crate::mesh::{Mesh, scale};
+use crate::geom::scale;
+use sim_space::Space;
 use crate::noise::{Noise, smoothstep};
 use crate::rng::Rng;
 use crate::tectonics::{PlateFields, Tectonics};
@@ -29,22 +30,24 @@ pub struct InitialFields {
 
 impl World {
     /// A fresh planet: noise continents, ridged starting mountain belts, plates.
+    /// `level` is the leaf level of the uniform cube-sphere tree
+    /// (`6 · 4^level` leaves; 7 ≈ 72 km on Earth).
     pub fn new(level: u32, seed: u32, params: Params) -> Self {
-        let mesh = Mesh::icosphere(level);
-        let fields = Self::noise_fields(&mesh, seed, &params);
-        Self::assemble(mesh, fields, seed, params)
+        let space = crate::grid::uniform(level as u8, seed as u64);
+        let fields = Self::noise_fields(&space, seed, &params);
+        Self::assemble(space, fields, seed, params)
     }
 
     /// The generator's starting fields: noise continents with ocean floor
     /// aged by depth, and ridged mountain belts as uplift.
-    pub fn noise_fields(mesh: &Mesh, seed: u32, params: &Params) -> InitialFields {
-        let n = mesh.len();
+    pub fn noise_fields(space: &Space, seed: u32, params: &Params) -> InitialFields {
+        let n = space.len();
         let g = &params.generation;
         let continents = Noise::new(seed);
         let belts = Noise::new(seed ^ 0x9e37_79b9);
 
-        let raw: Vec<f64> = mesh
-            .pos
+        let raw: Vec<f64> = space
+            .samples()
             .par_iter()
             .map(|&p| {
                 // Compress z so features stretch north–south.
@@ -55,7 +58,23 @@ impl World {
             .collect();
         let mut sorted = raw.clone();
         sorted.sort_by(f64::total_cmp);
-        let q = sorted[((1.0 - g.land_fraction).clamp(0.0, 1.0) * (n - 1) as f64) as usize];
+        // The sea-level threshold by area (leaves differ in area by up to
+        // ~1.4× on the cube-sphere), so the land fraction is of the surface.
+        let q = {
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&a, &b| raw[a].total_cmp(&raw[b]).then(a.cmp(&b)));
+            let want = (1.0 - g.land_fraction).clamp(0.0, 1.0) * space.areas().iter().sum::<f64>();
+            let mut acc = 0.0;
+            let mut q = sorted[n - 1];
+            for &i in &order {
+                acc += space.area(i);
+                if acc >= want {
+                    q = raw[i];
+                    break;
+                }
+            }
+            q
+        };
         let vmax = sorted[n - 1];
         let sea = params.sea_level_m;
 
@@ -78,8 +97,8 @@ impl World {
             })
             .collect();
 
-        let uplift: Vec<f64> = mesh
-            .pos
+        let uplift: Vec<f64> = space
+            .samples()
             .par_iter()
             .zip(&raw)
             .map(|(&p, &v)| {
@@ -91,31 +110,30 @@ impl World {
         InitialFields { elevation, uplift, plates: PlateFields::default() }
     }
 
-    /// Build a planet from starting fields on `mesh`: plates, climate
+    /// Build a planet from starting fields on `space`: plates, climate
     /// spin-up, life. Every way of making a world (generator, scenario) ends
     /// here.
-    pub fn assemble(mesh: Mesh, fields: InitialFields, seed: u32, params: Params) -> Self {
-        let n = mesh.len();
-        let level = mesh.level;
+    pub fn assemble(space: Space, fields: InitialFields, seed: u32, params: Params) -> Self {
+        let n = space.len();
         let InitialFields { elevation, uplift, plates } = fields;
-        assert_eq!(elevation.len(), n, "elevation has {} cells, mesh has {n}", elevation.len());
-        assert_eq!(uplift.len(), n, "uplift has {} cells, mesh has {n}", uplift.len());
+        assert_eq!(elevation.len(), n, "elevation has {} cells, space has {n}", elevation.len());
+        assert_eq!(uplift.len(), n, "uplift has {} cells, space has {n}", uplift.len());
         let sea = params.sea_level_m;
 
         let r2 = params.radius_m * params.radius_m;
-        let area_m2: Vec<f64> = mesh.area.iter().map(|a| a * r2).collect();
-        let spacing_km = mesh.mean_spacing() * params.radius_m / 1000.0;
-        let plates = Tectonics::from_fields(&mesh, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates);
-        let life = Evolution::new(&mesh, &params.evolution, seed as u64);
-        let climate_grid = ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset));
-        let climate_region = climate_grid.mesh.pos.iter().map(|&x| life.region_of(x) as u32).collect();
+        let area_m2: Vec<f64> = space.areas().iter().map(|a| a * r2).collect();
+        let spacing_km = crate::grid::mean_spacing(&space) * params.radius_m / 1000.0;
+        let plates = Tectonics::from_fields(&space, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates);
+        let life = Evolution::new(&space, &params.evolution, seed as u64);
+        let climate_grid = ClimateGrid::new(&space, params.climate_level as u8);
+        let climate_region = super::climate_regions(&climate_grid, &life);
 
         let mut world = World {
             flow: Flow::new(n),
             climate: ClimateFields::default(),
             climate_grid,
             plates,
-            mesh,
+            space,
             params,
             seed,
             elevation,

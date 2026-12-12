@@ -3,7 +3,8 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::mesh::{MAT3_IDENTITY, Mesh, V3, cross, normalize, scale};
+use crate::geom::{MAT3_IDENTITY, V3, cross, normalize, scale};
+use sim_space::Space;
 use crate::rng::Rng;
 
 use super::motion::align_pole;
@@ -37,8 +38,8 @@ impl Ord for Grow {
 }
 
 impl Tectonics {
-    pub fn new(mesh: &Mesh, elevation: &[f64], sea: f64, p: &TectonicParams, radius_m: f64, seed: u64) -> Self {
-        Self::from_fields(mesh, elevation, sea, p, radius_m, seed, PlateFields::default())
+    pub fn new(space: &Space, elevation: &[f64], sea: f64, p: &TectonicParams, radius_m: f64, seed: u64) -> Self {
+        Self::from_fields(space, elevation, sea, p, radius_m, seed, PlateFields::default())
     }
 
     /// Plates and crust from given fields (scenarios). Whatever `fields`
@@ -48,7 +49,7 @@ impl Tectonics {
     /// is. `tectonic_m` starts equal to thickness (no surface loads yet),
     /// `datum_m` at `sea`, and the step counter at zero.
     pub fn from_fields(
-        mesh: &Mesh,
+        space: &Space,
         elevation: &[f64],
         sea: f64,
         p: &TectonicParams,
@@ -56,12 +57,12 @@ impl Tectonics {
         seed: u64,
         fields: PlateFields,
     ) -> Self {
-        let n = mesh.len();
+        let n = space.len();
         let mut rng = Rng::new(seed ^ 0x7ec7_0000_0000);
         let PlateFields { plates: given, age_myr, continental, thickness_m } = fields;
         let (plate, omega) = match given {
             Some((plate, omega)) => {
-                assert_eq!(plate.len(), n, "plate ids for {} cells, mesh has {n}", plate.len());
+                assert_eq!(plate.len(), n, "plate ids for {} cells, space has {n}", plate.len());
                 assert!(
                     plate.iter().all(|&k| (k as usize) < omega.len()),
                     "plate ids must index the {} Euler vectors",
@@ -69,7 +70,7 @@ impl Tectonics {
                 );
                 (plate, omega)
             }
-            None => Self::random_plates(mesh, p, radius_m, &mut rng),
+            None => Self::random_plates(space, p, radius_m, &mut rng),
         };
         for (what, len) in [
             ("continental", continental.as_ref().map(Vec::len)),
@@ -77,7 +78,7 @@ impl Tectonics {
             ("thickness", thickness_m.as_ref().map(Vec::len)),
         ] {
             if let Some(len) = len {
-                assert_eq!(len, n, "{what} for {len} cells, mesh has {n}");
+                assert_eq!(len, n, "{what} for {len} cells, space has {n}");
             }
         }
 
@@ -163,8 +164,8 @@ impl Tectonics {
 
     /// Plates grown from random seeds (jittered costs give ragged outlines),
     /// each with a random Euler pole and speed.
-    fn random_plates(mesh: &Mesh, p: &TectonicParams, radius_m: f64, rng: &mut Rng) -> (Vec<u16>, Vec<V3>) {
-        let n = mesh.len();
+    fn random_plates(space: &Space, p: &TectonicParams, radius_m: f64, rng: &mut Rng) -> (Vec<u16>, Vec<V3>) {
+        let n = space.len();
         let count = (p.plate_count.max(1) as usize).min(n).min(u16::MAX as usize);
         let jitter: Vec<f64> = (0..n).map(|_| rng.f64()).collect();
         let mut plate = vec![u16::MAX; n];
@@ -178,9 +179,10 @@ impl Tectonics {
                 continue;
             }
             plate[c] = k;
-            for (&j, &a) in mesh.neighbors(c).iter().zip(mesh.neighbor_angles(c)) {
+            for nb in space.neighbours(c) {
+                let j = nb.leaf;
                 if plate[j as usize] == u16::MAX {
-                    let step = a * (1.0 + p.plate_irregularity * jitter[j as usize]);
+                    let step = nb.dist * (1.0 + p.plate_irregularity * jitter[j as usize]);
                     heap.push(Grow { cost: cost + step, cell: j, plate: k });
                 }
             }

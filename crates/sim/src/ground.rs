@@ -128,20 +128,18 @@ pub struct CellGround {
     pub leaching: f64,
 }
 
-/// Steepest slope from cell `c` to a neighbour, m/m.
+/// Steepest slope from leaf `c` to a neighbour, m/m (over the sample
+/// distance).
 pub fn slope(world: &World, c: usize) -> f64 {
-    let p = world.mesh.pos[c];
     let r = world.params.radius_m;
-    let e = world.elevation[c].max(world.params.sea_level_m);
-    let mut s = 0.0f64;
-    for &j in world.mesh.neighbors(c) {
-        let j = j as usize;
-        let q = world.mesh.pos[j];
-        let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt() * r;
-        let ej = world.elevation[j].max(world.params.sea_level_m);
-        s = s.max((e - ej).abs() / d.max(1.0));
-    }
-    s
+    let sea = world.params.sea_level_m;
+    let e = world.elevation[c].max(sea);
+    world
+        .space
+        .neighbours(c)
+        .iter()
+        .map(|nb| (e - world.elevation[nb.leaf as usize].max(sea)).abs() / (nb.dist * r).max(1.0))
+        .fold(0.0, f64::max)
 }
 
 /// Bedrock at `c`: the `rocks.toml` entries by setting, with weights.
@@ -152,7 +150,7 @@ pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(R
         Setting::Orogen => {
             // Sutures carry slivers of ocean floor (ophiolite).
             let suture = t.boundary[c] == Boundary::Collision
-                || world.mesh.neighbors(c).iter().any(|&j| t.boundary[j as usize] == Boundary::Collision);
+                || world.space.adjacent(c).any(|j| t.boundary[j] == Boundary::Collision);
             let mafic = if suture { 0.3 } else { 0.0 };
             vec![(Rock::Schist, 0.6), (Rock::Granite, 0.4), (Rock::TiltedBasalt, mafic)]
         }
@@ -311,7 +309,7 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
 pub fn ground_cells(world: &World) -> Vec<CellGround> {
     use rayon::prelude::*;
     let sea = world.params.sea_level_m;
-    (0..world.mesh.len())
+    (0..world.space.len())
         .into_par_iter()
         .map(|c| if world.elevation[c] > sea { cell_ground(world, c) } else { CellGround::default() })
         .collect()

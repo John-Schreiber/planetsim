@@ -35,7 +35,7 @@ impl World {
                 });
         }
         crate::tectonics::apply_crustal_flow(
-            &self.mesh,
+            &self.space,
             tp,
             sea,
             &mut self.elevation,
@@ -82,7 +82,7 @@ impl World {
         {
             let t = &self.plates;
             let load = &self.surface_load;
-            let n = self.mesh.len();
+            let n = self.space.len();
             let tectonic: Vec<f64> = (0..n)
                 .into_par_iter()
                 .map(|i| tp.isostatic_elevation((t.thickness_m[i] - load[i]).max(0.0), t.continental[i], sea))
@@ -95,7 +95,7 @@ impl World {
                 let ratio = if tectonic[i] + load[i] > sea { rc / rm } else { (rc - rw) / (rm - rw) };
                 *c = load[i] * ratio;
             });
-            erosion::flexural_filter(&self.mesh, comp, p.flexure_passes, &mut self.scratch);
+            erosion::flexural_filter(&self.space, comp, p.flexure_passes);
             let max_depth = sea + tp.max_ocean_depth_m;
             let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp_d();
             self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| {

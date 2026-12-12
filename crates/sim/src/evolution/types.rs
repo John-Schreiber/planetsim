@@ -1,7 +1,8 @@
 //! Core parameters, data structures, and constants for the evolution subsystem.
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, V3};
+use crate::geom::V3;
+use sim_space::Space;
 use crate::names;
 use crate::units::{In, Kyr, MicrobarPerYr};
 pub use crate::traits::{Mask, TraitSpec, bit};
@@ -637,9 +638,9 @@ impl RegionEnv {
     }
 }
 
-/// Inputs from the physics, on the terrain mesh.
+/// Inputs from the physics, on the terrain space.
 pub struct Environment<'a> {
-    pub mesh: &'a Mesh,
+    pub space: &'a Space,
     pub elevation: &'a [f64],
     pub sea: f64,
     pub temperature_c: &'a [f64],

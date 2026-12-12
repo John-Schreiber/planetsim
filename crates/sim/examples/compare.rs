@@ -10,7 +10,7 @@ use sim::{Params, World};
 fn hypsometry(w: &World) -> (f64, f64, f64, f64, f64) {
     let sea = w.params.sea_level_m;
     let mut land: Vec<(f64, f64)> =
-        (0..w.mesh.len()).filter(|&i| w.elevation[i] > sea).map(|i| (w.elevation[i] - sea, w.area_m2[i])).collect();
+        (0..w.space.len()).filter(|&i| w.elevation[i] > sea).map(|i| (w.elevation[i] - sea, w.area_m2[i])).collect();
     land.sort_by(|a, b| a.0.total_cmp(&b.0));
     let total: f64 = land.iter().map(|x| x.1).sum();
     let pct = |q: f64| {

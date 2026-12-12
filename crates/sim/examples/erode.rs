@@ -34,7 +34,7 @@ fn report(world: &World) {
         s.mean_land_precip_m_yr,
     );
     let (mut age_sum, mut ocean_n) = (0.0, 0usize);
-    for i in 0..world.mesh.len() {
+    for i in 0..world.space.len() {
         if !world.plates.continental[i] {
             age_sum += world.plates.age_myr[i];
             ocean_n += 1;
@@ -83,14 +83,14 @@ fn report(world: &World) {
     let sea = world.params.sea_level_m;
     let mut bins = [0usize; 6];
     let edges = [-6000.0, -2000.0, -1000.0, -300.0, 0.0, 1e9];
-    for i in 0..world.mesh.len() {
+    for i in 0..world.space.len() {
         if t.continental[i] {
             let h = world.elevation[i] - sea;
             let b = (0..5).find(|&b| h < edges[b + 1] && h >= edges[b]).unwrap_or(0);
             bins[b] += 1;
         }
     }
-    let top = (0..world.mesh.len()).max_by(|&a, &b| world.elevation[a].total_cmp(&world.elevation[b])).unwrap();
+    let top = (0..world.space.len()).max_by(|&a, &b| world.elevation[a].total_cmp(&world.elevation[b])).unwrap();
     let iso = world.params.tectonics.isostatic_elevation(t.thickness_m[top], t.continental[top], sea);
     println!(
         "    peak cell: h {:.0} m, thickness {:.1} km, isostatic {:.0} m, swell {:.0} m, uplift {:.2e} m/yr, continental {}, boundary {:?}",
@@ -116,7 +116,7 @@ fn main() {
     let mut world = World::new(level, seed, params);
     println!(
         "level {level}: {} cells, ~{:.0} km spacing, {} plates, built in {:.2?}",
-        world.mesh.len(),
+        world.space.len(),
         world.spacing_km,
         world.plates.plates.len(),
         t0.elapsed()

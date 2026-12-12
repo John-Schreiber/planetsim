@@ -9,13 +9,16 @@
 //! return flow into a narrow western boundary current (Gulf Stream,
 //! Kuroshio) of width ≈ r / β. Velocity is u = −∂ψ/∂y, v = ∂ψ/∂x.
 //!
-//! Gyres are basin-scale, so this runs on a coarse icosphere and is
-//! interpolated to the simulation mesh. Jacobi iteration, warm-started.
+//! Gyres are basin-scale, so this runs on a coarse view of the climate's
+//! space (`gyre_level`) and is interpolated back with the space's smooth
+//! kernel. The Laplacian uses the true face lengths and sample distances,
+//! so it holds on mixed levels. Gauss–Seidel, warm-started.
 
 use crate::dmath::DetMath;
 use rayon::prelude::*;
 
-use crate::mesh::{Mesh, V3, dot, tangent_frame};
+use crate::geom::{V3, dot, tangent_frame};
+use sim_space::{CoarseView, Space, Stencils};
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GyreParams {
@@ -34,46 +37,58 @@ pub struct GyreParams {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct GyreSolver {
-    pub level: u32,
-    coarse: Mesh,
-    east: Vec<V3>,
-    north: Vec<V3>,
-    /// Least-squares gradient weights per neighbor: ∇f ≈ Σ w_j (f_j − f_i).
-    grad_w: Vec<Vec<[f64; 2]>>,
-    /// Coarse cell → nearest fine cell (for sampling land and wind).
-    coarse_to_fine: Vec<u32>,
-    /// Fine cell → coarse triangle and weights (for interpolating velocity).
-    fine_to_coarse: Vec<([u32; 3], [f64; 3])>,
-    /// Streamfunction, m²/s.
+    pub level: u8,
+    /// The coarse geometry: pure geometry of the fine space at `level`,
+    /// rebuilt on first use after a load.
+    #[serde(skip)]
+    geo: Option<Box<GyreGeometry>>,
+    /// Streamfunction, m²/s (the warm start, saved).
     pub psi: Vec<f64>,
 }
 
-impl GyreSolver {
-    pub fn new(level: u32, fine: &Mesh, radius_m: f64) -> Self {
-        let coarse = Mesh::icosphere(level);
-        let n = coarse.len();
-        let (east, north): (Vec<V3>, Vec<V3>) = coarse.pos.iter().map(|&p| tangent_frame(p)).unzip();
-        let grad_w = (0..n).map(|i| coarse.ls_gradient_weights(i, east[i], north[i], radius_m)).collect();
-        let coarse_to_fine = coarse.pos.iter().map(|&p| fine.nearest_fast(p)).collect();
-        let fine_to_coarse = fine
-            .pos
-            .par_iter()
-            .map(|&p| {
-                let (v, loc) = coarse.locate(p, coarse.hint(p));
-                loc.unwrap_or(([v; 3], [1.0, 0.0, 0.0]))
-            })
+#[derive(Clone)]
+struct GyreGeometry {
+    view: CoarseView,
+    east: Vec<V3>,
+    north: Vec<V3>,
+    /// Least-squares gradient weights per neighbour, per metre:
+    /// ∇f ≈ Σ w_j (f_j − f_i).
+    grad_w: Vec<Vec<[f64; 2]>>,
+    /// Coarse node → the fine leaf holding its sample (land and wind).
+    coarse_to_fine: Vec<u32>,
+    /// Fine leaf → coarse interpolation stencil (velocity).
+    fine_to_coarse: Stencils,
+}
+
+impl GyreGeometry {
+    fn new(level: u8, fine: &Space, radius_m: f64) -> Self {
+        let view = fine.level_view(level);
+        let coarse = view.space();
+        let (east, north): (Vec<V3>, Vec<V3>) = coarse.samples().iter().map(|&p| tangent_frame(p)).unzip();
+        let grad_w = (0..coarse.len())
+            .map(|i| coarse.gradient_weights(i).into_iter().map(|w| [w[0] / radius_m, w[1] / radius_m]).collect())
             .collect();
-        GyreSolver { level, psi: vec![0.0; n], coarse, east, north, grad_w, coarse_to_fine, fine_to_coarse }
+        let coarse_to_fine = coarse.samples().iter().map(|&p| fine.locate(p) as u32).collect();
+        let fine_to_coarse = Stencils::new(coarse, fine.samples());
+        GyreGeometry { view, east, north, grad_w, coarse_to_fine, fine_to_coarse }
     }
 
     fn gradient(&self, i: usize, f: &[f64]) -> [f64; 2] {
         let mut g = [0.0; 2];
-        for (&j, w) in self.coarse.neighbors(i).iter().zip(&self.grad_w[i]) {
-            let df = f[j as usize] - f[i];
+        for (j, w) in self.view.space().adjacent(i).zip(&self.grad_w[i]) {
+            let df = f[j] - f[i];
             g[0] += w[0] * df;
             g[1] += w[1] * df;
         }
         g
+    }
+}
+
+impl GyreSolver {
+    pub fn new(level: u8, fine: &Space, radius_m: f64) -> Self {
+        let geo = GyreGeometry::new(level, fine, radius_m);
+        let n = geo.view.len();
+        GyreSolver { level, geo: Some(Box::new(geo)), psi: vec![0.0; n] }
     }
 
     /// Solve for the gyres under `wind` (fine mesh, [east, north] m/s) and
@@ -81,7 +96,7 @@ impl GyreSolver {
     #[allow(clippy::too_many_arguments)]
     pub fn solve(
         &mut self,
-        fine: &Mesh,
+        fine: &Space,
         fine_h: &[f64],
         sea: f64,
         wind: &[[f64; 2]],
@@ -90,7 +105,12 @@ impl GyreSolver {
         p: &GyreParams,
         iterations: usize,
     ) -> Vec<[f64; 2]> {
-        let n = self.coarse.len();
+        if self.geo.is_none() {
+            self.geo = Some(Box::new(GyreGeometry::new(self.level, fine, p.radius_m)));
+        }
+        let geo = self.geo.as_deref().expect("built above");
+        let coarse = geo.view.space();
+        let n = coarse.len();
         let r_m = p.radius_m;
         let omega = if p.rotation_hours.abs() > 1e-6 {
             2.0 * std::f64::consts::PI / (p.rotation_hours * 3600.0)
@@ -99,18 +119,16 @@ impl GyreSolver {
         };
         let beta0 = 2.0 * omega.abs() / r_m;
         let friction = beta0 * p.boundary_width_km * 1000.0;
-        // Ratio of Voronoi edge length to spacing (near-equilateral mesh).
-        const W: f64 = 0.577_350_269_189_625_8;
 
-        let ocean: Vec<bool> = self.coarse_to_fine.iter().map(|&f| fine_h[f as usize] <= sea).collect();
+        let ocean: Vec<bool> = geo.coarse_to_fine.iter().map(|&f| fine_h[f as usize] <= sea).collect();
         // Wind stress, rotated from the fine cell's frame to the coarse one.
         // Every coarse cell's stress, forcing and β on its own (in parallel).
         let tau: Vec<[f64; 2]> = (0..n)
             .into_par_iter()
             .map(|i| {
-                let f = self.coarse_to_fine[i] as usize;
+                let f = geo.coarse_to_fine[i] as usize;
                 let w3 = [0, 1, 2].map(|k| fine_east[f][k] * wind[f][0] + fine_north[f][k] * wind[f][1]);
-                let u = [dot(w3, self.east[i]), dot(w3, self.north[i])];
+                let u = [dot(w3, geo.east[i]), dot(w3, geo.north[i])];
                 let s = p.air_density * p.drag_coefficient * u[0].hypot_d(u[1]);
                 [s * u[0], s * u[1]]
             })
@@ -122,13 +140,13 @@ impl GyreSolver {
                 if !ocean[i] {
                     return 0.0;
                 }
-                let curl = self.gradient(i, &ty)[0] - self.gradient(i, &tx)[1];
+                let curl = geo.gradient(i, &ty)[0] - geo.gradient(i, &tx)[1];
                 curl / (p.water_density * p.depth_m)
             })
             .collect();
         let beta: Vec<f64> = (0..n)
             .into_par_iter()
-            .map(|i| 2.0 * omega * self.coarse.pos[i][2].clamp(-1.0, 1.0).asin_d().cos_d() / r_m)
+            .map(|i| 2.0 * omega * coarse.sample_pos(i)[2].clamp(-1.0, 1.0).asin_d().cos_d() / r_m)
             .collect();
 
         for i in 0..n {
@@ -148,11 +166,13 @@ impl GyreSolver {
             if !ocean[i] {
                 continue;
             }
-            let lap = friction * W / (self.coarse.area[i] * r_m * r_m);
+            // r ∇²ψ by finite volumes: flux across each face ∝ its length
+            // over the sample distance, divided by the node's area.
+            let lap = friction / (coarse.area(i) * r_m * r_m);
             let mut diag = 0.0;
-            for (&j, w) in self.coarse.neighbors(i).iter().zip(&self.grad_w[i]) {
-                let c = lap + beta[i] * w[0];
-                cols.push(j);
+            for (nb, w) in coarse.neighbours(i).iter().zip(&geo.grad_w[i]) {
+                let c = lap * nb.length / nb.dist + beta[i] * w[0];
+                cols.push(nb.leaf);
                 coef.push(c);
                 diag += c;
             }
@@ -165,6 +185,7 @@ impl GyreSolver {
         // it updates.
         let active: Vec<usize> = (0..n).filter(|&i| inv_diag[i] != 0.0).collect();
         let psi = &mut self.psi;
+        debug_assert_eq!(psi.len(), n);
         for _ in 0..iterations {
             for &i in &active {
                 let mut off = 0.0;
@@ -183,9 +204,9 @@ impl GyreSolver {
                 if !ocean[i] {
                     return [0.0; 3];
                 }
-                let g = self.gradient(i, &self.psi);
+                let g = geo.gradient(i, &self.psi);
                 let (u, v) = (-g[1], g[0]);
-                [0, 1, 2].map(|k| self.east[i][k] * u + self.north[i][k] * v)
+                [0, 1, 2].map(|k| geo.east[i][k] * u + geo.north[i][k] * v)
             })
             .collect();
         (0..fine.len())
@@ -194,14 +215,7 @@ impl GyreSolver {
                 if fine_h[f] > sea {
                     return [0.0; 2];
                 }
-                let (t, w) = self.fine_to_coarse[f];
-                let mut v3 = [0.0; 3];
-                for k in 0..3 {
-                    let c = vel[t[k] as usize];
-                    for d in 0..3 {
-                        v3[d] += w[k] * c[d];
-                    }
-                }
+                let v3 = geo.fine_to_coarse.apply_vec(f, &vel);
                 [dot(v3, fine_east[f]), dot(v3, fine_north[f])]
             })
             .collect()
@@ -216,20 +230,20 @@ mod tests {
     /// subtropical gyre whose return flow is strongest on the western side.
     #[test]
     fn western_boundary_intensification() {
-        let fine = Mesh::icosphere(5);
+        let fine = crate::grid::uniform(5, 0);
         let deg = |x: f64| x.to_radians();
         // A basin between 70°W and 10°W, 10°N–50°N.
         let h: Vec<f64> = fine
-            .pos
+            .samples()
             .iter()
             .map(|&q| {
-                let (lon, lat) = crate::mesh::to_lon_lat(q);
+                let (lon, lat) = crate::geom::to_lon_lat(q);
                 if lon > deg(-70.0) && lon < deg(-10.0) && lat > deg(10.0) && lat < deg(50.0) { -4000.0 } else { 500.0 }
             })
             .collect();
-        let (fe, fn_): (Vec<V3>, Vec<V3>) = fine.pos.iter().map(|&q| tangent_frame(q)).unzip();
+        let (fe, fn_): (Vec<V3>, Vec<V3>) = fine.samples().iter().map(|&q| tangent_frame(q)).unzip();
         let wind: Vec<[f64; 2]> = fine
-            .pos
+            .samples()
             .iter()
             .map(|&q| {
                 let lat = q[2].asin_d().to_degrees();
@@ -250,7 +264,7 @@ mod tests {
         let peak = |v: &[[f64; 2]], lo: f64, hi: f64| {
             (0..fine.len())
                 .filter(|&i| {
-                    let (lon, lat) = crate::mesh::to_lon_lat(fine.pos[i]);
+                    let (lon, lat) = crate::geom::to_lon_lat(fine.sample_pos(i));
                     h[i] < 0.0 && lon > deg(lo) && lon < deg(hi) && lat > deg(20.0) && lat < deg(40.0)
                 })
                 .map(|i| v[i][1].abs())

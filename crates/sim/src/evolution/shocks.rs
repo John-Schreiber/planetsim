@@ -6,7 +6,7 @@ use super::types::{
     innov::{BURROWING, MULTICELLULAR, SPORES},
 };
 use crate::dmath::DetMath;
-use crate::mesh::V3;
+use crate::geom::V3;
 use crate::traits::Effect;
 
 /// A fire the player sets dies down e-fold over this long, Myr.
@@ -36,7 +36,7 @@ impl Evolution {
     pub(super) fn fires(&mut self, p: &EvolutionParams, o2: f64, dt_myr: f64) {
         let fade = (-dt_myr / IGNITED_MYR).exp_d();
         // Fire-makers' density per region (of the land's area).
-        let n = self.mesh.len();
+        let n = self.space.len();
         let mut makers = vec![0.0; n];
         for l in &self.lineages {
             if self.table().hooks(l.innov) & Effect::FireMaking.bit() != 0 {
@@ -75,7 +75,7 @@ impl Evolution {
             return 0.0;
         }
         let near = self.regions_near(center, local_radius);
-        let mut local = vec![0.0f64; self.mesh.len()];
+        let mut local = vec![0.0f64; self.space.len()];
         for &(r, w) in &near {
             local[r] = local_kill * w;
         }

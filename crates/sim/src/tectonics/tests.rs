@@ -1,5 +1,6 @@
 use crate::dmath::DetMath;
-use crate::mesh::{MAT3_IDENTITY, Mesh, V3, add, cross, dot, length, mat3_apply, mat3_mul, mat3_transpose, normalize};
+use crate::geom::{MAT3_IDENTITY, V3, add, cross, dot, length, mat3_apply, mat3_mul, mat3_transpose, normalize};
+use sim_space::Space;
 
 use super::motion::rotation;
 use super::{Boundary, TectonicParams, Tectonics};
@@ -37,15 +38,15 @@ fn rotation_is_orthonormal_and_moves_points() {
     }
 }
 
-fn run(p: &TectonicParams, steps: usize) -> (Mesh, Tectonics, f64, usize, usize, Vec<f64>) {
-    let mesh = Mesh::icosphere(5);
-    let mut elev: Vec<f64> = mesh.pos.iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
-    let mut t = Tectonics::new(&mesh, &elev, 0.0, p, 6.371e6, 3);
-    let cont0 = t.continental_fraction(&mesh);
-    let (mut carried, mut uplift, mut scratch) = (vec![0.0; mesh.len()], Vec::new(), Vec::new());
+fn run(p: &TectonicParams, steps: usize) -> (Space, Tectonics, f64, usize, usize, Vec<f64>) {
+    let space = crate::grid::uniform(5, 0);
+    let mut elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
+    let mut t = Tectonics::new(&space, &elev, 0.0, p, 6.371e6, 3);
+    let cont0 = t.continental_fraction(&space);
+    let (mut carried, mut uplift) = (vec![0.0; space.len()], Vec::new());
     let (mut spread, mut converge) = (0, 0);
     for _ in 0..steps {
-        t.step(&mesh, p, 0.0, 6.371e6, 2e6, &mut elev, &mut carried, &mut uplift, &mut scratch);
+        t.step(&space, p, 0.0, 6.371e6, 2e6, &mut elev, &mut carried, &mut uplift);
         spread += t.boundary.iter().filter(|&&b| b == Boundary::Spreading).count();
         converge += t
             .boundary
@@ -53,18 +54,18 @@ fn run(p: &TectonicParams, steps: usize) -> (Mesh, Tectonics, f64, usize, usize,
             .filter(|&&b| matches!(b, Boundary::Subduction | Boundary::Collision | Boundary::IslandArc))
             .count();
     }
-    (mesh, t, cont0, spread, converge, uplift)
+    (space, t, cont0, spread, converge, uplift)
 }
 
 #[test]
 fn plates_spread_converge_and_keep_continents() {
     let p = TectonicParams { plate_count: 8, rift_rate_per_myr: 0.0, ..Default::default() };
-    let (mesh, t, cont0, spread, converge, uplift) = run(&p, 20);
+    let (space, t, cont0, spread, converge, uplift) = run(&p, 20);
     assert!(t.plate.iter().all(|&k| (k as usize) < t.plates.len()));
     assert!(spread > 0, "no spreading ridges");
     assert!(converge > 0, "no convergent boundaries");
     assert!(uplift.iter().any(|&u| u > 0.0));
-    let cont1 = t.continental_fraction(&mesh);
+    let cont1 = t.continental_fraction(&space);
     assert!(cont1 > 0.5 * cont0, "continents vanished: {cont0} -> {cont1}");
 }
 
@@ -72,8 +73,8 @@ fn plates_spread_converge_and_keep_continents() {
 fn slow_plates_still_move() {
     // A plate moving a fraction of a cell per step must still travel:
     // cumulative rotation means no sticking.
-    let mesh = Mesh::icosphere(5);
-    let mut elev = vec![-4000.0; mesh.len()];
+    let space = crate::grid::uniform(5, 0);
+    let mut elev = vec![-4000.0; space.len()];
     let p = TectonicParams {
         plate_count: 1,
         plate_speed_min_cm_yr: 1.0,
@@ -84,13 +85,13 @@ fn slow_plates_still_move() {
         plume_rate_per_myr: 0.0,
         ..Default::default()
     };
-    let mut t = Tectonics::new(&mesh, &elev, 0.0, &p, 6.371e6, 9);
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 9);
     // Mark one continent-sized patch and follow it.
     let marker = |e: &[f64]| -> V3 {
         let mut c = [0.0; 3];
         for (i, &h) in e.iter().enumerate() {
             if h > 0.0 {
-                c = add(c, mesh.pos[i]);
+                c = add(c, space.sample_pos(i));
             }
         }
         normalize(c)
@@ -98,16 +99,16 @@ fn slow_plates_still_move() {
     let pole = normalize(t.plates[0].omega);
     let start_dir = normalize(cross(pole, [0.3, 0.2, 0.9]));
     for (i, e) in elev.iter_mut().enumerate() {
-        if dot(mesh.pos[i], start_dir) > 0.97 {
+        if dot(space.sample_pos(i), start_dir) > 0.97 {
             *e = 500.0;
             t.continental[i] = true;
         }
     }
     let before = marker(&elev);
-    let (mut carried, mut uplift, mut scratch) = (vec![0.0; mesh.len()], Vec::new(), Vec::new());
+    let (mut carried, mut uplift) = (vec![0.0; space.len()], Vec::new());
     // 1 cm/yr for 0.2 Myr steps = 2 km per step, far below the ~240 km cell.
     for _ in 0..500 {
-        t.step(&mesh, &p, 0.0, 6.371e6, 2e5, &mut elev, &mut carried, &mut uplift, &mut scratch);
+        t.step(&space, &p, 0.0, 6.371e6, 2e5, &mut elev, &mut carried, &mut uplift);
     }
     let moved_km = dot(before, marker(&elev)).clamp(-1.0, 1.0).acos_d() * 6371.0;
     // 100 Myr × 1 cm/yr = 1000 km of travel (less off the plate's equator).

@@ -302,6 +302,17 @@ impl Space {
         self.geo.neighbours(i)
     }
 
+    /// The indices of leaf `i`'s edge neighbours, in stored order.
+    #[inline]
+    pub fn adjacent(&self, i: usize) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.neighbours(i).iter().map(|n| n.leaf as usize)
+    }
+
+    /// The deepest leaf level (the level of every leaf on a uniform tree).
+    pub fn finest_level(&self) -> u8 {
+        self.keys().iter().map(|k| k.level()).max().unwrap_or(0)
+    }
+
     /// Leaves per level, index = level.
     pub fn level_counts(&self) -> Vec<usize> {
         let mut c = vec![0; MAX_LEVEL as usize + 1];

@@ -50,5 +50,6 @@ pub use key::{Key, MAX_LEVEL};
 pub use fields::{Field, FieldDecl, FieldId, FieldSet, Kind};
 pub use refine::RefineConfig;
 pub use schedule::{ScheduleConfig, Scheduler};
+pub use sample::Stencils;
 pub use space::{Neighbour, Origin, Remap, Space};
 pub use view::CoarseView;

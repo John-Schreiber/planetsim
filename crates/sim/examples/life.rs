@@ -68,7 +68,7 @@ fn main() {
     let ct = world.climate_grid.climate.timings;
     let names = ["energy", "terrain", "circulation", "gyres", "ocean", "moisture", "veg+dust"];
     let total: f64 = ct.iter().map(|d| d.as_secs_f64()).sum();
-    print!("climate (coarse mesh) share:");
+    print!("climate (coarse space) share:");
     for (n, d) in names.iter().zip(ct) {
         print!("  {n} {:.0}%", 100.0 * d.as_secs_f64() / total.max(1e-12));
     }

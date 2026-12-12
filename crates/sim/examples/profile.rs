@@ -35,7 +35,7 @@ fn main() {
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / steps as f64;
     println!(
         "level {level}, {} cells, {} lineages: {total:.1} ms/step\n  crust {:.2}  surface {:.2}  isostasy {:.2}  tectonics {:.2}  climate {:.2}  life {:.2}  routing {:.2}",
-        w.mesh.len(),
+        w.space.len(),
         w.life.lineages.len(),
         ms(t.crust),
         ms(t.surface),

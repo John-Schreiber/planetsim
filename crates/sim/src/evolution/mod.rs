@@ -23,10 +23,10 @@
 //!   rock-dissolving weathering, shell burial, erosion protection and
 //!   burrowing go back to the physics.
 
-use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, V3};
+use crate::geom::V3;
+use sim_space::Space;
 use crate::milestones::Reached;
 use crate::names;
 use crate::rng::Rng;
@@ -48,8 +48,12 @@ pub use types::*;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Evolution {
-    pub mesh: Mesh,
-    /// Terrain cell → region.
+    /// The life regions: the world's space seen at `region_level` (a
+    /// coarse view's nodes, so regions share keys with the leaves).
+    pub space: Space,
+    /// Leaf → region (the leaf's ancestor at the region level): key
+    /// arithmetic, rebuilt on load (`restore_geometry`).
+    #[serde(skip)]
     pub owner: Vec<u32>,
     pub env: Vec<RegionEnv>,
     area: Vec<f64>,
@@ -115,9 +119,10 @@ pub struct Evolution {
 }
 
 impl Evolution {
-    pub fn new(fine: &Mesh, p: &EvolutionParams, seed: u64) -> Self {
-        let mesh = Mesh::icosphere(p.region_level.min(fine.level));
-        let owner = fine.pos.par_iter().map(|&x| mesh.nearest_fast(x)).collect();
+    pub fn new(fine: &Space, p: &EvolutionParams, seed: u64) -> Self {
+        let view = fine.level_view((p.region_level as u8).min(fine.finest_level()));
+        let owner = view.owners().to_vec();
+        let space = view.space().clone();
         let mut rng = Rng::new(seed ^ 0x11fe_5eed);
         let mut name_rng = Rng::new(seed ^ 0x7a40_0a3e);
         // A phonology per world: names sound alike within a world.
@@ -130,8 +135,8 @@ impl Evolution {
             }
         }
         let nt = weights.len();
-        let n = mesh.len();
-        let area = mesh.area.clone();
+        let n = space.len();
+        let area = space.areas().to_vec();
         let mut evo = Evolution {
             owner,
             env: vec![RegionEnv::default(); n],
@@ -167,7 +172,7 @@ impl Evolution {
             reached: Vec::new(),
             eras: Vec::new(),
             recovery_target: None,
-            mesh,
+            space,
         };
         for _ in 0..p.attractor_count {
             let form = [0; 4].map(|_| evo.rng.range(-1.0, 1.0));
@@ -203,7 +208,7 @@ impl Evolution {
                 form,
                 converged: None,
                 radiation: 0.0,
-                pop: vec![0.0; self.mesh.len()],
+                pop: vec![0.0; self.space.len()],
                 biomass: 0.0,
                 size: if innov & bit(innov::MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
                 genus: 0,
@@ -222,7 +227,7 @@ impl Evolution {
             // Start at capacity alone; competition settles the rest.
             let t_max = p.max_temp_c(env.surface_pressure_bar);
             let food = [1.0, 0.5];
-            for r in 0..self.mesh.len() {
+            for r in 0..self.space.len() {
                 let fold = self.fold(p, &l);
                 l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, food, [0.0; 2], ecology::Local::default()) as f32;
             }
@@ -329,7 +334,17 @@ impl Evolution {
     }
 
     pub fn region_of(&self, p: V3) -> usize {
-        self.mesh.nearest_fast(p) as usize
+        self.space.locate(p)
+    }
+
+    /// The region level (cube level of the region view).
+    pub fn region_level(&self) -> u8 {
+        self.space.finest_level()
+    }
+
+    /// Rebuild the leaf → region map a snapshot leaves out.
+    pub(crate) fn restore_geometry(&mut self, fine: &Space) {
+        self.owner = fine.level_view(self.region_level()).owners().to_vec();
     }
 
     /// One evolutionary step of `dt_yr`.

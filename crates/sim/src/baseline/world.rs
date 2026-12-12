@@ -6,15 +6,15 @@ use std::time::Instant;
 
 use super::pulse::{self, Frame};
 use super::{Air, Defs, Drainage, Life, Stats, Surface};
-use crate::mesh::length;
+use crate::geom::length;
 use crate::{Params, World};
 
 /// Speed of the crust at each cell, m/yr (its plate's rotation).
 pub fn plate_speeds(w: &World) -> Vec<f64> {
     let r = w.params.radius_m;
-    (0..w.mesh.len())
+    (0..w.space.len())
         .map(|i| match w.plates.plates.get(w.plates.plate[i] as usize) {
-            Some(p) => length(p.velocity(w.mesh.pos[i], r)),
+            Some(p) => length(p.velocity(w.space.sample_pos(i), r)),
             None => 0.0,
         })
         .collect()
@@ -45,7 +45,7 @@ pub fn world_stats(w: &World, defs: &Defs) -> Stats {
     let air = Air { co2_ppm: c.co2_ppm(), o2_bar: c.o2_bar.get(), ch4_ubar: c.ch4_ubar.get() };
     let t = &w.life.totals;
     let l = Life {
-        region_area: &w.life.mesh.area,
+        region_area: w.life.space.areas(),
         density: w.life.lineages.iter().map(|l| l.pop.as_slice()).collect(),
         occupancy: w.params.evolution.occupancy,
         alive: t.alive,

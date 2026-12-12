@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use sim::dmath::DetMath;
 use sim::landforms::{BoundaryProxy, Deformation, DeformationSource, GroundLithology, KARST_MIN_RUNOFF, KarstCell, KarstStyle, Lithology, Regime, karst_at};
-use sim::mesh::{V3, dot, normalize, tangent_frame};
+use sim::geom::{V3, dot, normalize, tangent_frame};
 use sim::patch::faults::{FaultSet, Slip, cell_faults, current_cell};
 use sim::patch::karst::{INSOLUBLE_MAX, PatchKarst, SOLUBLE_MIN, doline_sites, rock_solubility};
 use sim::patch::{Patch, PatchParams};
@@ -30,13 +30,13 @@ fn world() -> &'static World {
 fn rest_of(w: &World, c: usize) -> (u16, u32) {
     let k = w.plates.plate[c];
     let m = w.plates.plates[k as usize].rotation;
-    let p = w.mesh.pos[c];
-    (k, w.mesh.nearest_fast([0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2])))
+    let p = w.space.sample_pos(c);
+    (k, w.space.locate([0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2])) as u32)
 }
 
 /// Every land cell with faults, and its faults.
 fn faulted(w: &World) -> Vec<(usize, Vec<sim::patch::faults::Fault>)> {
-    (0..w.mesh.len())
+    (0..w.space.len())
         .filter_map(|c| {
             let (k, r) = rest_of(w, c);
             let f = cell_faults(w, &BoundaryProxy, w.seed, k, r);
@@ -54,7 +54,7 @@ fn offset(p: V3, t: V3, d_m: f64, radius: f64) -> V3 {
 fn faults_only_where_the_regime_allows() {
     let w = world();
     let mut seen = std::collections::BTreeMap::new();
-    for c in 0..w.mesh.len() {
+    for c in 0..w.space.len() {
         let d = BoundaryProxy.deformation(w, c);
         assert!(d.proxy, "today's regimes are all proxies");
         *seen.entry(format!("{:?}", d.regime)).or_insert(0) += 1;
@@ -73,7 +73,7 @@ fn faults_only_where_the_regime_allows() {
         // plate within three rings.
         let mut ring = vec![c];
         for _ in 0..3 {
-            let next: Vec<usize> = ring.iter().flat_map(|&i| w.mesh.neighbors(i).iter().map(|&j| j as usize)).collect();
+            let next: Vec<usize> = ring.iter().flat_map(|&i| w.space.adjacent(i)).collect();
             ring.extend(next);
             ring.sort_unstable();
             ring.dedup();
@@ -137,7 +137,7 @@ impl DeformationSource for UniformRift {
             return Deformation::stable();
         }
         let rate = 5e-9;
-        Deformation { regime: Regime::WideRift, axis: tangent_frame(w.mesh.pos[c]).0, rate, total: self.0, proxy: false }
+        Deformation { regime: Regime::WideRift, axis: tangent_frame(w.space.sample_pos(c)).0, rate, total: self.0, proxy: false }
     }
 }
 
@@ -146,24 +146,24 @@ fn heave_sums_to_the_recorded_strain() {
     let w = world();
     let r = w.params.radius_m;
     // An interior continental cell well away from other plates.
-    let c = (0..w.mesh.len())
-        .filter(|&c| w.plates.continental[c] && w.mesh.neighbors(c).iter().all(|&j| w.plates.continental[j as usize] && w.plates.plate[j as usize] == w.plates.plate[c]))
-        .max_by_key(|&c| (w.mesh.neighbors(c).len(), std::cmp::Reverse(c)))
+    let c = (0..w.space.len())
+        .filter(|&c| w.plates.continental[c] && w.space.adjacent(c).all(|j| w.plates.continental[j] && w.plates.plate[j] == w.plates.plate[c]))
+        .max_by_key(|&c| (w.space.adjacent(c).len(), std::cmp::Reverse(c)))
         .expect("continental interior");
     let total = 0.03;
     let src = UniformRift(total);
-    let set = FaultSet::gather(w, &src, 5, w.mesh.pos[c], 30_000.0);
+    let set = FaultSet::gather(w, &src, 5, w.space.sample_pos(c), 30_000.0);
     let k = w.plates.plate[c];
     let m = w.plates.plates[k as usize].rotation;
     let to_rest = |p: V3| [0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2]);
     // Transects along the extension axis (east, in the current frame, as
     // the source gives it), 60 km long, across the cell centre.
-    let (east, north) = tangent_frame(w.mesh.pos[c]);
+    let (east, north) = tangent_frame(w.space.sample_pos(c));
     let len = 60_000.0;
     let mut heave = 0.0;
     let mut count = 0;
     for t in -10..=10 {
-        let base = offset(w.mesh.pos[c], north, t as f64 * 1500.0, r);
+        let base = offset(w.space.sample_pos(c), north, t as f64 * 1500.0, r);
         for f in set.of_plate(k) {
             // Where the transect crosses the trace: sign change of `across`.
             let steps = 600;
@@ -199,7 +199,7 @@ fn neighbouring_patches_agree_at_the_seam() {
     let w = world();
     let r = w.params.radius_m;
     let (c, _) = faulted(w).into_iter().max_by_key(|x| (x.1.len(), std::cmp::Reverse(x.0))).expect("a faulted cell");
-    let p = w.mesh.pos[c];
+    let p = w.space.sample_pos(c);
     let (east, north) = tangent_frame(p);
     let half = 25_600.0;
     let (a, b) = (offset(p, east, -half, r), offset(p, east, half, r));
@@ -245,7 +245,7 @@ fn karst_needs_soluble_rock_and_water() {
     let w = world();
     let sea = w.params.sea_level_m;
     let mut wet_karst = 0;
-    for c in 0..w.mesh.len() {
+    for c in 0..w.space.len() {
         let none = karst_at(w, c, &NoLimestone);
         assert_eq!(none.fraction, 0.0, "no soluble rock, no karst");
         assert_eq!(none.style, KarstStyle::None);
@@ -314,16 +314,16 @@ fn faulted_patch_from_a_world() {
     let w = world();
     let sea = w.params.sea_level_m;
     // A land cell whose patch gets faults, and a stable land cell.
-    let land: Vec<usize> = (0..w.mesh.len()).filter(|&c| w.elevation[c] > sea + 50.0).collect();
+    let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation[c] > sea + 50.0).collect();
     let fc = land.iter().copied().find(|&c| BoundaryProxy.deformation(w, c).regime != Regime::Stable).expect("faulted land");
     let stable = land.iter().copied().find(|&c| {
         let mut near = vec![c];
-        near.extend(w.mesh.neighbors(c).iter().map(|&j| j as usize));
+        near.extend(w.space.adjacent(c));
         near.iter().all(|&i| BoundaryProxy.deformation(w, i).regime == Regime::Stable)
-            && w.mesh.neighbors(c).iter().all(|&j| w.mesh.neighbors(j as usize).iter().all(|&k| BoundaryProxy.deformation(w, k as usize).regime == Regime::Stable))
+            && w.space.adjacent(c).all(|j| w.space.adjacent(j).all(|k| BoundaryProxy.deformation(w, k).regime == Regime::Stable))
     });
     let make = |c: usize| {
-        let mut p = Patch::from_world(w, w.mesh.pos[c], 64, 400.0, 7, PatchParams::default());
+        let mut p = Patch::from_world(w, w.space.sample_pos(c), 64, 400.0, 7, PatchParams::default());
         for _ in 0..25 {
             p.step(2000.0);
         }
@@ -340,7 +340,7 @@ fn faulted_patch_from_a_world() {
     assert_eq!(p.h.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), make(fc).h.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "repeats exactly");
     if let Some(s) = stable {
         // Far from any deforming cell, nothing reaches it.
-        let q = Patch::from_world(w, w.mesh.pos[s], 32, 400.0, 7, PatchParams::default());
+        let q = Patch::from_world(w, w.space.sample_pos(s), 32, 400.0, 7, PatchParams::default());
         assert!(q.faults.is_none(), "stable ground: no faults");
     }
 }

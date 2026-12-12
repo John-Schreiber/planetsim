@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::Mesh;
+use sim_space::Space;
 use crate::units::In;
 
 use super::{Climate, ClimateParams};
@@ -102,8 +102,8 @@ fn thomas(a: &[f64], b: &[f64], c: &[f64], d: &mut [f64]) {
 }
 
 impl Climate {
-    pub(super) fn energy_balance(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64) {
-        let n = mesh.len();
+    pub(super) fn energy_balance(&mut self, p: &ClimateParams, space: &Space, h: &[f64], sea: f64) {
+        let n = space.len();
         let bands = p.bands.max(3);
         let dx = 2.0 / bands as f64;
         let xc: Vec<f64> = (0..bands).map(|j| -1.0 + (j as f64 + 0.5) * dx).collect();
@@ -146,12 +146,12 @@ impl Climate {
             } else {
                 p.albedo_ocean
             } + life_alb.get(i).copied().unwrap_or(0.0);
-            alb.clamp(0.02, 0.95) * mesh.area[i]
+            alb.clamp(0.02, 0.95) * space.area(i)
         };
-        let band: Vec<usize> = mesh.pos[..n].iter().map(|q| band_of(q[2])).collect();
+        let band: Vec<usize> = space.samples()[..n].iter().map(|q| band_of(q[2])).collect();
         let mut wsum = vec![0.0; bands];
         for i in 0..n {
-            wsum[band[i]] += mesh.area[i];
+            wsum[band[i]] += space.area(i);
         }
         let mut alb_area: Vec<f64> =
             self.temperature_c[..n].par_iter().enumerate().map(|(i, &t)| albedo_area(i, t)).collect();
@@ -174,7 +174,7 @@ impl Climate {
             let bt = &self.band_temp_c;
             let next = it + 1 < iterations;
             (&mut self.temperature_c, &mut alb_area).into_par_iter().enumerate().for_each(|(i, (t, aa))| {
-                let z = mesh.pos[i][2];
+                let z = space.sample_pos(i)[2];
                 let f = ((z + 1.0) / dx - 0.5).clamp(0.0, (bands - 1) as f64);
                 let j0 = (f as usize).min(bands - 2);
                 let fr = f - j0 as f64;
@@ -186,8 +186,8 @@ impl Climate {
             });
         }
 
-        let total: f64 = mesh.area.iter().sum();
-        self.global_mean_c = (0..n).map(|i| self.temperature_c[i] * mesh.area[i]).sum::<f64>() / total;
+        let total: f64 = space.areas().iter().sum();
+        self.global_mean_c = (0..n).map(|i| self.temperature_c[i] * space.area(i)).sum::<f64>() / total;
         let jmax = (0..bands).max_by(|&i, &j| self.band_temp_c[i].total_cmp(&self.band_temp_c[j])).unwrap_or(bands / 2);
         self.itcz_deg = xc[jmax].asin_d().to_degrees().clamp(-p.itcz_max_offset_deg, p.itcz_max_offset_deg);
     }

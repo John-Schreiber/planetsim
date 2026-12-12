@@ -21,7 +21,8 @@
 
 use crate::dmath::DetMath;
 use crate::gyre::GyreSolver;
-use crate::mesh::{Mesh, V3};
+use crate::geom::V3;
+use sim_space::Space;
 use crate::units::{Bar, In, Microbar};
 
 pub use crate::units::SECONDS_PER_YEAR;
@@ -35,7 +36,7 @@ mod wind;
 #[cfg(test)]
 mod tests;
 
-use wind::{Stencil, upstream_stencil};
+use wind::upstream_stencil;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClimateParams {
@@ -354,7 +355,7 @@ pub struct Climate {
     pub band_temp_c: Vec<f64>,
     pub itcz_deg: f64,
     pub global_mean_c: f64,
-    // Geometry of the climate mesh: rebuilt on load (`restore_geometry`).
+    // Geometry of the climate space: rebuilt on load (`restore_geometry`).
     #[serde(skip)]
     east: Vec<V3>,
     #[serde(skip)]
@@ -394,7 +395,10 @@ pub struct Climate {
     gyres: Option<GyreSolver>,
     /// Climate updates so far (for `gyre_every`).
     updates: u64,
-    wind_stencil: Vec<Stencil>,
+    /// Upstream stencils of the current wind: rebuilt by every update
+    /// before use, so not saved.
+    #[serde(skip)]
+    wind_stencil: sim_space::Stencils,
     /// Time spent per phase: energy balance, terrain, circulation, gyres,
     /// ocean, moisture, vegetation + dust (+ one spare), accumulated.
     #[serde(skip)]
@@ -407,21 +411,21 @@ pub struct Climate {
 }
 
 impl Climate {
-    /// Tangent frames and latitudes of the climate mesh: pure geometry.
-    fn geometry(mesh: &Mesh) -> (Vec<V3>, Vec<V3>, Vec<f64>) {
-        let (east, north): (Vec<V3>, Vec<V3>) = mesh.pos.iter().map(|&p| crate::mesh::tangent_frame(p)).unzip();
-        let lat_deg = mesh.pos.iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect();
+    /// Tangent frames and latitudes of the climate space: pure geometry.
+    fn geometry(space: &Space) -> (Vec<V3>, Vec<V3>, Vec<f64>) {
+        let (east, north): (Vec<V3>, Vec<V3>) = space.samples().iter().map(|&p| crate::geom::tangent_frame(p)).unzip();
+        let lat_deg = space.samples().iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect();
         (east, north, lat_deg)
     }
 
     /// Rebuild the geometry a snapshot leaves out.
-    pub(crate) fn restore_geometry(&mut self, mesh: &Mesh) {
-        (self.east, self.north, self.lat_deg) = Self::geometry(mesh);
+    pub(crate) fn restore_geometry(&mut self, space: &Space) {
+        (self.east, self.north, self.lat_deg) = Self::geometry(space);
     }
 
-    pub fn new(mesh: &Mesh) -> Self {
-        let n = mesh.len();
-        let (east, north, lat_deg) = Self::geometry(mesh);
+    pub fn new(space: &Space) -> Self {
+        let n = space.len();
+        let (east, north, lat_deg) = Self::geometry(space);
         Climate {
             temperature_c: vec![15.0; n],
             precip_m_yr: vec![1.0; n],
@@ -456,7 +460,7 @@ impl Climate {
             gyre_current: vec![[0.0; 2]; n],
             gyres: None,
             updates: 0,
-            wind_stencil: Vec::new(),
+            wind_stencil: Default::default(),
             timings: Default::default(),
             life_cover: Vec::new(),
             life_albedo: Vec::new(),
@@ -469,7 +473,7 @@ impl Climate {
     pub fn update(
         &mut self,
         p: &ClimateParams,
-        mesh: &Mesh,
+        space: &Space,
         h: &[f64],
         sea: f64,
         radius_m: f64,
@@ -483,27 +487,27 @@ impl Climate {
             clock = now;
         };
         let mut t = self.timings;
-        self.energy_balance(p, mesh, h, sea);
+        self.energy_balance(p, space, h, sea);
         self.air_density_kg_m3 = p.air_density(self.global_mean_c);
         lap(0, &mut t);
-        self.terrain(mesh, h, sea, radius_m);
+        self.terrain(space, h, sea, radius_m);
         lap(1, &mut t);
-        self.circulation(p, mesh, h, sea);
-        self.wind_stencil = upstream_stencil(mesh, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
+        self.circulation(p, space, h, sea);
+        self.wind_stencil = upstream_stencil(space, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
         lap(2, &mut t);
         let scale_iters = |k: usize| (iterations * k / p.iterations_per_step.max(1)).max(1);
         // Currents move slowly: optionally solve them every few updates.
-        if self.updates.is_multiple_of(p.gyre_every.max(1) as u64) || self.gyre_current.len() != mesh.len() {
-            self.gyres_step(p, mesh, h, sea, radius_m, scale_iters(p.gyre_iterations));
+        if self.updates.is_multiple_of(p.gyre_every.max(1) as u64) || self.gyre_current.len() != space.len() {
+            self.gyres_step(p, space, h, sea, radius_m, scale_iters(p.gyre_iterations));
         }
         self.updates += 1;
         lap(3, &mut t);
-        self.ocean(p, mesh, h, sea, radius_m, scale_iters(p.ocean_iterations));
+        self.ocean(p, space, h, sea, radius_m, scale_iters(p.ocean_iterations));
         lap(4, &mut t);
-        self.moisture(p, mesh, h, sea, radius_m, iterations);
+        self.moisture(p, space, h, sea, radius_m, iterations);
         lap(5, &mut t);
         self.update_vegetation(p, h, sea);
-        self.dust(p, mesh, h, sea, radius_m, basin_depth, iterations);
+        self.dust(p, space, h, sea, radius_m, basin_depth, iterations);
         lap(6, &mut t);
         self.timings = t;
     }

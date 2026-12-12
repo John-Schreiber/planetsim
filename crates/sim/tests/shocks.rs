@@ -29,8 +29,8 @@ fn shocks_stay_physical() {
     let calm = run(base(), 15);
     for tool in ["strike", "shower", "raise", "plume"] {
         let mut w = base();
-        let land = (0..w.mesh.len()).find(|&i| w.elevation[i] > 300.0).expect("land");
-        let at = w.mesh.pos[land];
+        let land = (0..w.space.len()).find(|&i| w.elevation[i] > 300.0).expect("land");
+        let at = w.space.sample_pos(land);
         match tool {
             "strike" => w.strike(Some(at), 50.0, false),
             "shower" => {
@@ -62,7 +62,7 @@ fn big_strikes_hit_life_small_ones_barely() {
     // Applied directly, so nothing else in a step muddies the numbers.
     let p = Params::default().impacts;
     let w0 = base();
-    let at = w0.mesh.pos[(0..w0.mesh.len()).find(|&i| w0.elevation[i] > 300.0).expect("land")];
+    let at = w0.space.sample_pos((0..w0.space.len()).find(|&i| w0.elevation[i] > 300.0).expect("land"));
 
     let mut big = w0.clone();
     let (c0, s0) = complex_and_simple(&big);
@@ -129,7 +129,7 @@ fn impact_winter_selectivity_and_recovery() {
     //    pulse and subsequent recovery, while a small strike barely dents life.
     let mut big_w = base();
     big_w.params.impacts.rate_per_myr = 0.0;
-    let at = big_w.mesh.pos[(0..big_w.mesh.len()).find(|&i| big_w.elevation[i] > 300.0).expect("land")];
+    let at = big_w.space.sample_pos((0..big_w.space.len()).find(|&i| big_w.elevation[i] > 300.0).expect("land"));
     let b0 = big_w.life.totals.biomass;
     big_w.strike(Some(at), 25.0, false);
     big_w.step(1.0e5);

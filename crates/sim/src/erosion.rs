@@ -4,7 +4,7 @@
 use crate::dmath::DetMath;
 use rayon::prelude::*;
 
-use crate::mesh::Mesh;
+use sim_space::Space;
 
 /// Drainage network for the current surface.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -101,7 +101,7 @@ pub struct LakeBalance<'a> {
 /// the Caspian or the Great Basin).
 #[allow(clippy::too_many_arguments)]
 pub fn route(
-    mesh: &Mesh,
+    space: &Space,
     h: &[f64],
     sea: f64,
     runoff: &[f64],
@@ -110,7 +110,7 @@ pub fn route(
     fill_eps: f64,
     flow: &mut Flow,
 ) {
-    let n = mesh.len();
+    let n = space.len();
     let Flow { receiver, receiver_dist_m, filled, discharge, erosive_discharge, stack, lake_fraction, scratch } = flow;
     let RouteScratch { closed, seeds, top, next, donor_start, fill_at, donors } = scratch;
 
@@ -123,7 +123,7 @@ pub fn route(
         if h[i] <= sea {
             closed[i] = true;
             filled[i] = h[i];
-            if mesh.neighbors(i).iter().any(|&j| h[j as usize] > sea) {
+            if space.adjacent(i).any(|j| h[j] > sea) {
                 seeds.push((sea, i));
             }
         }
@@ -175,8 +175,7 @@ pub fn route(
         let c = idx as usize;
         top[cursor] = next[c];
         let key = filled[c];
-        for &j in mesh.neighbors(c) {
-            let j = j as usize;
+        for j in space.adjacent(c) {
             if !closed[j] {
                 closed[j] = true;
                 let f = h[j].max(key + fill_eps);
@@ -200,12 +199,12 @@ pub fn route(
                 return;
             }
             let mut best_s = 0.0;
-            for (&j, &a) in mesh.neighbors(i).iter().zip(mesh.neighbor_angles(i)) {
-                let s = (filled[i] - filled[j as usize]) / a;
+            for nb in space.neighbours(i) {
+                let s = (filled[i] - filled[nb.leaf as usize]) / nb.dist;
                 if s > best_s {
                     best_s = s;
-                    *r = j;
-                    *d = a * radius_m;
+                    *r = nb.leaf;
+                    *d = nb.dist * radius_m;
                 }
             }
         });
@@ -313,7 +312,7 @@ pub struct Deposition {
 /// as if they were bedrock. Returns the volume lost to the deep ocean (m³).
 #[allow(clippy::too_many_arguments)]
 pub fn deposit(
-    mesh: &Mesh,
+    space: &Space,
     h: &mut [f64],
     before: &[f64],
     flow: &Flow,
@@ -371,7 +370,7 @@ pub fn deposit(
             if rest <= 0.0 {
                 continue;
             }
-            let deeper = mesh.neighbors(c).iter().map(|&j| j as usize).filter(|&j| h[j] < h[c]).min_by(|&a, &b| h[a].total_cmp(&h[b]));
+            let deeper = space.adjacent(c).filter(|&j| h[j] < h[c]).min_by(|&a, &b| h[a].total_cmp(&h[b]));
             match deeper {
                 Some(j) if hop < d.marine_hops => next.push((j, rest)),
                 _ => lost += rest * dt,
@@ -386,34 +385,37 @@ pub fn deposit(
 /// any neighbor. One pass in stack order (lowest cells first) settles a whole
 /// mountain range. The critical slope depends on the grid scale; it is far
 /// gentler at 60 km than on a real hillside.
-pub fn threshold_slopes(mesh: &Mesh, h: &mut [f64], stack: &[u32], sea: f64, radius_m: f64, s_crit: f64) {
+pub fn threshold_slopes(space: &Space, h: &mut [f64], stack: &[u32], sea: f64, radius_m: f64, s_crit: f64) {
     for &i in stack {
         let i = i as usize;
         if h[i] <= sea {
             continue;
         }
         let mut cap = h[i];
-        for (&j, &a) in mesh.neighbors(i).iter().zip(mesh.neighbor_angles(i)) {
-            cap = cap.min(h[j as usize].max(sea) + s_crit * a * radius_m);
+        for nb in space.neighbours(i) {
+            cap = cap.min(h[nb.leaf as usize].max(sea) + s_crit * nb.dist * radius_m);
         }
         h[i] = cap;
     }
 }
 
-/// Smooth a field over the mesh with `passes` rounds of neighbor averaging.
+/// Smooth a field over the space with `passes` rounds of neighbour averaging.
 /// Approximates how an elastic lithosphere spreads a load over a flexural
 /// wavelength (about 50–150 km for typical plates).
-pub fn flexural_filter(mesh: &Mesh, field: &mut Vec<f64>, passes: u32, scratch: &mut Vec<f64>) {
-    mesh.smooth(field, scratch, passes);
+pub fn flexural_filter(space: &Space, field: &mut Vec<f64>, passes: u32) {
+    space.smooth(field, passes);
 }
 
-/// Linear hillslope diffusion, explicit with automatic sub-stepping. Links
-/// where both cells are above `sea` use `kappa` (soil creep). Links touching
-/// the sea floor use `kappa_marine`, which is much weaker, so coasts keep
-/// their continental slopes.
+/// Linear hillslope diffusion, explicit with automatic sub-stepping, by
+/// finite volumes: across each face the flux is `κ · Δh · length / dist`
+/// (true face lengths and sample distances, so no grid shape is assumed),
+/// divided by the leaf's area. Faces where both leaves are above `sea` use
+/// `kappa` (soil creep); faces touching the sea floor use `kappa_marine`,
+/// which is much weaker, so coasts keep their continental slopes. Σ h·area
+/// is conserved exactly up to rounding.
 #[allow(clippy::too_many_arguments)]
 pub fn diffuse(
-    mesh: &Mesh,
+    space: &Space,
     h: &mut Vec<f64>,
     area_m2: &[f64],
     sea: f64,
@@ -426,11 +428,9 @@ pub fn diffuse(
     if kmax <= 0.0 {
         return;
     }
-    // Ratio of Voronoi edge length to cell spacing on a near-equilateral mesh.
-    const W: f64 = 0.577_350_269_189_625_8;
-    let n = mesh.len();
+    let n = space.len();
     let rate_max = (0..n)
-        .map(|i| kmax * W * mesh.neighbors(i).len() as f64 / area_m2[i])
+        .map(|i| kmax * space.neighbours(i).iter().map(|nb| nb.length / nb.dist).sum::<f64>() / area_m2[i])
         .fold(0.0, f64::max);
     let substeps = (dt * rate_max / 0.4).ceil().max(1.0);
     let dts = dt / substeps;
@@ -439,16 +439,16 @@ pub fn diffuse(
         let src = &*h;
         scratch.par_iter_mut().enumerate().for_each(|(i, out)| {
             let hi = src[i];
-            let s: f64 = mesh
-                .neighbors(i)
+            let s: f64 = space
+                .neighbours(i)
                 .iter()
-                .map(|&j| {
-                    let hj = src[j as usize];
+                .map(|nb| {
+                    let hj = src[nb.leaf as usize];
                     let k = if hi > sea && hj > sea { kappa } else { kappa_marine };
-                    k * (hj - hi)
+                    k * (hj - hi) * nb.length / nb.dist
                 })
                 .sum();
-            *out = hi + dts * W * s / area_m2[i];
+            *out = hi + dts * s / area_m2[i];
         });
         std::mem::swap(h, scratch);
     }
@@ -460,29 +460,48 @@ mod tests {
 
     #[test]
     fn stack_orders_receivers_first() {
-        let mesh = Mesh::icosphere(4);
+        let space = crate::grid::uniform(4, 7);
         let noise = crate::noise::Noise::new(7);
-        let h: Vec<f64> = mesh.pos.iter().map(|&p| 1000.0 * noise.fbm(crate::mesh::scale(p, 2.0), 5)).collect();
-        let runoff = vec![1.0; mesh.len()];
-        let mut flow = Flow::new(mesh.len());
-        let no_evap = vec![0.0; mesh.len()];
+        let h: Vec<f64> = space.samples().iter().map(|&p| 1000.0 * noise.fbm(crate::geom::scale(p, 2.0), 5)).collect();
+        let runoff = vec![1.0; space.len()];
+        let mut flow = Flow::new(space.len());
+        let no_evap = vec![0.0; space.len()];
         let lakes =
             LakeBalance { erosive_floor_m3_yr: &no_evap, evaporation_m3_yr: &no_evap, flood_bucket_m: 1.0, min_depth_m: 1.0 };
-        route(&mesh, &h, 0.0, &runoff, lakes, 6.371e6, 1e-3, &mut flow);
+        route(&space, &h, 0.0, &runoff, lakes, 6.371e6, 1e-3, &mut flow);
 
-        assert_eq!(flow.stack.len(), mesh.len());
-        let mut seen = vec![false; mesh.len()];
+        assert_eq!(flow.stack.len(), space.len());
+        let mut seen = vec![false; space.len()];
         for &i in &flow.stack {
             let r = flow.receiver[i as usize];
             assert!(r == i || seen[r as usize], "receiver {r} after donor {i}");
             seen[i as usize] = true;
         }
         // All water ends up in the ocean.
-        let land_runoff: f64 = (0..mesh.len()).filter(|&i| h[i] > 0.0).count() as f64;
-        let into_ocean: f64 = (0..mesh.len())
+        let land_runoff: f64 = (0..space.len()).filter(|&i| h[i] > 0.0).count() as f64;
+        let into_ocean: f64 = (0..space.len())
             .filter(|&i| h[i] <= 0.0)
             .map(|i| flow.discharge[i] - 1.0)
             .sum();
         assert!((land_runoff - into_ocean).abs() < 1e-6);
+    }
+
+    /// Diffusion by face fluxes conserves Σ h·area (closed tree, no sea).
+    #[test]
+    fn diffusion_conserves_volume() {
+        let space = crate::grid::uniform(4, 3);
+        let r = 6.371e6;
+        let area: Vec<f64> = space.areas().iter().map(|a| a * r * r).collect();
+        let noise = crate::noise::Noise::new(3);
+        let mut h: Vec<f64> = space.samples().iter().map(|&p| 2000.0 + 1500.0 * noise.fbm(crate::geom::scale(p, 3.0), 4)).collect();
+        let total = |h: &[f64]| h.iter().zip(&area).map(|(h, a)| h * a).sum::<f64>();
+        let before = total(&h);
+        let spread = |h: &[f64]| h.iter().cloned().fold(f64::MIN, f64::max) - h.iter().cloned().fold(f64::MAX, f64::min);
+        let s0 = spread(&h);
+        let mut scratch = Vec::new();
+        diffuse(&space, &mut h, &area, -1e9, 1e6, 1e6, 1e5, &mut scratch);
+        let after = total(&h);
+        assert!(((after - before) / before).abs() < 1e-12, "volume {before} -> {after}");
+        assert!(spread(&h) < s0, "diffusion should smooth");
     }
 }

@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::{from_lon_lat, to_lon_lat};
+use crate::geom::{from_lon_lat, to_lon_lat};
 use crate::world::World;
 
 use super::colors::{ColorSample, layer_color_and_shade, life_palette, plant_colours};
@@ -14,17 +14,17 @@ use super::{Layer, pal};
 
 /// Render the world to `width`×`height` RGB8 pixels (equirectangular).
 pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec<u8> {
-    let mesh = &world.mesh;
+    let space = &world.space;
     let sea = world.params.sea_level_m;
     let climate = &world.climate;
-    let lake_depth: Vec<f64> = (0..mesh.len())
+    let lake_depth: Vec<f64> = (0..space.len())
         .map(|i| {
             let h = world.elevation[i];
             if h > sea { world.flow.filled[i] - h } else { 0.0 }
         })
         .collect();
 
-    let samples = sample_grid(mesh, width, height);
+    let samples = sample_grid(space, width, height);
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     let plants = if layer == Layer::Terrain { Some(plant_colours(world)) } else { None };
     let elev: Vec<f32> = samples.par_iter().map(|s| s.of(&world.elevation) as f32).collect();
@@ -34,14 +34,14 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
         let land = |i: usize| world.elevation[i] > sea;
         // Sea cells take their land neighbours' colour, so coastal pixels
         // that blend in a sea corner don't darken.
-        let cols: Vec<[f64; 3]> = (0..mesh.len())
+        let cols: Vec<[f64; 3]> = (0..space.len())
             .into_par_iter()
             .map(|i| {
                 if land(i) {
                     return g[i].comp.colour();
                 }
                 let (mut sum, mut n) = ([0.0; 3], 0.0);
-                for &j in mesh.neighbors(i) {
+                for j in space.adjacent(i) {
                     if land(j as usize) {
                         let c = g[j as usize].comp.colour();
                         (0..3).for_each(|k| sum[k] += c[k]);
@@ -154,15 +154,15 @@ fn line(rgb: &mut [u8], width: usize, height: usize, a: (f64, f64), b: (f64, f64
 }
 
 fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
-    let mesh = &world.mesh;
+    let space = &world.space;
     let mean_area = world.area_m2.iter().sum::<f64>() / world.area_m2.len().max(1) as f64;
     // About 40 cells' worth of runoff at 0.3 m/yr.
     let threshold = 40.0 * mean_area * 0.3;
     let to_px = |i: usize| {
-        let (lon, lat) = to_lon_lat(mesh.pos[i]);
+        let (lon, lat) = to_lon_lat(space.sample_pos(i));
         ((lon + PI) / (2.0 * PI) * width as f64, (PI / 2.0 - lat) / PI * height as f64)
     };
-    for i in 0..mesh.len() {
+    for i in 0..space.len() {
         let q = world.flow.discharge[i];
         let rcv = world.flow.receiver[i] as usize;
         if rcv == i || q < threshold || world.elevation[i] <= world.params.sea_level_m {
@@ -181,13 +181,11 @@ fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
 #[allow(clippy::too_many_arguments)]
 fn draw_arrows(world: &World, field: &[[f64; 2]], scale: f64, ocean_only: bool, rgb: &mut [u8], width: usize, height: usize) {
     let spacing = (width / 64).max(8);
-    let mut hint = 0u32;
     for y in (spacing / 2..height).step_by(spacing) {
         for x in (spacing / 2..width).step_by(spacing) {
             let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;
             let lon = -PI + (x as f64 + 0.5) / width as f64 * 2.0 * PI;
-            let v = world.mesh.nearest(from_lon_lat(lon, lat), hint);
-            hint = v;
+            let v = world.space.locate(from_lon_lat(lon, lat));
             if ocean_only && world.elevation[v as usize] > world.params.sea_level_m {
                 continue;
             }

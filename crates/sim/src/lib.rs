@@ -16,6 +16,7 @@ pub mod evolution;
 pub mod game;
 pub mod geochem;
 pub mod ground;
+pub mod grid;
 pub mod gyre;
 pub mod impacts;
 pub mod knobs;

@@ -5,7 +5,8 @@ use std::cmp::Ordering;
 use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mat3, Mesh, V3, add, cross, dot, length, mat3_apply, mat3_mul, mat3_transpose, normalize, scale, sub};
+use crate::geom::{Mat3, V3, add, cross, dot, length, mat3_apply, mat3_mul, mat3_transpose, normalize, scale, sub};
+use sim_space::Space;
 
 use super::{Boundary, Crust, FxMap, Plate, TectonicParams, Tectonics, purpose};
 
@@ -67,21 +68,21 @@ impl Tectonics {
 
     /// Advance each plate's cumulative rotation and compute its inverse rotation
     /// plus bounding cap `(centre, cos_angle)` for fast cell queries.
-    pub(super) fn advance_rotations(&mut self, mesh: &Mesh, dt_yr: f64) -> (Vec<Mat3>, Vec<(V3, f64)>) {
-        let n = mesh.len();
+    pub(super) fn advance_rotations(&mut self, space: &Space, dt_yr: f64) -> (Vec<Mat3>, Vec<(V3, f64)>) {
+        let n = space.len();
         let np = self.plates.len();
         let mut centre = vec![[0.0; 3]; np];
         for i in 0..n {
             let k = self.plate[i] as usize;
-            centre[k] = add(centre[k], mesh.pos[i]);
+            centre[k] = add(centre[k], space.sample_pos(i));
         }
         let centre: Vec<V3> = centre.into_iter().map(|c| if length(c) > 0.0 { normalize(c) } else { [0.0, 0.0, 1.0] }).collect();
         let mut cap_angle = vec![0.0f64; np];
         for i in 0..n {
             let k = self.plate[i] as usize;
-            cap_angle[k] = cap_angle[k].max(dot(mesh.pos[i], centre[k]).clamp(-1.0, 1.0).acos_d());
+            cap_angle[k] = cap_angle[k].max(dot(space.sample_pos(i), centre[k]).clamp(-1.0, 1.0).acos_d());
         }
-        let margin = 3.0 * mesh.mean_spacing();
+        let margin = 3.0 * crate::grid::mean_spacing(space);
 
         let mut caps = Vec::with_capacity(np);
         for (k, pl) in self.plates.iter_mut().enumerate() {
@@ -102,12 +103,12 @@ impl Tectonics {
     /// winning crust, boundary type, convergence speed, and any subducted loser.
     pub(super) fn sample_boundaries(
         &self,
-        mesh: &Mesh,
+        space: &Space,
         radius_m: f64,
         inverse: &[Mat3],
         caps: &[(V3, f64)],
     ) -> Vec<Pick> {
-        let n = mesh.len();
+        let n = space.len();
         let (plates, old_plate) = (&self.plates, &self.plate);
         // Nearest-cell resampling is not one-to-one, so a plate's rest frame
         // has scattered holes. Fill a hole from its neighbors only when most of
@@ -117,11 +118,11 @@ impl Tectonics {
             if let Some(&c) = rest.get(&r) {
                 return Some(c);
             }
-            let nb = mesh.neighbors(r as usize);
+            let nb = space.neighbours(r as usize);
             let mut found = None;
             let mut present = 0;
-            for &j in nb {
-                if let Some(&c) = rest.get(&j) {
+            for n in nb {
+                if let Some(&c) = rest.get(&n.leaf) {
                     present += 1;
                     found.get_or_insert(c);
                 }
@@ -131,14 +132,14 @@ impl Tectonics {
         (0..n)
             .into_par_iter()
             .map(|i| {
-                let x = mesh.pos[i];
+                let x = space.sample_pos(i);
                 let mut winner: Option<(usize, u32, Crust)> = None;
                 let mut runner: Option<(usize, u32, Crust)> = None;
                 for (k, inv) in inverse.iter().enumerate() {
                     if plates[k].rest.is_empty() || dot(x, caps[k].0) < caps[k].1 {
                         continue;
                     }
-                    let r = mesh.nearest_fast(mat3_apply(inv, x));
+                    let r = space.locate(mat3_apply(inv, x)) as u32;
                     let Some(c) = lookup(k, r) else { continue };
                     let cand = (k, r, c);
                     match winner {
@@ -157,7 +158,7 @@ impl Tectonics {
                 match (winner, runner) {
                     (None, _) => {
                         let k = old_plate[i];
-                        let r = mesh.nearest_fast(mat3_apply(&inverse[k as usize], x));
+                        let r = space.locate(mat3_apply(&inverse[k as usize], x)) as u32;
                         Pick { plate: k, rest: r, crust: None, kind: Boundary::Spreading, conv: 0.0, loser: None }
                     }
                     (Some((k, r, c)), None) => {
@@ -182,7 +183,7 @@ impl Tectonics {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_boundaries(
         &mut self,
-        mesh: &Mesh,
+        space: &Space,
         p: &TectonicParams,
         sea: f64,
         dt_yr: f64,
@@ -192,7 +193,7 @@ impl Tectonics {
         carried: &mut [f64],
         uplift: &mut Vec<f64>,
     ) {
-        let n = mesh.len();
+        let n = space.len();
         let new_ocean = Crust {
             elevation: Self::ocean_floor(p, sea, 0.0),
             carried: 0.0,
@@ -234,7 +235,7 @@ impl Tectonics {
                         if self.continental[i] {
                             self.crust_lost_gap += 1;
                         }
-                        self.spread_area_sr += mesh.area[i];
+                        self.spread_area_sr += space.area(i);
                         new_ocean
                     }
                 }
@@ -269,7 +270,7 @@ impl Tectonics {
                     uplift[i] += p.collision_thickening * cl.tectonic_m / dt_yr;
                 } else {
                     self.plates[kl as usize].subducting += 1;
-                    self.subducted_area_sr += mesh.area[i];
+                    self.subducted_area_sr += space.area(i);
                     // Ocean floor diving under a continent scrapes its margin.
                     if pk.kind == Boundary::Subduction && p.subduction_erosion > 0.0 {
                         let cut = p.subduction_erosion * pk.conv * dt_yr;
@@ -290,20 +291,20 @@ impl Tectonics {
     }
 
     /// Plate forces (slab pull, keel drag), pole wander, and rifting.
-    pub(super) fn dynamics(&mut self, mesh: &Mesh, p: &TectonicParams, radius_m: f64, dt_myr: f64) {
-        let n = mesh.len();
+    pub(super) fn dynamics(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, dt_myr: f64) {
+        let n = space.len();
         let np = self.plates.len();
-        let total: f64 = mesh.area.iter().sum();
+        let total: f64 = space.areas().iter().sum();
         let (mut area, mut cont, mut cells) = (vec![0.0; np], vec![0.0; np], vec![0usize; np]);
         let mut centroid = vec![[0.0; 3]; np];
         for i in 0..n {
             let k = self.plate[i] as usize;
-            area[k] += mesh.area[i];
+            area[k] += space.area(i);
             cells[k] += 1;
             if self.continental[i] {
-                cont[k] += mesh.area[i];
+                cont[k] += space.area(i);
             }
-            centroid[k] = add(centroid[k], scale(mesh.pos[i], mesh.area[i]));
+            centroid[k] = add(centroid[k], scale(space.sample_pos(i), space.area(i)));
         }
 
         // Plate edges, measured geometrically (independent of how far plates
@@ -314,17 +315,16 @@ impl Tectonics {
         let (mut edge, mut trench, mut jammed) = (vec![0usize; np], vec![0usize; np], vec![0usize; np]);
         for i in 0..n {
             let k = self.plate[i] as usize;
-            let x = mesh.pos[i];
+            let x = space.sample_pos(i);
             let vi = self.plates[k].velocity(x, radius_m);
             let (mut on_edge, mut subducts, mut collides) = (false, false, false);
-            for &j in mesh.neighbors(i) {
-                let j = j as usize;
+            for j in space.adjacent(i) {
                 let kj = self.plate[j] as usize;
                 if kj == k {
                     continue;
                 }
                 on_edge = true;
-                let closing = dot(sub(vi, self.plates[kj].velocity(x, radius_m)), sub(mesh.pos[j], x));
+                let closing = dot(sub(vi, self.plates[kj].velocity(x, radius_m)), sub(space.sample_pos(j), x));
                 if closing <= 0.0 {
                     continue;
                 }
@@ -376,7 +376,7 @@ impl Tectonics {
             }
             let chance = p.rift_rate_per_myr * dt_myr * frac / p.rift_min_area_fraction.max(1e-6);
             if self.keyed(purpose::RIFT, k as u64).f64() < chance {
-                self.rift(k, normalize(centroid[k]), None, mesh, p, radius_m);
+                self.rift(k, normalize(centroid[k]), None, space, p, radius_m);
                 room -= 1;
             }
         }
@@ -384,7 +384,7 @@ impl Tectonics {
 
     /// Split plate `k` along a great circle through its centroid; the halves
     /// move apart at `rift_speed_cm_yr`.
-    pub(super) fn rift(&mut self, k: usize, centroid: V3, through: Option<V3>, mesh: &Mesh, p: &TectonicParams, radius_m: f64) {
+    pub(super) fn rift(&mut self, k: usize, centroid: V3, through: Option<V3>, space: &Space, p: &TectonicParams, radius_m: f64) {
         // The rift runs through the centroid and, if given, a plume.
         let other = match through {
             Some(t) if length(cross(centroid, t)) > 1e-3 => t,
@@ -406,14 +406,14 @@ impl Tectonics {
         };
         self.plates[k].omega = add(self.plates[k].omega, scale(axis, half));
         let moving: Vec<u32> =
-            self.plates[k].rest.keys().copied().filter(|&r| dot(mat3_apply(&rot, mesh.pos[r as usize]), normal) > 0.0).collect();
+            self.plates[k].rest.keys().copied().filter(|&r| dot(mat3_apply(&rot, space.sample_pos(r as usize)), normal) > 0.0).collect();
         for r in moving {
             if let Some(c) = self.plates[k].rest.remove(&r) {
                 new_plate.rest.insert(r, c);
             }
         }
-        for i in 0..mesh.len() {
-            if self.plate[i] as usize == k && dot(mesh.pos[i], normal) > 0.0 {
+        for i in 0..space.len() {
+            if self.plate[i] as usize == k && dot(space.sample_pos(i), normal) > 0.0 {
                 self.plate[i] = new_id;
             }
         }

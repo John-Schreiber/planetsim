@@ -4,7 +4,8 @@
 use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, add, cross, dot, mat3_apply, normalize, scale};
+use crate::geom::{add, cross, dot, mat3_apply, normalize, scale};
+use sim_space::Space;
 
 use super::motion::rotation;
 use super::{Plume, TectonicParams, Tectonics, purpose};
@@ -12,8 +13,8 @@ use super::{Plume, TectonicParams, Tectonics, purpose};
 impl Tectonics {
     /// Tectonic thickness gains the uplift applied since the last step, minus
     /// eclogite delamination and lower-crustal flow.
-    pub(super) fn apply_uplift_and_delamination(&mut self, mesh: &Mesh, p: &TectonicParams, dt_yr: f64, dt_myr: f64, uplift: &[f64]) {
-        let n = mesh.len();
+    pub(super) fn apply_uplift_and_delamination(&mut self, space: &Space, p: &TectonicParams, dt_yr: f64, dt_myr: f64, uplift: &[f64]) {
+        let n = space.len();
         if uplift.len() == n {
             let lose = 1.0 - (-p.delamination_rate_per_myr * dt_myr).exp_d();
             for i in 0..n {
@@ -24,7 +25,7 @@ impl Tectonics {
                     *t -= (*t - p.delamination_thickness_m) * lose;
                 }
             }
-            self.tectonic_flow(mesh, p, dt_yr);
+            self.tectonic_flow(space, p, dt_yr);
         }
     }
 
@@ -32,9 +33,9 @@ impl Tectonics {
     /// the maximum thickness spreads to thinner neighbors, conserving
     /// volume. The same rule as [`apply_crustal_flow`], applied once per plate
     /// step with the rate compounded over the interval.
-    fn tectonic_flow(&mut self, mesh: &Mesh, p: &TectonicParams, dt_yr: f64) {
+    fn tectonic_flow(&mut self, space: &Space, p: &TectonicParams, dt_yr: f64) {
         let frac = 1.0 - (-p.crustal_flow_per_myr * dt_yr / 1e6).exp_d();
-        let delta = crustal_flow_delta(mesh, &self.tectonic_m, p.max_crust_thickness_m, frac);
+        let delta = crustal_flow_delta(space, &self.tectonic_m, p.max_crust_thickness_m, frac);
         for (t, d) in self.tectonic_m.iter_mut().zip(&delta) {
             *t = (*t + d).max(0.0);
         }
@@ -57,14 +58,14 @@ impl Tectonics {
     /// their volcanism to `uplift`. Returns the volcanic part of uplift per cell.
     pub(super) fn plumes_step(
         &mut self,
-        mesh: &Mesh,
+        space: &Space,
         p: &TectonicParams,
         radius_m: f64,
         dt_myr: f64,
         elevation: &mut [f64],
         uplift: &mut [f64],
     ) -> Vec<f64> {
-        let n = mesh.len();
+        let n = space.len();
         // Plumes age and drift slowly with mantle flow (Hawaii's moved south
         // while the Emperor chain formed).
         let drift = p.plume_drift_cm_yr / 100.0 * dt_myr * 1e6 / radius_m;
@@ -81,17 +82,17 @@ impl Tectonics {
             let drift_axis = normalize(cross(pos, rng.unit_vector()));
             self.plumes.push(Plume { pos, age_myr: 0.0, lifetime_myr: lifetime, strength, drift_axis });
             // A plume head under a big plate can split it.
-            let k = self.plate[mesh.nearest_fast(pos) as usize] as usize;
+            let k = self.plate[space.locate(pos)] as usize;
             let (mut area, mut cen) = (0.0, [0.0; 3]);
             for i in 0..n {
                 if self.plate[i] as usize == k {
-                    area += mesh.area[i];
-                    cen = add(cen, scale(mesh.pos[i], mesh.area[i]));
+                    area += space.area(i);
+                    cen = add(cen, scale(space.sample_pos(i), space.area(i)));
                 }
             }
             let frac = area / (4.0 * std::f64::consts::PI);
             if frac > 0.5 * p.rift_min_area_fraction && rng.f64() < p.plume_rift_chance {
-                self.rift(k, normalize(cen), Some(pos), mesh, p, radius_m);
+                self.rift(k, normalize(cen), Some(pos), space, p, radius_m);
             }
         }
 
@@ -105,7 +106,7 @@ impl Tectonics {
         let (swell, volcanic): (Vec<f64>, Vec<f64>) = (0..n)
             .into_par_iter()
             .map(|i| {
-                let x = mesh.pos[i];
+                let x = space.sample_pos(i);
                 let (mut s, mut v) = (0.0, 0.0);
                 for pl in plumes {
                     let d = dot(x, pl.pos).clamp(-1.0, 1.0).acos_d();
@@ -136,7 +137,7 @@ impl Tectonics {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn subsidence_and_emergence(
         &mut self,
-        mesh: &Mesh,
+        space: &Space,
         p: &TectonicParams,
         sea: f64,
         dt_myr: f64,
@@ -144,7 +145,7 @@ impl Tectonics {
         uplift: &[f64],
         volcanic: &[f64],
     ) {
-        for i in 0..mesh.len() {
+        for i in 0..space.len() {
             if self.continental[i] {
                 continue;
             }
@@ -166,8 +167,8 @@ impl Tectonics {
 
 /// Lower-crustal flow delta for a thickness field: crust above `max_thickness_m`
 /// spreads fraction `frac` of its excess to thinner neighbors, conserving volume.
-pub(crate) fn crustal_flow_delta(mesh: &Mesh, thick: &[f64], max_thickness_m: f64, frac: f64) -> Vec<f64> {
-    let n = mesh.len();
+pub(crate) fn crustal_flow_delta(space: &Space, thick: &[f64], max_thickness_m: f64, frac: f64) -> Vec<f64> {
+    let n = space.len();
     let mut delta = vec![0.0; n];
     let mut lower = Vec::with_capacity(8);
     for i in 0..n {
@@ -176,8 +177,7 @@ pub(crate) fn crustal_flow_delta(mesh: &Mesh, thick: &[f64], max_thickness_m: f6
             continue;
         }
         lower.clear();
-        for &j in mesh.neighbors(i) {
-            let j = j as usize;
+        for j in space.adjacent(i) {
             if thick[j] < thick[i] {
                 lower.push(j);
             }
@@ -187,10 +187,10 @@ pub(crate) fn crustal_flow_delta(mesh: &Mesh, thick: &[f64], max_thickness_m: f6
         }
         let out = excess * frac;
         delta[i] -= out;
-        let total_area: f64 = lower.iter().map(|&j| mesh.area[j]).sum();
+        let total_area: f64 = lower.iter().map(|&j| space.area(j)).sum();
         for &j in &lower {
             // Volume-conserving: thickness gain scales with area ratio.
-            delta[j] += out * mesh.area[i] / total_area;
+            delta[j] += out * space.area(i) / total_area;
         }
     }
     delta
@@ -199,7 +199,7 @@ pub(crate) fn crustal_flow_delta(mesh: &Mesh, thick: &[f64], max_thickness_m: f6
 /// Lower-crustal flow on `thick`, adjusting `elevation` by local Airy buoyancy.
 /// Flattens orogenic plateaus while conserving crustal volume.
 pub(crate) fn apply_crustal_flow(
-    mesh: &Mesh,
+    space: &Space,
     tp: &TectonicParams,
     sea: f64,
     elevation: &mut [f64],
@@ -208,7 +208,7 @@ pub(crate) fn apply_crustal_flow(
     dt: f64,
 ) {
     let frac = (tp.crustal_flow_per_myr * dt / 1e6).clamp(0.0, 1.0);
-    let delta = crustal_flow_delta(mesh, thick, tp.max_crust_thickness_m, frac);
+    let delta = crustal_flow_delta(space, thick, tp.max_crust_thickness_m, frac);
     for (i, &d) in delta.iter().enumerate() {
         if d == 0.0 {
             continue;
@@ -224,15 +224,13 @@ pub(crate) fn apply_crustal_flow(
 /// Raise any single continental cell thinner than all its continental neighbors
 /// to the thinnest of them (removes nearest-cell resampling artifacts without
 /// touching multi-cell basins or rifts).
-pub(crate) fn smooth_continental_pits(mesh: &Mesh, continental: &[bool], thick: &mut [f64]) {
-    for i in 0..mesh.len() {
+pub(crate) fn smooth_continental_pits(space: &Space, continental: &[bool], thick: &mut [f64]) {
+    for i in 0..space.len() {
         if !continental[i] {
             continue;
         }
-        let floor = mesh
-            .neighbors(i)
-            .iter()
-            .map(|&j| j as usize)
+        let floor = space
+            .adjacent(i)
             .filter(|&j| continental[j])
             .map(|j| thick[j])
             .fold(f64::INFINITY, f64::min);

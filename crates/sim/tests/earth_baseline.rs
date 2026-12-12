@@ -12,9 +12,9 @@ fn earth_today_baseline() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/earth-today");
     let scen = Scenario::read(&dir).expect("read earth-today");
     let p = scen.params().expect("earth-today params");
-    let mesh = sim::mesh::Mesh::icosphere(scen.manifest.level);
-    let fields = scen.fields(&mesh, &p).expect("earth-today fields");
-    let mut w = World::assemble(mesh, fields, scen.manifest.seed, p);
+    let space = sim::grid::uniform(scen.manifest.level as u8, scen.manifest.seed as u64);
+    let fields = scen.fields(&space, &p).expect("earth-today fields");
+    let mut w = World::assemble(space, fields, scen.manifest.seed, p);
     if let Some(ref r) = scen.manifest.relax {
         sim::scenario::relax(&mut w, r);
     }
@@ -56,7 +56,7 @@ fn generated_parent_rock_co2_baseline() {
     let sea = w.params.sea_level_m;
     let mut land_cells = 0usize;
     let mut fertile_sum = 0.0;
-    for i in 0..w.mesh.len() {
+    for i in 0..w.space.len() {
         if w.elevation[i] > sea {
             land_cells += 1;
             fertile_sum += w.soil_fertility[i];

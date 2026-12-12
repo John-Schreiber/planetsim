@@ -43,7 +43,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 use sim::dmath::DetMath;
-use sim::mesh::{V3, cross, dot, from_lon_lat, normalize, scale, sub};
+use sim::geom::{V3, cross, dot, from_lon_lat, normalize, scale, sub};
 use sim::raster::Raster;
 use sim::scenario::{FieldFiles, KnobSetting, LifeSpec, MANIFEST, Manifest, PlatePole, RelaxSpec};
 

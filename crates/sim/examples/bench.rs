@@ -1,4 +1,4 @@
-//! Pick the mesh level for this machine, then check that landscapes look
+//! Pick the space level for this machine, then check that landscapes look
 //! alike across resolutions.
 //!
 //!   cargo run --release -p sim --example bench -- [budget_ms] [max_level] [compare_myr]

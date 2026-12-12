@@ -1,9 +1,9 @@
 //! Scenarios: authored starting worlds.
 //!
 //! A scenario is a folder holding `scenario.toml` and equirectangular TIFF
-//! rasters (see `raster.rs`). The manifest names the mesh level, the hidden
+//! rasters (see `raster.rs`). The manifest names the space level, the hidden
 //! seed, knob overrides by key, the starting biosphere and the field files.
-//! Loading resamples the rasters onto the mesh and builds the planet through
+//! Loading resamples the rasters onto the space and builds the planet through
 //! `World::assemble`, the same path the noise generator uses; fields a
 //! scenario leaves out are derived the same way the generator derives them.
 //!
@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::knobs::{KnobError, all_knobs};
-use crate::mesh::{Mesh, V3, from_lon_lat, length, scale, to_lon_lat};
+use crate::geom::{V3, from_lon_lat, length, scale, to_lon_lat};
+use sim_space::Space;
 use crate::raster::{Kind, Raster, RasterError};
 use crate::tectonics::PlateFields;
 use crate::world::{InitialFields, Params, StepOptions, World};
@@ -39,7 +40,8 @@ pub struct Manifest {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    /// Icosphere level of the terrain mesh; rasters are resampled to it.
+    /// Leaf level of the cube-sphere space (`6 · 4^level` leaves); rasters
+    /// are resampled to it.
     pub level: u32,
     /// Hidden seed of the timeline (impacts, mutations, plate picks).
     pub seed: u32,
@@ -269,18 +271,18 @@ impl Scenario {
         Raster::read_tiff(&path).map_err(|e| ScenarioError::Raster(path, e))
     }
 
-    /// The manifest's rasters on `mesh`.
-    pub fn fields(&self, mesh: &Mesh, params: &Params) -> Result<InitialFields, ScenarioError> {
+    /// The manifest's rasters on `space`.
+    pub fn fields(&self, space: &Space, params: &Params) -> Result<InitialFields, ScenarioError> {
         let Some(f) = &self.manifest.fields else {
-            return Ok(World::noise_fields(mesh, self.manifest.seed, params));
+            return Ok(World::noise_fields(space, self.manifest.seed, params));
         };
-        let elevation = self.raster(&f.elevation)?.to_mesh(mesh, Kind::Continuous);
+        let elevation = self.raster(&f.elevation)?.to_space(space, Kind::Continuous);
         let uplift = match &f.uplift {
-            Some(file) => self.raster(file)?.to_mesh(mesh, Kind::Continuous),
-            None => vec![params.generation.background_uplift_m_yr; mesh.len()],
+            Some(file) => self.raster(file)?.to_space(space, Kind::Continuous),
+            None => vec![params.generation.background_uplift_m_yr; space.len()],
         };
         let field = |file: &Option<PathBuf>, kind| -> Result<Option<Vec<f64>>, ScenarioError> {
-            file.as_ref().map(|file| Ok(self.raster(file)?.to_mesh(mesh, kind))).transpose()
+            file.as_ref().map(|file| Ok(self.raster(file)?.to_space(space, kind))).transpose()
         };
         let plates = PlateFields {
             plates: self.plates(field(&f.plate_id, Kind::Categorical)?)?,
@@ -336,9 +338,9 @@ impl Scenario {
             let report = self.manifest.relax.as_ref().map(|spec| relax(&mut world, spec));
             return Ok((world, report));
         }
-        let mesh = Mesh::icosphere(self.manifest.level);
-        let fields = self.fields(&mesh, &params)?;
-        let mut world = World::assemble(mesh, fields, self.manifest.seed, params);
+        let space = crate::grid::uniform(self.manifest.level as u8, self.manifest.seed as u64);
+        let fields = self.fields(&space, &params)?;
+        let mut world = World::assemble(space, fields, self.manifest.seed, params);
         let report = self.manifest.relax.as_ref().map(|spec| relax(&mut world, spec));
         Ok((world, report))
     }
@@ -436,7 +438,7 @@ pub fn folder_name(name: &str) -> String {
 /// snapshot, `world.psnap`, which `open` prefers.
 pub fn save(world: &World, dir: impl AsRef<Path>, name: &str, description: &str) -> Result<Manifest, ScenarioError> {
     let dir = dir.as_ref();
-    let mut manifest = export(world, dir, name, description, default_width(world.mesh.level))?;
+    let mut manifest = export(world, dir, name, description, default_width(world.level()))?;
     let file = format!("world.{}", crate::snapshot::EXTENSION);
     let path = dir.join(&file);
     world.save(&path).map_err(|e| ScenarioError::Invalid(format!("{}: {e}", path.display())))?;
@@ -478,7 +480,7 @@ pub fn relax(world: &mut World, spec: &RelaxSpec) -> RelaxReport {
     }
 }
 
-/// Raster width for a mesh level: about two pixels per cell at the equator,
+/// Raster width for a space level: about two pixels per cell at the equator,
 /// so every cell owns at least one pixel.
 pub fn default_width(level: u32) -> usize {
     10 << level
@@ -503,7 +505,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, description: &st
     let rel: Vec<f64> = world.elevation.iter().map(|h| h - sea).collect();
     let write = |file: &str, field: &[f64]| {
         let path = dir.join(file);
-        Raster::from_mesh_cells(&world.mesh, field, width, height)
+        Raster::from_space_cells(&world.space, field, width, height)
             .write_tiff(&path)
             .map_err(|e| ScenarioError::Raster(path, e))
     };
@@ -537,7 +539,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, description: &st
         } else {
             description.to_string()
         },
-        level: world.mesh.level,
+        level: world.level(),
         seed: world.seed,
         epoch_ma: 0.0,
         relax: None,
@@ -619,8 +621,8 @@ mod tests {
         assert_eq!(s.manifest, m);
         let p = s.params().unwrap();
         assert_eq!(p.climate.obliquity_deg, 31.0);
-        let mesh = Mesh::icosphere(level);
-        let f = s.fields(&mesh, &p).unwrap();
+        let space = crate::grid::uniform(level as u8, 0);
+        let f = s.fields(&space, &p).unwrap();
         std::fs::remove_dir_all(&dir).ok();
 
         let sea = w.params.sea_level_m;
@@ -644,7 +646,7 @@ mod tests {
         }
         for (d, &k) in used.iter().enumerate() {
             let (a, b) = (t.plates[k as usize].omega, omega[d]);
-            let tol = 1e-12 * crate::mesh::length(a).max(1e-30);
+            let tol = 1e-12 * crate::geom::length(a).max(1e-30);
             assert!((0..3).all(|c| (a[c] - b[c]).abs() <= tol), "Euler vector of plate {k}: {a:?} vs {b:?}");
         }
         close(&t.age_myr, f.plates.age_myr.as_ref().unwrap(), "crust age");
@@ -652,7 +654,7 @@ mod tests {
         assert_eq!(&t.continental, f.plates.continental.as_ref().unwrap());
 
         // And the loaded fields build a planet with those plates.
-        let built = World::assemble(mesh, f, s.manifest.seed, p);
+        let built = World::assemble(space, f, s.manifest.seed, p);
         assert_eq!(built.plates.plates.len(), used.len());
         assert!(built.plates.plate.iter().zip(&ids).all(|(a, b)| a == b));
         let (a, b) = (w.stats().land_fraction, built.stats().land_fraction);
@@ -666,10 +668,10 @@ mod tests {
         Raster::new(8, 4, vec![0.0; 32]).unwrap().write_tiff(dir.join("e.tif")).unwrap();
         let ids: Vec<f32> = (0..32).map(|i| if i % 8 < 4 { 2.0 } else { 7.0 }).collect();
         Raster::new(8, 4, ids).unwrap().write_tiff(dir.join("p.tif")).unwrap();
-        let mesh = Mesh::icosphere(2);
+        let space = crate::grid::uniform(2, 0);
         let load = |toml: &str| {
             let s = Scenario { dir: dir.clone(), manifest: toml::from_str(toml).unwrap() };
-            s.fields(&mesh, &Params::default()).map(|f| f.plates.plates)
+            s.fields(&space, &Params::default()).map(|f| f.plates.plates)
         };
         let base = "name='t'\nlevel=2\nseed=1\n[fields]\nelevation='e.tif'\n";
         let pole = |id: u32| format!("[plates.{id}]\nlat=10\nlon=20\ndeg_per_myr=0.5\n");

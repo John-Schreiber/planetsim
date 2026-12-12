@@ -21,7 +21,8 @@
 
 use rayon::prelude::*;
 
-use crate::mesh::{Mesh, dot, normalize, sub, tangent_frame};
+use crate::geom::{dot, normalize, sub, tangent_frame};
+use sim_space::Space;
 
 /// Coast types, in score order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,9 +415,9 @@ impl Coast {
     }
 }
 
-/// Inputs from the rest of the simulation, on the terrain mesh.
+/// Inputs from the rest of the simulation, on the terrain space.
 pub struct CoastInputs<'a> {
-    pub mesh: &'a Mesh,
+    pub space: &'a Space,
     pub elevation: &'a [f64],
     pub sea: f64,
     pub radius_m: f64,
@@ -439,16 +440,16 @@ fn smooth(e0: f64, e1: f64, x: f64) -> f64 {
 
 /// Classify the shoreline.
 pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
-    let mesh = input.mesh;
-    let n = mesh.len();
+    let space = input.space;
+    let n = space.len();
     let sea = input.sea;
     let h = input.elevation;
     let is_sea = |i: usize| h[i] <= sea;
-    let spacing_km = mesh.mean_spacing() * input.radius_m / 1000.0;
+    let spacing_km = crate::grid::mean_spacing(&space) * input.radius_m / 1000.0;
 
     // Shore cells: land or sea with a neighbour across the waterline.
     let shore: Vec<bool> =
-        (0..n).into_par_iter().map(|i| mesh.neighbors(i).iter().any(|&j| is_sea(j as usize) != is_sea(i))).collect();
+        (0..n).into_par_iter().map(|i| space.adjacent(i).any(|j| is_sea(j) != is_sea(i))).collect();
 
     // Shelf width: distance from the shelf edge inward through shallow sea
     // (multi-source BFS from deep cells bordering shallow ones). A shore
@@ -460,7 +461,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
     for i in 0..n {
         if is_sea(i) && !shallow(i) {
             to_edge[i] = 0;
-            if mesh.neighbors(i).iter().any(|&j| shallow(j as usize)) {
+            if space.adjacent(i).any(|j| shallow(j)) {
                 queue.push_back(i);
             }
         }
@@ -471,8 +472,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         if d >= max_hops {
             continue;
         }
-        for &j in mesh.neighbors(i) {
-            let j = j as usize;
+        for j in space.adjacent(i) {
             if shallow(j) && to_edge[j] == u32::MAX {
                 to_edge[j] = d + 1;
                 queue.push_back(j);
@@ -505,62 +505,43 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
     let table = table();
     // Each shore cell is classified on its own, in parallel.
     let classify_cell = |i: usize| {
-        let nb = mesh.neighbors(i);
+        let nb: Vec<usize> = space.adjacent(i).collect();
         // Wave energy: wind over the water blowing toward the shore. Waves
         // are raised at sea, so use the wind on the sea side (land drag
         // slows the wind over the shore cell itself).
         let mut onshore: f64 = 0.0;
-        for &j in nb {
-            let j = j as usize;
+        for &j in &nb {
             if is_sea(j) != is_sea(i) {
                 let (s, l) = if is_sea(i) { (i, j) } else { (j, i) };
-                let (e, nrt) = tangent_frame(mesh.pos[s]);
+                let (e, nrt) = tangent_frame(space.sample_pos(s));
                 let w = input.wind[s];
                 let w3 = [0, 1, 2].map(|k| e[k] * w[0] + nrt[k] * w[1]);
-                let d = normalize(sub(mesh.pos[l], mesh.pos[s]));
+                let d = normalize(sub(space.sample_pos(l), space.sample_pos(s)));
                 onshore = onshore.max(dot(w3, d));
             }
         }
         // Fetch: share of open water within a few rings.
         let fetch = {
-            let mut seen = vec![i];
-            let mut frontier = vec![i];
-            let (mut water, mut total) = (0usize, 0usize);
-            for _ in 0..p.fetch_rings {
-                let mut next = Vec::new();
-                for &c in &frontier {
-                    for &j in mesh.neighbors(c) {
-                        let j = j as usize;
-                        if !seen.contains(&j) {
-                            seen.push(j);
-                            next.push(j);
-                            total += 1;
-                            if is_sea(j) {
-                                water += 1;
-                            }
-                        }
-                    }
-                }
-                frontier = next;
-            }
-            water as f64 / total.max(1) as f64
+            let near = space.rings(i, p.fetch_rings);
+            let water = near[1..].iter().filter(|&&(j, _)| is_sea(j)).count();
+            water as f64 / (near.len() - 1).max(1) as f64
         };
         let wave = smooth(0.0, 1.0, (onshore.max(0.0) / p.wave_wind_m_s).powi(2) * fetch);
 
         // Sediment: own mouth plus neighbouring mouths.
-        let supply = mouth_sediment[i] + nb.iter().map(|&j| mouth_sediment[j as usize]).sum::<f64>();
+        let supply = mouth_sediment[i] + nb.iter().map(|&j| mouth_sediment[j]).sum::<f64>();
         let sediment = smooth(0.0, 1.0, supply / p.sediment_discharge_m3_yr);
         let big_sediment = smooth(1.0, 4.0, supply / p.sediment_discharge_m3_yr);
 
         // Slope: highest land around the shore, per cell spacing.
-        let peak = std::iter::once(i).chain(nb.iter().map(|&j| j as usize)).map(|c| h[c] - sea).fold(0.0f64, f64::max);
+        let peak = std::iter::once(i).chain(nb.iter().copied()).map(|c| h[c] - sea).fold(0.0f64, f64::max);
         let slope = peak / (spacing_km.max(1e-6) * 1000.0);
         let steep = smooth(0.3, 1.0, slope / p.cliff_slope);
 
         // Shelf width in front of this stretch of shore (an enclosed shallow
         // sea with no edge in reach counts as the widest searched).
         let hops = std::iter::once(i)
-            .chain(nb.iter().map(|&j| j as usize))
+            .chain(nb.iter().copied())
             .filter(|&c| is_sea(c))
             .map(|c| to_edge[c].min(max_hops))
             .max()
@@ -575,7 +556,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         let warm_mangrove = smooth(p.mangrove_min_c - 3.0, p.mangrove_min_c + 3.0, t);
         let warm_reef = smooth(p.reef_min_c - 3.0, p.reef_min_c + 3.0, t);
         let ice = 1.0 - smooth(p.ice_c - 4.0, p.ice_c + 2.0, t);
-        let green = input.vegetation[i].max(nb.iter().map(|&j| input.vegetation[j as usize]).fold(0.0, f64::max));
+        let green = input.vegetation[i].max(nb.iter().map(|&j| input.vegetation[j]).fold(0.0, f64::max));
         let reef_life = input.reef_life.map_or(0.0, |r| r[i]);
         let sheltered = 1.0 - smooth(0.05, 0.4, wave);
         // Mud: river silt, or fine sediment trapped by big tides.
@@ -727,9 +708,9 @@ mod tests {
     /// polar coast. Each should come out as its own type.
     #[test]
     fn coasts_follow_the_physics() {
-        let mesh = Mesh::icosphere(4);
-        let n = mesh.len();
-        let lon_lat = |i: usize| crate::mesh::to_lon_lat(mesh.pos[i]);
+        let space = crate::grid::uniform(4, 0);
+        let n = space.len();
+        let lon_lat = |i: usize| crate::geom::to_lon_lat(space.sample_pos(i));
         // Land where longitude > 0, except a sea band; steep in the east.
         let h: Vec<f64> = (0..n)
             .map(|i| {
@@ -744,7 +725,7 @@ mod tests {
         let receiver: Vec<u32> = (0..n as u32).collect();
         let veg = vec![0.8; n];
         let input = CoastInputs {
-            mesh: &mesh,
+            space: &space,
             elevation: &h,
             sea: 0.0,
             radius_m: 6.371e6,

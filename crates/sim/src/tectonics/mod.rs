@@ -1,4 +1,4 @@
-//! Plate tectonics on the fixed mesh.
+//! Plate tectonics on the fixed space.
 //!
 //! Each plate keeps its crust in its own rest frame (a map from rest-frame
 //! cell to crust), plus the exact cumulative rotation from rest to now.
@@ -29,7 +29,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 use serde::{Deserialize, Serialize};
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, V3, cross, mat3_apply, mat3_apply_t, scale};
+use crate::geom::{V3, cross, mat3_apply, mat3_apply_t, scale};
+use sim_space::Space;
 use crate::rng::Rng;
 
 mod crust;
@@ -444,9 +445,9 @@ impl Tectonics {
     }
 
     /// Fraction of the surface covered by continental crust.
-    pub fn continental_fraction(&self, mesh: &Mesh) -> f64 {
-        let total: f64 = mesh.area.iter().sum();
-        (0..mesh.len()).filter(|&i| self.continental[i]).map(|i| mesh.area[i]).sum::<f64>() / total
+    pub fn continental_fraction(&self, space: &Space) -> f64 {
+        let total: f64 = space.areas().iter().sum();
+        (0..space.len()).filter(|&i| self.continental[i]).map(|i| space.area(i)).sum::<f64>() / total
     }
 
     /// Move the plates by `dt_yr` and resolve their boundaries. `elevation`
@@ -455,7 +456,7 @@ impl Tectonics {
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
-        mesh: &Mesh,
+        space: &Space,
         p: &TectonicParams,
         sea: f64,
         radius_m: f64,
@@ -463,14 +464,13 @@ impl Tectonics {
         elevation: &mut Vec<f64>,
         carried: &mut Vec<f64>,
         uplift: &mut Vec<f64>,
-        scratch: &mut Vec<f64>,
     ) {
         let dt_myr = dt_yr / 1e6;
         self.steps += 1;
 
         // 0. Tectonic thickness gains the uplift the world applied since the
         // last step (the same rule as `World::step`, without surface loads).
-        self.apply_uplift_and_delamination(mesh, p, dt_yr, dt_myr, uplift);
+        self.apply_uplift_and_delamination(space, p, dt_yr, dt_myr, uplift);
 
         // 1. Rebuild each plate's rest frame from its current cells, so
         // erosion and sediment travel with the plate and no stale crust survives.
@@ -480,31 +480,31 @@ impl Tectonics {
         self.elapsed_myr += dt_myr;
         self.vigor = p.mantle_vigor
             * if p.mantle_heat_decay_gyr > 0.0 { (-self.elapsed_myr / (p.mantle_heat_decay_gyr * 1000.0)).exp_d() } else { 1.0 };
-        self.dynamics(mesh, p, radius_m, dt_myr);
-        let (inverse, caps) = self.advance_rotations(mesh, dt_yr);
+        self.dynamics(space, p, radius_m, dt_myr);
+        let (inverse, caps) = self.advance_rotations(space, dt_yr);
 
         // 4. What lands where, and who wins.
-        let picks = self.sample_boundaries(mesh, radius_m, &inverse, &caps);
+        let picks = self.sample_boundaries(space, radius_m, &inverse, &caps);
 
         // 5. Apply: move crust, make new ocean floor, consume losers.
-        self.apply_boundaries(mesh, p, sea, dt_yr, dt_myr, &picks, elevation, carried, uplift);
+        self.apply_boundaries(space, p, sea, dt_yr, dt_myr, &picks, elevation, carried, uplift);
 
         // 6. Spread uplift into belts.
-        crate::erosion::flexural_filter(mesh, uplift, p.orogen_width_passes, scratch);
+        crate::erosion::flexural_filter(space, uplift, p.orogen_width_passes);
 
         // Mantle plumes: swell (dynamic topography, which crust gains as it
         // rides on and loses as it rides off), volcanic build-up at the hotspot,
         // and flood basalts from young plume heads.
-        let volcanic = self.plumes_step(mesh, p, radius_m, dt_myr, elevation, uplift);
+        let volcanic = self.plumes_step(space, p, radius_m, dt_myr, elevation, uplift);
 
         // 7. Passive ocean floor subsides as it ages (keeping sediment and
         // seamounts). Uplifted arcs can surface and become continental.
-        self.subsidence_and_emergence(mesh, p, sea, dt_myr, elevation, uplift, &volcanic);
+        self.subsidence_and_emergence(space, p, sea, dt_myr, elevation, uplift, &volcanic);
 
         // Nearest-cell resampling leaves cell-scale jitter in thickness; a
         // lone thin continental cell is an artifact, not a rift. Raise it to
         // its thinnest continental neighbor (as `World::step` does for the
         // full thickness).
-        smooth_continental_pits(mesh, &self.continental, &mut self.tectonic_m);
+        smooth_continental_pits(space, &self.continental, &mut self.tectonic_m);
     }
 }

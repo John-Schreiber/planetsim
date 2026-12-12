@@ -30,7 +30,7 @@ use super::geology::Rock;
 use super::grid::Grid;
 use crate::landforms::{KarstCell, KarstStyle, Lithology, karst_at, solubility};
 use crate::dmath::DetMath;
-use crate::mesh::{V3, dot, normalize};
+use crate::geom::{V3, dot, normalize};
 use crate::rng::Rng;
 use crate::world::World;
 
@@ -89,7 +89,7 @@ pub struct PatchKarst {
 /// current-frame directions in a fixed order: a pure function of the world,
 /// seed and fault set, so overlapping patches agree.
 pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &FaultSet, center: V3, radius_m: f64) -> Vec<V3> {
-    let mesh = &world.mesh;
+    let space = &world.space;
     let r = world.params.radius_m;
     let center = normalize(center);
     let cos_r = cos_of(radius_m / r);
@@ -98,7 +98,7 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
     let mut fraction = |k: u16, rest: u32| -> f64 {
         *frac_cache.entry((k, rest)).or_insert_with(|| current_cell(world, k, rest).map_or(0.0, |c| karst_at(world, c, lith).fraction))
     };
-    let plate_at = |d: V3| world.plates.plate[mesh.nearest_fast(d) as usize];
+    let plate_at = |d: V3| world.plates.plate[space.locate(d) as usize];
     // A site counts only where its plate is the one there now.
     let keep = |k: u16, rest: u32, id: u64, p_rest: V3, out: &mut Vec<(u16, u32, u64, V3)>| {
         let now = normalize(world.plates.to_now(k as usize, p_rest));
@@ -126,22 +126,22 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
     }
     // The joint lattice, in each rest cell's tangent plane, over the part
     // of it near the patch.
-    let cell = mesh.mean_spacing();
+    let cell = crate::grid::mean_spacing(&space);
     let mut plates: Vec<u16> = Vec::new();
-    for &c in &mesh.disc(center, cos_of(radius_m / r + cell)) {
+    for &c in &space.disc(center, cos_of(radius_m / r + cell)) {
         plates.push(world.plates.plate[c]);
     }
     plates.sort_unstable();
     plates.dedup();
     for &k in &plates {
         let rc = world.plates.to_rest(k as usize, center);
-        for rest in mesh.disc(rc, cos_of(radius_m / r + 1.5 * cell)) {
+        for rest in space.disc(rc, cos_of(radius_m / r + 1.5 * cell)) {
             let frac = fraction(k, rest as u32);
             if frac <= 0.0 {
                 continue;
             }
-            let p0 = mesh.pos[rest];
-            let (e, n) = crate::mesh::tangent_frame(p0);
+            let p0 = space.sample_pos(rest);
+            let (e, n) = crate::geom::tangent_frame(p0);
             // The patch centre in this plane, and the lattice range near it.
             let cd = dot(rc, p0).max(1e-9);
             let (cx, cy) = (r * dot(rc, e) / cd, r * dot(rc, n) / cd);
@@ -158,7 +158,7 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
                     }
                     let (x, y) = ((i as f64 + g.range(0.15, 0.85)) * JOINT_M, (j as f64 + g.range(0.15, 0.85)) * JOINT_M);
                     let p = normalize([0, 1, 2].map(|q| p0[q] + (e[q] * x + n[q] * y) / r));
-                    if mesh.nearest_fast(p) as usize != rest {
+                    if space.locate(p) as usize != rest {
                         continue;
                     }
                     keep(k, rest as u32, id, p, &mut out);

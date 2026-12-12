@@ -11,7 +11,7 @@
 //! - the world: postcard, deflate-compressed
 //!
 //! Meshes serialize as their level and are rebuilt; so are the climate
-//! grid's fine-mesh lookups and the climate mesh's tangent frames. Plate
+//! grid's fine-space lookups and the climate space's tangent frames. Plate
 //! rest frames are rebuilt at the start of every plate step and aren't
 //! saved. Everything else, including every RNG and solver warm start, is.
 //!
@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::world::World;
 
 pub const MAGIC: &[u8; 8] = b"PLANSNAP";
-pub const FORMAT: u32 = 23;
+pub const FORMAT: u32 = 24;
 /// Conventional file extension.
 pub const EXTENSION: &str = "psnap";
 
@@ -88,8 +88,8 @@ fn info(world: &World) -> SnapshotInfo {
         build: env!("PLANETSIM_BUILD").to_string(),
         time_yr: world.time_yr,
         seed: world.seed,
-        level: world.mesh.level,
-        cells: world.mesh.len() as u64,
+        level: world.level(),
+        cells: world.space.len() as u64,
         lineages: world.life.lineages.len() as u32,
     }
 }
@@ -157,7 +157,9 @@ impl World {
     /// Inverse of `snapshot_bytes`.
     pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<World, SnapshotError> {
         let mut world: World = postcard::from_bytes(bytes).map_err(SnapshotError::Decode)?;
-        world.climate_grid.restore_geometry(&world.mesh);
+        world.climate_grid.restore_geometry(&world.space);
+        world.life.restore_geometry(&world.space);
+        world.climate_region = crate::world::climate_regions(&world.climate_grid, &world.life);
         world.update_coast();
         Ok(world)
     }
