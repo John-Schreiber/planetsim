@@ -186,7 +186,7 @@ pub(crate) struct SpaceViewPlugin;
 
 impl Plugin for SpaceViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SpaceView>().init_gizmo_group::<TileOutlineGizmos>().add_systems(
+        app.init_resource::<SpaceView>().init_gizmo_group::<TileOutlineGizmos>().add_systems(Startup, configure_tile_gizmos).add_systems(
             Update,
             update_space_view.after(crate::render::tiles::update_tiles).in_set(crate::AppSet::Render),
         );
@@ -197,6 +197,13 @@ impl Plugin for SpaceViewPlugin {
             WANTED.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// The tile outlines draw in front of the terrain they outline.
+fn configure_tile_gizmos(mut store: ResMut<GizmoConfigStore>) {
+    let (cfg, _) = store.config_mut::<TileOutlineGizmos>();
+    cfg.depth_bias = -0.5;
+    cfg.line.width = Look::load().map_or(1.5, |l| l.cfg.line_width);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -210,7 +217,6 @@ pub(crate) fn update_space_view(
     mut assets: ResMut<Assets<GizmoAsset>>,
     mut commands: Commands,
     mut lines: Query<(&mut Gizmo, &mut Visibility), With<SpaceViewLines>>,
-    mut store: ResMut<GizmoConfigStore>,
     mut tile_gizmos: Gizmos<TileOutlineGizmos>,
 ) {
     let t0 = Instant::now();
@@ -244,9 +250,6 @@ pub(crate) fn update_space_view(
         });
         match loaded {
             Ok((l, r, s)) => {
-                let (cfg, _) = store.config_mut::<TileOutlineGizmos>();
-                cfg.depth_bias = -0.5;
-                cfg.line.width = l.cfg.line_width;
                 sv.look = Some(l);
                 sv.refine = Some(r);
                 sv.space_cfg = Some(s);
