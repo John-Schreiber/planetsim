@@ -170,6 +170,10 @@ pub struct ClimateParams {
     /// Distance inland over which the sea's small seasonal swing gives way
     /// to the land's (e-folding), km.
     pub continentality_km: f64,
+    /// Relative humidity above which clouds start to form (Sundqvist's
+    /// critical humidity): the derived `core:cloud_fraction` is
+    /// `1 − √((1 − RH) / (1 − RH_c))` above it, 0 below.
+    pub cloud_critical_humidity: f64,
     /// Seasonal shift of the ITCZ and the circulation cells poleward in
     /// summer, per degree of obliquity.
     pub season_shift_per_obliquity: f64,
@@ -310,6 +314,7 @@ impl Default for ClimateParams {
             vegetation_dust_exponent: 2.0,
             land_seasonal_depth_m: 6.0,
             continentality_km: 500.0,
+            cloud_critical_humidity: 0.8,
             season_shift_per_obliquity: 0.3,
 
             ocean_mixed_layer_m: 50.0,

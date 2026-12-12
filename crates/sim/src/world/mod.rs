@@ -668,51 +668,16 @@ impl World {
         if let Some(f) = self.fields.find(id) {
             return Some(Cow::Borrowed(self.fields.raw(f)));
         }
-        let c = &self.climate;
-        let owned = |v: Vec<f64>| Some(Cow::Owned(v));
-        let n = self.space.len();
-        match id {
-            "temperature" => Some(Cow::Borrowed(&c.temperature_c)),
-            "precipitation" => Some(Cow::Borrowed(&c.precip_m_yr)),
-            "precipitation_phase" => Some(Cow::Borrowed(&c.precip_phase)),
-            "precipitation_seasonality" => Some(Cow::Borrowed(&c.precip_seasonality)),
-            "temperature_amplitude" => Some(Cow::Borrowed(&c.temperature_amplitude_k)),
-            "runoff" => Some(Cow::Borrowed(&c.runoff_m_yr)),
-            "vegetation" => Some(Cow::Borrowed(&c.vegetation)),
-            "wind.east" => owned(c.wind.iter().map(|w| w[0]).collect()),
-            "wind.north" => owned(c.wind.iter().map(|w| w[1]).collect()),
-            "current.east" => owned(c.current.iter().map(|w| w[0]).collect()),
-            "current.north" => owned(c.current.iter().map(|w| w[1]).collect()),
-            "sst_anomaly" => Some(Cow::Borrowed(&c.sst_anomaly)),
-            "upwelling" => Some(Cow::Borrowed(&c.upwelling_k)),
-            "mass_balance" => Some(Cow::Borrowed(&self.cryosphere.mass_balance_m_yr)),
-            "meltwater" => Some(Cow::Borrowed(&self.cryosphere.meltwater_m3_yr)),
-            "ice_velocity.east" => owned(self.cryosphere.velocity.iter().map(|v| v[0]).collect()),
-            "ice_velocity.north" => owned(self.cryosphere.velocity.iter().map(|v| v[1]).collect()),
-            "discharge" => Some(Cow::Borrowed(&self.flow.discharge)),
-            "lake_level" => Some(Cow::Borrowed(&self.flow.filled)),
-            "lake_fraction" => Some(Cow::Borrowed(&self.flow.lake_fraction)),
-            "plate" => owned(self.plates.plate.iter().map(|&p| p as f64).collect()),
-            "continental" => owned(self.plates.continental.iter().map(|&c| c as u8 as f64).collect()),
-            "crust_age" => Some(Cow::Borrowed(&self.plates.age_myr)),
-            "crust_thickness" => Some(Cow::Borrowed(&self.plates.thickness_m)),
-            "boundary" => owned(self.plates.boundary.iter().map(|&b| b as u8 as f64).collect()),
-            "coast" => owned((0..n).map(|i| self.coast.kind.get(i).copied().unwrap_or(0) as f64).collect()),
-            "life_cover" => {
-                let c = self.params.evolution.coupling.clamp(0.0, 1.0);
-                owned(self.life.owner.iter().map(|&r| 1.0 - c + c * self.life.cover[r as usize]).collect())
-            }
-            "fire_regime" => {
-                let ep = &self.params.evolution;
-                let f = &self.life.fire_leaf;
-                owned((0..n).map(|i| match f.get(i) {
-                    Some(&a) if a > 0.0 => (ep.fire_return_yr / a).min(ep.fire_return_max_yr),
-                    _ => ep.fire_return_max_yr,
-                }).collect())
-            }
-            "latitude" => owned(self.space.samples().iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect()),
-            _ => None,
-        }
+        crate::fields::DERIVED.iter().find(|d| d.decl.id.name == id).map(|d| (d.read)(self))
+    }
+
+    /// `core:life_cover` per leaf: the leaf's life region's cover,
+    /// `1 − exp(−life.cover_per_density · Σ density · yield / max(land,
+    /// life.cover_land_floor))` (`Evolution::feedbacks`), blended by
+    /// `life.coupling` as `1 − c + c · cover`.
+    pub fn life_cover(&self) -> Vec<f64> {
+        let c = self.params.evolution.coupling.clamp(0.0, 1.0);
+        self.life.owner.iter().map(|&r| 1.0 - c + c * self.life.cover[r as usize]).collect()
     }
 
     /// The longest interval between two runs of any scheduled Rust

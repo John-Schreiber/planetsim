@@ -393,7 +393,7 @@ impl Evolution {
             }
         }
         for r in 0..n {
-            let land = self.env[r].land.max(0.05);
+            let land = self.env[r].land.max(p.cover_land_floor);
             cover[r] = 1.0 - (-p.cover_per_density * cover[r].max(0.0) / land).exp_d();
             rock[r] = 1.0 - (-2.0 * rock[r].max(0.0) / land).exp_d();
             burrow[r] = 1.0 - (-2.0 * burrow[r].max(0.0)).exp_d();

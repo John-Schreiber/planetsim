@@ -146,6 +146,9 @@ pub struct EvolutionParams {
     pub ch4_o2_half_bar: f64,
     /// Land cover per unit of producer density on land.
     pub cover_per_density: f64,
+    /// Smallest land share a region's cover is spread over, so a region
+    /// with a sliver of land does not get full cover from a few plants.
+    pub cover_land_floor: f64,
     /// Albedo change per unit pigment and density.
     pub pigment_albedo: f64,
     /// Extra weathering where rock-dissolving life covers the land.
@@ -308,6 +311,7 @@ impl Default for EvolutionParams {
             ch4_lifetime_anoxic_kyr: In::new(10.0),
             ch4_o2_half_bar: 2e-4,
             cover_per_density: 4.0,
+            cover_land_floor: 0.05,
             pigment_albedo: 0.08,
             rock_weathering: 1.0,
             shell_burial: 0.5,

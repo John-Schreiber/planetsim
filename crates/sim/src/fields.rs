@@ -17,10 +17,12 @@
 //! `linear` by default; `plate` for fields that ride the crust; `discrete`
 //! for ids and classes; `vector` for vector components.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use sim_space::{Field, FieldDecl, FieldSet, Present};
 
+use crate::dmath::DetMath;
 use crate::units::{Celsius, Deg, M, MPerS, MPerYr, Myr, One};
 
 /// Handles of the stored fields, in declaration order.
@@ -109,94 +111,259 @@ pub fn new_set_with_data(leaves: usize) -> FieldSet {
     fs
 }
 
-/// The derived fields, in a fixed order (ids are `core:`).
-pub fn derived() -> Vec<FieldDecl> {
-    let d = |decl: FieldDecl| decl.derived();
+/// A world's values of one derived field, by its reader.
+pub type Reader = for<'a> fn(&'a crate::World) -> Cow<'a, [f64]>;
+
+/// A derived field: its declaration and how to read it from a world. The
+/// one list of derived fields ([`derived_fields`]): declarations, the UI's
+/// and Luau's lists and `World::field` all come from it.
+pub struct Derived {
+    pub decl: FieldDecl,
+    pub read: Reader,
+}
+
+fn b(v: &[f64]) -> Cow<'_, [f64]> {
+    Cow::Borrowed(v)
+}
+
+fn o<'a>(v: Vec<f64>) -> Cow<'a, [f64]> {
+    Cow::Owned(v)
+}
+
+/// A per-leaf output that is empty until its module first runs: zeros
+/// until then.
+fn pad<'a>(w: &crate::World, v: &'a [f64]) -> Cow<'a, [f64]> {
+    if v.len() == w.space.len() { Cow::Borrowed(v) } else { Cow::Owned(vec![0.0; w.space.len()]) }
+}
+
+fn r(decl: FieldDecl, read: Reader) -> Derived {
+    Derived { decl: decl.derived(), read }
+}
+
+/// The derived fields with their readers, in a fixed order (ids are
+/// `core:`).
+pub static DERIVED: LazyLock<Vec<Derived>> = LazyLock::new(|| {
     vec![
         // Climate (on the climate's coarse view, prolonged to the leaves).
-        d(FieldDecl::intensive::<Celsius>("temperature").about(
-            "air temperature",
-            "Annual mean air temperature at `air_height_m` (microclimate.toml) above the leaf's mean core:elevation (sea surface at sea); lapse-corrected from the climate node. Microclimate's lapse correction relies on this definition.",
-        )),
-        d(FieldDecl::intensive::<MPerYr>("precipitation")
-            .about("precipitation", "Annual precipitation, water equivalent.")),
-        d(FieldDecl::intensive::<One>("precipitation_phase").about(
-            "wettest season",
-            "When precipitation peaks, as a fraction of the year after the warmest month: 0 = with the warmth (summer monsoon), 0.5 = winter rain (Mediterranean). The rain belts read at the ITCZ's summer and winter positions (`climate::seasons`).",
-        )),
-        d(FieldDecl::intensive::<One>("precipitation_seasonality").about(
-            "rain seasonality",
-            "Amplitude of the yearly precipitation cycle relative to its mean, 0 (even) to 1 (all in one season); rain is one cosine through the year peaking at core:precipitation_phase.",
-        )),
-        d(FieldDecl::intensive::<crate::units::Kelvin>("temperature_amplitude").about(
-            "seasonal temperature swing",
-            "Half the yearly range of monthly mean temperature: solstice insolation difference over the heat capacity of the mixed layer at sea or of land inland (`climate::seasons`).",
-        )),
-        d(FieldDecl::intensive::<MPerYr>("runoff").about("runoff", "Precipitation minus evaporation that leaves the leaf as surface water.")),
-        d(FieldDecl::intensive::<One>("vegetation")
-            .about("potential vegetation", "Share of the leaf plants could cover, from climate alone, 0–1.")),
-        d(FieldDecl::intensive::<MPerS>("wind.east").about(
-            "wind (east)",
-            "Mean wind at `wind_height_m` (microclimate.toml) over open ground, eastward component.",
-        )
-        .present(Present::Vector)),
-        d(FieldDecl::intensive::<MPerS>("wind.north").about(
-            "wind (north)",
-            "Mean wind at `wind_height_m` (microclimate.toml) over open ground, northward component.",
-        )
-        .present(Present::Vector)),
-        d(FieldDecl::intensive::<MPerS>("current.east")
-            .about("surface current (east)", "Ocean surface current, eastward component (wind drift and gyres).")
-            .present(Present::Vector)),
-        d(FieldDecl::intensive::<MPerS>("current.north")
-            .about("surface current (north)", "Ocean surface current, northward component (wind drift and gyres).")
-            .present(Present::Vector)),
-        d(FieldDecl::intensive::<crate::units::Kelvin>("sst_anomaly")
-            .about("sea surface temperature anomaly", "Sea surface temperature minus the zonal mean, from currents and upwelling.")),
-        d(FieldDecl::intensive::<One>("upwelling").about("upwelling", "Upwelling strength at sea, 0–1.")),
+        r(
+            FieldDecl::intensive::<Celsius>("temperature").about(
+                "air temperature",
+                "Annual mean air temperature at `air_height_m` (microclimate.toml) above the leaf's mean core:elevation (sea surface at sea); lapse-corrected from the climate node. Microclimate's lapse correction relies on this definition.",
+            ),
+            |w| b(&w.climate.temperature_c),
+        ),
+        r(
+            FieldDecl::intensive::<MPerYr>("precipitation")
+                .about("precipitation", "Annual precipitation, water equivalent."),
+            |w| b(&w.climate.precip_m_yr),
+        ),
+        r(
+            FieldDecl::intensive::<One>("precipitation_phase").about(
+                "wettest season",
+                "When precipitation peaks, as a fraction of the year after the warmest month: 0 = with the warmth (summer monsoon), 0.5 = winter rain (Mediterranean). The rain belts read at the ITCZ's summer and winter positions (`climate::seasons`).",
+            ),
+            |w| b(&w.climate.precip_phase),
+        ),
+        r(
+            FieldDecl::intensive::<One>("precipitation_seasonality").about(
+                "rain seasonality",
+                "Amplitude of the yearly precipitation cycle relative to its mean, 0 (even) to 1 (all in one season); rain is one cosine through the year peaking at core:precipitation_phase.",
+            ),
+            |w| b(&w.climate.precip_seasonality),
+        ),
+        r(
+            FieldDecl::intensive::<crate::units::Kelvin>("temperature_amplitude").about(
+                "seasonal temperature swing",
+                "Half the yearly range of monthly mean temperature: solstice insolation difference over the heat capacity of the mixed layer at sea or of land inland (`climate::seasons`).",
+            ),
+            |w| b(&w.climate.temperature_amplitude_k),
+        ),
+        r(
+            FieldDecl::intensive::<MPerYr>("runoff").about("runoff", "Precipitation minus evaporation that leaves the leaf as surface water."),
+            |w| b(&w.climate.runoff_m_yr),
+        ),
+        r(
+            FieldDecl::intensive::<One>("vegetation")
+                .about("potential vegetation", "Share of the leaf plants could cover, from climate alone, 0–1."),
+            |w| b(&w.climate.vegetation),
+        ),
+        r(
+            FieldDecl::intensive::<One>("soil_moisture").about(
+                "soil moisture",
+                "How wet the ground is, 0–1: actual over potential evapotranspiration, (precipitation − runoff) / PET, capped at 1 (1 where PET is zero and it rains); lakes and the sea count as wet. Derived until hydrology stores it.",
+            ),
+            |w| o(soil_moisture(w)),
+        ),
+        r(
+            FieldDecl::intensive::<One>("humidity").about(
+                "relative humidity",
+                "Column water vapour over its saturation at the air temperature, 0–1, on the climate's view, prolonged to the leaves. Derived until the air shells (0e).",
+            ),
+            |w| o(humidity(w)),
+        ),
+        r(
+            FieldDecl::intensive::<One>("cloud_fraction").about(
+                "cloud fraction",
+                "Sky share under cloud, 0–1, from core:humidity by Sundqvist's scheme: 1 − √((1 − RH) / (1 − RH_c)) above `atmosphere.cloud_critical_humidity`. Derived until the air shells (0e).",
+            ),
+            |w| o(cloud_fraction(w)),
+        ),
+        r(
+            FieldDecl::intensive::<MPerS>("wind.east").about(
+                "wind (east)",
+                "Mean wind at `wind_height_m` (microclimate.toml) over open ground, eastward component.",
+            )
+            .present(Present::Vector),
+            |w| o(w.climate.wind.iter().map(|v| v[0]).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<MPerS>("wind.north").about(
+                "wind (north)",
+                "Mean wind at `wind_height_m` (microclimate.toml) over open ground, northward component.",
+            )
+            .present(Present::Vector),
+            |w| o(w.climate.wind.iter().map(|v| v[1]).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<MPerS>("current.east")
+                .about("surface current (east)", "Ocean surface current, eastward component (wind drift and gyres).")
+                .present(Present::Vector),
+            |w| o(w.climate.current.iter().map(|v| v[0]).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<MPerS>("current.north")
+                .about("surface current (north)", "Ocean surface current, northward component (wind drift and gyres).")
+                .present(Present::Vector),
+            |w| o(w.climate.current.iter().map(|v| v[1]).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<crate::units::Kelvin>("sst_anomaly")
+                .about("sea surface temperature anomaly", "Sea surface temperature minus the zonal mean, from currents and upwelling."),
+            |w| b(&w.climate.sst_anomaly),
+        ),
+        r(
+            FieldDecl::intensive::<One>("upwelling").about("upwelling", "Upwelling strength at sea, 0–1."),
+            |w| b(&w.climate.upwelling_k),
+        ),
         // Cryosphere.
-        d(FieldDecl::intensive::<MPerYr>("mass_balance").about(
-            "ice mass balance",
-            "Surface mass balance at the ice surface, m of water per year: snowfall (shared rain–snow partition) minus melt (positive degree-years); on bare ground what a thin patch would gain or lose.",
-        )),
-        d(FieldDecl::intensive::<crate::units::M3PerYr>("meltwater")
-            .about("meltwater", "Melt leaving the leaf's ice, m³/yr.")),
-        d(FieldDecl::intensive::<MPerYr>("ice_velocity.east")
-            .about("ice velocity (east)", "Depth-mean shallow-ice velocity, eastward component.")
-            .present(Present::Vector)),
-        d(FieldDecl::intensive::<MPerYr>("ice_velocity.north")
-            .about("ice velocity (north)", "Depth-mean shallow-ice velocity, northward component.")
-            .present(Present::Vector)),
+        r(
+            FieldDecl::intensive::<MPerYr>("mass_balance").about(
+                "ice mass balance",
+                "Surface mass balance at the ice surface, m of water per year: snowfall (shared rain–snow partition) minus melt (positive degree-years); on bare ground what a thin patch would gain or lose.",
+            ),
+            |w| pad(w, &w.cryosphere.mass_balance_m_yr),
+        ),
+        r(
+            FieldDecl::intensive::<crate::units::M3PerYr>("meltwater")
+                .about("meltwater", "Melt leaving the leaf's ice, m³/yr."),
+            |w| pad(w, &w.cryosphere.meltwater_m3_yr),
+        ),
+        r(
+            FieldDecl::intensive::<MPerYr>("ice_velocity.east")
+                .about("ice velocity (east)", "Depth-mean shallow-ice velocity, eastward component.")
+                .present(Present::Vector),
+            |w| o((0..w.space.len()).map(|i| w.cryosphere.velocity.get(i).map_or(0.0, |v| v[0])).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<MPerYr>("ice_velocity.north")
+                .about("ice velocity (north)", "Depth-mean shallow-ice velocity, northward component.")
+                .present(Present::Vector),
+            |w| o((0..w.space.len()).map(|i| w.cryosphere.velocity.get(i).map_or(0.0, |v| v[1])).collect()),
+        ),
         // Routing.
-        d(FieldDecl::intensive::<crate::units::M3PerYr>("discharge").about("discharge", "River discharge through the leaf.")),
-        d(FieldDecl::intensive::<M>("lake_level").about("water surface", "Height of the filled surface (lake level where a lake stands, else the ground).")),
-        d(FieldDecl::intensive::<One>("lake_fraction").about("lake share", "Share of the leaf under standing water, 0–1.")),
+        r(
+            FieldDecl::intensive::<crate::units::M3PerYr>("discharge").about("discharge", "River discharge through the leaf."),
+            |w| b(&w.flow.discharge),
+        ),
+        r(
+            FieldDecl::intensive::<MPerYr>("erosion_rate").about(
+                "erosion rate",
+                "Lowering of the surface by erosion over the last tick (negative where sediment is laid down), m/yr. Zero until erosion first runs.",
+            ),
+            |w| pad(w, &w.erosion_rate),
+        ),
+        r(
+            FieldDecl::intensive::<crate::units::KgPerM3>("suspended_sediment").about(
+                "suspended sediment",
+                "River load per water: net eroded rock (core:erosion_rate × area × `SEDIMENT_DENSITY_KG_M3`) gathered downstream along the drainage, over the erosive discharge (the river's flow, never below the accumulated floor runoff that did the eroding). Zero at sea and where no water flows.",
+            ),
+            |w| o(suspended_sediment(w)),
+        ),
+        r(
+            FieldDecl::intensive::<M>("lake_level").about("water surface", "Height of the filled surface (lake level where a lake stands, else the ground)."),
+            |w| b(&w.flow.filled),
+        ),
+        r(
+            FieldDecl::intensive::<One>("lake_fraction").about("lake share", "Share of the leaf under standing water, 0–1."),
+            |w| b(&w.flow.lake_fraction),
+        ),
         // Crust, gathered from the plates' particles every tick.
-        d(FieldDecl::intensive::<One>("plate").about("plate", "Id of the plate whose crust wins the leaf.").present(Present::Discrete)),
-        d(FieldDecl::intensive::<One>("continental")
-            .about("continental crust", "1 where the winning crust is continental, else 0.")
-            .present(Present::Discrete)),
-        d(FieldDecl::intensive::<Myr>("crust_age").about("crust age", "Age of the crust at the leaf.").present(Present::Plate)),
-        d(FieldDecl::intensive::<M>("crust_thickness")
-            .about("crust thickness", "Thickness of the crust at the leaf.")
-            .present(Present::Plate)),
-        d(FieldDecl::intensive::<One>("boundary")
-            .about("plate boundary", "Boundary class at the leaf (tectonics::Boundary as a number).")
-            .present(Present::Discrete)),
+        r(
+            FieldDecl::intensive::<One>("plate").about("plate", "Id of the plate whose crust wins the leaf.").present(Present::Discrete),
+            |w| o(w.plates.plate.iter().map(|&p| p as f64).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<One>("continental")
+                .about("continental crust", "1 where the winning crust is continental, else 0.")
+                .present(Present::Discrete),
+            |w| o(w.plates.continental.iter().map(|&c| c as u8 as f64).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<Myr>("crust_age").about("crust age", "Age of the crust at the leaf.").present(Present::Plate),
+            |w| b(&w.plates.age_myr),
+        ),
+        r(
+            FieldDecl::intensive::<M>("crust_thickness")
+                .about("crust thickness", "Thickness of the crust at the leaf.")
+                .present(Present::Plate),
+            |w| b(&w.plates.thickness_m),
+        ),
+        r(
+            FieldDecl::intensive::<One>("boundary")
+                .about("plate boundary", "Boundary class at the leaf (tectonics::Boundary as a number).")
+                .present(Present::Discrete),
+            |w| o(w.plates.boundary.iter().map(|&x| x as u8 as f64).collect()),
+        ),
         // Coasts and life.
-        d(FieldDecl::intensive::<One>("coast")
-            .about("coast type", "Dominant coast type per shoreline leaf (coast::CoastType as a number; 0 off the shore).")
-            .present(Present::Discrete)),
-        d(FieldDecl::intensive::<One>("life_cover").about(
-            "life cover",
-            "Share of the ground or water life covers, 0–1: the leaf's life region's cover (regions are cube level `life.regions_level`), blended by `life.coupling`.",
-        )),
-        d(FieldDecl::intensive::<crate::units::Yr>("fire_regime").about(
-            "fire return interval",
-            "Years between wildfires on the leaf: life.fire_return over the leaf's wildfire activity (its own dryness, warmth and ice with its life region's land plant cover, set fires and fire-makers), capped at life.fire_return_max; the cap at sea and where nothing burns.",
-        )),
-        d(FieldDecl::intensive::<Deg>("latitude").about("latitude", "Latitude of the leaf's sample.")),
+        r(
+            FieldDecl::intensive::<One>("coast")
+                .about("coast type", "Dominant coast type per shoreline leaf (coast::CoastType as a number; 0 off the shore).")
+                .present(Present::Discrete),
+            |w| o((0..w.space.len()).map(|i| w.coast.kind.get(i).copied().unwrap_or(0) as f64).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<One>("life_cover").about(
+                "life cover",
+                "Share of the ground or water life covers, 0–1: the leaf's life region's cover (regions are cube level `life.regions_level`), blended by `life.coupling`.",
+            ),
+            |w| o(w.life_cover()),
+        ),
+        r(
+            FieldDecl::intensive::<crate::units::Yr>("fire_regime").about(
+                "fire return interval",
+                "Years between wildfires on the leaf: life.fire_return over the leaf's wildfire activity (its own dryness, warmth and ice with its life region's land plant cover, set fires and fire-makers), capped at life.fire_return_max; the cap at sea and where nothing burns.",
+            ),
+            |w| {
+                let ep = &w.params.evolution;
+                let f = &w.life.fire_leaf;
+                o((0..w.space.len())
+                    .map(|i| match f.get(i) {
+                        Some(&a) if a > 0.0 => (ep.fire_return_yr / a).min(ep.fire_return_max_yr),
+                        _ => ep.fire_return_max_yr,
+                    })
+                    .collect())
+            },
+        ),
+        r(
+            FieldDecl::intensive::<Deg>("latitude").about("latitude", "Latitude of the leaf's sample."),
+            |w| o(w.space.samples().iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect()),
+        ),
     ]
+});
+
+/// The derived fields' declarations, in order.
+pub fn derived() -> Vec<FieldDecl> {
+    DERIVED.iter().map(|d| d.decl.clone()).collect()
 }
 
 /// Every declaration: stored, then derived. Snapshots, the UI, Luau views
@@ -204,6 +371,79 @@ pub fn derived() -> Vec<FieldDecl> {
 pub fn all() -> Vec<FieldDecl> {
     let fs = new_set(0);
     fs.decls().map(|(_, d)| d.clone()).chain(derived()).collect()
+}
+
+/// Density of eroded rock carried as sediment, kg/m³ (quartz and
+/// feldspar grains).
+pub const SEDIMENT_DENSITY_KG_M3: f64 = 2650.0;
+
+fn soil_moisture(w: &crate::World) -> Vec<f64> {
+    let (c, cp, sea) = (&w.climate, &w.params.climate, w.params.sea_level_m);
+    let elev = w.elevation();
+    (0..w.space.len())
+        .map(|i| {
+            if elev[i] <= sea || c.temperature_c.len() != elev.len() {
+                return if elev[i] <= sea { 1.0 } else { 0.0 };
+            }
+            let (p, et) = (c.precip_m_yr[i], (c.precip_m_yr[i] - c.runoff_m_yr[i]).max(0.0));
+            let pet = cp.pet_m_yr(c.temperature_c[i]);
+            let beta = if pet > 1e-9 { (et / pet).min(1.0) } else if p > 0.0 { 1.0 } else { 0.0 };
+            let lake = w.flow.lake_fraction.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            beta.max(lake)
+        })
+        .collect()
+}
+
+fn humidity(w: &crate::World) -> Vec<f64> {
+    let (cl, cp) = (&w.climate_grid.climate, &w.params.climate);
+    let rh: Vec<f64> = cl
+        .moisture
+        .iter()
+        .zip(&cl.temperature_c)
+        .map(|(&q, &t)| (q / cp.saturation_kg_m2(t).max(1e-12)).clamp(0.0, 1.0))
+        .collect();
+    w.climate_grid.prolong(&rh).into_iter().map(|h| h.clamp(0.0, 1.0)).collect()
+}
+
+/// Sundqvist's cloud cover for relative humidity `rh` and critical
+/// humidity `rh_c`.
+pub fn sundqvist(rh: f64, rh_c: f64) -> f64 {
+    if rh <= rh_c {
+        0.0
+    } else {
+        1.0 - ((1.0 - rh.min(1.0)) / (1.0 - rh_c).max(1e-9)).sqrt()
+    }
+}
+
+fn cloud_fraction(w: &crate::World) -> Vec<f64> {
+    let rh_c = w.params.climate.cloud_critical_humidity;
+    humidity(w).into_iter().map(|h| sundqvist(h, rh_c)).collect()
+}
+
+fn suspended_sediment(w: &crate::World) -> Vec<f64> {
+    let n = w.space.len();
+    let (f, sea) = (&w.flow, w.params.sea_level_m);
+    if w.erosion_rate.len() != n || f.stack.len() != n {
+        return vec![0.0; n];
+    }
+    // Net eroded volume flowing out of each leaf, m³/yr: its own erosion
+    // plus what its donors send, never below zero (deposition drops load).
+    let mut load: Vec<f64> = w.erosion_rate.iter().zip(&w.area_m2).map(|(e, a)| e * a).collect();
+    for &k in f.stack.iter().rev() {
+        let k = k as usize;
+        load[k] = load[k].max(0.0);
+        let to = f.receiver[k] as usize;
+        if to != k {
+            load[to] += load[k];
+        }
+    }
+    let elev = w.elevation();
+    (0..n)
+        .map(|i| {
+            let q = f.erosive_discharge[i];
+            if elev[i] <= sea || q <= 1.0 { 0.0 } else { load[i] * SEDIMENT_DENSITY_KG_M3 / q }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -260,6 +500,43 @@ mod tests {
         }
         // Somewhere burns.
         assert!(regime.iter().any(|&y| y < ep.fire_return_max_yr));
+    }
+
+    #[test]
+    fn derived_water_and_air_fields_stay_in_range() {
+        let mut w = World::new(5, 1, crate::Params::default());
+        w.tick();
+        let sea = w.params.sea_level_m;
+        let (soil, rh, cloud, sed) = (
+            w.field("core:soil_moisture").unwrap(),
+            w.field("core:humidity").unwrap(),
+            w.field("core:cloud_fraction").unwrap(),
+            w.field("core:suspended_sediment").unwrap(),
+        );
+        let n = w.space.len();
+        assert_eq!(w.field("core:erosion_rate").unwrap().len(), n);
+        for i in 0..n {
+            for (name, v) in [("soil", soil[i]), ("humidity", rh[i]), ("cloud", cloud[i])] {
+                assert!((0.0..=1.0).contains(&v), "{name} {v} at {i}");
+            }
+            assert!(cloud[i] <= rh[i], "cloud {} over humidity {}", cloud[i], rh[i]);
+            assert!(sed[i] >= 0.0 && sed[i].is_finite());
+            if w.elevation()[i] <= sea {
+                assert_eq!(soil[i], 1.0);
+                assert_eq!(sed[i], 0.0);
+            }
+        }
+        // Dry and wet ground both exist, and some river carries sediment.
+        assert!(soil.iter().any(|&v| v < 0.5) && soil.iter().any(|&v| v > 0.9));
+        assert!(sed.iter().any(|&v| v > 0.0));
+    }
+
+    #[test]
+    fn sundqvist_clouds_start_at_the_critical_humidity() {
+        assert_eq!(super::sundqvist(0.8, 0.8), 0.0);
+        assert_eq!(super::sundqvist(1.0, 0.8), 1.0);
+        // Half-way in √ terms: 1 − √0.5.
+        assert!((super::sundqvist(0.9, 0.8) - (1.0 - 0.5f64.sqrt())).abs() < 1e-12);
     }
 
     #[test]

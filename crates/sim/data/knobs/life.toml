@@ -682,6 +682,16 @@ category = "Life"
 doc = "Land cover per unit of producer density."
 
 [[knob]]
+key = "life.cover_land_floor"
+field = "evolution.cover_land_floor"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.05
+category = "Life"
+doc = "Smallest land share a life region's cover is spread over (cover = 1 − exp(−life.cover · density / max(land, floor)))."
+
+[[knob]]
 key = "life.pigment_albedo"
 field = "evolution.pigment_albedo"
 units = ""

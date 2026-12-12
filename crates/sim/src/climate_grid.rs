@@ -115,6 +115,13 @@ impl ClimateGrid {
         &self.geo.as_deref().expect("climate grid geometry is built at creation and on load").view
     }
 
+    /// A field on the view's nodes, prolonged to every leaf with the
+    /// smooth kernel the climate's own fields use.
+    pub fn prolong(&self, coarse: &[f64]) -> Vec<f64> {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        (0..geo.stencil.len()).map(|i| geo.up_at(i, coarse)).collect()
+    }
+
     /// Glacier cover per leaf (0–1; empty = none known yet, so the
     /// climate's temperature rule stands in), restricted onto the view as
     /// each node's glaciated share.
