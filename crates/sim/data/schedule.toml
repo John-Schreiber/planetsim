@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Process cadences: how often each process solves the whole tree, spread
 # over how many base ticks (docs/sim-space.md §7; docs/data-schemas.md,
 # "schedule.toml").
@@ -24,6 +25,7 @@
 # The sim fails at load if it runs a Rust process this table lacks, and
 # the checker fails on a "rust" row the sim doesn't register, so the list
 # can't drift either way. Unknown keys are an error.
+# ANCHOR_END: schema
 
 format = 1
 

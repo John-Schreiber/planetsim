@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Stored refinement: where the sim's tree is finer than its base level, and
 # how deep (docs/sim-space.md §2 and §8; docs/data-schemas.md,
 # "refinement.toml").
@@ -37,6 +38,7 @@
 #   coarsen_below / coarsen_above hysteresis, so leaves don't flicker.
 #   max_level      deepest this criterion refines to (<= the file's).
 #   priority       higher keeps its leaves first when over budget.
+# ANCHOR_END: schema
 
 format = 1
 min_level = 6           # ~156 km on Earth; TUNE

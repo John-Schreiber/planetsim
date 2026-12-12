@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Weather now: the stateless weather band 0 shows, from a leaf's climate,
 # the seed and a day counter (docs/band0-spec.md §2.7, decision 2;
 # docs/data-schemas.md, "weather.toml").
@@ -25,6 +26,7 @@
 #              "dust" | "none", fog = 0–1, wetness = 0–1, gust = ×,
 #              cloud = 0–1 }.
 #   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
 
 format = 1
 

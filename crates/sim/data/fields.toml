@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Fields declared in data, and the visibility and write flags of fields
 # declared in Rust (docs/data-schemas.md, "fields.toml"; docs/sim-space.md §4).
 #
@@ -25,11 +26,11 @@
 #   default     starting value on every leaf, in `unit`.
 #   min, max    optional clamp, applied after every write and process.
 #   saved       in snapshots (default true).
-#   process     optional built-in per-tick process, from a fixed Rust set:
+#   process     optional list of built-in per-tick processes, from a
+#               fixed Rust set, run in list order:
 #                 { decay = { half_life_yr = x } }        exponential decay
 #                 { diffuse = { length_m = l, time_yr = t } }  spreads l in t
 #                 { relax = { to = v, time_yr = t } }     toward a value
-#               More than one may be given; they run in that order.
 #   visibility  "public" or "private". Core default: public. Mod default:
 #               private (only the mod's own rules see it).
 #   writable    public fields only: other namespaces may write it, if the
@@ -43,6 +44,7 @@
 #   unless a row here says otherwise. The checker fails on an id that no
 #   Rust declaration has, so this list can't drift from the code.
 #   id, visibility, writable, grant   as above.
+# ANCHOR_END: schema
 
 format = 1
 
@@ -64,7 +66,7 @@ max = 200.0            # deep peat: ~1 m of peat at ~0.1 t C/m³ is ~100 kg/m²;
 # Black carbon's mean residence time in soils is centuries to millennia
 # (Singh et al. 2012, meta-analysis: ~90–1600 yr). One half-life of 500 yr
 # sits inside that. TUNE.
-process = { decay = { half_life_yr = 500.0 } }
+process = [{ decay = { half_life_yr = 500.0 } }]
 writable = true        # fire and soil mods may add to it
 layer = { ramp = "soil" }
 

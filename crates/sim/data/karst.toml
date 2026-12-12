@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Karst styles: which kind of karst a climate makes on soluble rock
 # (docs/band0-spec.md §1.5 and decision 19; docs/data-schemas.md,
 # "karst.toml").
@@ -24,6 +25,7 @@
 #   relief_factor  relief of its landforms relative to doline karst.
 #   features       feature functions the detail bands use (Rust vocabulary).
 #   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
 
 format = 1
 

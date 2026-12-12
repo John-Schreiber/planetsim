@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Mark kinds: the few records that keep the shape of an event after the
 # sim's leaves forget it (docs/growth-directions.md §8, "Marks";
 # docs/band0-spec.md §2.4 and §3.4; docs/data-schemas.md, "marks.toml").
@@ -44,6 +45,7 @@
 #   visibility, writable, grant   as for every row (data-schemas.md,
 #              "Visibility"): public by default; `writable` lets other
 #              mods patch it.
+# ANCHOR_END: schema
 
 format = 1
 

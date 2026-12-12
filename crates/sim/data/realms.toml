@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Realms: the habitat spaces life is organized in, each with its own
 # trophic pyramid (docs/growth-directions.md §1h; docs/data-schemas.md,
 # "realms.toml").
@@ -33,6 +34,7 @@
 #   varied_by     fields whose spread within the realm sets its variety,
 #                 and so its slots per tier (growth §1h, "Slots per tier").
 #   visibility, writable, grant   as for every row: public by default.
+# ANCHOR_END: schema
 
 format = 1
 

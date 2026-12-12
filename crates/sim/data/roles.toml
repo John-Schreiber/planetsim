@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Visual roles: how an order is drawn and how it changes the ground,
 # derived from its traits (docs/growth-directions.md §1f;
 # docs/band0-spec.md §3.3 and §5; docs/data-schemas.md, "roles.toml").
@@ -29,6 +30,7 @@
 #              { albedo = Δ, roughness = Δ, erosion_protection = 0–1,
 #              binds_sediment = 0–1 }.
 #   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
 
 format = 1
 

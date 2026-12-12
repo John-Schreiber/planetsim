@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Materials: every rock, sediment and surface the ground can be made of
 # (docs/band0-spec.md §3.2 and §5; docs/data-schemas.md, "materials.toml").
 #
@@ -40,6 +41,7 @@
 #   glass       glass share, 0–1 (fresh lava rind; sheen while young).
 #   vesicles    gas-bubble share, 0–1.
 #   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
 
 format = 1
 

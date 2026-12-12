@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Look bindings: any field, Rust or data, shown in the band 0 ground bake
 # through a fixed set of channels (docs/band0-spec.md §5, decision 18;
 # docs/data-schemas.md, "looks.toml").
@@ -27,6 +28,7 @@
 #              | false } limits where it applies.
 #   priority   higher wins when over max_per_tile (default 0).
 #   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
 
 format = 1
 

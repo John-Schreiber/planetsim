@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Material patterns: recipes for the tiling textures baked once per
 # pattern at load (docs/band0-spec.md §4.5 and §5; docs/data-schemas.md,
 # "patterns.toml").
@@ -19,6 +20,7 @@
 #   contrast    height and albedo variation, 0–1.
 #   params      generator-specific numbers (the generator's schema; the
 #               checker lists it per generator).
+# ANCHOR_END: schema
 
 format = 1
 

@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # Coast types: which kind of shore forms where (docs/band0-spec.md
 # decision 19; docs/data-schemas.md, "coasts.toml").
 #
@@ -38,6 +39,7 @@
 #
 # [settings]
 #   min_score  below this, the fallback type is used (0.05 today).
+# ANCHOR_END: schema
 
 format = 1
 

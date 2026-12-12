@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # The scale ladder: bands of detail from a person on the ground out to the
 # planet (docs/growth-directions.md §8, "The scale ladder";
 # docs/band0-spec.md §4.3; docs/data-schemas.md, "bands.toml").
@@ -46,6 +47,7 @@
 #   period_from        a period Rust derives from planet knobs ("tide"),
 #                      so it isn't a second copy of the day and moon.
 #   bands              the bands that draw it.
+# ANCHOR_END: schema
 
 format = 1
 

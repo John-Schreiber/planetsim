@@ -1,3 +1,4 @@
+# ANCHOR: schema
 # The mod permission policy (docs/sim-space.md §4, "Namespaced ids";
 # docs/data-schemas.md, "Permissions").
 #
@@ -27,6 +28,7 @@
 # [tables] — per core table: whether its rows are writable (patchable) by
 #   mods under "declared". A row may override its table with its own
 #   `writable`. Unlisted core tables are not writable.
+# ANCHOR_END: schema
 
 format = 1
 write_policy = "declared"
