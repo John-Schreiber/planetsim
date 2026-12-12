@@ -1,0 +1,81 @@
+# ANCHOR: schema
+# Visual roles: how an order is drawn and how it changes the ground,
+# derived from its traits (docs/growth-directions.md §1f;
+# docs/band0-spec.md §3.3 and §5; docs/data-schemas.md, "roles.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet; layer 1 uses it
+# for placeholders, layer 4 keeps it.
+#
+# Roles are not tiers: tiers (tiers.toml) say what an order eats, roles
+# say what it looks like on the ground. An order can mix roles; its draw
+# weight per role is its match score, normalized. The Life layer, glyphs,
+# stands, band 0 and the field guide all read this one table.
+#
+# [[role]]
+#   id         bare id.
+#   label      UI text.
+#   match      weighted terms, summed: [{ when = {...}, weight = w }, ...]
+#              where `when` takes energy_any, traits_any, traits_all,
+#              traits_none (as in tiers.toml). A score <= 0 means the
+#              order doesn't hold the role. Edge cases a table can't say
+#              go in a Luau hook (`core:looks.role_weights`), run once per
+#              order.
+#   layer      Rust drawing layer: "ground", "canopy", "floor",
+#              "water_column", "seabed", "air".
+#   placement  Rust placement rule: "stand", "cover", "colony", "reef",
+#              "herd", "swarm", "solitary".
+#   motion     Rust motion style: "still", "sway", "flutter", "walk",
+#              "crawl", "swim", "fly", "stream".
+#   ground     how it changes the ground it covers, per unit cover:
+#              { albedo = Δ, roughness = Δ, erosion_protection = 0–1,
+#              binds_sediment = 0–1 }.
+#   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
+
+format = 1
+
+# Sessile autotrophs: ground cover and stands. Earth: a closed forest
+# canopy has albedo ~0.1–0.15 against ~0.2–0.35 for bare soil, and
+# vegetation cuts soil erosion by up to ~90 % (USLE cover factor C ~0.001
+# under forest against 1 for bare ground).
+[[role]]
+id = "harvester"
+label = "harvester"
+match = [
+    { when = { energy_any = ["photo", "chemo"] }, weight = 1.0 },
+    { when = { traits_any = ["sessile", "roots", "kelp", "sea_grass", "lichen"] }, weight = 0.5 },
+    { when = { traits_any = ["reef_building", "chalk_plates", "silica_shells"] }, weight = -0.3 },
+]
+layer = "canopy"
+placement = "stand"
+motion = "sway"
+ground = { albedo = -0.08, roughness = 0.2, erosion_protection = 0.9, binds_sediment = 0.3 }   # TUNE
+
+# Motile heterotrophs: herds, swarms, trails.
+[[role]]
+id = "mover"
+label = "mover"
+match = [
+    { when = { energy_any = ["hetero"] }, weight = 1.0 },
+    { when = { traits_any = ["sessile"] }, weight = -1.0 },
+    { when = { traits_any = ["schooling", "migration", "sociality", "flight"] }, weight = 0.3 },
+]
+layer = "ground"
+placement = "herd"
+motion = "walk"
+ground = { albedo = 0.0, roughness = 0.0, erosion_protection = -0.1, binds_sediment = 0.0 }   # grazing and trampling; TUNE
+
+# Builders and recyclers: reefs, mats, peat, chalk, decomposer floors.
+[[role]]
+id = "shaper"
+label = "shaper"
+match = [
+    { when = { traits_any = ["reef_building", "chalk_plates", "silica_shells"] }, weight = 1.0 },
+    { when = { traits_any = ["lignin_decay", "burrow_networks", "rock_dissolving", "carbon_pump"] }, weight = 0.8 },
+    { when = { traits_any = ["lichen", "mycorrhizae"] }, weight = 0.4 },
+    { when = { traits_none = ["multicellularity"], energy_any = ["photo"] }, weight = 0.3 },   # mats
+]
+layer = "floor"
+placement = "cover"
+motion = "still"
+ground = { albedo = 0.0, roughness = 0.1, erosion_protection = 0.6, binds_sediment = 0.9 }   # TUNE

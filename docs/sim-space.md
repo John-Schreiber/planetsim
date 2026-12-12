@@ -712,9 +712,10 @@ pub enum DataSource { Embedded, Override(PathBuf), Mod { name: String, path: Pat
 
 | File | What | Notes |
 |---|---|---|
-| `space.toml` | `jitter`, `kernel_radius`, rock/ocean/air layer counts, `max_stored_level` | `SpaceConfig::load()`; defaults from §3, §5 and owner question 2 |
-| `schedule.toml` | process cadences, stagger, phase | §7; moves to `sim/data` in 0c |
-| `refine.toml` | stored-refinement criteria (0c/0d) | see below |
+| `space.toml` | `jitter`, `kernel_radius` | `SpaceConfig::load()`; defaults from §3 |
+| `shells.toml` | rock/ocean/air layer counts and kept top layers | §5; drafted in [data schemas §2.4](data-schemas.md#24-shellstoml) |
+| `schedule.toml` | process cadences, stagger, phase | §7; the sim's copy is drafted in `crates/sim/data/` ([data schemas §2.2](data-schemas.md#22-scheduletoml)); this crate keeps a test table |
+| `refinement.toml` | stored-refinement criteria and the stored depth (0c/0d) | below; drafted in `crates/sim/data/` as it names the sim's signals ([data schemas §2.3](data-schemas.md#23-refinementtoml)) |
 
 **Refinement criteria (format for 0c/0d).** The criteria are data; the
 signals are Rust (computed per leaf, per step). A criterion names a signal

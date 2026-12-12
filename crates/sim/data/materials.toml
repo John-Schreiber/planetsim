@@ -1,0 +1,317 @@
+# ANCHOR: schema
+# Materials: every rock, sediment and surface the ground can be made of
+# (docs/band0-spec.md §3.2 and §5; docs/data-schemas.md, "materials.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet. This table
+# replaces the Rust `Rock` enum (`sim::patch::geology`) and band0-spec's
+# planned `surface.toml`: one table, one handle space, so the bake's
+# texture array and `RockLayer::material` index the same ids.
+#
+# WIRING (build session): move the 14 [[rock]] rows of rocks.toml into
+# this file as [[material]] rows (git mv, then rename the array), with
+# `id` from `name` in snake_case (CapLimestone → cap_limestone), plus
+# `class = "rock"` and a `patterns` list (docs/data-schemas.md, migration
+# table). They are not copied here now, so there is never a second copy.
+# Until then the loader reads rocks.toml as `core:materials` rows too.
+#
+# Ids are namespaced. A material's numeric id is the interned handle the
+# loader gives (sorted by ns:id); snapshots store the names. Rust code that
+# needs a particular material looks it up by id once at load.
+#
+# [[material]]
+#   id          bare id.
+#   label       plain name for the UI ("limestone", "fresh basalt").
+#   class       "rock" (in rock columns: erodes, weathers), "sediment"
+#               (loose: in columns and as regolith), "surface" (lies on top
+#               and is drawn, not stacked: snow, ash, char, mats).
+#   patterns    up to 2 pattern ids (patterns.toml), in blend order.
+#   roughness   PBR roughness of a bare face; >= 0.5 except fresh lava
+#               glass (0.35, band0-spec decision 10).
+#   albedo      for surfaces whose colour isn't from composition; rocks
+#               take colour from `comp` (Composition::colour).
+#   tint        "comp" (default for rock and sediment), "albedo" (a grey
+#               of that albedo), or "order" (the covering order's pigment:
+#               mats, cushion floors).
+#   wet_dark    how much darker it gets wet, 0–1 (Earth soils lose ~half
+#               their albedo when wet; TUNE).
+#   sound       footstep cue set (audio, later).
+#   Rock and sediment columns, as in rocks.toml today: k, sc, retreat, d,
+#   weathering, yield, grain, solubility, comp. New for band 0:
+#   joint_m     joint spacing, m (scaled by bed thickness at view time).
+#   glass       glass share, 0–1 (fresh lava rind; sheen while young).
+#   vesicles    gas-bubble share, 0–1.
+#   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
+
+format = 1
+
+# --- New rock and sediment rows (band0-spec §3.2) ---------------------------
+
+# Basalt 5–50 yr old (scene 1.1). Fresh basaltic glass weathers faster than
+# any other common silicate (Dessert et al. 2003; Gislason & Oelkers
+# 2003). Cooling cracks in a 0.2–0.5 m polygon net.
+[[material]]
+id = "fresh_basalt"
+label = "fresh basalt"
+class = "rock"
+patterns = ["ropes", "cooling_polygons"]
+roughness = 0.35
+k = 0.5
+sc = 2.0
+retreat = 2.0e-4
+d = 0.003
+weathering = 3.0          # TUNE
+yield = 0.9
+grain = "grit"
+solubility = 0.0
+joint_m = 0.35
+glass = 0.8
+vesicles = 0.3
+wet_dark = 0.3
+sound = "glass_crunch"
+comp = { mafic = 0.95, feldspar = 0.05, fe = 0.25, ox = 0.0, p = 0.8 }
+
+# Ash and lapilli. Loose: angle of repose ~30–35° (tan ≈ 0.6–0.7).
+# Glassy ash weathers fast into fertile soils (andisols).
+[[material]]
+id = "tephra"
+label = "volcanic ash"
+class = "sediment"
+patterns = ["grain"]
+roughness = 0.85
+k = 3.0
+sc = 0.65
+retreat = 1.0e-3
+d = 0.05
+weathering = 4.0          # TUNE
+yield = 1.0
+grain = "sand"
+solubility = 0.0
+glass = 0.6
+vesicles = 0.5
+wet_dark = 0.4
+sound = "cinder"
+comp = { mafic = 0.7, feldspar = 0.3, fe = 0.3, ox = 0.2, p = 0.7 }
+
+# Glacial till: unsorted boulders in rock flour (scene 1.6).
+[[material]]
+id = "till"
+label = "till"
+class = "sediment"
+patterns = ["boulders", "grain"]
+roughness = 0.85
+k = 1.0
+sc = 0.8
+retreat = 4.0e-4
+d = 0.01
+weathering = 1.0
+yield = 1.0
+grain = "grit"
+solubility = 0.02
+wet_dark = 0.35
+sound = "gravel"
+comp = { quartz = 0.35, feldspar = 0.3, clay = 0.2, mafic = 0.15, fe = 0.5, ox = 0.3, p = 0.3 }
+
+# Outwash: braided-river gravel and sand in front of a glacier.
+[[material]]
+id = "outwash"
+label = "outwash gravel"
+class = "sediment"
+patterns = ["gravel"]
+roughness = 0.8
+k = 2.5
+sc = 0.6
+retreat = 8.0e-4
+d = 0.03
+weathering = 0.9
+yield = 1.0
+grain = "grit"
+solubility = 0.0
+wet_dark = 0.35
+sound = "gravel"
+comp = { quartz = 0.5, feldspar = 0.3, clay = 0.05, mafic = 0.15, fe = 0.5, ox = 0.4, p = 0.2 }
+
+# Ooids and shell grit of a carbonate shore (scene 1.2). Angle of repose
+# ~33°.
+[[material]]
+id = "carbonate_sand"
+label = "carbonate sand"
+class = "sediment"
+patterns = ["ripples"]
+roughness = 0.8
+k = 3.0
+sc = 0.65
+retreat = 1.0e-3
+d = 0.05
+weathering = 0.5
+yield = 0.3
+grain = "sand"
+solubility = 0.9
+wet_dark = 0.3
+sound = "sand"
+comp = { carbonate = 0.95, quartz = 0.05, fe = 0.05, ox = 0.5, corg = 0.05, p = 0.2 }
+
+# Siliceous sinter around hot springs and geysers.
+[[material]]
+id = "sinter"
+label = "sinter"
+class = "rock"
+patterns = ["terraces"]
+roughness = 0.6
+k = 0.6
+sc = 2.0
+retreat = 2.0e-4
+d = 0.003
+weathering = 0.4
+yield = 0.5
+grain = "grit"
+solubility = 0.05
+wet_dark = 0.2
+sound = "crust"
+comp = { quartz = 0.95, clay = 0.05, fe = 0.1, ox = 0.6, p = 0.05 }
+
+# Travertine: carbonate spring deposits.
+[[material]]
+id = "travertine"
+label = "travertine"
+class = "rock"
+patterns = ["terraces"]
+roughness = 0.6
+k = 0.7
+sc = 2.5
+retreat = 2.0e-4
+d = 0.003
+weathering = 0.7
+yield = 0.3
+grain = "scree"
+solubility = 0.85
+wet_dark = 0.2
+sound = "crust"
+comp = { carbonate = 0.9, clay = 0.05, quartz = 0.05, fe = 0.3, ox = 0.7, p = 0.1 }
+
+# Peat: waterlogged organic soil (~50 % carbon by dry mass). It decays
+# rather than weathers, and leaves almost nothing behind.
+[[material]]
+id = "peat"
+label = "peat"
+class = "sediment"
+patterns = ["fibrous"]
+roughness = 0.9
+k = 2.0
+sc = 0.5
+retreat = 8.0e-4
+d = 0.03
+weathering = 0.2
+yield = 0.05
+grain = "clay"
+solubility = 0.0
+wet_dark = 0.5
+sound = "squelch"
+comp = { clay = 0.6, quartz = 0.4, fe = 0.3, ox = 0.1, corg = 1.0, p = 0.3 }
+
+# --- Surfaces ---------------------------------------------------------------
+# Albedos: snow and ice from Cuffey & Paterson, "The Physics of Glaciers"
+# (4th ed., table 5.2); char, ash, crust and mats from band0-spec §1.
+
+[[material]]
+id = "snow"
+label = "snow"
+class = "surface"
+patterns = ["snow_drift"]
+roughness = 0.6
+albedo = 0.85             # fresh dry snow 0.80–0.90
+tint = "albedo"
+wet_dark = 0.2
+sound = "snow"
+
+[[material]]
+id = "firn"
+label = "old snow"
+class = "surface"
+patterns = ["snow_drift"]
+roughness = 0.6
+albedo = 0.55             # firn 0.42–0.70
+tint = "albedo"
+wet_dark = 0.2
+sound = "snow"
+
+# Glacier ice: the bubbly weathering crust over blue ice (scene 1.6).
+[[material]]
+id = "glacier_ice"
+label = "glacier ice"
+class = "surface"
+patterns = ["bubbly_crust"]
+roughness = 0.5
+albedo = 0.45             # clean ice 0.34–0.51; weathering crust 0.4–0.6
+tint = "albedo"
+wet_dark = 0.1
+sound = "ice"
+
+[[material]]
+id = "ash"
+label = "ash"
+class = "surface"
+patterns = ["grain"]
+roughness = 0.9
+albedo = 0.28             # wood ash 0.2–0.35
+tint = "albedo"
+wet_dark = 0.5
+sound = "ash"
+
+[[material]]
+id = "char"
+label = "char"
+class = "surface"
+patterns = ["char_blocks"]
+roughness = 0.85
+albedo = 0.04             # 0.03–0.05
+tint = "albedo"
+wet_dark = 0.1
+sound = "char"
+
+[[material]]
+id = "salt_crust"
+label = "salt crust"
+class = "surface"
+patterns = ["desiccation_polygons"]
+roughness = 0.7
+albedo = 0.45             # 0.3–0.6
+tint = "albedo"
+wet_dark = 0.4
+sound = "crust"
+
+# Microbial mats: pale cap, coloured layer beneath; colour from the order.
+[[material]]
+id = "microbial_mat"
+label = "microbial mat"
+class = "surface"
+patterns = ["pustular", "desiccation_polygons"]
+roughness = 0.75
+albedo = 0.18             # wet mat 0.1–0.25
+tint = "order"
+wet_dark = 0.3
+sound = "squelch"
+
+# A decomposer order's floor carpet (scene 1.4).
+[[material]]
+id = "cushion_floor"
+label = "cushion floor"
+class = "surface"
+patterns = ["papillae"]
+roughness = 0.8
+albedo = 0.3
+tint = "order"
+wet_dark = 0.3
+sound = "soft"
+
+# A film of water on the ground (tidal flats, pans, rain).
+[[material]]
+id = "water_film"
+label = "wet film"
+class = "surface"
+patterns = []
+roughness = 0.1           # water is specular; the low-sheen rule is for solids
+albedo = 0.06
+tint = "albedo"
+wet_dark = 0.0
+sound = "splash"

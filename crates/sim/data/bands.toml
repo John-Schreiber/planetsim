@@ -1,0 +1,177 @@
+# ANCHOR: schema
+# The scale ladder: bands of detail from a person on the ground out to the
+# planet (docs/growth-directions.md §8, "The scale ladder";
+# docs/band0-spec.md §4.3; docs/data-schemas.md, "bands.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet. Lives in
+# crates/sim/data because marks (sim state) name bands; it moves to the
+# `sim-detail` crate's data folder when that crate exists (band0-spec
+# decision 6). Once wired, this file is the one source of the band table:
+# growth §8 and band0-spec §4.3 should include it instead of their own
+# tables.
+#
+# Bands need Rust detail functions, so a mod can retune a band (patch) but
+# not add one: a new row fails as "needs Rust" unless it only names
+# existing generators.
+#
+# [[band]]
+#   id                 bare id ("band0" is `core:band0`).
+#   label              the ladder's name for it.
+#   detail_m           typical detail size.
+#   view_m             how far the band is drawn.
+#   wavelengths_m      [shortest, longest] geometry wavelength; a band
+#                      never covers more than about one order of size.
+#   octaves            most noise octaves in its geometry.
+#   features           most feature functions per material blend.
+#   per_pixel_noise    always false: detail finer than the vertex spacing is
+#                      baked into material textures (bake, don't compute
+#                      per pixel).
+#   organisms          most organism instances in view (LOD0/1 near).
+#   clutter            most clutter instances in view (GPU-placed).
+#   made_by            "stateless" (detail functions of the band outside,
+#                      the seed and marks) or "sim" (stored state).
+#
+# [mosaic] — band 0's stationary samples of fast processes (band0-spec §4.4)
+#   blend_s            seconds to cross-fade from one epoch to the next.
+#   hold_factor        the mosaic holds still when an epoch passes in less
+#                      than hold_factor × blend_s of real time at the
+#                      current pace. 1 means: never change faster than the
+#                      blend can show. Replaces the spec's fixed
+#                      `hold_above_pace` number, since the right limit
+#                      depends on each process's period.
+#
+# [[mosaic.process]]
+#   id                 bare id.
+#   period_yr          the process's cycle in years; or
+#   period_field       a field read per leaf (the fire return interval); or
+#   period_from        a period Rust derives from planet knobs ("tide"),
+#                      so it isn't a second copy of the day and moon.
+#   bands              the bands that draw it.
+# ANCHOR_END: schema
+
+format = 1
+
+[[band]]
+id = "band0"
+label = "human"
+detail_m = 1.0
+view_m = 100.0
+wavelengths_m = [0.6, 10.0]
+octaves = 4
+features = 2
+per_pixel_noise = false
+organisms = 5000
+clutter = 60000
+made_by = "stateless"
+
+[[band]]
+id = "band1"
+label = "stand"
+detail_m = 10.0
+view_m = 1000.0
+wavelengths_m = [6.0, 100.0]
+octaves = 4
+features = 2
+per_pixel_noise = false
+organisms = 20000          # LOD2 and impostors
+clutter = 0
+made_by = "stateless"
+
+[[band]]
+id = "band2"
+label = "slope"
+detail_m = 100.0
+view_m = 10000.0
+wavelengths_m = [60.0, 1000.0]
+octaves = 4
+features = 2               # landform functions
+per_pixel_noise = false
+organisms = 0              # canopy as a baked texture
+clutter = 0
+made_by = "stateless"
+
+[[band]]
+id = "band3"
+label = "valley"
+detail_m = 1000.0
+view_m = 100000.0
+wavelengths_m = [600.0, 10000.0]
+octaves = 4
+features = 2
+per_pixel_noise = false
+organisms = 0
+clutter = 0
+made_by = "stateless"      # guided by the sim's routing
+
+[[band]]
+id = "band4"
+label = "landscape"
+detail_m = 10000.0
+view_m = 1000000.0
+wavelengths_m = [6000.0, 100000.0]
+octaves = 3                # TUNE
+features = 0
+per_pixel_noise = false
+organisms = 0
+clutter = 0
+made_by = "sim"            # sampled stored leaves
+
+[[band]]
+id = "band5"
+label = "sim cell"
+detail_m = 100000.0
+view_m = 10000000.0
+wavelengths_m = [60000.0, 1000000.0]
+octaves = 0
+features = 0
+per_pixel_noise = false
+organisms = 0
+clutter = 0
+made_by = "sim"
+
+[[band]]
+id = "band6"
+label = "planet"
+detail_m = 1000000.0
+view_m = 100000000.0
+wavelengths_m = [600000.0, 40000000.0]
+octaves = 0
+features = 0
+per_pixel_noise = false
+organisms = 0
+clutter = 0
+made_by = "sim"
+
+[mosaic]
+blend_s = 2.0
+hold_factor = 1.0
+
+# Earth periods. Fire: read per leaf from the fire regime. Ripples on a
+# tidal flat migrate their own wavelength in about a tide or two. The
+# semidiurnal tide (M2) is 12.42 h, derived. Mats regrow after a storm or drying
+# in ~1–3 yr (Shark Bay observations). Calving at a tidewater or lake
+# front: events every few days to weeks. TUNE all.
+[[mosaic.process]]
+id = "fire"
+period_field = "fire_regime_yr"
+bands = ["band0", "band1", "band2"]
+
+[[mosaic.process]]
+id = "ripples"
+period_from = "tide"       # ripples move about a wavelength per tide
+bands = ["band0"]
+
+[[mosaic.process]]
+id = "tide"
+period_from = "tide"       # derived in Rust from the day length and the moon (12.42 h on Earth)
+bands = ["band0", "band1"]
+
+[[mosaic.process]]
+id = "mat_regrowth"
+period_yr = 2.0
+bands = ["band0"]
+
+[[mosaic.process]]
+id = "calving"
+period_yr = 0.05           # ~2–3 weeks
+bands = ["band0", "band1"]

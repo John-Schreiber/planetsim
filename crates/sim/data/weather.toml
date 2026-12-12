@@ -1,0 +1,85 @@
+# ANCHOR: schema
+# Weather now: the stateless weather band 0 shows, from a leaf's climate,
+# the seed and a day counter (docs/band0-spec.md §2.7, decision 2;
+# docs/data-schemas.md, "weather.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet.
+#
+# The weather function (Rust) draws a day's weather per region and day:
+# each type's chance comes from its `chance` rule; the first type, in
+# `priority` order (highest first), that the day's draw selects is the
+# weather. "clear" is the fallback.
+#
+# [[weather]]
+#   id         bare id.
+#   label      UI text.
+#   priority   order of the draw, highest first.
+#   chance     Rust vocabulary of chance rules:
+#                { wet_days = { mean_mm_per_wet_day = x } }  chance of a
+#                  wet day = annual precipitation / (365 × x), clamped;
+#                { humid = { rh_above = x, wind_below_m_s = y } };
+#                { windy_dry = { precip_below_m_yr = p, wind_above_m_s = w } };
+#                { always = p }.
+#   needs      AND-ed ranges on the local climate (µ outputs, band0-spec
+#              §2.6): { local_temperature_above / _below, ... }.
+#   look       channels (Rust vocabulary): { particles = "rain" | "snow" |
+#              "dust" | "none", fog = 0–1, wetness = 0–1, gust = ×,
+#              cloud = 0–1 }.
+#   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
+
+format = 1
+
+# Earth's wet days average ~10 mm (global mean precipitation ~1 m/yr over
+# ~100–150 wet days). Rain turns to snow below ~1 °C (Jennings et al.
+# 2018: global mean rain–snow threshold 1.0 °C).
+[[weather]]
+id = "snow"
+label = "snow"
+priority = 50
+chance = { wet_days = { mean_mm_per_wet_day = 8.0 } }
+needs = { local_temperature_below = 1.0 }
+look = { particles = "snow", fog = 0.2, wetness = 0.0, gust = 1.0, cloud = 1.0 }
+
+# Thunderstorms: warm, wet, convective. TUNE.
+[[weather]]
+id = "storm"
+label = "storm"
+priority = 45
+chance = { wet_days = { mean_mm_per_wet_day = 40.0 } }
+needs = { local_temperature_above = 20.0 }
+look = { particles = "rain", fog = 0.1, wetness = 1.0, gust = 2.0, cloud = 1.0 }
+
+[[weather]]
+id = "rain"
+label = "rain"
+priority = 40
+chance = { wet_days = { mean_mm_per_wet_day = 10.0 } }
+needs = { local_temperature_above = 1.0 }
+look = { particles = "rain", fog = 0.1, wetness = 1.0, gust = 1.2, cloud = 1.0 }
+
+# Radiation and advection fog: relative humidity near saturation, calm.
+[[weather]]
+id = "fog"
+label = "fog"
+priority = 30
+chance = { humid = { rh_above = 95.0, wind_below_m_s = 3.0 } }
+needs = {}
+look = { particles = "none", fog = 0.8, wetness = 0.3, gust = 0.5, cloud = 0.6 }
+
+# Dust: deflation of dry ground starts at ~6–8 m/s of wind at 10 m.
+[[weather]]
+id = "dust"
+label = "dust"
+priority = 20
+chance = { windy_dry = { precip_below_m_yr = 0.25, wind_above_m_s = 7.0 } }
+needs = {}
+look = { particles = "dust", fog = 0.4, wetness = 0.0, gust = 1.8, cloud = 0.2 }
+
+[[weather]]
+id = "clear"
+label = "clear"
+priority = 0
+chance = { always = 1.0 }
+needs = {}
+look = { particles = "none", fog = 0.0, wetness = 0.0, gust = 1.0, cloud = 0.1 }

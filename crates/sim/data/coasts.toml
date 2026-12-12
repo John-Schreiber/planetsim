@@ -1,0 +1,105 @@
+# ANCHOR: schema
+# Coast types: which kind of shore forms where (docs/band0-spec.md
+# decision 19; docs/data-schemas.md, "coasts.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet. Replaces the Rust
+# enum `coast::CoastType`, its `TYPES` list, the score array in
+# `coast::classify`, and palette.toml's [[coast]] rows (their colours move
+# here, keyed by id instead of by enum position).
+#
+# Each type's score is a product of terms over factors. The factors are
+# Rust (computed per shore leaf in coast.rs: wave, sediment, shelf, tide,
+# slope, climate, life); the products are data. A mod adds a coast type
+# from existing factors without Rust; a new factor is "needs Rust".
+#
+# WIRING: the rows below are a transcription of today's `s = [...]` array
+# in coast.rs, and must reproduce it bit for bit (a test against the old
+# code, then the old code goes). The build session checks each product.
+#
+# Factor vocabulary (each 0–1, from coast.rs):
+#   sand, wave, wide, big_tide, sheltered, mud, gentle, green, steep,
+#   sediment, big_sediment, dry, warm_mangrove, warm_reef, reef_life, ice,
+#   beach_base   = sand · smooth(0, 0.4, wave + 0.1) · gentle
+#   onshore_wind = smooth(0, 0.5, onshore / wave_wind)
+#   cliff_wave   = smooth(0.2, 0.6, wave)
+#   delta_supply = smooth(0, 0.6, big_sediment − 0.5 wave + 0.3)
+#   ice_slope    = smooth(0, 0.5, slope / cliff_slope + 0.3)
+#
+# [[coast]]
+#   id         bare id.
+#   label      legend label.
+#   colour     Coast layer colour, sRGB "#rrggbb".
+#   score      product of terms: each { f = "<factor>" } is the factor;
+#              add `one_minus = k` for (1 − k·f), `floor = m` for max(f, m).
+#   takes_over true: where this type's score is high, the others fade by
+#              (1 − its score) (ice today).
+#   fallback   true: used when no score passes `min_score` (beach today).
+#   material   the shore's surface material for band 0 (materials.toml).
+#   visibility, writable, grant   as for every row.
+#
+# [settings]
+#   min_score  below this, the fallback type is used (0.05 today).
+# ANCHOR_END: schema
+
+format = 1
+
+[settings]
+min_score = 0.05
+
+# Colours: WIRING moves them from palette.toml's [[coast]] rows, in this
+# order; they are left out here so there is one copy.
+
+[[coast]]
+id = "beach"
+label = "beach"
+score = [{ f = "beach_base" }, { f = "wide", one_minus = 0.6 }]
+fallback = true
+material = "carbonate_sand"
+
+[[coast]]
+id = "dunes"
+label = "dunes"
+score = [{ f = "beach_base" }, { f = "dry" }, { f = "onshore_wind" }]
+
+[[coast]]
+id = "barrier"
+label = "barrier islands"
+score = [{ f = "beach_base" }, { f = "wide" }, { f = "big_tide", one_minus = 1.0 }]
+
+[[coast]]
+id = "cliff"
+label = "cliffs"
+score = [{ f = "steep" }, { f = "cliff_wave" }, { f = "sediment", one_minus = 1.0 }]
+
+[[coast]]
+id = "delta"
+label = "delta"
+score = [{ f = "big_sediment" }, { f = "delta_supply" }]
+
+[[coast]]
+id = "tidal_flat"
+label = "tidal flat"
+score = [{ f = "big_tide" }, { f = "sheltered" }, { f = "sediment", floor = 0.3 }, { f = "gentle" }]
+material = "microbial_mat"
+
+[[coast]]
+id = "marsh"
+label = "marsh"
+score = [{ f = "sheltered" }, { f = "mud" }, { f = "gentle" }, { f = "green" }, { f = "warm_mangrove", one_minus = 1.0 }]
+
+[[coast]]
+id = "mangrove"
+label = "mangrove"
+score = [{ f = "sheltered" }, { f = "mud" }, { f = "gentle" }, { f = "green" }, { f = "warm_mangrove" }]
+
+[[coast]]
+id = "reef"
+label = "reef"
+score = [{ f = "warm_reef" }, { f = "sediment", one_minus = 1.0 }, { f = "wide", floor = 0.3 }, { f = "reef_life" }]
+
+[[coast]]
+id = "ice"
+label = "ice"
+score = [{ f = "ice" }, { f = "ice_slope" }]
+takes_over = true
+material = "glacier_ice"

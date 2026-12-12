@@ -1,0 +1,56 @@
+# ANCHOR: schema
+# Look bindings: any field, Rust or data, shown in the band 0 ground bake
+# through a fixed set of channels (docs/band0-spec.md §5, decision 18;
+# docs/data-schemas.md, "looks.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet. Moves with the
+# band 0 tables to the `sim-detail` crate when it exists.
+#
+# The bake reads the field by handle through Space::sample once per tile,
+# like any other input, so a mod's own data field shows on the ground
+# with no recompile.
+#
+# [settings]
+#   max_per_tile   bindings evaluated per tile; the highest `priority`
+#                  bindings with a non-zero strength win.
+#
+# [[binding]]
+#   id         bare id.
+#   field      the field it reads (fields.toml or a Rust field).
+#   channel    Rust vocabulary: "tint" (multiply by `colour`), "darken",
+#              "wetness", "cover" (lay `material` over the ground),
+#              "glow" (emissive `colour`, visible at night).
+#   ramp       [[value, strength], ...], value in the field's unit,
+#              strength 0–1, linear between, clamped at the ends.
+#   colour     for tint and glow: sRGB "#rrggbb".
+#   material   for cover: a material id (materials.toml).
+#   mask       optional: { classes = [...], materials = [...], land = true
+#              | false } limits where it applies.
+#   priority   higher wins when over max_per_tile (default 0).
+#   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
+
+format = 1
+
+[settings]
+max_per_tile = 4          # band0-spec decision 18; TUNE with the bench
+
+# Char darkens the ground after fires: ~1 kg/m² of char shows clearly on
+# mineral soil (char albedo 0.03–0.05). TUNE.
+[[binding]]
+id = "char_darkening"
+field = "soil_organic"
+channel = "darken"
+ramp = [[0.0, 0.0], [1.0, 0.25], [10.0, 0.7]]
+mask = { land = true, classes = ["rock", "sediment"] }
+priority = 2
+
+# Salt crust where brine evaporates: hypersaline (> ~50 g/kg) shallow
+# water and sabkhas (scene 1.2).
+[[binding]]
+id = "salt_crust"
+field = "salinity"
+channel = "cover"
+material = "salt_crust"
+ramp = [[50.0, 0.0], [120.0, 0.6], [250.0, 1.0]]
+priority = 1

@@ -1,0 +1,50 @@
+# ANCHOR: schema
+# Karst styles: which kind of karst a climate makes on soluble rock
+# (docs/band0-spec.md §1.5 and decision 19; docs/data-schemas.md,
+# "karst.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet. Replaces the Rust
+# enum `landforms::KarstStyle` and the style choice in
+# `landforms::karst_cell`, and the per-style relief factor in
+# `patch::karst`. How much karst forms (soluble share × climate × depth)
+# stays Rust; which style it takes is data.
+#
+# The first row (in file order, then mods in load order) whose `when`
+# holds is the style. When the karst fraction is below `min_fraction`
+# there is no karst.
+#
+# [settings]
+#   min_fraction   0.02 today.
+#
+# [[style]]
+#   id             bare id.
+#   label          UI text.
+#   when           AND-ed ranges: { temperature_c_above, temperature_c_below,
+#                  runoff_m_yr_above, runoff_m_yr_below } (Rust vocabulary
+#                  of leaf climate inputs). An empty table always holds.
+#   relief_factor  relief of its landforms relative to doline karst.
+#   features       feature functions the detail bands use (Rust vocabulary).
+#   visibility, writable, grant   as for every row.
+# ANCHOR_END: schema
+
+format = 1
+
+[settings]
+min_fraction = 0.02
+
+# Humid tropical towers and cockpits (Guilin: ~19 °C mean, ~1.9 m/yr of
+# rain). Today's thresholds: > 20 °C and > 0.8 m/yr of runoff.
+[[style]]
+id = "tower"
+label = "tower karst"
+when = { temperature_c_above = 20.0, runoff_m_yr_above = 0.8 }
+relief_factor = 2.0
+features = ["towers", "cockpits"]
+
+# Humid temperate: dolines, dry valleys, poljes, pavements (scene 1.5).
+[[style]]
+id = "doline"
+label = "doline karst"
+when = {}
+relief_factor = 1.0
+features = ["dolines", "pavement"]

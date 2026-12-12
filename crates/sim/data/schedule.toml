@@ -1,0 +1,88 @@
+# ANCHOR: schema
+# Process cadences: how often each process solves the whole tree, spread
+# over how many base ticks (docs/sim-space.md §7; docs/data-schemas.md,
+# "schedule.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet. This is the sim's
+# process list in 0c; the sim-space crate keeps its own test table. Values
+# mirror today's beats (World::step: climate every 2 steps, gyres every
+# 3rd climate update, life on the climate's cadence, forecasts every 5)
+# and are tuned in 0d against the pulse and cost-spread tests. TUNE all.
+#
+# One table per process, keyed by its bare id (`climate` is
+# `core:climate`). Ticks are base ticks.
+#   cadence  base ticks per full solve of the tree (>= 1).
+#   stagger  spread the solve over `cadence` ticks, 1/cadence of the
+#            leaves per tick in Morton order (default true). false: the
+#            whole tree on the cycle's first tick, applied as tendencies.
+#   phase    offset in ticks (0 <= phase < cadence, default 0), to keep
+#            processes off each other's beat.
+#   runs     "rust" (default): a process the sim registers by id. "luau":
+#            a periodic rule hook; `mod.every("<id>", fn)` in Luau names
+#            it. Mods may add "luau" rows only; a "rust" row in a mod
+#            fails as "needs Rust".
+#
+# The sim fails at load if it runs a Rust process this table lacks, and
+# the checker fails on a "rust" row the sim doesn't register, so the list
+# can't drift either way. Unknown keys are an error.
+# ANCHOR_END: schema
+
+format = 1
+
+# Every tick: the surface and the crust under it.
+[process.erosion]
+cadence = 1
+
+[process.isostasy]
+cadence = 1
+
+[process.routing]
+cadence = 1
+
+[process.impacts]
+cadence = 1
+
+# Plates move on their own clock today (`tectonic_clock_yr`). On the
+# particles they rotate a little every tick (sim-space §6); the plate
+# decision (rifting, new boundaries) is the staggered part.
+[process.tectonics]
+cadence = 4
+stagger = false
+phase = 3
+
+[process.climate]
+cadence = 2
+
+[process.gyres]
+cadence = 6
+stagger = false        # a global solve; applied through tendencies
+
+[process.coast]
+cadence = 2
+phase = 1
+
+[process.life]
+cadence = 2
+phase = 1
+
+[process.marks]        # fading and folding of marks (marks.toml)
+cadence = 8
+phase = 5
+
+[process.data_fields]  # built-in decay, diffusion and relax of data fields (fields.toml)
+cadence = 1
+
+[process.forecast]
+cadence = 5
+
+# Luau periodic hooks of the core rules.
+[process.rules_era]    # per-era rules: salinity placeholder, era summaries
+cadence = 50           # ~0.5–5 Myr at today's 10^4–10^5 yr steps; TUNE
+stagger = false
+runs = "luau"
+phase = 7
+
+# Planned, not registered yet (uncomment with the Rust process):
+# [process.cryosphere]  # ice mass balance and shallow-ice flow (band0-spec decision 7)
+# cadence = 2
+# phase = 0
