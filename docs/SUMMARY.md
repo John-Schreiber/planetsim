@@ -8,6 +8,7 @@
 # Plans
 
 - [Replan: adaptive samples, human scale first](replan-human-scale.md)
+- [Band 0 spec: reference scenes and their inputs](band0-spec.md)
 
 # Status and handovers
 
