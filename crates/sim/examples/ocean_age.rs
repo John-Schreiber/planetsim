@@ -34,11 +34,16 @@ fn line(t: &Tectonics, space: &sim_space::Space, myr: f64, seed: u32, ms: f64) -
     let mean = ocean.iter().map(|p| p.0 * p.1).sum::<f64>() / ocean.iter().map(|p| p.1).sum::<f64>().max(1e-30);
     let subducting =
         (0..t.particles.len()).filter(|&k| matches!(t.particles.state(k), sim_space::particles::State::Subducting { .. })).count();
+    let (shown, hidden) = t.area_split(space);
+    let cont_leaves: Vec<usize> = (0..space.len()).filter(|&i| t.continental[i]).collect();
+    let cont_th = cont_leaves.iter().map(|&i| t.tectonic_m[i]).sum::<f64>() / cont_leaves.len().max(1) as f64 / 1000.0;
     format!(
-        "seed {seed} t {myr:>5.0} | plates {:>2} rifts {:>2} | cont {:.3} | ocean age mean {:>5.1} p50 {:>5.1} p90 {:>5.1} p99 {:>5.1} max {:>6.1} | particles {:>6} (slabs {:>5}) area {:.4} (shown {:.4} hidden {:.4}) | inserted {:>7} holes {:>5} | lost coll {} gap {} eros {} gained arc {} | {:.1} ms/tick",
+        "seed {seed} t {myr:>5.0} | plates {:>2} rifts {:>2} starts {:>2} | cont {:.3} ({:.1} km) | ocean age mean {:>5.1} p50 {:>5.1} p90 {:>5.1} p99 {:>5.1} max {:>6.1} | particles {:>6} (slabs {:>5}) area {:.4} (shown {:.4} hidden {:.4}) | inserted {:>7} holes {:>5} | lost coll {} gap {} eros {} gained arc {} | {:.1} ms/tick",
         t.active_plates(),
         t.rifts,
+        t.subduction_starts,
         cont,
+        cont_th,
         mean,
         quantile(&ocean, 0.5),
         quantile(&ocean, 0.9),
@@ -47,8 +52,8 @@ fn line(t: &Tectonics, space: &sim_space::Space, myr: f64, seed: u32, ms: f64) -
         t.particles.alive_count(),
         subducting,
         t.surface_area_ratio(),
-        t.area_split(space).0,
-        t.area_split(space).1,
+        shown,
+        hidden,
         t.inserted,
         t.holes_filled,
         t.crust_lost_collision,
@@ -84,7 +89,22 @@ fn run(level: u32, myr: f64, seed: u32, params: Params) {
             println!("{}", line(&t, &space, k as f64 * dt / 1e6, seed, ms));
         }
     }
-    eprintln!("seed {seed}: {myr} Myr at level {level} in {:.0} s", start.elapsed().as_secs_f64());
+    let per = |k: usize| t.tick_seconds[k] * 1000.0 / ticks.max(1) as f64;
+    eprintln!(
+        "seed {seed}: {myr} Myr at level {level} in {:.0} s; ms per tick: thicken {:.2} scatter {:.2} slabs {:.2} motion {:.2} gather {:.2} (compact {:.2} bin {:.2} nodes {:.2} verdicts {:.2} apply {:.2}) uplift {:.2}",
+        start.elapsed().as_secs_f64(),
+        per(0),
+        per(1),
+        per(2),
+        per(3),
+        per(4),
+        per(6),
+        per(7),
+        per(8),
+        per(9),
+        per(10),
+        per(5)
+    );
 }
 
 fn main() {

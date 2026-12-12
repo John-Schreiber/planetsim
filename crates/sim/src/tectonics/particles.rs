@@ -135,6 +135,8 @@ fn more_buoyant(a: Buoy, b: Buoy) -> bool {
 #[derive(Clone, Copy)]
 struct PlateSum {
     plate: u16,
+    /// Particles in reach.
+    count: u32,
     wa: f64,
     cont: f64,
     age: f64,
@@ -154,11 +156,33 @@ impl PlateSum {
     }
 }
 
+/// Most plates kept per node; a fifth in reach (vanishingly rare) is left
+/// out, deterministically (the first four met, in bin order).
+const MAX_PLATES_PER_NODE: usize = 4;
+
+/// Per-plate sums of one node, inline (no allocation per node).
+#[derive(Clone, Copy)]
+struct Sums {
+    a: [PlateSum; MAX_PLATES_PER_NODE],
+    len: usize,
+}
+
+impl std::ops::Deref for Sums {
+    type Target = [PlateSum];
+    fn deref(&self) -> &[PlateSum] {
+        &self.a[..self.len]
+    }
+}
+
+impl std::ops::DerefMut for Sums {
+    fn deref_mut(&mut self) -> &mut [PlateSum] {
+        &mut self.a[..self.len]
+    }
+}
+
 /// What the gather found at one node.
 struct Node {
-    sums: Vec<PlateSum>,
-    /// `(plate, particle, w·area)` of every particle in reach.
-    contrib: Vec<(u16, u32, f64)>,
+    sums: Sums,
     /// Σ w·area over all plates, as a share of a full node.
     total: f64,
     /// Index into `sums` of the winning plate.
@@ -364,8 +388,8 @@ impl Tectonics {
         let full = std::f64::consts::PI * reach * reach / 7.0;
         let (th, tec, ld, age) = (parts.attr(h.thickness), parts.attr(h.tectonic), parts.attr(h.load), parts.attr(h.age));
         let areas = parts.areas();
-        let mut sums: Vec<PlateSum> = Vec::with_capacity(4);
-        let mut contrib = Vec::with_capacity(16);
+        let empty = PlateSum { plate: 0, count: 0, wa: 0.0, cont: 0.0, age: 0.0, thickness: 0.0, tectonic: 0.0, load: 0.0, centre: [0.0; 3] };
+        let mut sums = Sums { a: [empty; MAX_PLATES_PER_NODE], len: 0 };
         let mut nearest: Option<(f64, u16, u32)> = None;
         let mut visit = |list: &[u32]| {
             for &k in list {
@@ -381,23 +405,17 @@ impl Tectonics {
                     continue;
                 }
                 let wa = w * areas[ku];
-                contrib.push((plate, k, wa));
-                let s = match sums.iter_mut().find(|s| s.plate == plate) {
-                    Some(s) => s,
-                    None => {
-                        sums.push(PlateSum {
-                            plate,
-                            wa: 0.0,
-                            cont: 0.0,
-                            age: 0.0,
-                            thickness: 0.0,
-                            tectonic: 0.0,
-                            load: 0.0,
-                            centre: [0.0; 3],
-                        });
-                        sums.last_mut().unwrap()
+                let slot = match sums.iter().position(|s| s.plate == plate) {
+                    Some(k) => k,
+                    None if sums.len < MAX_PLATES_PER_NODE => {
+                        sums.a[sums.len] = PlateSum { plate, ..empty };
+                        sums.len += 1;
+                        sums.len - 1
                     }
+                    None => continue,
                 };
+                let s = &mut sums.a[slot];
+                s.count += 1;
                 s.wa += wa;
                 if parts.crust(ku) == CrustType::Continental {
                     s.cont += wa;
@@ -418,15 +436,42 @@ impl Tectonics {
         let winner = if total < p.cover_min {
             None
         } else {
-            let covering: Vec<usize> = (0..sums.len()).filter(|&k| sums[k].wa / full >= p.cover_min).collect();
-            if covering.is_empty() {
-                // Together they cover it, none alone: the largest share.
-                (0..sums.len()).reduce(|a, b| if sums[b].wa > sums[a].wa { b } else { a })
-            } else {
-                covering.into_iter().reduce(|a, b| if more_buoyant(sums[b].buoy(), sums[a].buoy()) { b } else { a })
-            }
+            let covering =
+                (0..sums.len()).filter(|&k| sums[k].wa / full >= p.cover_min).reduce(|a, b| {
+                    if more_buoyant(sums[b].buoy(), sums[a].buoy()) { b } else { a }
+                });
+            // Together they cover it, none alone: the largest share.
+            covering.or_else(|| (0..sums.len()).reduce(|a, b| if sums[b].wa > sums[a].wa { b } else { a }))
         };
-        Node { sums, contrib, total, winner, nearest }
+        Node { sums, total, winner, nearest }
+    }
+
+    /// The particles of `plate` in reach of node `i` with their `w·area`,
+    /// in the order the gather met them.
+    #[allow(clippy::too_many_arguments)]
+    fn contributors<'a>(
+        &'a self,
+        space: &Space,
+        p: &TectonicParams,
+        bins: &'a sim_space::particles::Bins,
+        pos: &'a [V3],
+        i: usize,
+        plate: u16,
+    ) -> impl Iterator<Item = (u32, f64)> + 'a {
+        let x = space.sample_pos(i);
+        let reach = p.bin_radius * space.area(i).sqrt();
+        let parts = &self.particles;
+        std::iter::once(i as u32)
+            .chain(self.hood.of(i).iter().copied())
+            .flat_map(move |j| bins.of(j as usize).iter().copied())
+            .filter_map(move |k| {
+                let ku = k as usize;
+                if parts.plates()[ku] != plate {
+                    return None;
+                }
+                let w = wendland(length(sub(x, pos[ku])) / reach);
+                (w > 0.0).then(|| (k, w * parts.areas()[ku]))
+            })
     }
 
     /// Bin the surface particles, gather them onto the crust grid, and
@@ -445,16 +490,27 @@ impl Tectonics {
         surface_load: &mut [f64],
     ) {
         let n = space.len();
-        if self.particles.alive_count() < self.particles.len() {
+        let mut clock = std::time::Instant::now();
+        let mut lap = |t: &mut Self, k: usize| {
+            let now = std::time::Instant::now();
+            t.tick_seconds[k] += (now - clock).as_secs_f64();
+            clock = now;
+        };
+        // Dead slots are skipped by the binning; drop them once they are a
+        // twentieth of the store.
+        if (self.particles.len() - self.particles.alive_count()) * 20 > self.particles.len() {
             self.particles.compact();
         }
+        lap(self, 6);
         let rot = self.rotations();
         let pos = self.particles.world_positions(&rot);
         let bins = self.particles.bin(space, &pos, |s| s == State::Surface);
         let h = self.handles();
+        lap(self, 7);
 
         // 1. Per node: what is in reach, and who wins.
         let nodes: Vec<Node> = (0..n).into_par_iter().map(|i| self.node(space, p, &bins, &pos, &h, i)).collect();
+        lap(self, 8);
         let win: Vec<Option<(u16, Buoy)>> =
             nodes.iter().map(|nd| nd.winner.map(|w| (nd.sums[w].plate, nd.sums[w].buoy()))).collect();
 
@@ -559,28 +615,66 @@ impl Tectonics {
             })
             .collect();
 
+        lap(self, 9);
+        // The plate each node shows (a hole is read through its plate's
+        // thin cover: under rigid motion a plate's interior can't open, so a
+        // low weight there is the kernel sampling an irregular particle
+        // lattice, not a gap), and its particles with their weights.
+        let shown: Vec<Option<usize>> = (0..n)
+            .map(|i| match (nodes[i].winner, verdicts[i].gap) {
+                (Some(w), _) => Some(w),
+                (None, Some(Gap::Hole(k))) => Some(k as usize),
+                _ => None,
+            })
+            .collect();
+        let counts: Vec<u32> = (0..n).map(|i| shown[i].map_or(0, |w| nodes[i].sums[w].count)).collect();
+        // Filled by blocks of nodes in parallel, each into its own range.
+        let mut flat: Vec<(u32, f64)> = vec![(0, 0.0); counts.iter().map(|&c| c as usize).sum()];
+        {
+            const BLOCK: usize = 2048;
+            let mut rest: &mut [(u32, f64)] = &mut flat;
+            let mut parts = Vec::with_capacity(n / BLOCK + 1);
+            for b in (0..n).step_by(BLOCK) {
+                let len: usize = counts[b..(b + BLOCK).min(n)].iter().map(|&c| c as usize).sum();
+                let (head, tail) = rest.split_at_mut(len);
+                parts.push((b, head));
+                rest = tail;
+            }
+            let (me, bins, pos, nodes): (&Self, _, _, _) = (&*self, &bins, &pos[..], &nodes);
+            parts.into_par_iter().for_each(|(b, out)| {
+                let mut at = 0;
+                for i in b..(b + BLOCK).min(n) {
+                    if let Some(w) = shown[i] {
+                        for c in me.contributors(space, p, bins, pos, i, nodes[i].sums[w].plate) {
+                            out[at] = c;
+                            at += 1;
+                        }
+                    }
+                }
+                debug_assert_eq!(at, out.len());
+            });
+        }
+        let before: Vec<f64> = (0..n)
+            .into_par_iter()
+            .map(|i| column_height(p, sea, self.thickness_m[i], surface_load[i], self.continental[i], self.age_myr[i]))
+            .collect();
+
         // 3. Apply, in node order.
-        let old: Vec<(f64, f64, bool, f64)> =
-            (0..n).map(|i| (self.thickness_m[i], surface_load[i], self.continental[i], self.age_myr[i])).collect();
         let mut off = Vec::with_capacity(n + 1);
         off.push(0u32);
-        let (mut idx, mut coef) = (Vec::with_capacity(n * 6), Vec::with_capacity(n * 6));
+        let (mut idx, mut coef) = (Vec::with_capacity(flat.len() + n / 8), Vec::with_capacity(flat.len() + n / 8));
+        let mut at = 0usize;
         for i in 0..n {
             let nd = &nodes[i];
             let v = &verdicts[i];
             self.boundary[i] = v.kind;
             self.convergence_m_yr[i] = v.conv;
-            // A hole is read through its plate's thin cover: under rigid
-            // motion a plate's interior can't open, so a low weight there is
-            // the kernel sampling an irregular particle lattice, not a gap.
-            let shown = match (nd.winner, v.gap) {
-                (Some(w), _) => Some(w),
-                (None, Some(Gap::Hole(k))) => {
-                    self.holes_filled += 1;
-                    Some(k as usize)
-                }
-                _ => None,
-            };
+            if nd.winner.is_none() && shown[i].is_some() {
+                self.holes_filled += 1;
+            }
+            let shown = shown[i];
+            let mine = &flat[at..at + counts[i] as usize];
+            at += counts[i] as usize;
             match (shown, v.gap) {
                 (Some(w), _) => {
                     let s = &nd.sums[w];
@@ -590,11 +684,10 @@ impl Tectonics {
                     self.thickness_m[i] = s.mean(s.thickness);
                     self.tectonic_m[i] = s.mean(s.tectonic);
                     surface_load[i] = s.mean(s.load);
-                    for &(pl, k, wa) in &nd.contrib {
-                        if pl == s.plate {
-                            idx.push(k);
-                            coef.push(wa / s.wa);
-                        }
+                    let sum: f64 = mine.iter().map(|c| c.1).sum();
+                    for &(k, wa) in mine {
+                        idx.push(k);
+                        coef.push(wa / sum);
                     }
                 }
                 (None, Some(gap)) => {
@@ -607,11 +700,21 @@ impl Tectonics {
                                 Some((_, pl, _)) => pl,
                                 None => self.nearest_plate(space, &bins, &pos, i),
                             };
-                            let stretched = self.tectonic_m[i] * p.rift_thinning;
-                            if self.continental[i] && stretched >= p.min_continental_thickness_m {
-                                // A continental rift: stretched, thinned
-                                // continent (a passive margin), not yet ocean.
-                                (plate, true, self.thickness_m[i] * p.rift_thinning, stretched, 0.0, 0.0)
+                            // The flanks: the crust in reach (all plates),
+                            // or the leaf's last crust if none is.
+                            let (wa, cont, th, tec) = nd.sums.iter().fold((0.0, 0.0, 0.0, 0.0), |a, s| {
+                                (a.0 + s.wa, a.1 + s.cont, a.2 + s.thickness, a.3 + s.tectonic)
+                            });
+                            let (flank_cont, flank_th, flank_tec) = if wa > 0.0 {
+                                (cont >= 0.5 * wa, th / wa, tec / wa)
+                            } else {
+                                (self.continental[i], self.thickness_m[i], self.tectonic_m[i])
+                            };
+                            let stretched = flank_tec * p.rift_thinning;
+                            if flank_cont && stretched >= p.min_continental_thickness_m {
+                                // A continental rift: the flanks' crust,
+                                // stretched (a passive margin), not yet ocean.
+                                (plate, true, flank_th * p.rift_thinning, stretched, 0.0, 0.0)
                             } else {
                                 if self.continental[i] {
                                     self.crust_lost_gap += 1;
@@ -704,13 +807,12 @@ impl Tectonics {
             }
         }
 
+        lap(self, 10);
         // The surface follows each column's change of buoyancy (isostasy
         // relaxes the rest on the next step).
         elevation.par_iter_mut().enumerate().for_each(|(i, e)| {
-            let (th0, l0, c0, a0) = old[i];
-            let before = column_height(p, sea, th0, l0, c0, a0);
             let after = column_height(p, sea, self.thickness_m[i], surface_load[i], self.continental[i], self.age_myr[i]);
-            *e += after - before;
+            *e += after - before[i];
         });
     }
 
@@ -807,6 +909,16 @@ impl Tectonics {
         }
         let s = 4.0 * std::f64::consts::PI;
         (shown / s, hidden / s)
+    }
+
+    /// Move plate `k`'s oceanic particles (slabs included) to `new_id`,
+    /// which keeps the old rotation.
+    pub(super) fn split_oceanic(&mut self, k: usize, new_id: u16) {
+        for q in 0..self.particles.len() {
+            if self.particles.plates()[q] as usize == k && self.particles.crust(q) == CrustType::Oceanic {
+                self.particles.set_plate(q, new_id);
+            }
+        }
     }
 
     /// Seed one particle per leaf from the leaf arrays (a fresh planet).

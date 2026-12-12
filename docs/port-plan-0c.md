@@ -929,7 +929,9 @@ the knob and coast changes are bit for bit:
 steps 1–4 done and C1 green for the sim side (2026-12-12); sim-lore and
 companion ported early (part of step 8). Step 2 kept the old plate
 algorithm on `locate` instead of the `plate_count = 0` stub, so C1 ran
-with plates on and off. Next: step 5.
+with plates on and off. Step 5a (tectonics on crust particles) done;
+5b (subduction start at old margins, tuning, C2) in progress; where the
+build differs from §4 is listed in the worklog's decisions 10–.
 
 On branch `port-0c` from `0.2` (one long branch; `cargo fast -p sim`
 compiles from step 3 on, the app from step 8):

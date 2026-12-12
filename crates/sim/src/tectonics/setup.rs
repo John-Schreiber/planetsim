@@ -120,6 +120,7 @@ impl Tectonics {
             boundary: vec![Boundary::Interior; n],
             convergence_m_yr: vec![0.0; n],
             rifts: 0,
+            subduction_starts: 0,
             elapsed_myr: 0.0,
             vigor: p.mantle_vigor,
             crust_lost_collision: 0,
@@ -147,6 +148,7 @@ impl Tectonics {
             volcanic_m_yr: vec![0.0; n],
             tectonic_uplift: vec![0.0; n],
             hood: Default::default(),
+            tick_seconds: [0.0; 11],
         };
         // One particle per leaf, at its sample (port plan §4.2). Surface
         // loads start at zero.

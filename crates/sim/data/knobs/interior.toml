@@ -437,7 +437,7 @@ field = "tectonics.subduction_erosion"
 units = ""
 min = 0.0
 max = 2.0
-default = 0.15
+default = 0.13
 category = "Interior"
 doc = "Margin crust scraped off per unit convergence where ocean floor dives under a continent."
 
@@ -450,6 +450,26 @@ max = 2.0
 default = 0.12
 category = "Interior"
 doc = "Crustal thickening per unit convergence, ocean under ocean."
+
+[[knob]]
+key = "interior.subduction_start_age"
+field = "tectonics.subduction_start_age_myr"
+units = "Myr"
+min = 0.0
+max = 2000.0
+default = 180.0
+category = "Interior"
+doc = "Ocean floor older than this, next to its own plate's continent, may start to subduct there (Earth's oldest ocean floor in place is ~180 Myr)."
+
+[[knob]]
+key = "interior.subduction_start_rate"
+field = "tectonics.subduction_start_rate_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 1.0
+default = 0.02
+category = "Interior"
+doc = "Chance per Myr that old ocean floor splits off at its continent's margin and starts to subduct there, for a plate whose whole edge were such a margin (scales with the margin's share). 0 turns it off."
 
 [[knob]]
 key = "interior.orogen_width_km"

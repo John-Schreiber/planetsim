@@ -116,6 +116,83 @@ impl Tectonics {
                 room -= 1;
             }
         }
+
+        // Subduction starts at old passive margins (port plan §4.6,
+        // decision 9): old, dense ocean floor next to its own plate's
+        // continent founders. The plate splits along the margin, and its
+        // ocean converges on the continent. A plate decision on tectonic
+        // state only (plate, crust type, age).
+        if p.subduction_start_rate_per_myr > 0.0 {
+            // Plates made by this pass's rifts count too.
+            let npl = self.plates.len();
+            let mut margin = vec![0usize; npl];
+            for i in 0..n {
+                let k = self.plate[i] as usize;
+                if !self.continental[i]
+                    && self.age_myr[i] > p.subduction_start_age_myr
+                    && space.adjacent(i).any(|j| self.plate[j] as usize == k && self.continental[j])
+                {
+                    margin[k] += 1;
+                }
+            }
+            for (k, &m) in margin.iter().enumerate() {
+                if room == 0 || self.plates.len() >= u16::MAX as usize {
+                    break;
+                }
+                if m == 0 {
+                    continue;
+                }
+                let share = (m as f64 / edge.get(k).copied().unwrap_or(0).max(1) as f64).min(1.0);
+                let chance = p.subduction_start_rate_per_myr * dt_myr * share;
+                if self.keyed(purpose::SUBDUCTION_START, k as u64).f64() < chance && self.start_subduction(k, space, p, radius_m) {
+                    room -= 1;
+                }
+            }
+        }
+    }
+
+    /// Split plate `k`'s ocean floor off as a new plate moving onto the
+    /// plate's continent at `rift_speed_cm_yr`, so the old floor subducts at
+    /// the margin. False if the plate lacks either crust.
+    fn start_subduction(&mut self, k: usize, space: &Space, p: &TectonicParams, radius_m: f64) -> bool {
+        let (mut ocean, mut land) = ([0.0; 3], [0.0; 3]);
+        for i in 0..space.len() {
+            if self.plate[i] as usize == k {
+                let w = scale(space.sample_pos(i), space.area(i));
+                if self.continental[i] {
+                    land = add(land, w);
+                } else {
+                    ocean = add(ocean, w);
+                }
+            }
+        }
+        if length(ocean) == 0.0 || length(land) == 0.0 {
+            return false;
+        }
+        let (co, cl) = (normalize(ocean), normalize(land));
+        // Toward the continent, along the sphere at the ocean's centroid.
+        let toward = sub(cl, scale(co, dot(cl, co)));
+        if length(toward) < 1e-9 {
+            return false;
+        }
+        let axis = normalize(cross(co, normalize(toward)));
+        let speed = p.rift_speed_cm_yr / 100.0 / radius_m;
+        let new_id = self.plates.len() as u16;
+        let new_plate = Plate {
+            omega: add(self.plates[k].omega, scale(axis, speed)),
+            rotation: self.plates[k].rotation,
+            subducting: 0,
+            colliding: 0,
+        };
+        self.split_oceanic(k, new_id);
+        for i in 0..space.len() {
+            if self.plate[i] as usize == k && !self.continental[i] {
+                self.plate[i] = new_id;
+            }
+        }
+        self.plates.push(new_plate);
+        self.subduction_starts += 1;
+        true
     }
 
     /// Split plate `k` along a great circle through its centroid; the halves

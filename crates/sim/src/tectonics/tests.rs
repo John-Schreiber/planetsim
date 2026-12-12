@@ -209,3 +209,24 @@ fn new_ocean_floor_is_young_and_old_floor_subducts() {
     // Slabs went under and were removed.
     assert!(t.subducted_area_sr > 0.0 || t.crust_lost_collision > 0);
 }
+
+#[test]
+fn old_margins_start_subducting() {
+    // Any floor counts as old and the chance is high: plates with ocean
+    // beside their own continent split there, and the split-off ocean
+    // closes on the continent.
+    let p = TectonicParams {
+        plate_count: 6,
+        rift_rate_per_myr: 0.0,
+        subduction_start_age_myr: 0.0,
+        subduction_start_rate_per_myr: 1.0,
+        ..Default::default()
+    };
+    let (space, t, _, _, _, _) = run(&p, 3);
+    assert!(t.subduction_starts > 0, "no subduction started");
+    assert!(t.plate.iter().all(|&k| (k as usize) < t.plates.len()) && space.len() == t.plate.len());
+    // Off: nothing starts.
+    let off = TectonicParams { subduction_start_rate_per_myr: 0.0, ..p };
+    let (_, t, _, _, _, _) = run(&off, 3);
+    assert_eq!(t.subduction_starts, 0);
+}

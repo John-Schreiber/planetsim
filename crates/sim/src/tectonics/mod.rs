@@ -90,8 +90,15 @@ pub struct TectonicParams {
     pub rift_rate_per_myr: f64,
     /// Plates smaller than this fraction of the planet never rift.
     pub rift_min_area_fraction: f64,
-    /// Opening speed of a new rift.
+    /// Opening speed of a new rift (also the closing speed of ocean floor
+    /// split off at an old margin).
     pub rift_speed_cm_yr: f64,
+    /// Ocean floor older than this, next to its own plate's continent, may
+    /// start to subduct there (Earth's oldest floor in place is ~180 Myr).
+    pub subduction_start_age_myr: f64,
+    /// Chance per Myr that a plate whose whole edge were such a margin
+    /// splits there; scales with the margin's share of the edge. 0 = off.
+    pub subduction_start_rate_per_myr: f64,
     /// Years between plate moves.
     pub step_yr: f64,
     /// At start, crust shallower than this (relative to sea level) is continental.
@@ -238,6 +245,8 @@ impl Default for TectonicParams {
             rift_rate_per_myr: 0.01,
             rift_min_area_fraction: 0.12,
             rift_speed_cm_yr: 3.0,
+            subduction_start_age_myr: 180.0,
+            subduction_start_rate_per_myr: 0.02,
             step_yr: 1.0e6,
             continental_shelf_m: -600.0,
             ridge_depth_m: -2600.0,
@@ -264,7 +273,7 @@ impl Default for TectonicParams {
             accretion_myr: 1.0,
             collision_thickening: 1.0,
             arc_emergence_m: 500.0,
-            subduction_erosion: 0.15,
+            subduction_erosion: 0.13,
             plume_initial_count: 6,
             plume_rate_per_myr: 0.05,
             plume_lifetime_myr: 100.0,
@@ -360,6 +369,8 @@ pub struct Tectonics {
     pub convergence_m_yr: Vec<f64>,
     /// Number of rifting events so far.
     pub rifts: u32,
+    /// Subduction started at old margins so far (plate splits).
+    pub subduction_starts: u32,
     /// Time since the planet was made, Myr (for mantle heat decay).
     pub elapsed_myr: f64,
     /// Mantle vigor now (after decay).
@@ -422,6 +433,11 @@ pub struct Tectonics {
     /// Neighbourhoods of the crust grid, rebuilt after a load.
     #[serde(skip)]
     hood: Hood,
+    /// Seconds spent in each part of `tick` so far: thickening, scatter,
+    /// slabs, motion, gather, uplift, then the gather's parts: compaction,
+    /// binning, nodes, verdicts, apply (diagnostics, not saved).
+    #[serde(skip)]
+    pub tick_seconds: [f64; 11],
 }
 
 /// Purposes of keyed random draws.
@@ -430,6 +446,7 @@ pub(super) mod purpose {
     pub const RIFT: u64 = 2;
     pub const RIFT_AXIS: u64 = 3;
     pub const PLUME: u64 = 4;
+    pub const SUBDUCTION_START: u64 = 5;
 }
 
 impl Tectonics {
@@ -500,13 +517,25 @@ impl Tectonics {
         self.ticks += 1;
         // Tectonic thickness gains the uplift since the last tick (the same
         // rule as `World::step_crust_airy`, without surface loads).
+        let mut clock = std::time::Instant::now();
+        let mut lap = |t: &mut Self, k: usize| {
+            let now = std::time::Instant::now();
+            t.tick_seconds[k] += (now - clock).as_secs_f64();
+            clock = now;
+        };
         self.apply_uplift_and_delamination(space, p, dt_yr, uplift);
+        lap(self, 0);
         self.scatter(space, surface_load);
+        lap(self, 1);
         self.ride_slabs(space, p, radius_m, dt_yr);
+        lap(self, 2);
         self.advance(dt_yr);
+        lap(self, 3);
         self.gather(space, p, sea, radius_m, dt_yr, elevation, surface_load);
+        lap(self, 4);
         self.boundary_uplift(space, p, dt_yr, uplift);
         self.emergence(p);
+        lap(self, 5);
     }
 
     /// The plate step, on the plate clock (`step_yr`): plate forces, pole
