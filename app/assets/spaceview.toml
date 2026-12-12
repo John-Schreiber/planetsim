@@ -1,0 +1,45 @@
+# ANCHOR: schema
+# The sim-space inspector (app/src/render/spaceview.rs; docs/sim-space.md
+# §16): a debug view of the adaptive quadtree built from the running
+# world, drawn over the globe. Toggle with the `space_view` action
+# (controls.toml); Shift adds the LoD tiles' outlines. Read through
+# sim_core::data, so a dev build reads edits on its next start.
+#
+# The refinement itself (levels, budget, criteria) is the sim's own
+# crates/sim/data/refinement.toml; this file only caps it for viewing
+# and sets the look.
+#
+#   format           schema version (1).
+#   rebuild_every_s  seconds between rebuilds while the view is on.
+#   max_level        deepest level the inspector refines to. Today's world
+#                    is an icosphere of ~55 km cells (level 7), so deeper
+#                    leaves read interpolated data.
+#   max_leaves       leaf cap for the view (refinement.toml's budget
+#                    applies too; the lower wins).
+#   lift             lines float this far above the shown ground, planet
+#                    radii.
+#   depth_bias       gizmo depth bias (-1: always in front, 0: none).
+#   line_width       px.
+#   sample_size      the sample crosses' half size, in leaf sizes.
+#   level_colors     outline colour per level, from level 0; deeper levels
+#                    reuse the last. "#rrggbb".
+#   sample_color, seam_color, tile_color   "#rrggbb" or "#rrggbbaa".
+# ANCHOR_END: schema
+
+format = 1
+rebuild_every_s = 2.0
+max_level = 10
+max_leaves = 80000
+lift = 0.0015
+depth_bias = -0.02
+line_width = 1.5
+sample_size = 0.12
+# A sequential ramp, warm (coarse) to cool (fine), readable over terrain.
+level_colors = [
+    "#ffffff", "#ffffff", "#fff1a8", "#ffe066", "#ffc145", "#ff9f40",
+    "#ff7a50", "#f2577a", "#c64aa8", "#8b5cf6", "#4f7cff", "#22b8ff",
+    "#2ee6d6",
+]
+sample_color = "#ffffffc0"
+seam_color = "#ff3030"
+tile_color = "#40ff70a0"

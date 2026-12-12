@@ -127,6 +127,7 @@ The tables below are generated from that file (a test checks them).
 | D | day and night |
 | F | wind, then ocean currents |
 | L | animals |
+| B | sim-space inspector: quadtree leaves, samples, seams (Shift: with LoD tiles) |
 | F11 | fullscreen |
 | Alt+M | mute audio |
 <!-- end keys -->
