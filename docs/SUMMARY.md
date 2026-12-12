@@ -20,6 +20,7 @@
 - [UI shell status](ui-shell-status.md)
 - [Stand-ins status](standins-status.md)
 - [Companion second-screen window](companion.md)
+- [sim-space: adaptive cube-sphere crate (design)](sim-space.md)
 
 # Research
 
