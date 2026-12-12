@@ -70,9 +70,15 @@ pub struct SeedRun {
 /// Make the world for `seed` with default parameters, run it for
 /// `defs.run.myr`, and measure. `at_checkpoint` sees the world at every
 /// checkpoint (for progress, or to save it).
-pub fn run_seed(defs: &Defs, seed: u32, mut at_checkpoint: impl FnMut(&World, f64)) -> SeedRun {
+pub fn run_seed(defs: &Defs, seed: u32, at_checkpoint: impl FnMut(&World, f64)) -> SeedRun {
+    run_seed_with(defs, seed, Params::default(), at_checkpoint)
+}
+
+/// [`run_seed`] with given parameters (the port's checks run with plates
+/// off, for example).
+pub fn run_seed_with(defs: &Defs, seed: u32, params: Params, mut at_checkpoint: impl FnMut(&World, f64)) -> SeedRun {
     let r = &defs.run;
-    let mut w = World::new(r.level, seed, Params::default());
+    let mut w = World::new(r.level, seed, params);
     let per = (r.checkpoint_myr * 1e6 / r.dt_yr).round().max(1.0) as usize;
     let total = (r.myr * 1e6 / r.dt_yr).round() as usize;
     let start = world_stats(&w, defs);

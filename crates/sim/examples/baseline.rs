@@ -12,6 +12,11 @@
 //!       and spectra; writes the [perf], [pulse_top] and [cadence] parts of
 //!       tests/fixtures/baseline-0.1-perf.toml and the series as
 //!       baseline-0.1-pulse.csv. Run it under the queue hold, in release.
+//!   cargo ex baseline -- check [level] [myr] [plates|noplates]
+//!       Run every seed at `level` (default the defs') for `myr` (default
+//!       the defs') and compare with the fixture, without writing it: every
+//!       start statistic, and the end statistics when `myr` is the fixture's.
+//!       The 0c port's checkpoints (docs/port-plan-0c.md §5).
 //!   cargo ex baseline -- frame <label> [out/bench.jsonl]
 //!       Copy the frame bench's lines for <label> into the [frame] part of
 //!       the perf file.
@@ -54,6 +59,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("stats") => stats(),
+        Some("check") => check(&args[1..]),
         Some("perf") => perf(args.get(1).cloned().unwrap_or_else(|| "unknown".into())),
         Some("frame") => frame(
             args.get(1).expect("frame <label> [jsonl]"),
@@ -131,6 +137,69 @@ fn stats() {
             println!("{name:<40} {:>12.4} ±{:<10.4} {:?} {:?}", e.value, e.tol, e.kind, e.seeds);
         }
     }
+}
+
+fn check(args: &[String]) {
+    let mut defs = defs();
+    if let Some(l) = args.first().and_then(|a| a.parse().ok()) {
+        defs.run.level = l;
+    }
+    let full = defs.run.myr;
+    if let Some(m) = args.get(1).and_then(|a| a.parse().ok()) {
+        defs.run.myr = m;
+    }
+    let mut params = sim::Params::default();
+    if args.get(2).map(String::as_str) == Some("noplates") {
+        params.tectonics.plate_count = 0;
+    }
+    let file = fixture::File::parse(&std::fs::read_to_string(fixtures().join("baseline-0.1.toml")).expect("fixture"))
+        .expect("fixture");
+    let t0 = std::time::Instant::now();
+    let runs: Vec<world::SeedRun> = std::thread::scope(|s| {
+        let hs: Vec<_> = defs
+            .run
+            .seeds
+            .iter()
+            .map(|&seed| {
+                let (defs, params) = (&defs, params.clone());
+                s.spawn(move || {
+                    world::run_seed_with(defs, seed, params, |_, myr| {
+                        eprintln!("  seed {seed}: {myr:.0} Myr, {:.0} s", t0.elapsed().as_secs_f64())
+                    })
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().expect("seed run")).collect()
+    });
+    let mut measured: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for run in &runs {
+        for (phase, stats) in [("start", &run.start), ("end", &run.end)] {
+            for (k, &v) in stats {
+                measured.entry(format!("{phase}.{k}")).or_default().push(v);
+            }
+        }
+    }
+    let compare_end = defs.run.myr == full;
+    let wanted: BTreeMap<String, Entry> =
+        file.stat.iter().filter(|(k, _)| compare_end || k.starts_with("start.")).map(|(k, e)| (k.clone(), e.clone())).collect();
+    println!(
+        "check: level {}, {} Myr, seeds {:?}, {} ({:.0} s)",
+        defs.run.level,
+        defs.run.myr,
+        defs.run.seeds,
+        if params.tectonics.plate_count == 0 { "plates off" } else { "plates on" },
+        t0.elapsed().as_secs_f64()
+    );
+    let fails = fixture::check(&wanted, &measured);
+    for (name, v) in &measured {
+        let fx = file.stat.get(name);
+        let flag = if fails.iter().any(|f| &f.name == name) { "FAIL" } else { "" };
+        match fx {
+            Some(e) => println!("{flag:<4} {name:<40} {:>12.4}  fixture {:>12.4} ± {:<10.4} {:?}", fixture::mean(v), e.value, e.tol, e.kind),
+            None => println!("     {name:<40} {:>12.4}", fixture::mean(v)),
+        }
+    }
+    println!("{} of {} compared statistics outside the fixture", fails.len(), wanted.len());
 }
 
 fn perf_path() -> PathBuf {

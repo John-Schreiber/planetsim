@@ -576,7 +576,7 @@ impl StandExt for Evolution {
                 weight.push(presence(l));
             }
         }
-        let n = self.mesh.len();
+        let n = self.space.len();
         let mut members: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
         let mut decayers = vec![0.0f64; n];
         for (li, l) in self.lineages.iter().enumerate() {
@@ -758,13 +758,13 @@ mod tests {
         assert_eq!(a.habitus, b.habitus);
         assert_eq!(a.regions, b.regions);
         assert_eq!(a.regions, c.regions);
-        assert_eq!(a.regions.len(), w.life.mesh.len());
+        assert_eq!(a.regions.len(), w.life.space.len());
         assert!(!a.habitus.is_empty(), "land producers by 4 Myr");
-        assert_eq!(stand_cells(&w, &a).len(), w.mesh.len());
+        assert_eq!(stand_cells(&w, &a).len(), w.space.len());
         assert!(w.snapshot_bytes().unwrap() == before, "stands must not change the world");
 
         // Plant a tree everywhere there is land, at full cover.
-        let n = w.life.mesh.len();
+        let n = w.life.space.len();
         // A node whose look keeps it in the canopy (no climbing habit word).
         let mut tree = (90_000..)
             .map(|node| producer(&w, bit(LIGNIN) | bit(ROOTS), node))

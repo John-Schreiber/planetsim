@@ -249,7 +249,7 @@ fn guide_range(evo: &Evolution, l: &Lineage) -> String {
     let sea = l.habitat == Habitat::Sea;
     let (mut lo, mut hi) = (f64::MAX, f64::MIN);
     for &r in &occupied {
-        let z = evo.mesh.pos[r][2];
+        let z = evo.space.sample_pos(r)[2];
         lo = lo.min(z);
         hi = hi.max(z);
     }

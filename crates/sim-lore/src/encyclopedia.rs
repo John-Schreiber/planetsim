@@ -377,7 +377,7 @@ impl EncyclopediaExt for Evolution {
     fn range_of(&self, node: u32) -> Vec<([f64; 3], f32)> {
         let Some(l) = self.lineages.iter().find(|l| l.node == node) else { return Vec::new() };
         let top = l.pop.iter().copied().fold(0.0f32, f32::max).max(1e-9);
-        (0..l.pop.len()).filter(|&r| l.pop[r] > 1e-3).map(|r| (self.mesh.pos[r], l.pop[r] / top)).collect()
+        (0..l.pop.len()).filter(|&r| l.pop[r] > 1e-3).map(|r| (self.space.sample_pos(r), l.pop[r] / top)).collect()
     }
 
     fn page(&self, topic: Topic) -> Option<Page> {
