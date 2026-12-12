@@ -350,12 +350,12 @@ the blend can show (decision 10). Periods that follow from other data
 {{#include ../crates/sim/data/marks.toml:schema}}
 ```
 
-Kinds: `core:crater`, `lava`, `burn`, `ice_max`, `landslide`, `scarp`,
-`strandline` (band0-spec §3.4) and `earthwork` (growth §8,
-"player-raised or -lowered ground"). The fade models are physical where
-possible: a mark with relief lasts until the local erosion since its
-birth exceeds that relief, so it fades fast in wet mountains and slowly
-in deserts, at the sim's own rates (decision 11).
+The kinds, the crater section and the full design (anchoring, fading,
+drawing, events, saves) are in the [marks spec](marks-spec.md#41-markstoml),
+which includes the rest of the file. The fade models are physical where
+possible: a mark with relief lasts until the relief lost since its birth
+(erosion and burial) reaches that relief, so it fades fast in wet
+mountains and slowly in deserts, at the sim's own rates (decision 11).
 
 ### 2.7 `realms.toml`
 
