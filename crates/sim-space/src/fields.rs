@@ -1,0 +1,971 @@
+//! Fields: one declaration each, values per leaf, conserving remap,
+//! tendencies, and the mod permission gate (`docs/sim-space.md` §4 and §7;
+//! `docs/data-schemas.md` §1.5 and §2.1).
+//!
+//! Two kinds of declaration share one [`FieldSet`]:
+//! - **Rust fields**, declared in Rust beside the module that reads them,
+//!   with a typed handle [`Field<U>`] so values read and write as `In<U>`;
+//! - **data fields**, declared in `fields.toml` (core's, or a mod's), which
+//!   only Luau rules read and write. They get the same remap, snapshot slot
+//!   by name, and listing in [`FieldSet::decls`], plus built-in per-tick
+//!   processes (decay, diffusion, relaxation) that run in Rust.
+//!
+//! Every id is namespaced (`core:water`, `example:spores`). Handles are
+//! interned in declaration order: Rust fields, then core's data fields in
+//! file order, then each mod's in load order (data-schemas decision 5), so
+//! core handles never move when a mod is added. Saves use names.
+//!
+//! Every write a mod makes goes through one gate, [`FieldSet::write_as`],
+//! which reads the field's visibility, `writable` and `grant` and the
+//! [`WritePolicy`]; nothing else checks permissions.
+
+use std::marker::PhantomData;
+
+use sim_core::data::{CORE, DataError, DataFile, Id, Layer, WritePolicy};
+use sim_core::dmath::DetMath;
+use sim_core::mesh::{dot, sub, tangent_frame};
+use sim_core::units::{In, SiInfo, SimUnit};
+
+use crate::space::{Origin, Remap, Space, arc};
+
+/// How a field's values follow refine and coarsen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// A total per leaf (kg, m³): split by area, summed on merge.
+    Stock,
+    /// Per area or per mass (m of water, °C): interpolated on split
+    /// (keeping the area-weighted mean), area-weighted mean on merge.
+    Intensive,
+}
+
+/// Whether the sim keeps a field or recomputes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storage {
+    Stored,
+    /// Recomputed by its owner; NaN after a remap until then.
+    Derived,
+}
+
+/// Who may see a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    /// Other namespaces can read it.
+    Public,
+    /// Only its own namespace (and its `grant` list) sees it.
+    Private,
+}
+
+/// Where a declaration came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declared {
+    Rust,
+    Data,
+}
+
+/// A built-in per-tick process for data fields, run in Rust.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum Builtin {
+    /// Exponential decay with a half-life.
+    Decay { half_life_yr: f64 },
+    /// Diffusion that spreads about `length_m` in `time_yr`
+    /// (diffusivity `length² / time`).
+    Diffuse { length_m: f64, time_yr: f64 },
+    /// Relaxation toward `to` with time constant `time_yr`.
+    Relax { to: f64, time_yr: f64 },
+}
+
+/// One field's declaration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldDecl {
+    /// Namespaced id: snapshots, render fields, the companion and Luau
+    /// name the field by it.
+    pub id: Id,
+    pub label: String,
+    pub doc: String,
+    pub kind: Kind,
+    pub storage: Storage,
+    /// In snapshots.
+    pub saved: bool,
+    /// The unit as written (`U::SYMBOL` for Rust fields).
+    pub unit: String,
+    /// Dimension and SI factor, for display and edge conversion.
+    pub si: Option<SiInfo>,
+    /// Starting value on every leaf.
+    pub default: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub visibility: Visibility,
+    /// Other namespaces may write it (public fields), if the policy allows.
+    pub writable: bool,
+    /// Mod ids that may see it (and write it, see [`FieldSet::can_write`]).
+    pub grant: Vec<String>,
+    /// Built-in processes, in order (data fields).
+    pub process: Vec<Builtin>,
+    /// The palette ramp of its map layer, if any (data fields).
+    pub ramp: Option<String>,
+    pub declared: Declared,
+}
+
+impl FieldDecl {
+    fn rust<U: SimUnit>(id: &str, kind: Kind) -> FieldDecl {
+        FieldDecl {
+            id: Id::parse(id, CORE).unwrap_or_else(|e| panic!("field id {e}")),
+            label: String::new(),
+            doc: String::new(),
+            kind,
+            storage: Storage::Stored,
+            saved: true,
+            unit: U::SYMBOL.to_string(),
+            si: U::si(),
+            default: 0.0,
+            min: None,
+            max: None,
+            visibility: Visibility::Public,
+            writable: false,
+            grant: Vec::new(),
+            process: Vec::new(),
+            ramp: None,
+            declared: Declared::Rust,
+        }
+    }
+
+    /// A Rust stock field (bare ids are `core:`).
+    pub fn stock<U: SimUnit>(id: &str) -> FieldDecl {
+        FieldDecl::rust::<U>(id, Kind::Stock)
+    }
+
+    /// A Rust intensive field (bare ids are `core:`).
+    pub fn intensive<U: SimUnit>(id: &str) -> FieldDecl {
+        FieldDecl::rust::<U>(id, Kind::Intensive)
+    }
+
+    /// Recomputed by its owner, not saved.
+    pub fn derived(mut self) -> FieldDecl {
+        self.storage = Storage::Derived;
+        self.saved = false;
+        self
+    }
+
+    pub fn unsaved(mut self) -> FieldDecl {
+        self.saved = false;
+        self
+    }
+
+    pub fn with_default(mut self, v: f64) -> FieldDecl {
+        self.default = v;
+        self
+    }
+}
+
+/// An untyped field handle (data fields, and the gate).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FieldId(pub u16);
+
+/// A typed handle: values read and write as `In<U>`.
+pub struct Field<U> {
+    id: u16,
+    unit: PhantomData<U>,
+}
+
+impl<U> Clone for Field<U> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<U> Copy for Field<U> {}
+impl<U> std::fmt::Debug for Field<U> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Field({})", self.id)
+    }
+}
+
+impl<U> Field<U> {
+    pub fn id(self) -> FieldId {
+        FieldId(self.id)
+    }
+}
+
+/// How a mod writes (data-schemas decision 20: `set` only on data fields;
+/// Rust fields take `add`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteOp {
+    Set,
+    Add,
+}
+
+/// One logged write through the gate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WriteRecord {
+    pub tick: u64,
+    /// The writing namespace.
+    pub ns: String,
+    pub field: String,
+    pub op: WriteOp,
+    pub leaves: u32,
+    /// Whether it crossed namespaces.
+    pub cross: bool,
+}
+
+/// Why the gate refused a write.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AccessError {
+    /// The field is private to another namespace (reported as unknown).
+    Unknown(String),
+    /// Visible, but not writable by this namespace under this policy.
+    NotWritable { field: String, ns: String },
+    /// `set` on a Rust field.
+    SetOnRustField(String),
+}
+
+/// All fields of a world: declarations, values parallel to the leaves,
+/// tendencies, and the write log.
+#[derive(Clone, Debug, Default)]
+pub struct FieldSet {
+    decls: Vec<FieldDecl>,
+    values: Vec<Vec<f64>>,
+    tend: Vec<Option<Vec<f64>>>,
+    len: usize,
+    log: Vec<WriteRecord>,
+}
+
+impl FieldSet {
+    /// An empty set for `leaves` leaves.
+    pub fn new(leaves: usize) -> FieldSet {
+        FieldSet { len: leaves, ..Default::default() }
+    }
+
+    pub fn leaves(&self) -> usize {
+        self.len
+    }
+
+    fn push(&mut self, d: FieldDecl) -> u16 {
+        assert!(self.find(&d.id.to_string()).is_none(), "field {} declared twice", d.id);
+        assert!(self.decls.len() < u16::MAX as usize);
+        self.values.push(vec![d.default; self.len]);
+        self.tend.push(None);
+        self.decls.push(d);
+        (self.decls.len() - 1) as u16
+    }
+
+    /// Declare a Rust field. Panics on a duplicate id or a unit mismatch.
+    pub fn declare<U: SimUnit>(&mut self, d: FieldDecl) -> Field<U> {
+        assert_eq!(d.unit, U::SYMBOL, "field {}: declared unit differs from its handle's", d.id);
+        Field { id: self.push(d), unit: PhantomData }
+    }
+
+    /// The field named `name` (`ns:name`, or bare for `core`).
+    pub fn find(&self, name: &str) -> Option<FieldId> {
+        let id = Id::parse(name, CORE).ok()?;
+        self.decls.iter().position(|d| d.id == id).map(|i| FieldId(i as u16))
+    }
+
+    /// Every declaration, in handle order: the one list UI, snapshots and
+    /// Luau views derive from.
+    pub fn decls(&self) -> impl Iterator<Item = (FieldId, &FieldDecl)> {
+        self.decls.iter().enumerate().map(|(i, d)| (FieldId(i as u16), d))
+    }
+
+    pub fn decl(&self, f: FieldId) -> &FieldDecl {
+        &self.decls[f.0 as usize]
+    }
+
+    pub fn get<U>(&self, f: Field<U>, leaf: usize) -> In<U> {
+        In::new(self.values[f.id as usize][leaf])
+    }
+
+    pub fn set<U>(&mut self, f: Field<U>, leaf: usize, v: In<U>) {
+        self.values[f.id as usize][leaf] = v.get();
+    }
+
+    /// Bare values, for hot loops.
+    pub fn values<U>(&self, f: Field<U>) -> &[f64] {
+        &self.values[f.id as usize]
+    }
+
+    pub fn values_mut<U>(&mut self, f: Field<U>) -> &mut [f64] {
+        &mut self.values[f.id as usize]
+    }
+
+    /// Bare values of any field.
+    pub fn raw(&self, f: FieldId) -> &[f64] {
+        &self.values[f.0 as usize]
+    }
+
+    pub fn raw_mut(&mut self, f: FieldId) -> &mut [f64] {
+        &mut self.values[f.0 as usize]
+    }
+
+    /// Σ v (stock) or Σ v·area (intensive), in leaf order.
+    pub fn total_raw(&self, f: FieldId, space: &Space) -> f64 {
+        let v = &self.values[f.0 as usize];
+        match self.decls[f.0 as usize].kind {
+            Kind::Stock => v.iter().sum(),
+            Kind::Intensive => v.iter().zip(space.areas()).map(|(v, a)| v * a).sum(),
+        }
+    }
+
+    pub fn total<U>(&self, f: Field<U>, space: &Space) -> f64 {
+        self.total_raw(f.id(), space)
+    }
+
+    // ---------------------------------------------------------- tendencies
+
+    /// The field's rate per base tick, created (zero) on first use.
+    pub fn tendency_mut<U>(&mut self, f: Field<U>) -> &mut [f64] {
+        self.tendency_raw_mut(f.id())
+    }
+
+    pub fn tendency_raw_mut(&mut self, f: FieldId) -> &mut [f64] {
+        let len = self.len;
+        self.tend[f.0 as usize].get_or_insert_with(|| vec![0.0; len])
+    }
+
+    pub fn tendency(&self, f: FieldId) -> Option<&[f64]> {
+        self.tend[f.0 as usize].as_deref()
+    }
+
+    /// `v += rate · dt` for every field with a tendency, in order.
+    pub fn apply_tendencies(&mut self, dt: f64) {
+        for (k, t) in self.tend.iter().enumerate() {
+            if let Some(t) = t {
+                for (v, r) in self.values[k].iter_mut().zip(t) {
+                    *v += r * dt;
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- remap
+
+    /// Follow a refine or coarsen: stocks split by area and sum, intensive
+    /// fields split by a limited linear reconstruction and merge by area,
+    /// derived fields become NaN. Tendencies follow as rates (no
+    /// reconstruction). `space` is the new space.
+    pub fn remap(&mut self, r: &Remap, space: &Space) {
+        assert_eq!(r.origin.len(), space.len());
+        for k in 0..self.decls.len() {
+            let kind = self.decls[k].kind;
+            let old = std::mem::take(&mut self.values[k]);
+            self.values[k] = match (self.decls[k].storage, kind) {
+                (Storage::Derived, _) => vec![f64::NAN; space.len()],
+                (_, Kind::Stock) => remap_stock(&old, r, space),
+                (_, Kind::Intensive) => remap_intensive(&old, r, space),
+            };
+            if let Some(t) = self.tend[k].take() {
+                self.tend[k] = Some(match kind {
+                    Kind::Stock => remap_stock(&t, r, space),
+                    Kind::Intensive => remap_mean(&t, r, space),
+                });
+            }
+        }
+        self.len = space.len();
+    }
+
+    // ------------------------------------------------------- data fields
+
+    /// Declare the data fields and apply the Rust-field flags of every
+    /// layer of `fields.toml`, in layer order (core first, then mods in
+    /// load order; rows in file order). Rust fields must be declared first.
+    pub fn load_data(&mut self, file: &str, layers: &[Layer]) -> Result<(), DataError> {
+        for layer in layers {
+            let ns = layer.namespace().to_string();
+            let err = |m: String| DataError::new(file, layer.source.clone(), m);
+            let f: FieldsFile = layer.parse(file)?;
+            if f.format != 1 {
+                return Err(err(format!("format {} is not 1", f.format)));
+            }
+            for row in f.field {
+                let d = row.into_decl(&ns).map_err(&err)?;
+                if self.find(&d.id.to_string()).is_some() {
+                    return Err(err(format!("field {} is declared twice", d.id)));
+                }
+                self.push(d);
+            }
+            for row in f.rust_field {
+                let id = Id::parse(&row.id, &ns).map_err(&err)?;
+                if id.ns != ns {
+                    return Err(err(format!("{id}: only its own namespace flags a Rust field")));
+                }
+                let Some(k) = self.find(&id.to_string()) else {
+                    return Err(err(format!("rust_field {id}: no Rust declaration has this id (needs Rust)")));
+                };
+                let d = &mut self.decls[k.0 as usize];
+                if d.declared != Declared::Rust {
+                    return Err(err(format!("rust_field {id} is a data field")));
+                }
+                if let Some(v) = row.visibility {
+                    d.visibility = v;
+                }
+                d.writable = row.writable.unwrap_or(d.writable);
+                d.grant = row.grant;
+            }
+        }
+        Ok(())
+    }
+
+    /// Run the built-in processes of every data field for `dt_yr` years on
+    /// a planet of radius `radius_m`, then clamp to `min`/`max`.
+    pub fn apply_builtins(&mut self, space: &Space, dt_yr: f64, radius_m: f64) {
+        for k in 0..self.decls.len() {
+            let procs = self.decls[k].process.clone();
+            let kind = self.decls[k].kind;
+            for p in &procs {
+                let v = &mut self.values[k];
+                match *p {
+                    Builtin::Decay { half_life_yr } => {
+                        let f = (-dt_yr / half_life_yr).exp2_d();
+                        v.iter_mut().for_each(|x| *x *= f);
+                    }
+                    Builtin::Relax { to, time_yr } => {
+                        let f = (-dt_yr / time_yr).exp_d();
+                        v.iter_mut().for_each(|x| *x = to + (*x - to) * f);
+                    }
+                    Builtin::Diffuse { length_m, time_yr } => {
+                        let d = length_m * length_m / time_yr / (radius_m * radius_m);
+                        diffuse(v, kind, space, d * dt_yr);
+                    }
+                }
+            }
+            let (lo, hi) = (self.decls[k].min, self.decls[k].max);
+            if lo.is_some() || hi.is_some() {
+                for x in self.values[k].iter_mut() {
+                    *x = x.max(lo.unwrap_or(f64::MIN)).min(hi.unwrap_or(f64::MAX));
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------- permissions
+
+    /// Whether namespace `ns` can see field `f`.
+    pub fn can_read(&self, ns: &str, f: FieldId) -> bool {
+        let d = &self.decls[f.0 as usize];
+        d.id.ns == ns || d.visibility == Visibility::Public || d.grant.iter().any(|g| g == ns)
+    }
+
+    /// Whether namespace `ns` may write field `f` under `policy`
+    /// (data-schemas §1.5). A namespace always writes its own fields; no
+    /// policy opens a private field beyond its `grant`.
+    pub fn can_write(&self, ns: &str, f: FieldId, policy: WritePolicy) -> bool {
+        let d = &self.decls[f.0 as usize];
+        if d.id.ns == ns {
+            return true;
+        }
+        let granted = d.grant.iter().any(|g| g == ns);
+        match (policy, d.visibility) {
+            (WritePolicy::Own, _) => false,
+            (_, Visibility::Private) => granted && d.writable,
+            (WritePolicy::Declared, Visibility::Public) => d.writable || granted,
+            (WritePolicy::Open, Visibility::Public) => true,
+        }
+    }
+
+    /// The gate: every write a mod makes. Checks the permission, applies
+    /// `writes` (leaf, value) with `op`, clamps, and logs it.
+    pub fn write_as(&mut self, ns: &str, name: &str, op: WriteOp, writes: &[(u32, f64)], tick: u64, policy: WritePolicy) -> Result<(), AccessError> {
+        let f = self.find_for(ns, name).ok_or_else(|| AccessError::Unknown(name.to_string()))?;
+        if !self.can_write(ns, f, policy) {
+            return Err(AccessError::NotWritable { field: self.decls[f.0 as usize].id.to_string(), ns: ns.to_string() });
+        }
+        let d = &self.decls[f.0 as usize];
+        if op == WriteOp::Set && d.declared == Declared::Rust {
+            return Err(AccessError::SetOnRustField(d.id.to_string()));
+        }
+        let (lo, hi) = (d.min.unwrap_or(f64::MIN), d.max.unwrap_or(f64::MAX));
+        let record = WriteRecord { tick, ns: ns.to_string(), field: d.id.to_string(), op, leaves: writes.len() as u32, cross: d.id.ns != ns };
+        let v = &mut self.values[f.0 as usize];
+        for &(leaf, x) in writes {
+            let slot = &mut v[leaf as usize];
+            *slot = match op {
+                WriteOp::Set => x,
+                WriteOp::Add => *slot + x,
+            }
+            .max(lo)
+            .min(hi);
+        }
+        self.log.push(record);
+        Ok(())
+    }
+
+    /// The field `name` as namespace `ns` sees it: bare names resolve to
+    /// `ns`; a field `ns` can't see is `None`, as if it didn't exist.
+    pub fn find_for(&self, ns: &str, name: &str) -> Option<FieldId> {
+        let id = Id::parse(name, ns).ok()?;
+        let f = self.decls.iter().position(|d| d.id == id).map(|i| FieldId(i as u16))?;
+        self.can_read(ns, f).then_some(f)
+    }
+
+    /// Every write through the gate, in order.
+    pub fn write_log(&self) -> &[WriteRecord] {
+        &self.log
+    }
+
+    /// A stable hash of ids and value bits, in handle and leaf order.
+    pub fn hash(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut eat = |b: &[u8]| {
+            for &x in b {
+                h ^= x as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for (d, v) in self.decls.iter().zip(&self.values) {
+            eat(d.id.to_string().as_bytes());
+            v.iter().for_each(|x| eat(&x.to_bits().to_le_bytes()));
+        }
+        h
+    }
+}
+
+/// Conservative explicit diffusion across leaf faces, `k = D·dt` in
+/// steradians, sub-stepped for stability.
+fn diffuse(v: &mut [f64], kind: Kind, space: &Space, k: f64) {
+    let n = space.len();
+    let conc = |v: &[f64], i: usize| match kind {
+        Kind::Stock => v[i] / space.area(i),
+        Kind::Intensive => v[i],
+    };
+    // Largest Σ k·len/dist / area over leaves sets the sub-steps.
+    let mut worst: f64 = 0.0;
+    for i in 0..n {
+        let s: f64 = space.neighbours(i).iter().map(|nb| nb.length / arc(space.sample_pos(i), space.sample_pos(nb.leaf as usize))).sum();
+        worst = worst.max(k * s / space.area(i));
+    }
+    let steps = (worst / 0.2).ceil().max(1.0) as usize;
+    let k = k / steps as f64;
+    let mut delta = vec![0.0; n];
+    for _ in 0..steps {
+        delta.iter_mut().for_each(|d| *d = 0.0);
+        for i in 0..n {
+            for nb in space.neighbours(i) {
+                let j = nb.leaf as usize;
+                if j <= i {
+                    continue;
+                }
+                let dist = arc(space.sample_pos(i), space.sample_pos(j));
+                let flux = k * nb.length / dist * (conc(v, i) - conc(v, j));
+                delta[i] -= flux;
+                delta[j] += flux;
+            }
+        }
+        for i in 0..n {
+            v[i] += match kind {
+                Kind::Stock => delta[i],
+                Kind::Intensive => delta[i] / space.area(i),
+            };
+        }
+    }
+}
+
+/// Groups of new leaves: `(first new index, origin of the first)`.
+fn for_each_origin(r: &Remap, mut f: impl FnMut(usize, Origin)) {
+    let mut n = 0;
+    while n < r.origin.len() {
+        let o = r.origin[n];
+        f(n, o);
+        n += if matches!(o, Origin::Child { .. }) { 4 } else { 1 };
+    }
+}
+
+fn remap_stock(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
+    let mut out = vec![0.0; space.len()];
+    for_each_origin(r, |n, o| match o {
+        Origin::Same { old: i } => out[n] = old[i as usize],
+        Origin::Merged { first } => {
+            let f = first as usize;
+            out[n] = ((old[f] + old[f + 1]) + old[f + 2]) + old[f + 3];
+        }
+        Origin::Child { parent, .. } => {
+            let v = old[parent as usize];
+            let total: f64 = (n..n + 4).map(|c| space.area(c)).sum();
+            let mut given = 0.0;
+            for (c, slot) in out.iter_mut().enumerate().skip(n).take(3) {
+                *slot = v * space.area(c) / total;
+                given += *slot;
+            }
+            out[n + 3] = v - given;
+        }
+    });
+    out
+}
+
+fn remap_mean(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
+    let mut out = vec![0.0; space.len()];
+    for_each_origin(r, |n, o| match o {
+        Origin::Same { old: i } => out[n] = old[i as usize],
+        Origin::Merged { first } => out[n] = area_mean(old, r, first as usize),
+        Origin::Child { parent, .. } => (n..n + 4).for_each(|c| out[c] = old[parent as usize]),
+    });
+    out
+}
+
+fn area_mean(old: &[f64], r: &Remap, first: usize) -> f64 {
+    // Equal values merge to themselves exactly (a constant stays constant).
+    if old[first + 1..first + 4].iter().all(|&v| v == old[first]) {
+        return old[first];
+    }
+    let (mut num, mut den) = (0.0, 0.0);
+    for (i, v) in old.iter().enumerate().skip(first).take(4) {
+        num += v * r.old_area(i);
+        den += r.old_area(i);
+    }
+    num / den
+}
+
+fn remap_intensive(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
+    let mut out = vec![0.0; space.len()];
+    for_each_origin(r, |n, o| match o {
+        Origin::Same { old: i } => out[n] = old[i as usize],
+        Origin::Merged { first } => out[n] = area_mean(old, r, first as usize),
+        Origin::Child { parent, .. } => {
+            let p = parent as usize;
+            let kids = split_intensive(old, r, p, space, n);
+            out[n..n + 4].copy_from_slice(&kids);
+        }
+    });
+    out
+}
+
+/// A limited linear reconstruction of old leaf `p`'s value onto its four
+/// children (new leaves `n..n + 4`), keeping the area-weighted mean.
+fn split_intensive(old: &[f64], r: &Remap, p: usize, space: &Space, n: usize) -> [f64; 4] {
+    let vp = old[p];
+    if !vp.is_finite() {
+        return [vp; 4];
+    }
+    let sp = r.old_sample(p);
+    let (e, north) = tangent_frame(sp);
+    let proj = |q| {
+        let d = sub(q, sp);
+        (dot(d, e), dot(d, north))
+    };
+    // Least-squares gradient over the old neighbours.
+    let (mut sxx, mut sxy, mut syy, mut sxv, mut syv) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut lo, mut hi) = (vp, vp);
+    for nb in r.old_neighbours(p) {
+        let j = nb.leaf as usize;
+        let vj = old[j];
+        if !vj.is_finite() {
+            continue;
+        }
+        let (x, y) = proj(r.old_sample(j));
+        let dv = vj - vp;
+        sxx += x * x;
+        sxy += x * y;
+        syy += y * y;
+        sxv += x * dv;
+        syv += y * dv;
+        lo = lo.min(vj);
+        hi = hi.max(vj);
+    }
+    let det = sxx * syy - sxy * sxy;
+    if det.abs() <= 1e-12 * (sxx * syy).max(1e-300) || hi == lo {
+        return [vp; 4];
+    }
+    let gx = (syy * sxv - sxy * syv) / det;
+    let gy = (sxx * syv - sxy * sxv) / det;
+    // Children's offsets from their area-weighted centroid.
+    let a: [f64; 4] = std::array::from_fn(|c| space.area(n + c));
+    let at: f64 = a.iter().sum();
+    let pts: [(f64, f64); 4] = std::array::from_fn(|c| proj(space.sample_pos(n + c)));
+    let cx = (0..4).map(|c| a[c] * pts[c].0).sum::<f64>() / at;
+    let cy = (0..4).map(|c| a[c] * pts[c].1).sum::<f64>() / at;
+    let delta: [f64; 4] = std::array::from_fn(|c| gx * (pts[c].0 - cx) + gy * (pts[c].1 - cy));
+    // Barth–Jespersen: no child leaves [lo, hi].
+    let mut phi: f64 = 1.0;
+    for &d in &delta {
+        if d > 0.0 {
+            phi = phi.min((hi - vp) / d);
+        } else if d < 0.0 {
+            phi = phi.min((lo - vp) / d);
+        }
+    }
+    let phi = phi.clamp(0.0, 1.0);
+    if phi == 0.0 {
+        return [vp; 4];
+    }
+    let mut kids: [f64; 4] = std::array::from_fn(|c| vp + phi * delta[c]);
+    // Rounding residue to the last child, so Σ a v = vp Σ a.
+    let given: f64 = (0..3).map(|c| a[c] * kids[c]).sum();
+    kids[3] = (vp * at - given) / a[3];
+    kids
+}
+
+// ------------------------------------------------------------ fields.toml
+
+/// The core `fields.toml` (in `crates/sim/data`, because the fields it
+/// declares are the sim's).
+pub fn fields_file() -> DataFile {
+    sim_core::data_file!("../sim/data", "fields.toml")
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldsFile {
+    format: u32,
+    #[serde(default)]
+    field: Vec<DataFieldRow>,
+    #[serde(default)]
+    rust_field: Vec<RustFieldRow>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayerRow {
+    ramp: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DataFieldRow {
+    id: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    doc: String,
+    unit: String,
+    kind: Kind,
+    default: f64,
+    min: Option<f64>,
+    max: Option<f64>,
+    #[serde(default = "yes")]
+    saved: bool,
+    #[serde(default)]
+    process: Vec<Builtin>,
+    visibility: Option<Visibility>,
+    #[serde(default)]
+    writable: bool,
+    #[serde(default)]
+    grant: Vec<String>,
+    layer: Option<LayerRow>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RustFieldRow {
+    id: String,
+    visibility: Option<Visibility>,
+    writable: Option<bool>,
+    #[serde(default)]
+    grant: Vec<String>,
+}
+
+impl DataFieldRow {
+    fn into_decl(self, ns: &str) -> Result<FieldDecl, String> {
+        let id = Id::define(&self.id, ns)?;
+        let si = if self.unit.trim() == "1" {
+            None
+        } else {
+            let u = sim_core::units::edge::parse_unit(&self.unit).map_err(|e| format!("field {id}: unit '{}': {e:?}", self.unit))?;
+            Some(sim_core::units::edge::si_info(&u).map_err(|e| format!("field {id}: unit '{}': {e}", self.unit))?)
+        };
+        let visibility = self.visibility.unwrap_or(if ns == CORE { Visibility::Public } else { Visibility::Private });
+        if self.writable && visibility == Visibility::Private && self.grant.is_empty() {
+            return Err(format!("field {id}: writable has no effect on a private field without grant"));
+        }
+        if let (Some(lo), Some(hi)) = (self.min, self.max)
+            && lo > hi
+        {
+            return Err(format!("field {id}: min {lo} > max {hi}"));
+        }
+        for p in &self.process {
+            let ok = match *p {
+                Builtin::Decay { half_life_yr } => half_life_yr > 0.0,
+                Builtin::Diffuse { length_m, time_yr } => length_m > 0.0 && time_yr > 0.0,
+                Builtin::Relax { time_yr, .. } => time_yr > 0.0,
+            };
+            if !ok {
+                return Err(format!("field {id}: process {p:?} needs positive times and lengths"));
+            }
+        }
+        Ok(FieldDecl {
+            id,
+            label: self.label,
+            doc: self.doc,
+            kind: self.kind,
+            storage: Storage::Stored,
+            saved: self.saved,
+            unit: self.unit,
+            si,
+            default: self.default,
+            min: self.min,
+            max: self.max,
+            visibility,
+            writable: self.writable,
+            grant: self.grant,
+            process: self.process,
+            ramp: self.layer.map(|l| l.ramp),
+            declared: Declared::Data,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::SpaceConfig;
+    use sim_core::data::{DataSource, Roots, data_layers_in};
+    use sim_core::rng::Rng;
+    use sim_core::units::{Celsius, Kg, M};
+    use std::borrow::Cow;
+
+    fn world() -> (Space, FieldSet, Field<Kg>, Field<M>, Field<Celsius>) {
+        let space = Space::uniform(3, 1, &SpaceConfig::default());
+        let mut fs = FieldSet::new(space.len());
+        let sed = fs.declare::<Kg>(FieldDecl::stock::<Kg>("sediment"));
+        let water = fs.declare::<M>(FieldDecl::intensive::<M>("water"));
+        let temp = fs.declare::<Celsius>(FieldDecl::intensive::<Celsius>("temperature").with_default(15.0));
+        (space, fs, sed, water, temp)
+    }
+
+    #[test]
+    fn conservation_over_random_refine_and_coarsen() {
+        let (mut space, mut fs, sed, water, temp) = world();
+        let mut rng = Rng::new(3);
+        for i in 0..space.len() {
+            fs.set(sed, i, In::new(rng.range(0.0, 1e6)));
+            fs.set(water, i, In::new(rng.range(0.0, 50.0)));
+        }
+        let (s0, w0) = (fs.total(sed, &space), fs.total(water, &space));
+        for round in 0..12 {
+            let pick: Vec<bool> = (0..space.len()).map(|_| rng.f64() < 0.2).collect();
+            let r = if round % 3 == 2 { space.coarsen(|i, _| pick[i]) } else { space.refine(|i, _| pick[i]) };
+            fs.remap(&r, &space);
+            let (s, w) = (fs.total(sed, &space), fs.total(water, &space));
+            assert!(((s - s0) / s0).abs() < 1e-12, "stock drift {}", (s - s0) / s0);
+            assert!(((w - w0) / w0).abs() < 1e-12, "intensive drift {}", (w - w0) / w0);
+            // A constant intensive field stays exactly constant.
+            assert!(fs.values(temp).iter().all(|&t| t == 15.0));
+            // Non-negative inputs stay non-negative.
+            assert!(fs.values(water).iter().all(|&x| x >= 0.0));
+        }
+    }
+
+    #[test]
+    fn stock_split_is_exact_per_parent() {
+        let (mut space, mut fs, sed, _, _) = world();
+        fs.values_mut(sed).iter_mut().enumerate().for_each(|(i, v)| *v = 0.1 + i as f64 * 1.3);
+        let old = fs.values(sed).to_vec();
+        let r = space.refine(|i, _| i % 5 == 0);
+        fs.remap(&r, &space);
+        let mut n = 0;
+        while n < r.origin.len() {
+            match r.origin[n] {
+                Origin::Child { parent, .. } => {
+                    let v = fs.values(sed);
+                    assert_eq!(((v[n] + v[n + 1]) + v[n + 2]) + v[n + 3], old[parent as usize]);
+                    n += 4;
+                }
+                _ => n += 1,
+            }
+        }
+    }
+
+    #[test]
+    fn derived_fields_are_nan_after_remap_and_tendencies_follow() {
+        let (mut space, mut fs, sed, _, _) = world();
+        let d = fs.declare::<M>(FieldDecl::intensive::<M>("relief").derived());
+        fs.tendency_mut(sed).iter_mut().for_each(|t| *t = 2.0);
+        let r = space.refine(|i, _| i < 10);
+        fs.remap(&r, &space);
+        assert!(fs.values(d).iter().all(|x| x.is_nan()));
+        let total_rate: f64 = fs.tendency(sed.id()).unwrap().iter().sum();
+        assert!((total_rate - 2.0 * 384.0).abs() < 1e-9);
+        let before = fs.total(sed, &space);
+        fs.apply_tendencies(0.5);
+        assert!((fs.total(sed, &space) - before - 384.0).abs() < 1e-9);
+    }
+
+    fn layer(ns: Option<&str>, text: &'static str) -> Layer {
+        let source = match ns {
+            None => DataSource::Embedded,
+            Some(n) => DataSource::Mod { name: n.into(), path: "x".into() },
+        };
+        Layer { source, text: Cow::Borrowed(text) }
+    }
+
+    const MOD_FIELDS: &str = r#"
+format = 1
+[[field]]
+id = "spores"
+unit = "kg/m^2"
+kind = "intensive"
+default = 1.0
+process = [{ decay = { half_life_yr = 10.0 } }]
+[[field]]
+id = "glow"
+unit = "1"
+kind = "intensive"
+default = 0.0
+visibility = "public"
+writable = true
+"#;
+
+    #[test]
+    fn shipped_fields_toml_loads_with_mods_and_gate() {
+        let (space, mut fs, ..) = world();
+        let mut layers = data_layers_in(&Roots::embedded_only(), &fields_file()).unwrap();
+        layers.push(layer(Some("example"), MOD_FIELDS));
+        fs.load_data("fields.toml", &layers).unwrap();
+        // Handles: Rust fields, then core data fields, then the mod's.
+        let names: Vec<String> = fs.decls().map(|(_, d)| d.id.to_string()).collect();
+        assert_eq!(&names[3..], ["core:soil_organic", "core:salinity", "example:spores", "example:glow"]);
+        let spores = fs.find("example:spores").unwrap();
+        assert_eq!(fs.decl(spores).visibility, Visibility::Private);
+        // Private: invisible to other namespaces, even under "open".
+        assert!(fs.find_for("other", "example:spores").is_none());
+        assert!(!fs.can_write("other", spores, WritePolicy::Open));
+        assert!(fs.find_for("example", "spores").is_some());
+        // Core Rust fields are public but closed; data field soil_organic is writable.
+        let sed = fs.find("core:sediment").unwrap();
+        assert!(fs.can_read("example", sed) && !fs.can_write("example", sed, WritePolicy::Declared));
+        assert!(fs.can_write("example", sed, WritePolicy::Open));
+        let soil = fs.find("core:soil_organic").unwrap();
+        assert!(fs.can_write("example", soil, WritePolicy::Declared) && !fs.can_write("example", soil, WritePolicy::Own));
+        // The gate applies, clamps and logs.
+        fs.write_as("example", "core:soil_organic", WriteOp::Add, &[(0, 500.0)], 7, WritePolicy::Declared).unwrap();
+        assert_eq!(fs.raw(soil)[0], 200.0, "clamped to max");
+        assert!(fs.write_log()[0].cross);
+        assert_eq!(
+            fs.write_as("example", "core:sediment", WriteOp::Set, &[(0, 1.0)], 7, WritePolicy::Open),
+            Err(AccessError::SetOnRustField("core:sediment".into()))
+        );
+        assert!(matches!(fs.write_as("example", "core:sediment", WriteOp::Add, &[(0, 1.0)], 7, WritePolicy::Declared), Err(AccessError::NotWritable { .. })));
+        // Built-in decay: one half-life halves.
+        fs.apply_builtins(&space, 10.0, 6.371e6);
+        assert!((fs.raw(spores)[5] - 0.5).abs() < 1e-15);
+    }
+
+    #[test]
+    fn bad_field_rows_fail() {
+        let (_, mut fs, ..) = world();
+        let bad = |t: &'static str| FieldSet::new(1).load_data("fields.toml", &[layer(Some("m"), t)]).is_err();
+        assert!(bad("format = 1\n[[field]]\nid = \"core:x\"\nunit = \"m\"\nkind = \"stock\"\ndefault = 0.0\n"), "defining in core");
+        assert!(bad("format = 1\n[[field]]\nid = \"x\"\nunit = \"furlongs\"\nkind = \"stock\"\ndefault = 0.0\n"), "bad unit");
+        assert!(bad("format = 1\n[[field]]\nid = \"x\"\nunit = \"m\"\nkind = \"stock\"\ndefault = 0.0\ncolour = 1\n"), "unknown key");
+        assert!(fs.load_data("fields.toml", &[layer(None, "format = 1\n[[rust_field]]\nid = \"nothing\"\nwritable = true\n")]).is_err(), "needs Rust");
+        fs.load_data("fields.toml", &[layer(None, "format = 1\n[[rust_field]]\nid = \"water\"\nwritable = true\n")]).unwrap();
+        assert!(fs.decl(fs.find("water").unwrap()).writable);
+    }
+
+    #[test]
+    fn diffusion_conserves_and_smooths() {
+        let (space, mut fs, ..) = world();
+        let t = "format = 1\n[[field]]\nid = \"heat\"\nunit = \"1\"\nkind = \"intensive\"\ndefault = 0.0\nprocess = [{ diffuse = { length_m = 2.0e6, time_yr = 1.0 } }]\n";
+        fs.load_data("fields.toml", &[layer(None, t)]).unwrap();
+        let h = fs.find("heat").unwrap();
+        fs.raw_mut(h)[100] = 1.0 / space.area(100);
+        let before = fs.total_raw(h, &space);
+        fs.apply_builtins(&space, 1.0, 6.371e6);
+        assert!((fs.total_raw(h, &space) - before).abs() < 1e-12);
+        assert!(fs.raw(h)[100] < 1.0 / space.area(100));
+        assert!(fs.raw(h).iter().all(|&x| x >= -1e-12));
+    }
+}

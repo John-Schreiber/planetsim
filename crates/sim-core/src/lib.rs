@@ -4,12 +4,14 @@
 //! Everything here is pure infrastructure with no simulation state: `DetMath`
 //! (`libm` wrappers for cross-platform determinism), the icosahedral geodesic
 //! [`mesh`], SplitMix64 [`rng`], 3D gradient [`noise`], the TOML-backed
-//! [`palette`], and compile-time/runtime [`units`].
+//! [`palette`], compile-time/runtime [`units`], and the runtime [`data`]
+//! loader every data table reads through.
 
 // `uom::unit!` (used in `units`) expands to further `uom` macros by name.
 #[macro_use]
 extern crate uom;
 
+pub mod data;
 pub mod dmath;
 pub mod mesh;
 pub mod noise;

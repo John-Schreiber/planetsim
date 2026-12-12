@@ -1,0 +1,20 @@
+[package]
+name = "sim-space"
+version = "0.1.0"
+edition.workspace = true
+
+# The world's horizontal representation (docs/sim-space.md): an adaptive
+# quadtree on the cube-sphere whose keys are the CDLOD tiles' keys, a
+# jittered sample per leaf, fields, shell columns, crust particles and the
+# staggered scheduler. It knows no physics and never depends on `sim`.
+
+[dependencies]
+sim-core = { path = "../sim-core" }
+rayon = "1.10"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+
+[features]
+# Dev builds read data files from a worktree (sim_core::data). Switched on
+# by the app's `dev` feature.
+dev-data = ["sim-core/dev-data"]

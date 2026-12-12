@@ -415,6 +415,8 @@ impl SimLoopState {
             ground_cells: ground.iter().map(sim::ground::ground_words).collect(),
             fauna: sim::render::fauna(world),
             rivers: sim::render::rivers(world),
+            plate_cells: if crate::render::spaceview::wanted() { world.plates.plate.clone() } else { Vec::new() },
+            discharge_cells: if crate::render::spaceview::wanted() { world.flow.discharge.iter().map(|&q| q as f32).collect() } else { Vec::new() },
             fan: Vec::new(),
             spark: Vec::new(),
             fan_labels: Vec::new(),

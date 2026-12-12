@@ -263,7 +263,9 @@ dependencies = [
  "rules",
  "serde",
  "sim",
+ "sim-core",
  "sim-lore",
+ "sim-space",
  "thread-priority",
  "toml",
  "wgpu",
@@ -5486,6 +5488,16 @@ dependencies = [
  "rayon",
  "serde",
  "sim",
+ "toml",
+]
+
+[[package]]
+name = "sim-space"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "sim-core",
  "toml",
 ]
 

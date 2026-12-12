@@ -74,9 +74,9 @@ Run each of these through the queue: `pwsh -File scripts/cargo-queue.ps1 [-Brief
 | Build the app only | `cargo fast-build` |
 | Run a sim example | `cargo ex life -- 6 1 500` |
 | Sim tests | `cargo ftest` (filter: `cargo ftest -- name`) |
-| All non-app workspace tests | `cargo ftest-all` (`sim-core`, `sim`, `sim-lore`, `rules`, `companion`) |
+| All non-app workspace tests | `cargo ftest-all` (`sim-core`, `sim-space`, `sim`, `sim-lore`, `rules`, `companion`) |
 | One test file | `cargo ftest --test determinism` |
-| Single crate tests | `cargo test --profile fast -p <sim-core\|sim-lore\|rules\|companion>` |
+| Single crate tests | `cargo test --profile fast -p <sim-core\|sim-space\|sim-lore\|rules\|companion>` |
 | Lint (all crates) | `cargo lint` |
 | App tests (shader/WESL/UI/parity) | `cargo test --profile fast -p app --features dev` |
 | Check scenarios load | `cargo ex scenario -- check scenarios/*` |

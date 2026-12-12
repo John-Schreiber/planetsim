@@ -1,0 +1,45 @@
+//! The world's horizontal space: an adaptive quadtree on the cube-sphere
+//! (step 0b of the replan; design in `docs/sim-space.md`).
+//!
+//! - [`key`] and [`cube`]: node keys and faces, shared with the CDLOD tiles,
+//!   so a sim leaf and a render tile with the same key cover the same patch;
+//! - [`tree`] and [`space`]: the linear quadtree with per-leaf geometry
+//!   (area, sample point, neighbours with face lengths), refine and coarsen
+//!   with 2:1 edge balance;
+//! - [`sample`]: jittered samples, `locate` and smooth interpolation;
+//! - [`fields`]: one declaration per field (Rust fields and TOML data
+//!   fields, namespaced, with the mod permission gate), conserving remap,
+//!   tendencies;
+//! - [`columns`]: shell layer columns (rock, ocean, air);
+//! - [`particles`]: the crust particle store and its binning;
+//! - [`schedule`]: the staggered scheduler (`schedule.toml`);
+//! - [`refine`]: stored-refinement criteria (`refinement.toml`);
+//! - [`config`]: `space.toml` and `shells.toml`;
+//! - [`isotropy`]: the routing-direction measurement that picks the jitter.
+//!
+//! It knows no physics and never depends on `sim`. Everything is
+//! deterministic: `DetMath` for transcendental functions, index-ordered
+//! iteration, rayon only for maps collected in order, no parallel float
+//! reductions.
+
+
+pub mod columns;
+pub mod config;
+pub mod cube;
+pub mod fields;
+pub mod isotropy;
+pub mod key;
+pub mod particles;
+pub mod refine;
+pub mod sample;
+pub mod schedule;
+pub mod space;
+pub mod tree;
+
+pub use config::{ShellId, ShellsConfig, SpaceConfig};
+pub use cube::Edge;
+pub use key::{Key, MAX_LEVEL};
+pub use fields::{Field, FieldDecl, FieldId, FieldSet, Kind};
+pub use refine::RefineConfig;
+pub use schedule::{ScheduleConfig, Scheduler};
+pub use space::{Neighbour, Origin, Remap, Space};

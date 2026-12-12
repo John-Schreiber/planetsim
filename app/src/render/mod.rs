@@ -16,6 +16,7 @@ pub(crate) mod shader_defs;
 pub(crate) mod shore;
 pub(crate) mod sky;
 pub(crate) mod skylut;
+pub(crate) mod spaceview;
 pub(crate) mod tiles;
 
 use bevy::prelude::*;
@@ -38,6 +39,7 @@ impl Plugin for RenderPlugin {
                 MaterialPlugin::<moon::MoonMaterial>::default(),
                 MaterialPlugin::<tiles::TileMaterial>::default(),
                 sky::SkyPlugin,
+                spaceview::SpaceViewPlugin,
             ))
             .add_systems(
                 Startup,

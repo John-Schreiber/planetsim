@@ -944,27 +944,70 @@ mod tests {
         }
     }
 
+    /// `sim_space::cube` owns the face table (docs/sim-space.md §1); these
+    /// tiles must address the sphere the same way, so a sim leaf and a
+    /// tile with the same `(face, level, ix, iy)` cover the same patch.
+    /// Until the tiles derive their frames from it (0c), this checks the
+    /// two copies match after the axis change (Bevy `(x, y, z)` = sim
+    /// `(x, −z, y)`), point by point and seam by seam.
+    #[test]
+    fn faces_match_sim_space() {
+        use crate::util::math::to_sim;
+        for (face, &(n, r, u)) in FACES.iter().enumerate() {
+            let (sn, sr, su) = sim_space::cube::FACES[face];
+            for (bevy, sim) in [(n, sn), (r, sr), (u, su)] {
+                assert_eq!(to_sim(bevy), sim, "face {face} frame");
+            }
+            for iy in 0..=16 {
+                for ix in 0..=16 {
+                    let (uu, vv) = (ix as f64 / 16.0, iy as f64 / 16.0);
+                    let b = cube_to_sphere_f64(face, uu, vv);
+                    let s = sim_space::cube::face_uv_to_dir(face as u8, uu, vv);
+                    let b = [b[0], -b[2], b[1]];
+                    let d = (0..3).map(|k| (b[k] - s[k]).abs()).fold(0.0, f64::max);
+                    assert!(d < 1e-15, "face {face} ({uu}, {vv}): {d}");
+                    // Face choice and (u, v) agree with the tiles' inverse.
+                    if (1..16).contains(&ix) && (1..16).contains(&iy) {
+                        let (f2, u2, v2) = sphere_to_cube(cube_to_sphere(face, uu as f32, vv as f32));
+                        let (g, su2, sv2) = sim_space::cube::dir_to_face_uv(s);
+                        assert_eq!(f2 as u8, g);
+                        assert!((u2 as f64 - su2).abs() < 1e-5 && (v2 as f64 - sv2).abs() < 1e-5);
+                    }
+                }
+            }
+        }
+        // The seam table sim-space computes is the twelve seams listed in
+        // `cube_seam_continuity_and_morph_match`.
+        let edge = |e: u8| sim_space::Edge::ALL[e as usize];
+        for &(fa, ea, fb, eb, rev) in &TILE_SEAMS {
+            let s = sim_space::cube::seam(fa as u8, edge(ea));
+            assert_eq!((s.face, s.edge, s.reversed), (fb as u8, edge(eb), rev), "seam {fa}/{ea}");
+        }
+    }
+
+    /// Every one of the 12 cube seams: (face_a, edge_a, face_b, edge_b, reversed).
+    /// Edge encoding: 0=bottom(v=0), 1=top(v=1), 2=left(u=0), 3=right(u=1).
+    const TILE_SEAMS: [(usize, u8, usize, u8, bool); 12] = [
+        // 4 vertical side seams
+        (0, 2, 4, 3, false), // +X left  == +Z right
+        (0, 3, 5, 2, false), // +X right == -Z left
+        (1, 2, 5, 3, false), // -X left  == -Z right
+        (1, 3, 4, 2, false), // -X right == +Z left
+        // 4 +Y seams
+        (2, 0, 4, 1, false), // +Y bottom == +Z top
+        (2, 3, 0, 1, false), // +Y right  == +X top
+        (2, 1, 5, 1, true),  // +Y top    == -Z top (reversed)
+        (2, 2, 1, 1, true),  // +Y left   == -X top (reversed)
+        // 4 -Y seams
+        (3, 1, 4, 0, false), // -Y top    == +Z bottom
+        (3, 2, 1, 0, false), // -Y left   == -X bottom
+        (3, 0, 5, 0, true),  // -Y bottom == -Z bottom (reversed)
+        (3, 3, 0, 0, true),  // -Y right  == +X bottom (reversed)
+    ];
+
     #[test]
     fn cube_seam_continuity_and_morph_match() {
-        // Every one of the 12 cube seams: (face_a, edge_a, face_b, edge_b, reversed).
-        // Edge encoding: 0=bottom(v=0), 1=top(v=1), 2=left(u=0), 3=right(u=1).
-        let seams: [(usize, u8, usize, u8, bool); 12] = [
-            // 4 vertical side seams
-            (0, 2, 4, 3, false), // +X left  == +Z right
-            (0, 3, 5, 2, false), // +X right == -Z left
-            (1, 2, 5, 3, false), // -X left  == -Z right
-            (1, 3, 4, 2, false), // -X right == +Z left
-            // 4 +Y seams
-            (2, 0, 4, 1, false), // +Y bottom == +Z top
-            (2, 3, 0, 1, false), // +Y right  == +X top
-            (2, 1, 5, 1, true),  // +Y top    == -Z top (reversed)
-            (2, 2, 1, 1, true),  // +Y left   == -X top (reversed)
-            // 4 -Y seams
-            (3, 1, 4, 0, false), // -Y top    == +Z bottom
-            (3, 2, 1, 0, false), // -Y left   == -X bottom
-            (3, 0, 5, 0, true),  // -Y bottom == -Z bottom (reversed)
-            (3, 3, 0, 0, true),  // -Y right  == +X bottom (reversed)
-        ];
+        let seams = TILE_SEAMS;
 
         let edge_grid = |edge: u8, k: u32| -> (u32, u32) {
             match edge {

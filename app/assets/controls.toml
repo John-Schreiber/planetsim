@@ -260,6 +260,11 @@ keys = ["KeyL"]
 label = "animals"
 help = "animals"
 [[key]]
+action = "space_view"
+keys = ["KeyB"]
+label = "sim-space inspector: quadtree leaves, samples, seams (Shift: with LoD tiles)"
+help = "sim-space (Shift: tiles)"
+[[key]]
 action = "fullscreen"
 keys = ["F11"]
 label = "fullscreen"

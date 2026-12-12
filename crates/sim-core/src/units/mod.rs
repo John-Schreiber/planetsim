@@ -215,6 +215,10 @@ sim_units! {
     // ------------------------------------------------- length, mass
     M = "m", q(m(1.0));
     Km = "km", q(km());
+    /// A mass: stock fields (a total per leaf).
+    Kg = "kg", q(kg());
+    /// A volume: stock fields (a total per leaf).
+    M3 = "m³", q(m2() * m(1.0));
     KgPerM2 = "kg/m²", q(kg() / m2());
     KgPerM3 = "kg/m³", q(kg() / (m2() * m(1.0)));
     /// Albedo per areal mass of dust.
@@ -297,6 +301,8 @@ macro_rules! unit_of {
     ("m/m") => { $crate::units::MPerM };
     ("m") => { $crate::units::M };
     ("km") => { $crate::units::Km };
+    ("kg") => { $crate::units::Kg };
+    ("m³") => { $crate::units::M3 };
     ("kg/m²") => { $crate::units::KgPerM2 };
     ("kg/m³") => { $crate::units::KgPerM3 };
     ("1/(g/m²)") => { $crate::units::M2PerG };
