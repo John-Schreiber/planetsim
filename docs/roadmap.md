@@ -41,19 +41,16 @@ fit (owner, 2026-12-11). The rest wait for the review.
 
 ## Open questions for the owner
 
-- **Replan:** shell layer counts and the stored depth
-  ([replan](replan-human-scale.md#questions-for-the-owner)).
-- **Growth directions:** questions 1–11
-  ([growth](growth-directions.md#questions-for-the-owner)).
-- **Band 0 spec:** five open questions (stored depth, pace at band 0,
-  sound, weirdness check, night)
-  ([band 0](band0-spec.md#7-open-questions)).
-- **Decision lists** with defaults in force until reviewed:
-  [sim-space](../worklogs/2026-12-11-sim-space.md#decisions-for-review),
-  [data schemas](data-schemas.md#6-decisions-for-review),
-  [band 0](band0-spec.md#6-decisions-for-review),
-  [baseline](../worklogs/2026-12-11-baseline.md#decisions-for-review),
-  [0c port plan](port-plan-0c.md#93-decisions-for-review).
+- **Shells: equal or equally interesting?** (owner, 2026-12-12, unsure.)
+  *Default until 0e:* rock columns are "equally interesting": a full
+  column merges the neighbouring pair that differs least, so layers
+  gather where the rock record changes; ocean and air layers sit at
+  physical boundaries (mixed layer, thermocline; boundary layer,
+  troposphere). 0e compares this with uniform thickness on the baseline
+  worlds and band 0 scenes and reports which reads better.
+- Growth directions Q1–11, the replan questions, band 0 §7 and the
+  decision lists: defaults accepted (owner, 2026-12-12). Pacing in time
+  at band 0 and sound are deferred to later.
 - Decisions from 0.1 still awaiting review are listed in the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#open-questions-and-decisions-for-the-owner).
 
@@ -74,6 +71,11 @@ Outward-facing, so agents don't do them:
   [units status](units-as-types-status.md#left-to-do)
 
 ## Settled
+
+- 2026-12-12: defaults accepted on all open questions and decision lists
+  (growth Q1–11 leanings, replan shell counts 24/4/4 and stored depth
+  10–14 tuned in 0d, band 0 §6–7, sim-space, data schemas, baseline).
+  Band 0 pace and sound wait for later.
 
 - 2026-12-12: the 0c port plan's decisions are accepted as proposed,
   including level 7 leaves with climate at cube level 5 and life regions
