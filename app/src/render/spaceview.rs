@@ -1,6 +1,6 @@
 //! The sim-space inspector: a debug view of the adaptive quadtree
 //! (`sim_space`, step 0b) built from the running world, drawn over the
-//! globe. The icosphere sim keeps running as before; this only reads it.
+//! globe. The sim runs on a uniform tree; this only reads it.
 //!
 //! - **Toggle:** the `space_view` action (`B` by default, View menu);
 //!   Shift (or the menu's second item) toggles the LoD tiles' outlines on
@@ -27,7 +27,8 @@ use std::time::Instant;
 
 use bevy::prelude::*;
 use rayon::prelude::*;
-use sim::mesh::{Mesh as Topology, V3};
+use crate::render::topology::Topology;
+use sim::geom::V3;
 use sim_space::refine::RefineConfig;
 use sim_space::{Edge, Key, Space, SpaceConfig};
 
@@ -120,9 +121,11 @@ struct Inputs {
     height_scale: f32,
 }
 
-/// The icosphere and its cells sorted by key, per mesh level.
+/// The world's leaves (the app's copy of its space) and their samples
+/// sorted by key, per level and seed.
 struct Cells {
     level: u32,
+    seed: u64,
     topo: Topology,
     /// `(level-28 key bits, cell)`, sorted.
     keys: Vec<(u64, u32)>,
@@ -269,7 +272,7 @@ pub(crate) fn update_space_view(
     if due && let Some(frame) = &latest.0 && globe.elevation.len() == globe.topology.len() && !globe.elevation.is_empty() {
         let inputs = Inputs {
             mesh_level: frame.level,
-            seed: frame.seed as u64,
+            seed: frame.space_seed,
             elevation: globe.elevation.clone(),
             sea_level: globe.sea_level,
             plate: if frame.plate_cells.len() == globe.elevation.len() { frame.plate_cells.clone() } else { Vec::new() },
@@ -365,16 +368,11 @@ fn edge_points(face: u8, u0: f64, v0: f64, s: f64, e: Edge, inset: f64, segs: us
         .collect()
 }
 
-/// Elevation at `p` (m), interpolated over the icosphere's triangles.
+/// Elevation at `p` (m), interpolated over the three heaviest leaves.
 fn elevation_at(topo: &Topology, elev: &[f32], p: V3) -> (f32, u32) {
-    match topo.locate(p, topo.hint(p)) {
-        (_, Some((tri, w))) => {
-            let e = (0..3).map(|k| w[k] as f32 * elev[tri[k] as usize]).sum();
-            let near = tri[(0..3).max_by(|&a, &b| w[a].total_cmp(&w[b])).unwrap_or(0)];
-            (e, near)
-        }
-        (c, None) => (elev[c as usize], c),
-    }
+    let (tri, w) = topo.locate3(p);
+    let e = (0..3).map(|k| w[k] * elev[tri[k] as usize]).sum();
+    (e, tri[0])
 }
 
 /// Signals the inspector computes, by id.
@@ -458,11 +456,11 @@ fn distance(space: &Space, flag: &[bool]) -> Vec<f64> {
 fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, refine: &RefineConfig, space_cfg: &SpaceConfig, look: &Look) -> Result<Built, String> {
     let t0 = Instant::now();
     let mut guard = cells.lock().map_err(|_| "cells lock poisoned".to_string())?;
-    if guard.as_ref().is_none_or(|c| c.level != inp.mesh_level) {
-        let topo = Topology::icosphere(inp.mesh_level);
+    if guard.as_ref().is_none_or(|c| c.level != inp.mesh_level || c.seed != inp.seed) {
+        let topo = Topology::new(inp.mesh_level, inp.seed);
         let mut keys: Vec<(u64, u32)> = topo.pos.iter().enumerate().map(|(i, &p)| (Key::at(p, sim_space::MAX_LEVEL).bits(), i as u32)).collect();
         keys.sort_unstable();
-        *guard = Some(Cells { level: inp.mesh_level, topo, keys });
+        *guard = Some(Cells { level: inp.mesh_level, seed: inp.seed, topo, keys });
     }
     let cells = guard.as_ref().expect("filled above");
     if cells.topo.len() != inp.elevation.len() {
@@ -602,7 +600,7 @@ mod tests {
     #[test]
     fn builds_from_a_world() {
         let look = Look::load().unwrap();
-        let topo = Topology::icosphere(5);
+        let topo = Topology::new(5, 1);
         // A continent: land where x > 0.3, a ridge along it.
         let elevation: Vec<f32> = topo.pos.iter().map(|p| if p[0] > 0.3 { 500.0 + 3000.0 * (p[1] * 9.0).sin().abs() as f32 } else { -3000.0 }).collect();
         let plate: Vec<u16> = topo.pos.iter().map(|p| if p[2] > 0.0 { 1 } else { 2 }).collect();

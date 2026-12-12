@@ -18,6 +18,7 @@ pub(crate) mod sky;
 pub(crate) mod skylut;
 pub(crate) mod spaceview;
 pub(crate) mod tiles;
+pub(crate) mod topology;
 
 use bevy::prelude::*;
 

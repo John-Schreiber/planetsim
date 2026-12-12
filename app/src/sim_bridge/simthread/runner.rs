@@ -134,7 +134,7 @@ impl SimLoopState {
                 if new_seed {
                     self.seed = self.seed.wrapping_add(1);
                 }
-                self.world = fresh_world(self.world.mesh.level, self.seed, self.world.params.clone());
+                self.world = fresh_world(self.world.space.finest_level() as u32, self.seed, self.world.params.clone());
                 for n in new_life(&mut self.world, &self.rules) {
                     self.notify(n);
                 }
@@ -261,7 +261,7 @@ impl SimLoopState {
             }
             Command::Hover(pos) => {
                 self.hovering = pos;
-                mailbox.set_hovered(pos.map(|p| (self.world.mesh.nearest_fast(p), crate::ui::inspect::describe_brief(&self.world, p))));
+                mailbox.set_hovered(pos.map(|p| (self.world.space.locate(p) as u32, crate::ui::inspect::describe_brief(&self.world, p))));
             }
             Command::Drop => {
                 if let Some((_, name)) = self.carrying.take() {
@@ -424,7 +424,8 @@ impl SimLoopState {
             forecasting,
             forecast_secs,
             step_ms: per_step,
-            level: world.mesh.level,
+            level: world.space.finest_level() as u32,
+            space_seed: world.space.seed(),
             notices: self.notices.clone(),
         };
         mailbox.set_carrying(self.carrying.as_ref().map(|(_, name)| name.clone()));
@@ -432,7 +433,7 @@ impl SimLoopState {
             mailbox.set_inspected(Some(crate::ui::inspect::describe_place_with_rules(world, p, Some(&self.rules))));
         }
         if let Some(p) = self.hovering {
-            mailbox.set_hovered(Some((world.mesh.nearest_fast(p), crate::ui::inspect::describe_brief(world, p))));
+            mailbox.set_hovered(Some((world.space.locate(p) as u32, crate::ui::inspect::describe_brief(world, p))));
         }
         (frame.fan, frame.spark, frame.fan_labels) = fan::draw(&self.history, self.forecast.as_ref(), world.probe(), fparams.horizon_myr);
         if let Some(f) = self.forecast.as_ref() {

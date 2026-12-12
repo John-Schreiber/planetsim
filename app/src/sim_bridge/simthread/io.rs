@@ -54,7 +54,7 @@ pub(super) fn open(start: &Start) -> Result<(World, String, bool), String> {
             let scenario = sim::scenario::Scenario::read(dir).map_err(|e| format!("scenario: {e}"))?;
             let name = scenario.manifest.name.clone();
             let (world, how) = scenario.open().map_err(|e| format!("scenario {name}: {e}"))?;
-            let mut note = format!("opened scenario \"{name}\" (level {})", world.mesh.level);
+            let mut note = format!("opened scenario \"{name}\" (level {})", world.space.finest_level() as u32);
             let report = match how {
                 Opened::Exact => return Ok((world, note + ", exactly as saved", false)),
                 Opened::Built(r) => r,
@@ -70,7 +70,7 @@ pub(super) fn open(start: &Start) -> Result<(World, String, bool), String> {
         }
         Start::Load(path) => {
             let world = World::load(path).map_err(|e| format!("load {}: {e}", path.display()))?;
-            let note = format!("loaded {} ({:.1} Myr, level {})", path.display(), world.time_yr / 1e6, world.mesh.level);
+            let note = format!("loaded {} ({:.1} Myr, level {})", path.display(), world.time_yr / 1e6, world.space.finest_level() as u32);
             Ok((world, note, false))
         }
     }

@@ -143,7 +143,7 @@ pub(crate) fn note_fire(world: &sim::World, fire: &[f32], mailbox: &SimMailbox) 
         return;
     }
     if let Some(i) = (0..fire.len()).max_by(|&a, &b| fire[a].total_cmp(&fire[b])) {
-        mailbox.set_fire_peak(world.mesh.pos[i]);
+        mailbox.set_fire_peak(world.space.sample_pos(i));
     }
 }
 

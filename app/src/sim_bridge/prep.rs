@@ -25,7 +25,7 @@ pub(crate) struct Prepared {
     pub(crate) cells: Vec<u32>,
     /// A new simulation mesh, render refinement, and CDLOD cell lookup, when
     /// the planet's mesh level changed (a save or scenario at another level).
-    pub(crate) new_mesh: Option<(sim::mesh::Mesh, Arc<Refined>, Arc<crate::render::tiles::CellLookup>)>,
+    pub(crate) new_mesh: Option<(crate::render::topology::Topology, Arc<Refined>, Arc<crate::render::tiles::CellLookup>)>,
     /// Per cell, for the camera, picking, and flow particles.
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
@@ -51,7 +51,7 @@ pub(crate) struct PrepLink {
 const GLOW_ATTACK_S: f32 = 0.5;
 const GLOW_RELEASE_S: f32 = 3.0;
 
-pub(crate) fn spawn(mut topology: sim::mesh::Mesh, input: Arc<Mutex<Option<Frame>>>) -> PrepLink {
+pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<Mutex<Option<Frame>>>) -> PrepLink {
     let prepared: Arc<Mutex<Option<Prepared>>> = Arc::new(Mutex::new(None));
     let shown = Arc::new(Mutex::new(None));
     let link = PrepLink { prepared: prepared.clone(), shown: shown.clone() };
@@ -75,9 +75,9 @@ pub(crate) fn spawn(mut topology: sim::mesh::Mesh, input: Arc<Mutex<Option<Frame
             let gap = last.elapsed().as_secs_f32().clamp(0.02, 1.0);
             last = Instant::now();
             let mut new_mesh = None;
-            if frame.elevation.len() != topology.len() {
+            if frame.elevation.len() != topology.len() || frame.space_seed != topology.seed() {
                 let (refined, lookup);
-                (topology, refined, lookup) = crate::render::globe::render_mesh_for(frame.level);
+                (topology, refined, lookup) = crate::render::globe::render_mesh_for(frame.level, frame.space_seed);
                 glow_env.clear();
                 new_mesh = Some((topology.clone(), refined, lookup));
             }
@@ -119,19 +119,19 @@ fn unorm8x4(v: [f32; 4]) -> u32 {
 /// squares fit to the height differences with its neighbours in the cell's
 /// tangent plane. The shader tilts the surface normal by it at whatever
 /// relief scale is shown, so zooming never needs new data.
-pub(crate) fn land_gradient(topo: &sim::mesh::Mesh, h: &[f32]) -> Vec<[f32; 3]> {
+pub(crate) fn land_gradient(space: &sim_space::Space, h: &[f32]) -> Vec<[f32; 3]> {
     use rayon::prelude::*;
-    (0..topo.len())
+    (0..space.len())
         .into_par_iter()
         .map(|i| {
-            let p = topo.pos[i];
-            let (t1, t2) = sim::mesh::tangent_frame(p);
+            let p = space.sample_pos(i);
+            let (t1, t2) = sim::geom::tangent_frame(p);
             let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
-            for &j in topo.neighbors(i) {
-                let q = topo.pos[j as usize];
+            for j in space.adjacent(i) {
+                let q = space.sample_pos(j);
                 let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-                let (x, y) = (sim::mesh::dot(d, t1), sim::mesh::dot(d, t2));
-                let dh = (h[j as usize] - h[i]) as f64;
+                let (x, y) = (sim::geom::dot(d, t1), sim::geom::dot(d, t2));
+                let dh = (h[j] - h[i]) as f64;
                 (a11, a12, a22, b1, b2) = (a11 + x * x, a12 + x * y, a22 + y * y, b1 + x * dh, b2 + y * dh);
             }
             let det = a11 * a22 - a12 * a12;
@@ -206,7 +206,7 @@ fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp:
     out
 }
 
-fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, gap: f32) -> Prepared {
+fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env: &mut Vec<f32>, gap: f32) -> Prepared {
     let elev = std::mem::take(&mut frame.elevation);
     let sea = frame.sea_level;
     // Linear light, so the GPU blends shades correctly.
@@ -253,7 +253,7 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
     let terrain_colors = frame.layer.is_terrain_like().then(|| linear.clone());
     let above: Vec<f32> = elev.iter().map(|&h| h - sea).collect();
     let land: Vec<f32> = above.iter().map(|&x| x.max(0.0)).collect();
-    let grad = land_gradient(topo, &land);
+    let grad = land_gradient(&topo.space, &land);
     let extras = CellExtras {
         coast: std::mem::take(&mut frame.coast),
         life: std::mem::take(&mut frame.life_cells),
@@ -265,8 +265,8 @@ fn prepare(mut frame: Frame, topo: &sim::mesh::Mesh, glow_env: &mut Vec<f32>, ga
     // the render thread reads live forest, rain, ice and volcanic glow with
     // zero extra work on the main thread.
     frame.audio_cells = pack_audio_cells(above.len(), glow_env, &extras);
-    let amp = crate::render::shore::cell_noise_amp(topo, &above);
-    let rough = sim::detail::cell_roughness(topo, &above);
+    let amp = crate::render::shore::cell_noise_amp(&topo.space, &above);
+    let rough = sim::detail::cell_roughness(&topo.space, &above);
     let recipe: Vec<[f32; 4]> = extras.ground.iter().map(|g| g[3]).collect();
     let cells = pack_cells(&above, &grad, &linear, glow_env, &amp, &rough, &extras);
     Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea, roughness: rough, coast_amp: amp, recipe, terrain_colors }

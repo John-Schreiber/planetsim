@@ -104,6 +104,18 @@ pub(crate) enum Start {
     Load(PathBuf),
 }
 
+impl Start {
+    /// The space's sample seed if known before the world is built (a
+    /// generated world's seed); otherwise 1, and the first frame's
+    /// `space_seed` makes the prep thread rebuild the app's copy.
+    pub(crate) fn space_seed(&self) -> u64 {
+        match self {
+            Start::Generate(_, seed) => *seed as u64,
+            _ => 1,
+        }
+    }
+}
+
 pub(crate) struct Frame {
     pub(crate) time_myr: f64,
     /// The player's credits, and what the planet pays now, per Myr.
@@ -183,8 +195,10 @@ pub(crate) struct Frame {
     pub(crate) forecast_secs: Option<f64>,
     /// Simulation cost per step since the previous frame, by phase.
     pub(crate) step_ms: sim::world::Timings,
-    /// Icosphere level of the planet's mesh (saves and scenarios carry their own).
+    /// Leaf level of the planet's uniform space (saves and scenarios carry their own).
     pub(crate) level: u32,
+    /// Sample seed of the planet's space (with `level`, rebuilds the app's copy).
+    pub(crate) space_seed: u64,
     /// Messages for the player (saves, loads, errors), newest last, with ids.
     pub(crate) notices: Vec<(u64, String)>,
 }

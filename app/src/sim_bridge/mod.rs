@@ -22,7 +22,7 @@ impl Plugin for SimBridgePlugin {
         // mailbox; rendering never waits on either (see prep.rs).
         let mailbox = mailbox::SimMailbox::new();
         let sim = simthread::spawn(self.start.clone(), mailbox.clone());
-        let (topology, refined, lookup) = crate::render::globe::render_mesh_for(self.level);
+        let (topology, refined, lookup) = crate::render::globe::render_mesh_for(self.level, self.start.space_seed());
         let prep_link = prep::spawn(topology.clone(), sim.frame);
 
         app.insert_resource(sim.link)

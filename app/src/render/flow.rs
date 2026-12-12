@@ -158,7 +158,7 @@ impl FlowField {
 
     /// A tracer at a random point of the screen that lands on the globe
     /// (and at sea, for currents); `None` if a few tries all miss.
-    fn spawn(&mut self, topo: &sim::mesh::Mesh, lens: &Lens) -> Option<Tracer> {
+    fn spawn(&mut self, topo: &crate::render::topology::Topology, lens: &Lens) -> Option<Tracer> {
         for _ in 0..6 {
             let (x, y) = (2.0 * self.random() - 1.0, 2.0 * self.random() - 1.0);
             let dir = (lens.fwd + lens.right * (x * lens.tx) + lens.up * (y * lens.ty)).normalize();
@@ -253,7 +253,7 @@ pub(crate) fn update_flow(
         return;
     };
     if flow.frames.len() != topo.len() {
-        flow.frames = topo.pos.iter().map(|&p| sim::mesh::tangent_frame(p)).collect();
+        flow.frames = topo.pos.iter().map(|&p| sim::geom::tangent_frame(p)).collect();
         flow.rng = sim::rng::Rng::new(0x9e37_79b9_7f4a_7c15);
     }
     for _ in 0..SPAWN_PER_FRAME {
@@ -317,7 +317,7 @@ pub(crate) fn update_flow(
             t.trail[0] = head;
             t.filled = (t.filled + 1).min(TRAIL);
         }
-        t.pos = sim::mesh::normalize([0, 1, 2].map(|d| t.pos[d] + step[d]));
+        t.pos = sim::geom::normalize([0, 1, 2].map(|d| t.pos[d] + step[d]));
         true
     });
     // One ribbon per tracer, head first, facing the camera.

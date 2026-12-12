@@ -2,7 +2,7 @@
 //! coordinate conversions, and geographic coordinate formatting.
 
 use bevy::prelude::Vec3;
-use sim::mesh::V3;
+use sim::geom::V3;
 
 /// sRGB component (0..1) to linear light (0..1).
 pub(crate) fn srgb_to_linear(c: f32) -> f32 {

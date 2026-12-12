@@ -222,9 +222,11 @@ fn pack_weights(w: [f64; 3]) -> u32 {
 /// Bake the 6-face domain-warped cell lookup for `topology`.
 ///
 /// Uses the exact same warp (`refine::warp_dir` + `refine::warp_noises`) as
-/// `refine.rs`, parallelised deterministically over `(face, row)` with
-/// row-wise cell-hint propagation.
-pub(crate) fn bake_lookup(topology: &sim::mesh::Mesh) -> CellLookup {
+/// `refine.rs`; each texel holds the space's three heaviest kernel leaves
+/// at the warped direction (`Topology::locate3`), renormalised (decision 32
+/// in the 0c worklog: the plan's four leaves wait for layer 1's lookup by
+/// key). Parallel over `(face, row)`, deterministic.
+pub(crate) fn bake_lookup(topology: &crate::render::topology::Topology) -> CellLookup {
     let res = lookup_res_for(topology.level);
     let r = res as usize;
     let spacing = topology.mean_spacing();
@@ -236,20 +238,14 @@ pub(crate) fn bake_lookup(topology: &sim::mesh::Mesh) -> CellLookup {
         let face = row_idx / r;
         let y = row_idx % r;
         let v01 = y as f64 * inv_span;
-        let mut hint: Option<u32> = None;
         for (x, out) in row.iter_mut().enumerate() {
             let u01 = x as f64 * inv_span;
             let bevy_d = cube_to_sphere_f64(face, u01, v01);
             // Bevy (x, y, z) → simulation (x, -z, y) (`util::math::to_sim`).
             let sim_d = [bevy_d[0], -bevy_d[2], bevy_d[1]];
             let warped = crate::render::refine::warp_dir(sim_d, spacing, &noises);
-            let h = hint.unwrap_or_else(|| topology.hint(warped));
-            let (nearest, located) = topology.locate(warped, h);
-            hint = Some(nearest);
-            *out = match located {
-                Some((tri, w)) => [tri[0], tri[1], tri[2], pack_weights(w)],
-                None => [nearest, nearest, nearest, 65535],
-            };
+            let (tri, w) = topology.locate3(warped);
+            *out = [tri[0], tri[1], tri[2], pack_weights(w.map(|x| x as f64))];
         }
     });
 
@@ -1050,7 +1046,7 @@ mod tests {
 
     #[test]
     fn lookup_bake_determinism_and_seam_validity() {
-        let topo = sim::mesh::Mesh::icosphere(3);
+        let topo = crate::render::topology::Topology::new(3, 1);
         let a = bake_lookup(&topo);
         let b = bake_lookup(&topo);
         assert_eq!(a.res, 128);

@@ -880,7 +880,7 @@ pub fn spawn_moon(
 }
 
 /// Sample the planet's sunlit sub-moon hemisphere albedo (linear RGB) from the
-/// uniformly distributed coarse icosphere vertices in `Globe::terrain_colors`,
+/// a spread of leaves in `Globe::terrain_colors`,
 /// plus a Rayleigh sky/dust reflectance contribution from `AtmosphereShell`.
 fn planet_day_albedo(
     globe: Option<&Globe>,
@@ -890,11 +890,13 @@ fn planet_day_albedo(
 ) -> Vec3 {
     let mut surface = DEFAULT_PLANET_ALBEDO;
     if let Some(g) = globe {
-        // First 642 vertices of any level>=3 icosphere form the exact uniform
-        // level-3 geodesic sphere, giving fast O(1) hemispherical quadrature.
+        // About 642 leaves, every n-th in Morton order (spread over all six
+        // faces), give a fast hemispherical quadrature; leaf areas differ
+        // by up to ~2×, which an albedo estimate doesn't mind.
         let mut sum = Vec3::ZERO;
         let mut wsum = 0.0f32;
-        for (&pos, &c) in g.topology.pos.iter().zip(g.terrain_colors.iter()).take(642) {
+        let stride = (g.topology.len() / 642).max(1);
+        for (&pos, &c) in g.topology.pos.iter().zip(g.terrain_colors.iter()).step_by(stride) {
             let dir = crate::to_bevy(pos);
             let vis = dir.dot(planet_to_moon).max(0.0);
             let lit = dir.dot(sun_dir).max(0.0);
