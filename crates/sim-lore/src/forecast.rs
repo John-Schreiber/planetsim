@@ -64,7 +64,7 @@ pub struct ForecastParams {
     /// life every step would make each one several times slower. Kept at 5:
     /// 10 saves ~25 % but moves the fan's median CO2 by 25–50 ppm and O2 by
     /// ~0.015 bar, 5–10 times the spread between two forecast seeds
-    /// (perf-baseline.md, 2026-12-05); docs/timescales.md T2/T4 are the
+    /// (perf-baseline.md, 2026-12-05); docs/deprecated/timescales.md T2/T4 are the
     /// owner's.
     pub climate_every_steps: u32,
 }

@@ -2,7 +2,7 @@
 
 Status: plan only, no code (owner, 2026-12-05). It extends
 [early-earth.md](early-earth.md) section 3 and phase 5. Open questions are
-in the [roadmap](roadmap.md).
+in the [roadmap](../roadmap.md).
 
 The early-Earth plan has life start by one rate per region (abiogenesis),
 with spontaneous starts and panspermia as modes. The owner wants the whole

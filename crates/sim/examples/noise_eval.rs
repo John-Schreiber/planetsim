@@ -1,5 +1,5 @@
 //! Side-by-side evaluation of noise candidates for the globe surface
-//! (docs/globe-surface-texture.md, phase 1). Self-contained: each candidate
+//! (docs/deprecated/globe-surface-texture.md, phase 1). Self-contained: each candidate
 //! mirrors what the WGSL would do, in f32, on the shader's own `pcg3` hash.
 //!
 //! Writes `out/noise_eval/sheet.png` (rows = candidates; columns = fBm,

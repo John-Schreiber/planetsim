@@ -56,7 +56,7 @@ pub struct PatchParams {
     /// drainage changes slowly, so 4 runs about twice as fast with a canyon
     /// a little different in detail (1 = every step).
     pub reroute_every: u32,
-    /// Keep a regolith stock (docs/rock-to-ground.md §2). Off: bare rock
+    /// Keep a regolith stock (docs/deprecated/rock-to-ground.md §2). Off: bare rock
     /// only, as before.
     pub regolith: bool,
     /// Soil production on bare rock of weathering rate 1 at runoff
@@ -89,7 +89,7 @@ pub struct PatchParams {
     pub sed_settle: f64,
     /// Wind lifts sand off dry, bare ground and drops it downwind: sand
     /// sheets, drifts in the lee of scarps and in hollows, a coarse lag
-    /// left behind (docs/rock-to-ground.md §2.6). Needs `regolith`.
+    /// left behind (docs/deprecated/rock-to-ground.md §2.6). Needs `regolith`.
     pub wind: bool,
     /// Prevailing wind on the test plateau, [x, y] m/s (patches cut from a
     /// world take the climate's wind at their centre).
@@ -109,7 +109,7 @@ pub struct PatchParams {
     /// Run wind and evaporation every this many steps, over the time since
     /// (both are slow; 1 = every step).
     pub dry_every: u32,
-    /// Plants find their ground (docs/rock-to-ground.md §3): the regional
+    /// Plants find their ground (docs/deprecated/rock-to-ground.md §3): the regional
     /// cover is spread over the patch by water, nutrients and slope, needs
     /// soil to stand on, and holds and builds soil in turn. Off: the
     /// regional cover lies evenly, as it came from the world.
@@ -302,7 +302,7 @@ pub struct Patch {
     /// Outlets that aren't sea: where the river leaves (kept by
     /// `reset_sea`).
     land_outlets: Vec<usize>,
-    /// Faults (docs/tectonic-landforms.md B2): uplift they add while they
+    /// Faults (docs/deprecated/tectonic-landforms.md B2): uplift they add while they
     /// slip. None: no faults (the test plateau, stable ground).
     pub faults: Option<super::faults::PatchFaults>,
     /// Karst (C2): dissolution, doline sinks, springs. None: no karst.
@@ -475,7 +475,7 @@ impl Patch {
         // Pinning an inland exit at sea level would let the patch erode down
         // to the sea while the land around it stays high.
         let exit: Option<(usize, f64)> = (r != c).then(|| (edge_toward(mesh.pos[r]), world.elevation[r] - sea));
-        // Faults and karst (docs/tectonic-landforms.md B2, C2), keyed by the
+        // Faults and karst (docs/deprecated/tectonic-landforms.md B2, C2), keyed by the
         // world's seed so every patch of a world sees the same ones.
         let reach = half * std::f64::consts::SQRT_2;
         let dirs: Vec<crate::mesh::V3> = (0..n * n).map(|i| g.xy(i)).map(|(x, y)| dir_of(x, y)).collect();

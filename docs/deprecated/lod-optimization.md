@@ -3,7 +3,7 @@
 > **Now (2026-12-06):** Phases 0, 1, 2, and 6 (`G2` LoD Core) are all in
 > master (`2095e49`, `c7480ac`, `lod-phase1`, `lod-phase2`, `lod-phase6`);
 > `G3` post-LoD shader trim is next, and Phases 3–5 (landforms) wait for `S6`.
-> See the [roadmap](roadmap.md) for order and open decisions.
+> See the [roadmap](../roadmap.md) for order and open decisions.
 
 Written by the `lod-writeup` session, 2026-12-05, from master 103bc97. It
 reads the LoD plan ([fractal-lod-and-landforms.md](fractal-lod-and-landforms.md),
@@ -349,7 +349,7 @@ landforms' 2.5 ms.
 ### Bench additions (before phase 1)
 
 > **Built** (branch `bench-lod`, 2026-12-05): all six below, with a
-> release baseline. See [Frame bench](bench-frame.md#lod-additions-2026-12-05)
+> release baseline. See [Frame bench](../bench-frame.md#lod-additions-2026-12-05)
 > for the schema, the table and what the ablations show. In short: the
 > globe view's cost is pixel shading multiplied by small triangles (flat:
 > 0.55 of 7.62 ms opaque), and the bump noise is 0.9 ms at 38 km and

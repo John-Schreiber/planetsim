@@ -1,6 +1,6 @@
 //! Stands: how land life covers the ground, per life region, as forest,
 //! savanna, grassland, crust or bare ground, and how each stand-forming
-//! lineage looks (its habitus). See `docs/procedural-vegetation.md`,
+//! lineage looks (its habitus). See `docs/deprecated/procedural-vegetation.md`,
 //! parts A2–A4.
 //!
 //! The habitus of a lineage comes from its raw traits, nudged by the words

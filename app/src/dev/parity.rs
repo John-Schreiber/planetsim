@@ -1,7 +1,7 @@
 //! GPU parity for the detail noise's Rust twin (`sim::detail`): the globe
 //! shader's own noise and fractal-sum functions run in a wgpu compute pass
 //! over sample points, and their results are compared with the twin's
-//! (docs/fractal-lod-and-landforms.md, "The Rust twin"; LoD phase 0).
+//! (docs/deprecated/fractal-lod-and-landforms.md, "The Rust twin"; LoD phase 0).
 //!
 //! The shader side is not a copy: the functions are cut by name out of
 //! `globe.wgsl` and `noise.wgsl` as the app registers them, with the

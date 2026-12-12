@@ -459,7 +459,7 @@ level 7.
 
 ## 8. Early Earth: the four assumptions checked
 
-From `docs/early-earth.md`, section 4:
+From `docs/deprecated/early-earth.md`, section 4:
 
 1. **The Hadean is about half a billion years: 4.57 to ~4.03 Ga, about
    540 Myr.** Confirmed: the ICS chart puts the Hadean–Archean boundary

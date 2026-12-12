@@ -1,4 +1,4 @@
-//! `data/palette.toml` (docs/data-tables.md, A and B): it parses, every
+//! `data/palette.toml` (docs/deprecated/data-tables.md, A and B): it parses, every
 //! ramp rises, every coast type has a colour, and the plant colours the
 //! stands use are the ones they had before the move (to the rounding the
 //! old 0–1 copies carried).

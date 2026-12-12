@@ -71,7 +71,7 @@ Commit messages carry the detail; design and plans are in `docs/`.
   rules make some capabilities of their own (a world's own manipulator or
   sense) that open the same doors. The capabilities, and how a world
   grows its own, are data (`crates/sim/data/capabilities.toml`) that the
-  Luau rules read. Worlds with a given seed tell new histories. Plan in `docs/procedural-evolution.md`.
+  Luau rules read. Worlds with a given seed tell new histories. Plan in `docs/deprecated/procedural-evolution.md`.
 
 ## 2026-12-04 (night, branch `life`)
 
@@ -147,13 +147,13 @@ changes, both of which shift every seed's history, and three looks.
 
 ### 2026-12-04, morning
 
-- **Close-up look** (ee; steps 1–3 of `docs/close-up-look.md`, which you
+- **Close-up look** (ee; steps 1–3 of `docs/deprecated/close-up-look.md`, which you
   approved): below 64 km, relief holds at about 3×, the light is lower
   and the shade darker, and the ground keeps its texture: a stronger
   mineral pattern and mottling, and bare rock on steep faces. *Judge:* the
   look below 64 km. Step 3 isn't compared side by side on one site yet.
 - **Content tables moved out of Rust into data files**
-  (`docs/data-tables.md`; names and worlds unchanged except where noted):
+  (`docs/deprecated/data-tables.md`; names and worlds unchanged except where noted):
   - **Map palettes and plant colours** (4f): every map's colours are in
     `crates/sim/data/palette.toml`, and colours written two or three times
     are now one copy each. In dev builds, saving the file recolours the
@@ -176,8 +176,8 @@ changes, both of which shift every seed's history, and three looks.
   sea views and logs frame times and GPU time per render pass to
   `out/bench.jsonl`. It hasn't been run yet; see `docs/bench-frame.md`.
 - **Plans and notes:**
-  - GPU and optimization work: `docs/gpu-ports.md` and
-    `docs/optimization-plan.md`;
+  - GPU and optimization work: `docs/deprecated/gpu-ports.md` and
+    `docs/deprecated/optimization-plan.md`;
   - a performance baseline stub with the commands: `docs/perf-baseline.md`;
   - open items for sea and sky (`docs/sea-and-sky.md`, "Open") and for fire
     (`docs/open-planetsim-73.md`).
@@ -205,7 +205,7 @@ changes, both of which shift every seed's history, and three looks.
   the live world. This fixed a sunken "sea slab" in the desert, and a
   dark, sea-tinted square at the coast.
 - **The patch is drawn as part of the ground around it** (overlay, step 1;
-  `docs/patch-overlay.md`).
+  `docs/deprecated/patch-overlay.md`).
   - It uses the globe's own shaders, so light, colour, coast, snow and
     rock follow one set of rules on both sides of its edge.
   - Its relief is smoothed to the near field's level of detail, so its

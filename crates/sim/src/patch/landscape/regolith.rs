@@ -109,7 +109,7 @@ impl RegMix {
     }
 }
 
-/// How a cell's ground looks (docs/rock-to-ground.md §4 and §4a), baked
+/// How a cell's ground looks (docs/deprecated/rock-to-ground.md §4 and §4a), baked
 /// per publish, never per frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Surface {
@@ -265,7 +265,7 @@ impl Patch {
         (((1.0 - (-3.0 * m.p * depth * retain).exp_d()) * leach + bare) * fresh).clamp(0.0, 1.0)
     }
 
-    /// Plants (docs/rock-to-ground.md §3). The world's regional cover is
+    /// Plants (docs/deprecated/rock-to-ground.md §3). The world's regional cover is
     /// spread over the patch by how well each cell suits plants: water
     /// gathered from upslope (green ribbons along washes and floors),
     /// nutrients (phosphorus held by clay, none on salt) and gentle slopes.
@@ -315,7 +315,7 @@ impl Patch {
         });
     }
 
-    /// Wind (docs/rock-to-ground.md §2.6): a deterministic, continuous take
+    /// Wind (docs/deprecated/rock-to-ground.md §2.6): a deterministic, continuous take
     /// on Werner's (1995) slab model. Dry, bare, sandy ground outside a lee
     /// gives up sand (as the cube of the wind speed, never more than it
     /// has). Moving sand hops `wind_hop` downwind: one or more cells along

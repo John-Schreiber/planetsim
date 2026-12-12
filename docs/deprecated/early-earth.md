@@ -16,7 +16,7 @@ make itself and nudges it, and life arrives when the planet allows it.
 Nothing is scripted to happen on Earth's schedule.
 
 Four directions from the owner shape every section:
-- **Stocks and fluxes, not thermostats** ([DESIGN.md](DESIGN.md), item
+- **Stocks and fluxes, not thermostats** ([DESIGN.md](../DESIGN.md), item
   7a). Each loop below is a reservoir with sources and sinks. Its
   level follows from the balance, never from "relax toward a target".
 - **Weird, not Earth.** Earth is the calibration, not the script. Another
@@ -397,7 +397,7 @@ stock.
 ## 4. What the player sees and does
 
 This is the fast opening. Its pace and timescales are being planned in
-`docs/timescales.md` (branch `timescales`); this plan doesn't edit that
+`docs/deprecated/timescales.md` (branch `timescales`); this plan doesn't edit that
 doc. **Assumptions it makes about timescales**, for that agent to confirm
 or correct:
 
@@ -557,7 +557,7 @@ Every phase that adds serialized state bumps `sim::snapshot::FORMAT`, uses
   regimes; felsic fraction and its growth into continents; heat-flow
   map layer.
 - **Files:** `tectonics.rs`, `world.rs`, `knobs.rs`, app layer list,
-  `crates/sim/data/rocks.toml` (komatiite, TTG), and `docs/rock-to-ground.md`
+  `crates/sim/data/rocks.toml` (komatiite, TTG), and `docs/deprecated/rock-to-ground.md`
   for the layer column.
 - **Tests:** regimes switch in order as the mantle cools;
   `predictable_plates.rs` extended to a lid-to-plates transition; crust
@@ -623,7 +623,7 @@ Every phase that adds serialized state bumps `sim::snapshot::FORMAT`, uses
   heat-flow and iron layers, steam and haze sky, iron-tinted sea, planet
   milestones, early actions wired to the rules (`rules/actions.luau`),
   and credits for a lifeless world (open question 6). Depends on
-  `docs/timescales.md` for the pace.
+  `docs/deprecated/timescales.md` for the pace.
 - **Files:** `app/src/*` (layers, sky, panels), `rules/credits.luau`,
   `rules/actions.luau`, `crates/sim/data/milestones.toml`.
 - **Tests:** a `PLANETSIM_DEMO=1` run of `generated-hadean` reaches a

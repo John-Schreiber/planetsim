@@ -1,4 +1,4 @@
-//! The status line (docs/ui-review.md, "Layout"): a thin bar along the
+//! The status line (docs/deprecated/ui-review.md, "Layout"): a thin bar along the
 //! bottom edge. On the left, the place under the pointer: latitude and
 //! longitude and the height above or depth below the sea (read here from
 //! the shown globe, so they follow the pointer at once), then the cell's

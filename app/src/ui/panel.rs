@@ -379,7 +379,7 @@ pub fn spawn_ui(mut commands: Commands, mut font_assets: ResMut<Assets<Font>>, m
             });
     });
 
-    // The key sheet starts closed (docs/ui-review.md decision 3); H opens it.
+    // The key sheet starts closed (docs/deprecated/ui-review.md decision 3); H opens it.
     commands.insert_resource(UiState { help: false, tree: false, knobs: false, tree_image, fan_image, spark_image });
     commands.insert_resource(ForecastFans(fans_open));
     commands.insert_resource(fonts);

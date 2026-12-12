@@ -6,7 +6,7 @@ use sim::dmath::DetMath;
 use sim::patch::Rock;
 
 /// The hand-picked sRGB colours the rocks had before they were derived from
-/// composition (docs/rock-to-ground.md §1: calibration targets).
+/// composition (docs/deprecated/rock-to-ground.md §1: calibration targets).
 const TARGETS: [(Rock, [f64; 3]); 12] = [
     (Rock::CapLimestone, [205.0, 196.0, 172.0]),
     (Rock::CrossSandstone, [228.0, 210.0, 168.0]),

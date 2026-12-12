@@ -1,4 +1,4 @@
-//! Map colours, loaded from `data/palette.toml` (docs/data-tables.md, A
+//! Map colours, loaded from `data/palette.toml` (docs/deprecated/data-tables.md, A
 //! and B): every layer's ramps and fixed colours, the coast and plate
 //! boundary colours, and the plant colours that the maps (`render.rs`) and
 //! the stands (`stand.rs`) share.

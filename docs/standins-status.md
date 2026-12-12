@@ -2,7 +2,7 @@
 
 Branch `standins`, planetsim-6e, 2026-12-05: the animal glyphs. Branch
 `standins2`, the same day: wind and current streaks, bloom and canopy from
-baked tiles, and the impacts plan (`docs/impacts-plan.md`). What is left
+baked tiles, and the impacts plan (`docs/deprecated/impacts-plan.md`). What is left
 is listed under "Open". Worklog: `worklogs/2026-12-05-standins2.md`.
 
 ## Done
@@ -194,7 +194,7 @@ Branch `standins2`:
     (`BLOOM_PERIOD`, `BLOOM_FINE`, `CANOPY_PERIOD`, `CANOPY_FINE` in
     `noisetex.rs`). The crowns' strength in the colour is unchanged
     (`0.45 * crowns - 0.12` of canopy), so forests keep their colour.
-46. **Impacts: plan only** (`docs/impacts-plan.md`). Step 1 and 2 are small
+46. **Impacts: plan only** (`docs/deprecated/impacts-plan.md`). Step 1 and 2 are small
     but nothing can price them yet: the first thing to build is a bench
     view that fires a strike. The plan's three open choices have defaults
     there (`IMPACT_LAPSE` = 20, sprites for the dust pall, an
@@ -222,7 +222,7 @@ Branch `standins2`:
     has societies.
   - Glyphs per lineage body plan (legs, wings, fins from traits) instead
     of three fixed shapes.
-- **Impacts**: `docs/impacts-plan.md`, six steps. Start with a bench view
+- **Impacts**: `docs/deprecated/impacts-plan.md`, six steps. Start with a bench view
   that fires a strike, then step 1 (size and timing from the sim, removing
   the hand-synced `CRATER_RATIO` in `interact.rs`) and step 2 (the melt
   crack tile, in the life tile's free blue channel).

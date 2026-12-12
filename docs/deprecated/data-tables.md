@@ -1,6 +1,6 @@
 # Plan: move content tables out of Rust and into data
 
-> **Now (2026-12-06, `arch-cleanup`):** Partly done: steps A–G are in master, step I (regolith mixes / `RegMix::salt()` + `rocks.toml` labels) landed on `arch-cleanup`. Step H (dynamic platform strata generator, roadmap decision V1 / S6) remains open. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-06, `arch-cleanup`):** Partly done: steps A–G are in master, step I (regolith mixes / `RegMix::salt()` + `rocks.toml` labels) landed on `arch-cleanup`. Step H (dynamic platform strata generator, roadmap decision V1 / S6) remains open. See the [roadmap](../roadmap.md) for order and open decisions.
 
 Status: plan approved 2026-12-04; the owner took every recommendation
 (see the end).
@@ -207,7 +207,7 @@ from `crates/sim/data/rocks.toml`.
 ### Done later: the innovation tree (`traits.rs:257`)
 
 *Moved to `crates/sim/data/traits.toml` on branch `life` (2026-12-04),
-bit for bit on two reference runs; see docs/life-expansion.md.*
+bit for bit on two reference runs; see docs/deprecated/life-expansion.md.*
 
 `TREE` is already data in Rust syntax, built from vocabularies. A TOML
 copy would work, but its gates and pressure formulas use many types and

@@ -76,7 +76,7 @@ const VIEWS: &[View] = &[
     View { name: "land-38km-pan", site: Site::Rugged, altitude: 0.006, pan: 0.01, settle: 2.0, ..STILL },
     View { name: "sea-38km", site: Site::Sea, altitude: 0.006, ..STILL },
     View { name: "sea-lowest", site: Site::Sea, altitude: MIN_ALTITUDE, ..STILL },
-    // Day and night on, the sun held (docs/light-weather-water.md): noon
+    // Day and night on, the sun held (docs/deprecated/light-weather-water.md): noon
     // prices the real-sky path against the lit-mode views above; the rest
     // are for looks at sunset.
     View { name: "day-globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, sun: Some((6.0, 60.0)), ..STILL },
@@ -93,7 +93,7 @@ const VIEWS: &[View] = &[
     View { name: "forest-38km", site: Site::Green, altitude: 0.006, ..STILL },
     View { name: "forest-lowest", site: Site::Green, altitude: MIN_ALTITUDE, ..STILL },
     View { name: "currents-sea-38km", site: Site::Sea, altitude: 0.006, flow: FlowMode::Currents, ..STILL },
-    // LoD bench (docs/lod-optimization.md §3): the limb at a grazing angle
+    // LoD bench (docs/deprecated/lod-optimization.md §3): the limb at a grazing angle
     // (DESIGN 24); land-100km is after orbit-150km, above.
     View { name: "limb", altitude: 0.3, look_up: 0.45, ..STILL },
     // From the globe to the lowest camera and back (`SWEEP_*`), logging every

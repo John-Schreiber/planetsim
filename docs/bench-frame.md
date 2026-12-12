@@ -1,6 +1,6 @@
 # Frame bench: state and how to pick it up
 
-> **Now (2026-12-05):** Done: the bench is built and used (`scripts/bench-frame.ps1`). Results are in [4K frame](frame-4k.md). The LoD additions (zoom sweep, ablations, `land-100km`, `limb`, `lod` fields; step 1 of [LoD as an optimization](lod-optimization.md#4-proposed-order)) and the release baseline of all views are [below](#lod-additions-2026-12-05). See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-05):** Done: the bench is built and used (`scripts/bench-frame.ps1`). Results are in [4K frame](frame-4k.md). The LoD additions (zoom sweep, ablations, `land-100km`, `limb`, `lod` fields; step 1 of [LoD as an optimization](deprecated/lod-optimization.md#4-proposed-order)) and the release baseline of all views are [below](#lod-additions-2026-12-05). See the [roadmap](roadmap.md) for order and open decisions.
 
 Status (planetsim-70, 2026-12-04, branch `frame`): **built and run.** Steps
 1–4 below are done: the `bench_world` example, `scripts/bench-frame.ps1`,
@@ -105,7 +105,7 @@ are untouched unless `PLANETSIM_BENCH` is set.
 ## LoD additions (2026-12-05)
 
 Added by the `bench-lod` session for step 1 of the
-[LoD order](lod-optimization.md#4-proposed-order). Measuring tools only:
+[LoD order](deprecated/lod-optimization.md#4-proposed-order). Measuring tools only:
 default rendering is unchanged (the switches below are off unless the
 bench sets them).
 
@@ -270,7 +270,7 @@ where the patch is on screen.
 
 ### What the ablations show
 
-Against the estimates in [LoD as an optimization](lod-optimization.md#3-expected-savings-and-how-each-is-measured):
+Against the estimates in [LoD as an optimization](deprecated/lod-optimization.md#3-expected-savings-and-how-each-is-measured):
 
 - **The globe view's cost is in the fragment stage, multiplied by small
   triangles, not in vertex work.** With the ground shader cut to a flat

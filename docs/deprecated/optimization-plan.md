@@ -15,7 +15,7 @@ planetsim-24 grants a slot.
 ## Status (handover, 2026-12-05, planetsim-5a)
 
 The numbers, proofs and how to measure are in
-[perf-baseline.md](perf-baseline.md); this is the summary for the next
+[perf-baseline.md](../perf-baseline.md); this is the summary for the next
 session.
 
 **Done** (all bit-identical, in master up to fa1bcbe unless noted; ready on `opt`: 6e5c6a3, 89d7456 and this doc):
@@ -82,7 +82,7 @@ in perf-baseline.md):
 3. **GPU work is viewer-only.** Float results differ between GPU vendors
    and drivers, so the sim can't depend on them. A GPU twin is fine where
    the CPU stays authoritative and a parity test bounds the difference
-   (the pattern of `docs/fractal-lod-and-landforms.md`).
+   (the pattern of `docs/deprecated/fractal-lod-and-landforms.md`).
 4. **Measure in release, one job at a time.** Timings come from
    `cargo run --release -p sim --example profile`, which reports time per
    phase and the climate's own phases. Builds and runs count against the

@@ -1,6 +1,6 @@
 # Starting biospheres: the founder lineages a new planet is seeded with.
 #
-# docs/data-tables.md, section G, and docs/biospheres.md. A scenario picks
+# docs/deprecated/data-tables.md, section G, and docs/biospheres.md. A scenario picks
 # one by key (`[life] biosphere = "primordial"` in scenario.toml); scenarios
 # are the only way to choose a start. Within a biosphere, founders are
 # seeded in order and each draws from the world's random stream, so

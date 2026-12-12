@@ -1,7 +1,7 @@
 //! The sky as seen from the ground, tabulated on the CPU whenever the air
 //! changes (pressure, dust, colour), for the globe shader's ambient light,
 //! the sea's reflection, and multiple scattering in `air.wgsl`
-//! (docs/light-weather-water.md, phase 0; DESIGN 35).
+//! (docs/deprecated/light-weather-water.md, phase 0; DESIGN 35).
 //!
 //! The scattering matches `air.wgsl` (single scattering with a dust-broadened
 //! Mie phase function, analytic sun column, exact planet shadow, plus

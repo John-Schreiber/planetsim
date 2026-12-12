@@ -81,7 +81,7 @@ fn regolith_off_keeps_bare_rock() {
 
 #[test]
 fn regolith_mantles_flats_and_talus_piles_under_cliffs() {
-    // docs/rock-to-ground.md §2: production on bare rock, creep, talus.
+    // docs/deprecated/rock-to-ground.md §2: production on bare rock, creep, talus.
     let slope = |p: &Patch, i: usize| -> f64 {
         let n = p.g.n;
         let (x, y) = (i % n, i / n);
@@ -134,7 +134,7 @@ fn surface_and_fertility_are_sane() {
 
 #[test]
 fn sediment_is_conserved_and_some_settles() {
-    // docs/rock-to-ground.md phase 5: what rivers cut (plus talus fallen
+    // docs/deprecated/rock-to-ground.md phase 5: what rivers cut (plus talus fallen
     // into them) either settles in the patch or leaves it.
     let p = run(128, 1.0, 1);
     let s = p.sed;
@@ -168,7 +168,7 @@ fn shaped(n: usize, params: PatchParams, h: impl Fn(usize, usize) -> f64) -> Pat
 
 #[test]
 fn wind_drifts_sand_into_the_lee_and_leaves_a_lag() {
-    // docs/rock-to-ground.md §2.6: a sandy plain, a 60 m scarp facing
+    // docs/deprecated/rock-to-ground.md §2.6: a sandy plain, a 60 m scarp facing
     // downwind; wind from the west.
     let n = 64;
     let scarp = 32;
@@ -210,7 +210,7 @@ fn wind_drifts_sand_into_the_lee_and_leaves_a_lag() {
 
 #[test]
 fn dry_lakes_leave_salt_and_wet_ones_carry_it_away() {
-    // docs/rock-to-ground.md §2.7: a closed bowl of limestone.
+    // docs/deprecated/rock-to-ground.md §2.7: a closed bowl of limestone.
     let n = 64;
     let bowl = |x: usize, y: usize| {
         let (dx, dy) = (x as f64 - 32.0, y as f64 - 32.0);
@@ -293,7 +293,7 @@ fn mean_where(p: &Patch, v: &[f64], f: impl Fn(usize) -> bool) -> f64 {
 
 #[test]
 fn plants_gather_where_water_and_soil_are() {
-    // docs/rock-to-ground.md §3: the regional cover is spread, not changed.
+    // docs/deprecated/rock-to-ground.md §3: the regional cover is spread, not changed.
     let mut p = green(96, PatchParams::default());
     for _ in 0..150 {
         p.step(DT);

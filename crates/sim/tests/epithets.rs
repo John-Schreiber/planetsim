@@ -1,4 +1,4 @@
-//! Checks `data/epithets.toml` (the epithet word lists, docs/data-tables.md
+//! Checks `data/epithets.toml` (the epithet word lists, docs/deprecated/data-tables.md
 //! section E): every list the namer asks for exists, none is unused, every
 //! word is a lexicon adjective of the list's group, weights are positive,
 //! and a list's words reach the names the namer gives.

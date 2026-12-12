@@ -1,6 +1,6 @@
 # Word lists for species epithets, by named condition.
 #
-# docs/data-tables.md, section E (option 1). The conditions that choose a
+# docs/deprecated/data-tables.md, section E (option 1). The conditions that choose a
 # list stay in Rust (`names::candidates`); only the words and their weights
 # live here. Checked by crates/sim/tests/epithets.rs: every list the code
 # asks for exists, no list is unused, and every word is in adjectives.toml

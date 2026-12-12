@@ -1,4 +1,4 @@
-//! Karst in the focus patch (docs/tectonic-landforms.md, C2).
+//! Karst in the focus patch (docs/deprecated/tectonic-landforms.md, C2).
 //!
 //! - **Dissolution** is a third erosion law beside incision and cliff
 //!   retreat: soluble rock lowers at a rate ∝ local runoff × solubility,

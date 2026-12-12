@@ -7,7 +7,7 @@ the file's header comment. `tests/adjectives.rs` checks it.
 
 `habitus.toml` maps those adjectives to stand parameters (crown shape,
 spacing, gloss, layer ...) for forests and grasslands
-(`docs/procedural-vegetation.md`, part A2; `src/stand.rs`). It is
+(`docs/deprecated/procedural-vegetation.md`, part A2; `src/stand.rs`). It is
 original work. `tests/habitus.rs` checks that it covers every adjective.
 
 `roots.toml` holds the name parts for genus, class, family, order, era
@@ -30,7 +30,7 @@ has no `src` field. That check, and adding `src`, are still to do. The
 Greek lemmas are transliterated (*kryos*, *phos*) without accents.
 
 `epithets.toml` holds the word lists the namer draws species epithets
-from, keyed by named conditions (`docs/data-tables.md`, section E). The
+from, keyed by named conditions (`docs/deprecated/data-tables.md`, section E). The
 conditions stay in `names::candidates`. `tests/epithets.rs` checks that
 every list the code uses exists and that every word is in
 `adjectives.toml`. It is original work: a selection and weighting of
@@ -122,14 +122,14 @@ reads it. A world adds plans and marks of its own from
 `rules/bodies.luau`. Original work.
 
 `capabilities.toml` holds the capabilities traits provide and need
-(`src/traits.rs`, `capabilities()`; docs/procedural-evolution.md): a
+(`src/traits.rs`, `capabilities()`; docs/deprecated/procedural-evolution.md): a
 need is met by any trait providing it. The rules get the file as
 `ctx.capabilities`: `rules/life.luau` grows each world's own ways to
 provide one from `grow`, and `rules/bodies.luau` draws them with `marks`.
 Original work.
 
 `traits.toml` holds the traits (innovations) lineages evolve, lose and
-pass on (`src/traits.rs`; docs/life-expansion.md): pressure, gate, what
+pass on (`src/traits.rs`; docs/deprecated/life-expansion.md): pressure, gate, what
 founding one changes, hooks for the few with Rust mechanisms, and generic
 effect channels for the rest. Lineages store traits as bits by row, so
 rows are only ever added at the end, and the first 24 have named indices

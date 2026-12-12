@@ -9,7 +9,7 @@ unpredictable"). A biosphere only sets the start. Nothing holds life to it
 afterwards.
 
 Status (2026-12-05): built. The list moved from Rust into data in step G
-of the data-tables plan ([Data tables](data-tables.md)). **Decided the
+of the data-tables plan ([Data tables](deprecated/data-tables.md)). **Decided the
 same day: choosing a start moves into scenarios**; see "Folding into
 scenarios" at the end. Until that's built, this page describes the code as
 it is.

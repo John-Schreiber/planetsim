@@ -261,7 +261,7 @@ pub enum Setting {
     /// Volcanic ground (ocean crust, arcs over oceans, hotspots): stacked
     /// basalt flows over granite.
     Volcanic,
-    /// A continental rift (docs/tectonic-landforms.md, B2): basalt flows
+    /// A continental rift (docs/deprecated/tectonic-landforms.md, B2): basalt flows
     /// over the platform strata, with a salt bed in them.
     Rift,
     /// Basin and Range: alluvium and playa evaporites over the platform

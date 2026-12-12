@@ -60,14 +60,14 @@ pub(crate) const GLOBE_ALTITUDE: f32 = 2.0;
 pub(crate) const CLOSE_ALTITUDE: f32 = 0.03;
 
 /// Below this altitude the relief scale holds (about 3× at the default
-/// knob): the look the owner picked as best close up (docs/close-up-look.md).
+/// knob): the look the owner picked as best close up (docs/deprecated/close-up-look.md).
 /// Lower, only the fine detail eases toward true scale (`detail_share`).
 const RELIEF_HOLD_ALTITUDE: f32 = 0.01;
 
 /// Fine detail's share of the relief scale at the lowest camera height:
 /// detail is exaggerated by the cell-scale relief to this power there
 /// (~2.6× against ~3.3×), so big shapes stay readable and small ones don't
-/// turn spiky. 0.5 left the ground at 25 km soft (docs/close-up-look.md).
+/// turn spiky. 0.5 left the ground at 25 km soft (docs/deprecated/close-up-look.md).
 const DETAIL_EXPONENT: f32 = 0.8;
 
 /// Sun height above the local horizon close up, without day and night:
@@ -230,7 +230,7 @@ pub(crate) fn camera_keys(
 /// full knob, so continents read; then, descending toward the ground, it
 /// decays (geometrically) toward true scale, and holds from
 /// `RELIEF_HOLD_ALTITUDE` down. Held at true scale the close-up went flat
-/// and milky (slopes of a few degrees barely shade; docs/close-up-look.md).
+/// and milky (slopes of a few degrees barely shade; docs/deprecated/close-up-look.md).
 pub(crate) fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
     let t = orbit.closeness();
     let regional = base * (0.15 + 0.85 * t * t);

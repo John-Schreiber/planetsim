@@ -1,4 +1,4 @@
-# The menu bar (docs/ui-review.md, "Menus"). Read by app/src/menus.rs.
+# The menu bar (docs/deprecated/ui-review.md, "Menus"). Read by app/src/menus.rs.
 #
 # Each [[menu]] has a title and items. An item is an action id from
 # controls.toml (its label and key come from there; a tool's key is named

@@ -1,4 +1,4 @@
-//! Checks `data/biospheres.toml` (docs/data-tables.md section G): the file
+//! Checks `data/biospheres.toml` (docs/deprecated/data-tables.md section G): the file
 //! parses, the keys scenarios name are there, and the founders are exactly
 //! the ones `Evolution::seed` used to write in Rust.
 

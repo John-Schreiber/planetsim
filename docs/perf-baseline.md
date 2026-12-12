@@ -1,4 +1,4 @@
-# Performance baseline (step 0 of docs/optimization-plan.md)
+# Performance baseline (step 0 of docs/deprecated/optimization-plan.md)
 
 Started by planetsim-e3 (2026-12-04, stub, no numbers); measured and
 continued by planetsim-5a (2026-12-05, branch `opt`).
@@ -86,7 +86,7 @@ who merges). Rules: CLAUDE.md "Unattended runs" and the build skill.
 
 This track is handed over: each next task starts in a fresh session.
 The summary and the order of what's next are in
-[optimization-plan.md](optimization-plan.md), "Status".
+[optimization-plan.md](deprecated/optimization-plan.md), "Status".
 
 **Done:** step 0 (above); the cross-platform hash check (DESIGN item 17,
 in master); the regrid fusion; the rest of the climate; the `powf_d`
@@ -222,7 +222,7 @@ drops to `min_branches` (4) when one ensemble no longer fits
 `ensembles_per_horizon` (3) times into the horizon's wall time; with
 ~0.7 s per branch that is from ~1.9 Myr/s up. Cadence and dt options
 move CO2 and O2 by 5–10× the noise (a bias, the carbon cycle's interval,
-as docs/timescales.md says), so they stay knobs at today's values
+as docs/deprecated/timescales.md says), so they stay knobs at today's values
 (`forecast.climate_every_steps`, `forecast.dt_yr`) for the owner
 (timescales T2/T4).
 
@@ -239,7 +239,7 @@ bench ([Frame bench](bench-frame.md#lod-additions-2026-12-05)): release
 build, 3840×2160, vsync off, RTX 3070 (Vulkan), world L6 S1 400 Myr,
 `scripts/bench-frame.ps1 -Repeat 3`, three runs inside one queue hold.
 These are the "before" numbers for every phase of
-[LoD as an optimization](lod-optimization.md). The table is kept once,
+[LoD as an optimization](deprecated/lod-optimization.md). The table is kept once,
 in [bench-frame.md](bench-frame.md#release-baseline-2026-12-05), and
 included here:
 

@@ -1,4 +1,4 @@
-//! The menu bar (docs/ui-review.md, "Menus"): every action in a menu with
+//! The menu bar (docs/deprecated/ui-review.md, "Menus"): every action in a menu with
 //! its key beside it. The menus are data (`assets/menus.toml`); labels and
 //! keys come from the key table (`assets/controls.toml`), so menus, the
 //! help bar and the README can't drift.

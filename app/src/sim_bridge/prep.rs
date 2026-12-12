@@ -173,7 +173,7 @@ struct CellExtras {
 /// | 12   | ground D: ridge, rockiness, age, erosion (unorm8 ×4) |
 /// | 13   | wildfire activity (unorm8), sub-cell roughness `√(rough / ROUGH_MAX_M)` (unorm8), then the coast noise amplitude (16 bits of 0 … `shore::NOISE_AMP_MAX`, `shore::cell_noise_amp`) |
 ///
-/// Words 9–12 are `sim::ground::ground_words` (docs/globe-surface-texture.md §2).
+/// Words 9–12 are `sim::ground::ground_words` (docs/deprecated/globe-surface-texture.md §2).
 ///
 /// The layout is per cell, not per render vertex, so other consumers (a
 /// flat map, terrain tiles) can read the same buffer.

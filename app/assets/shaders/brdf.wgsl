@@ -1,5 +1,5 @@
 // One lighting model for the globe (and, later, the focus patch):
-// docs/globe-surface-texture.md §4. Prepended to globe.wgsl with noise.wgsl
+// docs/deprecated/globe-surface-texture.md §4. Prepended to globe.wgsl with noise.wgsl
 // (effects::register_shaders).
 //
 // Units: the shaders light a surface as `albedo × (ambient + sun × n·l)`,

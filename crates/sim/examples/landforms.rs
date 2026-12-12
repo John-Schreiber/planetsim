@@ -1,4 +1,4 @@
-//! Tectonic landforms (docs/tectonic-landforms.md, Parts B and C): what
+//! Tectonic landforms (docs/deprecated/tectonic-landforms.md, Parts B and C): what
 //! the deformation proxy, the fault generator and karst make on a world.
 //!
 //!   cargo ex landforms -- [level] [seed] [steps] [patch myr]

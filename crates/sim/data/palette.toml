@@ -1,5 +1,5 @@
 # Map colours: every layer's ramps and fixed colours, and the plant
-# colours the maps and the stands share (docs/data-tables.md, A and B).
+# colours the maps and the stands share (docs/deprecated/data-tables.md, A and B).
 #
 # Colours are sRGB hex, "#rrggbb". The code turns them into 0–255 floats
 # (render.rs) or 0–1 floats (stand.rs) on load.

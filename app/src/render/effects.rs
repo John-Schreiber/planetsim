@@ -23,7 +23,7 @@ pub const ATMOSPHERE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_ha
 const NOISE_WGSL: &str = include_str!("../../assets/shaders/noise.wgsl");
 /// The air's scattering, shared by the sky and the ground's haze.
 const AIR_WGSL: &str = include_str!("../../assets/shaders/air.wgsl");
-/// The shared lighting model (docs/globe-surface-texture.md §4).
+/// The shared lighting model (docs/deprecated/globe-surface-texture.md §4).
 pub(crate) const BRDF_WGSL: &str = include_str!("../../assets/shaders/brdf.wgsl");
 
 /// globe.wgsl with the shared sources it uses prepended, as registered.

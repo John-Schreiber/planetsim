@@ -7,9 +7,9 @@
 //! - [`grid`]: the regular grid, its neighbours, and drainage routing.
 //! - [`landscape`]: the patch and its time step, with a regolith stock (soil,
 //!   sand, scree, alluvium, salt) made from the rock below, moved by creep,
-//!   rivers and wind (docs/rock-to-ground.md).
+//!   rivers and wind (docs/deprecated/rock-to-ground.md).
 //! - [`faults`]: sub-tile faults generated from each cell's deformation, and
-//!   the uplift they give the patch (docs/tectonic-landforms.md, Part B).
+//!   the uplift they give the patch (docs/deprecated/tectonic-landforms.md, Part B).
 //! - [`karst`]: dissolution, doline sinks and springs (Part C2).
 //! - [`shear`]: strike-slip offset by whole-cell shifts (a proof, not wired
 //!   into the step).

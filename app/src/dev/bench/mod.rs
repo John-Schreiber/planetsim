@@ -1,5 +1,5 @@
 //! `PLANETSIM_BENCH=1`: a frame benchmark that gives the same numbers twice
-//! (docs/gpu-ports.md, item 1). Run it through `scripts/bench-frame.ps1`,
+//! (docs/deprecated/gpu-ports.md, item 1). Run it through `scripts/bench-frame.ps1`,
 //! which loads a fixed world (`--load`), sizes the window and prints the
 //! table.
 //!
@@ -68,7 +68,7 @@ impl Ablate {
 static ABLATE: AtomicU8 = AtomicU8::new(0);
 
 /// Tiles drawn and the CPU time to select them, as the tile code records
-/// them each frame (phase 1 of docs/lod-optimization.md; zero until then).
+/// them each frame (phase 1 of docs/deprecated/lod-optimization.md; zero until then).
 static TILES: AtomicU32 = AtomicU32::new(0);
 static TILE_SELECT_NS: AtomicU32 = AtomicU32::new(0);
 

@@ -1,6 +1,6 @@
 // Shared noise for the globe shaders: gradient (Perlin) noise with analytic
 // derivatives for terrain, and hashed value noise for sparkle and lights.
-// docs/globe-surface-texture.md. The Rust twin is crates/sim/src/detail.rs
+// docs/deprecated/globe-surface-texture.md. The Rust twin is crates/sim/src/detail.rs
 // (same hash, gradients and f32 arithmetic); the app's `detail_parity`
 // test compares the two on the GPU. Change both together.
 

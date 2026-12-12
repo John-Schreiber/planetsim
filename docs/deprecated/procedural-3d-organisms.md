@@ -3,7 +3,7 @@
 > **Now (2026-12-06):** Open: plan only, no code. Feeds **G5** (`DESIGN 37`
 > close-up 3D vegetation, reefs and articulated fauna) and **U2** (optional 3D
 > specimen turntable in the field guide and companion window). See the
-> [roadmap](roadmap.md) for order and open decisions.
+> [roadmap](../roadmap.md) for order and open decisions.
 
 ## The idea in one line
 

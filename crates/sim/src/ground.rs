@@ -1,5 +1,5 @@
 //! What the ground is made of at each global cell, derived from the
-//! world (docs/globe-surface-texture.md §2; rock-to-ground phase 6's sim
+//! world (docs/deprecated/globe-surface-texture.md §2; rock-to-ground phase 6's sim
 //! half). Nothing here is stored: the snapshot format doesn't change, and
 //! the plates and climate don't read it.
 //!
@@ -178,7 +178,7 @@ pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(R
                 (Rock::Granite, stripped * 0.5),
             ]
         }
-        // Faulted ground (docs/tectonic-landforms.md B2). `setting_at`
+        // Faulted ground (docs/deprecated/tectonic-landforms.md B2). `setting_at`
         // doesn't return these yet; the focus patch picks them by regime.
         Setting::Rift => vec![(Rock::TiltedBasalt, 0.5), (Rock::CapLimestone, 0.2), (Rock::RedShale, 0.15), (Rock::Evaporite, 0.05), (Rock::Granite, 0.1)],
         Setting::BasinRange => vec![(Rock::Alluvium, 0.55), (Rock::Evaporite, 0.1), (Rock::CapLimestone, 0.15), (Rock::MassiveLimestone, 0.1), (Rock::Granite, 0.1)],

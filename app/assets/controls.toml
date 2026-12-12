@@ -39,7 +39,7 @@
 #                     stays lower if the camera already is
 
 # The old help bar: one line of keys along the bottom, from the `help`
-# groups below (docs/ui-review.md decision 3: off; the menus and the key
+# groups below (docs/deprecated/ui-review.md decision 3: off; the menus and the key
 # sheet, H, show the keys).
 hint_strip = false
 
@@ -324,7 +324,7 @@ label = "tool on right-click (Shift: back)"
 help = "tool on right-click"
 
 # ------------------------------------------------------------------ knobs
-# No keys by default (docs/ui-review.md, decision 1): the Knobs menu and
+# No keys by default (docs/deprecated/ui-review.md, decision 1): the Knobs menu and
 # panel change them. To have keys again, e.g. keys = ["Alt+KeyR"].
 [[key]]
 action = "knob_rotation"

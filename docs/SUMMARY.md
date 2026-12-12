@@ -7,28 +7,7 @@
 
 # Plans
 
-- [Data tables](data-tables.md)
-- [Light, weather and water](light-weather-water.md)
-- [Close-up look](close-up-look.md)
-- [Rock to ground](rock-to-ground.md)
-- [Globe surface texture](globe-surface-texture.md)
-- [Patch overlay](patch-overlay.md)
-- [Fractal LOD and landforms](fractal-lod-and-landforms.md)
-- [LoD as an optimization](lod-optimization.md)
-- [Tectonic landforms](tectonic-landforms.md)
-- [Procedural vegetation](procedural-vegetation.md)
-- [Procedural 3D organisms](procedural-3d-organisms.md)
-- [Life expansion](life-expansion.md)
-- [Procedural evolution](procedural-evolution.md)
-- [Early Earth: crust, air and first life](early-earth.md)
-- [Genesis: the ways life can start](genesis.md)
-- [Aurora](aurora.md)
-- [Optimization](optimization-plan.md)
-- [Crate split and build times](crate-split-plan.md)
-- [GPU ports](gpu-ports.md)
-- [UI review](ui-review.md)
-- [Timescales and pace](timescales.md)
-- [Impacts](impacts-plan.md)
+- [Replan: adaptive samples, human scale first](replan-human-scale.md)
 
 # Status and handovers
 
@@ -46,6 +25,33 @@
 
 - [Rendering and LOD alternatives](rendering-and-lod.md)
 - [Mesh and tectonics](mesh-and-tectonics.md)
+- [Growth directions](growth-directions.md)
+
+# Deprecated (for review after layers 0–1)
+
+- [Previous roadmap](deprecated/roadmap-2026-12-06.md)
+- [Plan: move content tables out of Rust and into data](deprecated/data-tables.md)
+- [Light, weather and water: plan](deprecated/light-weather-water.md)
+- [The close-up look below ~64 km (plan)](deprecated/close-up-look.md)
+- [Plan: from rock layers to ground you believe](deprecated/rock-to-ground.md)
+- [Plan: a globe surface textured by what the ground is made of](deprecated/globe-surface-texture.md)
+- [Focus patch as an overlay on the near field](deprecated/patch-overlay.md)
+- [Fractal level of detail, with landforms from rock and tectonics](deprecated/fractal-lod-and-landforms.md)
+- [Level of detail as an optimization (DESIGN 31)](deprecated/lod-optimization.md)
+- [Tectonic landforms: faulting, horst and graben, basin and range, karst](deprecated/tectonic-landforms.md)
+- [Procedural forests and grasslands from the lineages' adjectives](deprecated/procedural-vegetation.md)
+- [Procedural 3D organisms from the specimen plate grammar](deprecated/procedural-3d-organisms.md)
+- [Expanding evolution with the data tables and the Luau rules](deprecated/life-expansion.md)
+- [Procedural evolution](deprecated/procedural-evolution.md)
+- [Plan: from a cooling world to the dawn of life](deprecated/early-earth.md)
+- [Genesis: the ways life can start](deprecated/genesis.md)
+- [Plan: aurora, when the planet earns it](deprecated/aurora.md)
+- [Optimization plan: faster steps, same bits](deprecated/optimization-plan.md)
+- [Crate split and build times](deprecated/crate-split-plan.md)
+- [Proposal: GPU and optimisation work for the quiet afternoon](deprecated/gpu-ports.md)
+- [UI review: hierarchy, menus and window chrome](deprecated/ui-review.md)
+- [Timescales: sim step, climate and life cadence, and the player's pace](deprecated/timescales.md)
+- [Impacts plan](deprecated/impacts-plan.md)
 
 # Archive
 

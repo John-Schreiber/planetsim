@@ -1,7 +1,7 @@
 //! Stands in a seeded world: how many regions are forest, savanna,
 //! grassland and so on, and each stand-forming lineage's words and habitus,
 //! to review the words → look mapping without the app
-//! (docs/procedural-vegetation.md, part A).
+//! (docs/deprecated/procedural-vegetation.md, part A).
 //!
 //!   cargo run --profile fast -p sim-lore --example stands -- [level] [seed] [myr]
 

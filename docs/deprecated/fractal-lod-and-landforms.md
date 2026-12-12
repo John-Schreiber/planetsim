@@ -1,6 +1,6 @@
 # Fractal level of detail, with landforms from rock and tectonics
 
-> **Now (2026-12-05):** Open: plan only. It is DESIGN 31's route; its open decisions are L1–L2 in the roadmap. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-05):** Open: plan only. It is DESIGN 31's route; its open decisions are L1–L2 in the roadmap. See the [roadmap](../roadmap.md) for order and open decisions.
 
 Status: plan only, no code (2026-12-02). Owner decisions are at the end.
 It joins three earlier plans into one path from the globe down to the focus
@@ -8,9 +8,9 @@ patch:
 
 - `docs/rendering-and-lod.md`: option 3 (GPU fields and CDLOD tiles), tier 2
   (a generated geological map) and the focus patch;
-- `docs/rock-to-ground.md` (branch `rock`): the material table in
+- `docs/deprecated/rock-to-ground.md` (branch `rock`): the material table in
   `rocks.toml` and regolith;
-- `docs/tectonic-landforms.md`: strain regimes, generated faults and karst.
+- `docs/deprecated/tectonic-landforms.md`: strain regimes, generated faults and karst.
 
 The plan doesn't change the work queue.
 
@@ -398,7 +398,7 @@ The order runs from best supported by today's state to least:
   Because the seed already matches the tiles, the coarse stage only has to
   carve, not build relief. The cross-fade and edge blend are shares of the
   half width, so they scale with the knob. Costs and the other options are
-  in [frame-4k](frame-4k.md#bigger-focus-patch-documented-not-built-owner-2026-12-04).
+  in [frame-4k](../frame-4k.md#bigger-focus-patch-documented-not-built-owner-2026-12-04).
 
 **7. Later, from other plans:**
 - tier 1 layer stacks replace the setting columns, behind the same outcrop

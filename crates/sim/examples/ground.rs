@@ -1,4 +1,4 @@
-//! The ground on a generated planet (docs/globe-surface-texture.md §2):
+//! The ground on a generated planet (docs/deprecated/globe-surface-texture.md §2):
 //! the ranges of the inputs `sim::ground` reads, the composition it derives,
 //! and a map of the derived colour.
 //!

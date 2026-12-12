@@ -1,4 +1,4 @@
-//! Starting biospheres (`data/biospheres.toml`, docs/data-tables.md
+//! Starting biospheres (`data/biospheres.toml`, docs/deprecated/data-tables.md
 //! section G): the founder lineages `Evolution::seed` plants on a new
 //! planet. `life.start` indexes the list; the file's order is fixed.
 

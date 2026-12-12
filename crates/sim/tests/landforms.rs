@@ -1,4 +1,4 @@
-//! Tectonic landforms (docs/tectonic-landforms.md, Parts B and C): the
+//! Tectonic landforms (docs/deprecated/tectonic-landforms.md, Parts B and C): the
 //! deformation proxy, sub-tile faults and karst are pure functions of the
 //! world and seed; neighbouring patches agree; faults appear only where the
 //! regime allows, with plausible offsets; karst only on soluble rock with

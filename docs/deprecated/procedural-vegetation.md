@@ -1,6 +1,6 @@
 # Procedural forests and grasslands from the lineages' adjectives
 
-> **Now (2026-12-05):** Partly done: Part A is in master. Parts B–E are queued. The former status page is folded in at the end. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-05):** Partly done: Part A is in master. Parts B–E are queued. The former status page is folded in at the end. See the [roadmap](../roadmap.md) for order and open decisions.
 
 Status: Part A (sim side: looks, habitus table, stands) built 2026-12-03 on
 branch `vegetation`; Parts B–E not started. See "Status (2026-12-03)" at

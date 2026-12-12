@@ -1,4 +1,4 @@
-//! Sub-tile faults (docs/tectonic-landforms.md, Part B): a deterministic
+//! Sub-tile faults (docs/deprecated/tectonic-landforms.md, Part B): a deterministic
 //! fault set generated from each global cell's deformation, regenerated
 //! when needed and never stored (B1), and the uplift field it gives the
 //! focus patch (B2).

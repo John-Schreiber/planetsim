@@ -1,4 +1,4 @@
-//! The ground derived per cell (`sim::ground`, docs/globe-surface-texture.md
+//! The ground derived per cell (`sim::ground`, docs/deprecated/globe-surface-texture.md
 //! phase 2): compositions are fractions that sum to ~1, every word is in
 //! range, and the same world gives the same ground.
 

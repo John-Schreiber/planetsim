@@ -63,7 +63,7 @@ pub(crate) fn spawn_track(mut commands: Commands) {
 }
 
 /// The milestone strip is one row, clipped; pointing at it shows every
-/// chip (docs/ui-review.md: "one row under the menu bar; it expands on
+/// chip (docs/deprecated/ui-review.md: "one row under the menu bar; it expands on
 /// hover").
 pub(crate) fn expand_track(mut row: Query<(&bevy::picking::hover::Hovered, &mut Node), With<MilestoneRow>>) {
     for (h, mut n) in &mut row {

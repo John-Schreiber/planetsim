@@ -1,4 +1,4 @@
-//! The knobs panel (K; docs/ui-review.md, "Menus"). On top, every knob
+//! The knobs panel (K; docs/deprecated/ui-review.md, "Menus"). On top, every knob
 //! that has a nudge in the key table (`knob_*` rows of
 //! `assets/controls.toml`), each with − and + buttons that nudge it as the
 //! Knobs menu does. Below, the whole registry (`sim::knobs::all_knobs`) by

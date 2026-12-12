@@ -1,4 +1,4 @@
-//! The app's colours, from `app/assets/theme.toml` (docs/data-tables.md,
+//! The app's colours, from `app/assets/theme.toml` (docs/deprecated/data-tables.md,
 //! step C). The file is compiled in; in dev builds (`--features dev`) it is
 //! also watched, and saving it recolours the running app.
 //!

@@ -1,6 +1,6 @@
 # Focus patch as an overlay on the near field
 
-> **Now (2026-12-06, `arch-cleanup`):** Done: steps 1–2 are in master (5651515, 711dda9), and step 3 (retiring `PLANETSIM_PATCH_OLD`, `patch.wesl`, `PatchMaterial`, and unused RGBA patch texture baking) landed on `arch-cleanup`. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-06, `arch-cleanup`):** Done: steps 1–2 are in master (5651515, 711dda9), and step 3 (retiring `PLANETSIM_PATCH_OLD`, `patch.wesl`, `PatchMaterial`, and unused RGBA patch texture baking) landed on `arch-cleanup`. See the [roadmap](../roadmap.md) for order and open decisions.
 
 Status (2026-12-05): approved by the owner 2026-12-03.
 
@@ -148,7 +148,7 @@ patch changes that surface, fading to nothing at the edge.
   should feed their composition inputs rather than add a second
   vocabulary. Agree those inputs before building.
   4f agreed on 2026-12-03 (channels from §2 of
-  `docs/globe-surface-texture.md`, a draft that isn't built). The patch
+  `docs/deprecated/globe-surface-texture.md`, a draft that isn't built). The patch
   bakes the same channels the globe packs as unorm8x4 words:
 
   | Word | Channels |
@@ -178,7 +178,7 @@ patch changes that surface, fading to nothing at the edge.
 
 ## Naming the ground in the inspect panel (for planetsim-dd)
 
-`docs/rock-to-ground.md` asks to agree this before building. Proposed
+`docs/deprecated/rock-to-ground.md` asks to agree this before building. Proposed
 interface:
 
 - **dd adds** `Patch::describe(i) -> Ground`, where:

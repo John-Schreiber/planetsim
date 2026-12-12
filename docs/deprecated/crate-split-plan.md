@@ -1,6 +1,6 @@
 # Crate split and build times
 
-> **Now (2026-12-06, `arch-cleanup`):** Partly done: the cache decisions and the first two crate splits (`crates/sim-lore`, 5.6k lines; `crates/sim-core`, 1.9k lines after breaking `climate` ↔ `units`) are built. Later splits (`sim-life`, `sim-surface`, `sim-physics`), 256 codegen units and remote builds remain open. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-06, `arch-cleanup`):** Partly done: the cache decisions and the first two crate splits (`crates/sim-lore`, 5.6k lines; `crates/sim-core`, 1.9k lines after breaking `climate` ↔ `units`) are built. Later splits (`sim-life`, `sim-surface`, `sim-physics`), 256 codegen units and remote builds remain open. See the [roadmap](../roadmap.md) for order and open decisions.
 
 Decisions from 2026-12-04 on build times, caching and remote builds, and
 the standing plan to split the workspace into more crates.

@@ -1,5 +1,5 @@
 //! Every map layer of one planet, for comparing colours before and after a
-//! palette change (docs/data-tables.md: "a before/after screenshot of
+//! palette change (docs/deprecated/data-tables.md: "a before/after screenshot of
 //! each map layer"). The flat map and the globe's cell colours are pure
 //! CPU, so two runs of the same build are byte-identical.
 //!

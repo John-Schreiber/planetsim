@@ -1,5 +1,5 @@
 # The app's colours: Phosphor Amber, copied in once from the owner's
-# palette (2026-12-04, docs/data-tables.md step C). Every role must be
+# palette (2026-12-04, docs/deprecated/data-tables.md step C). Every role must be
 # here, and unknown roles fail the load, so a typo can't slip through.
 # Colours are sRGB "#rrggbb".
 #
@@ -9,7 +9,7 @@
 
 # Panels and text
 panel_bg = "#20190f"   # panel background
-panel_alpha = 1.0      # its opacity (1: opaque, docs/ui-review.md decision 5)
+panel_alpha = 1.0      # its opacity (1: opaque, docs/deprecated/ui-review.md decision 5)
 line = "#33281a"       # borders, rules, grid lines
 fg = "#c79a5b"         # ordinary text
 dim = "#80653f"        # labels, secondary text

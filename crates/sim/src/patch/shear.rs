@@ -1,4 +1,4 @@
-//! Strike-slip in the focus patch (docs/tectonic-landforms.md, B2's last
+//! Strike-slip in the focus patch (docs/deprecated/tectonic-landforms.md, B2's last
 //! item): the ground on either side of a strike-slip fault moves sideways,
 //! so rivers crossing it are offset and ridges slide across valley mouths
 //! (shutter ridges).

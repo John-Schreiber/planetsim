@@ -11,7 +11,7 @@ Work list from planetsim-43, 2026-12-05, in order:
 1. README key tables generated from `app/assets/controls.toml`.
 2. The rest of DESIGN item 25: focus on selection, bookmarked views,
    roll if cheap. In-game rebinding waits.
-3. The menu and window chrome from `docs/ui-review.md`, with its defaults
+3. The menu and window chrome from `docs/deprecated/ui-review.md`, with its defaults
    for the five owner decisions.
 4. DESIGN item 30: better stand-ins for life, then wind and currents, then
    impacts, each priced with `scripts/bench-frame.ps1`.

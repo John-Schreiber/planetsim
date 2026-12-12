@@ -4,7 +4,7 @@
 
 Branch `landforms` (from master 16c6cb0), worktree
 `.claude/worktrees/landforms`. It builds Parts B and C of
-`docs/tectonic-landforms.md`. Part A is skipped on purpose, because it
+`docs/deprecated/tectonic-landforms.md`. Part A is skipped on purpose, because it
 needs long calibration runs; a labelled proxy stands in for it.
 
 ## Commits
@@ -16,7 +16,7 @@ needed.
 |---|---|
 | `8734947` | B1/B2/C1/C2: regime proxy, sub-tile faults, karst per cell and in the patch, tests, `cargo ex landforms` |
 | `47da9a5` | Strike-slip in the patch by whole-cell shifts (a proof, not wired in) |
-| `2340c90`, `ac41c9c` | This file, and a status section in `docs/tectonic-landforms.md` |
+| `2340c90`, `ac41c9c` | This file, and a status section in `docs/deprecated/tectonic-landforms.md` |
 | `ad74dd8` | Owner follow-up: `Alluvium`, `Evaporite` and `solubility` in rocks.toml; `Setting::{Rift, BasinRange, FoldThrust, Transform}` for faulted patches; viewer labels |
 | (docs) | Status updated for the follow-up |
 

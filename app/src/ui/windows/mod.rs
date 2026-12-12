@@ -35,7 +35,7 @@
 //! stays there when the screen size changes. Double-clicking a title
 //! sends the window home and forgets its place.
 //!
-//! Chrome (docs/ui-review.md, "Window chrome"): a titled window has three
+//! Chrome (docs/deprecated/ui-review.md, "Window chrome"): a titled window has three
 //! buttons at the right of its title: **−** rolls it up by hand (**+**
 //! unrolls), **pin** keeps it placed before every other window so they
 //! move around it, and **×** closes it: by its own toggle (`Win::toggle`,
@@ -300,7 +300,7 @@ pub(crate) struct UiGrab {
 /// The toggle actions of pinned windows (`keeps_shown`), from `arrange`.
 static PINNED: std::sync::Mutex<Vec<crate::input::keys::Action>> = std::sync::Mutex::new(Vec::new());
 
-/// A pinned window stays shown when its key is pressed (docs/ui-review.md,
+/// A pinned window stays shown when its key is pressed (docs/deprecated/ui-review.md,
 /// "Window chrome"): its toggle's handler asks this before hiding it. Its
 /// × still closes it (and unpins it).
 pub(crate) fn keeps_shown(a: crate::input::keys::Action) -> bool {

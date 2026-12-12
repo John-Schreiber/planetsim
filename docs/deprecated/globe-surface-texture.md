@@ -1,6 +1,6 @@
 # Plan: a globe surface textured by what the ground is made of
 
-> **Now (2026-12-05):** Done for phases 1–4, all in master (phase 4 a283e95). Phase 5 (tuning) and "Later" are open. See the [roadmap](roadmap.md) for order and open decisions.
+> **Now (2026-12-05):** Done for phases 1–4, all in master (phase 4 a283e95). Phase 5 (tuning) and "Later" are open. See the [roadmap](../roadmap.md) for order and open decisions.
 
 Status (2026-12-03): phase 1 (gradient noise) merged into `interact`.
 Phase 2 (composition per cell) merged: `sim::ground`, the 13-word cell
@@ -42,11 +42,11 @@ noise is blended by each cell's composition and lit with a physically
 based (PBR) model.
 
 It builds on and must stay consistent with:
-- `docs/rock-to-ground.md`: the `Composition` record in `rocks.toml`, §4a
+- `docs/deprecated/rock-to-ground.md`: the `Composition` record in `rocks.toml`, §4a
   (rocks drive PBR) and phase 6 (the globe);
-- `docs/fractal-lod-and-landforms.md`: footprint-banded detail, and the
+- `docs/deprecated/fractal-lod-and-landforms.md`: footprint-banded detail, and the
   GPU shader with a Rust twin;
-- `docs/procedural-vegetation.md`: plants own the vegetated ground's look;
+- `docs/deprecated/procedural-vegetation.md`: plants own the vegetated ground's look;
   this plan covers what is under and between them.
 
 ## Noise evaluation (2026-12-03)
@@ -451,7 +451,7 @@ basalt"). The legend gains material swatches.
 - **Fractal LOD:** the same `fbm_d` drives displaced octaves there and
   normal-only octaves here. Band edges must agree, so detail hands over
   between tiles and the bump without a pop.
-- **Patch overlay** (planetsim-24's proposal, `docs/patch-overlay.md`,
+- **Patch overlay** (planetsim-24's proposal, `docs/deprecated/patch-overlay.md`,
   awaiting the owner; agreed between the sessions 2026-12-03):
   - if adopted, the focus patch draws through the globe's near-field shader
     and `patch.wesl` goes away;

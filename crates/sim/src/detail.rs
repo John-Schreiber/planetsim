@@ -1,7 +1,7 @@
 //! The globe's fine detail in Rust: the twin of the shaders' noise
 //! (`app/assets/shaders/noise.wgsl`) and fractal sums (`globe.wgsl`), in
 //! the same f32 arithmetic, so the CPU can compute the height the GPU draws.
-//! See docs/fractal-lod-and-landforms.md, "The Rust twin" (phase 0).
+//! See docs/deprecated/fractal-lod-and-landforms.md, "The Rust twin" (phase 0).
 //!
 //! Viewer-facing: the simulation's own step never calls this. Today's
 //! callers are the close-up coast (`app/src/shore.rs`) and the noise texture
@@ -15,7 +15,7 @@
 //! **Parity.** The app's test `detail_parity` (`app/src/parity.rs`) runs the
 //! shader's own functions in a GPU compute pass over sample points and
 //! compares them with these. The tolerances and what limits them are in that
-//! test and in docs/lod-optimization.md (phase 0).
+//! test and in docs/deprecated/lod-optimization.md (phase 0).
 //!
 //! **Determinism.** Everything here is f32 arithmetic in a fixed order, plus
 //! `sqrt` (IEEE-exact) and `exp` through `libm` (`dmath`), so the twin gives

@@ -3,7 +3,7 @@
 # Erosion (as before): k = erodibility relative to the base K; sc = steepest
 # stable slope; retreat = cliff retreat speed, m/yr; d = diffusivity, m²/yr.
 #
-# Weathering and regolith (docs/rock-to-ground.md):
+# Weathering and regolith (docs/deprecated/rock-to-ground.md):
 #   weathering — rate relative to the base soil production (basalt fast,
 #                quartz sandstone slow);
 #   yield      — metres of regolith per metre of rock weathered (limestone
@@ -12,7 +12,7 @@
 #   roughness  — PBR roughness of a bare face (kept matte: ≥ 0.5);
 #   label      plain geological name shown in the UI ("limestone", "basalt").
 #   solubility — how readily it dissolves, 0 (silicates) … 1 (salt, gypsum):
-#                drives karst (docs/tectonic-landforms.md, Part C). The
+#                drives karst (docs/deprecated/tectonic-landforms.md, Part C). The
 #                carbonates' values are the carbonate fraction (as karst
 #                derived them from comp before this field existed).
 #

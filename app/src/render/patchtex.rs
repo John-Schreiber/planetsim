@@ -9,7 +9,7 @@
 //!   furrowed walls and flats stay calm. Rivers sink into their channels.
 //! - **Ground words:** per-node rock/regolith mineral composition deltas,
 //!   relative colour, and plant cover packed for the globe shader's overlay
-//!   path (`docs/patch-overlay.md`).
+//!   path (`docs/deprecated/patch-overlay.md`).
 //!
 //! Visual only: nothing here feeds back into the patch or the world.
 
@@ -25,7 +25,7 @@ use crate::render::shader_defs::RIM_FLAT;
 pub(crate) struct Surface {
     pub(crate) mesh_n: usize,
     pub(crate) mesh_h: Vec<f32>,
-    /// Per mesh node, the ground for the overlay (docs/patch-overlay.md):
+    /// Per mesh node, the ground for the overlay (docs/deprecated/patch-overlay.md):
     /// the globe's composition words A, B and C (`sim::ground::ground_words`:
     /// quartz, feldspar, clay, carbonate; mafic, evaporite, fe, ox; corg,
     /// regolith cover, wetness, grain) as this node's difference from the

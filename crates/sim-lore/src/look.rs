@@ -1,6 +1,6 @@
 //! A lineage's look: the descriptive words chosen for it, stored, so the
 //! field guide, the plates and the stands on the globe all use the same
-//! words (`docs/procedural-vegetation.md`, part A1).
+//! words (`docs/deprecated/procedural-vegetation.md`, part A1).
 //!
 //! The words are drawn from the lexicon by `names::word`, from a hash of the
 //! world and the lineage, never from a simulation stream. The size, texture,

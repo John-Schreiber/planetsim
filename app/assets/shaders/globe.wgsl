@@ -129,7 +129,7 @@ fn tnoise(p: vec3<f32>) -> vec4<f32> {
 // turns valleys into sharp crests (mountains). x: value, roughly −1 … 1;
 // yzw: its gradient with respect to p (analytic, for bump normals).
 // Gradient noise with each octave rotated, so nothing lines up on the
-// lattice axes (docs/globe-surface-texture.md, phase 1).
+// lattice axes (docs/deprecated/globe-surface-texture.md, phase 1).
 fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
     var sum = 0.0;
     var grad = vec3<f32>(0.0);
@@ -238,7 +238,7 @@ fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
 
 // ------------------------------------------------------- ground (phase 3)
 //
-// docs/globe-surface-texture.md §3 and "Terrain recipes". The cell record's
+// docs/deprecated/globe-surface-texture.md §3 and "Terrain recipes". The cell record's
 // ground words (globe_vertex.wesl, sim::ground) say what the surface is
 // made of; here each mineral brings its own pattern, height-blended, and
 // word D shapes the relief.
@@ -251,7 +251,7 @@ fn fbm_v(p: vec3<f32>, base: f32, footprint: f32) -> f32 {
 // radii per pixel): 0 at ~90 m a pixel (about 64 km up, where relief
 // holds; camera.rs) and above, 1 at ~30 m (the lowest camera height). Below
 // one cell the colour per pixel loses its cell-to-cell variation, so the
-// sub-cell pattern takes over the contrast (docs/close-up-look.md, step 3).
+// sub-cell pattern takes over the contrast (docs/deprecated/close-up-look.md, step 3).
 fn close_up(footprint: f32) -> f32 {
     return smoothstep(1.4e-5, 5e-6, footprint);
 }
@@ -699,7 +699,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var n = n0;
     var spec = 0.0;
     // A real sun in real air: light through the air and the sky table
-    // (docs/light-weather-water.md, phase 0). Lit mode and the flat map
+    // (docs/deprecated/light-weather-water.md, phase 0). Lit mode and the flat map
     // keep the plain light.
     let real_sky = g.detail.z > 0.5 && g.air.w > 0.0 && map < 0.5;
     var sky_refl = vec3<f32>(0.0);
@@ -731,7 +731,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rec = in.ground_d;
         let r = clamp(max(rec.x, mix(0.35, 0.85, height)), 0.0, 1.0);
         // Bench ablation (`BENCH_NO_BUMP`, as above): the bump noise off,
-        // to price what phase 2 of docs/lod-optimization.md moves to vertices.
+        // to price what phase 2 of docs/deprecated/lod-optimization.md moves to vertices.
         var hd = vec4<f32>(0.0);
         if (!BENCH_NO_BUMP) {
             hd = fbm_recipe_split(up, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);

@@ -88,7 +88,7 @@ building.
 
 *Decided 2026-12-05 (owner): build it with the LoD plan's phase 6 patch
 hand-over, using option 1 seeded from the LoD twin; see
-[fractal-lod](fractal-lod-and-landforms.md#phases).*
+[fractal-lod](deprecated/fractal-lod-and-landforms.md#phases).*
 
 Wanted: 102 km instead of 51 km at the same 200 m detail (512² cells).
 Measured patch step (all cores, `cargo ex patch_bench`): 256² 14 ms,
@@ -225,4 +225,4 @@ holds it.
   in the bench's `land-lowest` shot). Probably the far edge of the near
   field or of the sky shell.
 - The empty square while the patch overlay was being built is fixed on
-  branch `overlay-ground` (docs/patch-overlay.md).
+  branch `overlay-ground` (docs/deprecated/patch-overlay.md).

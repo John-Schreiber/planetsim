@@ -20,7 +20,7 @@ Wind-up note at the owner's request. Branch `biospheres`, off interact 92a0e4a.
 
 ## Not started
 
-- Optimization candidate 3 (e3's docs/optimization-plan.md, branch
+- Optimization candidate 3 (e3's docs/deprecated/optimization-plan.md, branch
   opt-plan): skip non-interacting pairs in the O(n²) evolution
   competition, keeping pair order and identical worlds. Stopped at the
   owner's wind-up before starting.

@@ -706,7 +706,7 @@ demand trait versus an N:P ratio).
 
 ### Planned: data-driven traits
 
-*Status (2026-12-04, branch `life`; docs/life-expansion.md): the table is
+*Status (2026-12-04, branch `life`; docs/deprecated/life-expansion.md): the table is
 data, `crates/sim/data/traits.toml` (81 rows: the 24 landmarks plus 57
 built only from channels). Trait sets are 128-bit masks. Effects are hooks
 (the Rust mechanisms below) plus generic channels (capacity, optionally
@@ -2006,11 +2006,11 @@ renumbered or deleted.
    - per-world generated traits from the pressure × effect vocabulary;
    - more authored landmark traits: *built, in master 2026-12-05* (57 from
      channels, including exoskeleton, backbone, nitrogen fixation, glass
-     shells, venom, flowers, grass, farming; docs/life-expansion.md);
+     shells, venom, flowers, grass, farming; docs/deprecated/life-expansion.md);
    - per-world generated traits and `rules.discovery`: *built, in master*;
      still to do: the `on_extinction` and `on_merge` callbacks;
    - capabilities instead of Earth's order (procedural evolution phase 1):
-     *built, in master*; phases 2–4 in `docs/procedural-evolution.md`;
+     *built, in master*; phases 2–4 in `docs/deprecated/procedural-evolution.md`;
    - `describe()` and the starting biospheres in `seed()` still name
      innovations directly.
    Built so far: the table (`traits.rs`), pressures, gains, effects,
@@ -2085,11 +2085,11 @@ renumbered or deleted.
     because plates are predictable).
 13. **Map**: the focus patch for close zoom ("Map: zoom from globe to
     close-up"). *Built:* `sim::patch` and `app/src/patchview.rs`, drawn
-    as an overlay on the near field (`docs/patch-overlay.md` steps 1–2,
+    as an overlay on the near field (`docs/deprecated/patch-overlay.md` steps 1–2,
     5651515 and 711dda9). Left: retiring the old patch mesh (overlay
-    step 3) and the close-up look (`docs/close-up-look.md`).
+    step 3) and the close-up look (`docs/deprecated/close-up-look.md`).
 13a. **Real rock columns for the focus patch** (phase 8 of
-    `docs/rock-to-ground.md`). The patch still invents its rock column: the
+    `docs/deprecated/rock-to-ground.md`). The patch still invents its rock column: the
     test plateau's strata, or one of three settings (platform, orogen,
     volcanic) picked by `landscape::setting_at`. Phase 8 swaps that for the
     layer stack of the global cell it is cut from. Each layer has a
@@ -2211,7 +2211,7 @@ renumbered or deleted.
     event lines link the first two words as the species name, which a
     differently worded event would get wrong.
 21. **Render rivers better** (owner, 2026-12-03). *Planned in full as
-    phase 3 of `docs/light-weather-water.md` (ribbons, width exaggerated
+    phase 3 of `docs/deprecated/light-weather-water.md` (ribbons, width exaggerated
     with altitude); build it there.* Today they are straight
     lines from each river cell to the cell it drains into (`app/src/rivers.rs`),
     floating above the ground. In the screenshots they read as zig-zag
@@ -2229,7 +2229,7 @@ renumbered or deleted.
     into shaders and scripts; (c) where two copies must stay, add a test
     or build check that fails when they differ; (d) add a lint or CI check
     so new hand-synced copies are caught. *Do it as part of the data-tables
-    plan* (`docs/data-tables.md`, steps F–I). Item 25's key table is one
+    plan* (`docs/deprecated/data-tables.md`, steps F–I). Item 25's key table is one
     such table. *Partly built:* data tables A–G & I (palettes, theme, name
     parts, epithets, milestones, biospheres, regolith/rock labels),
     `data/knobs/*.toml`, `controls.toml` with the README key tables
@@ -2379,7 +2379,7 @@ renumbered or deleted.
     Hold it to the look in DESIGN's feel notes: CAD meets RTS tools, and
     Grafana meets vintage natural-science plates. Write up the findings and
     a proposed layout for the owner before building.
-    *Built:* the review (`docs/ui-review.md`, 5e02949) and all six of its
+    *Built:* the review (`docs/deprecated/ui-review.md`, 5e02949) and all six of its
     build steps with the defaults for its five decisions (branch
     `ui-shell`, up to 1bcc3d7). Left: the status line, compact PLANET and
     sparkline FORECAST, resizing, the show/hide list, and a command
@@ -2495,10 +2495,10 @@ renumbered or deleted.
     *Built* (2026-12-05, branch `standins`): animals as baked glyph
     sprites, spawned in view. (Branch `standins2`): wind and current
     streaks from the sim's fields, bloom and canopy from a baked tile;
-    impacts planned in `docs/impacts-plan.md`. The rest is open, see
+    impacts planned in `docs/deprecated/impacts-plan.md`. The rest is open, see
     `docs/standins-status.md`.
 31. **Level of detail as an optimization** (owner, 2026-12-05). Plan:
-    `docs/fractal-lod-and-landforms.md` and `docs/rendering-and-lod.md`
+    `docs/deprecated/fractal-lod-and-landforms.md` and `docs/rendering-and-lod.md`
     (GPU fields and CDLOD tiles, a GPU shader with a Rust twin, no pops
     at the patch hand-over). The aim here is frame time: fewer vertices
     and fragments for the far globe, more near the camera, so a 4K frame
@@ -2535,7 +2535,7 @@ renumbered or deleted.
       unchanged.
 33. **Timescales and pace: the step, climate cadence and game modes**
     (owner, 2026-12-05: "are we running climate too frequently?").
-    Plan in `docs/timescales.md`: keep the 0.1 Myr step, run climate,
+    Plan in `docs/deprecated/timescales.md`: keep the 0.1 Myr step, run climate,
     carbon and life every 2 steps (no measurable drift, 34–40 % cheaper
     steps), and move the pace per phase into data with two modes:
     gameplay, paced by the player's decisions (~2 h from the Hadean to
@@ -2543,7 +2543,7 @@ renumbered or deleted.
     The pace never outruns the physics, and the display's delay is
     capped at slow pace. Open questions at the end. Not started.
 34. **Early Earth: a cooling world, its first air and oceans, and the
-    dawn of life** (owner, 2026-12-05). Plan in `docs/early-earth.md`:
+    dawn of life** (owner, 2026-12-05). Plan in `docs/deprecated/early-earth.md`:
     planet age as state (Sun, radiogenic heat, impact flux), an early
     carbon cycle without the start-in-balance calibration, a magma-ocean
     box model handing over to the mesh, lid regimes from mantle heat, life
@@ -2666,7 +2666,7 @@ Three tracks run side by side. Each has one owner, so files don't collide.
 
 **Optimization** (one agent, bit-identical results):
 1. Cross-platform check by snapshot hash (17), the gate for everything after.
-2. `docs/optimization-plan.md`, then hot paths (16) and forecast cost (15).
+2. `docs/deprecated/optimization-plan.md`, then hot paths (16) and forecast cost (15).
    Time measurements under the build-queue bench hold (see the build skill).
 3. Level of detail for frame time (31), after `light` lands: first a
    write-up of the plan's open decisions for the owner, then build.
@@ -2674,7 +2674,7 @@ Three tracks run side by side. Each has one owner, so files don't collide.
 **Viewer stand-ins** (whoever is free after `light` lands): better
 stand-ins for life, wind and currents, and impacts (30).
 
-**Light, weather and water** (branch `light`, `docs/light-weather-water.md`):
+**Light, weather and water** (branch `light`, `docs/deprecated/light-weather-water.md`):
 phase 0 is in progress. It also owns horizon aliasing (24), coast waterlines and tides (28, with phase 2), moonlight and
 earthshine (23's phase part) and rivers (21, its phase 3). The moon texture
 (23) goes to whoever is free after that.

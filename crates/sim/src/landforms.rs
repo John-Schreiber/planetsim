@@ -1,4 +1,4 @@
-//! Tectonic landforms at the super-tile scale (docs/tectonic-landforms.md):
+//! Tectonic landforms at the super-tile scale (docs/deprecated/tectonic-landforms.md):
 //! a deformation regime per global cell, which the sub-tile fault generator
 //! (`patch::faults`) reads, and karst per cell (Part C1).
 //!

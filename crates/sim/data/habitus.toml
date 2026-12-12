@@ -1,7 +1,7 @@
 # Habitus: how a lineage's descriptive words shape its stands (forests,
 # savannas, grasslands, crusts) on the globe and the focus patch.
 #
-# See docs/procedural-vegetation.md, part A2, and crates/sim/src/stand.rs.
+# See docs/deprecated/procedural-vegetation.md, part A2, and crates/sim/src/stand.rs.
 # Checked by crates/sim/tests/habitus.rs: every adjective in
 # data/adjectives.toml is covered by a group rule, a word entry, or the
 # `none` list, and every name here is a lexicon word.
