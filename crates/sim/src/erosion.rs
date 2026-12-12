@@ -48,6 +48,45 @@ struct RouteScratch {
     donor_start: Vec<u32>,
     fill_at: Vec<u32>,
     donors: Vec<u32>,
+    /// The receiver stencil: every leaf's neighbours across an edge or a
+    /// corner (D8 on the cube tree), as compressed rows with their arc
+    /// distances (radians), built for the space whose leaf keys are
+    /// `touch_keys` and rebuilt when the tree changes.
+    touch_keys: Vec<sim_space::Key>,
+    touch_start: Vec<u32>,
+    touch: Vec<(u32, f64)>,
+}
+
+impl RouteScratch {
+    /// Make the receiver stencil current for `space`.
+    fn touch_for(&mut self, space: &Space) {
+        if self.touch_keys.as_slice() == space.keys() {
+            return;
+        }
+        let pos = space.samples();
+        let rows: Vec<Vec<(u32, f64)>> = (0..space.len())
+            .into_par_iter()
+            .map(|i| {
+                space
+                    .touching(i)
+                    .into_iter()
+                    .map(|j| {
+                        let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
+                        (j, 2.0 * (d * 0.5).min(1.0).asin_d())
+                    })
+                    .collect()
+            })
+            .collect();
+        self.touch_start.clear();
+        self.touch.clear();
+        self.touch_start.push(0);
+        for r in rows {
+            self.touch.extend(r);
+            self.touch_start.push(self.touch.len() as u32);
+        }
+        self.touch_keys.clear();
+        self.touch_keys.extend_from_slice(space.keys());
+    }
 }
 
 impl Clone for RouteScratch {
@@ -112,7 +151,9 @@ pub fn route(
 ) {
     let n = space.len();
     let Flow { receiver, receiver_dist_m, filled, discharge, erosive_discharge, stack, lake_fraction, scratch } = flow;
-    let RouteScratch { closed, seeds, top, next, donor_start, fill_at, donors } = scratch;
+    scratch.touch_for(space);
+    let RouteScratch { closed, seeds, top, next, donor_start, fill_at, donors, touch_start, touch, .. } = scratch;
+    let (touch_start, touch) = (&*touch_start, &*touch);
 
     // Ocean cells are closed at their own height, and those touching land
     // seed the flood, in index order.
@@ -198,13 +239,15 @@ pub fn route(
             if h[i] <= sea {
                 return;
             }
+            // Steepest descent over the 8 leaves touching at an edge or a
+            // corner (D8): edge-only routing zig-zags on the cube grid.
             let mut best_s = 0.0;
-            for nb in space.neighbours(i) {
-                let s = (filled[i] - filled[nb.leaf as usize]) / nb.dist;
+            for &(j, dist) in &touch[touch_start[i] as usize..touch_start[i + 1] as usize] {
+                let s = (filled[i] - filled[j as usize]) / dist;
                 if s > best_s {
                     best_s = s;
-                    *r = nb.leaf;
-                    *d = nb.dist * radius_m;
+                    *r = j;
+                    *d = dist * radius_m;
                 }
             }
         });
