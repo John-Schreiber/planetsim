@@ -1,8 +1,9 @@
 # sim-space: design for the adaptive cube-sphere crate (step 0b)
 
-*Status: design only (2026-12-11, branch `sim-space`). No crate code is
-written yet. Builds were paused for this session, so a later build session
-implements and tests this design. The spec is
+*Status: built and tested (2026-12-12, branch `sim-space-impl`); see §15
+for what was built, the measurements and where it differs from this
+design, and §16 for the inspector that shows the tree on the globe. The
+design below dates from 2026-12-11 (branch `sim-space`). The spec is
 [the replan's](replan-human-scale.md) "Layer 0", "Goal across all steps:
 smooth, regular pacing in time", "Build-free work runs against a previous
 build" and "At every step" sections. Open questions are at the end and in
@@ -925,16 +926,114 @@ A list for the session that does it; not done here:
 
 ## 15. Status of the implementation
 
+Built 2026-12-12 on branch `sim-space-impl` (worklog
+`worklogs/2026-12-11-sim-space-impl.md`). The crate is
+`crates/sim-space`; the loader is `sim_core::data`.
+
 | Item | State |
 |---|---|
-| Design (this page) | written |
-| Crate code | none yet: builds were paused for this session |
-| Tests and isotropy numbers | none yet; plan in §4, §5 and §9 |
-| App face-table check, `Kg`/`M3` units, `sim_core::data` loader | designed, not written |
+| Keys, faces, warp, seam table (`key`, `cube`) | built, tested; the app's `tiles.rs` test `faces_match_sim_space` checks frames, warp, inverse and all twelve seams against it |
+| Linear quadtree, geometry, refine/coarsen with 2:1 edge balance (`tree`, `space`) | built, tested (areas sum to 4π within 1e-12, neighbour symmetry, face lengths add up to perimeters, refine-then-coarsen returns the same tree and hash) |
+| Samples, `locate`, `touching`, `sample` (`sample`) | built, tested (constants to rounding, coverage on random points, continuity along a 20,000-step path across levels and a seam) |
+| Fields (`fields`): Rust fields with `In<U>` handles, data fields from `fields.toml` layers, namespaced ids, the permission gate, conserving remap, tendencies, built-in decay/diffuse/relax | built, tested (stock and intensive totals within 1e-12 over 12 random refine/coarsen rounds, exact per-parent split, a constant intensive field stays bit-exact) |
+| Shell columns (`columns`), with `shells.toml` | built, tested |
+| Crust particles (`particles`) | built, tested (100k-step full turn drifts < 1e-9, binning deterministic and in id order) |
+| Scheduler (`schedule`), reading the sim's `schedule.toml` | built, tested (even chunks, each leaf once per cycle, refinement mid-cycle) |
+| Refinement criteria (`refine`), reading the sim's `refinement.toml` | parser, binding to signals and decisions built; budget handling is the inspector's for now |
+| Data loader (`sim_core::data`) | built, tested: embedded, dev override (`PLANETSIM_DATA`, `dev-data` feature, on in the app's `dev`), mods in `mods.toml` load order in every build, hashes of every layer read |
+| `Kg`, `M3` units | added |
+| §15 chores | workspace member, `lint` and `docs` aliases, `clippy.toml` copy with a match test, a grep test against new `include_str!` tables (allow list of today's 18 uses) |
+| Isotropy | measured (below); jitter stays 0.75 |
 
-The build session that implements this should keep the module split of
-§10, write the tests listed per section, add `sim-space` to the workspace
-`members`, to the `lint` and `docs` aliases and to the crate list in the
-build skill (it joins `ftest-all` by itself), copy
-`crates/sim-core/clippy.toml` beside the new crate with a test that the two
-files match, then report the isotropy table here.
+### Isotropy numbers (§9)
+
+`cargo run --profile fast -p sim-space --example isotropy` (CSV on
+stdout, this table on stderr); `tests/isotropy.rs` runs four of the
+jitters and asserts that jittered MFD beats regular steepest descent.
+Level 7, the central 64 × 64 cells of face 0, θ = 0°–87° in 3° steps,
+five noise seeds:
+
+| method | jitter | mean abs error (°) | max abs error (°) | mean spread (°) |
+|---|---|---|---|---|
+| steepest descent | 0.00 | 9.20 | 18.47 | — |
+| steepest descent | 0.25 | 7.74 | 16.76 | — |
+| steepest descent | 0.50 | 5.33 | 13.71 | — |
+| steepest descent | 0.60 | 4.66 | 12.16 | — |
+| steepest descent | **0.75** | **4.28** | 13.52 | — |
+| steepest descent | 0.90 | 4.54 | 13.48 | — |
+| steepest descent | 1.00 | 5.00 | 14.90 | — |
+| MFD (Freeman 1.1) | 0.00 | 0.24 | 0.51 | 9.1 |
+| MFD (Freeman 1.1) | 0.50 | 0.34 | 0.83 | 9.2 |
+| MFD (Freeman 1.1) | **0.75** | **0.45** | 1.30 | 9.2 |
+| MFD (Freeman 1.1) | 1.00 | 0.89 | 2.01 | 9.2 |
+
+Reading: multiple-flow routing is already unbiased in its *mean*
+direction on a regular grid (the flux centroid is symmetric); the grid
+shows in single-thread routes. Jitter halves steepest descent's bias, with
+the minimum at 0.75, while MFD's error grows slowly with jitter. 0.75 is
+also the largest jitter the kernel radius 1.25 covers (§3). So the default
+stays **0.75** (`space.toml`).
+
+### Differences from the design
+
+- **Tables follow `docs/data-schemas.md`:** `schedule.toml`,
+  `refinement.toml` (not `refine.toml`), `fields.toml` and
+  `mod_policy.toml` are the sim's, in `crates/sim/data`; sim-space reads
+  them by path (`data_file!("../sim/data", …)`). `space.toml` keeps only
+  `jitter` and `kernel_radius`; layer counts are in `shells.toml` (with
+  `keep_top`), the stored depth in `refinement.toml`.
+- **Handles in load order** (core first), not sorted by name
+  (data-schemas decision 5). `writable`, not `mod_writable`.
+- **Mods:** a mod's file of a row table (fields, schedule `luau` rows,
+  refinement criteria) adds rows in its namespace. Singleton tables
+  (`space.toml`, `shells.toml`, `mod_policy.toml`) read core layers only
+  (`load_core_table`); a mod's copy is reported and ignored until patches
+  exist. Mods folder: `PLANETSIM_MODS`, else the worktree's `mods/` in dev
+  builds, else `mods/` beside the executable.
+- **Area quadrature:** 3×3 Gauss–Legendre from level 10 (not 2×2 from
+  16). The 2×2 rule's children did not sum to their parent within 1e-14
+  at level 10; the 3×3 rule does, and the closed form loses digits from
+  about level 10.
+- **`sample` reproduces constants to rounding** (a few ulps), not
+  bit-exactly; Shepard normalisation rounds.
+- **`coarsen` takes `want(first_index, parent_key)`**, like `refine`.
+- **The write policy** is `mod_policy.toml`'s `write_policy`, passed to
+  the gate by the caller; the gate refuses `set` on Rust fields
+  (data-schemas decision 20) and logs every write.
+- **Not built:** the published build and the headless checker (the
+  crate's side of §12 exists: loaders return `DataError`, `check_registered`,
+  `bind`, `decls`, `hash`); patches and the table registry; serde on
+  `Space` and `FieldSet` (0c's `FORMAT` bump); `sample_many`,
+  `level_view`, stencils and the flux iterator (§14).
+- **Migrating the 16 existing `include_str!` tables** (§13) is next work
+  for the data track; the grep test's allow list names them.
+
+## 16. The sim-space inspector
+
+A debug view of the tree on the globe, built from the running world, so
+the shared addressing and the refinement can be seen
+(`app/src/render/spaceview.rs`; config `app/assets/spaceview.toml`).
+
+- **Open it:** press **B** (`space_view` in `controls.toml`), or View →
+  "sim-space inspector". **Shift+B** (or the menu's "with LoD tiles")
+  adds the CDLOD tiles selected this frame as green outlines. For a run
+  that starts with it on: `PLANETSIM_SPACEVIEW=1` (or `=tiles`) with
+  `cargo fast`.
+- **What it shows:** leaf outlines coloured by level (warm coarse to cool
+  fine), each leaf's jittered sample as a small white cross, the twelve
+  cube seams in red.
+- **How it refines:** `refinement.toml`'s levels and criteria (the sim's
+  own), capped by `spaceview.toml` (`max_level` 10, `max_leaves` 80,000),
+  over signals from today's fields: relief inside the leaf (interpolated
+  elevation at 3×3 points plus every cell inside), coast distance and
+  plate-boundary distance in leaves, river discharge in m³/s. Criteria on
+  signals the world doesn't have yet (marks, biomass) are skipped and
+  logged. Over budget, criteria are dropped lowest priority first.
+- **Cost:** rebuilt every 2 s on a background thread (150–280 ms for
+  ~60–80k leaves, fast build); the sim thread copies plate ids and
+  discharge into its frames only while the view is on. Each rebuild logs
+  the leaf counts per level and the main-thread time (0.28–0.39 ms
+  per frame mean). Frame bench at 4K (fast build, ~80k leaves): globe
+  3.8 → 4.6 ms mean, limb 5.5 → 6.4 ms; tile outlines add little. Off,
+  it costs nothing.
+
