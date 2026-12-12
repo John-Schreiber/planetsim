@@ -488,6 +488,39 @@ A TOML file that grows conditionals becomes a Luau rule over TOML data.
   `sim::patch` and `patchview` are removed when replaced, not left
   beside the new code.
 
+### Build-free work runs against a previous build
+
+*Owner, 2026-12-11: two agents in parallel, only one of them building.
+The other does Luau, data, docs and design, and must be able to run its
+work against a previous build.*
+
+Luau rules already hot-reload from `rules/`. Most sim data does not:
+tables such as `traits.toml`, `capabilities.toml`, `milestones.toml`,
+`biospheres.toml`, `rocks.toml`, `palette.toml` and `controls.toml` are
+compiled in with `include_str!`, so a data change needs a rebuild. To fix
+that:
+- **Data loads at run time in dev.** One loader for every data file:
+  in dev builds, a file in the data folder named by `PLANETSIM_DATA`
+  (default: the crate's `data/` beside the worktree) overrides the
+  embedded copy. Release builds keep embedding. New tables (refinement
+  criteria, cadences, shells, bands, mark kinds, realms, draft tables)
+  use this loader from the start.
+- **A published build.** The build slot copies its finished binaries
+  (headless checker, test and example executables, and the app with its
+  DLLs) to a shared folder per commit, for example
+  `target/published/<commit>/`, with a manifest.
+- **A headless checker** in that build: loads `PLANETSIM_DATA` and
+  `PLANETSIM_RULES` from a worktree, validates every table and rule (the
+  existing parse and sync tests, run as a command), and runs a short
+  seeded world to report what changed. Build-free agents run it on their
+  own worktree's data and rules without compiling.
+- **The app from a published build** runs through a launcher script that
+  sets the DLL path (an extension of `cargo-queue.ps1`, not a direct
+  `app.exe` start), with `PLANETSIM_DATA` and `PLANETSIM_RULES` pointing
+  at the agent's worktree.
+- **Limit:** a build-free change that needs a new Rust field or hook
+  waits for the build slot. The checker reports it as "needs Rust".
+
 ### Checklist for every step
 
 Each step's "done" includes:
