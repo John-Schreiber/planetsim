@@ -22,18 +22,22 @@
 //! reductions.
 
 
+pub mod columns;
 pub mod config;
 pub mod cube;
-
+pub mod fields;
 pub mod key;
-
-
+pub mod particles;
+pub mod refine;
 pub mod sample;
-
+pub mod schedule;
 pub mod space;
 pub mod tree;
 
 pub use config::{ShellId, ShellsConfig, SpaceConfig};
 pub use cube::Edge;
 pub use key::{Key, MAX_LEVEL};
+pub use fields::{Field, FieldDecl, FieldId, FieldSet, Kind};
+pub use refine::RefineConfig;
+pub use schedule::{ScheduleConfig, Scheduler};
 pub use space::{Neighbour, Origin, Remap, Space};
