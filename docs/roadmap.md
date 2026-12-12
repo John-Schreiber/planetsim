@@ -71,6 +71,8 @@ Outward-facing, so agents don't do them:
   old queue may be pulled in. Branch `0.2`, with master tagged `0.1-alpha`.
 - 2026-12-11: the game must be moddable without recompilation. Fields
   Rust needs are declared in Rust; fields only Luau uses are declared in
-  TOML. Mods (data and rules) load in release builds too.
+  TOML. Mods (data and rules) load in release builds too. Every id that
+  data or Luau touches is namespaced (`core:`, `<mod>:`), with explicit
+  patches for overrides and per-mod Luau environments.
 - Earlier settled decisions: see the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#settled-kept-for-reference).

@@ -458,7 +458,9 @@ rule.
 might change (tables, rules, and fields only Luau uses) must work from
 data and Luau in a release build. A new field that Rust must read to mean
 anything is Rust. A field that can be defined and used only in Luau is
-TOML ([sim-space §4](sim-space.md)).
+TOML ([sim-space §4](sim-space.md)). Every id that data or Luau can name
+is namespaced (`core:…`, `<mod>:…`), and mods change other namespaces only
+through explicit patches.
 
 | Goes in | What | Examples in this replan |
 |---|---|---|

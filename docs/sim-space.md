@@ -359,7 +359,7 @@ moddable without recompilation."):
   and `In<U>` unit are part of that code, so a TOML copy would be a second
   copy.
 - **Data fields** are declared in TOML (`fields.toml` in a data folder or
-  a mod): name, unit (a string checked at load time by `iridium-units`,
+  a mod): a namespaced name (see below), unit (a string checked at load time by `iridium-units`,
   as knob units are), kind (stock or intensive), default, saved or not,
   and an optional decay or diffusion rate from a small built-in set. Only
   Luau rules read and write them: a mod's "soil spirit", a pollution
@@ -377,6 +377,43 @@ moddable without recompilation."):
   diffusion, which run in Rust per tick.
 - **One list:** UI, snapshot and Luau views are generated from both kinds
   together (`decls()`). Tuning values (knobs, criteria) are TOML for both.
+
+### Namespaced ids, for everything data and Luau touch
+
+*Owner, 2026-12-11: namespace fields, and anything Luau touches, for
+easier mod handling.* Every id that data files or Luau can name is
+written `namespace:name`:
+- **Covered:** fields, knobs, table rows (traits, capabilities, rocks,
+  milestones, biospheres; later realms, roles, mark kinds, draft actions,
+  scale bands), Luau hooks and the functions a mod exports, events, and
+  UI panels a mod adds.
+- **Namespaces:** `core` for the built-in game. Each mod's namespace is
+  its id from its `mod.toml`: lowercase, unique, checked at load. Inside
+  its own files a mod may write bare names, which resolve to its own
+  namespace. Naming anything in another namespace needs the full
+  `ns:name`.
+- **Overriding:** a mod changes another namespace's rows only through an
+  explicit patch (`[[patch]] target = "core:traits/oxygenic"`), applied
+  in load order. The checker reports every patch and every conflict (two
+  mods patching the same row) with the load order that resolves it.
+- **Luau isolation:** each mod's rules run in their own environment. A
+  mod reads any field, but writes only its own namespace's fields, plus
+  `core` fields the core declares as writable by mods (`mod_writable =
+  true`, a short reviewed list of the inputs actions may change). Hooks
+  are registered under the mod's namespace, so the order and the source
+  of every effect are known.
+- **Hot paths use numbers, saves use names:** at load, namespaced ids are
+  interned into compact numeric handles in a deterministic order (sorted
+  by `ns:name`), so the same mod set gives the same handles. Snapshots,
+  replays and Luau always use names, never handles.
+- **Missing mods:** a save that names fields or rows from a mod that
+  isn't loaded keeps them as opaque, named blobs and warns. It never
+  reinterprets them.
+- **Migration:** today's ids become `core:` ids. Knob keys keep their
+  dots (`core:planet.radius`), with `:` separating the namespace. Trait
+  slugs, milestone keys and `life.trait.<slug>.*` knobs move under
+  `core`. Bare names in core files resolve to `core`, so core data
+  changes little.
 
 ### Conservation on refine and coarsen
 
