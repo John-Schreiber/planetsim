@@ -29,6 +29,12 @@ pub struct InitialFields {
 }
 
 impl World {
+    /// A new world at the leaf level of the knob `numerics.leaf_level`
+    /// ([`Params::leaf_level`]); otherwise the same as [`World::new`].
+    pub fn with_params(seed: u32, params: Params) -> Self {
+        Self::new(params.leaf_level, seed, params)
+    }
+
     /// A fresh planet: noise continents, ridged starting mountain belts, plates.
     /// `level` is the leaf level of the uniform cube-sphere tree
     /// (`6 · 4^level` leaves; 7 ≈ 72 km on Earth).

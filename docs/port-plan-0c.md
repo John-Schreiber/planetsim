@@ -178,7 +178,7 @@ Stage 1 exists only on the branch; stage 2 is what merges.
 ### 2.3 Coarse levels: one tree, coarse views
 
 Today three more icospheres exist: the climate (`climate_level_offset`,
-level 5), the gyres (`gyre_level` 5) and the life regions (`region_level`
+level 5), the gyres (`gyre_level` 5) and the life regions (`life.regions_level`
 4), each with its own nearest-cell owner map and triangle stencils. On the
 cube sphere they become **coarse views of the same keys**: a coarse level's
 nodes are the ancestors of the leaves, so
@@ -463,14 +463,14 @@ See §4 for the design. Summary for the table:
 
 ### 3.9 Evolution and life regions
 
-- **Today:** `Evolution` owns an icosphere at `region_level` 4 and
+- **Today:** `Evolution` owns an icosphere at `life.regions_level` 4 and
   `owner` (cell → region). `ecology.rs:30–100` sums per-cell environment
   into regions by area, picks a centre cell per region for plate and
   vent, and reads region neighbours for dispersal and plate-boundary
   barriers (`ecology.rs:125–170`). `World::climate_region` maps climate
   cells to regions; `apply_life` hands cover and albedo back per climate
   cell. Wildfire is per region (`ecology.rs`, `fire`).
-- **Regions:** a `CoarseView` at `numerics.region_level` (cube level 4,
+- **Regions:** a `CoarseView` at `life.regions_level` (cube level 4,
   1,536 regions, ~580 km; decision 2). `owner` is key arithmetic;
   region sums are run reductions; `climate_region` disappears (the
   climate view and the region view share keys, so one is an ancestor of
@@ -925,6 +925,12 @@ the knob and coast changes are bit for bit:
 - **P3.** `coasts.toml` with the bit-for-bit factor test (data-schemas
   §7 step 5), since it doesn't need the mesh.
 
+**Status on `port-0c`** (worklog `worklogs/2026-12-12-port-0c.md`):
+steps 1–4 done and C1 green for the sim side (2026-12-12); sim-lore and
+companion ported early (part of step 8). Step 2 kept the old plate
+algorithm on `locate` instead of the `plate_count = 0` stub, so C1 ran
+with plates on and off. Next: step 5.
+
 On branch `port-0c` from `0.2` (one long branch; `cargo fast -p sim`
 compiles from step 3 on, the app from step 8):
 
@@ -1129,7 +1135,7 @@ to undo each.
    5–6. *Reverse:* `numerics.leaf_level` = 6 (cheaper, ~144 km).
 2. **Life regions at cube level 4** (1,536, ~580 km), cheaper than today
    but coarser; lineage ranges are recorded, not checked, in the fixture.
-   *Reverse:* `numerics.region_level` = 5 (6,144; life cost ~2.4× today).
+   *Reverse:* `life.regions_level` = 5 (6,144; life cost ~2.4× today).
 3. **Climate at absolute cube level 5** (6,144 nodes, ~290 km), not
    "leaf level − 1", so the leaf level doesn't drive the dearest phase.
    *Reverse:* `numerics.climate_level` = 6.

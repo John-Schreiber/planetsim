@@ -155,6 +155,10 @@ pub struct Params {
     /// Cube level of the climate's coarse view (each level is 4× more
     /// nodes). Fixed when the planet is created.
     pub climate_level: u32,
+    /// Cube level of the leaves of a new world (6·4^L leaves; 7 ≈ 72 km).
+    /// [`World::with_params`] reads it; [`World::new`] takes the level
+    /// as an argument. Fixed when the planet is created.
+    pub leaf_level: u32,
 }
 
 impl Default for Params {
@@ -210,6 +214,7 @@ impl Params {
             climate_every_steps: 1,
             ocean_volume_factor: 1.0,
             climate_level: 5,
+            leaf_level: 7,
         }
     }
 }

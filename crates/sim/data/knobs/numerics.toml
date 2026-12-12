@@ -162,6 +162,16 @@ category = "Numerics"
 doc = "Cube level of the climate's coarse view (6·4^L nodes; 5 = 6,144, ~290 km). Leaves coarser than it count as themselves. At creation."
 
 [[knob]]
+key = "numerics.leaf_level"
+field = "leaf_level"
+units = ""
+min = 3.0
+max = 10.0
+default = 7.0
+category = "Numerics"
+doc = "Cube level of a new world's leaves (6·4^L leaves; 7 = 98,304, ~72 km; 6 is cheaper at ~144 km). At creation; the app's start screen and World::with_params read it."
+
+[[knob]]
 key = "numerics.tectonic_step"
 field = "tectonics.step_yr"
 units = "yr"
