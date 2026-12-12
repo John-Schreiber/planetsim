@@ -406,12 +406,21 @@ pub fn discover_mods(dir: &Path, reserved: &[String]) -> Result<Vec<ModInfo>, St
     Ok(out)
 }
 
+static ROOTS: OnceLock<Roots> = OnceLock::new();
+
+/// Fix the process-wide roots before anything reads data, instead of
+/// resolving them from the environment: the headless checker points them at
+/// the worktree and mods it checks, in any build. Fails if data were already
+/// read (the roots are then fixed).
+pub fn set_roots(r: Roots) -> Result<(), String> {
+    ROOTS.set(r).map_err(|_| "data roots are already fixed (data was read before set_roots)".to_string())
+}
+
 /// The process-wide roots, resolved once from the environment:
 /// `PLANETSIM_DATA` (dev builds), and the mods folder `PLANETSIM_MODS`,
 /// else (dev builds) the worktree's `mods/`, else `mods/` beside the
 /// executable. Bad mods are dropped with a warning, never fatal.
 pub fn roots() -> &'static Roots {
-    static ROOTS: OnceLock<Roots> = OnceLock::new();
     ROOTS.get_or_init(|| {
         let policy_file = mod_policy_file();
         let dev_root: Option<PathBuf> = if cfg!(feature = "dev-data") {

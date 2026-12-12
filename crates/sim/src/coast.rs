@@ -273,8 +273,13 @@ impl CoastTable {
 
     /// Load the core `coasts.toml` (embedded, or the dev override).
     pub fn load() -> Result<CoastTable, sim_core::data::DataError> {
+        CoastTable::load_in(sim_core::data::roots())
+    }
+
+    /// [`load`](Self::load) under explicit roots (the headless checker's).
+    pub fn load_in(roots: &sim_core::data::Roots) -> Result<CoastTable, sim_core::data::DataError> {
         let file = coasts_file();
-        let layer = sim_core::data::core_layer_in(sim_core::data::roots(), &file)?;
+        let layer = sim_core::data::core_layer_in(roots, &file)?;
         CoastTable::parse(&layer.text).map_err(|m| sim_core::data::DataError::new(file.name, layer.source.clone(), m))
     }
 

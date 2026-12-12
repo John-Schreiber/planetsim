@@ -134,10 +134,15 @@ pub fn knob_files() -> &'static [sim_core::data::DataFile] {
 /// key is a knob the build knows ("needs Rust" otherwise), that each knob
 /// has exactly one default, and that it lies in the knob's range.
 pub fn load_defaults() -> Result<Vec<(&'static str, f64)>, sim_core::data::DataError> {
-    use sim_core::data::{DataError, core_layer_in, roots};
+    load_defaults_in(sim_core::data::roots())
+}
+
+/// [`load_defaults`] under explicit roots (the headless checker's).
+pub fn load_defaults_in(roots: &sim_core::data::Roots) -> Result<Vec<(&'static str, f64)>, sim_core::data::DataError> {
+    use sim_core::data::{DataError, core_layer_in};
     let mut out: Vec<(&'static str, f64)> = Vec::with_capacity(KNOBS.len());
     for f in KNOB_DATA {
-        let layer = core_layer_in(roots(), f)?;
+        let layer = core_layer_in(roots, f)?;
         let rows: KnobRows = layer.parse(f.name)?;
         for r in rows.knob {
             let err = |m: String| DataError::new(f.name, layer.source.clone(), m);

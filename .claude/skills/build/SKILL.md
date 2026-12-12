@@ -74,7 +74,7 @@ Run each of these through the queue: `pwsh -File scripts/cargo-queue.ps1 [-Brief
 | Build the app only | `cargo fast-build` |
 | Run a sim example | `cargo ex life -- 6 1 500` |
 | Sim tests | `cargo ftest` (filter: `cargo ftest -- name`) |
-| All non-app workspace tests | `cargo ftest-all` (`sim-core`, `sim-space`, `sim`, `sim-lore`, `rules`, `companion`) |
+| All non-app workspace tests | `cargo ftest-all` (`sim-core`, `sim-space`, `sim`, `sim-lore`, `rules`, `companion`, `checker`) |
 | One test file | `cargo ftest --test determinism` |
 | Single crate tests | `cargo test --profile fast -p <sim-core\|sim-space\|sim-lore\|rules\|companion>` |
 | Lint (all crates) | `cargo lint` |
@@ -102,6 +102,19 @@ Measured on this machine (Ryzen 7 5700X3D), rebuild after editing one file:
 | app, edit in `sim/` | ~30 s | ~390 s |
 | `life` example, edit in `sim/` | ~13 s | ~45 s |
 | sim tests, edit in `sim/` | ~20 s | ~72 s |
+
+## Published builds (build-free sessions)
+
+A session without the build slot runs a build another session published:
+`pwsh -File scripts/published.ps1 -Run planetsim-check -- --run 20` checks
+the current worktree's data, rules and mods with the newest published
+build (exit 0 clean, 1 errors, 2 needs Rust), and `-Run app -- 5 1` starts
+that build's app against the worktree (set `PLANETSIM_RUN`). `-List` shows
+what is published. The build slot publishes with
+`pwsh -File scripts/published.ps1 -Publish` (fast builds through the
+queue, copied to the main checkout's `target/published/<commit>/`).
+Examples in a published build read their compiled-in data; the app and the
+checker read the worktree's. Never start a published `app.exe` directly.
 
 ## Documentation
 
