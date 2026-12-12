@@ -77,7 +77,9 @@ pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<
             let mut new_mesh = None;
             if frame.elevation.len() != topology.len() || frame.space_seed != topology.seed() {
                 let (refined, lookup);
+                let t0 = Instant::now();
                 (topology, refined, lookup) = crate::render::globe::render_mesh_for(frame.level, frame.space_seed);
+                eprintln!("prep: space copy rebuilt (level {}, seed {}) in {:.0} ms", frame.level, frame.space_seed, t0.elapsed().as_secs_f64() * 1e3);
                 glow_env.clear();
                 new_mesh = Some((topology.clone(), refined, lookup));
             }
