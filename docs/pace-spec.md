@@ -273,7 +273,9 @@ D = clamp(max(wall_s, min_ticks × dt / pace), 0, max_wall_s)     (wall seconds)
 - `wall_s` makes the ease look the same at every fast pace.
 - `min_ticks` keeps it from running ahead of the fields around it at a
   slow pace: a coast should not flip in 1 s while the sea level that
-  flips it takes 10 s per tick to move.
+  flips it takes 10 s per tick to move. A row whose floor is a process's
+  cadence names the process instead (`min_ticks_from = "core:life"`), so
+  `pace.toml` never repeats a cadence from `schedule.toml`.
 - `max_wall_s` keeps a slow pace from smearing a change over minutes.
 
 Progress advances with wall time while the presentation clock runs, and
@@ -319,7 +321,7 @@ where the sim knows it, as marks do); the viewer starts the ease when
 | `climate_class` | climate | categorical outputs (biome, sea-ice class, permafrost) | continuous climate fields need no ease: tendencies (§3.7) |
 | `mosaic_epoch`, `microclimate_rebake` | bands 0 and 1, µ | per-tile cross-fades | duration from `bands.toml [mosaic] blend_s`, one source |
 | `mark_birth`, `mark_end` | marks ([marks §2.3](marks-spec.md#23-in-time-birth-ageing-and-death-without-a-pop)) | relief and fresh look in; out with the fold channel rising in step | "the viewer's blend time" there is these rows |
-| `order_appear`, `order_vanish`, `role_switch` | life regions | instance thresholds by rank; cover colour and placeholder sets | life's cadence is the `min_ticks` |
+| `order_appear`, `order_vanish`, `role_switch` | life regions | instance thresholds by rank; cover colour and placeholder sets | `min_ticks_from = "core:life"`: life's cadence, read from `schedule.toml` |
 | `tile_arrive`, `layer_switch` | the app | a late tile; a layer or map-mode switch (today a restart, a pop) | run while paused |
 | `player_edit` | commands | §2.7 | run while paused |
 | `scene_cut` | load, new world, time backwards | nothing: a cut | a change the player asked for; the pulse test skips 1 s after one |
@@ -577,6 +579,7 @@ A mod adds `[[era]]` rows (a new milestone era) and `[[ease]]` rows for
 its own change classes, and retunes core rows with patches. A new curve
 or a new presentation kind needs Rust. The checker validates
 `pace.toml`: known curve names, `wall_s` or `wall_s_from` but not both,
+`min_ticks` or `min_ticks_from` (a registered process) but not both,
 eras whose `enter` names a milestone key or `start`, and `blend_by`
 naming a share the world exposes to Luau.
 

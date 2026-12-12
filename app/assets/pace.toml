@@ -100,6 +100,9 @@
 #   paused             "freeze" (default): progress stops while paused;
 #                      "run": eases in wall time even when paused.
 #   wall_s_from        instead of wall_s: a value read by name elsewhere.
+#   min_ticks_from     instead of min_ticks: a process id of schedule.toml
+#                      ("core:life"); the floor is that process's cadence,
+#                      so the table never repeats a cadence.
 #
 # [events]         sim events played at their timestamps (spec §3.6)
 # [pulse]          pulse-test thresholds (spec §5); the run settings stay
@@ -294,7 +297,7 @@ id = "climate_class"
 what = "a categorical climate output flips (biome, sea-ice class, permafrost flag)"
 curve = "smoothstep"
 wall_s = 2.0
-min_ticks = 2.0              # the climate's cadence in schedule.toml today; TUNE in 0d
+min_ticks_from = "core:climate"   # TUNE the cadence in 0d (schedule.toml)
 max_wall_s = 8.0
 
 [[ease]]
@@ -335,7 +338,7 @@ id = "order_appear"
 what = "an order arrives in a life region; its organisms grow in by rank"
 curve = "smoothstep"
 wall_s = 3.0
-min_ticks = 2.0              # life's cadence in schedule.toml today
+min_ticks_from = "core:life"
 max_wall_s = 12.0
 
 [[ease]]
@@ -343,7 +346,7 @@ id = "order_vanish"
 what = "an order dies out in a life region; its organisms shrink away by rank"
 curve = "smoothstep"
 wall_s = 3.0
-min_ticks = 2.0
+min_ticks_from = "core:life"
 max_wall_s = 12.0
 
 [[ease]]
@@ -351,7 +354,7 @@ id = "role_switch"
 what = "the dominant role or look in a region changes (cover colour, placeholder set)"
 curve = "smoothstep"
 wall_s = 2.0
-min_ticks = 2.0
+min_ticks_from = "core:life"
 max_wall_s = 8.0
 
 # ANCHOR_END: life_eases

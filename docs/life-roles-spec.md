@@ -44,12 +44,12 @@ The page has twelve parts:
 | Word | Meaning |
 |---|---|
 | **order** | the unit of simulated life ([growth §1h](growth-directions.md#1-life-with-stakes)). Until layer 4's `Lineage` → `Order` refactor, an order is the taxonomy's order label over today's lineages (§1.3). |
-| **region** | a life region: a node of the `CoarseView` at `numerics.region_level` (cube level 4, 1,536 regions, ~580 km; [port plan §3.9](port-plan-0c.md#39-evolution-and-life-regions), decision 2) |
+| **region** | a life region: a node of the `CoarseView` at the cube level of the knob `life.regions_level` (`crates/sim/data/knobs/life.toml`; its doc string gives the count and size, its default is [port plan](port-plan-0c.md#39-evolution-and-life-regions) decision 2, which calls it `numerics.region_level`) |
 | **role** | a `[[role]]` row in `roles.toml`: harvester, mover, shaper, or a mod's own ([growth §1f](growth-directions.md#1-life-with-stakes)). Roles say how an order looks and changes the ground; tiers say what it eats. |
 | **figure** | a `[[figure]]` row: the placeholder look of an order in one role, as a list of building blocks whose parameters come from the order's traits and statistics (§2). |
 | **building block** | a Rust shape generator with named parameters and anchors (§2.2): `stalk`, `crown`, `blob`, … |
 | **species draw** | a representative species of an order in a region, made by a pure function of keys (§1.4). Drawn, never simulated. |
-| **species cell** | a cell of `species_cell_m` (1 km) where at most `species_per_cell` (3) species of each order are drawn ([band 1 §3.5](band1-spec.md#35-life-l1-placeholders-l4)). |
+| **species cell** | a cell of `species_cell_m` where at most `species_per_cell` species of each order are drawn (`detail.toml` `[stand]`, included in §1.4; [band 1 §3.5](band1-spec.md#35-life-l1-placeholders-l4)). |
 | **placement cell** | a cell on the grid keyed to an order's spacing, which holds its instance candidates ([band 1 §4.4](band1-spec.md#44-instances-placement-cells-thinning-and-cover)). |
 | **instance** | one drawn individual (or one herd member, or one swarm cloud). |
 
@@ -108,7 +108,7 @@ interpolated by presentation time like any stock
 | mean and spread of `water` (need) | 0–1 | as above | as above |
 
 Spreads are floored at `spread_min` and take `spread_default` where the
-source has nothing ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4)'s
+source has nothing ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4-for-real)'s
 default knob). Both are in `[draw]` (§1.4).
 
 ### 1.3 Layer 1's source: orders from today's lineages
@@ -429,7 +429,7 @@ The shaper figures:
 
 ### 3.1 Biomass from the region down to a point
 
-An order's biomass is known per region (~580 km). It is spread over the
+An order's biomass is known per region (§0). It is spread over the
 ground by **suitability**, in two stages, so it sums back to the region:
 
 1. **Region → leaf.** Each leaf's suitability `S_leaf` uses the leaf's
@@ -698,7 +698,8 @@ footprint and far colour are the contract.
 ## 6. Budgets per band
 
 Life's share of bands 0 and 1, as draft data. Instance totals stay in
-`bands.toml` (`organisms`: 5,000 at band 0, 20,000 at band 1); these rows
+`bands.toml` (the `organisms` column, included in
+[band 0 §4.3](band0-spec.md#43-octave-and-instance-limits-per-band)); these rows
 split them by class and own life's GPU time, memory and CPU time:
 
 ```toml
@@ -929,15 +930,22 @@ how to undo it.
 
 ## 11. Hand-synced copies found
 
+*Status 2026-12-12 ([layer 1 plan](layer1-plan.md), Part B): the GPU
+time, species cap, life eases and region size copies are fixed; the
+`bodies.toml` header and the Rust vocabularies need code and are listed
+in the plan's §10 under their build steps.*
+
 - **Life's GPU time** is written in prose tables in band 0 §4.1
   (organisms 3.0 ms, movers 0.5 ms) and band 1 §5.1 (0.4 and 0.2 ms).
-  `roles.toml` `[[budget]]` now owns them; the band specs' tables should
-  point at it when they are next edited.
+  `roles.toml` `[[budget]]` now owns them. *Fixed:* both tables point at
+  it, and band 0 §4.1 includes it.
 - **The 64-species cap** in band 1 §5.2 ("a cap of 64 species in view
-  (knob)") had no file; it is now `[draw] species_in_view`.
+  (knob)") had no file; it is now `[draw] species_in_view`. *Fixed:* band
+  1 §5.2 points at it.
 - **`pace.toml`'s life eases** say `min_ticks = 2.0 # life's cadence in
   schedule.toml today`, a copy of `schedule.toml`'s `[process.life]`
-  cadence. A `min_ticks_from = "core:life"` key would read it.
+  cadence. *Fixed:* a `min_ticks_from = "core:life"` key reads it (and
+  `climate_class` reads `core:climate` the same way).
 - **Two vocabularies named `layer`:** `habitus.toml`'s (canopy, ground,
   climber, crust) and `roles.toml`'s drawing layer (ground, canopy,
   floor, water column, seabed, air). Not a copy but a clash; figures call
@@ -947,6 +955,8 @@ how to undo it.
   print the list and the header point at it, as `patterns.toml` does.
 - **Band 0 §2.5** says life regions are "~500 km (icosphere level 4)";
   after 0c they are cube level 4, ~580 km (port plan decision 2).
+  *Fixed:* band 0 §2.5 and §0 here point at the knob `life.regions_level`
+  (which the port plan calls `numerics.region_level`).
 - **Rust vocabularies in comments** (`roles.toml`'s layers, placements,
   motions, far forms, skins and inputs) are copies until Rust declares
   them; then the checker prints them and the comments point there.

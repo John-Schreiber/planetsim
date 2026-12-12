@@ -12,8 +12,11 @@ without the owner is in §12 with how to reverse it; the worklog is
 this page, never copied.*
 
 **In short.**
-- The sim's climate is solved at cube level 5 (~290 km) and published onto
-  leaves (level 7, ~72 km in 0c; down to ~1.2 km once 0d refines). Bands 0
+- The sim's climate is solved on a coarse level of the tree (the knob
+  `numerics.climate_level`) and published onto the leaves (the knob
+  `numerics.leaf_level` in 0c; down to `refinement.toml`'s `max_level`
+  once 0d refines; sizes in [port plan decisions 1 and 3](port-plan-0c.md#93-decisions-for-review)
+  and the refinement file's comments). Bands 0
   and 1 need the climate at 1–100 m. **µ**, the microclimate function, is
   the bridge: a pure function of the sampled leaf climate, the terrain of
   the outer bands at fixed physical scales, the planet constants and, for
@@ -621,7 +624,7 @@ number within `rain_snow_width_k` of it).
 - Rock columns give surface albedo by material; µ's `surface_albedo`
   default then gives way to the material's.
 
-**Life placement** ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4),
+**Life placement** ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4-for-real),
 [band 1 §3.5](band1-spec.md#35-life-l1-placeholders-l4)):
 - Suitability reads **climatological outputs only**, through the
   `[[life_response]]` rows. The season setting and the hour never move a
