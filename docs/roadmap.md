@@ -69,5 +69,8 @@ Outward-facing, so agents don't do them:
   migration may be a big bang. Shells, not a volume. Crust particles now,
   SPH later. Smooth pacing is a goal at every step. Valid items from the
   old queue may be pulled in. Branch `0.2`, with master tagged `0.1-alpha`.
+- 2026-12-11: the game must be moddable without recompilation. Fields
+  Rust needs are declared in Rust; fields only Luau uses are declared in
+  TOML. Mods (data and rules) load in release builds too.
 - Earlier settled decisions: see the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#settled-kept-for-reference).
