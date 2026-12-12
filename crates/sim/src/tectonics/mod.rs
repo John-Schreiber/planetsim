@@ -462,7 +462,7 @@ pub struct Tectonics {
     scratch_nodes: Vec<particles::Node>,
     /// The scatter's per-chunk buffers, kept between ticks.
     #[serde(skip)]
-    scratch_shares: Vec<(Vec<Vec<particles::Share>>, Vec<(u32, usize)>)>,
+    scratch_shares: Vec<particles::ShareChunk>,
     /// Seconds spent in each part of `tick` so far: thickening, scatter,
     /// slabs, motion, gather, uplift, then the gather's parts: compaction,
     /// binning, nodes, verdicts, apply (diagnostics, not saved).

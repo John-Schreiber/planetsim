@@ -271,6 +271,10 @@ impl Weights {
 /// thickness, load.
 pub(super) type Share = (u32, [f64; 3]);
 
+/// One chunk of the scatter: shares per particle range, and flips
+/// `(particle, leaf)`.
+pub(super) type ShareChunk = (Vec<Vec<Share>>, Vec<(u32, usize)>);
+
 /// Small particles merge only within this many node sizes of each other,
 /// so the kernel's view of the crust barely changes.
 const MERGE_NEAR: f64 = 0.75;
