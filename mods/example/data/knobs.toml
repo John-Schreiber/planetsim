@@ -19,3 +19,11 @@ min = 0.1
 max = 10.0
 default = 1.0
 doc = "Bloom debt at which the mats bloom and emit a spore_bloom event."
+
+[[knob]]
+key = "scar_min_fire_m"
+units = "m"
+min = 0.0
+max = 100000.0
+default = 500.0
+doc = "Fires over caves at least this wide (radius) leave a spent-spore scar mark."

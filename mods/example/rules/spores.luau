@@ -68,3 +68,24 @@ mod.panel("spores", function(ctx: PanelContext): UiNode?
 	end
 	return { kind = "key_value", key = "cave spores", value = string.format("%.1f g/m²", v), role = "accent" }
 end)
+
+-- ANCHOR: marks
+-- A big fire over the caves leaves a pale scar of spent spores: a mark of
+-- this mod's own kind (data/marks.toml). The mark is placed where the
+-- event says and lives by its row's cover fade; Rust stores, moves, fades
+-- and draws it. `w.marks:add` is queued like every write and takes the
+-- next mark id when applied at the end of the tick (docs/marks-spec.md §5).
+mod.on("core:fire.burned", function(ev: Event, w: World)
+	local radius = ev.size or 0
+	if ev.lat == nil or ev.lon == nil or radius < w.knobs:get("scar_min_fire_m") then
+		return
+	end
+	local caves = if ev.leaves then w:select({ { realm = "caves" } }, ev.leaves) else nil
+	if caves == nil or w:count(caves) == 0 then
+		return
+	end
+	w.marks:add("spore_scar", { disc = { lat = ev.lat, lon = ev.lon, radius = radius } }, {
+		pallor = math.clamp(ev.intensity or 1, 0, 1),
+	})
+end)
+-- ANCHOR_END: marks
