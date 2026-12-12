@@ -452,14 +452,74 @@ category = "Interior"
 doc = "Crustal thickening per unit convergence, ocean under ocean."
 
 [[knob]]
-key = "interior.orogen_width_passes"
-field = "tectonics.orogen_width_passes"
+key = "interior.orogen_width_km"
+field = "tectonics.orogen_width_km"
+units = "km"
+min = 0.0
+max = 2000.0
+default = 300.0
+category = "Interior"
+doc = "Width of mountain belts: convergence uplift is spread over this width (300 km gives the old three smoothing passes at ~110 km cells), at any leaf size."
+
+[[knob]]
+key = "interior.bin_radius"
+field = "tectonics.bin_radius"
+units = ""
+min = 0.5
+max = 4.0
+default = 1.5
+category = "Interior"
+doc = "Reach of a crust particle when crust is gathered onto the crust grid, in node sizes (Wendland kernel support)."
+
+[[knob]]
+key = "interior.cover_min"
+field = "tectonics.cover_min"
+units = ""
+min = 0.05
+max = 1.0
+default = 0.5
+category = "Interior"
+doc = "Share of a fully covered node's particle weight a plate needs to cover a node. Below it in total, the node is a gap: new crust at a ridge, or a hole filled from its plate."
+
+[[knob]]
+key = "interior.slab_reach_km"
+field = "tectonics.slab_reach_km"
+units = "km"
+min = 0.0
+max = 2000.0
+default = 150.0
+category = "Interior"
+doc = "A subducting slab is removed after riding this far under the overriding plate (Earth's arcs stand ~100-200 km behind the trench); its arc magma rises there."
+
+[[knob]]
+key = "interior.slab_time_myr"
+field = "tectonics.slab_time_myr"
+units = "Myr"
+min = 0.1
+max = 200.0
+default = 10.0
+category = "Interior"
+doc = "A subducting slab is removed after this long at the latest."
+
+[[knob]]
+key = "interior.arc_magma_fraction"
+field = "tectonics.arc_magma_fraction"
 units = ""
 min = 0.0
-max = 50.0
-default = 3.0
+max = 1.0
+default = 0.1
 category = "Interior"
-doc = "Width of mountain belts, in smoothing passes."
+doc = "Share of a removed slab's crust that rises as arc magma and thickens the crust above it."
+
+[[knob]]
+key = "interior.accretion_myr"
+field = "tectonics.accretion_myr"
+units = "Myr"
+min = 0.01
+max = 50.0
+default = 1.0
+category = "Interior"
+doc = "Crust added at a boundary in one go (a consumed continent's crust, arc magma from a removed slab) thickens the overriding plate e-folding over this time, so ranges rise instead of jumping."
 
 [[knob]]
 key = "interior.collision_thickening"

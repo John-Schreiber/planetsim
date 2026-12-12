@@ -17,7 +17,7 @@ fn branch(hidden: u64) -> World {
 const PLATE_FILES: &[&str] = &[
     "src/tectonics",
     "src/world",
-    "../sim-core/src/space.rs",
+    "../sim-space/src",
     "../sim-core/src/dmath.rs",
     "../sim-core/src/rng.rs",
     "src/erosion.rs",
@@ -77,4 +77,14 @@ fn plates_ignore_the_hidden_seed() {
     assert_eq!(pa.plate, pb.plate, "plate ownership differs");
     assert_eq!(pa.continental, pb.continental, "continents differ");
     assert_eq!(pa.tectonic_m, pb.tectonic_m, "tectonic crust differs");
+    // The particles themselves (port plan §4.8): ids, plates, crust type,
+    // frame positions and tectonic thickness, bit for bit.
+    let (qa, qb) = (&pa.particles, &pb.particles);
+    assert_eq!(qa.ids(), qb.ids(), "particle ids differ");
+    assert_eq!(qa.plates(), qb.plates(), "particle plates differ");
+    assert!((0..qa.len()).all(|k| qa.crust(k) == qb.crust(k) && qa.states()[k] == qb.states()[k]), "particle crust differs");
+    let bits = |v: &[[f64; 3]]| v.iter().flat_map(|r| r.map(f64::to_bits)).collect::<Vec<u64>>();
+    assert_eq!(bits(qa.rest()), bits(qb.rest()), "particle positions differ");
+    let tbits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+    assert_eq!(tbits(pa.particle_tectonic_m()), tbits(pb.particle_tectonic_m()), "particle tectonic crust differs");
 }

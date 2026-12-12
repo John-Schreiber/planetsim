@@ -38,6 +38,12 @@ fn rotation_is_orthonormal_and_moves_points() {
     }
 }
 
+/// One tick of `dt_yr` with a plate step after it.
+fn step(t: &mut Tectonics, space: &Space, p: &TectonicParams, dt_yr: f64, elev: &mut [f64], load: &mut [f64], uplift: &mut Vec<f64>) {
+    t.tick(space, p, 0.0, 6.371e6, dt_yr, elev, load, uplift);
+    t.dynamics_pass(space, p, 6.371e6, dt_yr, elev);
+}
+
 fn run(p: &TectonicParams, steps: usize) -> (Space, Tectonics, f64, usize, usize, Vec<f64>) {
     let space = crate::grid::uniform(5, 0);
     let mut elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
@@ -46,7 +52,7 @@ fn run(p: &TectonicParams, steps: usize) -> (Space, Tectonics, f64, usize, usize
     let (mut carried, mut uplift) = (vec![0.0; space.len()], Vec::new());
     let (mut spread, mut converge) = (0, 0);
     for _ in 0..steps {
-        t.step(&space, p, 0.0, 6.371e6, 2e6, &mut elev, &mut carried, &mut uplift);
+        step(&mut t, &space, p, 2e6, &mut elev, &mut carried, &mut uplift);
         spread += t.boundary.iter().filter(|&&b| b == Boundary::Spreading).count();
         converge += t
             .boundary
@@ -85,32 +91,34 @@ fn slow_plates_still_move() {
         plume_rate_per_myr: 0.0,
         ..Default::default()
     };
-    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 9);
     // Mark one continent-sized patch and follow it.
-    let marker = |e: &[f64]| -> V3 {
+    let pole = {
+        let t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 9);
+        normalize(t.plates[0].omega)
+    };
+    let start_dir = normalize(cross(pole, [0.3, 0.2, 0.9]));
+    for (i, e) in elev.iter_mut().enumerate() {
+        if dot(space.sample_pos(i), start_dir) > 0.97 {
+            *e = 500.0;
+        }
+    }
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 9);
+    let marker = |t: &Tectonics| -> V3 {
         let mut c = [0.0; 3];
-        for (i, &h) in e.iter().enumerate() {
-            if h > 0.0 {
+        for i in 0..space.len() {
+            if t.continental[i] {
                 c = add(c, space.sample_pos(i));
             }
         }
         normalize(c)
     };
-    let pole = normalize(t.plates[0].omega);
-    let start_dir = normalize(cross(pole, [0.3, 0.2, 0.9]));
-    for (i, e) in elev.iter_mut().enumerate() {
-        if dot(space.sample_pos(i), start_dir) > 0.97 {
-            *e = 500.0;
-            t.continental[i] = true;
-        }
-    }
-    let before = marker(&elev);
+    let before = marker(&t);
     let (mut carried, mut uplift) = (vec![0.0; space.len()], Vec::new());
-    // 1 cm/yr for 0.2 Myr steps = 2 km per step, far below the ~240 km cell.
+    // 1 cm/yr for 0.2 Myr steps = 2 km per step, far below the ~290 km cell.
     for _ in 0..500 {
-        t.step(&space, &p, 0.0, 6.371e6, 2e5, &mut elev, &mut carried, &mut uplift);
+        step(&mut t, &space, &p, 2e5, &mut elev, &mut carried, &mut uplift);
     }
-    let moved_km = dot(before, marker(&elev)).clamp(-1.0, 1.0).acos_d() * 6371.0;
+    let moved_km = dot(before, marker(&t)).clamp(-1.0, 1.0).acos_d() * 6371.0;
     // 100 Myr × 1 cm/yr = 1000 km of travel (less off the plate's equator).
     assert!(moved_km > 300.0, "slow plate stuck: moved {moved_km:.0} km");
 }
@@ -121,4 +129,83 @@ fn big_plates_rift() {
     let (_, t, _, _, _, _) = run(&p, 20);
     assert!(t.rifts > 0, "no rifts");
     assert!(t.active_plates() > 3);
+}
+
+#[test]
+fn belt_width_is_physical() {
+    use super::particles::belt_passes;
+    // 300 km on the fixture's ~110 km cells is the old three passes; finer
+    // cells take more passes for the same width.
+    assert_eq!(belt_passes(300.0, 110.0), 3);
+    assert_eq!(belt_passes(300.0, 72.0), 7);
+    assert_eq!(belt_passes(0.0, 72.0), 0);
+}
+
+#[test]
+fn scatter_conserves_crust_volume_and_rides_with_the_plate() {
+    let space = crate::grid::uniform(4, 0);
+    let p = TectonicParams { plate_count: 3, rift_rate_per_myr: 0.0, plume_initial_count: 0, plume_rate_per_myr: 0.0, ..Default::default() };
+    let mut elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
+    let (mut load, mut uplift) = (vec![0.0; space.len()], Vec::new());
+    for _ in 0..5 {
+        step(&mut t, &space, &p, 2e5, &mut elev, &mut load, &mut uplift);
+    }
+    let volume = |t: &Tectonics| -> f64 {
+        let h = t.handles();
+        (0..t.particles.len())
+            .filter(|&k| t.particles.state(k) == sim_space::particles::State::Surface)
+            .map(|k| t.particles.attr(h.thickness)[k] * t.particles.areas()[k])
+            .sum()
+    };
+    // Erode a kilometre off one interior leaf: the particles lose exactly
+    // that volume.
+    let i = (0..space.len()).find(|&i| t.boundary[i] == Boundary::Interior && t.thickness_m[i] > 2000.0).unwrap();
+    t.scatter(&space, &load); // what the last tick left (margins eroded)
+    let before = volume(&t);
+    t.thickness_m[i] -= 1000.0;
+    t.scatter(&space, &load);
+    let lost = before - volume(&t);
+    let want = 1000.0 * space.area(i);
+    assert!((lost - want).abs() < 1e-9 * want.max(1.0), "lost {lost}, want {want}");
+}
+
+#[test]
+fn particles_move_rigidly_and_keep_the_sphere_covered() {
+    let p = TectonicParams { plate_count: 8, rift_rate_per_myr: 0.0, ..Default::default() };
+    let (space, t, _, _, _, _) = run(&p, 30);
+    // World positions are the plate rotations of the frame positions.
+    let rot: Vec<_> = t.plates.iter().map(|pl| pl.rotation).collect();
+    let pos = t.particles.world_positions(&rot);
+    for k in 0..t.particles.len() {
+        let r = mat3_apply(&rot[t.particles.plates()[k] as usize], t.particles.rest()[k]);
+        assert_eq!(pos[k], r);
+        assert!((length(r) - 1.0).abs() < 1e-12);
+    }
+    // Gaps and trenches roughly balance: the surface particles' area stays
+    // near the sphere's (port plan §4.6 bookkeeping), and every leaf is a
+    // plate's.
+    let ratio = t.surface_area_ratio();
+    assert!((0.9..1.15).contains(&ratio), "surface particle area {ratio} of 4π");
+    assert!(t.plate.iter().all(|&k| (k as usize) < t.plates.len()));
+    let (shown, hidden) = t.area_split(&space);
+    assert!(hidden < 0.05, "hidden overlap {hidden} (shown {shown})");
+}
+
+#[test]
+fn new_ocean_floor_is_young_and_old_floor_subducts() {
+    let p = TectonicParams { plate_count: 10, rift_rate_per_myr: 0.0, ..Default::default() };
+    let (space, t, _, spread, _, _) = run(&p, 40);
+    assert!(spread > 0);
+    assert!(t.inserted > 0, "no crust made at ridges");
+    // Ridge leaves carry younger floor than the ocean at large (the gather
+    // mixes a kernel's width of flank crust in, ~435 km at level 5).
+    let mean = |f: &dyn Fn(usize) -> bool| -> f64 {
+        let v: Vec<usize> = (0..space.len()).filter(|&i| !t.continental[i] && f(i)).collect();
+        v.iter().map(|&i| t.age_myr[i]).sum::<f64>() / v.len().max(1) as f64
+    };
+    let (ridge, all) = (mean(&|i| t.boundary[i] == Boundary::Spreading), mean(&|_| true));
+    assert!(ridge < 0.7 * all, "ridge floor {ridge:.1} Myr, all ocean {all:.1} Myr");
+    // Slabs went under and were removed.
+    assert!(t.subducted_area_sr > 0.0 || t.crust_lost_collision > 0);
 }

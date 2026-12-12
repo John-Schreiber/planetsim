@@ -8,7 +8,7 @@ use sim_space::Space;
 use crate::rng::Rng;
 
 use super::motion::align_pole;
-use super::{Boundary, Crust, FxMap, Plate, PlateFields, Plume, TectonicParams, Tectonics};
+use super::{Boundary, Plate, PlateFields, Plume, TectonicParams, Tectonics};
 
 #[derive(Clone, Copy)]
 struct Grow {
@@ -47,7 +47,8 @@ impl Tectonics {
     /// with random Euler poles, continents where elevation clears the shelf,
     /// ocean-floor age from depth, thickness that floats each column where it
     /// is. `tectonic_m` starts equal to thickness (no surface loads yet),
-    /// `datum_m` at `sea`, and the step counter at zero.
+    /// `datum_m` at `sea`, and the step counter at zero. Each leaf gets one
+    /// crust particle at its sample.
     pub fn from_fields(
         space: &Space,
         elevation: &[f64],
@@ -108,22 +109,8 @@ impl Tectonics {
                 .collect()
         });
 
-        let mut plates: Vec<Plate> = omega
-            .into_iter()
-            .map(|omega| Plate { omega, rotation: MAT3_IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 })
-            .collect();
-        for i in 0..n {
-            let crust = Crust {
-                elevation: elevation[i],
-                carried: 0.0,
-                continental: continental[i],
-                age_myr: age_myr[i],
-                dynamic_m: 0.0,
-                thickness_m: thickness_m[i],
-                tectonic_m: thickness_m[i],
-            };
-            plates[plate[i] as usize].rest.insert(i as u32, crust);
-        }
+        let plates: Vec<Plate> =
+            omega.into_iter().map(|omega| Plate { omega, rotation: MAT3_IDENTITY, subducting: 0, colliding: 0 }).collect();
 
         let mut t = Tectonics {
             plates,
@@ -141,15 +128,29 @@ impl Tectonics {
             crust_lost_erosion: 0,
             spread_area_sr: 0.0,
             subducted_area_sr: 0.0,
+            spread_acc_sr: 0.0,
+            subducted_acc_sr: 0.0,
             plumes: Vec::new(),
             dynamic_topo: vec![0.0; n],
             tectonic_m: thickness_m.clone(),
             thickness_m,
             datum_m: sea,
-            rest_index: (0..n as u32).collect(),
             seed,
             steps: 0,
+            ticks: 0,
+            particles: super::particles::new_store(),
+            inserted: 0,
+            holes_filled: 0,
+            gathered: Default::default(),
+            weights: Default::default(),
+            pending_m: vec![0.0; n],
+            volcanic_m_yr: vec![0.0; n],
+            tectonic_uplift: vec![0.0; n],
+            hood: Default::default(),
         };
+        // One particle per leaf, at its sample (port plan §4.2). Surface
+        // loads start at zero.
+        t.seed_particles(space, &vec![0.0; n]);
         for _ in 0..p.plume_initial_count {
             let pos = rng.unit_vector();
             let lifetime = p.plume_lifetime_myr * rng.range(0.5, 1.5);

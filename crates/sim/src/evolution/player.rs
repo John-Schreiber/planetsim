@@ -23,8 +23,11 @@ impl Evolution {
                 })
             })
             .collect();
-        if !out.iter().any(|&(r, _)| r == nearest) {
-            out.push((nearest, 1.0));
+        // The region holding the centre takes the full effect, also when
+        // its sample sits near the rim of the disc.
+        match out.iter_mut().find(|e| e.0 == nearest) {
+            Some(e) => e.1 = 1.0,
+            None => out.push((nearest, 1.0)),
         }
         out
     }

@@ -79,8 +79,10 @@ pub struct NewParticle {
     pub column: Vec<RockLayer>,
 }
 
-/// The crust particle store, structure of arrays, sorted by id.
-#[derive(Clone, Debug)]
+/// The crust particle store, structure of arrays, sorted by id. Saved
+/// whole (dead slots too, so indices held by the user stay valid across a
+/// save and load).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Particles {
     next_id: u64,
     id: Vec<u64>,
@@ -178,6 +180,12 @@ impl Particles {
         self.attr_default.push(default);
         self.attrs.push(vec![default; self.id.len()]);
         Attr { idx: (self.attrs.len() - 1) as u16, _u: PhantomData }
+    }
+
+    /// The handle of a declared attribute, by name (after a load, where
+    /// handles aren't saved). The unit is the caller's claim.
+    pub fn attr_handle<U>(&self, name: &str) -> Option<Attr<U>> {
+        self.attr_names.iter().position(|n| n == name).map(|k| Attr { idx: k as u16, _u: PhantomData })
     }
 
     /// The attribute names, in handle order.
@@ -463,6 +471,11 @@ mod tests {
         assert_eq!(p.get(th, i).get(), 35000.0);
         assert_eq!(p.get(age, i).get(), 0.0);
         assert_eq!(p.rest()[i], [0.0, 0.0, 1.0]);
+        // Handles by name, and a save round trip keeps everything.
+        assert_eq!(p.attr_handle::<Myr>("age_myr").map(|a| a.index()), Some(age.index()));
+        assert!(p.attr_handle::<M>("missing").is_none());
+        let back: Particles = postcard::from_bytes(&postcard::to_stdvec(&p).unwrap()).unwrap();
+        assert_eq!(back.hash(), p.hash());
         // A late attribute fills with its default.
         let dyn_m = p.declare::<M>("dynamic_m", -1.0);
         assert!(p.attr(dyn_m).iter().all(|&v| v == -1.0));

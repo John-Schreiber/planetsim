@@ -1,46 +1,55 @@
-//! Plate tectonics on the fixed space.
+//! Plate tectonics on crust particles (port plan §4).
 //!
-//! Each plate keeps its crust in its own rest frame (a map from rest-frame
-//! cell to crust), plus the exact cumulative rotation from rest to now.
-//! Every tectonic step:
+//! The solid earth rides on particles (`sim_space::particles`): each one is
+//! a patch of crust with its plate, area, crust type, age and thicknesses,
+//! stored at a fixed position in its plate's frame. A plate is an exact
+//! cumulative rotation, advanced every tick, so motion is continuous and
+//! rigid. Every tick ([`Tectonics::tick`]):
 //!
-//! 1. The current state of each cell is written back into its plate's rest
-//!    frame, so erosion and sediment travel with the plate.
-//! 2. Plate motions evolve. Slab pull speeds up plates whose edges subduct,
-//!    continental keels slow plates down, and poles wander. Large plates can
-//!    rift in two.
-//! 3. Rotations advance, and each cell asks every plate "what of yours is
-//!    here now?" Because rotations are cumulative and exact, sampling error
-//!    stays under half a cell and never builds up. Slow plates move, and
-//!    nothing sticks or streaks.
+//! 1. Leaf changes since the last gather (erosion, deposition, isostasy,
+//!    uplift, the player's hand) are scattered back onto the particles that
+//!    made the leaf, so they ride with the crust.
+//! 2. Slabs ride on beneath their trench and are removed after
+//!    `slab_reach_km` or `slab_time_myr`; part of their crust rises as arc
+//!    magma in the crust above.
+//! 3. The plates turn; the surface particles are binned and gathered onto
+//!    the crust grid (the leaves; uniform and fixed in 0c) with a smooth
+//!    kernel. Per node the most buoyant covering plate wins: continental
+//!    beats oceanic, young ocean floor beats old.
 //! 4. Boundaries resolve:
-//!    - **No plate claims the cell:** new ocean floor at ridge depth (spreading).
-//!    - **Several plates claim it:** the most buoyant wins. Continental beats
-//!      oceanic, and young ocean floor beats old. The loser subducts and is
-//!      removed. If it was continental, it thickens the winner. Convergence
-//!      drives uplift: collision orogens, Andean arcs, island arcs.
+//!    - **No plate covers the node:** a gap. Between plates it is a ridge
+//!      (new ocean floor, or stretched continent in a rift); inside one
+//!      plate it is a thin spot of the particle cover, shown through it.
+//!    - **A particle of another plate converges into a won node:** ocean
+//!      floor subducts (and rides on under the winner); continent collides
+//!      and its crust thickens the winner. Convergence drives uplift:
+//!      collision orogens, Andean arcs, island arcs, in belts of a physical
+//!      width (`orogen_width_km`).
 //!
-//! Ocean floor deepens with age (half-space cooling, depth ∝ √age). Arc crust
-//! that rises near sea level becomes continental, which is how continents grow.
-
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+//! Plate forces, pole wander, rifting and plumes run on the plate clock
+//! ([`Tectonics::dynamics_pass`]). Plate decisions read only the particles'
+//! tectonic state, never the surface (DESIGN "continents stay predictable").
+//! Ocean floor deepens with age through isostasy; arc crust that rises near
+//! sea level becomes continental, which is how continents grow.
 
 use serde::{Deserialize, Serialize};
 
 use crate::dmath::DetMath;
 use crate::geom::{V3, cross, mat3_apply, mat3_apply_t, scale};
-use sim_space::Space;
 use crate::rng::Rng;
+use sim_space::Space;
+use sim_space::particles::Particles;
 
 mod crust;
 mod motion;
+mod particles;
 mod setup;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use crust::{apply_crustal_flow, smooth_continental_pits};
+pub(crate) use crust::apply_crustal_flow;
+use particles::{Gathered, Hood, Weights};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TectonicParams {
@@ -115,8 +124,24 @@ pub struct TectonicParams {
     pub collision_uplift: f64,
     pub andean_uplift: f64,
     pub island_arc_uplift: f64,
-    /// Neighbor-averaging passes that spread uplift into a mountain belt.
-    pub orogen_width_passes: u32,
+    /// Width of a mountain belt, km: convergence uplift is spread over it
+    /// (port plan decision 7; 300 km gives the old 3 smoothing passes at
+    /// ~110 km cells).
+    pub orogen_width_km: f64,
+    /// Kernel support of a particle when crust is gathered onto the crust
+    /// grid, in node sizes.
+    pub bin_radius: f64,
+    /// Share of a full node's particle weight a plate needs to cover it.
+    pub cover_min: f64,
+    /// A subducting slab is removed after riding this far, km.
+    pub slab_reach_km: f64,
+    /// ... or after this long, Myr.
+    pub slab_time_myr: f64,
+    /// Share of a removed slab's crust that rises as arc magma.
+    pub arc_magma_fraction: f64,
+    /// Crust added at a boundary in one go thickens the overriding plate
+    /// e-folding over this time, Myr.
+    pub accretion_myr: f64,
     /// Fraction of a consumed continent's crust added to the winner
     /// (1 = continental volume is conserved).
     pub collision_thickening: f64,
@@ -230,7 +255,13 @@ impl Default for TectonicParams {
             collision_uplift: 0.25,
             andean_uplift: 0.25,
             island_arc_uplift: 0.12,
-            orogen_width_passes: 3,
+            orogen_width_km: 300.0,
+            bin_radius: 1.5,
+            cover_min: 0.5,
+            slab_reach_km: 150.0,
+            slab_time_myr: 10.0,
+            arc_magma_fraction: 0.1,
+            accretion_myr: 1.0,
             collision_thickening: 1.0,
             arc_emergence_m: 500.0,
             subduction_erosion: 0.15,
@@ -250,44 +281,6 @@ impl Default for TectonicParams {
     }
 }
 
-/// Fast hasher for u32 keys (FxHash).
-#[derive(Default, Clone, Copy)]
-pub struct Fx(u64);
-impl Hasher for Fx {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(b as u64);
-        }
-    }
-    fn write_u32(&mut self, i: u32) {
-        self.write_u64(i as u64);
-    }
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-pub type FxMap<V> = HashMap<u32, V, BuildHasherDefault<Fx>>;
-
-/// A column of crust and what rides on it.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Crust {
-    pub elevation: f64,
-    /// A per-cell quantity that rides with the crust: the world uses it for
-    /// the surface-process load (net erosion and deposition thickness), which
-    /// is compensated flexurally rather than locally.
-    pub carried: f64,
-    pub continental: bool,
-    pub age_myr: f64,
-    /// Dynamic topography already applied to this column, m.
-    pub dynamic_m: f64,
-    pub thickness_m: f64,
-    /// Thickness from tectonic processes only (see `Tectonics::tectonic_m`).
-    pub tectonic_m: f64,
-}
-
 /// A mantle plume, fixed in the mantle frame.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Plume {
@@ -304,15 +297,12 @@ pub struct Plume {
 pub struct Plate {
     /// Angular velocity vector, rad/yr (axis = Euler pole).
     pub omega: V3,
-    /// Cumulative rotation from the rest frame to now.
+    /// Cumulative rotation from the plate's frame to now; a particle's
+    /// world position is `rotation · rest`.
     pub rotation: [[f64; 3]; 3],
-    /// Crust by rest-frame cell. Not saved: `Tectonics::step` rebuilds it
-    /// from the per-cell arrays before using it.
-    #[serde(skip)]
-    pub rest: FxMap<Crust>,
-    /// Cells where this plate subducted last step (slab pull).
+    /// Particles of this plate that went under at a trench, and that were
+    /// consumed in a collision, since the last plate step (diagnostics).
     pub subducting: u32,
-    /// Cells where this plate was in continental collision last step.
     pub colliding: u32,
 }
 
@@ -352,6 +342,12 @@ pub struct PlateFields {
     pub thickness_m: Option<Vec<f64>>,
 }
 
+/// Plates, their crust particles, and the crust per leaf gathered from
+/// them. The per-leaf arrays (`plate`, `continental`, `age_myr`,
+/// `thickness_m`, `tectonic_m`, `boundary`, `convergence_m_yr`,
+/// `dynamic_topo`) are what the rest of the sim reads; the world may change
+/// `thickness_m` (surface processes) and `continental`, and the next tick
+/// scatters those changes back onto the particles.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Tectonics {
     pub plates: Vec<Plate>,
@@ -368,18 +364,22 @@ pub struct Tectonics {
     pub elapsed_myr: f64,
     /// Mantle vigor now (after decay).
     pub vigor: f64,
-    /// Continental cells consumed in collisions, lost to gaps, and gained by
-    /// arc emergence (cumulative; for diagnosing crust balance).
+    /// Continental crust consumed in collisions (particles), lost to gaps
+    /// (nodes that turned from continent to new ocean floor), gained by arc
+    /// emergence (nodes) and lost to subduction erosion (nodes); cumulative,
+    /// for diagnosing the crust balance.
     pub crust_lost_collision: u64,
     pub crust_lost_gap: u64,
     pub crust_gained_arc: u64,
-    /// Continental cells lost to subduction erosion (cumulative).
     pub crust_lost_erosion: u64,
-    /// Area of new ocean floor made, and of ocean floor subducted, in the
-    /// last plate step (steradians). These drive volcanic outgassing and the
-    /// deep water cycle.
+    /// Area of new ocean floor made, and of ocean floor subducted, over the
+    /// last plate step (steradians). These drive volcanic outgassing and
+    /// the deep water cycle.
     pub spread_area_sr: f64,
     pub subducted_area_sr: f64,
+    /// The same, summed since the last plate step.
+    spread_acc_sr: f64,
+    subducted_acc_sr: f64,
     pub plumes: Vec<Plume>,
     /// Dynamic topography currently applied per cell, m.
     pub dynamic_topo: Vec<f64>,
@@ -393,12 +393,35 @@ pub struct Tectonics {
     /// Fixed sea-level datum for plate decisions (sea level at creation), so
     /// ice ages and comets can't decide which arcs become continents.
     pub datum_m: f64,
-    rest_index: Vec<u32>,
-    /// Random draws are keyed by (seed, step, purpose, plate): a pure
+    /// Random draws are keyed by (seed, plate step, purpose, plate): a pure
     /// function, so a draw never depends on how many came before, and the
     /// only random state to save is the seed and the step count.
     pub seed: u64,
+    /// Plate steps (dynamics passes) so far.
     pub steps: u64,
+    /// Base ticks so far.
+    pub ticks: u64,
+    /// The crust particles (port plan §4.2).
+    pub particles: Particles,
+    /// Particles inserted at gaps, and nodes shown through a thin cover
+    /// of one plate (holes), so far (diagnostics).
+    pub inserted: u64,
+    pub holes_filled: u64,
+    /// Leaf values as the last gather left them: what the world changed
+    /// since is the difference, scattered onto the particles.
+    gathered: Gathered,
+    /// Which particles made each leaf, with their gather weights.
+    weights: Weights,
+    /// Crust waiting to thicken a leaf (consumed continents, arc magma), m.
+    pending_m: Vec<f64>,
+    /// Plume volcanism per leaf, m/yr, set on the plate clock.
+    volcanic_m_yr: Vec<f64>,
+    /// Uplift from convergence alone, after the belt spreading, m/yr (arc
+    /// emergence reads it, not the plumes' part).
+    tectonic_uplift: Vec<f64>,
+    /// Neighbourhoods of the crust grid, rebuilt after a load.
+    #[serde(skip)]
+    hood: Hood,
 }
 
 /// Purposes of keyed random draws.
@@ -450,61 +473,59 @@ impl Tectonics {
         (0..space.len()).filter(|&i| self.continental[i]).map(|i| space.area(i)).sum::<f64>() / total
     }
 
-    /// Move the plates by `dt_yr` and resolve their boundaries. `elevation`
-    /// and `carried` move with the crust. `uplift` (m/yr) is rewritten from
-    /// convergence.
+    /// The particles' share of the sphere that is at the surface, over 4π
+    /// (1 when gaps and trenches balance exactly; port plan §4.6).
+    pub fn surface_area_ratio(&self) -> f64 {
+        let p = &self.particles;
+        let sum: f64 = (0..p.len()).filter(|&i| p.state(i) == sim_space::particles::State::Surface).map(|i| p.areas()[i]).sum();
+        sum / (4.0 * std::f64::consts::PI)
+    }
+
+    /// Advance the plates one base tick of `dt_yr` (see the module docs).
+    /// `elevation` and `surface_load` follow the crust; `uplift` (m/yr) is
+    /// rewritten from the boundaries and the plumes.
     #[allow(clippy::too_many_arguments)]
-    pub fn step(
+    pub fn tick(
         &mut self,
         space: &Space,
         p: &TectonicParams,
         sea: f64,
         radius_m: f64,
         dt_yr: f64,
-        elevation: &mut Vec<f64>,
-        carried: &mut Vec<f64>,
+        elevation: &mut [f64],
+        surface_load: &mut [f64],
         uplift: &mut Vec<f64>,
     ) {
+        self.ensure_hood(space, radius_m);
+        self.ticks += 1;
+        // Tectonic thickness gains the uplift since the last tick (the same
+        // rule as `World::step_crust_airy`, without surface loads).
+        self.apply_uplift_and_delamination(space, p, dt_yr, uplift);
+        self.scatter(space, surface_load);
+        self.ride_slabs(space, p, radius_m, dt_yr);
+        self.advance(dt_yr);
+        self.gather(space, p, sea, radius_m, dt_yr, elevation, surface_load);
+        self.boundary_uplift(space, p, dt_yr, uplift);
+        self.emergence(p);
+    }
+
+    /// The plate step, on the plate clock (`step_yr`): plate forces, pole
+    /// wander, rifting and plumes over the `dt_yr` since the last one.
+    /// Afterwards `spread_area_sr` and `subducted_area_sr` hold the interval's
+    /// totals.
+    pub fn dynamics_pass(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, dt_yr: f64, elevation: &mut [f64]) {
         let dt_myr = dt_yr / 1e6;
         self.steps += 1;
-
-        // 0. Tectonic thickness gains the uplift the world applied since the
-        // last step (the same rule as `World::step`, without surface loads).
-        self.apply_uplift_and_delamination(space, p, dt_yr, dt_myr, uplift);
-
-        // 1. Rebuild each plate's rest frame from its current cells, so
-        // erosion and sediment travel with the plate and no stale crust survives.
-        self.rebuild_rest_frames(elevation, carried);
-
-        // 2. Forces, wander, rifting. 3. Advance rotations.
         self.elapsed_myr += dt_myr;
         self.vigor = p.mantle_vigor
             * if p.mantle_heat_decay_gyr > 0.0 { (-self.elapsed_myr / (p.mantle_heat_decay_gyr * 1000.0)).exp_d() } else { 1.0 };
+        for pl in &mut self.plates {
+            pl.subducting = 0;
+            pl.colliding = 0;
+        }
         self.dynamics(space, p, radius_m, dt_myr);
-        let (inverse, caps) = self.advance_rotations(space, dt_yr);
-
-        // 4. What lands where, and who wins.
-        let picks = self.sample_boundaries(space, radius_m, &inverse, &caps);
-
-        // 5. Apply: move crust, make new ocean floor, consume losers.
-        self.apply_boundaries(space, p, sea, dt_yr, dt_myr, &picks, elevation, carried, uplift);
-
-        // 6. Spread uplift into belts.
-        crate::erosion::flexural_filter(space, uplift, p.orogen_width_passes);
-
-        // Mantle plumes: swell (dynamic topography, which crust gains as it
-        // rides on and loses as it rides off), volcanic build-up at the hotspot,
-        // and flood basalts from young plume heads.
-        let volcanic = self.plumes_step(space, p, radius_m, dt_myr, elevation, uplift);
-
-        // 7. Passive ocean floor subsides as it ages (keeping sediment and
-        // seamounts). Uplifted arcs can surface and become continental.
-        self.subsidence_and_emergence(space, p, sea, dt_myr, elevation, uplift, &volcanic);
-
-        // Nearest-cell resampling leaves cell-scale jitter in thickness; a
-        // lone thin continental cell is an artifact, not a rift. Raise it to
-        // its thinnest continental neighbor (as `World::step` does for the
-        // full thickness).
-        smooth_continental_pits(space, &self.continental, &mut self.tectonic_m);
+        self.plumes_step(space, p, radius_m, dt_myr, elevation);
+        self.spread_area_sr = std::mem::take(&mut self.spread_acc_sr);
+        self.subducted_area_sr = std::mem::take(&mut self.subducted_acc_sr);
     }
 }

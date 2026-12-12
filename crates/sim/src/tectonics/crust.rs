@@ -1,5 +1,5 @@
-//! Crustal thickness evolution: delamination, lower-crustal flow, mantle
-//! plumes, ocean-floor subsidence, arc emergence, and pit smoothing.
+//! Crustal thickness evolution: delamination, lower-crustal flow and mantle
+//! plumes.
 
 use rayon::prelude::*;
 
@@ -11,12 +11,13 @@ use super::motion::rotation;
 use super::{Plume, TectonicParams, Tectonics, purpose};
 
 impl Tectonics {
-    /// Tectonic thickness gains the uplift applied since the last step, minus
-    /// eclogite delamination and lower-crustal flow.
-    pub(super) fn apply_uplift_and_delamination(&mut self, space: &Space, p: &TectonicParams, dt_yr: f64, dt_myr: f64, uplift: &[f64]) {
+    /// Tectonic thickness gains the uplift applied since the last tick,
+    /// minus eclogite delamination and lower-crustal flow (on the leaves;
+    /// the next scatter carries the change onto the particles).
+    pub(super) fn apply_uplift_and_delamination(&mut self, space: &Space, p: &TectonicParams, dt_yr: f64, uplift: &[f64]) {
         let n = space.len();
         if uplift.len() == n {
-            let lose = 1.0 - (-p.delamination_rate_per_myr * dt_myr).exp_d();
+            let lose = 1.0 - (-p.delamination_rate_per_myr * dt_yr / 1e6).exp_d();
             for i in 0..n {
                 let t = &mut self.tectonic_m[i];
                 let room = (1.0 - *t / p.max_crust_thickness_m).clamp(0.0, 1.0);
@@ -44,7 +45,7 @@ impl Tectonics {
     /// Where cell `i` would stand on its tectonic crust alone, against the
     /// fixed datum: the isostatic target `World::step` uses, without surface
     /// loads.
-    fn tectonic_elevation(&self, p: &TectonicParams, i: usize) -> f64 {
+    pub(super) fn tectonic_elevation(&self, p: &TectonicParams, i: usize) -> f64 {
         let d = self.datum_m;
         let thermal = if self.continental[i] {
             0.0
@@ -54,17 +55,11 @@ impl Tectonics {
         p.isostatic_elevation(self.tectonic_m[i], self.continental[i], d) + thermal + self.dynamic_topo[i]
     }
 
-    /// Age, spawn and retire plumes; apply their swell to `elevation` and
-    /// their volcanism to `uplift`. Returns the volcanic part of uplift per cell.
-    pub(super) fn plumes_step(
-        &mut self,
-        space: &Space,
-        p: &TectonicParams,
-        radius_m: f64,
-        dt_myr: f64,
-        elevation: &mut [f64],
-        uplift: &mut [f64],
-    ) -> Vec<f64> {
+    /// Age, spawn and retire plumes; apply their swell to `elevation` (the
+    /// swell is mantle-fixed dynamic topography: a leaf gains it as crust
+    /// rides on and loses it as it rides off) and set their volcanism per
+    /// leaf, which `tick` adds to the uplift.
+    pub(super) fn plumes_step(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, dt_myr: f64, elevation: &mut [f64]) {
         let n = space.len();
         // Plumes age and drift slowly with mantle flow (Hawaii's moved south
         // while the Emperor chain formed).
@@ -127,41 +122,8 @@ impl Tectonics {
         for i in 0..n {
             elevation[i] += swell[i] - self.dynamic_topo[i];
             self.dynamic_topo[i] = swell[i];
-            uplift[i] += volcanic[i];
         }
-        volcanic
-    }
-
-    /// Passive ocean floor subsides as it ages (keeping sediment and
-    /// seamounts); uplifted arcs can surface and become continental.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn subsidence_and_emergence(
-        &mut self,
-        space: &Space,
-        p: &TectonicParams,
-        sea: f64,
-        dt_myr: f64,
-        elevation: &mut [f64],
-        uplift: &[f64],
-        volcanic: &[f64],
-    ) {
-        for i in 0..space.len() {
-            if self.continental[i] {
-                continue;
-            }
-            let tectonic = uplift[i] - volcanic[i];
-            if uplift[i] <= 1e-6 {
-                let a = self.age_myr[i];
-                elevation[i] += Self::ocean_floor(p, sea, a) - Self::ocean_floor(p, sea, (a - dt_myr).max(0.0));
-            } else if tectonic > 1e-6 && self.tectonic_elevation(p, i) > self.datum_m + p.arc_emergence_m {
-                // Arcs make continents; hotspot islands stay oceanic and sink
-                // once they ride off the plume. Judged on tectonic crust
-                // against the fixed datum, not on the eroded surface and the
-                // current sea level.
-                self.continental[i] = true;
-                self.crust_gained_arc += 1;
-            }
-        }
+        self.volcanic_m_yr = volcanic;
     }
 }
 
@@ -218,24 +180,5 @@ pub(crate) fn apply_crustal_flow(
         let after_t = (t + d).max(0.0);
         elevation[i] += tp.isostatic_elevation(after_t, cont[i], sea) - before;
         thick[i] = after_t;
-    }
-}
-
-/// Raise any single continental cell thinner than all its continental neighbors
-/// to the thinnest of them (removes nearest-cell resampling artifacts without
-/// touching multi-cell basins or rifts).
-pub(crate) fn smooth_continental_pits(space: &Space, continental: &[bool], thick: &mut [f64]) {
-    for i in 0..space.len() {
-        if !continental[i] {
-            continue;
-        }
-        let floor = space
-            .adjacent(i)
-            .filter(|&j| continental[j])
-            .map(|j| thick[j])
-            .fold(f64::INFINITY, f64::min);
-        if floor.is_finite() && thick[i] < floor {
-            thick[i] = floor;
-        }
     }
 }

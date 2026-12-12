@@ -45,7 +45,9 @@ fn report(world: &World) {
         .plates
         .plates
         .iter()
-        .filter(|p| !p.rest.is_empty())
+        .enumerate()
+        .filter(|(k, _)| world.plates.plate.contains(&(*k as u16)))
+        .map(|(_, p)| p)
         .map(|p| (p.omega[0].powi(2) + p.omega[1].powi(2) + p.omega[2].powi(2)).sqrt() * world.params.radius_m * 100.0)
         .collect();
     println!(

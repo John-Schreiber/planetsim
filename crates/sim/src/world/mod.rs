@@ -537,7 +537,8 @@ impl World {
     ///    impacts (`opts.impacts`).
     /// 3. Those surface loads change crustal thickness, and the isostatic
     ///    response spreads flexurally and relaxes on the mantle's timescale.
-    /// 4. Plates move when their clock is due (`opts.tectonics`).
+    /// 4. Plates move (`opts.tectonics`); plate forces, rifts and plumes
+    ///    run when the plate clock is due.
     /// 5. The climate, life and (when `opts.coast`) coasts update on schedule.
     /// 6. Water is re-routed, so `flow` always matches the current surface.
     pub fn step_with(&mut self, dt: f64, opts: StepOptions) {
@@ -606,24 +607,23 @@ impl World {
         self.relax_isostasy(dt);
         lap(&mut timings.isostasy);
 
-        if opts.tectonics {
+        if opts.tectonics && self.params.tectonics.plate_count > 0 {
+            // Plates move every tick; forces, rifts, plumes and the deep
+            // water cycle run on the plate clock.
+            self.plates.tick(
+                &self.space,
+                &self.params.tectonics,
+                self.params.sea_level_m,
+                self.params.radius_m,
+                dt,
+                &mut self.elevation,
+                &mut self.surface_load,
+                &mut self.uplift,
+            );
             self.tectonic_clock_yr += dt;
-            if self.params.tectonics.plate_count > 0 && self.tectonic_clock_yr >= self.params.tectonics.step_yr {
+            if self.tectonic_clock_yr >= self.params.tectonics.step_yr {
                 let tdt = std::mem::take(&mut self.tectonic_clock_yr);
-                self.plates.step(
-                    &self.space,
-                    &self.params.tectonics,
-                    self.params.sea_level_m,
-                    self.params.radius_m,
-                    tdt,
-                    &mut self.elevation,
-                    &mut self.surface_load,
-                    &mut self.uplift,
-                );
-                // Re-sampling crust onto the nearest cell leaves cell-scale jitter
-                // in thickness; raise any lone thin continental cell to its
-                // thinnest continental neighbor.
-                crate::tectonics::smooth_continental_pits(&self.space, &self.plates.continental, &mut self.plates.thickness_m);
+                self.plates.dynamics_pass(&self.space, &self.params.tectonics, self.params.radius_m, tdt, &mut self.elevation);
                 self.water_cycle(tdt);
             }
         }
