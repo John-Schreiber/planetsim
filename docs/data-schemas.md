@@ -264,6 +264,7 @@ here: a table lives with the crate whose Rust gives it meaning.
 | `looks.toml` | sim (later sim-detail) | — | bindings | a channel |
 | `materials.toml` | sim (later sim-detail) | `Rock` enum, `rocks.toml`, planned `surface.toml` | materials | a pattern generator |
 | `patterns.toml` | sim (later sim-detail) | — | patterns | a generator |
+| `detail.toml` | sim (later sim-detail) | — (new, [band 1 spec](band1-spec.md) §6) | no (sections are patched) | a detail function |
 | `coasts.toml` | sim | `CoastType`, `TYPES`, the score array, palette `[[coast]]` | coast types | a factor |
 | `karst.toml` | sim | `KarstStyle` and its choice | styles | a climate input or feature |
 | `weather.toml` | sim (later sim-detail) | — (new) | weather types | a chance rule or look channel |
