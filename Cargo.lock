@@ -5490,6 +5490,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sim-space"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "sim-core",
+ "toml",
+]
+
+[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
