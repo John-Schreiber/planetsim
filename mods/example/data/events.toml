@@ -1,0 +1,9 @@
+# Events this mod emits. Event kinds are rows, so they are public by
+# default: other mods may listen with mod.on("example:spore_bloom", ...).
+
+format = 1
+
+[[event]]
+id = "spore_bloom"
+label = "lantern mats bloom"
+log = "Lantern mats bloomed in {intensity} places."   # events log line; {name} reads the payload

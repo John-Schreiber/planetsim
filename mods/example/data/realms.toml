@@ -1,0 +1,14 @@
+# A cave realm under karst. Rows are public by default, so other mods can
+# name `example:caves`. Ids from core are written in full.
+
+format = 1
+
+[[realm]]
+id = "caves"
+label = "lantern caves"
+doc = "Dissolved caves under karst: dark, damp, fed from above."
+bounds = [{ field = "core:karst_fraction", above = 0.2 }]
+open_at_start = false
+opened_by = { traits_any = ["core:bioluminescence", "core:rock_dissolving"] }
+tiers = ["core:producer", "core:grazer", "core:decomposer"]
+varied_by = ["core:temperature", "spore_load"]

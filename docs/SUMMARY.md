@@ -10,6 +10,7 @@
 - [Replan: adaptive samples, human scale first](replan-human-scale.md)
 - [Band 0 spec: reference scenes and their inputs](band0-spec.md)
 - [Data schemas and the mod format](data-schemas.md)
+- [Port plan for 0c: the sim and the app onto sim-space](port-plan-0c.md)
 
 # Status and handovers
 

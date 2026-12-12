@@ -1,0 +1,9 @@
+# A periodic Luau hook's cadence. Mods may add "luau" processes only.
+
+format = 1
+
+[process.blooms]           # example:blooms, used by mod.every("blooms", ...)
+cadence = 20
+stagger = false
+phase = 3
+runs = "luau"
