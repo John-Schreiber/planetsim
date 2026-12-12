@@ -23,7 +23,7 @@ use std::marker::PhantomData;
 
 use sim_core::data::{CORE, DataError, DataFile, Id, Layer, WritePolicy};
 use sim_core::dmath::DetMath;
-use sim_core::mesh::{dot, sub, tangent_frame};
+use sim_core::geom::{dot, sub, tangent_frame};
 use sim_core::units::{In, SiInfo, SimUnit};
 
 use crate::space::{Origin, Remap, Space};

@@ -13,7 +13,7 @@
 //! Z-order, a node before its descendants, and a node's descendants in one
 //! contiguous run after it.
 
-use sim_core::mesh::V3;
+use sim_core::geom::V3;
 
 use crate::cube;
 

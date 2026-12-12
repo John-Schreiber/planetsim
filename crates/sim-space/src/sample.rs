@@ -9,7 +9,7 @@
 //! per-sample Wendland C2 kernel (Shepard weights): constants to rounding,
 //! smooth across level changes and seams, never "the cell's value".
 
-use sim_core::mesh::{V3, length, sub};
+use sim_core::geom::{V3, length, sub};
 
 use crate::key::Key;
 use crate::space::Space;
@@ -147,7 +147,7 @@ mod tests {
     use super::*;
     use crate::config::SpaceConfig;
     use crate::cube;
-    use sim_core::mesh::normalize;
+    use sim_core::geom::normalize;
     use sim_core::rng::Rng;
 
     fn adaptive() -> Space {

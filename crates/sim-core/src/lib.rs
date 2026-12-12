@@ -2,8 +2,8 @@
 //! for the `sim` planet simulation.
 //!
 //! Everything here is pure infrastructure with no simulation state: `DetMath`
-//! (`libm` wrappers for cross-platform determinism), the icosahedral geodesic
-//! [`mesh`], SplitMix64 [`rng`], 3D gradient [`noise`], the TOML-backed
+//! (`libm` wrappers for cross-platform determinism), the sphere vector helpers
+//! [`geom`], SplitMix64 [`rng`], 3D gradient [`noise`], the TOML-backed
 //! [`palette`], compile-time/runtime [`units`], and the runtime [`data`]
 //! loader every data table reads through.
 
@@ -13,7 +13,7 @@ extern crate uom;
 
 pub mod data;
 pub mod dmath;
-pub mod mesh;
+pub mod geom;
 pub mod noise;
 pub mod palette;
 pub mod rng;

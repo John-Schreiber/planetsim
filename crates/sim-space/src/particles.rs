@@ -19,7 +19,7 @@ use std::marker::PhantomData;
 
 use rayon::prelude::*;
 use sim_core::dmath::DetMath;
-use sim_core::mesh::{Mat3, V3, cross, dot, mat3_apply, mat3_apply_t, normalize};
+use sim_core::geom::{Mat3, V3, cross, dot, mat3_apply, mat3_apply_t, normalize};
 use sim_core::units::{In, SimUnit};
 
 use crate::columns::{Columns, RockLayer};
@@ -415,7 +415,7 @@ pub fn perpendicular(p: V3) -> V3 {
 mod tests {
     use super::*;
     use crate::config::SpaceConfig;
-    use sim_core::mesh::{MAT3_IDENTITY, length, mat3_mul};
+    use sim_core::geom::{MAT3_IDENTITY, length, mat3_mul};
     use sim_core::rng::Rng;
     use sim_core::units::{M, Myr};
 

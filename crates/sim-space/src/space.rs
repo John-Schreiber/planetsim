@@ -3,7 +3,7 @@
 
 use rayon::prelude::*;
 use sim_core::dmath::DetMath;
-use sim_core::mesh::{V3, length, sub};
+use sim_core::geom::{V3, length, sub};
 
 use crate::config::SpaceConfig;
 use crate::cube::{self, Edge};

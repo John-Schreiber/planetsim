@@ -14,7 +14,7 @@ use std::f64::consts::FRAC_PI_4;
 use std::sync::LazyLock;
 
 use sim_core::dmath::DetMath;
-use sim_core::mesh::{V3, dot, normalize};
+use sim_core::geom::{V3, dot, normalize};
 
 use crate::key::MAX_LEVEL;
 
@@ -229,7 +229,7 @@ pub fn point_reps(face: u8, x: u32, y: u32) -> Vec<(u8, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim_core::mesh::{cross, length, sub};
+    use sim_core::geom::{cross, length, sub};
 
     #[test]
     fn faces_are_right_handed_and_round_trip() {

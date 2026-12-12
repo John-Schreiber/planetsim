@@ -1,7 +1,7 @@
 //! Seeded 3D gradient noise (Perlin-style). Integer hashing only, so results
 //! are identical on every platform, which keeps the simulation deterministic.
 
-use crate::mesh::V3;
+use crate::geom::V3;
 
 const GRAD: [[f64; 3]; 12] = [
     [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0], [1.0, -1.0, 0.0], [-1.0, -1.0, 0.0],

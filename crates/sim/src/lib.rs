@@ -1,7 +1,7 @@
 //! Planet simulation core: geometry, climate, landscape evolution, plate
 //! tectonics, and life. No rendering engine or scripting lives here.
 
-pub use sim_core::{dmath, mesh, noise, palette, rng, units};
+pub use sim_core::{dmath, geom, noise, palette, rng, units};
 
 pub mod baseline;
 pub mod bench;
