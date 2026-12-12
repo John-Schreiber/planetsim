@@ -344,6 +344,12 @@ fn parse(text: &str) -> Result<(Vec<Plan>, Vec<MarkRow>), String> {
     Ok((plans, f.mark))
 }
 
+/// Check `data/bodies.toml`-style text as the game reads it: returns the
+/// plan and mark counts. For tests and the headless checker.
+pub fn check(text: &str) -> Result<(usize, usize), String> {
+    parse(text).map(|(p, m)| (p.len(), m.len()))
+}
+
 static DATA: OnceLock<(Vec<Plan>, Vec<MarkRow>)> = OnceLock::new();
 
 fn data() -> &'static (Vec<Plan>, Vec<MarkRow>) {

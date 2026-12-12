@@ -1,4 +1,5 @@
-# Interior simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+# Interior simulation knobs (read by crates/sim/build.rs into knobs_gen.rs;
+# `default` is read at run time, see ../README.md).
 
 [[knob]]
 key = "interior.continental_density"
@@ -6,6 +7,7 @@ field = "tectonics.continental_density_kg_m3"
 units = "kg/m³"
 min = 1500.0
 max = 4000.0
+default = 2800.0
 category = "Interior"
 doc = "Continental crust density."
 
@@ -15,6 +17,7 @@ field = "tectonics.oceanic_density_kg_m3"
 units = "kg/m³"
 min = 1500.0
 max = 4000.0
+default = 2900.0
 category = "Interior"
 doc = "Oceanic crust density."
 
@@ -24,6 +27,7 @@ field = "tectonics.mantle_density_kg_m3"
 units = "kg/m³"
 min = 2000.0
 max = 6000.0
+default = 3300.0
 category = "Interior"
 doc = "Mantle density."
 
@@ -33,6 +37,7 @@ field = "tectonics.water_density_kg_m3"
 units = "kg/m³"
 min = 500.0
 max = 2000.0
+default = 1030.0
 category = "Interior"
 doc = "Ocean water density."
 
@@ -42,6 +47,7 @@ field = "tectonics.oceanic_thickness_m"
 units = "m"
 min = 500.0
 max = 30000.0
+default = 7000.0
 category = "Interior"
 doc = "Thickness of new oceanic crust."
 
@@ -51,6 +57,7 @@ field = "tectonics.crustal_flow_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 10.0
+default = 5.0
 category = "Interior"
 doc = "How fast over-thick crust flows sideways."
 
@@ -60,6 +67,7 @@ field = "tectonics.max_crust_thickness_m"
 units = "m"
 min = 10000.0
 max = 200000.0
+default = 75000.0
 category = "Interior"
 doc = "Crust thicker than this flows sideways (plateau height)."
 
@@ -69,6 +77,7 @@ field = "flexure_passes"
 units = ""
 min = 0.0
 max = 50.0
+default = 3.0
 category = "Interior"
 doc = "Width of the flexural response to surface loads (erosion, sediment), in smoothing passes; 0 = local."
 
@@ -78,6 +87,7 @@ field = "flexural_memory_myr"
 units = "Myr"
 min = 0.01
 max = 1000.0
+default = 2.0
 category = "Interior"
 doc = "Time for surface loads to relax from flexural to local compensation."
 
@@ -87,6 +97,7 @@ field = "mantle_relaxation_yr"
 units = "yr"
 min = 1.0
 max = 1.0e7
+default = 5000.0
 category = "Interior"
 doc = "Time for isostatic rebound."
 
@@ -96,6 +107,7 @@ field = "tectonics.plate_count"
 units = ""
 min = 0.0
 max = 200.0
+default = 14.0
 category = "Interior"
 doc = "Plates at start (0 = no tectonics)."
 
@@ -105,6 +117,7 @@ field = "tectonics.max_plates"
 units = ""
 min = 1.0
 max = 1000.0
+default = 40.0
 category = "Interior"
 doc = "Plates can multiply by rifting up to this many."
 
@@ -114,6 +127,7 @@ field = "tectonics.slab_pull_cm_yr"
 units = "cm/yr"
 min = 0.0
 max = 100.0
+default = 24.0
 category = "Interior"
 doc = "Extra speed of a plate whose whole edge subducts."
 
@@ -123,6 +137,7 @@ field = "tectonics.delamination_thickness_m"
 units = "m"
 min = 10000.0
 max = 200000.0
+default = 45000.0
 category = "Interior"
 doc = "Continental crust thicker than this delaminates."
 
@@ -132,6 +147,7 @@ field = "tectonics.delamination_rate_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 10.0
+default = 0.05
 category = "Interior"
 doc = "Share of the excess root lost per Myr."
 
@@ -141,6 +157,7 @@ field = "tectonics.mantle_vigor"
 units = "× Earth"
 min = 0.0
 max = 10.0
+default = 1.0
 category = "Interior"
 doc = "Mantle convection vigor (internal heat): scales plate speeds and plumes."
 
@@ -150,6 +167,7 @@ field = "tectonics.mantle_heat_decay_gyr"
 units = "Gyr"
 min = 0.0
 max = 100.0
+default = 3.0
 category = "Interior"
 doc = "Vigor decays e-fold over this time as radiogenic heat runs down (0 = never)."
 
@@ -159,6 +177,7 @@ field = "geochem.outgassing"
 units = "× start"
 min = 0.0
 max = 100.0
+default = 1.0
 category = "Interior"
 doc = "Volcanic CO2 outgassing relative to the starting planet."
 
@@ -168,6 +187,7 @@ field = "geochem.ridge_weight"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.5
 category = "Interior"
 doc = "Share of outgassing from spreading ridges."
 
@@ -177,6 +197,7 @@ field = "geochem.arc_weight"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.3
 category = "Interior"
 doc = "Share of outgassing from subduction arcs."
 
@@ -186,6 +207,7 @@ field = "geochem.plume_weight"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.2
 category = "Interior"
 doc = "Share of outgassing from plumes."
 
@@ -195,6 +217,7 @@ field = "geochem.water_degas_m"
 units = "m"
 min = 0.0
 max = 10000.0
+default = 330.0
 category = "Interior"
 doc = "Water released per m² of new ocean floor (column)."
 
@@ -204,6 +227,7 @@ field = "geochem.water_regas_m"
 units = "m"
 min = 0.0
 max = 10000.0
+default = 330.0
 category = "Interior"
 doc = "Water carried down per m² of subducted floor (column)."
 
@@ -213,6 +237,7 @@ field = "geochem.regas_depth_exponent"
 units = ""
 min = 0.0
 max = 5.0
+default = 1.0
 category = "Interior"
 doc = "Regassing ∝ ocean depth^this (sea-level self-regulation)."
 
@@ -222,6 +247,7 @@ field = "tectonics.keel_drag_cm_yr"
 units = "cm/yr"
 min = 0.0
 max = 50.0
+default = 3.0
 category = "Interior"
 doc = "Speed lost by a fully continental plate."
 
@@ -231,6 +257,7 @@ field = "tectonics.collision_drag_cm_yr"
 units = "cm/yr"
 min = 0.0
 max = 50.0
+default = 20.0
 category = "Interior"
 doc = "Speed lost by a plate whose whole edge is in continental collision."
 
@@ -240,6 +267,7 @@ field = "tectonics.plate_relaxation_myr"
 units = "Myr"
 min = 0.01
 max = 1000.0
+default = 20.0
 category = "Interior"
 doc = "Time for plate speed to follow its forces."
 
@@ -249,6 +277,7 @@ field = "tectonics.pole_wander_deg_per_myr"
 units = "°/√Myr"
 min = 0.0
 max = 90.0
+default = 1.0
 category = "Interior"
 doc = "Random drift of plate motion direction."
 
@@ -258,6 +287,7 @@ field = "tectonics.pole_alignment"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.6
 category = "Interior"
 doc = "Pull of Euler poles toward the spin axis (N–S ranges)."
 
@@ -267,6 +297,7 @@ field = "tectonics.rift_thinning"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.6
 category = "Interior"
 doc = "Thickness of stretched continent in a new rift, as a fraction."
 
@@ -276,6 +307,7 @@ field = "tectonics.min_continental_thickness_m"
 units = "m"
 min = 1000.0
 max = 60000.0
+default = 22000.0
 category = "Interior"
 doc = "Thinnest crust that stays continental when stretched."
 
@@ -285,6 +317,7 @@ field = "tectonics.rift_rate_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 10.0
+default = 0.01
 category = "Interior"
 doc = "Chance per Myr that a big plate splits."
 
@@ -294,6 +327,7 @@ field = "tectonics.rift_min_area_fraction"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.12
 category = "Interior"
 doc = "Plates smaller than this fraction never rift."
 
@@ -303,6 +337,7 @@ field = "tectonics.rift_speed_cm_yr"
 units = "cm/yr"
 min = 0.0
 max = 50.0
+default = 3.0
 category = "Interior"
 doc = "Opening speed of a new rift."
 
@@ -312,6 +347,7 @@ field = "tectonics.plate_irregularity"
 units = ""
 min = 0.0
 max = 10.0
+default = 1.5
 category = "Interior"
 doc = "Raggedness of plate outlines."
 
@@ -321,6 +357,7 @@ field = "tectonics.plate_speed_min_cm_yr"
 units = "cm/yr"
 min = 0.0
 max = 50.0
+default = 1.0
 category = "Interior"
 doc = "Slowest starting plate."
 
@@ -330,6 +367,7 @@ field = "tectonics.plate_speed_max_cm_yr"
 units = "cm/yr"
 min = 0.0
 max = 50.0
+default = 10.0
 category = "Interior"
 doc = "Fastest starting plate."
 
@@ -339,6 +377,7 @@ field = "tectonics.continental_shelf_m"
 units = "m"
 min = -5000.0
 max = 0.0
+default = -600.0
 category = "Interior"
 doc = "At start, crust above this is continental."
 
@@ -348,6 +387,7 @@ field = "tectonics.ridge_depth_m"
 units = "m"
 min = -6000.0
 max = 0.0
+default = -2600.0
 category = "Interior"
 doc = "Depth of new ocean floor."
 
@@ -357,6 +397,7 @@ field = "tectonics.subsidence_m_per_sqrt_myr"
 units = "m/√Myr"
 min = 0.0
 max = 2000.0
+default = 350.0
 category = "Interior"
 doc = "Ocean-floor deepening with age."
 
@@ -366,6 +407,7 @@ field = "tectonics.max_ocean_depth_m"
 units = "m"
 min = -15000.0
 max = 0.0
+default = -6500.0
 category = "Interior"
 doc = "Deepest old ocean floor."
 
@@ -375,6 +417,7 @@ field = "tectonics.collision_uplift"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.25
 category = "Interior"
 doc = "Crustal thickening per unit convergence, continent–continent."
 
@@ -384,6 +427,7 @@ field = "tectonics.andean_uplift"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.25
 category = "Interior"
 doc = "Crustal thickening per unit convergence, ocean under continent."
 
@@ -393,6 +437,7 @@ field = "tectonics.subduction_erosion"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.15
 category = "Interior"
 doc = "Margin crust scraped off per unit convergence where ocean floor dives under a continent."
 
@@ -402,6 +447,7 @@ field = "tectonics.island_arc_uplift"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.12
 category = "Interior"
 doc = "Crustal thickening per unit convergence, ocean under ocean."
 
@@ -411,6 +457,7 @@ field = "tectonics.orogen_width_passes"
 units = ""
 min = 0.0
 max = 50.0
+default = 3.0
 category = "Interior"
 doc = "Width of mountain belts, in smoothing passes."
 
@@ -420,6 +467,7 @@ field = "tectonics.collision_thickening"
 units = ""
 min = 0.0
 max = 1.0
+default = 1.0
 category = "Interior"
 doc = "Share of a consumed continent's crust added to the winner (1 = conserve volume)."
 
@@ -429,6 +477,7 @@ field = "tectonics.plume_initial_count"
 units = ""
 min = 0.0
 max = 100.0
+default = 6.0
 category = "Interior"
 doc = "Mantle plumes at start."
 
@@ -438,6 +487,7 @@ field = "tectonics.plume_rate_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 10.0
+default = 0.05
 category = "Interior"
 doc = "New mantle plumes per Myr."
 
@@ -447,6 +497,7 @@ field = "tectonics.plume_lifetime_myr"
 units = "Myr"
 min = 1.0
 max = 2000.0
+default = 100.0
 category = "Interior"
 doc = "Typical plume lifetime."
 
@@ -456,6 +507,7 @@ field = "tectonics.plume_swell_m"
 units = "m"
 min = 0.0
 max = 5000.0
+default = 800.0
 category = "Interior"
 doc = "Height of the swell over a plume."
 
@@ -465,6 +517,7 @@ field = "tectonics.plume_swell_radius_km"
 units = "km"
 min = 10.0
 max = 5000.0
+default = 800.0
 category = "Interior"
 doc = "Width of the plume swell."
 
@@ -474,6 +527,7 @@ field = "tectonics.plume_volcanic_m_yr"
 units = "m/yr"
 min = 0.0
 max = 0.05
+default = 0.01
 category = "Interior"
 doc = "Volcanic crust added at a hotspot."
 
@@ -483,6 +537,7 @@ field = "tectonics.plume_volcanic_radius_km"
 units = "km"
 min = 10.0
 max = 2000.0
+default = 90.0
 category = "Interior"
 doc = "Width of hotspot volcanism."
 
@@ -492,6 +547,7 @@ field = "tectonics.plume_head_myr"
 units = "Myr"
 min = 0.01
 max = 50.0
+default = 2.0
 category = "Interior"
 doc = "Length of the flood-basalt phase of a new plume."
 
@@ -501,6 +557,7 @@ field = "tectonics.plume_head_m_yr"
 units = "m/yr"
 min = 0.0
 max = 0.05
+default = 0.006
 category = "Interior"
 doc = "Flood-basalt crust added by a plume head."
 
@@ -510,6 +567,7 @@ field = "tectonics.plume_head_radius_km"
 units = "km"
 min = 10.0
 max = 5000.0
+default = 600.0
 category = "Interior"
 doc = "Width of a plume-head flood basalt."
 
@@ -519,6 +577,7 @@ field = "tectonics.plume_rift_chance"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.5
 category = "Interior"
 doc = "Chance a plume head rifts the plate above it."
 
@@ -528,6 +587,7 @@ field = "tectonics.plume_drift_cm_yr"
 units = "cm/yr"
 min = 0.0
 max = 50.0
+default = 1.0
 category = "Interior"
 doc = "How fast plumes drift through the mantle."
 
@@ -537,6 +597,7 @@ field = "tectonics.arc_emergence_m"
 units = "m"
 min = -5000.0
 max = 1000.0
+default = 500.0
 category = "Interior"
 doc = "Oceanic crust above this becomes continental."
 

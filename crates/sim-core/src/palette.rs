@@ -69,8 +69,8 @@ pub struct Palette {
     pub sea: Ramp,
     pub colour: Colours,
     pub boundary: Boundaries,
-    /// Coast layer colours, one per coast type in `coast::CoastType`
-    /// order (beach = 1, ...), with their legend names.
+    /// Coast layer colours keyed by coast type id (`coasts.toml`, which
+    /// also has the legend labels), in file order.
     pub coast: Vec<(String, Rgb)>,
     pub plants: Plants,
 }
@@ -116,7 +116,7 @@ mod raw {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Coast {
-        pub name: String,
+        pub id: String,
         pub colour: String,
     }
 }
@@ -180,7 +180,7 @@ pub fn parse(text: &str) -> Result<Palette, String> {
         straw: take(&mut p, "plants", "straw")?,
     };
     done(&p, "plants")?;
-    let coast = f.coast.into_iter().map(|c| Ok((c.name, hex(&c.colour)?))).collect::<Result<Vec<_>, String>>()?;
+    let coast = f.coast.into_iter().map(|c| Ok((c.id, hex(&c.colour)?))).collect::<Result<Vec<_>, String>>()?;
     if coast.is_empty() {
         return Err("no [[coast]] colours".into());
     }

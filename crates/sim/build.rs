@@ -1,7 +1,10 @@
 //! Build script for `sim`:
 //! 1. Stamps the git commit (`PLANETSIM_BUILD`) into the crate for snapshot headers.
 //! 2. Reads `data/knobs/*.toml` in deterministic subsystem order, validates them,
-//!    and generates `$OUT_DIR/knobs_gen.rs` invoking `knobs! { ... }`.
+//!    and generates `$OUT_DIR/knobs_gen.rs` invoking `knobs! { ... }` (the
+//!    schema: which knobs exist, their fields, units and ranges) and the list
+//!    of knob data files, whose `default` column `knobs::data_defaults` reads
+//!    at run time through `sim_core::data`.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -45,6 +48,8 @@ struct KnobEntry {
     units: String,
     min: f64,
     max: f64,
+    /// Default value, read at run time (the generated table doesn't carry it).
+    default: f64,
     category: String,
     doc: String,
 }
@@ -118,6 +123,15 @@ fn generate_knobs() {
                 entry.key
             );
 
+            assert!(
+                entry.default.is_finite() && entry.min <= entry.default && entry.default <= entry.max,
+                "default {} of knob {:?} in {rel} is outside [{}, {}]",
+                entry.default,
+                entry.key,
+                entry.min,
+                entry.max
+            );
+
             let min_s = fmt_f64(entry.min);
             let max_s = fmt_f64(entry.max);
             writeln!(
@@ -130,6 +144,13 @@ fn generate_knobs() {
     }
 
     out.push_str("}\n");
+
+    out.push_str("\n/// The knob data files, in subsystem order (one entry per `data/knobs/*.toml`).\n");
+    out.push_str("pub(crate) const KNOB_DATA: &[sim_core::data::DataFile] = &[\n");
+    for name in KNOB_FILES {
+        writeln!(out, "    sim_core::data_file!(\"data/knobs\", \"{name}.toml\"),").expect("write to String");
+    }
+    out.push_str("];\n");
 
     let out_dir = std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo");
     let dest = Path::new(&out_dir).join("knobs_gen.rs");

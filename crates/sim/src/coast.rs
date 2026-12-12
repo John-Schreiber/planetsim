@@ -14,6 +14,10 @@
 //! Each coast type gets a smooth score (0–1), so cells can be mixed and types
 //! shift gradually as climate and sea level change; the dominant type is
 //! recorded too. All thresholds are knobs (`CoastParams`).
+//!
+//! The factors (each 0–1, [`FACTORS`]) are Rust; how they combine into each
+//! type's score is data: `data/coasts.toml`, read by [`table`]. Each row is a
+//! product of terms over factors, in [`CoastType`] order.
 
 use rayon::prelude::*;
 
@@ -61,21 +65,264 @@ impl CoastType {
         }
     }
 
+    /// The legend label, from `coasts.toml` ("none" off the shore).
     pub fn name(self) -> &'static str {
-        match self {
-            CoastType::None => "none",
-            CoastType::Beach => "sandy beach",
-            CoastType::Dunes => "dunes",
-            CoastType::Barrier => "barrier islands",
-            CoastType::Cliff => "rocky cliffs",
-            CoastType::Delta => "delta",
-            CoastType::TidalFlat => "tidal flats",
-            CoastType::Marsh => "salt marsh",
-            CoastType::Mangrove => "mangroves",
-            CoastType::Reef => "reef coast",
-            CoastType::Ice => "ice coast",
+        match self.score_index() {
+            None => "none",
+            Some(i) => table().types[i].label.as_str(),
         }
     }
+
+    /// The id in `coasts.toml` (and palette.toml's `[[coast]]` rows).
+    pub fn id(self) -> &'static str {
+        match self.score_index() {
+            None => "none",
+            Some(i) => table().types[i].id.as_str(),
+        }
+    }
+}
+
+// ------------------------------------------------------------ coasts.toml
+
+/// The factor vocabulary: what a `coasts.toml` term may name. Computed per
+/// shore cell in [`classify`], in this order. A new factor needs Rust.
+pub const FACTORS: [&str; 21] = [
+    "sand",
+    "wave",
+    "wide",
+    "big_tide",
+    "sheltered",
+    "mud",
+    "gentle",
+    "green",
+    "steep",
+    "sediment",
+    "big_sediment",
+    "dry",
+    "warm_mangrove",
+    "warm_reef",
+    "reef_life",
+    "ice",
+    "beach_base",
+    "onshore_wind",
+    "cliff_wave",
+    "delta_supply",
+    "ice_slope",
+];
+
+/// One factor of a score: the factor, `1 − k·f`, or `max(f, m)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Term {
+    Factor(u8),
+    OneMinus(u8, f64),
+    Floor(u8, f64),
+}
+
+impl Term {
+    #[inline]
+    fn eval(self, f: &[f64; FACTORS.len()]) -> f64 {
+        match self {
+            Term::Factor(i) => f[i as usize],
+            Term::OneMinus(i, k) => 1.0 - k * f[i as usize],
+            Term::Floor(i, m) => f[i as usize].max(m),
+        }
+    }
+}
+
+/// A coast type from `coasts.toml`.
+#[derive(Clone, Debug)]
+pub struct CoastRow {
+    pub id: String,
+    pub label: String,
+    pub score: Vec<Term>,
+    /// The factor by which this type takes over the others.
+    pub takes_over: Option<u8>,
+    pub fallback: bool,
+    /// Band 0 surface material id (`materials.toml`), not read yet.
+    pub material: Option<String>,
+}
+
+/// The loaded `coasts.toml`.
+#[derive(Clone, Debug)]
+pub struct CoastTable {
+    pub types: Vec<CoastRow>,
+    /// Below this top score the fallback type is used.
+    pub min_score: f32,
+    /// Index of the fallback row.
+    pub fallback: usize,
+    /// Index of the row that takes over, if any.
+    pub takes_over: Option<usize>,
+}
+
+mod raw {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct File {
+        pub format: u32,
+        pub settings: Settings,
+        pub coast: Vec<Row>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Settings {
+        pub min_score: f64,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Row {
+        pub id: String,
+        pub label: String,
+        pub score: Vec<Term>,
+        #[serde(default)]
+        pub takes_over: Option<String>,
+        #[serde(default)]
+        pub fallback: bool,
+        #[serde(default)]
+        pub material: Option<String>,
+        // The shared row columns (data-schemas §1.5), accepted and not yet
+        // read: coast types are core-only until mods can add them.
+        #[serde(default)]
+        #[allow(dead_code)]
+        pub visibility: Option<String>,
+        #[serde(default)]
+        #[allow(dead_code)]
+        pub writable: Option<bool>,
+        #[serde(default)]
+        #[allow(dead_code)]
+        pub grant: Option<Vec<String>>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Term {
+        pub f: String,
+        #[serde(default)]
+        pub one_minus: Option<f64>,
+        #[serde(default)]
+        pub floor: Option<f64>,
+    }
+}
+
+/// The core `coasts.toml`.
+pub fn coasts_file() -> sim_core::data::DataFile {
+    sim_core::data_file!("coasts.toml")
+}
+
+fn factor_index(name: &str) -> Result<u8, String> {
+    FACTORS
+        .iter()
+        .position(|f| *f == name)
+        .map(|i| i as u8)
+        .ok_or_else(|| format!("needs Rust: unknown coast factor {name:?} (factors: {})", FACTORS.join(", ")))
+}
+
+impl CoastTable {
+    /// Parse and check a `coasts.toml` text: known format and factors, one
+    /// fallback, at most one takeover, rows in [`CoastType`] order (a new or
+    /// reordered type needs Rust until coast.rs reads types from the table).
+    pub fn parse(text: &str) -> Result<CoastTable, String> {
+        let f: raw::File = toml::from_str(text).map_err(|e| e.to_string())?;
+        if f.format != 1 {
+            return Err(format!("unknown format {}", f.format));
+        }
+        if !(0.0..=1.0).contains(&f.settings.min_score) {
+            return Err(format!("min_score {} is outside [0, 1]", f.settings.min_score));
+        }
+        let mut types = Vec::with_capacity(f.coast.len());
+        for r in f.coast {
+            let id = sim_core::data::Id::define(&r.id, sim_core::data::CORE)?;
+            if id.ns != sim_core::data::CORE {
+                return Err(format!("coast {}: only core coast types exist yet", r.id));
+            }
+            if r.score.is_empty() {
+                return Err(format!("coast {}: empty score", r.id));
+            }
+            let score = r
+                .score
+                .iter()
+                .map(|t| {
+                    let i = factor_index(&t.f)?;
+                    match (t.one_minus, t.floor) {
+                        (None, None) => Ok(Term::Factor(i)),
+                        (Some(k), None) if k.is_finite() => Ok(Term::OneMinus(i, k)),
+                        (None, Some(m)) if m.is_finite() => Ok(Term::Floor(i, m)),
+                        _ => Err(format!("coast {}: term {:?} takes one of one_minus or floor, finite", r.id, t.f)),
+                    }
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let takes_over = r.takes_over.as_deref().map(factor_index).transpose()?;
+            types.push(CoastRow { id: id.name, label: r.label, score, takes_over, fallback: r.fallback, material: r.material });
+        }
+        let ids: Vec<&str> = types.iter().map(|t| t.id.as_str()).collect();
+        let want: Vec<&str> = RUST_IDS.to_vec();
+        if ids != want {
+            return Err(format!("needs Rust: coast types {ids:?} must be {want:?} (coast::CoastType order)"));
+        }
+        let fallbacks: Vec<usize> = (0..types.len()).filter(|&i| types[i].fallback).collect();
+        let [fallback] = fallbacks[..] else {
+            return Err(format!("exactly one coast type needs fallback = true, found {}", fallbacks.len()));
+        };
+        let takers: Vec<usize> = (0..types.len()).filter(|&i| types[i].takes_over.is_some()).collect();
+        if takers.len() > 1 {
+            return Err("at most one coast type may take over".into());
+        }
+        Ok(CoastTable { types, min_score: f.settings.min_score as f32, fallback, takes_over: takers.first().copied() })
+    }
+
+    /// Load the core `coasts.toml` (embedded, or the dev override).
+    pub fn load() -> Result<CoastTable, sim_core::data::DataError> {
+        CoastTable::load_in(sim_core::data::roots())
+    }
+
+    /// [`load`](Self::load) under explicit roots (the headless checker's).
+    pub fn load_in(roots: &sim_core::data::Roots) -> Result<CoastTable, sim_core::data::DataError> {
+        let file = coasts_file();
+        let layer = sim_core::data::core_layer_in(roots, &file)?;
+        CoastTable::parse(&layer.text).map_err(|m| sim_core::data::DataError::new(file.name, layer.source.clone(), m))
+    }
+
+    /// Scores and dominant kind from one cell's factors: each row's product
+    /// left to right, the takeover applied, clamped to 0–1, the best type
+    /// (the last of equals), or the fallback below `min_score`.
+    pub fn finish(&self, f: &[f64; FACTORS.len()]) -> (u8, [f32; COAST_TYPES]) {
+        let mut s = [0.0f64; COAST_TYPES];
+        for (k, row) in self.types.iter().enumerate() {
+            let mut x = row.score[0].eval(f);
+            for t in &row.score[1..] {
+                x *= t.eval(f);
+            }
+            s[k] = x;
+        }
+        let mut scores = [0.0f32; COAST_TYPES];
+        match self.takes_over {
+            Some(t) => {
+                let by = f[self.types[t].takes_over.expect("taker has a factor") as usize];
+                scores = s.map(|x| (x * (1.0 - by)).clamp(0.0, 1.0) as f32);
+                scores[t] = s[t].max(by).clamp(0.0, 1.0) as f32;
+            }
+            None => {
+                for k in 0..COAST_TYPES {
+                    scores[k] = s[k].clamp(0.0, 1.0) as f32;
+                }
+            }
+        }
+        let (best, &top) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).expect("coast types");
+        let kind = if top > self.min_score { best as u8 + 1 } else { self.fallback as u8 + 1 };
+        (kind, scores)
+    }
+}
+
+/// The ids `CoastType` stands for, in its order (`coasts.toml` must match).
+const RUST_IDS: [&str; COAST_TYPES] =
+    ["beach", "dunes", "barrier", "cliff", "delta", "tidal_flat", "marsh", "mangrove", "reef", "ice"];
+
+/// The coast table, loaded once. Panics if the data don't load: the
+/// embedded copy is checked by tests, so this only fires on a bad override.
+pub fn table() -> &'static CoastTable {
+    static T: std::sync::OnceLock<CoastTable> = std::sync::OnceLock::new();
+    T.get_or_init(|| CoastTable::load().unwrap_or_else(|e| panic!("coasts.toml: {e}")))
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -255,6 +502,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         shelf_km: vec![0.0; n],
         tide_m: vec![0.0; n],
     };
+    let table = table();
     // Each shore cell is classified on its own, in parallel.
     let classify_cell = |i: usize| {
         let nb = mesh.neighbors(i);
@@ -334,29 +582,35 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         let mud = smooth(0.15, 0.6, sediment + 0.3 * big_tide);
         let gentle = 1.0 - steep;
 
-        // Scores, in `TYPES` order.
         // Sand comes from rivers and from waves working the coast itself.
         let sand = smooth(0.0, 0.4, sediment + 0.5 * wave + 0.1);
-        let beach = sand * smooth(0.0, 0.4, wave + 0.1) * gentle;
-        // On wide, gentle shelves sandy coasts become barrier systems.
-        let s = [
-            beach * (1.0 - 0.6 * wide),
-            beach * dry * smooth(0.0, 0.5, onshore.max(0.0) / p.wave_wind_m_s),
-            beach * wide * (1.0 - big_tide),
-            steep * smooth(0.2, 0.6, wave) * (1.0 - sediment),
-            big_sediment * smooth(0.0, 0.6, big_sediment - 0.5 * wave + 0.3),
-            big_tide * sheltered * sediment.max(0.3) * gentle,
-            sheltered * mud * gentle * green * (1.0 - warm_mangrove),
-            sheltered * mud * gentle * green * warm_mangrove,
-            warm_reef * (1.0 - sediment) * wide.max(0.3) * reef_life,
-            ice * smooth(0.0, 0.5, slope / p.cliff_slope + 0.3),
+        let beach_base = sand * smooth(0.0, 0.4, wave + 0.1) * gentle;
+        // The factors, in `FACTORS` order; coasts.toml combines them into
+        // scores (on wide, gentle shelves sandy coasts become barriers, ...).
+        let factors = [
+            sand,
+            wave,
+            wide,
+            big_tide,
+            sheltered,
+            mud,
+            gentle,
+            green,
+            steep,
+            sediment,
+            big_sediment,
+            dry,
+            warm_mangrove,
+            warm_reef,
+            reef_life,
+            ice,
+            beach_base,
+            smooth(0.0, 0.5, onshore.max(0.0) / p.wave_wind_m_s),
+            smooth(0.2, 0.6, wave),
+            smooth(0.0, 0.6, big_sediment - 0.5 * wave + 0.3),
+            smooth(0.0, 0.5, slope / p.cliff_slope + 0.3),
         ];
-        // Ice takes over where it forms; the other coasts fade under it.
-        let mut scores = s.map(|x| (x * (1.0 - ice)).clamp(0.0, 1.0) as f32);
-        let ice_idx = CoastType::Ice.score_index().expect("Ice has a score index");
-        scores[ice_idx] = s[ice_idx].max(ice).clamp(0.0, 1.0) as f32;
-        let (best, &top) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).expect("ten types");
-        let kind = if top > 0.05 { TYPES[best] as u8 } else { CoastType::Beach as u8 };
+        let (kind, scores) = table.finish(&factors);
         (kind, scores, wave as f32, sediment as f32, shelf_km as f32, tide as f32)
     };
     let c = &mut coast;
@@ -373,6 +627,100 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The score array and dominant-type rule coast.rs had in Rust until
+    /// coasts.toml took them over (2026-12-12), verbatim but for the
+    /// `smooth(..)` sub-terms, which are factors now.
+    fn old_finish(f: &[f64; FACTORS.len()]) -> (u8, [f32; COAST_TYPES]) {
+        let [
+            _sand,
+            wave,
+            wide,
+            big_tide,
+            sheltered,
+            mud,
+            gentle,
+            green,
+            steep,
+            sediment,
+            big_sediment,
+            dry,
+            warm_mangrove,
+            warm_reef,
+            reef_life,
+            ice,
+            beach,
+            onshore_wind,
+            cliff_wave,
+            delta_supply,
+            ice_slope,
+        ] = *f;
+        let _ = wave;
+        let s = [
+            beach * (1.0 - 0.6 * wide),
+            beach * dry * onshore_wind,
+            beach * wide * (1.0 - big_tide),
+            steep * cliff_wave * (1.0 - sediment),
+            big_sediment * delta_supply,
+            big_tide * sheltered * sediment.max(0.3) * gentle,
+            sheltered * mud * gentle * green * (1.0 - warm_mangrove),
+            sheltered * mud * gentle * green * warm_mangrove,
+            warm_reef * (1.0 - sediment) * wide.max(0.3) * reef_life,
+            ice * ice_slope,
+        ];
+        let mut scores = s.map(|x| (x * (1.0 - ice)).clamp(0.0, 1.0) as f32);
+        let ice_idx = CoastType::Ice.score_index().expect("Ice has a score index");
+        scores[ice_idx] = s[ice_idx].max(ice).clamp(0.0, 1.0) as f32;
+        let (best, &top) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).expect("ten types");
+        let kind = if top > 0.05 { TYPES[best] as u8 } else { CoastType::Beach as u8 };
+        (kind, scores)
+    }
+
+    #[test]
+    fn table_reproduces_the_old_scores_bit_for_bit() {
+        let t = CoastTable::load().expect("coasts.toml loads");
+        let mut rng = sim_core::rng::Rng::new(12);
+        let edges = [0.0, 1.0, 0.3, 0.5, 1e-9, 0.999_999];
+        for k in 0..200_000 {
+            let f: [f64; FACTORS.len()] = std::array::from_fn(|_| {
+                let r = rng.f64();
+                // A share of exact edge values, where clamps and ties bite.
+                if k % 3 == 0 && r < 0.4 { edges[(r * 15.0) as usize % edges.len()] } else { rng.f64() }
+            });
+            let (k1, s1) = t.finish(&f);
+            let (k0, s0) = old_finish(&f);
+            assert_eq!(k1, k0, "kind for {f:?}");
+            assert_eq!(s1.map(f32::to_bits), s0.map(f32::to_bits), "scores for {f:?}");
+        }
+        // All zero: the fallback.
+        assert_eq!(t.finish(&[0.0; FACTORS.len()]).0, CoastType::Beach as u8);
+    }
+
+    #[test]
+    fn table_checks_its_rows() {
+        let text = coasts_file().embedded;
+        assert!(CoastTable::parse(text).is_ok());
+        let bad_factor = text.replace("{ f = \"dry\" }", "{ f = \"damp\" }");
+        assert!(CoastTable::parse(&bad_factor).unwrap_err().contains("needs Rust"));
+        let no_fallback = text.replace("fallback = true", "");
+        assert!(CoastTable::parse(&no_fallback).unwrap_err().contains("fallback"));
+        let renamed = text.replace("id = \"reef\"", "id = \"atoll\"");
+        assert!(CoastTable::parse(&renamed).unwrap_err().contains("needs Rust"));
+        // Labels and ids come from the table.
+        assert_eq!(CoastType::Barrier.name(), "barrier islands");
+        assert_eq!(CoastType::TidalFlat.id(), "tidal_flat");
+        assert_eq!(CoastType::None.name(), "none");
+    }
+
+    /// palette.toml's coast colours are keyed by the table's ids, one each.
+    #[test]
+    fn palette_has_one_colour_per_coast_id() {
+        let mut pal: Vec<&str> = crate::palette::get().coast.iter().map(|c| c.0.as_str()).collect();
+        let mut ids: Vec<&str> = table().types.iter().map(|t| t.id.as_str()).collect();
+        pal.sort_unstable();
+        ids.sort_unstable();
+        assert_eq!(pal, ids);
+    }
 
     /// A synthetic planet: a high, dry, windy continent in the east with
     /// cliffs; a low, wet, sheltered warm coast with a big river; a frozen

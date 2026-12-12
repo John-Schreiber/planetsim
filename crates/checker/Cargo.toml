@@ -1,0 +1,22 @@
+[package]
+name = "checker"
+version = "0.1.0"
+edition.workspace = true
+
+# The headless checker (docs/data-schemas.md §5, replan "Build-free work runs
+# against a previous build"): validates a worktree's data and rules with the
+# game's own loaders and runs a short seeded world, from a published build,
+# without compiling. Binary `planetsim-check`.
+
+[[bin]]
+name = "planetsim-check"
+path = "src/main.rs"
+
+[dependencies]
+sim-core = { path = "../sim-core" }
+sim-space = { path = "../sim-space" }
+sim = { path = "../sim" }
+rules = { path = "../rules" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.3"

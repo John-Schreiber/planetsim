@@ -914,7 +914,10 @@ If it is too dear, bin every other tick (motion stays every tick) or drop
 
 ## 5. Order of work and checkpoints
 
-Before the branch (on `0.2`, small, each its own task):
+Before the branch (on `0.2`, small, each its own task). **Done
+2026-12-12 on branch `port-pre`** (worklog
+`worklogs/2026-12-12-port-pre.md`); the baseline fixture still passes and
+the knob and coast changes are bit for bit:
 - **P1.** `sim-space` merged with the gaps of §8 marked "before 0c".
 - **P2.** The data loader (`sim_core::data`) and the knob `default`
   column with its equality test (data-schemas finding 3), so 0c's new
@@ -1033,6 +1036,17 @@ is its own process in the schedule), `world/isostasy.rs` becomes
 Against sim-space's own "gaps for 0c" (§14). "Before 0c" means the branch
 can't start well without it; the rest can be added by the 0c branch
 inside `sim-space`.
+
+**Status (2026-12-12, `port-pre`):** G1–G5, G7, G8, G9 and G10 are built
+and tested (G7 and G9 early, since they were small): `Neighbour::dist`
+(G2), `stencil` (`gradient`, `gradient_weights`, `smooth`, `disc`,
+`rings`, `for_each_face`), `sample_weights` and `sample_many`,
+`Space::level_view` → `CoarseView` (restrict sum/mean/max, prolong
+inject/split/sample, uniform and adaptive trees), particles in plate frames
+(`rest`, `area`, `State`, typed attribute columns, `orthonormalise`,
+`to_rest`, filtered `bin`, `Bins::near`, `Particles::hash`). Open for the
+0c branch: G6 (vector helper), G11 (sort helper, 0d), G12 (serde with the
+`FORMAT` bump).
 
 | # | Gap | Needed by | When | In sim-space §14? |
 |---|---|---|---|---|

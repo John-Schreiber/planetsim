@@ -20,13 +20,16 @@ fn parses_with_every_ramp_rising() {
 }
 
 #[test]
-fn one_coast_colour_per_coast_type_with_unique_names() {
+fn one_coast_colour_per_coast_type_with_unique_ids() {
     let p = pal();
     assert_eq!(p.coast.len(), sim::coast::TYPES.len());
-    let mut names: Vec<&str> = p.coast.iter().map(|c| c.0.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
-    assert_eq!(names.len(), p.coast.len(), "coast names must be unique");
+    let mut ids: Vec<&str> = p.coast.iter().map(|c| c.0.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), p.coast.len(), "coast ids must be unique");
+    for t in sim::coast::TYPES {
+        assert!(ids.contains(&t.id()), "no colour for coast {}", t.id());
+    }
 }
 
 #[test]

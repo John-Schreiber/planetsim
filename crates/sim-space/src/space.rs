@@ -20,6 +20,10 @@ pub struct Neighbour {
     pub edge: Edge,
     /// Shared face length, radians on the unit sphere (× radius for metres).
     pub length: f64,
+    /// Great-circle distance between the two leaves' samples, radians
+    /// (× radius for metres): the distance a flux or a slope across this
+    /// face is taken over. Exactly equal in both directions.
+    pub dist: f64,
 }
 
 /// Per-leaf geometry, parallel to the leaves.
@@ -168,7 +172,7 @@ fn find_neighbours(tree: &Tree, i: usize) -> Vec<Neighbour> {
         let (g, x, y) = cube::step(face, level, ix, iy, e);
         let nk = Key::from_tile(g, level, x, y);
         match tree.cover(nk) {
-            Cover::Leaf(j) => out.push(Neighbour { leaf: j as u32, edge: e, length: edge_length(k, e) }),
+            Cover::Leaf(j) => out.push(Neighbour { leaf: j as u32, edge: e, length: edge_length(k, e), dist: 0.0 }),
             Cover::Inside(r) => {
                 let back = Edge::ALL
                     .into_iter()
@@ -177,7 +181,7 @@ fn find_neighbours(tree: &Tree, i: usize) -> Vec<Neighbour> {
                 for j in r {
                     let lk = tree.keys()[j];
                     if on_edge(nk, lk, back) {
-                        out.push(Neighbour { leaf: j as u32, edge: e, length: edge_length(lk, back) });
+                        out.push(Neighbour { leaf: j as u32, edge: e, length: edge_length(lk, back), dist: 0.0 });
                     }
                 }
             }
@@ -214,6 +218,17 @@ impl Geometry {
             g.sample.push(s);
             g.nbrs.extend(n);
             g.nbr_off.push(g.nbrs.len() as u32);
+        }
+        // Sample-to-sample distances, now that every sample exists.
+        let mut from = Vec::with_capacity(g.nbrs.len());
+        for i in 0..g.sample.len() {
+            from.extend(std::iter::repeat_n(i, (g.nbr_off[i + 1] - g.nbr_off[i]) as usize));
+        }
+        let sample = &g.sample;
+        let dists: Vec<f64> =
+            from.par_iter().zip(g.nbrs.par_iter()).map(|(&i, n)| arc(sample[i], sample[n.leaf as usize])).collect();
+        for (n, d) in g.nbrs.iter_mut().zip(dists) {
+            n.dist = d;
         }
         g
     }
@@ -499,6 +514,9 @@ mod tests {
             for n in ns {
                 let back = s.neighbours(n.leaf as usize).iter().find(|m| m.leaf as usize == i).expect("symmetric");
                 assert!((back.length - n.length).abs() < 1e-15);
+                assert_eq!(back.dist.to_bits(), n.dist.to_bits(), "sample distance is symmetric");
+                let want = arc(s.sample_pos(i), s.sample_pos(n.leaf as usize));
+                assert!(n.dist > 0.0 && (n.dist - want).abs() < 1e-15);
             }
             // The face lengths add up to the perimeter.
             let k = s.key(i);

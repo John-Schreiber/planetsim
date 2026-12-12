@@ -10,7 +10,19 @@ use super::protocol::Start;
 pub(crate) const DEFAULT_SCENARIO: &str = "generated-modern";
 
 /// Repository folders for saves and scenarios.
+///
+/// A published build run against another worktree (`scripts/published.ps1`)
+/// sets `PLANETSIM_DATA` to that worktree's root, and `PLANETSIM_RULES` for
+/// the rules folder; otherwise the checkout this build was compiled from.
 pub(crate) fn repo_dir(name: &str) -> PathBuf {
+    if name == "rules"
+        && let Some(r) = std::env::var_os("PLANETSIM_RULES")
+    {
+        return PathBuf::from(r);
+    }
+    if let Some(root) = std::env::var_os("PLANETSIM_DATA") {
+        return PathBuf::from(root).join(name);
+    }
     let app = Path::new(env!("CARGO_MANIFEST_DIR"));
     app.parent().unwrap_or(app).join(name)
 }

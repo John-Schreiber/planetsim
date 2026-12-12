@@ -114,9 +114,10 @@ fn coast_color(world: &World, i: usize, land: bool) -> [f64; 3] {
     crate::coast::TYPES.iter().find(|&&t| t as u8 == kind).map_or(pal().coast[pal().coast.len() - 1].1, |&t| coast_rgb(t))
 }
 
+/// A coast type's colour: palette.toml's `[[coast]]` row with its id.
 fn coast_rgb(t: crate::coast::CoastType) -> [f64; 3] {
-    // `CoastType` numbers its kinds from 1 in this order (0 = none).
-    pal().coast[(t as usize).saturating_sub(1).min(pal().coast.len() - 1)].1
+    let id = t.id();
+    pal().coast.iter().find(|(k, _)| k == id).map_or(pal().coast[pal().coast.len() - 1].1, |c| c.1)
 }
 
 /// A stable, saturated colour per tree node.

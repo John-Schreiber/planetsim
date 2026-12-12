@@ -1,4 +1,5 @@
-# Surface simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+# Surface simulation knobs (read by crates/sim/build.rs into knobs_gen.rs;
+# `default` is read at run time, see ../README.md).
 
 [[knob]]
 key = "surface.crater_ratio"
@@ -6,6 +7,7 @@ field = "impacts.crater_ratio"
 units = ""
 min = 1.0
 max = 50.0
+default = 15.0
 category = "Surface"
 doc = "Crater diameter per impactor diameter."
 
@@ -15,6 +17,7 @@ field = "impacts.depth_coefficient_km"
 units = "km"
 min = 0.0
 max = 5.0
+default = 0.196
 category = "Surface"
 doc = "Pike law: crater depth = a · D^b (km)."
 
@@ -24,6 +27,7 @@ field = "impacts.depth_exponent"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.301
 category = "Surface"
 doc = "Pike law exponent b."
 
@@ -33,6 +37,7 @@ field = "impacts.comet_density_kg_m3"
 units = "kg/m³"
 min = 100.0
 max = 3000.0
+default = 600.0
 category = "Surface"
 doc = "Bulk density of comets."
 
@@ -42,6 +47,7 @@ field = "climate.pet_per_k"
 units = "m/yr/K"
 min = 0.0
 max = 1.0
+default = 0.065
 category = "Surface"
 doc = "Potential evapotranspiration per kelvin."
 
@@ -51,6 +57,7 @@ field = "climate.pet_zero_c"
 units = "°C"
 min = -30.0
 max = 30.0
+default = -2.0
 category = "Surface"
 doc = "Temperature of zero potential evapotranspiration."
 
@@ -60,6 +67,7 @@ field = "climate.budyko_w"
 units = ""
 min = 1.01
 max = 10.0
+default = 2.0
 category = "Surface"
 doc = "Budyko curve shape for bare ground (higher = more evaporation)."
 
@@ -69,6 +77,7 @@ field = "climate.budyko_w_vegetated"
 units = ""
 min = 1.01
 max = 10.0
+default = 3.5
 category = "Surface"
 doc = "Budyko curve shape under full vegetation."
 
@@ -78,6 +87,7 @@ field = "climate.lake_evaporation_factor"
 units = ""
 min = 0.0
 max = 5.0
+default = 1.3
 category = "Surface"
 doc = "Open-water evaporation relative to potential evapotranspiration."
 
@@ -87,6 +97,7 @@ field = "climate.vegetation_precip_scale_m_yr"
 units = "m/yr"
 min = 0.01
 max = 10.0
+default = 0.5
 category = "Surface"
 doc = "Rainfall scale over which vegetation cover saturates."
 
@@ -96,6 +107,7 @@ field = "climate.vegetation_min_temp_c"
 units = "°C"
 min = -50.0
 max = 40.0
+default = -5.0
 category = "Surface"
 doc = "Temperature where plants start to grow."
 
@@ -105,6 +117,7 @@ field = "climate.vegetation_temp_range_k"
 units = "K"
 min = 0.1
 max = 60.0
+default = 15.0
 category = "Surface"
 doc = "Warming over which cover goes from none to full."
 
@@ -114,6 +127,7 @@ field = "climate.vegetation_dust_exponent"
 units = ""
 min = 0.0
 max = 10.0
+default = 2.0
 category = "Surface"
 doc = "How strongly vegetation suppresses dust (emission ∝ bare^this)."
 
@@ -123,6 +137,7 @@ field = "climate.dust_emission"
 units = "(m/yr)/(m/s)³"
 min = 0.0
 max = 1.0e-4
+default = 4e-7
 category = "Surface"
 doc = "Dust lifted per cube of wind speed above threshold, on bare ground."
 
@@ -132,6 +147,7 @@ field = "climate.dust_threshold_m_s"
 units = "m/s"
 min = 0.0
 max = 30.0
+default = 4.0
 category = "Surface"
 doc = "Wind speed needed to lift dust."
 
@@ -141,6 +157,7 @@ field = "k_fluvial"
 units = "m^(1-3m)/yr"
 min = 0.0
 max = 1.0e-2
+default = 5e-5
 category = "Surface"
 doc = "Stream-power K: how easily rivers cut rock."
 
@@ -150,6 +167,7 @@ field = "m_exp"
 units = ""
 min = 0.1
 max = 1.0
+default = 0.4
 category = "Surface"
 doc = "Stream-power m."
 
@@ -159,6 +177,7 @@ field = "kappa_m2_per_yr"
 units = "m²/yr"
 min = 0.0
 max = 1.0e4
+default = 20.0
 category = "Surface"
 doc = "Soil creep at the reference grid spacing."
 
@@ -168,6 +187,7 @@ field = "marine_kappa_m2_per_yr"
 units = "m²/yr"
 min = 0.0
 max = 1.0e4
+default = 0.05
 category = "Surface"
 doc = "Sea-floor creep at the reference grid spacing."
 
@@ -177,6 +197,7 @@ field = "min_erosive_runoff_m_yr"
 units = "m/yr"
 min = 0.0
 max = 2.0
+default = 0.08
 category = "Surface"
 doc = "Floor on runoff for erosion (flash floods, ice)."
 
@@ -186,6 +207,7 @@ field = "threshold_slope"
 units = "m/m"
 min = 0.001
 max = 2.0
+default = 0.1
 category = "Surface"
 doc = "Landslide slope at the reference grid spacing."
 
@@ -195,6 +217,7 @@ field = "deposition_g"
 units = ""
 min = 0.0
 max = 100.0
+default = 1.0
 category = "Surface"
 doc = "Sediment deposition coefficient G; 0 = bedrock rivers only."
 
@@ -204,6 +227,7 @@ field = "alluvial_slope"
 units = "m/m"
 min = 0.0
 max = 0.1
+default = 0.002
 category = "Surface"
 doc = "Steepest slope rivers can build by deposition."
 
@@ -213,6 +237,7 @@ field = "marine_fill_depth_m"
 units = "m"
 min = 0.0
 max = 1000.0
+default = 30.0
 category = "Surface"
 doc = "Depth of delta tops and shelves."
 
@@ -222,6 +247,7 @@ field = "marine_hops"
 units = "cells"
 min = 0.0
 max = 100.0
+default = 8.0
 category = "Surface"
 doc = "How far sediment travels seaward before reaching the deep ocean."
 
@@ -231,6 +257,7 @@ field = "lake_trap"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.6
 category = "Surface"
 doc = "Fraction of incoming sediment that lakes trap."
 
@@ -240,6 +267,7 @@ field = "lake_min_depth_m"
 units = "m"
 min = 0.0
 max = 1000.0
+default = 1.0
 category = "Surface"
 doc = "Standing water shallower than this is a river flat, not a lake."
 
@@ -249,6 +277,7 @@ field = "geochem.weathering_temp_efold_k"
 units = "K"
 min = 1.0
 max = 100.0
+default = 13.0
 category = "Surface"
 doc = "Warming per e-fold of silicate weathering."
 
@@ -258,6 +287,7 @@ field = "geochem.weathering_co2_exponent"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.3
 category = "Surface"
 doc = "Weathering ∝ CO2^this."
 
@@ -267,6 +297,7 @@ field = "geochem.weathering_runoff_exponent"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.65
 category = "Surface"
 doc = "Weathering ∝ runoff^this."
 
@@ -276,6 +307,7 @@ field = "geochem.weathering_relief_per_km"
 units = "1/km"
 min = 0.0
 max = 10.0
+default = 0.5
 category = "Surface"
 doc = "Extra weathering per km of elevation (fresh rock)."
 
@@ -285,6 +317,7 @@ field = "geochem.weathering_vegetation"
 units = ""
 min = 0.0
 max = 10.0
+default = 1.0
 category = "Surface"
 doc = "Extra weathering under full vegetation (roots)."
 
@@ -294,6 +327,7 @@ field = "geochem.plant_co2_floor_ubar"
 units = "µbar"
 min = 0.0
 max = 400.0
+default = 50.0
 category = "Surface"
 doc = "CO2 at which plants stop growing (compensation point); their weathering fades toward it."
 
@@ -303,6 +337,7 @@ field = "geochem.plant_co2_half_ubar"
 units = "µbar"
 min = 1.0
 max = 5000.0
+default = 200.0
 category = "Surface"
 doc = "CO2 above the floor at which plant growth is half its maximum."
 
@@ -312,6 +347,7 @@ field = "geochem.fertility_weathering"
 units = ""
 min = 0.0
 max = 10.0
+default = 1.0
 category = "Surface"
 doc = "Soil fertility from rock weathering."
 
@@ -321,6 +357,7 @@ field = "geochem.fertility_weathering_reference_c"
 units = "°C"
 min = -100.0
 max = 200.0
+default = 15.0
 category = "Surface"
 doc = "Temperature at which weathering adds its base fertility."
 
@@ -330,6 +367,7 @@ field = "geochem.fertility_dust"
 units = "1/(m/kyr)"
 min = 0.0
 max = 1.0e4
+default = 5.0
 category = "Surface"
 doc = "Fertility from dust fall."
 
@@ -339,6 +377,7 @@ field = "geochem.fertility_ash"
 units = "1/(m/kyr)"
 min = 0.0
 max = 1.0e4
+default = 5.0
 category = "Surface"
 doc = "Soil fertility from fresh volcanic crust."
 
@@ -348,6 +387,7 @@ field = "geochem.fertility_sediment"
 units = "1/m"
 min = 0.0
 max = 10.0
+default = 0.01
 category = "Surface"
 doc = "Soil fertility from fresh sediment."
 
@@ -357,6 +397,7 @@ field = "geochem.fertility_leaching"
 units = "1/(m/yr)"
 min = 0.0
 max = 10.0
+default = 0.5
 category = "Surface"
 doc = "Leaching by rain above the threshold."
 
@@ -366,6 +407,7 @@ field = "geochem.leaching_threshold_m_yr"
 units = "m/yr"
 min = 0.0
 max = 10.0
+default = 1.5
 category = "Surface"
 doc = "Rainfall above which soils leach."
 
@@ -375,6 +417,7 @@ field = "geochem.vegetation_fertility_floor"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.4
 category = "Surface"
 doc = "Vegetation on infertile ground relative to fertile."
 
@@ -384,6 +427,7 @@ field = "impacts.asteroid_density_kg_m3"
 units = "kg/m³"
 min = 500.0
 max = 10000.0
+default = 3000.0
 category = "Surface"
 doc = "Bulk density of asteroids."
 
@@ -393,6 +437,7 @@ field = "geochem.erosion_reference"
 units = ""
 min = 1e-12
 max = 1e6
+default = 0.088
 category = "Surface"
 doc = "Earth today's erosion index (runoff and relief per m² of planet); scales oxygen's weathering sink."
 
@@ -402,6 +447,7 @@ field = "coast.wave_wind_m_s"
 units = "m/s"
 min = 0.1
 max = 100.0
+default = 6.0
 category = "Surface"
 doc = "Onshore wind over open water that counts as high wave energy."
 
@@ -411,6 +457,7 @@ field = "coast.fetch_rings"
 units = "rings"
 min = 1.0
 max = 10.0
+default = 3.0
 category = "Surface"
 doc = "Neighbour rings searched for open water upwind (fetch)."
 
@@ -420,6 +467,7 @@ field = "coast.sediment_discharge_m3_yr"
 units = "m³/yr"
 min = 1.0e6
 max = 1.0e14
+default = 50000000000.0
 category = "Surface"
 doc = "River discharge at the shore that counts as a big sediment supply."
 
@@ -429,6 +477,7 @@ field = "coast.sediment_relief_m"
 units = "m"
 min = 1.0
 max = 10000.0
+default = 1500.0
 category = "Surface"
 doc = "Relief at which drained land counts as fully erodible."
 
@@ -438,6 +487,7 @@ field = "coast.cliff_slope"
 units = "m/m"
 min = 1e-5
 max = 0.2
+default = 0.01
 category = "Surface"
 doc = "Rise behind the shore that counts as steep (cliffs)."
 
@@ -447,6 +497,7 @@ field = "coast.shelf_depth_m"
 units = "m"
 min = 1.0
 max = 2000.0
+default = 200.0
 category = "Surface"
 doc = "Depth of the continental shelf edge."
 
@@ -456,6 +507,7 @@ field = "coast.wide_shelf_km"
 units = "km"
 min = 1.0
 max = 2000.0
+default = 100.0
 category = "Surface"
 doc = "Shelf width that counts as wide (barrier islands, big tides)."
 
@@ -465,6 +517,7 @@ field = "coast.tide_m"
 units = "m"
 min = 0.0
 max = 50.0
+default = 1.0
 category = "Surface"
 doc = "Mean tidal range on a narrow shelf (the moon sets this)."
 
@@ -474,6 +527,7 @@ field = "coast.big_tide_m"
 units = "m"
 min = 0.1
 max = 50.0
+default = 4.0
 category = "Surface"
 doc = "Tidal range that counts as big (tidal flats)."
 
@@ -483,6 +537,7 @@ field = "coast.dune_dry_m_yr"
 units = "m/yr"
 min = 0.0
 max = 10.0
+default = 0.5
 category = "Surface"
 doc = "Rain below which dunes form behind beaches."
 
@@ -492,6 +547,7 @@ field = "coast.mangrove_min_c"
 units = "°C"
 min = -50.0
 max = 60.0
+default = 20.0
 category = "Surface"
 doc = "Coldest water mangroves tolerate."
 
@@ -501,6 +557,7 @@ field = "coast.reef_min_c"
 units = "°C"
 min = -50.0
 max = 60.0
+default = 20.0
 category = "Surface"
 doc = "Coldest water reefs tolerate."
 
@@ -510,6 +567,7 @@ field = "coast.ice_c"
 units = "°C"
 min = -80.0
 max = 20.0
+default = -5.0
 category = "Surface"
 doc = "Air temperature below which coasts are ice."
 
