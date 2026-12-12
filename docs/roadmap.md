@@ -41,13 +41,16 @@ fit (owner, 2026-12-11). The rest wait for the review.
 
 ## Open questions for the owner
 
-- **Shells: equal or equally interesting?** (owner, 2026-12-12, unsure.)
-  *Default until 0e:* rock columns are "equally interesting": a full
-  column merges the neighbouring pair that differs least, so layers
-  gather where the rock record changes; ocean and air layers sit at
-  physical boundaries (mixed layer, thermocline; boundary layer,
-  troposphere). 0e compares this with uniform thickness on the baseline
-  worlds and band 0 scenes and reports which reads better.
+- **Stored depth: equal cells or equally interesting cells?** (band 0
+  [§7 question 1](band0-spec.md#7-open-questions); owner, 2026-12-12,
+  unsure.) Uniform stored depth everywhere, or refinement where the
+  world is interesting (relief, coasts, rivers, plate boundaries) so
+  each leaf carries about the same amount of change. *Default until 0d:*
+  adaptive (equally interesting), as `refinement.toml` drafts, with the
+  plate decisions on the fixed crust grid either way. 0d runs both on
+  the baseline worlds (fixture statistics, step time, pulse test, band 0
+  bench) and reports which to keep; a uniform depth is one setting in
+  `refinement.toml`.
 - Growth directions Q1–11, the replan questions, band 0 §7 and the
   decision lists: defaults accepted (owner, 2026-12-12). Pacing in time
   at band 0 and sound are deferred to later.
@@ -73,7 +76,7 @@ Outward-facing, so agents don't do them:
 ## Settled
 
 - 2026-12-12: defaults accepted on all open questions and decision lists
-  (growth Q1–11 leanings, replan shell counts 24/4/4 and stored depth
+  (growth Q1–11 leanings, replan shell counts 24/4/4, stored depth
   10–14 tuned in 0d, band 0 §6–7, sim-space, data schemas, baseline).
   Band 0 pace and sound wait for later.
 

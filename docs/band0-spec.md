@@ -1102,6 +1102,10 @@ to undo it.
    (~10–20 km finest)". On Earth level 10 is ~9.8 km and level 14 ~0.6 km,
    so the two numbers don't match. This spec assumes the finest stored
    leaf ranges ~1–20 km and works either way; 0d should settle the number.
+   *Owner (2026-12-12):* the replan's wording is corrected (level 10
+   ≈ 9.8 km, level 14 ≈ 0.6 km). Open whether stored cells should be
+   equal (uniform depth) or equally interesting (adaptive); adaptive
+   until 0d compares the two.
 2. **Pace at band 0.** Should entering band 0 suggest a slower pace mode
    (the timescales plan's observe pace)? Default here: no change, the
    mosaic holds still above a limit (decision 14).

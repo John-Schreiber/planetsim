@@ -594,10 +594,10 @@ Each step's "done" includes:
 
 1. **Shell counts:** about 24 rock layers per column, 4 ocean and 4 air?
    *Default:* yes, as knobs, merged where uniform. *Owner (2026-12-12):*
-   defaults accepted; open whether shells should be equal or equally
-   interesting. Rock merges least-different neighbours (equally
-   interesting) until 0e compares it with uniform thickness.
+   accepted.
 2. **Stored depth:** about 10–14 levels (finest stored nodes from ~10 km at level 10
    to ~0.6 km at level 14 on
    Earth), with the rest viewed? *Default:* yes, tuned in 0d against the
-   baseline and frame bench. *Owner (2026-12-12):* accepted.
+   baseline and frame bench. *Owner (2026-12-12):* accepted; open whether
+   stored cells should be equal or equally interesting. Adaptive until 0d
+   compares it with a uniform depth (see the roadmap).
