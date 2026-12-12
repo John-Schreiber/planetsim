@@ -28,6 +28,7 @@ pub mod patch;
 pub mod raster;
 pub mod render;
 pub mod scenario;
+pub mod schedule;
 pub mod snapshot;
 pub mod tectonics;
 pub mod traits;

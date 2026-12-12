@@ -120,11 +120,12 @@ impl ClimateGrid {
         sea: f64,
         radius_m: f64,
         iterations: usize,
+        gyres: bool,
     ) -> ClimateFields {
         let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
         let h_c = geo.view.restrict_mean(fine, h);
         let basin_c = geo.view.restrict_max(basin_depth);
-        self.climate.update(p, geo.view.space(), &h_c, sea, radius_m, iterations, Some(&basin_c));
+        self.climate.update(p, geo.view.space(), &h_c, sea, radius_m, iterations, gyres, Some(&basin_c));
         let c = &self.climate;
         let this = geo;
 

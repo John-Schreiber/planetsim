@@ -702,7 +702,7 @@ mod tests {
         let before = w.params.clone();
         let r = relax(&mut w, &RelaxSpec { steps: 5, step_relaxation_times: 1.0 });
         assert_eq!(w.plates.plate, plates);
-        assert_eq!(w.params.tectonics.step_yr, before.tectonics.step_yr);
+        assert_eq!(w.params.step_yr, before.step_yr);
         assert_eq!(w.params.k_fluvial, before.k_fluvial);
         assert_eq!(w.params.threshold_slope, before.threshold_slope);
         assert!(r.years > 0.0 && r.rms_elevation_change_m.is_finite());

@@ -195,7 +195,16 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
             // Branches are only measured, never drawn.
             let opts = StepOptions { coast: false, ..StepOptions::default() };
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));
-            w.params.climate_every_steps = p.climate_every_steps;
+            // Climate and life every `climate_every_steps` ticks; gyres
+            // keep their share of climate updates.
+            let s = &mut w.schedule;
+            let (cl, life, gy) = (s.id("climate"), s.id("life"), s.id("gyres"));
+            if let (Some(cl), Some(life), Some(gy)) = (cl, life, gy) {
+                let per = s.cadence(gy) / s.cadence(cl).max(1);
+                s.set_cadence(cl, p.climate_every_steps);
+                s.set_cadence(life, p.climate_every_steps);
+                s.set_cadence(gy, p.climate_every_steps * per.max(1));
+            }
             w.timings = Timings::default();
             let mut out = Vec::with_capacity(samples + 1);
             out.push(w.probe());

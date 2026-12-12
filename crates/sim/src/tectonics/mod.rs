@@ -99,8 +99,6 @@ pub struct TectonicParams {
     /// Chance per Myr that a plate whose whole edge were such a margin
     /// splits there; scales with the margin's share of the edge. 0 = off.
     pub subduction_start_rate_per_myr: f64,
-    /// Years between plate moves.
-    pub step_yr: f64,
     /// At start, crust shallower than this (relative to sea level) is continental.
     pub continental_shelf_m: f64,
     /// Depth of new ocean floor at a spreading ridge (negative = below sea level).
@@ -258,7 +256,6 @@ impl Default for TectonicParams {
             rift_speed_cm_yr: 3.0,
             subduction_start_age_myr: 180.0,
             subduction_start_rate_per_myr: 0.02,
-            step_yr: 1.0e6,
             continental_shelf_m: -600.0,
             ridge_depth_m: -2600.0,
             subsidence_m_per_sqrt_myr: 350.0,
@@ -573,7 +570,7 @@ impl Tectonics {
         lap(self, 5);
     }
 
-    /// The plate step, on the plate clock (`step_yr`): plate forces, pole
+    /// The plate step, on the plate clock (`schedule.toml` row `tectonics`): plate forces, pole
     /// wander, rifting and plumes over the `dt_yr` since the last one.
     /// Afterwards `spread_area_sr` and `subducted_area_sr` hold the interval's
     /// totals.

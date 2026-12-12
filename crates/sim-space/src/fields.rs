@@ -287,6 +287,17 @@ pub struct FieldSet {
     /// Saved fields not (yet) declared: a set fresh from a snapshot, or ids
     /// of mods that aren't loaded, kept so a save round-trips them.
     orphans: Vec<SavedField>,
+    /// Spread writes still landing (`spread_as`), saved.
+    spreads: Vec<Spread>,
+}
+
+/// One leaf's share of a spread write.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Spread {
+    field: String,
+    leaf: u32,
+    rate: f64,
+    left: u32,
 }
 
 /// One field in a snapshot.
@@ -301,6 +312,7 @@ struct SavedField {
 struct SavedFields {
     leaves: usize,
     fields: Vec<SavedField>,
+    spreads: Vec<Spread>,
 }
 
 impl serde::Serialize for FieldSet {
@@ -313,14 +325,14 @@ impl serde::Serialize for FieldSet {
             .map(|(k, d)| SavedField { id: d.id.to_string(), values: self.values[k].clone(), tendency: self.tend[k].clone() })
             .collect();
         fields.extend(self.orphans.iter().cloned());
-        SavedFields { leaves: self.len, fields }.serialize(s)
+        SavedFields { leaves: self.len, fields, spreads: self.spreads.clone() }.serialize(s)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for FieldSet {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let saved = SavedFields::deserialize(d)?;
-        Ok(FieldSet { len: saved.leaves, orphans: saved.fields, ..Default::default() })
+        Ok(FieldSet { len: saved.leaves, orphans: saved.fields, spreads: saved.spreads, ..Default::default() })
     }
 }
 
@@ -608,6 +620,52 @@ impl FieldSet {
         Ok(())
     }
 
+    /// A periodic hook's write, spread in equal parts over `ticks` base
+    /// ticks instead of landing at once (pace spec §8 request 5;
+    /// data-schemas §4.1): through the same gate as [`FieldSet::write_as`],
+    /// always an `add` (the hook's change over its cadence), clamped as
+    /// it lands. [`FieldSet::apply_spreads`] lands one part per tick.
+    pub fn spread_as(&mut self, ns: &str, name: &str, writes: &[(u32, f64)], ticks: u32, tick: u64, policy: WritePolicy) -> Result<(), AccessError> {
+        let f = self.find_for(ns, name).ok_or_else(|| AccessError::Unknown(name.to_string()))?;
+        if !self.can_write(ns, f, policy) {
+            return Err(AccessError::NotWritable { field: self.decls[f.0 as usize].id.to_string(), ns: ns.to_string() });
+        }
+        let d = &self.decls[f.0 as usize];
+        let ticks = ticks.max(1);
+        self.log.push(WriteRecord { tick, ns: ns.to_string(), field: d.id.to_string(), op: WriteOp::Add, leaves: writes.len() as u32, cross: d.id.ns != ns });
+        for &(leaf, x) in writes {
+            self.spreads.push(Spread { field: d.id.to_string(), leaf, rate: x / ticks as f64, left: ticks });
+        }
+        Ok(())
+    }
+
+    /// Land one part of every spread write (in the order they were made),
+    /// clamped to the field's `min`/`max`; finished ones drop out.
+    pub fn apply_spreads(&mut self) {
+        if self.spreads.is_empty() {
+            return;
+        }
+        let mut spreads = std::mem::take(&mut self.spreads);
+        for sp in &mut spreads {
+            let Some(f) = self.find(&sp.field) else {
+                sp.left = 0;
+                continue;
+            };
+            let d = &self.decls[f.0 as usize];
+            let (lo, hi) = (d.min.unwrap_or(f64::MIN), d.max.unwrap_or(f64::MAX));
+            let v = &mut self.values[f.0 as usize][sp.leaf as usize];
+            *v = (*v + sp.rate).max(lo).min(hi);
+            sp.left -= 1;
+        }
+        spreads.retain(|sp| sp.left > 0);
+        self.spreads = spreads;
+    }
+
+    /// Spread writes still landing.
+    pub fn pending_spreads(&self) -> usize {
+        self.spreads.len()
+    }
+
     /// The field `name` as namespace `ns` sees it: bare names resolve to
     /// `ns`; a field `ns` can't see is `None`, as if it didn't exist.
     pub fn find_for(&self, ns: &str, name: &str) -> Option<FieldId> {
@@ -630,6 +688,7 @@ impl FieldSet {
     /// save lacks keep their defaults. Tendencies come back with values.
     pub fn adopt_saved(&mut self, from: FieldSet) -> Result<Vec<String>, String> {
         let mut missing = Vec::new();
+        self.spreads = from.spreads;
         for f in from.orphans {
             let Some(k) = self.find(&f.id) else {
                 missing.push(f.id.clone());
@@ -970,6 +1029,20 @@ mod tests {
         let water = fs.declare::<M>(FieldDecl::intensive::<M>("water"));
         let temp = fs.declare::<Celsius>(FieldDecl::intensive::<Celsius>("temperature").with_default(15.0));
         (space, fs, sed, water, temp)
+    }
+
+    #[test]
+    fn spread_writes_land_in_equal_parts_and_keep_the_total() {
+        let (space, mut fs, sed, _, _) = world();
+        let before = fs.total(sed, &space);
+        fs.spread_as("core", "sediment", &[(3, 10.0), (5, -4.0)], 4, 0, WritePolicy::Declared).unwrap();
+        for k in 0..4 {
+            assert_eq!(fs.pending_spreads(), 2);
+            fs.apply_spreads();
+            assert!((fs.values(sed)[3] - 2.5 * (k + 1) as f64).abs() < 1e-12);
+        }
+        assert_eq!(fs.pending_spreads(), 0);
+        assert!((fs.total(sed, &space) - before - 6.0).abs() < 1e-9);
     }
 
     #[test]

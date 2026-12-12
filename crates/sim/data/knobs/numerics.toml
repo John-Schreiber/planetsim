@@ -72,16 +72,6 @@ category = "Numerics"
 doc = "Damping of gyre solver updates."
 
 [[knob]]
-key = "numerics.gyre_every"
-field = "climate.gyre_every"
-units = ""
-min = 1.0
-max = 100.0
-default = 3.0
-category = "Numerics"
-doc = "Solve the ocean gyres every this many climate updates."
-
-[[knob]]
 key = "numerics.geochem_calibration"
 field = "geochem.calibration_plate_steps"
 units = "plate steps"
@@ -142,16 +132,6 @@ category = "Numerics"
 doc = "Height resolution of the drainage flood queue."
 
 [[knob]]
-key = "numerics.climate_every_steps"
-field = "climate_every_steps"
-units = "steps"
-min = 1.0
-max = 1000.0
-default = 1.0
-category = "Numerics"
-doc = "Climate update interval."
-
-[[knob]]
 key = "numerics.step_yr"
 field = "step_yr"
 units = "yr"
@@ -180,16 +160,6 @@ max = 10.0
 default = 7.0
 category = "Numerics"
 doc = "Cube level of a new world's leaves (6·4^L leaves; 7 = 98,304, ~72 km; 6 is cheaper at ~144 km). At creation; the app's start screen and World::with_params read it."
-
-[[knob]]
-key = "numerics.tectonic_step"
-field = "tectonics.step_yr"
-units = "yr"
-min = 1.0e4
-max = 1.0e8
-default = 1000000.0
-category = "Numerics"
-doc = "Time between plate moves."
 
 [[knob]]
 key = "numerics.climate_step"

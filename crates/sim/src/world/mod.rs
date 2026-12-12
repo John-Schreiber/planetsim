@@ -148,8 +148,6 @@ pub struct Params {
     pub fill_epsilon_m: f64,
     /// Height resolution of the drainage flood's bucket queue, m.
     pub flood_bucket_m: f64,
-    /// Steps between climate, carbon-cycle and life updates.
-    pub climate_every_steps: u32,
     /// Ocean water volume relative to the planet's starting ocean. Sea level
     /// is solved so the oceans hold exactly this much water.
     pub ocean_volume_factor: f64,
@@ -218,9 +216,6 @@ impl Params {
             kappa_scale_exp: 1.0,
             fill_epsilon_m: 1e-3,
             flood_bucket_m: 1.0,
-            // Every step: life and climate change on the same 0.1 Myr clock
-            // as the surface, so slower game speeds show evolution finely.
-            climate_every_steps: 1,
             ocean_volume_factor: 1.0,
             climate_level: 5,
             leaf_level: 7,
@@ -315,7 +310,11 @@ pub struct World {
     pub spacing_km: f64,
     pub time_yr: f64,
     steps: u64,
-    tectonic_clock_yr: f64,
+    /// Which processes run on which tick (`schedule.toml`); saved, so a
+    /// loaded game continues the same rotation.
+    pub schedule: sim_space::Scheduler,
+    /// Impact dust (kg/m²) the climate saw that life hasn't yet.
+    life_dust_kg_m2: f64,
     runoff: Vec<f64>,
     /// Open-water evaporation per cell if it held a lake, m³/yr.
     lake_evaporation: Vec<f64>,
@@ -363,9 +362,6 @@ pub(crate) fn climate_regions(grid: &ClimateGrid, life: &Evolution) -> Vec<u32> 
     grid.space().samples().iter().map(|&x| life.region_of(x) as u32).collect()
 }
 
-/// Coasts are reclassified every this many climate updates (they are only
-/// drawn, and change slowly).
-const COAST_EVERY_UPDATES: u64 = 5;
 
 /// The most extra sunlight a dust veil can reflect, however thick: beyond
 /// this, more dust darkens the sky without brightening the planet further.
@@ -401,7 +397,7 @@ impl World {
     /// stored fields afresh and take the saved values by id.
     pub(crate) fn restore_fields(&mut self) -> Result<(), String> {
         let saved = std::mem::take(&mut self.fields);
-        let mut fs = crate::fields::new_set(self.space.len());
+        let mut fs = crate::fields::new_set_with_data(self.space.len());
         let missing = fs.adopt_saved(saved)?;
         if !missing.is_empty() {
             eprintln!("snapshot fields not declared here, kept as named blobs: {missing:?}");
@@ -520,7 +516,7 @@ impl World {
 
     /// Returns the wall time of its parts (basin depths, the grid's update,
     /// the fine-space water fields) for `Timings::climate_parts`.
-    pub(super) fn update_climate(&mut self, iterations: usize) -> (Duration, Duration, Duration) {
+    pub(super) fn update_climate(&mut self, iterations: usize, gyres: bool) -> (Duration, Duration, Duration) {
         let t0 = Instant::now();
         let p = &self.params;
         let sea = p.sea_level_m;
@@ -529,7 +525,7 @@ impl World {
             .collect();
         let t1 = Instant::now();
         self.climate =
-            self.climate_grid.update(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m, iterations);
+            self.climate_grid.update(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m, iterations, gyres);
         let t2 = Instant::now();
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
         self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
@@ -562,6 +558,23 @@ impl World {
         let p = &self.params;
         let r = (self.spacing_km / p.reference_spacing_km).max(1e-6);
         (p.threshold_slope * r.powf_d(-p.threshold_slope_scale_exp), p.kappa_m2_per_yr * r.powf_d(p.kappa_scale_exp))
+    }
+
+    /// A periodic hook's write (`schedule.toml` row `hook`, `runs =
+    /// "luau"`) to a field, spread in equal parts over the hook's cadence
+    /// so the field doesn't step (pace spec §8 request 5). Goes through
+    /// the fields' permission gate under `mod_policy.toml`'s policy.
+    pub fn periodic_write(&mut self, ns: &str, field: &str, writes: &[(u32, f64)], hook: &str) -> Result<(), String> {
+        let cadence = crate::schedule::config().spec(hook).map_or(1, |s| s.cadence);
+        let policy = sim_core::data::ModPolicy::load().map(|p| p.write_policy).unwrap_or_default();
+        self.fields.spread_as(ns, field, writes, cadence, self.steps, policy).map_err(|e| format!("{e:?}"))
+    }
+
+    /// The longest interval between two runs of any scheduled Rust
+    /// process, years (its cadence × the base tick): the slowest beat.
+    pub fn longest_beat_yr(&self) -> f64 {
+        let longest = crate::schedule::PROCESSES.iter().filter_map(|p| self.schedule.id(p)).map(|p| self.schedule.cadence(p)).max().unwrap_or(1);
+        longest as f64 * self.params.step_yr
     }
 
     /// Advance one base tick (`numerics.step_yr`) with every phase enabled.
@@ -598,6 +611,9 @@ impl World {
         };
         let mut timings = self.timings;
         let (s_crit, kappa) = self.scaled_surface();
+        // The base tick's index: what the scheduler's cadences count.
+        let tick = self.steps;
+        let procs = crate::schedule::Procs::of(&self.schedule);
 
         self.step_crust_airy(dt);
         lap(&mut timings.crust);
@@ -670,9 +686,8 @@ impl World {
                 load,
                 uplift,
             );
-            self.tectonic_clock_yr += dt;
-            if self.tectonic_clock_yr >= self.params.tectonics.step_yr {
-                let tdt = std::mem::take(&mut self.tectonic_clock_yr);
+            if !self.schedule.due(procs.tectonics, tick, &self.space).is_empty() {
+                let tdt = self.schedule.cadence(procs.tectonics) as f64 * dt;
                 self.plates.dynamics_pass(&self.space, &self.params.tectonics, self.params.radius_m, tdt, self.fields.values_mut(H.elevation));
                 self.water_cycle(tdt);
             }
@@ -681,9 +696,8 @@ impl World {
         lap(&mut timings.tectonics);
 
         self.steps += 1;
-        let every = self.params.climate_every_steps.max(1);
-        if self.steps.is_multiple_of(every as u64) {
-            let interval_yr = every as f64 * dt;
+        if !self.schedule.due(procs.climate, tick, &self.space).is_empty() {
+            let interval_yr = self.schedule.cadence(procs.climate) as f64 * dt;
             let t_carbon = Instant::now();
             self.carbon_cycle(interval_yr);
             self.update_sea_level();
@@ -701,25 +715,44 @@ impl World {
             let aloft = (self.params.impacts.dust_residence_yr / interval_yr).min(1.0);
             self.climate_grid.climate.impact_dust_g_m2 = veil * aloft / k;
             self.impact_dust_kg = 0.0;
+            self.life_dust_kg_m2 = self.life_dust_kg_m2.max(impact_dust_kg_m2);
             let iterations = self.params.climate.iterations_per_step;
             timings.climate_parts.carbon += t_carbon.elapsed();
-            let (basin, grid, water) = self.update_climate(iterations);
+            let gyres = !self.schedule.due(procs.gyres, tick, &self.space).is_empty();
+            let (basin, grid, water) = self.update_climate(iterations, gyres);
             timings.climate_parts.basin += basin;
             timings.climate_parts.grid += grid;
             timings.climate_parts.water += water;
-            let t_fert = Instant::now();
-            self.update_fertility();
-            timings.climate_parts.fertility += t_fert.elapsed();
-            lap(&mut timings.climate);
-            self.evolve(interval_yr, impact_dust_kg_m2);
-            // Coasts are only drawn, never fed back, so they are classified
-            // every few climate updates (they change slowly), and never when
-            // `opts.coast` is false (forecast branches).
-            if opts.coast && (self.steps / every as u64).is_multiple_of(COAST_EVERY_UPDATES) {
-                self.update_coast();
-            }
-            lap(&mut timings.life);
         }
+        let chunk = self.schedule.due(procs.fertility, tick, &self.space);
+        if !chunk.is_empty() {
+            let t_fert = Instant::now();
+            let cadence = self.schedule.cadence(procs.fertility);
+            self.update_fertility(chunk, cadence);
+            timings.climate_parts.fertility += t_fert.elapsed();
+        }
+        lap(&mut timings.climate);
+        if !self.schedule.due(procs.life, tick, &self.space).is_empty() {
+            let interval_yr = self.schedule.cadence(procs.life) as f64 * dt;
+            let dust = std::mem::take(&mut self.life_dust_kg_m2);
+            self.evolve(interval_yr, dust);
+        }
+        // Coasts are only drawn, never fed back, so they are classified
+        // every few ticks (they change slowly), and never when `opts.coast`
+        // is false (forecast branches).
+        if !self.schedule.due(procs.coast, tick, &self.space).is_empty() && opts.coast {
+            self.update_coast();
+        }
+        lap(&mut timings.life);
+        // Data fields' built-in processes (fields.toml), then every
+        // tendency in equal parts per tick, and spread writes (Luau
+        // periodic hooks) in theirs.
+        if !self.schedule.due(procs.data_fields, tick, &self.space).is_empty() {
+            let ddt = self.schedule.cadence(procs.data_fields) as f64 * dt;
+            self.fields.apply_builtins(&self.space, ddt, self.params.radius_m);
+        }
+        self.fields.apply_tendencies(1.0);
+        self.fields.apply_spreads();
         lap(&mut timings.climate);
         self.route();
         lap(&mut timings.routing);
@@ -771,7 +804,12 @@ impl World {
     /// rock has to give, `ground::parent_nutrients`), dust fall, volcanic ash
     /// and fresh sediment, minus leaching by heavy rain. Sea: upwelling, dust
     /// fall and river mouths. Soil fertility scales vegetation.
-    pub(super) fn update_fertility(&mut self) {
+    /// Solve soil and sea nutrients for the leaves in `chunk` (the
+    /// scheduler's due range). With `cadence` 1 the solution is written
+    /// directly; otherwise each solved leaf gets the tendency
+    /// `(solved − current) / cadence`, applied every tick, so the field
+    /// moves smoothly between solves.
+    pub(super) fn update_fertility(&mut self, chunk: std::ops::Range<usize>, cadence: u32) {
         let g = &self.params.geochem;
         let sea = self.params.sea_level_m;
         let c = &self.climate;
@@ -779,7 +817,8 @@ impl World {
         let land: Vec<usize> = (0..n).filter(|&i| self.fields.values(H.elevation)[i] > sea).collect();
         let mean_runoff = land.iter().map(|&i| c.runoff_m_yr[i]).sum::<f64>() / land.len().max(1) as f64;
         let mean_cell_runoff = self.runoff.iter().sum::<f64>() / land.len().max(1) as f64;
-        let (soil, water): (Vec<f64>, Vec<f64>) = (0..n)
+        let (soil, water): (Vec<f64>, Vec<f64>) = chunk
+            .clone()
             .into_par_iter()
             .map(|i| {
                 let dust = c.dust_deposition_m_yr[i] * 1000.0 * g.fertility_dust;
@@ -801,11 +840,23 @@ impl World {
             })
             .unzip();
         let floor = g.vegetation_fertility_floor;
-        for (v, s) in self.climate.vegetation.iter_mut().zip(&soil) {
+        if cadence <= 1 {
+            self.fields.values_mut(H.soil_fertility)[chunk.clone()].copy_from_slice(&soil);
+            self.fields.values_mut(H.sea_fertility)[chunk].copy_from_slice(&water);
+        } else {
+            let n = cadence as f64;
+            for (field, solved) in [(H.soil_fertility, &soil), (H.sea_fertility, &water)] {
+                let now = self.fields.values(field)[chunk.clone()].to_vec();
+                let rate = &mut self.fields.tendency_mut(field)[chunk.clone()];
+                for ((r, s), v) in rate.iter_mut().zip(solved).zip(&now) {
+                    *r = (s - v) / n;
+                }
+            }
+        }
+        let soil_now = self.fields.values(H.soil_fertility);
+        for (v, s) in self.climate.vegetation.iter_mut().zip(soil_now) {
             *v *= floor + (1.0 - floor) * s;
         }
-        self.fields.values_mut(H.soil_fertility).copy_from_slice(&soil);
-        self.fields.values_mut(H.sea_fertility).copy_from_slice(&water);
     }
 }
 

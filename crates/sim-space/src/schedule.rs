@@ -173,6 +173,21 @@ impl Scheduler {
         self.names.iter().position(|n| *n == id).map(|i| ProcessId(i as u16))
     }
 
+    /// Base ticks per full solve of process `p`.
+    pub fn cadence(&self, p: ProcessId) -> u32 {
+        self.state[p.0 as usize].spec.cadence
+    }
+
+    /// Change a process's cadence (forecast branches run climate and life
+    /// coarser). The phase is kept modulo the new cadence; the rotation
+    /// restarts on the next call.
+    pub fn set_cadence(&mut self, p: ProcessId, cadence: u32) {
+        let st = &mut self.state[p.0 as usize];
+        st.spec.cadence = cadence.max(1);
+        st.spec.phase %= st.spec.cadence;
+        st.bounds.clear();
+    }
+
     /// Leaves process `p` solves on `tick` (empty if none). Call it on
     /// every tick, in tick order.
     pub fn due(&mut self, p: ProcessId, tick: u64, space: &Space) -> Range<usize> {
@@ -219,7 +234,7 @@ mod tests {
     fn the_sims_schedule_parses() {
         let layers = data_layers_in(&Roots::embedded_only(), &ScheduleConfig::file()).unwrap();
         let c = ScheduleConfig::from_layers(&layers).unwrap();
-        assert_eq!(c.spec("climate").unwrap().cadence, 2);
+        assert_eq!(c.spec("climate").unwrap().cadence, 1);
         assert_eq!(c.spec("core:rules_era").unwrap().runs, Runs::Luau);
     }
 

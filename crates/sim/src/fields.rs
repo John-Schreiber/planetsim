@@ -87,6 +87,18 @@ pub fn new_set(leaves: usize) -> FieldSet {
     fs
 }
 
+/// A world's set: the stored fields, then the data fields of every layer
+/// of `fields.toml` (core, then mods in load order). A data file that fails
+/// to load is reported and skipped (the checker fails on it).
+pub fn new_set_with_data(leaves: usize) -> FieldSet {
+    let mut fs = new_set(leaves);
+    let file = sim_space::fields::fields_file();
+    if let Err(e) = sim_core::data::data_layers(&file).and_then(|l| fs.load_data("fields.toml", &l)) {
+        eprintln!("fields.toml: {e}");
+    }
+    fs
+}
+
 /// The derived fields, in a fixed order (ids are `core:`).
 pub fn derived() -> Vec<FieldDecl> {
     let d = |decl: FieldDecl| decl.derived();

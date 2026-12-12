@@ -35,7 +35,7 @@ fn earthlike_temperatures_and_co2_warms() {
     let h = vec![-1000.0; space.len()];
     let p = ClimateParams::default();
     let mut c = Climate::new(&space);
-    c.update(&p, &space, &h, 0.0, 6.371e6, 30, None);
+    c.update(&p, &space, &h, 0.0, 6.371e6, 30, true, None);
     let eq = c.band_temp_c[p.bands / 2];
     let pole = c.band_temp_c[p.bands - 1];
     assert!((20.0..35.0).contains(&eq), "equator {eq}");
@@ -43,7 +43,7 @@ fn earthlike_temperatures_and_co2_warms() {
     let base = c.global_mean_c;
 
     let warm = ClimateParams { co2_ubar: In::new(560.0), ..p };
-    c.update(&warm, &space, &h, 0.0, 6.371e6, 30, None);
+    c.update(&warm, &space, &h, 0.0, 6.371e6, 30, true, None);
     assert!(c.global_mean_c > base + 1.0, "doubling CO2: {base} -> {}", c.global_mean_c);
 }
 
@@ -60,7 +60,7 @@ fn subtropics_drier_than_itcz() {
     let space = crate::grid::uniform(5, 0);
     let h = vec![-1000.0; space.len()];
     let mut c = Climate::new(&space);
-    c.update(&ClimateParams::default(), &space, &h, 0.0, 6.371e6, 160, None);
+    c.update(&ClimateParams::default(), &space, &h, 0.0, 6.371e6, 160, true, None);
     let mean_in = |lo: f64, hi: f64| {
         let v: Vec<f64> = (0..space.len()).filter(|&i| (lo..hi).contains(&c.lat_deg[i].abs())).map(|i| c.precip_m_yr[i]).collect();
         v.iter().sum::<f64>() / v.len() as f64
@@ -91,7 +91,7 @@ fn high_ridge_blocks_and_deflects_wind() {
             ..Default::default()
         };
         let mut c = Climate::new(&space);
-        c.update(&p, &space, &h, 0.0, 6.371e6, 1, None);
+        c.update(&p, &space, &h, 0.0, 6.371e6, 1, true, None);
         let blocked = (0..space.len()).filter(|&i| c.blocking[i] > 0.5).count();
         let up: f64 = (0..space.len()).filter(|&i| h[i] > 1500.0).map(|i| c.upslope_m_s[i].max(0.0)).sum();
         (blocked, up)

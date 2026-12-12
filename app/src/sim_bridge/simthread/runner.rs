@@ -362,12 +362,7 @@ impl SimLoopState {
             time_myr: world.time_yr / 1e6,
             credits: world.ledger.credits,
             income_myr: self.income_myr,
-            burst_myr: world
-                .params
-                .tectonics
-                .step_yr
-                .max(world.params.climate_every_steps.max(1) as f64 * dt)
-                / 1e6,
+            burst_myr: world.longest_beat_yr().max(dt) / 1e6,
             seed: self.seed,
             sea_level: world.params.sea_level_m as f32,
             elevation: world.elevation().iter().map(|&h| h as f32).collect(),

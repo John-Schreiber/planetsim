@@ -3,11 +3,20 @@
 # over how many base ticks (docs/sim-space.md §7; docs/data-schemas.md,
 # "schedule.toml").
 #
-# DRAFT (2026-12-11, branch data-schemas): not read yet. This is the sim's
-# process list in 0c; the sim-space crate keeps its own test table. Values
-# mirror today's beats (World::step: climate every 2 steps, gyres every
-# 3rd climate update, life on the climate's cadence, forecasts every 5)
-# and are tuned in 0d against the pulse and cost-spread tests. TUNE all.
+# Read by the sim since 0c step 6 (crates/sim/src/schedule.rs registers
+# the Rust processes). Values reproduce the beats World::step had before
+# the scheduler (climate and life every tick, gyres every 3rd climate
+# update, coasts every 5th, plate dynamics every 1 Myr = 10 ticks of
+# numerics.step_yr), so wiring the table changed no result. 0d tunes them
+# against the pulse and cost-spread tests. TUNE all.
+#
+# Kinds (port plan §2.4): erosion, impacts, isostasy and routing run every
+# tick (cadence must be 1). tectonics (the plate-dynamics pass; plates
+# move every tick regardless), climate, gyres, life, coast and data_fields
+# are global solves (stagger = false; dt = cadence × step_yr). fertility
+# is local and staggered: each tick solves 1/cadence of the leaves and
+# writes tendencies. The app's forecast cadence is an app setting
+# (FORECAST_EVERY), not a sim process (port plan decision 13).
 #
 # One table per process, keyed by its bare id (`climate` is
 # `core:climate`). Ticks are base ticks.
@@ -33,47 +42,46 @@ format = 1
 [process.erosion]
 cadence = 1
 
+[process.impacts]
+cadence = 1
+
 [process.isostasy]
 cadence = 1
 
 [process.routing]
 cadence = 1
 
-[process.impacts]
-cadence = 1
-
-# Plates move on their own clock today (`tectonic_clock_yr`). On the
-# particles they rotate a little every tick (sim-space §6); the plate
-# decision (rifting, new boundaries) is the staggered part.
+# Plate dynamics (forces, pole wander, rifts, plumes, the deep water
+# cycle). Particles rotate every tick; this is the plate decision.
 [process.tectonics]
-cadence = 4
+cadence = 10
 stagger = false
-phase = 3
+phase = 9
 
 [process.climate]
-cadence = 2
+cadence = 1
+stagger = false
 
 [process.gyres]
-cadence = 6
-stagger = false        # a global solve; applied through tendencies
-
-[process.coast]
-cadence = 2
+cadence = 3
+stagger = false        # a global solve, inside the climate update
 phase = 1
+
+[process.fertility]    # soil and sea nutrients: local, staggered, tendencies
+cadence = 1
 
 [process.life]
-cadence = 2
-phase = 1
+cadence = 1
+stagger = false
 
-[process.marks]        # fading and folding of marks (marks.toml)
-cadence = 8
-phase = 5
+[process.coast]
+cadence = 5
+stagger = false
+phase = 4
 
 [process.data_fields]  # built-in decay, diffusion and relax of data fields (fields.toml)
 cadence = 1
-
-[process.forecast]
-cadence = 5
+stagger = false
 
 # Luau periodic hooks of the core rules.
 [process.rules_era]    # per-era rules: salinity placeholder, era summaries

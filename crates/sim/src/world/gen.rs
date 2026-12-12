@@ -133,7 +133,7 @@ impl World {
         let life = Evolution::new(&space, &params.evolution, seed as u64);
         let climate_grid = ClimateGrid::new(&space, params.climate_level as u8);
         let climate_region = super::climate_regions(&climate_grid, &life);
-        let mut fields = crate::fields::new_set(n);
+        let mut fields = crate::fields::new_set_with_data(n);
         let h = crate::fields::h();
         fields.values_mut(h.elevation).copy_from_slice(&elevation);
         fields.values_mut(h.uplift).copy_from_slice(&uplift);
@@ -151,7 +151,8 @@ impl World {
             spacing_km,
             time_yr: 0.0,
             steps: 0,
-            tectonic_clock_yr: 0.0,
+            schedule: crate::schedule::new_scheduler(),
+            life_dust_kg_m2: 0.0,
             runoff: vec![0.0; n],
             lake_evaporation: vec![0.0; n],
             erosive_floor: vec![0.0; n],
@@ -174,8 +175,9 @@ impl World {
         };
         world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
-        world.update_climate(spinup);
-        world.update_fertility();
+        let all = 0..world.space.len();
+        world.update_climate(spinup, false);
+        world.update_fertility(all.clone(), 1);
         // Seed life into that climate, then let the climate see its cover.
         {
             let vent = world.vent_field();
@@ -187,8 +189,8 @@ impl World {
         // The founders' traits were never "discovered" here: no reward.
         world.ledger.discoveries_paid = world.life.discovered;
         world.apply_life();
-        world.update_climate((spinup / 4).max(1));
-        world.update_fertility();
+        world.update_climate((spinup / 4).max(1), false);
+        world.update_fertility(all, 1);
         world.update_erodibility();
         world.route();
         world.update_coast();

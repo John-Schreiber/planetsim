@@ -198,9 +198,6 @@ pub struct ClimateParams {
     /// Gyre solver iterations per climate update (scaled up for spin-up).
     pub gyre_iterations: usize,
     pub gyre_relaxation: f64,
-    /// Solve the gyres every this many climate updates; between solves the
-    /// last currents stand (they change slowly). 1 = every update.
-    pub gyre_every: u32,
 
     // --- Dust (aeolian transport) ---
     /// Emission per (m/s above threshold)³ from bare, dry, ice-free land, m/yr.
@@ -315,9 +312,6 @@ impl Default for ClimateParams {
             wind_drag_coefficient: 1.3e-3,
             gyre_level: 5,
             gyre_iterations: 50,
-            // Currents change slowly; 3 cuts the gyres from 3.9 to 1.4 ms
-            // per level-6 step (owner's call, 2026-12-02).
-            gyre_every: 3,
             gyre_relaxation: 0.8,
 
             dust_emission: 4e-7,
@@ -478,6 +472,7 @@ impl Climate {
         sea: f64,
         radius_m: f64,
         iterations: usize,
+        gyres: bool,
         basin_depth: Option<&[f64]>,
     ) {
         let mut clock = std::time::Instant::now();
@@ -496,8 +491,9 @@ impl Climate {
         self.wind_stencil = upstream_stencil(space, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
         lap(2, &mut t);
         let scale_iters = |k: usize| (iterations * k / p.iterations_per_step.max(1)).max(1);
-        // Currents move slowly: optionally solve them every few updates.
-        if self.updates.is_multiple_of(p.gyre_every.max(1) as u64) || self.gyre_current.len() != space.len() {
+        // Currents move slowly: solved when the schedule's `gyres` row is
+        // due (and on the first update).
+        if gyres || self.gyre_current.len() != space.len() {
             self.gyres_step(p, space, h, sea, radius_m, scale_iters(p.gyre_iterations));
         }
         self.updates += 1;

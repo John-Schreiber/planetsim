@@ -246,8 +246,10 @@ const NAMES: &[(&str, &str)] = &[
     ("life.t_min", "Coldest life"),
     ("life.t_max", "Hottest life"),
     ("life.coupling", "Life's grip on the planet"),
-    ("numerics.climate_every_steps", "Climate update interval"),
 ];
+
+/// Knobs removed when their cadences moved to `schedule.toml`.
+pub const RETIRED: &[&str] = &["numerics.tectonic_step", "numerics.climate_every_steps", "numerics.gyre_every"];
 
 /// Abbreviations kept upper-case in derived names.
 const ACRONYMS: &[&str] = &["co2", "ch4", "o2", "n2", "sst", "olr", "itcz", "pet", "ebm"];
@@ -306,7 +308,13 @@ impl Params {
     /// Set a knob from text: a plain number in the knob's unit, or a value
     /// with a unit (`"400 µbar"`, `"0.05 /Myr"`, `"1 Myr"`), converted once
     /// to the knob's unit (`units::edge::value_in`), then range-checked.
+    /// Knobs retired in 0c step 6 (their cadences moved to
+    /// `schedule.toml`) are accepted and ignored, so older scenarios load.
     pub fn set_knob_text(&mut self, key: &str, text: &str) -> Result<(), KnobError> {
+        if RETIRED.contains(&key) {
+            eprintln!("knob {key} is retired (now a schedule.toml cadence); ignored");
+            return Ok(());
+        }
         let knob = all_knobs().find(|k| k.key == key).ok_or_else(|| KnobError::Unknown(key.to_string()))?;
         let value = crate::units::edge::value_in(text, knob.units).map_err(|error| KnobError::Units { key: key.to_string(), error })?;
         self.set_knob(key, value)

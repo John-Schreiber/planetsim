@@ -23,9 +23,7 @@ pub struct LevelTiming {
 /// sub-model at least once.
 pub fn time_level(level: u32, params: &Params, dt: f64) -> LevelTiming {
     let mut world = World::new(level, 1, params.clone());
-    let steps = (params.climate_every_steps as f64)
-        .max((params.tectonics.step_yr / dt).ceil())
-        .max(4.0) as usize;
+    let steps = (world.longest_beat_yr() / dt).ceil().max(4.0) as usize;
     world.step(dt); // warm caches
     let t = Instant::now();
     for _ in 0..steps {

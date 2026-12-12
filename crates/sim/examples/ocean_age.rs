@@ -82,7 +82,7 @@ fn run(level: u32, myr: f64, seed: u32, params: Params) {
     for k in 1..=ticks {
         t.tick(&space, tp, sea, params.radius_m, dt, &mut elevation, &mut load, &mut uplift);
         clock += dt;
-        if clock >= tp.step_yr {
+        if clock >= sim::schedule::config().spec("tectonics").map_or(10, |s| s.cadence) as f64 * dt {
             t.dynamics_pass(&space, tp, params.radius_m, std::mem::take(&mut clock), &mut elevation);
         }
         if k % every == 0 {
