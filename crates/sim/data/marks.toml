@@ -106,7 +106,8 @@
 #   section names them, never copies them.
 #   ratio_from, depth_from, depth_exponent_from   knob keys.
 #   min_diameter_m      smallest crater kept as a mark; smaller ones are
-#                       the stateless cratered-terrain function.
+#                       the stateless cratered-terrain function
+#                       (`crater_field`), as are folded craters.
 #   dig_leaves          a crater is dug into the sim's elevation (and its
 #                       rock columns) when its diameter is at least this
 #                       many edges of the leaf it lands in; smaller ones
@@ -128,6 +129,8 @@
 #                       this many impactor diameters.
 #   marine_depth_ratio  between this and seafloor_depth_ratio the crater
 #                       is marine: low rim, resurge gullies, no rays.
+#   equilibrium_share   the stateless cratered-terrain field's ceiling, as
+#                       a share of geometric saturation (craters touching).
 # ANCHOR_END: schema
 
 format = 1
@@ -148,10 +151,10 @@ kappa_floor_m2_yr = 5.5e-6
 
 # ANCHOR: crater
 # Impact craters (marks-spec §3; impacts plan "craters that stay"). Earth
-# makes a ≥ 1 km crater on land every ~5–10 kyr at the default rates; a
-# 1 km simple crater (~200 m deep) lasts ~1–20 Myr under 0.01–0.2 mm/yr of
+# makes a ≥ 1 km crater on land every ~6 kyr at the default rates; a 1 km
+# simple crater (~150 m deep) lasts ~1–12 Myr under 0.012–0.2 mm/yr of
 # erosion (Portenga & Bierman 2011: outcrops ~12 m/Myr), so an Earth-like
-# world holds ~1,000–3,500 of them (marks-spec §3.1). Earth's confirmed
+# world holds ~800–3,200 of them (marks-spec §3.1). Earth's confirmed
 # record is ~200 structures; most of the rest are too degraded or buried
 # to find, which the fade models give.
 [[kind]]
@@ -180,13 +183,20 @@ depth_exponent_from = "core:surface.crater_depth_exponent"
 # ~50 m; shielding knob) and common on airless worlds, where they saturate:
 # both cases suit a statistical, stateless field better than records.
 min_diameter_m = 1000.0       # TUNE
+# The stateless field below min_diameter_m saturates at equilibrium, where
+# new craters erase as much as they add: ~5–10 % of geometric saturation
+# (Gault 1970; Hartmann 1984). TUNE.
+equilibrium_share = 0.05
 dig_leaves = 2.0              # two leaves across: the leaf mesh can hold a bowl
 # Earth: ~2 km in sedimentary and ~4 km in crystalline targets (Dence
 # 1972; Grieve 1987); scales inversely with gravity (Pike 1980): Moon
 # ~15–20 km, Mars ~6–8 km.
 simple_complex_m = 3000.0
-# Fresh simple craters: depth ≈ D/5, rim ≈ 0.036 D (Pike 1977; Melosh 1989).
-simple_depth = 0.2
+# Fresh simple craters: rim-to-floor depth ≈ D/5 on the Moon (Pike 1977),
+# shallower on Earth, where a breccia lens fills the bowl (Meteor Crater:
+# 1.2 km wide, ~170 m deep, d/D ≈ 0.14); rim ≈ 0.036 D (Pike 1977). Across
+# 1–2 × simple_complex_m Rust blends this into the Pike law of the knobs.
+simple_depth = 0.15
 rim_height = 0.036
 # Peak rings: Moon from ~150–200 km (×~10 of its transition; Baker et al.
 # 2011); Earth's Chicxulub (~180 km) has one. Multi-ring basins: Moon from
@@ -208,9 +218,9 @@ oblique_below_deg = 12.0
 # (Gersonde et al. 1997); Mjølnir: ~1.5–2 km body into ~0.3–0.5 km of
 # water left a 40 km crater (Tsikalas et al. 1998). Marine-target craters
 # (Lockne, Chesapeake Bay) have low rims and resurge gullies (Ormö &
-# Lindström 2000). TUNE both.
+# Lindström 2000), even under water as shallow as Mjølnir's. TUNE both.
 seafloor_depth_ratio = 2.0
-marine_depth_ratio = 0.3
+marine_depth_ratio = 0.1
 # ANCHOR_END: crater
 
 # ANCHOR: kinds
