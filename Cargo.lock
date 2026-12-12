@@ -5509,6 +5509,7 @@ dependencies = [
 name = "sim-space"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "rayon",
  "serde",
  "sim-core",

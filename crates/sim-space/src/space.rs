@@ -457,6 +457,53 @@ impl Space {
     }
 }
 
+/// How a [`Space`] is saved: its seed, sampling config and leaves. A
+/// uniform tree saves as its level; the geometry is rebuilt on load (it is
+/// a function of these), so a loaded space equals the saved one bit for bit.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum SavedLeaves {
+    Uniform(u8),
+    Keys(Vec<u64>),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedSpace {
+    seed: u64,
+    cfg: SpaceConfig,
+    leaves: SavedLeaves,
+}
+
+impl serde::Serialize for Space {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let l = self.key(0).level();
+        let uniform = self.len() == 6usize << (2 * l as usize) && self.keys().iter().all(|k| k.level() == l);
+        let leaves =
+            if uniform { SavedLeaves::Uniform(l) } else { SavedLeaves::Keys(self.keys().iter().map(|k| k.bits()).collect()) };
+        SavedSpace { seed: self.seed, cfg: self.cfg.clone(), leaves }.serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Space {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let saved = SavedSpace::deserialize(d)?;
+        saved.cfg.check().map_err(D::Error::custom)?;
+        let tree = match saved.leaves {
+            // Level 12 is ~100M leaves, far past anything that runs uniformly.
+            SavedLeaves::Uniform(l) if l <= 12 => Tree::uniform(l),
+            SavedLeaves::Uniform(l) => return Err(D::Error::custom(format!("uniform level {l} is out of range"))),
+            SavedLeaves::Keys(bits) => {
+                let keys = bits
+                    .into_iter()
+                    .map(|b| Key::from_bits(b).ok_or_else(|| D::Error::custom(format!("bad key bits {b:#x}"))))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Tree::from_leaves(keys).ok_or_else(|| D::Error::custom("saved leaves don't tile the sphere"))?
+            }
+        };
+        Ok(Space::from_tree(tree, saved.seed, &saved.cfg))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,5 +631,19 @@ mod tests {
         for i in 0..c.len() {
             assert!(length(sub(c.sample_pos(i), c.centre(i))) < 1e-15);
         }
+    }
+
+    #[test]
+    fn serde_round_trip_rebuilds_the_same_space() {
+        let u = Space::uniform(3, 11, &cfg());
+        let bytes = postcard::to_stdvec(&u).unwrap();
+        assert!(bytes.len() < 64, "a uniform space saves as its level: {} bytes", bytes.len());
+        let back: Space = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back.hash(), u.hash());
+        let mut a = Space::uniform(2, 5, &cfg());
+        a.refine(|i, _| i % 7 == 0);
+        let back: Space = postcard::from_bytes(&postcard::to_stdvec(&a).unwrap()).unwrap();
+        assert_eq!(back.hash(), a.hash());
+        assert_eq!(back.len(), a.len());
     }
 }
