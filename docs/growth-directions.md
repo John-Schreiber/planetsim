@@ -115,7 +115,10 @@ tags (`crates/sim/data/capabilities.toml`):
 | Mover | motile + heterotroph | herds, swarms, migration trails (stand-ins) | grazing pressure, seed dispersal |
 | Shaper | binds sediment, secretes shells, decomposes | reefs, peat, chalk, mats | substrate: reef shelves, bogs, carbonate |
 
-The role table goes in TOML, with the matching rules as data. The Life
+The role table goes in TOML as namespaced rows (`core:harvester`,
+`core:mover`, `core:shaper`), with the matching rules as data. A mod can
+add roles of its own (`<mod>:…`), or patch core ones, without
+recompiling. The Life
 layer, glyphs, stands and field guide all read that one table. A lineage
 can mix roles, and the draw weight follows its biomass share. This also
 gives procedural 3D organisms a top-level split to hang body plans on.
@@ -152,14 +155,17 @@ below it as statistics:
   new realms:
   - *Realms* are habitat spaces such as sunlit sea, deep sea and vents,
     fresh water, shore, lowland, upland, air, ice and brine, and the
-    subsurface. A realm is defined in TOML: which sim fields bound it,
+    subsurface. A realm is a namespaced TOML row (`core:sunlit_sea`, `core:lowland`,
+    and `<mod>:…` for mods): which sim fields bound it,
     and which capabilities open it (`capabilities.toml`: land needs
     desiccation tolerance and support; air needs flight). A world starts
     with one or two, typically vents and sunlit sea. Opening a realm is a
     milestone, and §9's draft pick if that model is taken up.
   - *Each realm has its own pyramid:* primary producers at the base, then
     grazers and filter feeders, predators, apex predators, with
-    decomposers and parasites alongside. Each tier's energy is about a
+    decomposers and parasites alongside. The tiers are namespaced data
+    too (`core:producer`, `core:grazer`, …), so a mod can add a tier or a
+    realm with its own pyramid. Each tier's energy is about a
     tenth of the tier below (a knob, `life.trophic_efficiency`, Earth's
     ~10 %).
   - *Slots per tier:* the number of orders a tier can hold scales with
