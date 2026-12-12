@@ -92,6 +92,33 @@ impl Space {
             .collect()
     }
 
+    /// The normalised interpolation weights at `p`: `(leaf, weight)` in
+    /// ascending leaf order, summing to 1 (to rounding), so that
+    /// `sample(values, p) == Σ w · values[leaf]` up to rounding. For
+    /// stencils that reuse them (climate upstream points, prolongation,
+    /// the app's lookup bake). Falls back to inverse distance as `sample`.
+    pub fn sample_weights(&self, p: V3) -> Vec<(usize, f64)> {
+        let mut w = self.weights(p);
+        if w.is_empty() {
+            w = self
+                .within_hops(self.locate(p), SAMPLE_HOPS)
+                .into_iter()
+                .map(|j| (j, 1.0 / length(sub(p, self.sample_pos(j))).max(1e-300)))
+                .collect();
+        }
+        let den: f64 = w.iter().map(|x| x.1).sum();
+        for x in &mut w {
+            x.1 /= den;
+        }
+        w
+    }
+
+    /// `sample` at many points: a parallel map collected in order.
+    pub fn sample_many(&self, values: &[f64], points: &[V3]) -> Vec<f64> {
+        use rayon::prelude::*;
+        points.par_iter().map(|&p| self.sample(values, p)).collect()
+    }
+
     /// The per-leaf field `values` interpolated at `p`: Σ wᵢ vᵢ / Σ wᵢ.
     /// Falls back to inverse distance over the candidates if no kernel
     /// reaches `p`.
@@ -143,6 +170,23 @@ mod tests {
             let p = rng.unit_vector();
             assert!(!s.weights(p).is_empty(), "no kernel reaches {p:?}");
             assert!((s.sample(&ones, p) - 3.25).abs() <= 4.0 * f64::EPSILON * 3.25);
+        }
+    }
+
+    #[test]
+    fn weights_and_many_agree_with_sample() {
+        let s = adaptive();
+        let f: Vec<f64> = (0..s.len()).map(|i| s.sample_pos(i)[0] * 3.0 + 1.0).collect();
+        let mut rng = Rng::new(2);
+        let pts: Vec<V3> = (0..500).map(|_| rng.unit_vector()).collect();
+        let many = s.sample_many(&f, &pts);
+        for (k, &p) in pts.iter().enumerate() {
+            assert_eq!(many[k].to_bits(), s.sample(&f, p).to_bits());
+            let w = s.sample_weights(p);
+            let total: f64 = w.iter().map(|x| x.1).sum();
+            assert!((total - 1.0).abs() < 1e-14);
+            let v: f64 = w.iter().map(|&(j, wj)| wj * f[j]).sum();
+            assert!((v - many[k]).abs() < 1e-13, "{v} vs {}", many[k]);
         }
     }
 

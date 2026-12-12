@@ -26,7 +26,7 @@ use sim_core::dmath::DetMath;
 use sim_core::mesh::{dot, sub, tangent_frame};
 use sim_core::units::{In, SiInfo, SimUnit};
 
-use crate::space::{Origin, Remap, Space, arc};
+use crate::space::{Origin, Remap, Space};
 
 /// How a field's values follow refine and coarsen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -531,7 +531,7 @@ fn diffuse(v: &mut [f64], kind: Kind, space: &Space, k: f64) {
     // Largest Σ k·len/dist / area over leaves sets the sub-steps.
     let mut worst: f64 = 0.0;
     for i in 0..n {
-        let s: f64 = space.neighbours(i).iter().map(|nb| nb.length / arc(space.sample_pos(i), space.sample_pos(nb.leaf as usize))).sum();
+        let s: f64 = space.neighbours(i).iter().map(|nb| nb.length / nb.dist).sum();
         worst = worst.max(k * s / space.area(i));
     }
     let steps = (worst / 0.2).ceil().max(1.0) as usize;
@@ -545,8 +545,7 @@ fn diffuse(v: &mut [f64], kind: Kind, space: &Space, k: f64) {
                 if j <= i {
                     continue;
                 }
-                let dist = arc(space.sample_pos(i), space.sample_pos(j));
-                let flux = k * nb.length / dist * (conc(v, i) - conc(v, j));
+                let flux = k * nb.length / nb.dist * (conc(v, i) - conc(v, j));
                 delta[i] -= flux;
                 delta[j] += flux;
             }
