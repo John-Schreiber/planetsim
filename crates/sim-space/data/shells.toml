@@ -1,0 +1,35 @@
+# ANCHOR: schema
+# Shell columns: the layers under and over each leaf (docs/sim-space.md §5;
+# docs/data-schemas.md, "shells.toml"). Read by sim_space::ShellsConfig::load.
+#
+# A shell is Rust (its layer type and merge rules), so mods can't add one;
+# this file sets the counts. Every shell Rust knows must have a row, and a
+# row naming a shell Rust doesn't know fails ("needs Rust").
+#
+# [[shell]]
+#   id          "rock" (on crust particles), "ocean" or "air" (on leaves).
+#   max_layers  layers kept per column, 1–255. A full column compacts:
+#               the lowest-cost pair of neighbouring layers merges.
+#   keep_top    the top layers compaction never merges (band 0 reads the
+#               top 4 of the rock column, band0-spec §3.2). < max_layers.
+#
+# Budget (replan, Layer 0): 24 rock layers × 12 B on the particle, 4 + 4
+# fluid layers × 12 B per leaf, about 40–80 MB at 100–200k leaves.
+# ANCHOR_END: schema
+
+format = 1
+
+[[shell]]
+id = "rock"
+max_layers = 24      # replan suggestion (owner question 1); TUNE
+keep_top = 4         # band0-spec §3.2
+
+[[shell]]
+id = "ocean"
+max_layers = 4       # mixed layer, thermocline, deep, bottom
+keep_top = 1         # the mixed layer stays its own
+
+[[shell]]
+id = "air"
+max_layers = 4       # boundary layer, free troposphere, tropopause, upper
+keep_top = 0

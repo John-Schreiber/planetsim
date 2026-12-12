@@ -1,0 +1,19 @@
+# ANCHOR: schema
+# The space's own knobs (docs/sim-space.md §3; read by
+# sim_space::SpaceConfig::load through sim_core::data). Mods can't change
+# this file yet. Layer counts are in shells.toml and the stored depth in
+# crates/sim/data/refinement.toml, so each value has one source.
+#
+#   format         schema version (1).
+#   jitter         how far each leaf's sample point may stray from the
+#                  leaf's centre, as a share of the leaf (0 = centre,
+#                  1 = anywhere in the leaf). Picked by the isotropy sweep
+#                  (docs/sim-space.md §9 and §16).
+#   kernel_radius  sample()'s kernel radius, in leaf sizes (√area). Must
+#                  cover every point (about (1 + jitter)/2 · √2) and stay
+#                  inside the three edge hops sample() gathers (about 1.8).
+# ANCHOR_END: schema
+
+format = 1
+jitter = 0.75
+kernel_radius = 1.25
