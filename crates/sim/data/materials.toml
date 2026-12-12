@@ -295,6 +295,21 @@ tint = "order"
 wet_dark = 0.3
 sound = "squelch"
 
+# Biological soil crust and rock crusts of lichen-like orders: dark,
+# rough, cracked. Earth's dark cyanobacterial and lichen crusts have
+# albedo ~0.1–0.2 against ~0.3 for bare desert soil (Belnap 2003).
+# Colour from the order (docs/life-roles-spec.md, figure `crust`).
+[[material]]
+id = "bio_crust"
+label = "living crust"
+class = "surface"
+patterns = ["pustular", "desiccation_polygons"]
+roughness = 0.85
+albedo = 0.15             # 0.1–0.2
+tint = "order"
+wet_dark = 0.3
+sound = "crust"
+
 # A decomposer order's floor carpet (scene 1.4).
 [[material]]
 id = "cushion_floor"

@@ -391,6 +391,7 @@ now_update_s = 1.0         # TUNE
 rebake_tolerance = { temperature_k = 0.1, moisture = 0.01, snow_m = 0.02 }   # TUNE
 rebake_per_s = 20          # TUNE with the bench
 
+# ANCHOR: life_response
 # Core life responses. A mod adds rows for its own tolerances.
 [[life_response]]
 id = "thermal"
@@ -447,6 +448,7 @@ output = "floor_light"
 stat = "shade"
 curve = "limit"
 strata = ["floor"]
+# ANCHOR_END: life_response
 # ANCHOR_END: values
 
 # ANCHOR: modifier_example

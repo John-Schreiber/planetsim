@@ -133,6 +133,7 @@ cliff_slope = 1.2          # ~50°; TUNE
 repose_slope = 0.7         # ~35°, angular debris
 block_joint_factor = 1.0   # TUNE
 
+# ANCHOR: stand
 [stand]
 shell_spacing_m = 4.0      # ~one band 1 vertex spacing at 1 km; TUNE with the bench
 shell_height_m = 2.0       # TUNE
@@ -144,13 +145,16 @@ gap_crowns = [1, 4]        # single tree falls to small multi-tree gaps; TUNE
 # (Valentin, d'Herbès & Poesen 1999; Deblauwe et al. 2008).
 banded = { precip_m_yr = [0.05, 0.75], slope = [0.002, 0.02], wavelength_m = [50.0, 200.0] }
 limit_spreads = 1.0        # TUNE
+# ANCHOR_END: stand
 
+# ANCHOR: movers
 [movers]
 spacing_bodies = 3.0       # TUNE
 # Daily movement distance scales with ~M^0.25 in mammals (Garland 1983),
 # about 1 km a day at 1 kg. Order of magnitude; TUNE.
 day_range = { coeff_m = 1000.0, exp = 0.25 }
 trail_bodies_min = 0.3     # TUNE
+# ANCHOR_END: movers
 
 [mounds]
 # Termite mounds and mima-like mounds: overdispersed, ~10–60 m apart,
