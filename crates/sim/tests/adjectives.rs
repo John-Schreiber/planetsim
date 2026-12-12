@@ -106,16 +106,14 @@ fn every_entry_is_well_formed() {
         if !(1..=5).contains(&words) {
             errors.push(format!("{id}: gloss {:?} should be 1-5 words", a.gloss));
         }
-        if let Some(s) = a.scale {
-            if !(0.0..=1.0).contains(&s) {
+        if let Some(s) = a.scale
+            && !(0.0..=1.0).contains(&s) {
                 errors.push(format!("{id}: scale {s} outside 0..1"));
             }
-        }
-        if let Some(h) = a.hue {
-            if !(0.0..360.0).contains(&h) {
+        if let Some(h) = a.hue
+            && !(0.0..360.0).contains(&h) {
                 errors.push(format!("{id}: hue {h} outside 0..360"));
             }
-        }
         if a.use_.is_empty() || a.use_.iter().any(|u| !USES.contains(&u.as_str())) {
             errors.push(format!("{id}: use {:?} must be bot and/or zoo", a.use_));
         }

@@ -5,7 +5,7 @@ use sim::{Params, World};
 
 /// The cell nearest a direction and its elevation.
 fn at(w: &World, dir: [f64; 3]) -> (usize, f64) {
-    let c = w.space.locate(dir) as usize;
+    let c = w.space.locate(dir);
     (c, w.elevation[c])
 }
 

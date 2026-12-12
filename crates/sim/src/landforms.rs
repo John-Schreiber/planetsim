@@ -157,7 +157,7 @@ impl DeformationSource for BoundaryProxy {
         }
         let space = &world.space;
         let p = space.sample_pos(c);
-        let width_m = crate::grid::mean_spacing(&space) * world.params.radius_m;
+        let width_m = crate::grid::mean_spacing(space) * world.params.radius_m;
         let make = |regime, axis: V3, rate: f64, cap: f64| {
             let rate = rate.clamp(0.0, cap);
             Deformation { regime, axis, rate, total: rate * PROXY_ACTIVE_YR, proxy: true }

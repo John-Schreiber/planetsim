@@ -445,7 +445,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
     let sea = input.sea;
     let h = input.elevation;
     let is_sea = |i: usize| h[i] <= sea;
-    let spacing_km = crate::grid::mean_spacing(&space) * input.radius_m / 1000.0;
+    let spacing_km = crate::grid::mean_spacing(space) * input.radius_m / 1000.0;
 
     // Shore cells: land or sea with a neighbour across the waterline.
     let shore: Vec<bool> =
@@ -461,7 +461,7 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
     for i in 0..n {
         if is_sea(i) && !shallow(i) {
             to_edge[i] = 0;
-            if space.adjacent(i).any(|j| shallow(j)) {
+            if space.adjacent(i).any(&shallow) {
                 queue.push_back(i);
             }
         }

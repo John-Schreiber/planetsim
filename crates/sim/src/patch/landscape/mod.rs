@@ -236,7 +236,7 @@ pub fn setting_at(world: &crate::world::World, c: usize) -> super::geology::Sett
         return Setting::Volcanic;
     }
     let converging = |i: usize| matches!(t.boundary[i], Boundary::Collision | Boundary::Subduction | Boundary::IslandArc);
-    if converging(c) || world.space.adjacent(c).any(|j| converging(j)) || t.tectonic_m[c] > 45_000.0 {
+    if converging(c) || world.space.adjacent(c).any(converging) || t.tectonic_m[c] > 45_000.0 {
         return Setting::Orogen;
     }
     Setting::Platform

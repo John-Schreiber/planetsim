@@ -346,7 +346,7 @@ impl Evolution {
             if n == 2 {
                 self.reach(milestones::index("convergence"), Some(d.node), Some(&d.name));
             }
-            if n >= 2 && n <= 6 {
+            if (2..=6).contains(&n) {
                 self.event(
                     EventKind::Convergence,
                     Some(d.node),

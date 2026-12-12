@@ -134,7 +134,7 @@ impl World {
 
     /// Inspect the cell nearest unit direction `pos`.
     pub fn inspect_pos(&self, pos: crate::geom::V3) -> CellInspection {
-        self.inspect_cell(self.space.locate(pos) as usize)
+        self.inspect_cell(self.space.locate(pos))
     }
 
     /// Planet-wide scalars for game rules (`rules::World`) and automatic pace.

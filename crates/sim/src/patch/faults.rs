@@ -182,7 +182,7 @@ pub fn current_cell(world: &World, plate: u16, rest: u32) -> Option<usize> {
         return None;
     }
     let now = world.plates.to_now(plate as usize, world.space.sample_pos(rest as usize));
-    let c = world.space.locate(now) as usize;
+    let c = world.space.locate(now);
     (world.plates.plate[c] == plate).then_some(c)
 }
 
@@ -203,7 +203,7 @@ pub fn faults_for(world: &World, def: &Deformation, seed: u32, plate: u16, rest:
     }
     let space = &world.space;
     let radius = world.params.radius_m;
-    let cell_m = crate::grid::mean_spacing(&space) * radius;
+    let cell_m = crate::grid::mean_spacing(space) * radius;
     let p0 = space.sample_pos(rest as usize);
     // The principal axis in the rest frame, in this cell's tangent plane.
     let Some(axis) = tangent(p0, world.plates.to_rest(plate as usize, def.axis)) else { return Vec::new() };
@@ -334,7 +334,7 @@ impl FaultSet {
     pub fn gather(world: &World, src: &dyn DeformationSource, seed: u32, center: V3, radius_m: f64) -> FaultSet {
         let space = &world.space;
         let r = world.params.radius_m;
-        let cell = crate::grid::mean_spacing(&space);
+        let cell = crate::grid::mean_spacing(space);
         let center = normalize(center);
         // Plates present: any cell within the region (plus a cell).
         let plates = {
@@ -428,7 +428,7 @@ impl PatchFaults {
             })
             .unzip();
         let until_yr = set.faults.iter().map(|f| f.active_yr).fold(0.0, f64::max);
-        let regime = src.deformation(world, world.space.locate(center) as usize).regime;
+        let regime = src.deformation(world, world.space.locate(center)).regime;
         PatchFaults { set, rate, throw_m, until_yr, regime }
     }
 

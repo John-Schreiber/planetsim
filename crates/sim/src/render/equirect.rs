@@ -42,8 +42,8 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                 }
                 let (mut sum, mut n) = ([0.0; 3], 0.0);
                 for j in space.adjacent(i) {
-                    if land(j as usize) {
-                        let c = g[j as usize].comp.colour();
+                    if land(j) {
+                        let c = g[j].comp.colour();
                         (0..3).for_each(|k| sum[k] += c[k]);
                         n += 1.0;
                     }
