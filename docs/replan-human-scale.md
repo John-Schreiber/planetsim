@@ -329,6 +329,12 @@ The owner's preferred direction is roguelike
   4–7:** horizon shadows, water light with Beer–Lambert optics and silt
   and plankton (growth §6), glow, clouds from the sim's air shell layers (layer 0),
   lightning, optics.
+- **The Moon's effects on the planet** (owner, 2026-12-11: they come
+  over): moonlight on the night side, the moon's glint on the ocean, the
+  moon visible in the daytime sky through the atmosphere, and the phase
+  driving tides (a tidal range on coast leaves, feeding the waterline
+  and tidal flats) and a phase readout in the HUD. The moon itself (from
+  0.1's `moon-tex`) carries over unchanged.
 - **G4 and G5** rest: moonlight, tides and the waterline, fire and lava
   glow, dust and haze.
 - **[Aurora](deprecated/aurora.md)** (decisions taken; it needs the air layers),
