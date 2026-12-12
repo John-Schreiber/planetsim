@@ -350,13 +350,33 @@ Units: a declaration takes a `sim-core` unit type, so `In<U>` is checked at
 compile time. Stocks need units the table lacks today (`Kg`, `M3`); 0b
 adds them to `sim-core::units` with their `unit_of!` arms.
 
-**Why declarations are Rust, not TOML:** a field is something a Rust
-module reads and writes. Its type and unit are part of that code, and a
-TOML field list would need a matching Rust edit anyway (it would only be a
-second copy). Instead the TOML, UI and Luau views are *generated* from the
-declarations: the headless checker can print the field list, and a Luau
-context lists fields by name from `decls()`. The values that tune a field
-(knobs, criteria) are TOML.
+**Rust fields and data fields** (owner, 2026-12-11: "if a new field
+requires Rust to be meaningful, put it in Rust; if it's possible to define
+a field and only use it in Luau, it should be TOML. The game must be
+moddable without recompilation."):
+- **Rust fields** are declared in Rust beside the module that reads and
+  writes them (water, sediment, temperature, crust thickness). Their type
+  and `In<U>` unit are part of that code, so a TOML copy would be a second
+  copy.
+- **Data fields** are declared in TOML (`fields.toml` in a data folder or
+  a mod): name, unit (a string checked at load time by `iridium-units`,
+  as knob units are), kind (stock or intensive), default, saved or not,
+  and an optional decay or diffusion rate from a small built-in set. Only
+  Luau rules read and write them: a mod's "soil spirit", a pollution
+  stock, a cultural marker. They live in the same `FieldSet` as Rust
+  fields, under runtime handles, and get the same conservation on refine
+  and coarsen, the same snapshot slot by name, and the same Luau and UI
+  exposure.
+- **The test** for which kind: if any Rust code must read the field for
+  it to mean anything, it is a Rust field. Otherwise it is a data field.
+  A data field that later needs Rust becomes a Rust field with the same
+  name, and saves keep loading because snapshots key fields by name.
+- **Performance:** Luau runs per event or per era, not per sample per
+  tick. Data fields change through batched Luau hooks (whole-field
+  arrays, or the leaves an event touched), plus the built-in decay and
+  diffusion, which run in Rust per tick.
+- **One list:** UI, snapshot and Luau views are generated from both kinds
+  together (`decls()`). Tuning values (knobs, criteria) are TOML for both.
 
 ### Conservation on refine and coarsen
 
@@ -573,25 +593,34 @@ every existing table once migrated (the list below). This is the replan's
 "Build-free work runs against a previous build".
 
 ```rust
-/// A data file by name, from the override folder in dev builds, else the embedded copy.
+/// A data file by name: the last mod or override that has it, else the embedded copy.
 pub fn data_file(name: &str, embedded: &'static str) -> Cow<'static, str>;
 
 /// Parse a table through `data_file`, with errors that name the file and the source.
 pub fn load_table<T: DeserializeOwned>(name: &str, embedded: &'static str) -> Result<T, DataError>;
 
 pub struct DataError { pub file: String, pub source: DataSource, pub message: String }
-pub enum DataSource { Embedded, Override(PathBuf) }
+pub enum DataSource { Embedded, Override(PathBuf), Mod { name: String, path: PathBuf } }
 ```
 
-- **Release builds embed:** `data_file` returns `embedded`
-  (`include_str!`), as today.
-- **Dev builds** (a cargo feature `data-override`, switched on by the app's
-  `dev` feature and by the checker): if `PLANETSIM_DATA` names a folder and
-  `<folder>/<name>` exists, that file is read instead. With the variable
-  unset, the default is the crate's `data/` folder, found at build time
-  from `env!("CARGO_MANIFEST_DIR")`. So a fast build reads the worktree it
-  was built from, and an agent without a build points `PLANETSIM_DATA` at
-  its own worktree.
+- **Moddable without recompilation, in every build** (owner,
+  2026-12-11). The embedded copy is the default. A data folder overrides
+  or extends it in release builds too:
+  - **Mods:** `mods/<name>/data/*.toml` and `mods/<name>/rules/*.luau`
+    beside the game, applied in a load order listed in `mods.toml`. A
+    mod file can replace a table, or extend it with new rows; how rows
+    merge is set per table (key column, replace or merge).
+  - **Dev builds** also honour `PLANETSIM_DATA` (a worktree root, read
+    before mods). With it unset, the default is the crate's `data/`
+    folder, found at build time from `env!("CARGO_MANIFEST_DIR")`. So a
+    fast build reads the worktree it was built from, and an agent without
+    a build points `PLANETSIM_DATA` at its own worktree.
+  - **Every world records its sources:** the hash of each data file and
+    rule file and the mod list go into saves and replays, so a replay with
+    a different mod set is refused or flagged, never silently different.
+  - Validation is the same for embedded, override and mod files: errors
+    name the file and the source, and the headless checker validates a
+    mod folder without a build.
 - **The loader is the only reader.** No module calls `include_str!` +
   `toml::from_str` itself; a grep test fails on new ones (with an allow
   list that shrinks as the migration goes).
@@ -726,7 +755,7 @@ Each module is one concern with its own tests.
 | Piece | Where | Why |
 |---|---|---|
 | Keys, warp, tree, balance, geometry, sampling, remap, columns, particles, binning, scheduler mechanics | Rust | Per leaf per step, determinism-critical |
-| Field declarations | Rust, beside the owning module | The type and unit are part of the code; lists for UI, snapshots and Luau are generated from them |
+| Field declarations | Rust for fields Rust code reads; TOML (`fields.toml`, mods) for fields only Luau uses | The game must be moddable without recompilation; lists for UI, snapshots and Luau are generated from both |
 | Jitter, kernel radius, layer counts, stored depth, cadences, phases, stagger, refinement thresholds | TOML through the loader | Knobs a designer tunes; build-free agents can change them |
 | Which refinement signals exist | Rust (registered by name) | Each is computed per leaf |
 | Rules over signals, if criteria grow conditions | Luau | The replan's rule: TOML with conditionals becomes Luau |

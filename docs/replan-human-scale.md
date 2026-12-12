@@ -454,6 +454,12 @@ rule.
 
 ### The split
 
+**Moddable without recompilation** (owner, 2026-12-11): anything a mod
+might change (tables, rules, and fields only Luau uses) must work from
+data and Luau in a release build. A new field that Rust must read to mean
+anything is Rust. A field that can be defined and used only in Luau is
+TOML ([sim-space §4](sim-space.md)).
+
 | Goes in | What | Examples in this replan |
 |---|---|---|
 | **Rust** | Hot loops, numerics, data structures, determinism, anything run per sample per step | `sim-space` (tree, columns, particles, Morton keys, sampling), finite-volume fluxes, routing, particle binning, viewed-refinement kernels and their GPU twins |
@@ -499,10 +505,11 @@ tables such as `traits.toml`, `capabilities.toml`, `milestones.toml`,
 `biospheres.toml`, `rocks.toml`, `palette.toml` and `controls.toml` are
 compiled in with `include_str!`, so a data change needs a rebuild. To fix
 that:
-- **Data loads at run time in dev.** One loader for every data file:
-  in dev builds, a file in the data folder named by `PLANETSIM_DATA`
-  (default: the crate's `data/` beside the worktree) overrides the
-  embedded copy. Release builds keep embedding. New tables (refinement
+- **Data loads at run time, in every build.** One loader for every data
+  file. The embedded copy is the default. Mods (`mods/<name>/data`,
+  `rules`) override or extend it in release builds too, because the game
+  must be moddable without recompilation (owner, 2026-12-11). In dev
+  builds, `PLANETSIM_DATA` points at a worktree on top of that. New tables (refinement
   criteria, cadences, shells, bands, mark kinds, realms, draft tables)
   use this loader from the start.
 - **A published build.** The build slot copies its finished binaries
