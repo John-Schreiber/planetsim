@@ -9,7 +9,7 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use sim_core::units::{M, Myr};
+use sim_core::units::{M, Myr, One};
 use sim_space::Space;
 use sim_space::particles::{Attr, CrustType, NewParticle, Particles, State, orthonormalise, to_rest};
 
@@ -21,7 +21,8 @@ use super::{Boundary, TectonicParams, Tectonics};
 
 /// Particle attribute names, in declaration order (one list: `declare`
 /// and `handles` both read it).
-const ATTRS: [&str; 6] = ["thickness_m", "tectonic_m", "surface_load_m", "age_myr", "slab_travel_m", "slab_time_myr"];
+const ATTRS: [&str; 8] =
+    ["thickness_m", "tectonic_m", "surface_load_m", "age_myr", "slab_travel_m", "slab_time_myr", "hidden_myr", "hidden_tick"];
 
 /// Rotations are re-orthonormalised every this many ticks (port plan §4.2).
 const ORTHONORMALISE_EVERY: u64 = 64;
@@ -43,6 +44,10 @@ pub(super) struct Handles {
     pub age: Attr<Myr>,
     pub slab_m: Attr<M>,
     pub slab_myr: Attr<Myr>,
+    /// How long the particle has been hidden under another plate's crust
+    /// without a break, and the tick it was last seen hidden.
+    pub hidden_myr: Attr<Myr>,
+    pub hidden_tick: Attr<One>,
 }
 
 /// A particle store with the tectonic attributes declared.
@@ -56,6 +61,8 @@ pub(super) fn new_store() -> Particles {
     p.declare::<Myr>(ATTRS[3], 0.0);
     p.declare::<M>(ATTRS[4], 0.0);
     p.declare::<Myr>(ATTRS[5], 0.0);
+    p.declare::<Myr>(ATTRS[6], 0.0);
+    p.declare::<One>(ATTRS[7], -1.0);
     p
 }
 
@@ -264,6 +271,10 @@ impl Weights {
 /// thickness, load.
 pub(super) type Share = (u32, [f64; 3]);
 
+/// Small particles merge only within this many node sizes of each other,
+/// so the kernel's view of the crust barely changes.
+const MERGE_NEAR: f64 = 0.75;
+
 /// Particles per range of the scatter's parallel sum.
 const RANGE: usize = 4096;
 
@@ -409,6 +420,8 @@ pub(super) struct Node {
     plates: [u16; MAX_PLATES_PER_NODE],
     /// The winner's gather list, when it didn't fit the leaf's room.
     overflow: Option<Vec<(u32, f64)>>,
+    /// Two small particles of the winner to merge (a plate interior).
+    merge: Option<(u32, u32)>,
 }
 
 impl Node {
@@ -440,6 +453,9 @@ struct Verdict {
     /// Particles of other plates in this leaf that converge on the winner
     /// and are less buoyant: they go under (or are consumed).
     losers: Vec<u32>,
+    /// The other particles of other plates in this leaf: hidden under the
+    /// winner's crust.
+    hidden: Vec<u32>,
 }
 
 /// Per-tick inputs of the node passes.
@@ -877,10 +893,10 @@ impl Tectonics {
                 let strongest = nd.sums.iter().enumerate().reduce(|a, b| if b.1.wa > a.1.wa { b } else { a });
                 Gap::Hole(strongest.map_or(0, |(k, _)| k as u16))
             };
-            let kind = if gap == Gap::Ridge { Boundary::Spreading } else { Boundary::Interior };
+            let kind = if ridge { Boundary::Spreading } else { Boundary::Interior };
             // A hole inside one plate is no boundary.
-            let edge = gap == Gap::Ridge || reps.len() > 1;
-            return Verdict { kind, conv: 0.0, across_age: 0.0, gap: Some(gap), edge, losers: Vec::new() };
+            let edge = ridge || reps.len() > 1;
+            return Verdict { kind, conv: 0.0, across_age: 0.0, gap: Some(gap), edge, losers: Vec::new(), hidden: Vec::new() };
         };
         let (a, ba) = (ws.plate, ws.buoy());
         let va = self.plates[a as usize].velocity(x, radius_m);
@@ -923,31 +939,32 @@ impl Tectonics {
         // Particles of other plates in this leaf, converging on the winner
         // and less buoyant than it, go under.
         let centre = normalize(ws.centre);
-        let mut losers = Vec::new();
+        let (mut losers, mut hidden) = (Vec::new(), Vec::new());
         for &b in node.plates.iter().filter(|&&b| b != a && b != NO_PLATE) {
             let rb = &c.rot[b as usize];
             self.visit_plate(c, x, b, |k, _| {
                 let ku = k as usize;
-                let pb = Buoy {
-                    continental: self.particles.crust(ku) == CrustType::Continental,
-                    age: self.particles.attr(h.age)[ku],
-                };
-                if more_buoyant(pb, ba) {
-                    return;
-                }
                 let pos = mat3_apply(rb, self.particles.rest()[ku]);
                 if space.locate(pos) != i {
                     return;
                 }
-                let dv = sub(self.plates[b as usize].velocity(pos, radius_m), self.plates[a as usize].velocity(pos, radius_m));
-                let to = sub(centre, pos);
-                let to = if length(to) < 1e-12 { sub(x, pos) } else { to };
-                if dot(dv, to) > 0.0 {
-                    losers.push(k);
+                let pb = Buoy {
+                    continental: self.particles.crust(ku) == CrustType::Continental,
+                    age: self.particles.attr(h.age)[ku],
+                };
+                if !more_buoyant(pb, ba) {
+                    let dv = sub(self.plates[b as usize].velocity(pos, radius_m), self.plates[a as usize].velocity(pos, radius_m));
+                    let to = sub(centre, pos);
+                    let to = if length(to) < 1e-12 { sub(x, pos) } else { to };
+                    if dot(dv, to) > 0.0 {
+                        losers.push(k);
+                        return;
+                    }
                 }
+                hidden.push(k);
             });
         }
-        Verdict { kind, conv, across_age, gap: None, edge, losers }
+        Verdict { kind, conv, across_age, gap: None, edge, losers, hidden }
     }
 
     /// Gather the surface particles onto the `active` nodes of the crust
@@ -1047,7 +1064,14 @@ impl Tectonics {
                             overflow = Some(mine.clone());
                         }
                     }
-                    *slot = Node { win: f.winner.map(|w| f.sums[w]), plates, overflow };
+                    // Merging only away from boundaries: at a plate's edge the
+                    // centroid would pull crust back from a gap.
+                    let inside = f.sums.len() == 1
+                        && f.winner.is_some()
+                        && !me.cache.multi[i]
+                        && me.hood.of(i).iter().all(|&j| !me.cache.multi[j as usize]);
+                    let merge = if inside { me.merge_pair(p, i, &mine, c.space) } else { None };
+                    *slot = Node { win: f.winner.map(|w| f.sums[w]), plates, overflow, merge };
                 }
             });
             self.weights = weights;
@@ -1167,8 +1191,8 @@ impl Tectonics {
                         self.spread_acc_sr += area;
                         (false, p.oceanic_thickness_m, p.oceanic_thickness_m, 0.0, 0.0)
                     };
-                    self.inserted += 1;
                     let rest = to_rest(&rot[plate as usize], x);
+                    self.inserted += 1;
                     self.particles.insert(NewParticle {
                         plate,
                         rest,
@@ -1206,36 +1230,48 @@ impl Tectonics {
         if self.weights.extra.len() * 64 > n {
             self.weights.rebuild(|_| None);
         }
-        self.scratch_nodes = nodes;
 
         // Losers: ocean floor goes under and rides on; continent is consumed
-        // and its crust thickens the winner (continental volume conserved).
+        // and its crust thickens the winner. Crust hidden under another
+        // plate for `hidden_fold_myr` goes the same way.
+        let tick = self.ticks as f64;
         for (r, &i) in active.iter().enumerate() {
             let i = i as usize;
-            let a = self.plate[i] as usize;
             for &k in &verdicts[r].losers {
+                self.go_under(space, p, &h, i, k as usize);
+            }
+            for &k in &verdicts[r].hidden {
                 let k = k as usize;
                 if self.particles.state(k) != State::Surface {
                     continue;
                 }
-                let b = self.particles.plates()[k] as usize;
-                let area = self.particles.areas()[k];
-                if self.particles.crust(k) == CrustType::Continental {
-                    let vol = p.collision_thickening * self.particles.attr(h.tectonic)[k] * area;
-                    self.pending_m[i] += vol / space.area(i);
-                    self.particles.set_state(k, State::Dead);
-                    self.crust_lost_collision += 1;
-                    self.plates[a].colliding += 1;
-                    self.plates[b].colliding += 1;
-                } else {
-                    self.particles.set_state(k, State::Subducting { since: self.ticks });
-                    self.particles.attr_mut(h.slab_m)[k] = 0.0;
-                    self.particles.attr_mut(h.slab_myr)[k] = 0.0;
-                    self.subducted_acc_sr += area;
-                    self.plates[b].subducting += 1;
+                let parts = &mut self.particles;
+                let [since, last] = parts.attrs_mut([h.hidden_myr.index(), h.hidden_tick.index()]);
+                since[k] = if last[k] == tick - 1.0 { since[k] + dt_yr / 1e6 } else { 0.0 };
+                last[k] = tick;
+                if p.hidden_fold_myr > 0.0 && since[k] >= p.hidden_fold_myr {
+                    self.hidden_folded += 1;
+                    self.go_under(space, p, &h, i, k);
                 }
             }
         }
+
+        // Small patches in plate interiors merge, a pair per node at most,
+        // in node order.
+        for (r, &i) in active.iter().enumerate() {
+            let Some((a, b)) = nodes[r].merge else { continue };
+            let (a, b) = (a as usize, b as usize);
+            let parts = &self.particles;
+            let max = p.merge_area * 2.0 * space.area(i as usize);
+            if parts.state(a) == State::Surface
+                && parts.state(b) == State::Surface
+                && parts.plates()[a] == parts.plates()[b]
+                && parts.areas()[a] + parts.areas()[b] <= max
+            {
+                self.merge(space, &h, a, b);
+            }
+        }
+        self.scratch_nodes = nodes;
 
         // Subduction erosion: ocean floor diving under a continent scrapes
         // its margin. A change of the leaves, scattered when next gathered.
@@ -1268,6 +1304,82 @@ impl Tectonics {
             elevation[i] += after - before[r];
         }
         lap(self, 10);
+    }
+
+    /// In a plate interior, two small particles of node `i`'s gather list to
+    /// merge: the two smallest under `merge_area` node areas, of one crust
+    /// type, within `MERGE_NEAR` node sizes of each other (lower index
+    /// first).
+    fn merge_pair(&self, p: &TectonicParams, i: usize, list: &[(u32, f64)], space: &Space) -> Option<(u32, u32)> {
+        if p.merge_area <= 0.0 {
+            return None;
+        }
+        let a_i = space.area(i);
+        let parts = &self.particles;
+        let small = |k: u32| parts.areas()[k as usize] < p.merge_area * a_i && parts.state(k as usize) == State::Surface;
+        let mut best: [Option<u32>; 2] = [None, None];
+        for &(k, _) in list {
+            if !small(k) {
+                continue;
+            }
+            let a = parts.areas()[k as usize];
+            let key = |q: Option<u32>| q.map_or(f64::INFINITY, |q| parts.areas()[q as usize]);
+            if a < key(best[0]) {
+                best = [Some(k), best[0]];
+            } else if a < key(best[1]) {
+                best[1] = Some(k);
+            }
+        }
+        let (a, b) = (best[0]?, best[1]?);
+        let (ka, kb) = (a.min(b), a.max(b));
+        let (ua, ub) = (ka as usize, kb as usize);
+        let near = MERGE_NEAR * a_i.sqrt();
+        (parts.crust(ua) == parts.crust(ub) && length(sub(parts.rest()[ua], parts.rest()[ub])) <= near).then_some((ka, kb))
+    }
+
+    /// Merge particle `b` into `a` (same plate and crust): areas add, the
+    /// attributes are area-weighted (crust volume conserved), the position
+    /// is the area-weighted centroid. `b` is removed.
+    pub(super) fn merge(&mut self, space: &Space, h: &Handles, a: usize, b: usize) {
+        let parts = &mut self.particles;
+        let (wa, wb) = (parts.areas()[a], parts.areas()[b]);
+        let sum = wa + wb;
+        for attr in [h.thickness.index(), h.tectonic.index(), h.load.index(), h.age.index()] {
+            let [col] = parts.attrs_mut([attr]);
+            col[a] = (col[a] * wa + col[b] * wb) / sum;
+        }
+        let centre = add(scale(parts.rest()[a], wa), scale(parts.rest()[b], wb));
+        parts.set_rest(a, centre);
+        parts.areas_mut()[a] = sum;
+        parts.set_state(b, State::Dead);
+        self.rest_leaf[a] = space.locate(self.particles.rest()[a]) as u32;
+        self.merged += 1;
+    }
+
+    /// Surface particle `k` in leaf `i` leaves the surface: ocean floor goes
+    /// under and rides on as a slab; continent is consumed, and
+    /// `collision_thickening` of its crust (all of it by default: volume
+    /// conserved) waits to thicken leaf `i`.
+    pub(super) fn go_under(&mut self, space: &Space, p: &TectonicParams, h: &Handles, i: usize, k: usize) {
+        if self.particles.state(k) != State::Surface {
+            return;
+        }
+        let (a, b) = (self.plate[i] as usize, self.particles.plates()[k] as usize);
+        let area = self.particles.areas()[k];
+        if self.particles.crust(k) == CrustType::Continental {
+            let vol = p.collision_thickening * self.particles.attr(h.tectonic)[k] * area;
+            self.pending_m[i] += vol / space.area(i);
+            self.particles.set_state(k, State::Dead);
+            self.crust_lost_collision += 1;
+            self.plates[a].colliding += 1;
+            self.plates[b].colliding += 1;
+        } else {
+            self.particles.set_state(k, State::Subducting { since: self.ticks });
+            self.particles.attr_mut(h.slab_m)[k] = 0.0;
+            self.particles.attr_mut(h.slab_myr)[k] = 0.0;
+            self.subducted_acc_sr += area;
+            self.plates[b].subducting += 1;
+        }
     }
 
     /// The plate of the nearest surface particle within two hops of node
@@ -1303,17 +1415,18 @@ impl Tectonics {
         let release = 1.0 - (-dt_yr / (p.accretion_myr * 1e6).max(1.0)).exp_d();
         let width = REFERENCE_NODE_KM / self.hood.spacing_km;
         let mut raw = vec![0.0; n];
-        for (i, out) in raw.iter_mut().enumerate() {
-            let gain = match self.boundary[i] {
+        let (boundary, conv) = (&self.boundary, &self.convergence_m_yr);
+        raw.par_iter_mut().zip(self.pending_m.par_iter_mut()).enumerate().for_each(|(i, (out, pending))| {
+            let gain = match boundary[i] {
                 Boundary::Collision => p.collision_uplift,
                 Boundary::Subduction => p.andean_uplift,
                 Boundary::IslandArc => p.island_arc_uplift,
                 _ => 0.0,
             };
-            let r = self.pending_m[i] * release;
-            self.pending_m[i] -= r;
-            *out = self.convergence_m_yr[i] * gain * width + r / dt_yr;
-        }
+            let r = *pending * release;
+            *pending -= r;
+            *out = conv[i] * gain * width + r / dt_yr;
+        });
         space.smooth(&mut raw, belt_passes(p.orogen_width_km, self.hood.spacing_km));
         uplift.clear();
         uplift.extend(raw.iter().zip(&self.volcanic_m_yr).map(|(r, v)| r + v));
@@ -1415,7 +1528,16 @@ impl Tectonics {
 fn handles_of(parts: &Particles) -> Handles {
     let get = |k: usize| parts.attr_handle::<M>(ATTRS[k]).expect("tectonic particle attribute");
     let get_myr = |k: usize| parts.attr_handle::<Myr>(ATTRS[k]).expect("tectonic particle attribute");
-    Handles { thickness: get(0), tectonic: get(1), load: get(2), age: get_myr(3), slab_m: get(4), slab_myr: get_myr(5) }
+    Handles {
+        thickness: get(0),
+        tectonic: get(1),
+        load: get(2),
+        age: get_myr(3),
+        slab_m: get(4),
+        slab_myr: get_myr(5),
+        hidden_myr: get_myr(6),
+        hidden_tick: parts.attr_handle::<One>(ATTRS[7]).expect("tectonic particle attribute"),
+    }
 }
 
 /// Height of a column standing in local balance: Airy on its crust without

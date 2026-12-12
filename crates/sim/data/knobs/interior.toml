@@ -502,6 +502,26 @@ category = "Interior"
 doc = "Share of a fully covered node's particle weight a plate needs to cover a node. Below it in total, the node is a gap: new crust at a ridge, or a hole filled from its plate."
 
 [[knob]]
+key = "interior.hidden_fold_myr"
+field = "tectonics.hidden_fold_myr"
+units = "Myr"
+min = 0.0
+max = 100.0
+default = 1.0
+category = "Interior"
+doc = "Crust hidden under another plate's crust (an overlap the boundary solve didn't resolve) this long goes under: ocean floor subducts, continent is folded into the covering plate with its volume. 0 = never."
+
+[[knob]]
+key = "interior.merge_area"
+field = "tectonics.merge_area"
+units = ""
+min = 0.0
+max = 2.0
+default = 0.6
+category = "Interior"
+doc = "In plate interiors, two nearby crust particles each smaller than this many node areas merge into one (crust volume conserved), so ridge patches grow into about one particle per node. 0 = never."
+
+[[knob]]
 key = "interior.gather_every"
 field = "tectonics.gather_every"
 units = ""

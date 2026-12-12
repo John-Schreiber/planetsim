@@ -140,6 +140,14 @@ pub struct TectonicParams {
     pub bin_radius: f64,
     /// Share of a full node's particle weight a plate needs to cover it.
     pub cover_min: f64,
+    /// Crust hidden under another plate's crust this long, Myr, goes under
+    /// (ocean floor) or is folded into the covering plate (continent,
+    /// volume conserved). 0 = never.
+    pub hidden_fold_myr: f64,
+    /// In plate interiors, pairs of particles smaller than this many node
+    /// areas, close together, merge into one (fewer, node-sized particles;
+    /// crust volume conserved). 0 = never.
+    pub merge_area: f64,
     /// Nodes away from plate boundaries are gathered every this many ticks
     /// (staggered by node); nodes near a boundary every tick.
     pub gather_every: u32,
@@ -271,6 +279,8 @@ impl Default for TectonicParams {
             bin_radius: 1.5,
             cover_min: 0.5,
             gather_every: 1,
+            hidden_fold_myr: 1.0,
+            merge_area: 0.6,
             slab_reach_km: 150.0,
             slab_time_myr: 10.0,
             arc_magma_fraction: 0.1,
@@ -422,6 +432,10 @@ pub struct Tectonics {
     /// of one plate (holes), so far (diagnostics).
     pub inserted: u64,
     pub holes_filled: u64,
+    /// Particles folded after hiding under another plate, and small
+    /// particles merged, so far (diagnostics).
+    pub hidden_folded: u64,
+    pub merged: u64,
     /// Leaf values as the last gather left them: what the world changed
     /// since is the difference, scattered onto the particles.
     gathered: Gathered,
@@ -454,6 +468,9 @@ pub struct Tectonics {
     /// binning, nodes, verdicts, apply (diagnostics, not saved).
     #[serde(skip)]
     pub tick_seconds: [f64; 11],
+    /// Nodes gathered, summed over ticks (diagnostics, not saved).
+    #[serde(skip)]
+    pub gathered_nodes: u64,
 }
 
 /// Purposes of keyed random draws.
@@ -542,6 +559,7 @@ impl Tectonics {
         self.apply_uplift_and_delamination(space, p, dt_yr, uplift);
         lap(self, 0);
         let active = self.active_nodes(space, p);
+        self.gathered_nodes += active.len() as u64;
         self.scatter(space, surface_load, &active);
         lap(self, 1);
         self.ride_slabs(space, p, radius_m, dt_yr);

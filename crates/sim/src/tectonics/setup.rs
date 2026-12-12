@@ -142,6 +142,8 @@ impl Tectonics {
             particles: super::particles::new_store(),
             inserted: 0,
             holes_filled: 0,
+            hidden_folded: 0,
+            merged: 0,
             gathered: Default::default(),
             weights: Default::default(),
             pending_m: vec![0.0; n],
@@ -153,6 +155,7 @@ impl Tectonics {
             scratch_nodes: Vec::new(),
             scratch_shares: Vec::new(),
             tick_seconds: [0.0; 11],
+            gathered_nodes: 0,
         };
         // One particle per leaf, at its sample (port plan §4.2). Surface
         // loads start at zero.

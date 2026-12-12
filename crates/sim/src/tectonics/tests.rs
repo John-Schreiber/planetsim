@@ -231,3 +231,64 @@ fn old_margins_start_subducting() {
     let (_, t, _, _, _, _) = run(&off, 3);
     assert_eq!(t.subduction_starts, 0);
 }
+
+#[test]
+fn going_under_conserves_continental_crust() {
+    use sim_space::particles::{CrustType, State};
+    let p = TectonicParams { plate_count: 4, rift_rate_per_myr: 0.0, ..Default::default() };
+    let space = crate::grid::uniform(5, 0);
+    let elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
+    let h = t.handles();
+    // A continental particle folded into a leaf of another plate: its
+    // whole crust volume waits there to thicken the leaf.
+    let k = (0..t.particles.len()).find(|&k| t.particles.crust(k) == CrustType::Continental).unwrap();
+    let i = (0..space.len()).find(|&i| t.plate[i] != t.particles.plates()[k]).unwrap();
+    let vol = t.particles.attr(h.tectonic)[k] * t.particles.areas()[k];
+    let before = t.pending_m[i] * space.area(i);
+    t.go_under(&space, &p, &h, i, k);
+    assert_eq!(t.particles.state(k), State::Dead);
+    let gained = t.pending_m[i] * space.area(i) - before;
+    assert!((gained - vol).abs() < 1e-9 * vol, "gained {gained}, crust {vol}");
+    // Ocean floor goes under as a slab, counted as subducted area.
+    let k = (0..t.particles.len()).find(|&k| t.particles.crust(k) == CrustType::Oceanic).unwrap();
+    t.go_under(&space, &p, &h, i, k);
+    assert!(matches!(t.particles.state(k), State::Subducting { .. }));
+    assert!(t.subducted_acc_sr > 0.0);
+}
+
+#[test]
+fn small_patches_merge_and_hidden_crust_folds() {
+    let p = TectonicParams { plate_count: 8, rift_rate_per_myr: 0.0, ..Default::default() };
+    let off = TectonicParams { hidden_fold_myr: 0.0, merge_area: 0.0, ..p.clone() };
+    let (space, on, _, _, _, _) = run(&p, 30);
+    let (_, off, _, _, _, _) = run(&off, 30);
+    assert!(on.hidden_folded > 0 && on.merged > 0, "folded {} merged {}", on.hidden_folded, on.merged);
+    assert!(off.hidden_folded == 0 && off.merged == 0);
+    // Fewer particles for the same sphere, less of them hidden.
+    let count = |t: &Tectonics| (0..t.particles.len()).filter(|&k| t.particles.state(k) == sim_space::particles::State::Surface).count();
+    assert!(count(&on) < count(&off), "particles {} with merging vs {} without", count(&on), count(&off));
+    let (h_on, h_off) = (on.area_split(&space).1, off.area_split(&space).1);
+    assert!(h_on <= h_off, "hidden {h_on} vs {h_off}");
+    let ratio = on.surface_area_ratio();
+    assert!((0.9..1.15).contains(&ratio), "surface particle area {ratio} of 4π");
+}
+
+#[test]
+fn merging_conserves_crust_volume_and_area() {
+    use sim_space::particles::State;
+    let p = TectonicParams { plate_count: 4, rift_rate_per_myr: 0.0, ..Default::default() };
+    let space = crate::grid::uniform(5, 0);
+    let elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
+    t.rest_leaf = t.particles.rest().iter().map(|&r| space.locate(r) as u32).collect();
+    let h = t.handles();
+    let (a, b) = (0, space.adjacent(0).next().unwrap());
+    let parts = &t.particles;
+    let vol = |k: usize| parts.attr(h.tectonic)[k] * parts.areas()[k];
+    let (v, area) = (vol(a) + vol(b), parts.areas()[a] + parts.areas()[b]);
+    t.merge(&space, &h, a, b);
+    assert_eq!(t.particles.state(b), State::Dead);
+    let got = t.particles.attr(h.tectonic)[a] * t.particles.areas()[a];
+    assert!((got - v).abs() < 1e-9 * v && (t.particles.areas()[a] - area).abs() < 1e-15);
+}

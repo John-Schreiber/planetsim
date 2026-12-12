@@ -60,6 +60,7 @@ fn main() {
     w.timings = Default::default();
     w.climate_grid.climate.timings = Default::default();
     w.plates.tick_seconds = Default::default();
+    w.plates.gathered_nodes = 0;
     let t0 = Instant::now();
     let mut each = Vec::with_capacity(steps);
     for _ in 0..steps {
@@ -93,7 +94,7 @@ fn main() {
     let ts = w.plates.tick_seconds;
     let tk = |k: usize| ts[k] * 1000.0 / steps as f64;
     println!(
-        "  plates tick: thicken {:.2}  scatter {:.2}  slabs {:.2}  motion {:.2}  gather {:.2} (compact {:.2}  bin {:.2}  nodes {:.2}  verdicts {:.2}  apply {:.2})  uplift {:.2}; {} particles for {} leaves",
+        "  plates tick: thicken {:.2}  scatter {:.2}  slabs {:.2}  motion {:.2}  gather {:.2} (compact {:.2}  bin {:.2}  nodes {:.2}  verdicts {:.2}  apply {:.2})  uplift {:.2}; {} particles for {} leaves, {:.2} of the nodes gathered per tick",
         tk(0),
         tk(1),
         tk(2),
@@ -106,7 +107,8 @@ fn main() {
         tk(10),
         tk(5),
         w.plates.particles.alive_count(),
-        w.space.len()
+        w.space.len(),
+        w.plates.gathered_nodes as f64 / steps as f64 / w.space.len() as f64
     );
     let c = w.climate_grid.climate.timings;
     println!(
