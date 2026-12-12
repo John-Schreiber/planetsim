@@ -49,6 +49,12 @@ fn spread(x: u32) -> u64 {
 }
 
 /// Inverse of [`spread`].
+/// The Morton index of tile `(ix, iy)` (x in the even bits).
+#[inline]
+pub(crate) fn morton(ix: u32, iy: u32) -> u64 {
+    spread(ix) | (spread(iy) << 1)
+}
+
 #[inline]
 fn gather(v: u64) -> u32 {
     let mut v = v & 0x5555_5555_5555_5555;

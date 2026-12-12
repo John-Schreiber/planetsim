@@ -328,6 +328,21 @@ impl Space {
     /// The leaf containing direction `p` (unit sphere, sim axes). Exact,
     /// `O(log n)`.
     pub fn locate(&self, p: V3) -> usize {
+        // A uniform tree at level `l` holds its leaves face by face in
+        // Morton order, so the leaf's index follows from its key; checked
+        // against the leaf stored there, else the search below.
+        let keys = self.tree.keys();
+        if let Some(first) = keys.first() {
+            let l = first.level();
+            if keys.len() == 6 << (2 * l as usize) {
+                let k = Key::at(p, l);
+                let (face, _, ix, iy) = k.tile();
+                let i = ((face as usize) << (2 * l as usize)) | crate::key::morton(ix, iy) as usize;
+                if keys.get(i) == Some(&k) {
+                    return i;
+                }
+            }
+        }
         match self.tree.cover(Key::at(p, MAX_LEVEL)) {
             Cover::Leaf(i) => i,
             c => unreachable!("a complete tree covers every point: {c:?}"),

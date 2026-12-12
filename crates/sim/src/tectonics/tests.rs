@@ -161,10 +161,11 @@ fn scatter_conserves_crust_volume_and_rides_with_the_plate() {
     // Erode a kilometre off one interior leaf: the particles lose exactly
     // that volume.
     let i = (0..space.len()).find(|&i| t.boundary[i] == Boundary::Interior && t.thickness_m[i] > 2000.0).unwrap();
-    t.scatter(&space, &load); // what the last tick left (margins eroded)
+    let all: Vec<u32> = (0..space.len() as u32).collect();
+    t.scatter(&space, &load, &all); // what the last tick left (margins eroded)
     let before = volume(&t);
     t.thickness_m[i] -= 1000.0;
-    t.scatter(&space, &load);
+    t.scatter(&space, &load, &all);
     let lost = before - volume(&t);
     let want = 1000.0 * space.area(i);
     assert!((lost - want).abs() < 1e-9 * want.max(1.0), "lost {lost}, want {want}");

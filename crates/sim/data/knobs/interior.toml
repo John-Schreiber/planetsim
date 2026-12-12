@@ -502,6 +502,16 @@ category = "Interior"
 doc = "Share of a fully covered node's particle weight a plate needs to cover a node. Below it in total, the node is a gap: new crust at a ridge, or a hole filled from its plate."
 
 [[knob]]
+key = "interior.gather_every"
+field = "tectonics.gather_every"
+units = ""
+min = 1.0
+max = 50.0
+default = 1.0
+category = "Interior"
+doc = "Crust-grid nodes away from plate boundaries gather their crust from the particles every this many ticks, staggered by node (a plate interior moves less than a node per tick); nodes near a boundary gather every tick. 1 = every node every tick."
+
+[[knob]]
 key = "interior.slab_reach_km"
 field = "tectonics.slab_reach_km"
 units = "km"

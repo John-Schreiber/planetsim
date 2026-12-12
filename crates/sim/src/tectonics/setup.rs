@@ -147,7 +147,11 @@ impl Tectonics {
             pending_m: vec![0.0; n],
             volcanic_m_yr: vec![0.0; n],
             tectonic_uplift: vec![0.0; n],
+            cache: Default::default(),
+            rest_leaf: Vec::new(),
             hood: Default::default(),
+            scratch_nodes: Vec::new(),
+            scratch_shares: Vec::new(),
             tick_seconds: [0.0; 11],
         };
         // One particle per leaf, at its sample (port plan §4.2). Surface

@@ -106,6 +106,29 @@ pub struct Bins {
 }
 
 impl Bins {
+    /// Bins from each particle's leaf (`u32::MAX`: left out), a stable
+    /// counting sort: within a leaf, particles in index order.
+    pub fn from_leaves(leaves: usize, leaf: &[u32]) -> Bins {
+        let mut off = vec![0u32; leaves + 1];
+        for &l in leaf {
+            if l != u32::MAX {
+                off[l as usize + 1] += 1;
+            }
+        }
+        for i in 0..leaves {
+            off[i + 1] += off[i];
+        }
+        let mut fill = off.clone();
+        let mut idx = vec![0u32; off[leaves] as usize];
+        for (i, &l) in leaf.iter().enumerate() {
+            if l != u32::MAX {
+                idx[fill[l as usize] as usize] = i as u32;
+                fill[l as usize] += 1;
+            }
+        }
+        Bins { off, idx }
+    }
+
     /// Indices (into the particle arrays) of the particles in leaf `i`.
     pub fn of(&self, i: usize) -> &[u32] {
         &self.idx[self.off[i] as usize..self.off[i + 1] as usize]
@@ -336,6 +359,12 @@ impl Particles {
         &mut self.attrs[a.index()]
     }
 
+    /// Several distinct attribute columns at once, mutable (panics if two
+    /// handles are the same column).
+    pub fn attrs_mut<const N: usize>(&mut self, handles: [usize; N]) -> [&mut [f64]; N] {
+        self.attrs.get_disjoint_mut(handles).expect("distinct attribute columns").map(|c| &mut c[..])
+    }
+
     pub fn columns(&self) -> &Columns<RockLayer> {
         &self.columns
     }
@@ -363,24 +392,7 @@ impl Particles {
                 if s != State::Dead && include(s) { space.locate(pos[i]) as u32 } else { u32::MAX }
             })
             .collect();
-        let mut off = vec![0u32; space.len() + 1];
-        for &l in &leaf {
-            if l != u32::MAX {
-                off[l as usize + 1] += 1;
-            }
-        }
-        for i in 0..space.len() {
-            off[i + 1] += off[i];
-        }
-        let mut fill = off.clone();
-        let mut idx = vec![0u32; off[space.len()] as usize];
-        for (i, &l) in leaf.iter().enumerate() {
-            if l != u32::MAX {
-                idx[fill[l as usize] as usize] = i as u32;
-                fill[l as usize] += 1;
-            }
-        }
-        Bins { off, idx }
+        Bins::from_leaves(space.len(), &leaf)
     }
 
     /// A stable hash of ids, plates, frame positions, areas, crust, states

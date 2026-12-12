@@ -49,7 +49,7 @@ mod setup;
 mod tests;
 
 pub(crate) use crust::apply_crustal_flow;
-use particles::{Gathered, Hood, Weights};
+use particles::{Gathered, Hood, NodeCache, Weights};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TectonicParams {
@@ -140,6 +140,9 @@ pub struct TectonicParams {
     pub bin_radius: f64,
     /// Share of a full node's particle weight a plate needs to cover it.
     pub cover_min: f64,
+    /// Nodes away from plate boundaries are gathered every this many ticks
+    /// (staggered by node); nodes near a boundary every tick.
+    pub gather_every: u32,
     /// A subducting slab is removed after riding this far, km.
     pub slab_reach_km: f64,
     /// ... or after this long, Myr.
@@ -267,6 +270,7 @@ impl Default for TectonicParams {
             orogen_width_km: 300.0,
             bin_radius: 1.5,
             cover_min: 0.5,
+            gather_every: 1,
             slab_reach_km: 150.0,
             slab_time_myr: 10.0,
             arc_magma_fraction: 0.1,
@@ -430,9 +434,21 @@ pub struct Tectonics {
     /// Uplift from convergence alone, after the belt spreading, m/yr (arc
     /// emergence reads it, not the plumes' part).
     tectonic_uplift: Vec<f64>,
+    /// What the last gather saw at each node (where to look next).
+    cache: NodeCache,
+    /// Each particle's leaf by its frame position (the gather's bins),
+    /// rebuilt after a load.
+    #[serde(skip)]
+    rest_leaf: Vec<u32>,
     /// Neighbourhoods of the crust grid, rebuilt after a load.
     #[serde(skip)]
     hood: Hood,
+    /// The gather's per-node buffer, kept between ticks.
+    #[serde(skip)]
+    scratch_nodes: Vec<particles::Node>,
+    /// The scatter's per-chunk buffers, kept between ticks.
+    #[serde(skip)]
+    scratch_shares: Vec<(Vec<Vec<particles::Share>>, Vec<(u32, usize)>)>,
     /// Seconds spent in each part of `tick` so far: thickening, scatter,
     /// slabs, motion, gather, uplift, then the gather's parts: compaction,
     /// binning, nodes, verdicts, apply (diagnostics, not saved).
@@ -525,13 +541,14 @@ impl Tectonics {
         };
         self.apply_uplift_and_delamination(space, p, dt_yr, uplift);
         lap(self, 0);
-        self.scatter(space, surface_load);
+        let active = self.active_nodes(space, p);
+        self.scatter(space, surface_load, &active);
         lap(self, 1);
         self.ride_slabs(space, p, radius_m, dt_yr);
         lap(self, 2);
         self.advance(dt_yr);
         lap(self, 3);
-        self.gather(space, p, sea, radius_m, dt_yr, elevation, surface_load);
+        self.gather(space, p, sea, radius_m, dt_yr, elevation, surface_load, &active);
         lap(self, 4);
         self.boundary_uplift(space, p, dt_yr, uplift);
         self.emergence(p);
