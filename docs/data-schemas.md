@@ -437,7 +437,9 @@ become namespaced rows: materials (§2.11), roles (§2.9), mark kinds
 The coast scores in `coast.rs` are already products of factors, so the
 table writes each type as a product of terms over Rust-computed factors.
 It is a transcription of today's array and must reproduce it bit for bit
-(decision 14).
+(decision 14). *Wired 2026-12-12 (`port-pre`): `coast::classify` reads the
+rows; the bit-for-bit test keeps the old array. `takes_over` names its
+factor.*
 
 ```toml
 {{#include ../crates/sim/data/karst.toml:schema}}
@@ -487,13 +489,17 @@ and in three places where position is identity.
 2. Milestones are saved by position; traits are saved as a mask by
    position. Both must save ids for mods to come and go.
 3. Knob defaults live in Rust, so a mod (or a build-free agent) can't
-   retune a default today. A `default` column fixes that.
+   retune a default today. A `default` column fixes that. *Done
+   2026-12-12 (`port-pre`): read at run time in core layers (dev override
+   included); mods retune them once patches exist.*
 4. `rules/credits.luau`'s `bonuses` table is data hand-keyed by milestone
    key, a second list of milestone keys; it belongs in `milestones.toml`.
 5. `rules/bodies.luau`'s `body_tables` is data too; candidate for
    `bodies.toml`.
 6. `palette.toml`'s `[[coast]]` colours are matched to `CoastType` by
-   position, a hand-synced pair; `coasts.toml` keys them by id.
+   position, a hand-synced pair; `coasts.toml` keys them by id. *Done
+   2026-12-12 in part: palette rows are keyed by coast id (a test checks
+   both files); the colours move into `coasts.toml` with 0c's coast.rs.*
 
 ## 4. The Luau surface
 

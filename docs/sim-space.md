@@ -942,6 +942,8 @@ Built 2026-12-12 on branch `sim-space-impl` (worklog
 | Refinement criteria (`refine`), reading the sim's `refinement.toml` | parser, binding to signals and decisions built; budget handling is the inspector's for now |
 | Data loader (`sim_core::data`) | built, tested: embedded, dev override (`PLANETSIM_DATA`, `dev-data` feature, on in the app's `dev`), mods in `mods.toml` load order in every build, hashes of every layer read |
 | `Kg`, `M3` units | added |
+| 0c gaps (port plan §8), branch `port-pre` | `Neighbour::dist`; `stencil` (gradient and its weights, smooth, disc, rings, `for_each_face`); `sample_weights`, `sample_many`; `view` (`level_view`, `CoarseView` with restriction and prolongation); particles in plate frames with area, `State`, attribute columns, `Bins::near`, `Particles::hash` |
+| Headless checker and published build | `planetsim-check` (`crates/checker`): loader tables, mods, compiled-in tables (needs-Rust note when edited), rules, `--run` digest; `scripts/published.ps1` publishes and launches; `sim_core::data::set_roots` |
 | §15 chores | workspace member, `lint` and `docs` aliases, `clippy.toml` copy with a match test, a grep test against new `include_str!` tables (allow list of today's 18 uses) |
 | Isotropy | measured (below); jitter stays 0.75 |
 
@@ -1000,13 +1002,15 @@ stays **0.75** (`space.toml`).
 - **The write policy** is `mod_policy.toml`'s `write_policy`, passed to
   the gate by the caller; the gate refuses `set` on Rust fields
   (data-schemas decision 20) and logs every write.
-- **Not built:** the published build and the headless checker (the
-  crate's side of §12 exists: loaders return `DataError`, `check_registered`,
-  `bind`, `decls`, `hash`); patches and the table registry; serde on
-  `Space` and `FieldSet` (0c's `FORMAT` bump); `sample_many`,
-  `level_view`, stencils and the flux iterator (§14).
+- **Not built:** patches and the table registry; serde on `Space`,
+  `FieldSet` and particles (0c's `FORMAT` bump); the vector-field helper
+  (G6). The checker covers data-schemas §5 A, B4–B6, B8 in part, B12
+  through the compiled tables' own checks, D16 (rules load) and F21 in part
+  (`--run` digest); the rest needs the registry and the Luau environments.
 - **Migrating the 16 existing `include_str!` tables** (§13) is next work
-  for the data track; the grep test's allow list names them.
+  for the data track; the grep test's allow list names them. Done since:
+  the knob defaults (a `default` column read at run time, the generated
+  table stays the schema) and `coasts.toml` (new, on the loader).
 
 ## 16. The sim-space inspector
 
