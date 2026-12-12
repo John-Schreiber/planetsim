@@ -329,6 +329,7 @@ wall_s = 2.0
 min_ticks = 1.0
 max_wall_s = 8.0
 
+# ANCHOR: life_eases
 [[ease]]
 id = "order_appear"
 what = "an order arrives in a life region; its organisms grow in by rank"
@@ -352,6 +353,8 @@ curve = "smoothstep"
 wall_s = 2.0
 min_ticks = 2.0
 max_wall_s = 8.0
+
+# ANCHOR_END: life_eases
 
 [[ease]]
 id = "tile_arrive"
