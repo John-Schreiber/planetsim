@@ -209,6 +209,16 @@ pub fn parent_nutrients(world: &World, c: usize) -> f64 {
     0.3 + 1.4 * rock.p + 0.6 * (rock.mafic + 0.5 * rock.carbonate + 0.3 * rock.feldspar)
 }
 
+/// How readily the climate weathers bedrock into regolith, 0.55–1: warm
+/// and wet ground chemically, arid ground mechanically (salt, heat);
+/// `World::update_regolith` scales soil production by it.
+pub fn weathering_factor(temp_c: f64, rain_m_yr: f64) -> f64 {
+    let wet_rain = smoothstep(0.2, 2.5, rain_m_yr);
+    let arid = 1.0 - smoothstep(0.1, 0.5, rain_m_yr);
+    let weathering = smoothstep(0.0, 28.0, temp_c) * wet_rain;
+    0.55 + 0.45 * weathering.max(arid)
+}
+
 /// The ground at cell `c`.
 pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let setting = crate::patch::landscape::setting_at(world, c);
@@ -275,9 +285,10 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     regolith.ox *= 1.0 - 0.8 * gley;
     let regolith = regolith.normalised();
 
-    // Cover: thin on steep or high ground, full where gentle.
-    let alpine = smoothstep(2500.0, 4500.0, above);
-    let cover = ((1.0 - 0.9 * steep) * (1.0 - 0.7 * alpine) * (0.55 + 0.45 * (weathering.max(arid)))).clamp(0.0, 1.0);
+    // Cover: from the regolith stock (`core:regolith`), ~63 % at the
+    // production depth.
+    let depth = world.params.regolith_depth_m.max(1e-9);
+    let cover = (1.0 - (-world.regolith()[c] / depth).exp_d()).clamp(0.0, 1.0);
     let mut comp = Composition::mix(&[(rock, 1.0 - cover), (regolith, cover)]);
     // Blends of values at 1 can land a rounding step above it.
     for v in [&mut comp.fe, &mut comp.ox, &mut comp.corg, &mut comp.p] {

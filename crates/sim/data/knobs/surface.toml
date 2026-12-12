@@ -601,3 +601,33 @@ max = 100.0
 default = 1.0
 category = "Surface"
 doc = "Glen's rate factor relative to clean ice at −10 °C (3.5e-25 Pa⁻³ s⁻¹, Cuffey & Paterson 2010); softer warm or dusty ice is 2–5×."
+
+[[knob]]
+key = "surface.regolith_production"
+field = "regolith_production_m_yr"
+units = "m/yr"
+min = 0.0
+max = 0.01
+default = 7.7e-5
+category = "Surface"
+doc = "Regolith production on bare bedrock (soil production function P0 · w · exp(−h / h0); Heimsath et al. 1997: P0 ≈ 77 m/Myr, h0 ≈ 0.5 m). w is the climate's weathering factor, 0.55–1."
+
+[[knob]]
+key = "surface.regolith_depth"
+field = "regolith_depth_m"
+units = "m"
+min = 0.01
+max = 100.0
+default = 0.5
+category = "Surface"
+doc = "Depth over which regolith production falls off (h0); ground under this much regolith is ~63 % covered."
+
+[[knob]]
+key = "surface.regolith_erodibility"
+field = "regolith_erodibility"
+units = "×"
+min = 0.1
+max = 100.0
+default = 1.0
+category = "Surface"
+doc = "Stream-power erodibility of ground under thick regolith relative to bedrock. 1 = no difference (port plan decision 16: tracked, not yet felt, until 0e tunes it)."

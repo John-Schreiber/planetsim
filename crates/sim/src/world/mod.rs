@@ -150,6 +150,14 @@ pub struct Params {
     pub fill_epsilon_m: f64,
     /// Height resolution of the drainage flood's bucket queue, m.
     pub flood_bucket_m: f64,
+    /// Regolith production rate on bare bedrock, m/yr (soil production
+    /// function, Heimsath et al. 1997: P = P0 · w · exp(−h / h0)).
+    pub regolith_production_m_yr: f64,
+    /// Depth over which regolith production falls off (h0), m; also the
+    /// thickness at which the ground counts as ~63 % covered.
+    pub regolith_depth_m: f64,
+    /// Erodibility of ground under thick regolith relative to bedrock.
+    pub regolith_erodibility: f64,
     /// Ocean water volume relative to the planet's starting ocean. Sea level
     /// is solved so the oceans hold exactly this much water.
     pub ocean_volume_factor: f64,
@@ -220,6 +228,9 @@ impl Params {
             fill_epsilon_m: 1e-3,
             flood_bucket_m: 1.0,
             ocean_volume_factor: 1.0,
+            regolith_production_m_yr: 7.7e-5,
+            regolith_depth_m: 0.5,
+            regolith_erodibility: 1.0,
             climate_level: 5,
             leaf_level: 7,
             step_yr: 1e5,
@@ -333,8 +344,13 @@ pub struct World {
     scratch: Vec<f64>,
     #[serde(skip)]
     pub timings: Timings,
-    surface_change: Vec<f64>,
+    pub(crate) surface_change: Vec<f64>,
     pre_incision: Vec<f64>,
+    /// Lowering of the surface by surface processes in the last tick, m/yr
+    /// (erosion positive, deposition negative): `core:erosion_rate`.
+    /// Derived each tick, not saved.
+    #[serde(skip)]
+    pub erosion_rate: Vec<f64>,
     /// Sediment carried past the shelf into the deep ocean, m³ (cumulative).
     pub sediment_to_deep_ocean_m3: f64,
     /// Ocean water volume at creation, m³. Sea level holds
@@ -402,6 +418,7 @@ impl World {
         sea_fertility, sea_fertility_mut;
         erodibility, erodibility_mut;
         ice, ice_mut;
+        regolith, regolith_mut;
     }
 
     /// Rebuild the field declarations after a snapshot load: declare the
@@ -755,7 +772,16 @@ impl World {
             let sea = p.sea_level_m;
             if opts.erosion {
                 self.pre_incision.copy_from_slice(self.fields.values(H.elevation));
+                // Loose cover erodes more easily than bedrock
+                // (`surface.regolith_erodibility`; 1 = no difference).
+                let k_reg = p.regolith_erodibility;
+                let covered: Option<Vec<f64>> = (k_reg != 1.0).then(|| {
+                    let d = p.regolith_depth_m.max(1e-9);
+                    let (erod, reg) = (self.fields.values(H.erodibility), self.fields.values(H.regolith));
+                    erod.iter().zip(reg).map(|(&e, &r)| e * (1.0 + (k_reg - 1.0) * (1.0 - (-r / d).exp_d()))).collect()
+                });
                 let (elev, erod) = self.fields.values_mut2(H.elevation, H.erodibility);
+                let erod: &[f64] = covered.as_deref().unwrap_or(erod);
                 erosion::stream_power(elev, &self.flow, sea, p.k_fluvial, erod, p.m_exp, dt);
                 let dep = erosion::Deposition {
                     g: p.deposition_g,
@@ -801,6 +827,7 @@ impl World {
         }
         lap(&mut timings.surface);
 
+        self.update_regolith(dt);
         self.relax_isostasy(dt);
         lap(&mut timings.isostasy);
 
@@ -917,6 +944,34 @@ impl World {
         }
         self.timings = timings;
         self.time_yr += dt;
+    }
+
+    /// Regolith as a stock (port plan §3.3): weathering produces it from
+    /// bedrock (`P0 · w · exp(−h / h0)`, integrated exactly over `dt`, `w`
+    /// the climate's weathering factor, `ground::weathering_factor`), then
+    /// this tick's surface lowering removes it first and deposition and
+    /// dust fall add to it. Bedrock below takes what the regolith can't
+    /// give. Erosion still moves `core:elevation`; the regolith only
+    /// tracks how much of the change was loose cover. Also writes
+    /// `erosion_rate`.
+    pub(crate) fn update_regolith(&mut self, dt: f64) {
+        let p = &self.params;
+        let (p0, h0, sea) = (p.regolith_production_m_yr, p.regolith_depth_m.max(1e-9), p.sea_level_m);
+        let c = &self.climate;
+        let before = &self.surface_change;
+        let (reg, elev) = self.fields.values_mut2(H.regolith, H.elevation);
+        let mut rate = vec![0.0; reg.len()];
+        reg.par_iter_mut().zip(rate.par_iter_mut()).enumerate().for_each(|(i, (r, e))| {
+            let change = elev[i] - before[i];
+            *e = -change / dt.max(1e-12);
+            if elev[i] > sea && c.temperature_c.len() == elev.len() {
+                let w = crate::ground::weathering_factor(c.temperature_c[i], c.precip_m_yr[i]);
+                // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h0 ln(e^(h/h0) + P0 w t / h0)
+                *r = h0 * ((*r / h0).exp_d() + p0 * w * dt / h0).ln_d();
+            }
+            *r = (*r + change).max(0.0);
+        });
+        self.erosion_rate = rate;
     }
 
     /// One run of the cryosphere over `dt` years on the current climate

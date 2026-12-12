@@ -162,6 +162,7 @@ impl World {
             timings: Timings::default(),
             surface_change: vec![0.0; n],
             pre_incision: vec![0.0; n],
+            erosion_rate: Vec::new(),
             sediment_to_deep_ocean_m3: 0.0,
             initial_ocean_volume_m3: 0.0,
             delivered_water_m3: 0.0,
@@ -184,6 +185,9 @@ impl World {
             world.step_ice(world.params.step_yr);
         }
         world.update_sea_level();
+        // The regolith one tick of weathering makes from bare bedrock.
+        world.surface_change.copy_from_slice(world.fields.values(h.elevation));
+        world.update_regolith(world.params.step_yr);
         world.update_fertility(all.clone(), 1);
         // Seed life into that climate, then let the climate see its cover.
         {

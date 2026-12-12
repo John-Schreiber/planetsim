@@ -33,6 +33,7 @@ pub struct Handles {
     pub sea_fertility: Field<One>,
     pub erodibility: Field<One>,
     pub ice: Field<M>,
+    pub regolith: Field<M>,
 }
 
 /// Declare the stored fields into `fs` (always first, always in this
@@ -72,6 +73,10 @@ pub fn declare(fs: &mut FieldSet) -> Handles {
         ice: fs.declare(
             FieldDecl::intensive::<M>("ice")
                 .about("ice", "Thickness of glacier ice on the leaf (m of ice per area): grows by snowfall, melts by positive degree-years, flows downhill as shallow ice, calves where it floats (`crate::cryosphere`). Its water is taken from the ocean."),
+        ),
+        regolith: fs.declare(
+            FieldDecl::intensive::<M>("regolith")
+                .about("regolith", "Thickness of loose cover (soil, sediment) over bedrock: produced by weathering (soil production falls off with depth), removed first by erosion, added by deposition and dust fall (`World::update_regolith`). Its makeup is still derived (`ground::cell_ground`)."),
         ),
     }
 }
@@ -255,5 +260,34 @@ mod tests {
         }
         // Somewhere burns.
         assert!(regime.iter().any(|&y| y < ep.fire_return_max_yr));
+    }
+
+    #[test]
+    fn regolith_grows_by_production_and_change() {
+        use crate::dmath::DetMath;
+        let mut w = World::new(4, 1, crate::Params::default());
+        let sea = w.params.sea_level_m;
+        let land: Vec<usize> = (0..w.space.len()).filter(|&i| w.elevation()[i] > sea + 100.0).take(2).collect();
+        let (a, b) = (land[0], land[1]);
+        w.regolith_mut()[a] = 0.4;
+        w.regolith_mut()[b] = 0.4;
+        let before = w.regolith().to_vec();
+        let elev = w.elevation().to_vec();
+        w.surface_change.copy_from_slice(&elev);
+        w.elevation_mut()[a] -= 0.3; // eroded
+        w.elevation_mut()[b] += 2.0; // deposited
+        let dt = 1e4;
+        w.update_regolith(dt);
+        let p = &w.params;
+        let (p0, h0) = (p.regolith_production_m_yr, p.regolith_depth_m);
+        for (i, change) in [(a, -0.3), (b, 2.0)] {
+            let wf = crate::ground::weathering_factor(w.climate.temperature_c[i], w.climate.precip_m_yr[i]);
+            let grown = h0 * ((before[i] / h0).exp_d() + p0 * wf * dt / h0).ln_d();
+            assert!((w.regolith()[i] - (grown + change).max(0.0)).abs() < 1e-9, "leaf {i}");
+            assert!((w.erosion_rate[i] + change / dt).abs() < 1e-15);
+        }
+        // Sea floor only collects.
+        let s = (0..w.space.len()).find(|&i| w.elevation()[i] < sea - 100.0).unwrap();
+        assert_eq!(w.regolith()[s], before[s]);
     }
 }
