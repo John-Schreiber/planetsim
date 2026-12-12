@@ -241,6 +241,19 @@ impl<L: Layer> Columns<L> {
         self.count.truncate(w);
     }
 
+    /// Reorder: column `k` becomes the one now at `order[k]` (a
+    /// permutation; particles' `permute`).
+    pub fn permute(&mut self, order: &[u32]) {
+        let cap = self.cap as usize;
+        let mut layers = Vec::with_capacity(self.layers.len());
+        for &o in order {
+            let o = o as usize;
+            layers.extend_from_slice(&self.layers[o * cap..(o + 1) * cap]);
+        }
+        self.count = order.iter().map(|&o| self.count[o as usize]).collect();
+        self.layers = layers;
+    }
+
     /// Append an empty column.
     pub fn push_empty(&mut self) {
         self.layers.extend(std::iter::repeat_n(L::default(), self.cap as usize));

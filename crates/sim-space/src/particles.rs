@@ -11,9 +11,11 @@
 //!
 //! Ids are never reused and new ids are the largest, so appending keeps the
 //! arrays sorted by id. Removal marks a particle dead and
-//! [`Particles::compact`] drops the dead in order: iteration order is always
-//! id order. No tectonics here (0c): no ridge insertion, trench removal or
-//! gap repair.
+//! [`Particles::compact`] drops the dead in order. [`Particles::permute`]
+//! reorders the store (say, by where particles are, so neighbours sit
+//! together in memory); ids stay with their particles, and iteration order
+//! is the storage order, which every operation keeps deterministic. No
+//! tectonics here (0c): no ridge insertion, trench removal or gap repair.
 
 use std::marker::PhantomData;
 
@@ -98,7 +100,7 @@ pub struct Particles {
 }
 
 /// Which particles are in which leaf: CSR, particles of leaf `i` in
-/// ascending id order.
+/// store order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bins {
     off: Vec<u32>,
@@ -136,7 +138,7 @@ impl Bins {
 
     /// The particles of leaf `i` and of its edge neighbours (gap G9): leaf
     /// `i`'s first, then each neighbour's in stored neighbour order, each
-    /// in id order.
+    /// in store order.
     pub fn near(&self, space: &Space, i: usize) -> Vec<u32> {
         let mut out = self.of(i).to_vec();
         for nb in space.neighbours(i) {
@@ -251,9 +253,11 @@ impl Particles {
         id
     }
 
-    /// The slot of particle `id`, if it exists and isn't dead.
+    /// The slot of particle `id`, if it exists and isn't dead (a binary
+    /// search while the store is in id order, else a scan).
     pub fn index(&self, id: u64) -> Option<usize> {
-        self.id.binary_search(&id).ok().filter(|&i| self.state[i] != State::Dead)
+        let found = if self.id.is_sorted() { self.id.binary_search(&id).ok() } else { self.id.iter().position(|&x| x == id) };
+        found.filter(|&i| self.state[i] != State::Dead)
     }
 
     /// Mark a particle dead. Returns whether it was alive.
@@ -284,6 +288,25 @@ impl Particles {
             keep_in(col, &keep);
         }
         self.columns.retain(&keep);
+    }
+
+    /// Reorder the store: slot `k` takes the particle now in slot
+    /// `order[k]` (`order` is a permutation of the slots).
+    pub fn permute(&mut self, order: &[u32]) {
+        assert_eq!(order.len(), self.len());
+        fn take<T: Copy>(v: &mut Vec<T>, order: &[u32]) {
+            *v = order.iter().map(|&o| v[o as usize]).collect();
+        }
+        take(&mut self.id, order);
+        take(&mut self.plate, order);
+        take(&mut self.rest, order);
+        take(&mut self.area, order);
+        take(&mut self.crust, order);
+        take(&mut self.state, order);
+        for col in &mut self.attrs {
+            take(col, order);
+        }
+        self.columns.permute(order);
     }
 
     pub fn ids(&self) -> &[u64] {
@@ -382,7 +405,7 @@ impl Particles {
     /// Which particles are in which leaf, for the particles `include`
     /// accepts (dead ones never): `locate` per particle at its world
     /// position `pos[i]` (a parallel map collected in order), then a stable
-    /// counting sort by leaf. Within a leaf, particles are in id order.
+    /// counting sort by leaf. Within a leaf, particles are in store order.
     pub fn bin(&self, space: &Space, pos: &[V3], include: impl Fn(State) -> bool + Sync) -> Bins {
         assert_eq!(pos.len(), self.len());
         let leaf: Vec<u32> = (0..self.len())
@@ -396,7 +419,7 @@ impl Particles {
     }
 
     /// A stable hash of ids, plates, frame positions, areas, crust, states
-    /// and attribute bits, in id order (FNV-1a). Rock columns are not
+    /// and attribute bits, in storage order (FNV-1a). Rock columns are not
     /// included (their layers are `f32` and hashed by their owner if needed).
     pub fn hash(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325u64;
@@ -492,6 +515,22 @@ mod tests {
         let dyn_m = p.declare::<M>("dynamic_m", -1.0);
         assert!(p.attr(dyn_m).iter().all(|&v| v == -1.0));
         assert_eq!(p.attr_names(), ["thickness_m", "age_myr", "dynamic_m"]);
+    }
+
+    #[test]
+    fn permute_moves_particles_whole() {
+        let (mut p, th, _) = store(6);
+        for i in 0..6 {
+            p.set(th, i, In::new(i as f64));
+        }
+        p.permute(&[5, 0, 4, 1, 3, 2]);
+        assert_eq!(p.ids(), [5, 0, 4, 1, 3, 2]);
+        assert_eq!(p.attr(th), [5.0, 0.0, 4.0, 1.0, 3.0, 2.0]);
+        assert_eq!(p.plates(), [2, 0, 1, 1, 0, 2]);
+        assert_eq!(p.index(4), Some(2));
+        assert!(p.remove(4) && p.index(4).is_none());
+        let id = p.insert(NewParticle { plate: 0, rest: [0.0, 0.0, 1.0], area: 1e-4, crust: CrustType::Oceanic, attrs: vec![], column: vec![] });
+        assert_eq!((id, p.index(6)), (6, Some(6)));
     }
 
     #[test]

@@ -737,12 +737,28 @@ impl Tectonics {
         self.particles.compact();
         let mut it = keep.iter();
         self.rest_leaf.retain(|_| *it.next().expect("parallel"));
+        // Then sort by plate and frame leaf (Morton order on a uniform
+        // tree), so a plate's particles near one node sit together in memory
+        // for the gather and the scatter (sim-space gap G11).
+        let plates = self.particles.plates();
+        let rest_leaf = &self.rest_leaf;
+        let mut order: Vec<u32> = (0..rest_leaf.len() as u32).collect();
+        order.par_sort_by_key(|&k| (plates[k as usize], rest_leaf[k as usize], k));
+        let mut place = vec![0u32; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            place[old as usize] = new as u32;
+        }
+        for m in map.iter_mut().filter(|m| **m != u32::MAX) {
+            *m = place[*m as usize];
+        }
+        self.particles.permute(&order);
+        self.rest_leaf = order.iter().map(|&k| self.rest_leaf[k as usize]).collect();
         self.weights.remap(&map);
     }
 
     /// Visit `plate`'s surface particles in reach of world point `x`:
     /// `f(particle, distance)`, in frame-leaf order (the leaf holding `x` in
-    /// the plate's frame, then its touching leaves), each leaf in id order.
+    /// the plate's frame, then its touching leaves), each leaf in store order.
     fn visit_plate(&self, c: &Ctx, x: V3, plate: u16, mut f: impl FnMut(u32, f64)) {
         let q = mat3_apply_t(&c.rot[plate as usize], x);
         let l = c.space.locate(q);
