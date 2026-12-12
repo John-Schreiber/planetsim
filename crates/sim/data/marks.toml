@@ -1,76 +1,223 @@
 # ANCHOR: schema
 # Mark kinds: the few records that keep the shape of an event after the
-# sim's leaves forget it (docs/growth-directions.md §8, "Marks";
-# docs/band0-spec.md §2.4 and §3.4; docs/data-schemas.md, "marks.toml").
+# sim's leaves forget it (docs/marks-spec.md; docs/growth-directions.md §8,
+# "Marks"; docs/band0-spec.md §2.4 and §3.4; docs/data-schemas.md,
+# "marks.toml").
 #
-# DRAFT (2026-12-11, branch data-schemas): not read yet; for layer 1 step 5.
+# DRAFT (2026-12-11, branch data-schemas; extended 2026-12-12, branch
+# marks-spec): not read by any code yet; for layer 1 step 5.
 #
-# A mark is sim state: a kind, a shape in its plate's rest frame, a birth
-# time and the kind's parameters. Storage, anchoring, fading and reading
-# in the bake are Rust; the kinds are rows here. A mod adds kinds of its
-# own (`<mod>:kind`) built from existing shapes, fade models and feature
-# functions; it changes a core kind only with a [[patch]]. Budgets are per
+# A mark is sim state: a kind, an anchor (a crust particle and a position
+# in its plate's frame), a shape, a birth time, the kind's parameters and
+# a few accumulators (erosion, burial, diffusion since birth). Storage,
+# anchoring, fading, folding and reading in the bake are Rust; the kinds
+# are rows here. A mod adds kinds of its own (`<mod>:kind`) built from the
+# existing vocabularies below (shapes, anchors, fade and soften models,
+# fold channels, feature functions, materials); it changes a core kind
+# only with a [[patch]] (`target = "core:marks/crater"`). Budgets are per
 # kind, so a mod's kinds can't starve the core's.
 #
 # [settings]
-#   total_budget     most marks alive planet-wide, all kinds together; the
-#                    per-kind budgets must sum to at most this (checked).
-#                    Growth §8 suggests "a few thousand".
+#   total_budget     most marks alive planet-wide, all kinds together, at
+#                    the reference radius; the per-kind budgets must sum to
+#                    at most this (checked). Growth §8 suggests "a few
+#                    thousand".
+#   area_scaled      true: every budget is multiplied by (R / R_ref)², R the
+#                    planet's radius and R_ref the default of the knob named
+#                    by `reference_radius`, so mark density, not count, is
+#                    what the table fixes. Rounded down, at least 1.
+#   reference_radius a knob key whose *default* is R_ref.
+#   overflow         which mark folds when a kind is over budget: Rust
+#                    vocabulary, "least_visible" (smallest remaining relief
+#                    × footprint area first; ties: oldest, then lowest id).
+#   tile_cap         most marks drawn in one context tile (band1-spec §4.5),
+#                    highest visibility first; a safety cap, since
+#                    overprinting already limits overlaps.
+#   cull_contrast    a mark is left out of a bake texel when its filtered
+#                    contribution there is below this (0–1 of full
+#                    contrast); 1/512 is under one 8-bit step, so the cut
+#                    never shows.
+#   kappa_floor_m2_yr  least hillslope diffusivity, applied even where the
+#                    climate gives none (airless worlds: impact gardening
+#                    and thermal cycling still round crater rims).
 #
 # [[kind]]
 #   id         bare id.
 #   label      what the field guide and the events log call it.
-#   band       the finest band whose look reads it (bands.toml).
-#   budget     most alive of this kind; over budget the oldest and
-#              smallest fold first.
-#   shape      Rust shape vocabulary: "disc" (centre, radius), "lobes"
-#              (centre and up to 8 lobes), "polyline", "polygon" (up to 32
-#              vertices). Stored at ~100 m; finer edges are stateless.
+#   band       the band (bands.toml) whose detail_m is the resolution of
+#              the stored shape. Finer detail is stateless (feature
+#              functions, seed); the refinement criterion `marks`
+#              (refinement.toml) reads it.
+#   budget     most alive of this kind at the reference radius.
+#   shape      Rust vocabulary: "disc" (centre, radius), "lobes" (centre
+#              and up to 8 lobes: offset, radius, heading), "polyline" (up
+#              to 32 vertices and a width), "polygon" (up to 32 vertices).
+#              Offsets are metres in the anchor's local east–north frame.
+#   anchor     Rust vocabulary: "plate" (default: rides with the crust
+#              particle nearest its centre at birth, in that particle's
+#              plate frame), "planet" (fixed in the planet frame; for
+#              marks on water or ice that don't move with rock).
 #   params     the kind's parameters: name = unit (unit strings as in
-#              fields.toml). The bake and the rules see them by name.
-#   fade       Rust fade vocabulary, one of:
+#              fields.toml; "id" for a row id, "1" for a pure number). The
+#              features and the rules see them by name. Fixed at birth.
+#   fade       Rust vocabulary, one of:
 #                { by = "erosion", relief = "<param>" }  gone when the
-#                  local erosion since birth exceeds the mark's relief;
-#                  physical, so it fades fast in wet mountains and slowly
-#                  in deserts;
+#                  relief lost since birth (local erosion plus local
+#                  burial, at the sim's own rates) reaches the mark's
+#                  relief; fast in wet mountains and on deltas, slow in
+#                  deserts and on old shields;
 #                { by = "cover", half_life_yr = x }  plants grow over it;
+#                  the half-life is for full producer cover and lengthens
+#                  where the leaf's cover is thin;
 #                { by = "time", half_life_yr = x }   a plain half-life.
-#   fold_into  what the landform record keeps when it fades (a Rust
-#              channel: "craters", "volcanic", "glacial", "scars", "none").
-#   made_by    "sim" (Rust makes it) or "rules" (a Luau hook makes it from
-#              events, `mod.marks:add`).
-#   look       { features = [feature ids], materials = [material ids] }:
-#              existing feature functions (Rust vocabulary) and materials
-#              (materials.toml) the bake uses inside the mark.
+#              A mark whose remaining strength falls below 1/64 is removed;
+#              its drawn strength is already ~0, so nothing pops.
+#   soften     Rust vocabulary: "none" (default) or "diffusion": the
+#              drawn profile is the birth profile diffused by κt, κ from the
+#              top material's `d` and the climate factor of detail.toml's
+#              [scarp] (band1-spec decision 13), at least kappa_floor.
+#   fresh      optional { half_life_yr, airless_half_life_yr }: how fast
+#              the young look (bright ejecta and rays, glass sheen, steam)
+#              goes. The half-life is log-interpolated by surface pressure
+#              between airless (0 bar) and half_life_yr (1 bar and above).
+#              A look age only: it never removes the mark.
+#   overprint  Rust vocabulary: "none" (default) or "erase": a new mark
+#              of this kind whose footprint covers an older mark's centre
+#              (any kind with relief fade) removes the older one, which
+#              folds; otherwise both stay and the younger draws on top.
+#   fold_into  what the leaf's landform record keeps when the mark goes (a
+#              Rust channel, a stored leaf field: "craters", "volcanic",
+#              "glacial", "scars", "none").
+#   made_by    "sim" (Rust makes it from its own process) or "rules" (a
+#              Luau hook makes it from events, `w.marks:add`).
+#   look       { features = [feature ids], materials = { slot = id } }:
+#              existing feature functions (Rust vocabulary) and the
+#              materials (materials.toml) each feature's named slots take.
+#              The checker fails a kind whose features read a param or
+#              slot the row doesn't give.
 #   visibility, writable, grant   as for every row (data-schemas.md,
 #              "Visibility"): public by default; `writable` lets other
 #              mods patch it.
+#
+# [crater]  morphology and placement of impact craters (marks-spec §3).
+#   Constants the impacts process already has stay in its knobs
+#   (`core:surface.crater_ratio`, `core:surface.crater_depth_coefficient`,
+#   `core:surface.crater_depth_exponent`, `core:planet.impact_*`); this
+#   section names them, never copies them.
+#   ratio_from, depth_from, depth_exponent_from   knob keys.
+#   min_diameter_m      smallest crater kept as a mark; smaller ones are
+#                       the stateless cratered-terrain function.
+#   dig_leaves          a crater is dug into the sim's elevation (and its
+#                       rock columns) when its diameter is at least this
+#                       many edges of the leaf it lands in; smaller ones
+#                       exist only as marks.
+#   simple_complex_m    simple-to-complex transition diameter at the
+#                       reference gravity; scales as g_ref / g.
+#   simple_depth        rim-to-floor depth / diameter of a fresh simple
+#                       crater (complex depth is the Pike law in the knobs).
+#   rim_height          rim height above the surroundings / diameter.
+#   peak_ring_ratio     peak rings from this many × simple_complex_m.
+#   multi_ring_ratio    multi-ring basins from this many × simple_complex_m.
+#   ejecta_radii        continuous ejecta out to this many crater radii
+#                       from the centre, thinning as (r / R)^-3 (the dig
+#                       uses the same value).
+#   rays_radii          rays and secondary chains reach this many radii.
+#   oblique_below_deg   impacts lower than this make elongated craters and
+#                       a butterfly ejecta pattern.
+#   seafloor_depth_ratio  no seafloor crater when the water is deeper than
+#                       this many impactor diameters.
+#   marine_depth_ratio  between this and seafloor_depth_ratio the crater
+#                       is marine: low rim, resurge gullies, no rays.
 # ANCHOR_END: schema
 
 format = 1
 
+# ANCHOR: settings
 [settings]
-total_budget = 4096      # TUNE
+total_budget = 4096                       # TUNE; growth §8 "a few thousand"
+area_scaled = true
+reference_radius = "core:planet.radius"   # its default, Earth's radius
+overflow = "least_visible"
+tile_cap = 8                              # TUNE with the bench
+cull_contrast = 0.002                     # ~1/512
+# Fresh lunar craters soften at κ ≈ 5.5 m²/Myr (Fassett & Thomson 2014,
+# from crater degradation states); Earth's slowest arid slopes are ~10×
+# faster, so the floor only matters where there is no weather.
+kappa_floor_m2_yr = 5.5e-6
+# ANCHOR_END: settings
 
-# Impact craters (impacts plan: "craters that stay"). Earth's crater
-# record is ~190 confirmed structures, most < 200 Myr old where erosion is
-# active: a ~1 km crater (~200 m deep) lasts ~1–20 Myr at 0.01–0.2 mm/yr
-# of erosion (Portenga & Bierman 2011, outcrop rates ~12 m/Myr).
+# ANCHOR: crater
+# Impact craters (marks-spec §3; impacts plan "craters that stay"). Earth
+# makes a ≥ 1 km crater on land every ~5–10 kyr at the default rates; a
+# 1 km simple crater (~200 m deep) lasts ~1–20 Myr under 0.01–0.2 mm/yr of
+# erosion (Portenga & Bierman 2011: outcrops ~12 m/Myr), so an Earth-like
+# world holds ~1,000–3,500 of them (marks-spec §3.1). Earth's confirmed
+# record is ~200 structures; most of the rest are too degraded or buried
+# to find, which the fade models give.
 [[kind]]
 id = "crater"
 label = "impact crater"
 band = "band3"
-budget = 2000
+budget = 2000                 # TUNE: overflow folds the most degraded
 shape = "disc"
-params = { diameter = "m", depth = "m", age_at_birth = "yr" }
+params = { diameter = "m", depth = "m", impactor = "m", angle = "rad", heading = "rad", water_depth = "m", dug_scale = "m" }
 fade = { by = "erosion", relief = "depth" }
+soften = "diffusion"
+# Rays and bright ejecta: lunar rays fade in ~1 Gyr (Copernican craters,
+# Hawke et al. 2004); with air, water and plants ~10^5 yr (impacts plan,
+# step 5: Meteor Crater's ~50 kyr ejecta is no longer bright).
+fresh = { half_life_yr = 1.0e5, airless_half_life_yr = 1.0e9 }
+overprint = "erase"
 fold_into = "craters"
 made_by = "sim"
-look = { features = ["crater_bowl", "ejecta_blanket"], materials = [] }
+look = { features = ["crater_bowl", "ejecta_blanket", "rays"], materials = { melt = "impact_melt", ejecta = "breccia" } }
 
+[crater]
+ratio_from = "core:surface.crater_ratio"
+depth_from = "core:surface.crater_depth_coefficient"
+depth_exponent_from = "core:surface.crater_depth_exponent"
+# Smaller craters are rare on Earth (the air breaks up stony bodies under
+# ~50 m; shielding knob) and common on airless worlds, where they saturate:
+# both cases suit a statistical, stateless field better than records.
+min_diameter_m = 1000.0       # TUNE
+dig_leaves = 2.0              # two leaves across: the leaf mesh can hold a bowl
+# Earth: ~2 km in sedimentary and ~4 km in crystalline targets (Dence
+# 1972; Grieve 1987); scales inversely with gravity (Pike 1980): Moon
+# ~15–20 km, Mars ~6–8 km.
+simple_complex_m = 3000.0
+# Fresh simple craters: depth ≈ D/5, rim ≈ 0.036 D (Pike 1977; Melosh 1989).
+simple_depth = 0.2
+rim_height = 0.036
+# Peak rings: Moon from ~150–200 km (×~10 of its transition; Baker et al.
+# 2011); Earth's Chicxulub (~180 km) has one. Multi-ring basins: Moon from
+# ~400–600 km (Orientale). TUNE both.
+peak_ring_ratio = 8.0
+multi_ring_ratio = 30.0
+# Continuous ejecta to ~1 radius beyond the rim (Moore et al. 1974),
+# thickness ∝ (r/R)^-3 (McGetchin et al. 1973); today's apply_crater digs
+# to 3 radii, and takes this value when wired.
+ejecta_radii = 3.0
+# Tycho's rays reach >1,500 km from an 85 km crater (~35 radii); most
+# fresh craters' rays ~10–20 radii. TUNE.
+rays_radii = 15.0
+# The most likely impact angle is 45° (dP = sin 2θ dθ; Shoemaker 1962);
+# elongated craters need < ~10–15° (Gault & Wedekind 1978; Collins et al.
+# 2011), ~5 % of impacts.
+oblique_below_deg = 12.0
+# Eltanin: a ~1–4 km body into ~5 km of water left no seafloor crater
+# (Gersonde et al. 1997); Mjølnir: ~1.5–2 km body into ~0.3–0.5 km of
+# water left a 40 km crater (Tsikalas et al. 1998). Marine-target craters
+# (Lockne, Chesapeake Bay) have low rims and resurge gullies (Ormö &
+# Lindström 2000). TUNE both.
+seafloor_depth_ratio = 2.0
+marine_depth_ratio = 0.3
+# ANCHOR_END: crater
+
+# ANCHOR: kinds
 # Lava flows (band0-spec §1.1). Thickness 1–10 m for a basaltic flow; it
 # fades when erosion has removed its thickness, but its rock stays in the
-# column, so only the shape goes.
+# column, so only the shape goes. Fresh glass sheen for ~10 yr (band0-spec
+# decision 10).
 [[kind]]
 id = "lava"
 label = "lava flow"
@@ -79,9 +226,11 @@ budget = 500
 shape = "lobes"
 params = { thickness = "m", silica = "1", tephra_radius = "m", vent_x = "m", vent_y = "m", material = "id" }
 fade = { by = "erosion", relief = "thickness" }
+fresh = { half_life_yr = 5.0, airless_half_life_yr = 5.0e5 }   # TUNE
+overprint = "erase"
 fold_into = "volcanic"
 made_by = "rules"
-look = { features = ["flow_lobes", "tumuli", "pressure_ridges"], materials = ["fresh_basalt", "tephra"] }
+look = { features = ["flow_lobes", "tumuli", "pressure_ridges"], materials = { flow = "fresh_basalt", tephra = "tephra" } }
 
 # Burn scars (band0-spec §1.3, decision 13): only the player and events
 # big enough to change a leaf's numbers make them. Earth: temperate and
@@ -98,7 +247,7 @@ params = { severity = "1", heading = "rad", order = "id", stand_height = "m", st
 fade = { by = "cover", half_life_yr = 20.0 }   # TUNE
 fold_into = "scars"
 made_by = "rules"
-look = { features = ["snags", "rills"], materials = ["char", "ash"] }
+look = { features = ["snags", "rills"], materials = { char = "char", ash = "ash" } }
 
 # Ice maximum: moraine and trimline (band0-spec §1.6). Moraines 5–30 m
 # high; Pleistocene moraines survive 10^5–10^6 yr.
@@ -110,9 +259,10 @@ budget = 256
 shape = "polyline"
 params = { ice_surface = "m", moraine_height = "m" }
 fade = { by = "erosion", relief = "moraine_height" }
+soften = "diffusion"
 fold_into = "glacial"
 made_by = "rules"
-look = { features = ["moraine_ridge", "trimline"], materials = ["till"] }
+look = { features = ["moraine_ridge", "trimline"], materials = { till = "till" } }
 
 # Landslides: scar and deposit. Scarps 5–100 m; TUNE.
 [[kind]]
@@ -121,14 +271,16 @@ label = "landslide"
 band = "band2"
 budget = 256
 shape = "polygon"
-params = { drop = "m", runout = "m" }
+params = { drop = "m", runout = "m", heading = "rad" }
 fade = { by = "erosion", relief = "drop" }
+soften = "diffusion"
 fold_into = "scars"
 made_by = "rules"
-look = { features = ["slide_scar", "hummocky_deposit"], materials = [] }
+look = { features = ["slide_scar", "hummocky_deposit"], materials = {} }
 
 # Fault-rupture scarps: a single large earthquake offsets the ground
-# ~1–10 m (e.g. 1959 Hebgen Lake, up to ~6 m).
+# ~1–10 m (e.g. 1959 Hebgen Lake, up to ~6 m). Degrade by diffusion
+# (band1-spec decision 13; detail.toml [scarp]).
 [[kind]]
 id = "scarp"
 label = "fault scarp"
@@ -137,9 +289,10 @@ budget = 256
 shape = "polyline"
 params = { offset = "m", dip = "rad" }
 fade = { by = "erosion", relief = "offset" }
+soften = "diffusion"
 fold_into = "scars"
 made_by = "rules"
-look = { features = ["fault_scarp"], materials = [] }
+look = { features = ["fault_scarp"], materials = {} }
 
 # Old shorelines (band0-spec §2.4, optional): beach ridges ~1–3 m high.
 [[kind]]
@@ -150,9 +303,10 @@ budget = 128
 shape = "polyline"
 params = { height = "m", ridge = "m" }
 fade = { by = "erosion", relief = "ridge" }
+soften = "diffusion"
 fold_into = "none"
 made_by = "rules"
-look = { features = ["beach_ridge"], materials = ["carbonate_sand"] }
+look = { features = ["beach_ridge"], materials = { ridge = "carbonate_sand" } }
 
 # Player-raised or -lowered ground (growth §8). The ground itself is in
 # the sim's height; the mark keeps the brush's sharp edge. TUNE.
@@ -164,9 +318,43 @@ budget = 128
 shape = "polygon"
 params = { change = "m" }
 fade = { by = "erosion", relief = "change" }
+soften = "diffusion"
 fold_into = "none"
 made_by = "sim"
-look = { features = ["brush_edge"], materials = [] }
+look = { features = ["brush_edge"], materials = {} }
 
-# The checker sums the budgets against total_budget; the slack is room for
-# mods' kinds.
+# Blowdowns (band1-spec §2.4): a storm flattens a stand, the logs all
+# lying one way, with root-plate pits and mounds. Earth: windthrown
+# stands regain closed cover in ~20–40 yr, the pit-and-mound relief lasts
+# centuries (Schaetzl et al. 1989). TUNE.
+[[kind]]
+id = "blowdown"
+label = "blowdown"
+band = "band1"
+budget = 64
+shape = "polygon"
+params = { heading = "rad", order = "id", stand_height = "m", stand_density = "1" }
+fade = { by = "cover", half_life_yr = 30.0 }
+fold_into = "scars"
+made_by = "rules"
+look = { features = ["windthrow", "pit_mound"], materials = {} }
+
+# Avulsions (band1-spec §2.4): a river leaves its channel; the old course
+# stays as a dry channel with oxbow ponds, filling with fines. Abandoned
+# channels on Earth fill in ~10^2–10^4 yr (Constantine et al. 2010 for
+# oxbows); the relief is the channel's bankfull depth. TUNE.
+[[kind]]
+id = "avulsion"
+label = "abandoned channel"
+band = "band2"
+budget = 256
+shape = "polyline"
+params = { depth = "m", width = "m" }
+fade = { by = "erosion", relief = "depth" }
+fold_into = "none"
+made_by = "rules"
+look = { features = ["abandoned_channel", "oxbows"], materials = { fill = "peat" } }
+# ANCHOR_END: kinds
+
+# The checker sums the budgets (3,908 here) against total_budget; the
+# slack is room for mods' kinds, which may also patch the total.

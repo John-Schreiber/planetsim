@@ -1,0 +1,24 @@
+# ANCHOR: example
+# A mark kind of this mod's own (docs/marks-spec.md §4): where the lantern
+# mats bloom over a big fire, the spent spores settle as a pale scar.
+# Built only from core's vocabulary (a disc, a cover fade, the generic
+# `fill` feature and the `core:ash` material), so it needs no Rust. Mark
+# kinds are rows, so it is public by default; its budget is its own, so it
+# can't crowd out core's marks.
+#
+# DRAFT (2026-12-12, branch marks-spec): read by no code yet.
+
+format = 1
+
+[[kind]]
+id = "spore_scar"
+label = "spent-spore scar"
+band = "band1"
+budget = 32
+shape = "disc"
+params = { pallor = "1" }
+fade = { by = "cover", half_life_yr = 15.0 }
+fold_into = "none"
+made_by = "rules"
+look = { features = ["fill"], materials = { fill = "core:ash" } }
+# ANCHOR_END: example

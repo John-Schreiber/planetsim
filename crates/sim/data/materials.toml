@@ -359,3 +359,53 @@ tint = "albedo"
 wet_dark = 0.0
 sound = "surf"
 # ANCHOR_END: band1_materials
+
+# ANCHOR: marks_materials
+# --- Crater rows (docs/marks-spec.md §3) -------------------------------------
+
+# Impact melt: the target rock melted and quenched on a complex crater's
+# floor, a glassy-to-crystalline sheet with cooling joints (Manicouagan,
+# Sudbury). Its colour is the target rock's, so `tint = "source"`. Melt
+# rock is about as tough as the volcanic rock it resembles. TUNE.
+[[material]]
+id = "impact_melt"
+label = "impact melt rock"
+class = "rock"
+patterns = ["cooling_polygons"]
+roughness = 0.6
+tint = "source"
+k = 0.6
+sc = 1.5
+retreat = 2.0e-4
+d = 0.004
+weathering = 1.5          # TUNE
+yield = 0.9
+grain = "grit"
+solubility = 0.0
+joint_m = 1.0
+glass = 0.3
+vesicles = 0.1
+wet_dark = 0.3
+sound = "crust"
+
+# Ejecta breccia: shattered target rock in a fine matrix (the continuous
+# ejecta blanket and a simple crater's breccia lens), blocks of the source
+# rock in it, loose and easily eroded. Colour from the target rock. TUNE.
+[[material]]
+id = "breccia"
+label = "impact breccia"
+class = "sediment"
+patterns = ["boulders", "grain"]
+roughness = 0.85
+tint = "source"
+k = 2.0
+sc = 0.7
+retreat = 6.0e-4
+d = 0.03
+weathering = 1.0          # TUNE
+yield = 1.0
+grain = "grit"
+solubility = 0.0
+wet_dark = 0.35
+sound = "scree"
+# ANCHOR_END: marks_materials
