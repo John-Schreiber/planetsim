@@ -397,7 +397,7 @@ written `namespace:name`:
   in load order. The checker reports every patch and every conflict (two
   mods patching the same row) with the load order that resolves it.
 - **Luau isolation:** each mod's rules run in their own environment. A
-  mod reads any field, but writes only its own namespace's fields, plus
+  mod reads any public field, but writes only its own namespace's fields, plus
   `core` fields the core declares as writable by mods (`mod_writable =
   true`, a short reviewed list of the inputs actions may change). Hooks
   are registered under the mod's namespace, so the order and the source
@@ -422,6 +422,19 @@ written `namespace:name`:
     mod set makes.
   - Opening the policy later is therefore a knob change and a review of
     the `mod_writable` flags. There is no engine change.
+  - **Public or private, declared by the owner of each id** (owner,
+    2026-12-11: "at the very least, let mods declare public/private").
+    Every field, row, hook and exported function carries `visibility`:
+    `private` (only its own namespace can see it, and it isn't in other
+    mods' Luau contexts) or `public` (other namespaces can read it, and
+    write it only if `writable = true` and the write policy allows it).
+    A mod's default is `private` for fields and functions and `public`
+    for rows (realms, roles, materials), so its content can be used but
+    its internals can't be poked. `grant = ["othermod"]` opens a private
+    id to named mods. Core ids are `public`, and `writable` only where
+    flagged. The `open` policy never overrides `private`: a mod's private
+    data stays private. The checker lists every public id a mod exposes,
+    as its interface.
 - **Hot paths use numbers, saves use names:** at load, namespaced ids are
   interned into compact numeric handles in a deterministic order (sorted
   by `ns:name`), so the same mod set gives the same handles. Snapshots,
