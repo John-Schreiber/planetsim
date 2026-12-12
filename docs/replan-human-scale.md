@@ -374,12 +374,15 @@ different time resolutions.*
 
 ### The cause today
 
-Loops run at different cadences: climate every 2 steps
-(`climate_every_steps`), gyres every 3rd climate update, life on the
-climate's cadence, plates every plate step, forecasts every 5. Each slow
-loop updates the whole planet at once, so its fields jump on its own
-beat. Steps also alternate between cheap and dear (about 5 and 28 ms at
-L6). The playback smoother (`app/src/sim_bridge/smooth.rs`,
+Loops run at different cadences. Measured by the 0a baseline
+([worklog](../worklogs/2026-12-11-baseline.md)), with `climate_every_steps`
+at its default of 1: plates every 10th step, coasts every 5th, gyres every
+3rd. Each slow loop updates the whole planet at once, so its fields jump
+on its own beat. Every displayed field (temperature, ice, vegetation,
+coasts, relief) peaks at the plate period and its harmonics, 10³–10⁵ times
+the background. Step cost beats too: a base of ~23.5 ms on a 400 Myr L6
+world, 37.5 ms on plate steps, 32.5 ms on coast steps, 28 ms on gyre steps
+(p99/median 1.7–1.8). The playback smoother (`app/src/sim_bridge/smooth.rs`,
 [timescales §7.4](deprecated/timescales.md)) hides this by interpolating between
 keyframes on a minimum-jerk path, at the price of delay (one plate step,
 capped by `view.max_delay_s`). Past the cap, it spreads the jump over
