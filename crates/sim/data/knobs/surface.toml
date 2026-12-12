@@ -571,3 +571,33 @@ default = -5.0
 category = "Surface"
 doc = "Air temperature below which coasts are ice."
 
+
+[[knob]]
+key = "ice.melt"
+field = "ice.melt_m_per_k_yr"
+units = "m/yr/K"
+min = 0.0
+max = 20.0
+default = 1.83
+category = "Surface"
+doc = "Ice and snow melt per positive degree-year, m of water per K·yr: Earth's degree-day factors, ~3–5 mm/(K·d) for snow and 6–8 for ice (Braithwaite 1995), taken at 5 mm/(K·d) × 365.25 d."
+
+[[knob]]
+key = "ice.cover"
+field = "ice.cover_m"
+units = "m"
+min = 0.0
+max = 1000.0
+default = 1.0
+category = "Surface"
+doc = "Ice thicker than this covers the ground: it is bright, holds no plants or land life and stops weathering."
+
+[[knob]]
+key = "ice.flow_factor"
+field = "ice.flow_factor"
+units = "×"
+min = 0.0
+max = 100.0
+default = 1.0
+category = "Surface"
+doc = "Glen's rate factor relative to clean ice at −10 °C (3.5e-25 Pa⁻³ s⁻¹, Cuffey & Paterson 2010); softer warm or dusty ice is 2–5×."

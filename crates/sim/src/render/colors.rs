@@ -176,6 +176,8 @@ fn plate_color(id: u16) -> [f64; 3] {
 pub(super) struct ColorSample {
     pub(super) elev: f64,
     pub(super) temp_c: f64,
+    /// Glacier ice thickness, m (`core:ice`).
+    pub(super) ice_m: f64,
     pub(super) precip_m_yr: f64,
     pub(super) vegetation: f64,
     pub(super) basin_depth: f64,
@@ -206,7 +208,7 @@ pub(super) fn layer_color_and_shade(
             if !land {
                 let col = if s.temp_c < ice_t { pal().colour.sea_ice } else { ramp(&pal().ocean.stops, sea - s.elev) };
                 (col, 0.85 + 0.15 * lambert)
-            } else if s.temp_c < ice_t {
+            } else if s.ice_m > world.params.ice.cover_m {
                 (pal().colour.ice, land_shade)
             } else if s.basin_depth > world.params.lake_min_depth_m {
                 (mix(pal().colour.salt, pal().colour.lake, s.lake_fraction.clamp(0.0, 1.0)), 1.0)
@@ -276,6 +278,7 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
             let sample = ColorSample {
                 elev: e,
                 temp_c: c.temperature_c[i],
+                ice_m: world.ice()[i],
                 precip_m_yr: c.precip_m_yr[i],
                 vegetation: c.vegetation[i],
                 basin_depth: world.flow.filled[i] - e,

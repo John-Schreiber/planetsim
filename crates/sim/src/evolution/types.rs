@@ -695,7 +695,8 @@ pub struct Environment<'a> {
     pub plate: &'a [u16],
     /// Angular velocity per plate, rad/yr.
     pub plate_omega: &'a [V3],
-    pub ice_temp_c: f64,
+    /// Ice cover per cell, 0–1 (glaciers, and sea ice: `World::ice_cover`).
+    pub ice_cover: &'a [f64],
     pub o2_bar: f64,
     pub surface_pressure_bar: f64,
     pub radius_m: f64,

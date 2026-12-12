@@ -95,6 +95,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
             let sample = ColorSample {
                 elev: e,
                 temp_c: s.of(&climate.temperature_c),
+                ice_m: s.of(world.ice()),
                 precip_m_yr: s.of(&climate.precip_m_yr),
                 vegetation: s.of(&climate.vegetation),
                 basin_depth: s.of(&lake_depth),

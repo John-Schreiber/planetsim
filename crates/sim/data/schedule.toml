@@ -12,7 +12,7 @@
 #
 # Kinds (port plan §2.4): erosion, impacts, isostasy and routing run every
 # tick (cadence must be 1). tectonics (the plate-dynamics pass; plates
-# move every tick regardless), climate, gyres, life, coast and data_fields
+# move every tick regardless), cryosphere, climate, gyres, life, coast and data_fields
 # are global solves (stagger = false; dt = cadence × step_yr). fertility
 # is local and staggered: each tick solves 1/cadence of the leaves and
 # writes tendencies. The app's forecast cadence is an app setting
@@ -58,6 +58,13 @@ cadence = 10
 stagger = false
 phase = 9
 
+# Ice mass balance and shallow-ice flow (port plan §3.8). One global run
+# per cadence: the flow is a diffusion over the whole ice and must see the
+# balance's current thickness (decision 50 in the 0c worklog).
+[process.cryosphere]
+cadence = 1
+stagger = false
+
 [process.climate]
 cadence = 1
 stagger = false
@@ -90,7 +97,3 @@ stagger = false
 runs = "luau"
 phase = 7
 
-# Planned, not registered yet (uncomment with the Rust process):
-# [process.cryosphere]  # ice mass balance and shallow-ice flow (band0-spec decision 7)
-# cadence = 2
-# phase = 0

@@ -115,7 +115,17 @@ impl ClimateGrid {
         &self.geo.as_deref().expect("climate grid geometry is built at creation and on load").view
     }
 
+    /// Glacier cover per leaf (0–1; empty = none known yet, so the
+    /// climate's temperature rule stands in), restricted onto the view as
+    /// each node's glaciated share.
+    pub fn set_glaciers(&mut self, fine: &Space, cover: &[f64]) {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        self.climate.ice_share = if cover.is_empty() { Vec::new() } else { geo.view.restrict_mean(fine, cover) };
+    }
+
     /// Run the climate on the view and return fields on the leaves.
+    /// `glaciers` is the glacier cover per leaf (empty: the temperature
+    /// rule decides where plants can't grow).
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -127,6 +137,7 @@ impl ClimateGrid {
         radius_m: f64,
         iterations: usize,
         gyres: bool,
+        glaciers: &[f64],
     ) -> ClimateFields {
         let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
         let h_c = geo.view.restrict_mean(fine, h);
@@ -184,7 +195,11 @@ impl ClimateGrid {
                 *precip = this.up_at(i, &c.precip_m_yr);
                 let v = this.up_at(i, &c.vegetation);
                 *runoff = if land { *precip * (1.0 - p.et_fraction(*precip, *temp, v)) } else { 0.0 };
-                *veg = if h[i] <= sea || *temp < p.ice_temp_c { 0.0 } else { v };
+                let iced = match glaciers.get(i) {
+                    Some(&g) => g >= 1.0,
+                    None => *temp < p.ice_temp_c,
+                };
+                *veg = if h[i] <= sea || iced { 0.0 } else { v };
                 *wind = this.up_vec_at(i, &c.wind);
                 *cur = if land { [0.0; 2] } else { this.up_vec_at(i, &c.current) };
                 *gyre = if land { [0.0; 2] } else { this.up_vec_at(i, &c.gyre_current) };

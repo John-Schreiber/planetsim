@@ -32,6 +32,7 @@ pub struct Handles {
     pub soil_fertility: Field<One>,
     pub sea_fertility: Field<One>,
     pub erodibility: Field<One>,
+    pub ice: Field<M>,
 }
 
 /// Declare the stored fields into `fs` (always first, always in this
@@ -67,6 +68,10 @@ pub fn declare(fs: &mut FieldSet) -> Handles {
             FieldDecl::intensive::<One>("erodibility")
                 .about("erodibility", "Stream-power erodibility relative to bare rock (roots protect, burrowers loosen).")
                 .with_default(1.0),
+        ),
+        ice: fs.declare(
+            FieldDecl::intensive::<M>("ice")
+                .about("ice", "Thickness of glacier ice on the leaf (m of ice per area): grows by snowfall, melts by positive degree-years, flows downhill as shallow ice, calves where it floats (`crate::cryosphere`). Its water is taken from the ocean."),
         ),
     }
 }
@@ -144,6 +149,19 @@ pub fn derived() -> Vec<FieldDecl> {
         d(FieldDecl::intensive::<crate::units::Kelvin>("sst_anomaly")
             .about("sea surface temperature anomaly", "Sea surface temperature minus the zonal mean, from currents and upwelling.")),
         d(FieldDecl::intensive::<One>("upwelling").about("upwelling", "Upwelling strength at sea, 0–1.")),
+        // Cryosphere.
+        d(FieldDecl::intensive::<MPerYr>("mass_balance").about(
+            "ice mass balance",
+            "Surface mass balance at the ice surface, m of water per year: snowfall (shared rain–snow partition) minus melt (positive degree-years); on bare ground what a thin patch would gain or lose.",
+        )),
+        d(FieldDecl::intensive::<crate::units::M3PerYr>("meltwater")
+            .about("meltwater", "Melt leaving the leaf's ice, m³/yr.")),
+        d(FieldDecl::intensive::<MPerYr>("ice_velocity.east")
+            .about("ice velocity (east)", "Depth-mean shallow-ice velocity, eastward component.")
+            .present(Present::Vector)),
+        d(FieldDecl::intensive::<MPerYr>("ice_velocity.north")
+            .about("ice velocity (north)", "Depth-mean shallow-ice velocity, northward component.")
+            .present(Present::Vector)),
         // Routing.
         d(FieldDecl::intensive::<crate::units::M3PerYr>("discharge").about("discharge", "River discharge through the leaf.")),
         d(FieldDecl::intensive::<M>("lake_level").about("water surface", "Height of the filled surface (lake level where a lake stands, else the ground).")),

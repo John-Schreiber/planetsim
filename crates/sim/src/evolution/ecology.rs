@@ -44,9 +44,7 @@ impl Evolution {
             s.temp_c += a * env.temperature_c[i];
             s.precip_m_yr += a * env.precip_m_yr[i];
             s.vent += a * env.vent[i];
-            if env.temperature_c[i] < env.ice_temp_c {
-                s.ice += a;
-            }
+            s.ice += a * env.ice_cover[i];
             if is_land {
                 s.land += a;
                 land_w[r] += a;

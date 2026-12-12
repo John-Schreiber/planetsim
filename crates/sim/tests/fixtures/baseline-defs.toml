@@ -153,6 +153,13 @@ prefix = "climate.ice_fraction"
 abs = 0.03
 kind = "band"
 
+# The cryosphere's glacier cover (ice > ice.cover_m), new in 0c step 7:
+# recorded beside the fixture's temperature-threshold ice_fraction (port
+# plan decision 10). The 0.1 sim had no ice field, so the fixture holds 0.
+[[rule]]
+prefix = "climate.glacier_fraction"
+kind = "record"
+
 [[rule]]
 prefix = "climate.land_precip_m_yr"
 rel = 0.15

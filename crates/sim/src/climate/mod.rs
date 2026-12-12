@@ -419,6 +419,28 @@ pub struct Climate {
     pub life_cover: Vec<f64>,
     /// Albedo change from pigmented life per cell.
     pub life_albedo: Vec<f64>,
+    /// Glaciated share of each node's land (0–1), from the world's
+    /// cryosphere. Empty: ice by the temperature rule (`ice_temp_c`)
+    /// everywhere, as before the cryosphere ran. Sea ice is always the
+    /// temperature rule.
+    pub ice_share: Vec<f64>,
+}
+
+/// Ice cover of node `i` at temperature `t`, 0–1: the glaciated share
+/// (`Climate::ice_share`) on land, sea ice by temperature at sea; the
+/// temperature rule everywhere when no glacier cover is set.
+#[inline]
+pub(super) fn ice_at(ice_share: &[f64], p: &ClimateParams, i: usize, land: bool, t: f64) -> f64 {
+    match ice_share.get(i) {
+        Some(&s) if land => s,
+        _ => {
+            if t < p.ice_temp_c {
+                1.0
+            } else {
+                0.0
+            }
+        }
+    }
 }
 
 impl Climate {
@@ -475,6 +497,7 @@ impl Climate {
             timings: Default::default(),
             life_cover: Vec::new(),
             life_albedo: Vec::new(),
+            ice_share: Vec::new(),
         }
     }
 

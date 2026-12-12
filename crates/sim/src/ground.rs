@@ -352,7 +352,7 @@ pub fn describe(world: &World, c: usize) -> String {
     let temp = world.climate.temperature_c[c];
     let lake = world.flow.lake_fraction[c].clamp(0.0, 1.0);
     // Under ice (the globe draws it white), say so.
-    if temp < world.params.climate.ice_temp_c {
+    if world.ice_covered(c) {
         return format!("ice over {rock}");
     }
     if m.evaporite > 0.3 {

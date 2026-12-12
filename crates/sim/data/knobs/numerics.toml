@@ -241,3 +241,33 @@ default = 160.0
 category = "Numerics"
 doc = "Moisture iterations at planet creation."
 
+
+[[knob]]
+key = "numerics.ice_substeps"
+field = "ice.max_substeps"
+units = "steps"
+min = 1.0
+max = 100000.0
+default = 200.0
+category = "Numerics"
+doc = "Most ice-flow substeps per cryosphere run. Each substep is at most half the flow's stability limit, so when this binds the ice integrates less time than the tick: it lags the climate (mass is kept)."
+
+[[knob]]
+key = "numerics.ice_max_growth"
+field = "ice.max_growth_m"
+units = "m"
+min = 1.0
+max = 100000.0
+default = 100.0
+category = "Numerics"
+doc = "Most ice the mass balance may add or melt in one flow substep."
+
+[[knob]]
+key = "numerics.ice_spinup_runs"
+field = "ice.spinup_runs"
+units = "steps"
+min = 0.0
+max = 1000.0
+default = 4.0
+category = "Numerics"
+doc = "Cryosphere runs when a planet is made, so it starts with its ice."

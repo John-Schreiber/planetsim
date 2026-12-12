@@ -9,7 +9,7 @@
 //! Process kinds (port plan §2.4):
 //! - **every tick** (`erosion`, `isostasy`, `impacts`, `routing`): cadence
 //!   must be 1; they write state directly.
-//! - **global, on a cycle** (`tectonics` plate dynamics, `climate`,
+//! - **global, on a cycle** (`tectonics` plate dynamics, `cryosphere`, `climate`,
 //!   `gyres`, `life`, `coast`, `data_fields`): `stagger = false`; they run
 //!   on the cycle's first tick with `dt = cadence × step_yr`.
 //! - **local, staggered** (`fertility`): `1/cadence` of the leaves per tick
@@ -24,7 +24,7 @@ use sim_space::{ScheduleConfig, Scheduler};
 
 /// Every Rust process the sim registers, in the order a tick runs them.
 pub const PROCESSES: &[&str] =
-    &["erosion", "impacts", "isostasy", "tectonics", "climate", "gyres", "fertility", "life", "coast", "data_fields", "routing"];
+    &["erosion", "impacts", "isostasy", "tectonics", "cryosphere", "climate", "gyres", "fertility", "life", "coast", "data_fields", "routing"];
 
 /// Processes that must run every tick (cadence 1).
 const EVERY_TICK: &[&str] = &["erosion", "impacts", "isostasy", "routing"];
@@ -62,6 +62,7 @@ pub fn new_scheduler() -> Scheduler {
 #[derive(Clone, Copy, Debug)]
 pub struct Procs {
     pub tectonics: ProcessId,
+    pub cryosphere: ProcessId,
     pub climate: ProcessId,
     pub gyres: ProcessId,
     pub fertility: ProcessId,
@@ -75,6 +76,7 @@ impl Procs {
         let id = |n: &str| s.id(n).unwrap_or_else(|| panic!("scheduler has no process {n}"));
         Procs {
             tectonics: id("tectonics"),
+            cryosphere: id("cryosphere"),
             climate: id("climate"),
             gyres: id("gyres"),
             fertility: id("fertility"),

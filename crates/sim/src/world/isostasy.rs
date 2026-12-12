@@ -82,6 +82,7 @@ impl World {
         // - Plus thermal subsidence of ocean floor and plume swell.
         {
             let t = &self.plates;
+            let ice = self.fields.values(H.ice).to_vec();
             let (elev, load) = self.fields.values_mut2(H.elevation, H.surface_load);
             let n = self.space.len();
             let tectonic: Vec<f64> = (0..n)
@@ -91,10 +92,14 @@ impl World {
             let (rc_c, rc_o, rm, rw) =
                 (tp.continental_density_kg_m3, tp.oceanic_density_kg_m3, tp.mantle_density_kg_m3, tp.water_density_kg_m3);
             let comp = &mut self.surface_change;
+            // Glacier ice presses the bed down by its weight over the
+            // mantle's (flexurally, like any surface load); it never enters
+            // crustal thickness.
+            let ri = crate::cryosphere::ICE_DENSITY_KG_M3;
             comp.par_iter_mut().enumerate().for_each(|(i, c)| {
                 let rc = if t.continental[i] { rc_c } else { rc_o };
                 let ratio = if tectonic[i] + load[i] > sea { rc / rm } else { (rc - rw) / (rm - rw) };
-                *c = load[i] * ratio;
+                *c = load[i] * ratio + ice[i] * ri / rm;
             });
             erosion::flexural_filter(&self.space, comp, p.flexure_passes);
             let max_depth = sea + tp.max_ocean_depth_m;
@@ -112,7 +117,8 @@ impl World {
         let g = &self.geochem;
         (self.initial_ocean_volume_m3 * self.params.ocean_volume_factor + self.delivered_water_m3 + g.degassed_m3
             - g.regassed_m3
-            - g.escaped_m3)
+            - g.escaped_m3
+            - self.ice_water_m3())
             .max(0.0)
     }
 

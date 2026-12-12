@@ -68,14 +68,16 @@ impl Climate {
 
     /// Potential vegetation from water (precipitation) and warmth.
     pub(super) fn update_vegetation(&mut self, p: &ClimateParams, h: &[f64], sea: f64) {
-        let (precip, temp, cover) = (&self.precip_m_yr, &self.temperature_c, &self.life_cover);
+        let (precip, temp, cover, ice_share) = (&self.precip_m_yr, &self.temperature_c, &self.life_cover, &self.ice_share);
         self.vegetation.par_iter_mut().enumerate().for_each(|(i, v)| {
-            *v = if h[i] <= sea || temp[i] < p.ice_temp_c {
+            let ice = super::ice_at(ice_share, p, i, h[i] > sea, temp[i]);
+            *v = if h[i] <= sea || ice >= 1.0 {
                 0.0
             } else {
                 let water = 1.0 - (-precip[i] / p.vegetation_precip_scale_m_yr.max(1e-6)).exp_d();
                 let warmth = ((temp[i] - p.vegetation_min_temp_c) / p.vegetation_temp_range_k.max(1e-6)).clamp(0.0, 1.0);
-                water * warmth * cover.get(i).copied().unwrap_or(1.0)
+                let v = water * warmth * cover.get(i).copied().unwrap_or(1.0);
+                if ice > 0.0 { v * (1.0 - ice) } else { v }
             };
         });
     }
@@ -230,18 +232,20 @@ impl Climate {
         iterations: usize,
     ) {
         let n = space.len();
-        let (wind, veg, temp) = (&self.wind, &self.vegetation, &self.temperature_c);
+        let (wind, veg, temp, ice_share) = (&self.wind, &self.vegetation, &self.temperature_c, &self.ice_share);
         // Lifting needs a wind stress ρu² above threshold, so the threshold
         // speed scales as 1/√ρ: thin air needs far stronger winds (Mars).
         let reference_density = p.reference_pressure_bar.get() * 1e5 * M_AIR_EARTH / (R_GAS * 288.15);
         let threshold = p.dust_threshold_m_s * (reference_density / self.air_density_kg_m3.max(1e-9)).sqrt();
         self.dust_source_m_yr.par_iter_mut().enumerate().for_each(|(i, s)| {
-            *s = if h[i] <= sea || temp[i] < p.ice_temp_c {
+            let ice = super::ice_at(ice_share, p, i, h[i] > sea, temp[i]);
+            *s = if h[i] <= sea || ice >= 1.0 {
                 0.0
             } else {
                 let excess = (wind[i][0].hypot_d(wind[i][1]) - threshold).max(0.0);
                 let bare = (1.0 - veg[i]).powf_d(p.vegetation_dust_exponent);
-                p.dust_emission * excess.powi(3) * bare
+                let s = p.dust_emission * excess.powi(3) * bare;
+                if ice > 0.0 { s * (1.0 - ice) } else { s }
             };
         });
 

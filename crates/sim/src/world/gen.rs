@@ -143,6 +143,7 @@ impl World {
             climate: ClimateFields::default(),
             climate_grid,
             plates,
+            cryosphere: crate::cryosphere::Cryosphere::default(),
             space,
             params,
             seed,
@@ -178,13 +179,19 @@ impl World {
         let spinup = world.params.climate.spinup_iterations;
         let all = 0..world.space.len();
         world.update_climate(spinup, false);
+        // The ice the starting climate holds, taken from the sea.
+        for _ in 0..world.params.ice.spinup_runs {
+            world.step_ice(world.params.step_yr);
+        }
+        world.update_sea_level();
         world.update_fertility(all.clone(), 1);
         // Seed life into that climate, then let the climate see its cover.
         {
             let vent = world.vent_field();
             let (plumes, omega) = world.plate_inputs();
             let ep = world.params.evolution.clone();
-            let env = environment!(world, &vent, &plumes, &omega);
+            let ice = world.ice_cover();
+            let env = environment!(world, &vent, &plumes, &omega, &ice);
             world.life.seed(&ep, &env);
         }
         // The founders' traits were never "discovered" here: no reward.

@@ -11,6 +11,7 @@ pub mod changes;
 pub mod climate;
 pub mod climate_grid;
 pub mod coast;
+pub mod cryosphere;
 pub mod detail;
 pub mod erosion;
 pub mod evolution;

@@ -33,6 +33,8 @@ pub fn world_stats(w: &World, defs: &Defs) -> Stats {
         plates_active: if w.params.tectonics.plate_count > 0 { w.plates.active_plates() } else { 0 },
         temperature_c: &w.climate.temperature_c,
         ice_temp_c: w.params.climate.ice_temp_c,
+        glacier_m: w.ice(),
+        glacier_cover_m: w.params.ice.cover_m,
         precip_m_yr: &w.climate.precip_m_yr,
         vegetation: &w.climate.vegetation,
     };

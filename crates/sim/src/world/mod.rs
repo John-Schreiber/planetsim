@@ -21,7 +21,7 @@ use crate::units::In;
 /// `world.life` stays free to mutate. Defined before submodules so `gen` can
 /// invoke it too.
 macro_rules! environment {
-    ($w:expr, $vent:expr, $plumes:expr, $omega:expr) => {
+    ($w:expr, $vent:expr, $plumes:expr, $omega:expr, $ice:expr) => {
         $crate::evolution::Environment {
             space: &$w.space,
             elevation: &$w.fields.values($crate::fields::H.elevation),
@@ -34,7 +34,7 @@ macro_rules! environment {
             plumes: $plumes,
             plate: &$w.plates.plate,
             plate_omega: $omega,
-            ice_temp_c: $w.params.climate.ice_temp_c,
+            ice_cover: $ice,
             o2_bar: $w.params.climate.o2_bar.get(),
             surface_pressure_bar: $w.params.climate.surface_pressure_bar(),
             radius_m: $w.params.radius_m,
@@ -110,6 +110,8 @@ pub struct Params {
     pub impacts: ImpactParams,
     pub geochem: GeochemParams,
     pub evolution: EvolutionParams,
+    /// The cryosphere (`crate::cryosphere`).
+    pub ice: crate::cryosphere::IceParams,
     /// Coast classification thresholds (older saves predate them).
     #[serde(default)]
     pub coast: crate::coast::CoastParams,
@@ -194,6 +196,7 @@ impl Params {
             geochem: GeochemParams::default(),
             evolution: EvolutionParams::default(),
             coast: crate::coast::CoastParams::default(),
+            ice: crate::cryosphere::IceParams::default(),
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
@@ -306,6 +309,9 @@ pub struct World {
     /// The climate itself, on its own (coarser) space.
     pub climate_grid: ClimateGrid,
     pub plates: Tectonics,
+    /// The cryosphere's derived output and totals (the ice itself is the
+    /// stored field `core:ice`).
+    pub cryosphere: crate::cryosphere::Cryosphere,
     pub area_m2: Vec<f64>,
     pub spacing_km: f64,
     pub time_yr: f64,
@@ -395,6 +401,7 @@ impl World {
         soil_fertility, soil_fertility_mut;
         sea_fertility, sea_fertility_mut;
         erodibility, erodibility_mut;
+        ice, ice_mut;
     }
 
     /// Rebuild the field declarations after a snapshot load: declare the
@@ -463,7 +470,8 @@ impl World {
             self.life.impact_winter(&ep, &ip, impact_dust_kg_m2);
         }
         {
-            let env = environment!(self, &vent, &plumes, &omega);
+            let ice = self.ice_cover();
+            let env = environment!(self, &vent, &plumes, &omega, &ice);
             self.life.step(&ep, &env, dt_yr);
         }
         // Gases. Oxygen is a stock: oxygenic life releases it, and so does
@@ -528,8 +536,22 @@ impl World {
             .map(|i| if self.fields.values(H.elevation)[i] > sea { self.flow.basin_depth(i, self.fields.values(H.elevation)) } else { 0.0 })
             .collect();
         let t1 = Instant::now();
-        self.climate =
-            self.climate_grid.update(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m, iterations, gyres);
+        // Glacier cover for the climate once the cryosphere has run (until
+        // then the climate's temperature rule stands in for it).
+        let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
+        self.climate_grid.set_glaciers(&self.space, &glaciers);
+        let p = &self.params;
+        self.climate = self.climate_grid.update(
+            &p.climate,
+            &self.space,
+            self.fields.values(H.elevation),
+            &basin,
+            sea,
+            p.radius_m,
+            iterations,
+            gyres,
+            &glaciers,
+        );
         let s = crate::climate::seasons::seasons(
             &p.climate,
             &self.space,
@@ -646,6 +668,10 @@ impl World {
             "current.north" => owned(c.current.iter().map(|w| w[1]).collect()),
             "sst_anomaly" => Some(Cow::Borrowed(&c.sst_anomaly)),
             "upwelling" => Some(Cow::Borrowed(&c.upwelling_k)),
+            "mass_balance" => Some(Cow::Borrowed(&self.cryosphere.mass_balance_m_yr)),
+            "meltwater" => Some(Cow::Borrowed(&self.cryosphere.meltwater_m3_yr)),
+            "ice_velocity.east" => owned(self.cryosphere.velocity.iter().map(|v| v[0]).collect()),
+            "ice_velocity.north" => owned(self.cryosphere.velocity.iter().map(|v| v[1]).collect()),
             "discharge" => Some(Cow::Borrowed(&self.flow.discharge)),
             "lake_level" => Some(Cow::Borrowed(&self.flow.filled)),
             "lake_fraction" => Some(Cow::Borrowed(&self.flow.lake_fraction)),
@@ -804,6 +830,12 @@ impl World {
 
         lap(&mut timings.tectonics);
 
+        if !self.schedule.due(procs.cryosphere, tick, &self.space).is_empty() {
+            let idt = self.schedule.cadence(procs.cryosphere) as f64 * dt;
+            self.step_ice(idt);
+        }
+        lap(&mut timings.climate);
+
         self.steps += 1;
         if !self.schedule.due(procs.climate, tick, &self.space).is_empty() {
             let interval_yr = self.schedule.cadence(procs.climate) as f64 * dt;
@@ -879,6 +911,60 @@ impl World {
         self.time_yr += dt;
     }
 
+    /// One run of the cryosphere over `dt` years on the current climate
+    /// (`crate::cryosphere::step`).
+    pub(super) fn step_ice(&mut self, dt: f64) {
+        let p = &self.params;
+        let c = &self.climate;
+        if c.temperature_c.len() != self.space.len() {
+            return;
+        }
+        let inp = crate::cryosphere::Inputs {
+            space: &self.space,
+            bed: self.fields.values(H.elevation),
+            sea: p.sea_level_m,
+            area_m2: &self.area_m2,
+            radius_m: p.radius_m,
+            temperature_c: &c.temperature_c,
+            amplitude_k: &c.temperature_amplitude_k,
+            precip_m_yr: &c.precip_m_yr,
+            seasonality: &c.precip_seasonality,
+            phase: &c.precip_phase,
+            lapse_k_per_km: p.climate.lapse_k_per_km,
+            water_density_kg_m3: p.tectonics.water_density_kg_m3,
+            rain_snow: crate::cryosphere::rain_snow(),
+        };
+        let mut ice = self.fields.values(H.ice).to_vec();
+        crate::cryosphere::step(&p.ice, &inp, &mut ice, &mut self.cryosphere, dt);
+        self.fields.values_mut(H.ice).copy_from_slice(&ice);
+    }
+
+    /// Water held in the ice, m³ (taken from the ocean).
+    pub fn ice_water_m3(&self) -> f64 {
+        crate::cryosphere::ice_water_m3(self.fields.values(H.ice), &self.area_m2, self.params.tectonics.water_density_kg_m3)
+    }
+
+    /// Ice cover per leaf, 0 or 1: glacier ice thicker than `ice.cover_m`,
+    /// or sea ice where the sea's annual mean air temperature is below
+    /// `climate.ice_temp_c` (the cryosphere has no sea ice; decision 49).
+    pub fn ice_cover(&self) -> Vec<f64> {
+        (0..self.space.len()).map(|i| if self.ice_covered(i) { 1.0 } else { 0.0 }).collect()
+    }
+
+    /// Whether leaf `i` is under ice (see [`World::ice_cover`]).
+    pub fn ice_covered(&self, i: usize) -> bool {
+        let p = &self.params;
+        let sea_ice = self.fields.values(H.elevation)[i] <= p.sea_level_m
+            && self.climate.temperature_c.get(i).is_some_and(|&t| t < p.climate.ice_temp_c);
+        self.fields.values(H.ice)[i] > p.ice.cover_m || sea_ice
+    }
+
+    /// Glacier cover per leaf, 0 or 1 (`ice.cover_m`; no sea ice).
+    pub fn glacier_cover(&self) -> Vec<f64> {
+        let cover_m = self.params.ice.cover_m;
+        self.fields.values(H.ice).iter().map(|&h| if h > cover_m { 1.0 } else { 0.0 }).collect()
+    }
+
     /// Deep water cycle and escape, once per plate step (`geochem::GeochemState::step_water`).
     fn water_cycle(&mut self, dt_yr: f64) {
         self.geochem.step_water(
@@ -899,13 +985,14 @@ impl World {
 
     /// The slow carbon cycle (`geochem::GeochemState::step_carbon`).
     fn carbon_cycle(&mut self, dt_yr: f64) {
+        let ice = self.ice_cover();
         self.geochem.step_carbon(
             &self.params.geochem,
             crate::geochem::CarbonInputs {
                 elevation: self.fields.values(H.elevation),
                 area_m2: &self.area_m2,
                 sea_level_m: self.params.sea_level_m,
-                ice_temp_c: self.params.climate.ice_temp_c,
+                ice_cover: &ice,
                 temperature_c: &self.climate.temperature_c,
                 runoff_m_yr: &self.climate.runoff_m_yr,
                 vegetation: &self.climate.vegetation,

@@ -107,8 +107,15 @@ pub struct Surface<'a> {
     pub plate_speed_m_yr: &'a [f64],
     pub plates_active: usize,
     pub temperature_c: &'a [f64],
-    /// Annual mean temperature below which a sample is ice-covered.
+    /// Annual mean temperature below which a sample is ice-covered (the
+    /// fixture's definition of `climate.ice_fraction`).
     pub ice_temp_c: f64,
+    /// Glacier ice thickness per sample, m (empty: none), and the
+    /// thickness that counts as covered: `climate.glacier_fraction`, the
+    /// cryosphere's definition, recorded beside the old one (port plan
+    /// decision 10).
+    pub glacier_m: &'a [f64],
+    pub glacier_cover_m: f64,
     pub precip_m_yr: &'a [f64],
     /// Vegetation cover, 0–1.
     pub vegetation: &'a [f64],
@@ -234,6 +241,8 @@ pub fn climate(s: &Surface, air: &Air, out: &mut Stats) {
     let veg: Vec<(f64, f64)> = land.iter().map(|&i| (s.vegetation[i], s.area_m2[i])).collect();
     put(out, "climate.temp_mean_c", weighted_mean(&temp));
     put(out, "climate.ice_fraction", ice / all);
+    let glacier: f64 = (0..s.glacier_m.len()).filter(|&i| s.glacier_m[i] > s.glacier_cover_m).map(|i| s.area_m2[i]).sum();
+    put(out, "climate.glacier_fraction", glacier / all);
     put(out, "climate.co2_ppm", air.co2_ppm);
     put(out, "climate.o2_bar", air.o2_bar);
     put(out, "climate.ch4_ubar", air.ch4_ubar);
@@ -417,6 +426,8 @@ mod tests {
             plates_active: 1,
             temperature_c: &zeros,
             ice_temp_c: -10.0,
+            glacier_m: &[],
+            glacier_cover_m: 1.0,
             precip_m_yr: &zeros,
             vegetation: &zeros,
         };
