@@ -7,7 +7,7 @@
 # crates/sim/data because marks (sim state) name bands; it moves to the
 # `sim-detail` crate's data folder when that crate exists (band0-spec
 # decision 6). Once wired, this file is the one source of the band table:
-# band0-spec §4.3 includes it (anchor `bands`); growth §8 should too.
+# band0-spec §4.3 and growth §8's scale ladder include it (anchor `bands`).
 #
 # Bands need Rust detail functions, so a mod can retune a band (patch) but
 # not add one: a new row fails as "needs Rust" unless it only names
