@@ -149,3 +149,14 @@ generator = "terraces"
 scale_m = 0.4
 contrast = 0.3
 params = { horizontal = 1.0 }
+
+# ANCHOR: band1_patterns
+# Talus: angular blocks 0.2–2 m; scale set per source rock from its joint
+# spacing at bake time, like `grain` from grain size (band1-spec §1.4).
+[[pattern]]
+id = "talus"
+generator = "boulders"
+scale_m = 0.8
+contrast = 0.8
+params = { angular = 1.0 }
+# ANCHOR_END: band1_patterns
