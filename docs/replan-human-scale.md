@@ -144,6 +144,7 @@ generators, which keeps the tree's keys shared with LoD.
   the same tree, not separate icospheres.
 - **Planet size cap:** depth from face root to ~1 m is about
   log2(π/2 × R / 1 m), ~23 levels for Earth, of which perhaps 10–14 are
+  stored (level 10 ≈ 9.8 km, level 14 ≈ 0.6 km on Earth),
   stored. `planet.radius`'s `max` is capped by the band 0 bench test.
 - **Snapshot:** sparse nodes plus particles. A `FORMAT` change, and old
   saves are dropped (owner, 2026-12-11).
@@ -584,6 +585,7 @@ Each step's "done" includes:
 
 1. **Shell counts:** about 24 rock layers per column, 4 ocean and 4 air?
    *Default:* yes, as knobs, merged where uniform.
-2. **Stored depth:** about 10–14 levels (~10–20 km finest stored nodes on
+2. **Stored depth:** about 10–14 levels (finest stored nodes from ~10 km at level 10
+   to ~0.6 km at level 14 on
    Earth), with the rest viewed? *Default:* yes, tuned in 0d against the
    baseline and frame bench.

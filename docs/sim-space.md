@@ -402,6 +402,26 @@ written `namespace:name`:
   true`, a short reviewed list of the inputs actions may change). Hooks
   are registered under the mod's namespace, so the order and the source
   of every effect are known.
+- **The permission model is policy, held in data** (owner, 2026-12-11:
+  "I can see wanting to open it later"). Today's default is strict, but
+  nothing else depends on how strict it is:
+  - Every write a mod makes goes through one Rust gate (the Luau field
+    and row API). Callers never check permissions themselves, so
+    changing the policy changes one function's inputs, not the code
+    around it.
+  - Policy lives in TOML: `mod_writable` is a per-field flag in the field
+    declarations (data, even for Rust fields), and `core:mods.write_policy`
+    is a knob: `own` (only the mod's own namespace), `declared` (own,
+    plus fields marked `mod_writable`; the default), or `open` (any
+    field). A mod can also *grant* write access to its own fields for
+    other mods (`grant = ["othermod"]`).
+  - What stays fixed under any policy: writes go through the stock and
+    rate API, so conservation and determinism hold. Every write is logged
+    by namespace (who changed what, at which tick), and the log is in
+    saves and replays. The checker lists every cross-namespace write a
+    mod set makes.
+  - Opening the policy later is therefore a knob change and a review of
+    the `mod_writable` flags. There is no engine change.
 - **Hot paths use numbers, saves use names:** at load, namespaced ids are
   interned into compact numeric handles in a deterministic order (sorted
   by `ns:name`), so the same mod set gives the same handles. Snapshots,
