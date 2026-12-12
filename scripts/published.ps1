@@ -78,6 +78,12 @@ if ($Publish) {
     $fast = Join-Path $repo 'target/fast'
     $files = @('app.exe', 'bevy_dylib.dll', 'planetsim-check.exe')
     foreach ($f in $files) { Copy-Item (Join-Path $fast $f) $dest -Force }
+    # app.exe imports bevy_dylib under its hashed name (bevy_dylib-<16 hex>.dll,
+    # as cargo leaves it in the build dir's deps/); give the copy that name too,
+    # or the app exits with STATUS_DLL_NOT_FOUND (0xC0000135).
+    $appText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $dest 'app.exe')))
+    $hashed = [regex]::Matches($appText, 'bevy_dylib-[0-9a-f]{16}\.dll') | ForEach-Object Value | Sort-Object -Unique
+    foreach ($h in $hashed) { Copy-Item (Join-Path $dest 'bevy_dylib.dll') (Join-Path $dest $h) -Force; $files += $h }
     $ex = Join-Path $dest 'examples'
     New-Item -ItemType Directory -Force $ex | Out-Null
     $examples = Get-ChildItem (Join-Path $fast 'examples') -Filter *.exe | Where-Object { $_.BaseName -notmatch '-[0-9a-f]{16}$' }
