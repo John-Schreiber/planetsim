@@ -1,0 +1,71 @@
+# The mod permission policy (docs/sim-space.md §4, "Namespaced ids";
+# docs/data-schemas.md, "Permissions").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet.
+#
+# Policy is data, so opening it later is an edit here and a review of the
+# `writable` flags, not an engine change. Every write a mod makes goes
+# through one Rust gate, which reads this file. Mods can't patch this
+# file: it is the player's (a PLANETSIM_DATA override or a settings
+# file), never a mod's.
+#
+#   write_policy   which writes the gate allows across namespaces:
+#                    "own"       a mod writes only its own ids;
+#                    "declared"  own, plus public ids flagged writable,
+#                                plus ids granted to it (default);
+#                    "open"      any public id.
+#                  No policy ever opens a private id to another mod;
+#                  only that id's own `grant` does.
+#   patch_policy   the same three values, for [[patch]] on rows of other
+#                  namespaces. "declared" allows patches of rows whose
+#                  table or row is writable.
+#   log_writes     log every cross-namespace write (always on in saves and
+#                  replays; this only sets whether the events log shows
+#                  them).
+#   reserved       namespaces no mod may take.
+#
+# [tables] — per core table: whether its rows are writable (patchable) by
+#   mods under "declared". A row may override its table with its own
+#   `writable`. Unlisted core tables are not writable.
+
+format = 1
+write_policy = "declared"
+patch_policy = "declared"
+log_writes = false
+reserved = ["core", "game", "planetsim", "mod", "mods", "std", "rules", "data", "user"]
+
+[tables]
+# Content tables mods are expected to rebalance and extend.
+traits = true
+capabilities = true
+milestones = true
+biospheres = true
+materials = true
+patterns = true
+marks = true
+realms = true
+tiers = true
+roles = true
+looks = true
+coasts = true
+karst = true
+weather = true
+bodies = true
+habitus = true
+adjectives = true
+epithets = true
+roots = true
+palette = true
+menus = true
+controls = true
+knobs = true           # default values and ranges, not which knobs exist
+schedule = true        # cadences of existing processes
+refinement = true
+bands = true
+shells = true
+# Not writable: theme and layout are the player's, fields' Rust
+# declarations are code, and this file is policy.
+theme = false
+layout = false
+fields = false
+mod_policy = false

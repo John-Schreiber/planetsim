@@ -1,0 +1,114 @@
+# Stored refinement: where the sim's tree is finer than its base level, and
+# how deep (docs/sim-space.md §2 and §8; docs/data-schemas.md,
+# "refinement.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet; for 0c/0d.
+# This file replaces sim-space §8's `refine.toml` and owns the stored
+# depth: `space.toml` has no `max_stored_level` of its own, so the depth
+# has one source.
+#
+# The criteria are data; the signals are Rust (computed per leaf per step,
+# registered by id). A criterion naming a signal the sim doesn't register
+# fails at load ("needs Rust"). If criteria start needing conditions, they
+# become a Luau rule over these signals, not more keys here.
+#
+# Levels on Earth (R = 6,371 km; a face edge is π/2 × R ≈ 10,000 km):
+#   level 6 ≈ 156 km, 8 ≈ 39 km, 9 ≈ 20 km, 10 ≈ 9.8 km, 11 ≈ 4.9 km,
+#   12 ≈ 2.4 km, 13 ≈ 1.2 km, 14 ≈ 0.6 km.
+# On other worlds the same levels scale with the radius.
+#
+#   min_level    the base level every leaf reaches.
+#   max_level    the stored depth (owner, replan: 10–14).
+#   budget       most leaves stored; criteria are relaxed by priority when
+#                over it (the replan's 100–200k).
+#   step_every   ticks between refine/coarsen passes (a schedule entry
+#                would be a second copy, so it lives here).
+#
+# Every signal below is new in 0c (registered beside the module that
+# computes it): relief and discharge (routing), coast_distance (coast),
+# boundary_distance (tectonics), mark_count (marks), biomass_gradient
+# (life).
+#
+# [[criterion]]
+#   id             bare id (for logs and the checker).
+#   signal         a signal the sim registers ("core:relief"; bare resolves
+#                  to this file's namespace).
+#   refine_above / refine_below   threshold that splits a leaf.
+#   coarsen_below / coarsen_above hysteresis, so leaves don't flicker.
+#   max_level      deepest this criterion refines to (<= the file's).
+#   priority       higher keeps its leaves first when over budget.
+
+format = 1
+min_level = 6           # ~156 km on Earth; TUNE
+max_level = 13          # ~1.2 km on Earth: band0-spec's finest leaf (~1 km); TUNE
+budget = 150000         # replan: 100–200k leaves; TUNE
+step_every = 8          # TUNE
+
+# Relief inside the leaf: mountains and canyons get finer leaves.
+# Earth: local relief over ~1 km exceeds ~500 m in about a tenth of the
+# land (mountain definitions, e.g. Kapos et al. 2000 use 300 m within
+# 7 km). TUNE.
+[[criterion]]
+id = "relief"
+signal = "relief"           # m of height range inside the leaf
+refine_above = 600.0
+coarsen_below = 250.0
+max_level = 13
+priority = 3
+
+# Coasts: leaves near the shore line, in leaves.
+[[criterion]]
+id = "coast"
+signal = "coast_distance"   # leaves to the nearest shore leaf
+refine_below = 2.0
+coarsen_above = 4.0
+max_level = 13
+priority = 4
+
+# Big rivers: discharge above a mid-size river. Earth: the 100th largest
+# river carries ~1,000 m³/s. TUNE.
+[[criterion]]
+id = "rivers"
+signal = "discharge"        # m³/s through the leaf
+refine_above = 1000.0
+coarsen_below = 400.0
+max_level = 12
+priority = 2
+
+# Plate boundaries: active margins refine for faults and arcs.
+[[criterion]]
+id = "plate_boundary"
+signal = "boundary_distance" # leaves to the nearest plate boundary
+refine_below = 2.0
+coarsen_above = 4.0
+max_level = 11
+priority = 2
+
+# Glaciers: a valley glacier needs ~1–5 km leaves (band0-spec §3.7).
+# Planned with the cryosphere process; uncomment with its signal.
+# [[criterion]]
+# id = "ice"
+# signal = "ice_m"            # ice thickness, m
+# refine_above = 50.0
+# coarsen_below = 10.0
+# max_level = 12
+# priority = 1
+
+# Marks: a leaf holding a mark of band 3 or finer keeps detail while the
+# mark lives (marks.toml).
+[[criterion]]
+id = "marks"
+signal = "mark_count"
+refine_above = 0.5
+coarsen_below = 0.5
+max_level = 12
+priority = 1
+
+# Life: steep gradients in producer biomass (forest edges, reefs). TUNE.
+[[criterion]]
+id = "life_edges"
+signal = "biomass_gradient" # relative change to neighbours, 0–1
+refine_above = 0.5
+coarsen_below = 0.2
+max_level = 11
+priority = 0

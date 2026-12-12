@@ -1,0 +1,96 @@
+# Trophic tiers: the levels of each realm's pyramid
+# (docs/growth-directions.md §1h; docs/data-schemas.md, "tiers.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet; for layer 4.
+#
+# An order sits in exactly one tier, chosen once at its birth by the first
+# tier (in `rank` order, highest first) whose `match` it meets. Energy
+# moving up one level is the knob `core:life.trophic_efficiency` (Earth
+# ~10 %: Lindeman 1942; Pauly & Christensen 1995), times the tier's
+# `efficiency_scale`, so the knob stays the one source of the number.
+#
+# [[tier]]
+#   id                bare id.
+#   label             UI text.
+#   level             trophic level: 1 producers, 2 grazers, 3 predators,
+#                     4 apex. 0 marks a side tier fed from every level
+#                     (decomposers, parasites).
+#   rank              match order, highest first, so specific tiers (apex)
+#                     win over general ones (predator).
+#   match             { energy_any = [...], traits_any = [...],
+#                     traits_all = [...], traits_none = [...],
+#                     size_above_log10_kg = x }. Energy ids are Rust's
+#                     energy vocabulary: "photo", "chemo", "hetero".
+#   efficiency_scale  multiplies the trophic efficiency into this tier
+#                     (default 1).
+#   feeds_on          side tiers: the share of each level's turnover it
+#                     takes, 0–1.
+#   opens_after       the tier below must hold this share of its potential
+#                     biomass before this tier gains orders (bottom-up
+#                     order of appearance, growth §1h).
+#   slots_base        orders the tier holds in a realm of variety 1; slots
+#                     scale with the energy reaching the tier and the
+#                     realm's variety.
+#   visibility, writable, grant   as for every row.
+
+format = 1
+
+[[tier]]
+id = "producer"
+label = "producers"
+level = 1
+rank = 10
+match = { energy_any = ["photo", "chemo"] }
+opens_after = 0.0
+slots_base = 12          # TUNE
+
+[[tier]]
+id = "grazer"
+label = "grazers and filter feeders"
+level = 2
+rank = 20
+match = { energy_any = ["hetero"], traits_none = ["predation", "scavenging", "parasitism", "lignin_decay"] }
+opens_after = 0.3        # TUNE
+slots_base = 6
+
+[[tier]]
+id = "predator"
+label = "predators"
+level = 3
+rank = 30
+match = { energy_any = ["hetero"], traits_any = ["predation"] }
+opens_after = 0.3
+slots_base = 4
+
+# Apex: predators big enough that nothing hunts them. Earth's apex
+# predators are mostly > 10 kg. TUNE.
+[[tier]]
+id = "apex"
+label = "apex predators"
+level = 4
+rank = 40
+match = { energy_any = ["hetero"], traits_all = ["predation"], size_above_log10_kg = 1.0 }
+opens_after = 0.3
+slots_base = 2
+
+# Decomposers recycle 80–90 % of terrestrial net primary production on
+# Earth; most of it goes through them rather than through grazers.
+[[tier]]
+id = "decomposer"
+label = "decomposers"
+level = 0
+rank = 50
+match = { energy_any = ["hetero"], traits_any = ["lignin_decay", "scavenging"] }
+feeds_on = 0.5           # TUNE
+opens_after = 0.1
+slots_base = 4
+
+[[tier]]
+id = "parasite"
+label = "parasites"
+level = 0
+rank = 60
+match = { energy_any = ["hetero"], traits_any = ["parasitism"] }
+feeds_on = 0.05          # TUNE
+opens_after = 0.3
+slots_base = 3

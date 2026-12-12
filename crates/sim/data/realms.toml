@@ -1,0 +1,161 @@
+# Realms: the habitat spaces life is organized in, each with its own
+# trophic pyramid (docs/growth-directions.md §1h; docs/data-schemas.md,
+# "realms.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet; for layer 4 (and
+# layer 1 placeholders). Realms replace the two-valued `Habitat` (sea,
+# land) when orders replace lineages.
+#
+# A leaf belongs to every realm whose bounds it meets (a coast leaf is in
+# the shore and the sunlit sea). Bounds are AND-ed ranges over fields, so
+# Rust evaluates them per leaf without Luau. A realm whose bounds need
+# more than ranges names a Luau rule instead (`bounds_rule`), evaluated per
+# era over region summaries.
+#
+# [[realm]]
+#   id            bare id.
+#   label, doc    UI text.
+#   bounds        list of { field = "<id>", above = x, below = y }
+#                 (either or both), all of which must hold. The id is a
+#                 field or a refinement signal (refinement.toml); both
+#                 are registered by id, so the checker can resolve it.
+#   bounds_rule   instead of `bounds`: a Luau hook id returning the realm's
+#                 leaves per era.
+#   open_at_start true if a new world starts with it open (most start with
+#                 vents and the sunlit sea).
+#   opened_by     what opens it to an order: { traits_any = [...],
+#                 traits_all = [...], capabilities_all = [...] } (ids in
+#                 traits.toml and capabilities.toml). An order may enter a
+#                 realm when it meets this; the first order to do so
+#                 opens it (a milestone, `milestone`).
+#   milestone     milestone id reached when the realm opens (optional).
+#   tiers         the tiers of its pyramid (tiers.toml), bottom up.
+#   varied_by     fields whose spread within the realm sets its variety,
+#                 and so its slots per tier (growth §1h, "Slots per tier").
+#   visibility, writable, grant   as for every row: public by default.
+
+format = 1
+
+# Fields named here that don't exist yet (hydrothermal_flux,
+# elevation_above_sea, ice_m) are new; the checker reports them as "needs
+# Rust" until 0c declares them.
+
+[[realm]]
+id = "vents"
+label = "vents and deep seabed"
+doc = "Hot springs on the sea floor: chemical energy, no light."
+bounds = [{ field = "water_depth", above = 200.0 }, { field = "hydrothermal_flux", above = 0.1 }]
+open_at_start = true
+opened_by = {}
+tiers = ["producer", "grazer", "predator", "decomposer", "parasite"]
+varied_by = ["water_temperature"]
+
+# The photic zone: Earth's euphotic depth (1 % of surface light) is up to
+# ~200 m in clear water.
+[[realm]]
+id = "sunlit_sea"
+label = "sunlit sea"
+doc = "The lit upper sea."
+bounds = [{ field = "water_depth", above = 0.0 }]
+open_at_start = true
+opened_by = {}
+tiers = ["producer", "grazer", "predator", "apex", "decomposer", "parasite"]
+varied_by = ["water_temperature", "salinity", "suspended_sediment"]
+
+[[realm]]
+id = "deep_sea"
+label = "deep sea"
+doc = "Below the light: lives on what sinks."
+bounds = [{ field = "water_depth", above = 200.0 }]
+open_at_start = false
+opened_by = { traits_any = ["deep_diving", "bioluminescence", "eyes"] }
+tiers = ["grazer", "predator", "apex", "decomposer", "parasite"]
+varied_by = ["water_temperature"]
+
+# The intertidal and supratidal strip (band0-spec §1.2).
+[[realm]]
+id = "shore"
+label = "shore"
+doc = "Between the tides: wet and dry by turns."
+bounds = [{ field = "coast_distance", below = 1.0 }]
+open_at_start = false
+opened_by = { traits_any = ["desiccation", "hard_parts", "lichen"] }
+tiers = ["producer", "grazer", "predator", "decomposer", "parasite"]
+varied_by = ["tide_range", "wave_energy", "salinity"]
+
+[[realm]]
+id = "fresh_water"
+label = "fresh water"
+doc = "Lakes and rivers."
+bounds = [{ field = "lake_level", above = 0.0 }, { field = "salinity", below = 5.0 }]
+open_at_start = false
+opened_by = { traits_any = ["desiccation", "endospores"] }
+tiers = ["producer", "grazer", "predator", "apex", "decomposer", "parasite"]
+varied_by = ["temperature", "discharge"]
+
+# Land below ~1,500 m (TUNE). Land needs desiccation tolerance, and a
+# frame to stand on for anything big (growth §1h).
+[[realm]]
+id = "lowland"
+label = "lowland"
+doc = "Dry land near sea level."
+bounds = [{ field = "water_depth", below = 0.0 }, { field = "elevation_above_sea", below = 1500.0 }]
+open_at_start = false
+opened_by = { traits_all = ["desiccation"] }
+milestone = "land"
+tiers = ["producer", "grazer", "predator", "apex", "decomposer", "parasite"]
+varied_by = ["temperature", "precipitation", "soil_fertility"]
+
+[[realm]]
+id = "upland"
+label = "upland"
+doc = "High ground: thin air, cold, steep."
+bounds = [{ field = "water_depth", below = 0.0 }, { field = "elevation_above_sea", above = 1500.0 }]
+open_at_start = false
+opened_by = { traits_all = ["desiccation"], traits_any = ["antifreeze", "insulation", "lichen"] }
+tiers = ["producer", "grazer", "predator", "apex", "decomposer", "parasite"]
+varied_by = ["temperature", "precipitation"]
+
+# Ice and snow fields; Earth's cryoconite and snow-algae communities.
+[[realm]]
+id = "ice"
+label = "ice"
+doc = "On and in glaciers, sea ice and snow."
+bounds = [{ field = "ice_m", above = 1.0 }]
+open_at_start = false
+opened_by = { traits_any = ["antifreeze"] }
+tiers = ["producer", "grazer", "decomposer"]
+varied_by = ["temperature"]
+
+# Hypersaline water above ~50 g/kg (seawater is ~35).
+[[realm]]
+id = "brine"
+label = "brine"
+doc = "Salt lakes, lagoons and sabkhas."
+bounds = [{ field = "salinity", above = 50.0 }]
+open_at_start = false
+opened_by = { traits_any = ["reflective", "endospores"] }
+tiers = ["producer", "grazer", "decomposer"]
+varied_by = ["salinity", "temperature"]
+
+[[realm]]
+id = "air"
+label = "air"
+doc = "Flyers over any ground or sea."
+bounds = []
+open_at_start = false
+opened_by = { traits_any = ["flight", "gliding"] }
+milestone = "flight"
+tiers = ["grazer", "predator", "apex", "parasite"]
+varied_by = ["wind", "temperature"]
+
+# Earth's deep biosphere reaches kilometres down in rock pores.
+[[realm]]
+id = "subsurface"
+label = "subsurface"
+doc = "Pores and caves in rock: chemical energy, slow lives."
+bounds = [{ field = "regolith_m", above = 0.0 }]
+open_at_start = false
+opened_by = { traits_any = ["rock_dissolving", "burrowing", "endospores"] }
+tiers = ["producer", "grazer", "decomposer"]
+varied_by = ["temperature", "karst"]

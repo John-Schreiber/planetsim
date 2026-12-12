@@ -1,0 +1,149 @@
+# Material patterns: recipes for the tiling textures baked once per
+# pattern at load (docs/band0-spec.md §4.5 and §5; docs/data-schemas.md,
+# "patterns.toml").
+#
+# DRAFT (2026-12-11, branch data-schemas): not read yet.
+#
+# The generators are Rust (with WGSL twins, generated constants); a row
+# here picks a generator and its parameters. A mod adds a pattern from an
+# existing generator without Rust; a new generator is "needs Rust".
+# Colour is not here: it is a tint from the material (materials.toml).
+#
+# [[pattern]]
+#   id          bare id; materials name it.
+#   generator   Rust vocabulary: "ropes", "polygons", "clints", "flutes",
+#               "ripples", "clinker", "bubbly", "grain", "boulders",
+#               "terraces", "fibrous", "drifts", "papillae", "pustules",
+#               "blocks".
+#   scale_m     the pattern's main wavelength, m.
+#   contrast    height and albedo variation, 0–1.
+#   params      generator-specific numbers (the generator's schema; the
+#               checker lists it per generator).
+
+format = 1
+
+# Pāhoehoe ropes 3–10 cm across, curved downflow (scene 1.1).
+[[pattern]]
+id = "ropes"
+generator = "ropes"
+scale_m = 0.06
+contrast = 0.5
+params = { curvature = 0.6 }
+
+# Cooling cracks 1–3 cm wide in a 0.2–0.5 m polygon net.
+[[pattern]]
+id = "cooling_polygons"
+generator = "polygons"
+scale_m = 0.35
+contrast = 0.4
+params = { crack_width_m = 0.02 }
+
+# ʻAʻā clinker 5–50 cm.
+[[pattern]]
+id = "clinker"
+generator = "clinker"
+scale_m = 0.2
+contrast = 0.8
+
+# Clints 1–3 m cut by grikes 0.2–0.5 m wide, two joint sets (scene 1.5).
+[[pattern]]
+id = "clints"
+generator = "clints"
+scale_m = 2.0
+contrast = 0.7
+params = { grike_width_m = 0.3, set_angle_deg = 70.0 }
+
+# Rillenkarren 1–3 cm wide.
+[[pattern]]
+id = "flutes"
+generator = "flutes"
+scale_m = 0.02
+contrast = 0.4
+
+# Ripple marks 5–10 cm wavelength.
+[[pattern]]
+id = "ripples"
+generator = "ripples"
+scale_m = 0.08
+contrast = 0.3
+
+# Desiccation polygons 10–50 cm, edges curled.
+[[pattern]]
+id = "desiccation_polygons"
+generator = "polygons"
+scale_m = 0.3
+contrast = 0.5
+params = { crack_width_m = 0.01, curl = 0.5 }
+
+[[pattern]]
+id = "bubbly_crust"
+generator = "bubbly"
+scale_m = 0.05
+contrast = 0.3
+
+# Generic grain for loose material; scale set per material by grain size
+# at bake time (clay < sand < grit < scree).
+[[pattern]]
+id = "grain"
+generator = "grain"
+scale_m = 0.005
+contrast = 0.3
+
+[[pattern]]
+id = "gravel"
+generator = "grain"
+scale_m = 0.03
+contrast = 0.5
+
+[[pattern]]
+id = "boulders"
+generator = "boulders"
+scale_m = 0.6
+contrast = 0.7
+
+[[pattern]]
+id = "terraces"
+generator = "terraces"
+scale_m = 0.3
+contrast = 0.5
+
+[[pattern]]
+id = "fibrous"
+generator = "fibrous"
+scale_m = 0.02
+contrast = 0.3
+
+[[pattern]]
+id = "snow_drift"
+generator = "drifts"
+scale_m = 0.5
+contrast = 0.15
+
+# Hexagonal papillae of a decomposer cushion.
+[[pattern]]
+id = "papillae"
+generator = "papillae"
+scale_m = 0.01
+contrast = 0.4
+
+# Gas blisters 1–3 cm on mats.
+[[pattern]]
+id = "pustular"
+generator = "pustules"
+scale_m = 0.02
+contrast = 0.4
+
+# Alligator char: small blocks on burnt stems and logs.
+[[pattern]]
+id = "char_blocks"
+generator = "blocks"
+scale_m = 0.03
+contrast = 0.6
+
+# Bedded rock for the sedimentary rows of rocks.toml (migration).
+[[pattern]]
+id = "bedded"
+generator = "terraces"
+scale_m = 0.4
+contrast = 0.3
+params = { horizontal = 1.0 }

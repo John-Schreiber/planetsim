@@ -1,0 +1,89 @@
+# Fields declared in data, and the visibility and write flags of fields
+# declared in Rust (docs/data-schemas.md, "fields.toml"; docs/sim-space.md §4).
+#
+# DRAFT (2026-12-11, branch data-schemas): not read by any code yet. The
+# build session wires it through the data loader. Values marked TUNE need
+# tuning against a running world.
+#
+# A field is Rust if any Rust code must read it to mean anything; it is a
+# data field if only Luau rules (and look bindings, looks.toml) use it. A
+# data field that later needs Rust becomes a Rust field with the same id,
+# and saves keep loading because snapshots key fields by id.
+#
+# Bare ids in this file resolve to its namespace (`core` here, the mod's id
+# in a mod), so `soil_organic` here is `core:soil_organic`.
+#
+# [[field]] — a data field.
+#   id          bare name, [a-z][a-z0-9_]*.
+#   label, doc  what the UI shows.
+#   unit        unit string, parsed at load (the knob unit parser); "1" for
+#               a pure number.
+#   kind        "stock" (a total per leaf: split by area, summed on merge)
+#               or "intensive" (per area or per mass: interpolated on split,
+#               area-weighted mean on merge). Per-area quantities such as
+#               kg/m² are intensive; sim-space keeps ∫ v dA exactly.
+#   default     starting value on every leaf, in `unit`.
+#   min, max    optional clamp, applied after every write and process.
+#   saved       in snapshots (default true).
+#   process     optional built-in per-tick process, from a fixed Rust set:
+#                 { decay = { half_life_yr = x } }        exponential decay
+#                 { diffuse = { length_m = l, time_yr = t } }  spreads l in t
+#                 { relax = { to = v, time_yr = t } }     toward a value
+#               More than one may be given; they run in that order.
+#   visibility  "public" or "private". Core default: public. Mod default:
+#               private (only the mod's own rules see it).
+#   writable    public fields only: other namespaces may write it, if the
+#               write policy (mod_policy.toml) allows. Default false.
+#   grant       mod ids that may see (and, if writable, write) a private
+#               field, or write a public non-writable one.
+#   layer       optional map layer: { ramp = "<ramp id in palette.toml>" }.
+#
+# [[rust_field]] — flags for a field declared in Rust (FieldDecl). Only
+#   exceptions are listed: a core Rust field is public and not writable
+#   unless a row here says otherwise. The checker fails on an id that no
+#   Rust declaration has, so this list can't drift from the code.
+#   id, visibility, writable, grant   as above.
+
+format = 1
+
+# --- Data fields -----------------------------------------------------------
+
+# Char and peat in the soil (band0-spec §3.1, decision 20). Luau adds char
+# on fire events; band 0 shows it through `core:char_darkening` in
+# looks.toml. Becomes a Rust field of the same id if the carbon cycle needs
+# it.
+[[field]]
+id = "soil_organic"
+label = "soil organic matter"
+doc = "Char and peat in the top of the soil, kg of carbon per m²."
+unit = "kg/m^2"
+kind = "intensive"
+default = 0.0          # a new world has no life, so no soil carbon
+min = 0.0
+max = 200.0            # deep peat: ~1 m of peat at ~0.1 t C/m³ is ~100 kg/m²; TUNE
+# Black carbon's mean residence time in soils is centuries to millennia
+# (Singh et al. 2012, meta-analysis: ~90–1600 yr). One half-life of 500 yr
+# sits inside that. TUNE.
+process = { decay = { half_life_yr = 500.0 } }
+writable = true        # fire and soil mods may add to it
+layer = { ramp = "soil" }
+
+# Sea-surface salinity, a placeholder until M1 makes it a Rust field with
+# the same id (band0-spec §3.1, decision 20). Written per era by the core
+# rules from evaporation and closed basins; read by the mat-shore look.
+[[field]]
+id = "salinity"
+label = "salinity"
+doc = "Salt in surface water, g per kg. Placeholder written by the rules until the ocean model carries it."
+unit = "g/kg"
+kind = "intensive"
+default = 0.0          # the rules set sea leaves to 35 g/kg at world creation
+min = 0.0
+max = 350.0            # halite saturation is ~360 g/kg (Dead Sea ~340)
+# No process: the rules recompute it per era.
+
+# --- Flags for Rust fields --------------------------------------------------
+
+# None yet. Candidates for `writable = true` (the "short reviewed list" of
+# inputs mods and actions may change, sim-space §4) are listed in
+# docs/data-schemas.md, decision 9, for the owner to pick.
