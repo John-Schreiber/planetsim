@@ -14,7 +14,8 @@
 //! - [`particles`]: the crust particle store and its binning;
 //! - [`schedule`]: the staggered scheduler (`schedule.toml`);
 //! - [`refine`]: stored-refinement criteria (`refinement.toml`);
-//! - [`config`]: `space.toml` and `shells.toml`.
+//! - [`config`]: `space.toml` and `shells.toml`;
+//! - [`isotropy`]: the routing-direction measurement that picks the jitter.
 //!
 //! It knows no physics and never depends on `sim`. Everything is
 //! deterministic: `DetMath` for transcendental functions, index-ordered
@@ -26,6 +27,7 @@ pub mod columns;
 pub mod config;
 pub mod cube;
 pub mod fields;
+pub mod isotropy;
 pub mod key;
 pub mod particles;
 pub mod refine;
