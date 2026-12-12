@@ -1213,6 +1213,7 @@ impl Tectonics {
                     };
                     let rest = to_rest(&rot[plate as usize], x);
                     self.inserted += 1;
+                    self.crust_events.push((true, i as u32, plate));
                     self.particles.insert(NewParticle {
                         plate,
                         rest,
@@ -1386,6 +1387,7 @@ impl Tectonics {
         }
         let (a, b) = (self.plate[i] as usize, self.particles.plates()[k] as usize);
         let area = self.particles.areas()[k];
+        self.crust_events.push((false, i as u32, b as u16));
         if self.particles.crust(k) == CrustType::Continental {
             let vol = p.collision_thickening * self.particles.attr(h.tectonic)[k] * area;
             self.pending_m[i] += vol / space.area(i);

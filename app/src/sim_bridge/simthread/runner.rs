@@ -47,6 +47,8 @@ pub(crate) fn run_sim(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<
 
 struct SimLoopState {
     world: World,
+    /// Changes of the ticks since the last frame (`World::changes`).
+    changes: Vec<sim::changes::Change>,
     rules: rules::Rules,
     notices: Vec<(u64, String)>,
     notice_id: u64,
@@ -354,6 +356,7 @@ impl SimLoopState {
         fparams: &sim_lore::forecast::ForecastParams,
         mailbox: &SimMailbox,
     ) -> Frame {
+        let changes = std::mem::take(&mut self.changes);
         let world = &self.world;
         // The ground under every land cell, once: the Terrain colour
         // and the shader's ground words both read it.
@@ -422,6 +425,9 @@ impl SimLoopState {
             level: world.space.finest_level() as u32,
             space_seed: world.space.seed(),
             notices: self.notices.clone(),
+            plate_rotations: world.plate_rotations(),
+            changes,
+            life_regions: std::sync::Arc::new(world.life.snapshot()),
         };
         mailbox.set_carrying(self.carrying.as_ref().map(|(_, name)| name.clone()));
         if let Some(p) = self.inspecting {
@@ -496,6 +502,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let pace_target = life_pace(&world, &rules);
     let history = vec![world.probe()];
     let mut s = SimLoopState {
+        changes: Vec::new(),
         world,
         rules,
         notices: Vec::new(),
@@ -611,6 +618,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             thread::sleep(Duration::from_millis(15));
         } else if target_myr_s.is_infinite() {
             s.world.tick();
+            s.changes.append(&mut s.world.changes);
             rate_steps += 1;
             steps_since_frame += 1;
         } else {
@@ -619,6 +627,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             due = (due + target_myr_s * 1e6 / dt * elapsed).min(4.0);
             if due >= 1.0 {
                 s.world.tick();
+                s.changes.append(&mut s.world.changes);
                 due -= 1.0;
                 rate_steps += 1;
                 steps_since_frame += 1;

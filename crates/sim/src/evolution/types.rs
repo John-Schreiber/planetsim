@@ -502,6 +502,47 @@ impl Energy {
     }
 }
 
+/// Life per region and lineage, for readers (the app's `LineageOrders`,
+/// layer 1). Look words come from `sim-lore`'s habitus by lineage index.
+#[derive(Clone, Debug, Default)]
+pub struct LifeSnapshot {
+    /// Per region (index = region), its stable key and the lineages living
+    /// there with their density.
+    pub regions: Vec<RegionLife>,
+    /// Every living lineage.
+    pub lineages: Vec<LineageStats>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RegionLife {
+    /// Morton key bits of the region's cube node (fixed: regions are a
+    /// fixed level).
+    pub key: u64,
+    /// (lineage index, density in capacity units: the share of the region's
+    /// carrying capacity, as `Lineage::pop`).
+    pub lineages: Vec<(u32, f32)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LineageStats {
+    pub lineage: u32,
+    /// Order taxon id (stable across ticks).
+    pub order: u32,
+    /// Trait indices (bits of `Lineage::innov`, rows of the traits table).
+    pub traits: Vec<u16>,
+    pub energy: Energy,
+    pub habitat: Habitat,
+    /// Body-form axes.
+    pub form: [f64; 4],
+    /// Typical adult body mass, log10 kg.
+    pub log_mass_kg: f64,
+    pub pigment: f64,
+    /// Thermal optimum, °C, and tolerance, K.
+    pub t_opt_c: f64,
+    pub t_tol_k: f64,
+    pub water_need: f64,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Lineage {
     /// Node in the tree of life.

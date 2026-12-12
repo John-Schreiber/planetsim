@@ -153,6 +153,7 @@ impl World {
             steps: 0,
             schedule: crate::schedule::new_scheduler(),
             life_dust_kg_m2: 0.0,
+            changes: Vec::new(),
             runoff: vec![0.0; n],
             lake_evaporation: vec![0.0; n],
             erosive_floor: vec![0.0; n],

@@ -433,6 +433,10 @@ pub struct Tectonics {
     /// particles merged, so far (diagnostics).
     pub hidden_folded: u64,
     pub merged: u64,
+    /// This tick's particle births (`true`) and deaths at leaves, with the
+    /// plate: the change list's `crust_insert` / `crust_remove`. Not saved.
+    #[serde(skip)]
+    pub crust_events: Vec<(bool, u32, u16)>,
     /// Leaf values as the last gather left them: what the world changed
     /// since is the difference, scattered onto the particles.
     gathered: Gathered,
@@ -545,6 +549,7 @@ impl Tectonics {
     ) {
         self.ensure_hood(space, radius_m);
         self.ticks += 1;
+        self.crust_events.clear();
         // Tectonic thickness gains the uplift since the last tick (the same
         // rule as `World::step_crust_airy`, without surface loads).
         let mut clock = std::time::Instant::now();

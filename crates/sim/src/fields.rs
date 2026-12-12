@@ -170,3 +170,31 @@ pub fn all() -> Vec<FieldDecl> {
     let fs = new_set(0);
     fs.decls().map(|(_, d)| d.clone()).chain(derived()).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::World;
+
+    #[test]
+    fn every_declared_field_has_a_reader_and_ids_are_unique() {
+        let w = World::new(3, 1, crate::Params::default());
+        let decls = all();
+        let mut ids: Vec<String> = decls.iter().map(|d| d.id.to_string()).collect();
+        for d in &decls {
+            let v = w.field(&d.id.to_string()).unwrap_or_else(|| panic!("no reader for {}", d.id));
+            assert_eq!(v.len(), w.space.len(), "{}", d.id);
+        }
+        assert!(w.field("core:no_such_field").is_none());
+        ids.sort();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "a field id is declared twice");
+        // Presentation kinds: crust-carried fields ride the plates, ids are discrete.
+        let kind = |id: &str| decls.iter().find(|d| d.id.to_string() == id).map(|d| d.present);
+        assert_eq!(kind("core:elevation"), Some(Present::Plate));
+        assert_eq!(kind("core:plate"), Some(Present::Discrete));
+        assert_eq!(kind("core:temperature"), Some(Present::Linear));
+        assert_eq!(kind("core:wind.east"), Some(Present::Vector));
+    }
+}

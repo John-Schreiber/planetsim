@@ -201,6 +201,19 @@ pub(crate) struct Frame {
     pub(crate) space_seed: u64,
     /// Messages for the player (saves, loads, errors), newest last, with ids.
     pub(crate) notices: Vec<(u64, String)>,
+    /// Every plate's rotation (plate frame → now) at this frame's tick, so
+    /// the presenter can slerp plate-carried fields (pace spec §8.4).
+    #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
+    pub(crate) plate_rotations: Vec<[[f64; 3]; 3]>,
+    /// The discrete changes of every tick since the previous frame, with
+    /// sim timestamps and ease classes (pace spec §8.3; read by layer 1's
+    /// presenter). A frame the render thread never picks up drops its
+    /// changes.
+    #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
+    pub(crate) changes: Vec<sim::changes::Change>,
+    /// Life per region and lineage (life-roles spec §8.2).
+    #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
+    pub(crate) life_regions: std::sync::Arc<sim::evolution::LifeSnapshot>,
 }
 
 #[derive(Resource)]

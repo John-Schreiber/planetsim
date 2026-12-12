@@ -337,6 +337,82 @@ impl Evolution {
         self.space.locate(p)
     }
 
+    /// A region's stable key: its cube-tree node's Morton key bits (regions
+    /// are a fixed level, so keys never change; life-roles request 1).
+    pub fn region_key(&self, r: usize) -> u64 {
+        self.space.keys()[r].bits()
+    }
+
+    /// The run of `leaves` (a finer space's keys, Morton-sorted) that region
+    /// `r` holds: one contiguous range, by key arithmetic.
+    pub fn region_leaves(&self, r: usize, leaves: &[sim_space::Key]) -> std::ops::Range<usize> {
+        let k = self.space.keys()[r];
+        let lo = leaves.partition_point(|x| x.bits() < k.bits());
+        let hi = leaves.partition_point(|x| x.bits() < k.end());
+        lo..hi
+    }
+
+    /// A lineage's order: the taxon id (stable across ticks) at order rank.
+    pub fn order_of(&self, lineage: usize) -> u32 {
+        self.taxon_at(self.lineages[lineage].genus, Rank::Order)
+    }
+
+    /// Every (region, order) with population, sorted: what
+    /// `order_appear` / `order_vanish` compare across a life step.
+    pub fn order_presence(&self) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        for (l, lin) in self.lineages.iter().enumerate() {
+            if lin.pop.iter().all(|&p| p <= 0.0) {
+                continue;
+            }
+            let order = self.order_of(l);
+            for (r, &p) in lin.pop.iter().enumerate() {
+                if p > 0.0 {
+                    out.push((r as u32, order));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// What readers outside the sim need of life per region and lineage
+    /// (life-roles spec §8 request 2): built on demand from the live
+    /// state, so it can't drift from it.
+    pub fn snapshot(&self) -> LifeSnapshot {
+        let alive: Vec<usize> = (0..self.lineages.len()).filter(|&l| self.lineages[l].pop.iter().any(|&p| p > 0.0)).collect();
+        let mut regions: Vec<RegionLife> =
+            (0..self.space.len()).map(|r| RegionLife { key: self.region_key(r), lineages: Vec::new() }).collect();
+        for &l in &alive {
+            for (r, &p) in self.lineages[l].pop.iter().enumerate() {
+                if p > 0.0 {
+                    regions[r].lineages.push((l as u32, p));
+                }
+            }
+        }
+        let lineages = alive
+            .iter()
+            .map(|&l| {
+                let x = &self.lineages[l];
+                LineageStats {
+                    lineage: l as u32,
+                    order: self.order_of(l),
+                    traits: (0..128u16).filter(|&k| x.innov & (1u128 << k) != 0).collect(),
+                    energy: x.energy,
+                    habitat: x.habitat,
+                    form: x.form,
+                    log_mass_kg: x.size,
+                    pigment: x.pigment,
+                    t_opt_c: x.t_opt,
+                    t_tol_k: x.t_tol,
+                    water_need: x.water_need,
+                }
+            })
+            .collect();
+        LifeSnapshot { regions, lineages }
+    }
+
     /// The region level (cube level of the region view).
     pub fn region_level(&self) -> u8 {
         self.space.finest_level()

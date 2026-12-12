@@ -144,6 +144,7 @@ impl Tectonics {
             holes_filled: 0,
             hidden_folded: 0,
             merged: 0,
+            crust_events: Vec::new(),
             gathered: Default::default(),
             weights: Default::default(),
             pending_m: vec![0.0; n],

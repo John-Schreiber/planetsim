@@ -315,6 +315,10 @@ pub struct World {
     pub schedule: sim_space::Scheduler,
     /// Impact dust (kg/m²) the climate saw that life hasn't yet.
     life_dust_kg_m2: f64,
+    /// The last tick's discrete changes (`crate::changes`); rebuilt every
+    /// tick, not saved. Readers that skip ticks collect them per tick.
+    #[serde(skip)]
+    pub changes: Vec<crate::changes::Change>,
     runoff: Vec<f64>,
     /// Open-water evaporation per cell if it held a lake, m³/yr.
     lake_evaporation: Vec<f64>,
@@ -570,6 +574,83 @@ impl World {
         self.fields.spread_as(ns, field, writes, cadence, self.steps, policy).map_err(|e| format!("{e:?}"))
     }
 
+    /// `order_appear` / `order_vanish` from two sorted (region, order) lists.
+    fn push_order_changes(&mut self, before: &[(u32, u32)], after: &[(u32, u32)], t_yr: f64) {
+        use crate::changes::{Change, Ease};
+        let (mut i, mut j) = (0, 0);
+        while i < before.len() || j < after.len() {
+            let (b, a) = (before.get(i), after.get(j));
+            match (b, a) {
+                (Some(x), Some(y)) if x == y => {
+                    i += 1;
+                    j += 1;
+                }
+                (Some(x), Some(y)) if x < y => {
+                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: x.0, what: x.1 });
+                    i += 1;
+                }
+                (Some(x), None) => {
+                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: x.0, what: x.1 });
+                    i += 1;
+                }
+                (_, Some(y)) => {
+                    self.changes.push(Change { t_yr, class: Ease::OrderAppear, at: y.0, what: y.1 });
+                    j += 1;
+                }
+                (None, None) => break,
+            }
+        }
+    }
+
+    /// Every plate's cumulative rotation (plate frame → now), row-major,
+    /// as of the last tick: the frame ships it so the viewer can slerp
+    /// plate-carried fields between keyframes (pace spec §8 request 4).
+    pub fn plate_rotations(&self) -> Vec<[[f64; 3]; 3]> {
+        self.plates.plates.iter().map(|p| p.rotation).collect()
+    }
+
+    /// Any declared field's values by id (`crate::fields::all`): stored
+    /// fields from the set, derived ones from their module, `None` for an
+    /// unknown id. Vector fields read one component each.
+    pub fn field(&self, id: &str) -> Option<std::borrow::Cow<'_, [f64]>> {
+        use std::borrow::Cow;
+        let id = id.strip_prefix("core:").unwrap_or(id);
+        if let Some(f) = self.fields.find(id) {
+            return Some(Cow::Borrowed(self.fields.raw(f)));
+        }
+        let c = &self.climate;
+        let owned = |v: Vec<f64>| Some(Cow::Owned(v));
+        let n = self.space.len();
+        match id {
+            "temperature" => Some(Cow::Borrowed(&c.temperature_c)),
+            "precipitation" => Some(Cow::Borrowed(&c.precip_m_yr)),
+            "precipitation_phase" => owned(vec![0.0; n]),
+            "runoff" => Some(Cow::Borrowed(&c.runoff_m_yr)),
+            "vegetation" => Some(Cow::Borrowed(&c.vegetation)),
+            "wind.east" => owned(c.wind.iter().map(|w| w[0]).collect()),
+            "wind.north" => owned(c.wind.iter().map(|w| w[1]).collect()),
+            "current.east" => owned(c.current.iter().map(|w| w[0]).collect()),
+            "current.north" => owned(c.current.iter().map(|w| w[1]).collect()),
+            "sst_anomaly" => Some(Cow::Borrowed(&c.sst_anomaly)),
+            "upwelling" => Some(Cow::Borrowed(&c.upwelling_k)),
+            "discharge" => Some(Cow::Borrowed(&self.flow.discharge)),
+            "lake_level" => Some(Cow::Borrowed(&self.flow.filled)),
+            "lake_fraction" => Some(Cow::Borrowed(&self.flow.lake_fraction)),
+            "plate" => owned(self.plates.plate.iter().map(|&p| p as f64).collect()),
+            "continental" => owned(self.plates.continental.iter().map(|&c| c as u8 as f64).collect()),
+            "crust_age" => Some(Cow::Borrowed(&self.plates.age_myr)),
+            "crust_thickness" => Some(Cow::Borrowed(&self.plates.thickness_m)),
+            "boundary" => owned(self.plates.boundary.iter().map(|&b| b as u8 as f64).collect()),
+            "coast" => owned((0..n).map(|i| self.coast.kind.get(i).copied().unwrap_or(0) as f64).collect()),
+            "life_cover" => {
+                let c = self.params.evolution.coupling.clamp(0.0, 1.0);
+                owned(self.life.owner.iter().map(|&r| 1.0 - c + c * self.life.cover[r as usize]).collect())
+            }
+            "latitude" => owned(self.space.samples().iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect()),
+            _ => None,
+        }
+    }
+
     /// The longest interval between two runs of any scheduled Rust
     /// process, years (its cadence × the base tick): the slowest beat.
     pub fn longest_beat_yr(&self) -> f64 {
@@ -613,6 +694,10 @@ impl World {
         let (s_crit, kappa) = self.scaled_surface();
         // The base tick's index: what the scheduler's cadences count.
         let tick = self.steps;
+        self.changes.clear();
+        let t_end = self.time_yr + dt;
+        let sea0 = self.params.sea_level_m;
+        let land_before: Vec<bool> = self.elevation().iter().map(|&h| h > sea0).collect();
         let procs = crate::schedule::Procs::of(&self.schedule);
 
         self.step_crust_airy(dt);
@@ -675,6 +760,7 @@ impl World {
         if opts.tectonics && self.params.tectonics.plate_count > 0 {
             // Plates move every tick; forces, rifts, plumes and the deep
             // water cycle run on the plate clock.
+            let plate_before = self.plates.plate.clone();
             let (elev, load, uplift) = self.fields.values_mut3(H.elevation, H.surface_load, H.uplift);
             self.plates.tick(
                 &self.space,
@@ -686,6 +772,16 @@ impl World {
                 load,
                 uplift,
             );
+            use crate::changes::{Change, Ease};
+            for &(born, leaf, plate) in &self.plates.crust_events {
+                let class = if born { Ease::CrustInsert } else { Ease::CrustRemove };
+                self.changes.push(Change { t_yr: t_end, class, at: leaf, what: plate as u32 });
+            }
+            for (i, (&a, &b)) in plate_before.iter().zip(&self.plates.plate).enumerate() {
+                if a != b {
+                    self.changes.push(Change { t_yr: t_end, class: Ease::PlateRelabel, at: i as u32, what: b as u32 });
+                }
+            }
             if !self.schedule.due(procs.tectonics, tick, &self.space).is_empty() {
                 let tdt = self.schedule.cadence(procs.tectonics) as f64 * dt;
                 self.plates.dynamics_pass(&self.space, &self.params.tectonics, self.params.radius_m, tdt, self.fields.values_mut(H.elevation));
@@ -735,7 +831,10 @@ impl World {
         if !self.schedule.due(procs.life, tick, &self.space).is_empty() {
             let interval_yr = self.schedule.cadence(procs.life) as f64 * dt;
             let dust = std::mem::take(&mut self.life_dust_kg_m2);
+            let before = self.life.order_presence();
             self.evolve(interval_yr, dust);
+            let after = self.life.order_presence();
+            self.push_order_changes(&before, &after, t_end);
         }
         // Coasts are only drawn, never fed back, so they are classified
         // every few ticks (they change slowly), and never when `opts.coast`
@@ -756,6 +855,13 @@ impl World {
         lap(&mut timings.climate);
         self.route();
         lap(&mut timings.routing);
+        let sea1 = self.params.sea_level_m;
+        let elev = self.fields.values(H.elevation);
+        for (i, (&was, &h)) in land_before.iter().zip(elev).enumerate() {
+            if was != (h > sea1) {
+                self.changes.push(crate::changes::Change { t_yr: t_end, class: crate::changes::Ease::CoastFlip, at: i as u32, what: (h > sea1) as u32 });
+            }
+        }
         self.timings = timings;
         self.time_yr += dt;
     }
