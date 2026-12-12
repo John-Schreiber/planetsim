@@ -1,0 +1,175 @@
+# Baseline definitions (replan step 0a): how the baseline run is made, the
+# thresholds the statistics use, and the tolerance rules. Read by
+# `crates/sim/src/baseline` through `cargo ex baseline` (which writes
+# baseline-0.1.toml and baseline-0.1-perf.toml) and `tests/baseline.rs`.
+# Changing a threshold changes what a statistic means: regenerate the
+# fixture with the old sim, or note in the worklog why not.
+
+series = [
+    "life.alive", "life.lineages", "life.ever", "life.biomass", "life.land_biomass",
+    "life.range_mean", "life.range_p50", "life.range_p90", "life.range_max", "life.widespread_share",
+    "climate.temp_mean_c", "climate.co2_ppm", "climate.o2_bar", "climate.ch4_ubar", "climate.ice_fraction",
+    "hypsometry.land_fraction", "hypsometry.high_land_share", "crust.continental_share",
+    "rivers.count", "basins.major_count", "plates.speed_mean_cm_yr", "ocean.age_mean_myr",
+]
+
+# Performance numbers must match or beat today's (kind "max") within this
+# share; machine noise on the owner's box is ~10–20 % between runs.
+perf_rel_tol = 0.25
+
+[run]
+# The default level (compare.rs, profile, bench_world and the frame bench
+# all use 6), and compare.rs's seeds (1 and 2 are also the hash baseline's).
+level = 6
+seeds = [1, 2, 3]
+# 500 Myr: past the 400 Myr at which land life is established (the frame
+# bench's world), and ~3 min per seed at level 6.
+myr = 500.0
+dt_yr = 1.0e5
+checkpoint_myr = 25.0
+
+[thresholds]
+# Earth: ~11 % of land above 2 km.
+high_land_m = 2000.0
+# 100 m³/s: a modest river on Earth (the Thames ~65, the Rhine ~2300).
+river_min_discharge_m3_yr = 3.156e9
+# Earth has about 20 basins over 1 million km².
+major_basin_km2 = 1.0e6
+long_river_km = 1000.0
+# A lineage over a quarter of the planet is widespread.
+widespread_share = 0.25
+
+[pulse]
+# The frame bench's world (out/bench/world-L6-S1-400.psnap): level 6,
+# seed 1, 400 Myr.
+world_myr = 400.0
+warmup_steps = 20
+# 600 is a multiple of every loop period below.
+steps = 600
+fresh_steps = 300
+# Steps: 2 (the replan's "climate every 2", though climate_every_steps is
+# 1 today), 3 (gyres every 3rd climate update), 5 (coasts every 5th), 6,
+# 10 (plates: step_yr 1 Myr / dt 0.1 Myr), 15, 30 (their products).
+loop_periods = [2, 3, 5, 6, 10, 15, 30]
+top = 8
+
+# Tolerance rules: tol = max(k_range × seed range, rel × |mean|, abs).
+# k_range defaults to 1 (see crates/sim/src/baseline/fixture.rs for why).
+# The longest prefix matching the statistic's name (without start./end.)
+# applies. Floors are set from what the eye or the game would notice.
+
+[[rule]]
+prefix = ""
+rel = 0.10
+kind = "band"
+
+[[rule]]
+prefix = "hypsometry.land_fraction"
+abs = 0.02
+kind = "band"
+
+[[rule]]
+prefix = "hypsometry.land_"
+rel = 0.10
+abs = 50.0
+kind = "band"
+
+[[rule]]
+prefix = "hypsometry.high_land_share"
+abs = 0.02
+kind = "band"
+
+[[rule]]
+prefix = "hypsometry.ocean_depth_p50_m"
+rel = 0.05
+kind = "band"
+
+# Rivers depend on resolution (paths lengthen as the grid resolves bends),
+# and the new world's resolution adapts, so their floors are wide.
+[[rule]]
+prefix = "rivers."
+rel = 0.25
+abs = 2.0
+kind = "band"
+
+[[rule]]
+prefix = "basins.major_count"
+abs = 2.0
+kind = "band"
+
+[[rule]]
+prefix = "basins.largest_share"
+abs = 0.05
+kind = "band"
+
+[[rule]]
+prefix = "basins.inland_share"
+abs = 0.05
+kind = "band"
+
+[[rule]]
+prefix = "plates.active"
+abs = 2.0
+kind = "band"
+
+[[rule]]
+prefix = "plates.speed"
+rel = 0.15
+kind = "band"
+
+[[rule]]
+prefix = "ocean."
+rel = 0.15
+kind = "band"
+
+[[rule]]
+prefix = "ocean.age_max_myr"
+rel = 0.25
+kind = "band"
+
+[[rule]]
+prefix = "climate.temp_mean_c"
+abs = 1.5
+kind = "band"
+
+[[rule]]
+prefix = "climate.co2_ppm"
+rel = 0.25
+kind = "band"
+
+[[rule]]
+prefix = "climate.o2_bar"
+rel = 0.25
+abs = 0.005
+kind = "band"
+
+# Methane swings by orders of magnitude with life and impacts.
+[[rule]]
+prefix = "climate.ch4_ubar"
+kind = "record"
+
+[[rule]]
+prefix = "climate.ice_fraction"
+abs = 0.03
+kind = "band"
+
+[[rule]]
+prefix = "climate.land_precip_m_yr"
+rel = 0.15
+kind = "band"
+
+[[rule]]
+prefix = "climate.land_vegetation"
+abs = 0.05
+kind = "band"
+
+[[rule]]
+prefix = "crust.continental_share"
+abs = 0.02
+kind = "band"
+
+# Life is about to be redesigned (layer 4): recorded as evidence, not
+# checked.
+[[rule]]
+prefix = "life."
+kind = "record"
