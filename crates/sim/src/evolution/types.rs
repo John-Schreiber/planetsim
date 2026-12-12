@@ -95,6 +95,11 @@ pub struct EvolutionParams {
     /// Rain at which fires are a fifth as common as in dry country, m/yr:
     /// wet forests rarely burn.
     pub fire_wet_m_yr: f64,
+    /// Fire return interval of the most fire-prone ground (activity 1), yr;
+    /// a leaf at activity `a` burns every `fire_return_yr / a` years.
+    pub fire_return_yr: f64,
+    /// Longest fire return interval reported (ground that never burns), yr.
+    pub fire_return_max_yr: f64,
     /// Land producers without roots (mats, crusts), relative to rooted.
     pub mat_yield: f64,
     /// Share of producer biomass available to consumers.
@@ -282,6 +287,8 @@ impl Default for EvolutionParams {
             fire_scale_bar: 0.08,
             fire_ignite_o2_bar: 0.15,
             fire_wet_m_yr: 1.2,
+            fire_return_yr: 2.0,
+            fire_return_max_yr: 1e4,
             mat_yield: 0.25,
             trophic_efficiency: 0.15,
             shared_resource: 0.85,

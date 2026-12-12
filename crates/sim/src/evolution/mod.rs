@@ -97,6 +97,11 @@ pub struct Evolution {
     /// Fire the player set per region (`Evolution::ignite`), 0–1, dying
     /// down e-fold per `IGNITED_MYR`; it adds to `fire`.
     pub ignited: Vec<f64>,
+    /// Wildfire activity per land leaf of the world's space, 0–1
+    /// (`Evolution::leaf_fires`); derived each step, not saved (empty
+    /// until the first step after a load).
+    #[serde(skip)]
+    pub fire_leaf: Vec<f64>,
     /// Orders, families and genera.
     pub taxa: Vec<Taxon>,
     /// The world's phonology, as indices into `CONSONANTS` and `VOWELS`.
@@ -163,6 +168,7 @@ impl Evolution {
             undecayed: vec![0.0; n],
             fire: vec![0.0; n],
             ignited: vec![0.0; n],
+            fire_leaf: Vec::new(),
             taxa: Vec::new(),
             consonants,
             vowels,
@@ -252,6 +258,7 @@ impl Evolution {
         }
         self.feedbacks(p);
         self.fires(p, env.o2_bar, 0.0);
+        self.leaf_fires(p, env);
         self.check_milestones(env.o2_bar, false);
     }
 
@@ -451,6 +458,7 @@ impl Evolution {
         self.extinguish(p);
         self.feedbacks(p);
         self.fires(p, env.o2_bar, dt_yr / 1e6);
+        self.leaf_fires(p, env);
         self.check_milestones(env.o2_bar, true);
         self.time_myr
     }

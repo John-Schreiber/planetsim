@@ -685,6 +685,14 @@ impl World {
                 let c = self.params.evolution.coupling.clamp(0.0, 1.0);
                 owned(self.life.owner.iter().map(|&r| 1.0 - c + c * self.life.cover[r as usize]).collect())
             }
+            "fire_regime" => {
+                let ep = &self.params.evolution;
+                let f = &self.life.fire_leaf;
+                owned((0..n).map(|i| match f.get(i) {
+                    Some(&a) if a > 0.0 => (ep.fire_return_yr / a).min(ep.fire_return_max_yr),
+                    _ => ep.fire_return_max_yr,
+                }).collect())
+            }
             "latitude" => owned(self.space.samples().iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect()),
             _ => None,
         }

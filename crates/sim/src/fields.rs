@@ -186,6 +186,10 @@ pub fn derived() -> Vec<FieldDecl> {
             "life cover",
             "Share of the ground or water life covers, 0–1: the leaf's life region's cover (regions are cube level `life.regions_level`), blended by `life.coupling`.",
         )),
+        d(FieldDecl::intensive::<crate::units::Yr>("fire_regime").about(
+            "fire return interval",
+            "Years between wildfires on the leaf: life.fire_return over the leaf's wildfire activity (its own dryness, warmth and ice with its life region's land plant cover, set fires and fire-makers), capped at life.fire_return_max; the cap at sea and where nothing burns.",
+        )),
         d(FieldDecl::intensive::<Deg>("latitude").about("latitude", "Latitude of the leaf's sample.")),
     ]
 }
@@ -222,5 +226,34 @@ mod tests {
         assert_eq!(kind("core:plate"), Some(Present::Discrete));
         assert_eq!(kind("core:temperature"), Some(Present::Linear));
         assert_eq!(kind("core:wind.east"), Some(Present::Vector));
+    }
+
+    #[test]
+    fn fire_per_leaf_sums_to_the_region_and_never_burns_at_sea() {
+        let mut w = World::new(5, 1, crate::Params::default());
+        w.tick();
+        let regime = w.field("core:fire_regime").unwrap();
+        let ep = &w.params.evolution;
+        let sea = w.params.sea_level_m;
+        let leaf = &w.life.fire_leaf;
+        assert_eq!(leaf.len(), w.space.len());
+        let (mut sum, mut area) = (vec![0.0; w.life.fire.len()], vec![0.0; w.life.fire.len()]);
+        for i in 0..w.space.len() {
+            if w.elevation()[i] <= sea {
+                assert_eq!(regime[i], ep.fire_return_max_yr);
+                continue;
+            }
+            assert!(regime[i] >= ep.fire_return_yr && regime[i] <= ep.fire_return_max_yr);
+            let r = w.life.owner[i] as usize;
+            sum[r] += w.space.area(i) * leaf[i];
+            area[r] += w.space.area(i);
+        }
+        for r in 0..sum.len() {
+            if area[r] > 0.0 {
+                assert!((w.life.fire[r] - sum[r] / area[r]).abs() < 1e-12, "region {r}");
+            }
+        }
+        // Somewhere burns.
+        assert!(regime.iter().any(|&y| y < ep.fire_return_max_yr));
     }
 }

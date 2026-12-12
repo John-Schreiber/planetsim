@@ -9,6 +9,20 @@ use crate::dmath::DetMath;
 use crate::geom::V3;
 use crate::traits::Effect;
 
+/// How readily ground burns given fuel, 0–1: enough oxygen to catch (more
+/// in oxygen-rich air), a dry climate, warmth, and no ice.
+pub(super) fn flammability_of(p: &EvolutionParams, o2: f64, precip_m_yr: f64, temp_c: f64, ice: f64) -> f64 {
+    use crate::noise::smoothstep;
+    // Fires catch above the ignition level and burn more readily in
+    // oxygen-rich air, up to twice as often.
+    let catch = smoothstep(p.fire_ignite_o2_bar, p.fire_ignite_o2_bar + 0.06, o2);
+    let rich = 1.0 + ((o2 - 0.21).max(0.0) / p.fire_scale_bar.max(1e-9)).min(1.0);
+    let wet = precip_m_yr / p.fire_wet_m_yr.max(1e-9);
+    let dry = 1.0 / (1.0 + wet * wet);
+    let warm = smoothstep(-5.0, 15.0, temp_c);
+    (catch * rich * dry * warm * (1.0 - ice)).clamp(0.0, 1.0)
+}
+
 /// A fire the player sets dies down e-fold over this long, Myr.
 pub(super) const IGNITED_MYR: f64 = 1.0;
 
@@ -16,16 +30,54 @@ impl Evolution {
     /// How readily region `r` burns given fuel, 0–1: enough oxygen to
     /// catch (more in oxygen-rich air), a dry season, warmth, and no ice.
     pub(super) fn flammability(&self, p: &EvolutionParams, r: usize, o2: f64) -> f64 {
-        use crate::noise::smoothstep;
-        // Fires catch above the ignition level and burn more readily in
-        // oxygen-rich air, up to twice as often.
-        let catch = smoothstep(p.fire_ignite_o2_bar, p.fire_ignite_o2_bar + 0.06, o2);
-        let rich = 1.0 + ((o2 - 0.21).max(0.0) / p.fire_scale_bar.max(1e-9)).min(1.0);
         let e = &self.env[r];
-        let wet = e.precip_m_yr / p.fire_wet_m_yr.max(1e-9);
-        let dry = 1.0 / (1.0 + wet * wet);
-        let warm = smoothstep(-5.0, 15.0, e.temp_c);
-        (catch * rich * dry * warm * (1.0 - e.ice)).clamp(0.0, 1.0)
+        flammability_of(p, o2, e.precip_m_yr, e.temp_c, e.ice)
+    }
+
+    /// Wildfire per leaf (`core:fire_regime`, port plan §3.9): each land
+    /// leaf burns by its own dryness, warmth and ice with its region's fuel
+    /// (land plant cover), the fire the player set there and the region's
+    /// fire-makers; the region's fire activity becomes the area-weighted
+    /// mean of its land leaves, so the life model reads what its leaves
+    /// do. Regions without land keep [`Evolution::fires`]' value.
+    pub(super) fn leaf_fires(&mut self, p: &EvolutionParams, env: &super::Environment) {
+        let n = self.space.len();
+        let mut makers = vec![0.0; n];
+        for l in &self.lineages {
+            if self.table().hooks(l.innov) & Effect::FireMaking.bit() != 0 {
+                for (r, &x) in l.pop.iter().enumerate() {
+                    makers[r] += x as f64;
+                }
+            }
+        }
+        let o2 = env.o2_bar;
+        let leaves = env.space.len();
+        let mut leaf = vec![0.0; leaves];
+        let (mut sum, mut area) = (vec![0.0; n], vec![0.0; n]);
+        for (i, out) in leaf.iter_mut().enumerate() {
+            if env.elevation[i] <= env.sea {
+                continue;
+            }
+            let r = self.owner[i] as usize;
+            let flam = flammability_of(p, o2, env.precip_m_yr[i], env.temperature_c[i], env.ice_cover[i]);
+            let kept = p.fire_use_burn * makers[r] / self.env[r].land.max(0.05) * flam * self.cover[r].max(0.1);
+            let f = (self.cover[r] * flam + self.ignited[r] + kept).clamp(0.0, 1.0);
+            *out = f;
+            let a = env.space.area(i);
+            sum[r] += a * f;
+            area[r] += a;
+        }
+        let (mut burning, mut land) = (0.0, 0.0);
+        for r in 0..n {
+            if area[r] > 0.0 {
+                self.fire[r] = sum[r] / area[r];
+            }
+            let a = self.area[r] * self.env[r].land;
+            burning += self.fire[r] * a;
+            land += a;
+        }
+        self.totals.fire = if land > 0.0 { burning / land } else { 0.0 };
+        self.fire_leaf = leaf;
     }
 
     /// Wildfire activity per region, 0–1, and its land-area mean in
