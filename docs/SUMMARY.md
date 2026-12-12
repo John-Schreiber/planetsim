@@ -11,6 +11,7 @@
 - [Band 0 spec: reference scenes and their inputs](band0-spec.md)
 - [Band 1 spec: stands, boulders, channels and surf at ~10 m](band1-spec.md)
 - [Marks spec: lasting traces of events, craters first](marks-spec.md)
+- [Microclimate spec: local climate from the leaves down to a metre](microclimate-spec.md)
 - [Data schemas and the mod format](data-schemas.md)
 - [Port plan for 0c: the sim and the app onto sim-space](port-plan-0c.md)
 
