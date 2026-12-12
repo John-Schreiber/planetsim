@@ -1021,6 +1021,13 @@ reports "needs Rust".
 
 ## 6. Decisions for review
 
+*Accepted by the owner, 2026-12-11 ("those all sound good"), as
+summarized to them: ice as a stored field with flow, natural burns as a
+mosaic with marks only for player and big events, per-tile sampling, a
+`sim-detail` crate, stateless weather and season, the lava-glass sheen
+exception, the star-temperature knob, the moddability decisions 18–21,
+and underwater band 0 left for later.*
+
 Each was made unattended from Earth and the design notes. *Reverse* says how
 to undo it.
 
