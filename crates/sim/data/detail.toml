@@ -1,0 +1,177 @@
+# ANCHOR: schema
+# Constants of the stateless detail functions of band 1 ("stand", ~10 m;
+# docs/band1-spec.md). Each section belongs to one Rust detail function
+# (channels, surf, scarps, talus, snow, stands, movers, mounds); the
+# function's shape is Rust, its coefficients are here.
+#
+# DRAFT (2026-12-12, branch band1-spec): not read yet. Moves with the
+# other band tables (bands.toml, looks.toml, materials.toml,
+# patterns.toml) to the `sim-detail` crate's data folder when it exists
+# (band0-spec decision 6). A mod retunes a section with a [[patch]]; it
+# can't add a section (that is a new detail function: "needs Rust").
+# The microclimate's constants go in their own `microclimate.toml`
+# (band0-spec §5); [snow] moves there when that file is drafted.
+#
+# Units: SI (m, s, m³/s); slopes as m/m (tan of the angle).
+#
+# [channel]  river and stream channels drawn from the band 2–3 network
+#   head_area_m2        catchment at which a channel starts on a slope of
+#                       0.1; on other slopes A·S² is held constant
+#                       (head_slope_exp = 2). Below the head: rills and
+#                       gullies (band 0).
+#   width              { coeff, exp }: bankfull width = coeff · Q^exp, Q
+#                       the bankfull discharge in m³/s.
+#   depth              { coeff, exp }: bankfull depth, likewise.
+#   bankfull_over_mean  bankfull discharge / the leaf's mean discharge
+#                       share for this channel.
+#   braid              { coeff, exp }: a channel braids when its slope
+#                       exceeds coeff · Q^exp.
+#   meander_wavelength  meander wavelength in channel widths.
+#   riffle_spacing      riffle (and alternate-bar) spacing in widths.
+#   floodplain_depths   ground less than this many bankfull depths above
+#                       the channel (height above nearest drainage) is
+#                       floodplain.
+#
+# [surf]  waves on a shore
+#   breaker_index       breaking wave height / water depth.
+#   beach_slope         beach face slope by the shore's grain (rocks'
+#                       `grain` vocabulary).
+#   cusps               draw beach cusps where the swash is reflective
+#                       (slope ≥ cusp_min_slope).
+#   cusp_min_slope      m/m.
+#
+# [scarp]  fault scarps and other steps that degrade by hillslope diffusion
+#   repose_slope        slope of a scarp's debris face once the free face
+#                       has gone (m/m).
+#   free_face_yr        years until the bare free face has crumbled away.
+#   diffusivity_from    "material": κ is the top material's `d` (m²/yr),
+#                       times the climate factor below.
+#   wet_factor          { dry, wet }: κ multiplier at aridity index 0.05
+#                       and 1.0, log-linear between.
+#
+# [talus]  blocks shed below cliffs
+#   cliff_slope         slope above which rock stands bare (no regolith
+#                       holds), m/m.
+#   repose_slope        slope of the talus apron, m/m.
+#   block_joint_factor  block size = factor · the source rock's joint
+#                       spacing (joint_m, scaled by bed thickness).
+#
+# [snow]  snow on the ground in the season shown (µ outputs)
+#   transport_wind      wind at 10 m above which dry snow drifts, m/s.
+#   drift_gain          snow depth in a full lee, as a multiple of the
+#                       level depth.
+#   scour               snow depth left on a fully exposed crest, as a
+#                       share of the level depth.
+#   avalanche_slope     [min, max] slope of avalanche start zones, m/m.
+#
+# [stand]  stands of sessile orders (harvesters, shaper colonies)
+#   shell_spacing_m     orders whose mean spacing is below this are drawn
+#                       at band 1 as a canopy shell, not as instances.
+#   shell_height_m      likewise for stands lower than this.
+#   species_cell_m      representative species are drawn per order per
+#                       cell of this size (keyed, never per view).
+#   species_per_cell    most representative species per order per cell.
+#   gap_crowns          [min, max] size of a canopy gap, in crowns.
+#   banded              { precip_m_yr = [lo, hi], slope = [lo, hi],
+#                       wavelength_m = [lo, hi] }: water-limited stands on
+#                       gentle slopes form bands along the contour.
+#   limit_spreads       how many trait spreads before an order's thermal or
+#                       water limit its stand starts to thin and shrink.
+#
+# [movers]  herds and swarms seen at band 1
+#   spacing_bodies      spacing between individuals in a group, in body
+#                       lengths.
+#   day_range           { coeff_m, exp }: distance a group covers in a day
+#                       = coeff_m · M^exp, M the body mass in kg.
+#   trail_bodies_min    trails show where the order's bodies are at least
+#                       this long, m (small movers leave none at 10 m).
+#
+# [mounds]  shaper colonies that build mounds
+#   spacing_m           [min, max] mound spacing, m.
+#   height_m            [min, max] mound height, m.
+# ANCHOR_END: schema
+
+format = 1
+
+# ANCHOR: values
+[channel]
+# Channel heads: source areas ~10^3–10^5 m², smaller on steeper slopes,
+# with A·S² roughly constant (Montgomery & Dietrich 1988, 1992). TUNE.
+head_area_m2 = 1.0e4
+head_slope_exp = 2.0
+# Hydraulic geometry: exponents from Leopold & Maddock (1953), b ≈ 0.5
+# for width and f ≈ 0.4 for depth; the coefficients give ~35 m wide,
+# ~1.9 m deep at 100 m³/s, typical of gravel and sand rivers. TUNE.
+width = { coeff = 3.5, exp = 0.5 }
+depth = { coeff = 0.3, exp = 0.4 }
+# Bankfull flow recurs every ~1.5 yr (Leopold, Wolman & Miller 1964); it
+# is a few times the mean flow. TUNE against the leaf's discharge spread.
+bankfull_over_mean = 3.0
+# Braided above S = 0.012 · Q^-0.44 (Leopold & Wolman 1957, in SI).
+braid = { coeff = 0.012, exp = -0.44 }
+# Meander wavelength ~10–14 widths, ~11 on average (Leopold & Wolman 1960).
+meander_wavelength = 11.0
+# Riffles and pools every 5–7 widths (Leopold, Wolman & Miller 1964).
+riffle_spacing = 6.0
+floodplain_depths = 2.0    # TUNE
+
+[surf]
+# Depth-limited breaking: H_b ≈ 0.78 h_b (McCowan 1894; solitary wave).
+breaker_index = 0.78
+# Beach face slope by grain: fine sand ~1:30–1:50, coarse sand ~1:10,
+# gravel and cobbles 1:5–1:7 (Bascom 1951; Komar, "Beach Processes").
+# Clay shores are flats, not beaches. TUNE.
+beach_slope = { clay = 0.005, sand = 0.03, grit = 0.1, scree = 0.17 }
+# Cusps need a steep, reflective beach; their spacing follows the swash
+# (edge waves: λ = g·T²·tanβ / π, Inman & Guza 1982).
+cusps = true
+cusp_min_slope = 0.05      # TUNE
+
+[scarp]
+# Fresh scarps lose their free face within ~10³ yr and then decay as a
+# diffusing step at ~the angle of repose (Wallace 1977; Hanks et al.
+# 1984: κ ≈ 1–10 m²/kyr in the arid western US).
+repose_slope = 0.7
+free_face_yr = 2000.0      # TUNE
+diffusivity_from = "material"
+wet_factor = { dry = 0.5, wet = 3.0 }   # TUNE
+
+[talus]
+cliff_slope = 1.2          # ~50°; TUNE
+repose_slope = 0.7         # ~35°, angular debris
+block_joint_factor = 1.0   # TUNE
+
+[snow]
+# Dry snow starts to drift at ~7–8 m/s of wind at 10 m (Li & Pomeroy 1997:
+# mean threshold 7.7 m/s for dry snow).
+transport_wind = 7.5
+drift_gain = 3.0           # TUNE: lee drifts several times the level depth
+scour = 0.3                # TUNE
+# Most slab avalanches start on 30–45° slopes (tan 0.58–1.0).
+avalanche_slope = [0.58, 1.0]
+
+[stand]
+shell_spacing_m = 4.0      # ~one band 1 vertex spacing at 1 km; TUNE with the bench
+shell_height_m = 2.0       # TUNE
+species_cell_m = 1000.0    # TUNE
+species_per_cell = 3       # band0-spec decision 16's cap, now per cell
+gap_crowns = [1, 4]        # single tree falls to small multi-tree gaps; TUNE
+# Banded ("tiger bush") vegetation: arid and semi-arid lands with
+# ~50–750 mm/yr of rain, on slopes of ~0.2–2 %, bands 50–200 m apart
+# (Valentin, d'Herbès & Poesen 1999; Deblauwe et al. 2008).
+banded = { precip_m_yr = [0.05, 0.75], slope = [0.002, 0.02], wavelength_m = [50.0, 200.0] }
+limit_spreads = 1.0        # TUNE
+
+[movers]
+spacing_bodies = 3.0       # TUNE
+# Daily movement distance scales with ~M^0.25 in mammals (Garland 1983),
+# about 1 km a day at 1 kg. Order of magnitude; TUNE.
+day_range = { coeff_m = 1000.0, exp = 0.25 }
+trail_bodies_min = 0.3     # TUNE
+
+[mounds]
+# Termite mounds and mima-like mounds: overdispersed, ~10–60 m apart,
+# ~0.5–4 m high (Macrotermes up to ~8 m). TUNE per order size.
+spacing_m = [10.0, 60.0]
+height_m = [0.5, 4.0]
+# ANCHOR_END: values
