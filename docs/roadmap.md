@@ -45,6 +45,15 @@ fit (owner, 2026-12-11). The rest wait for the review.
   ([replan](replan-human-scale.md#questions-for-the-owner)).
 - **Growth directions:** questions 1–11
   ([growth](growth-directions.md#questions-for-the-owner)).
+- **Band 0 spec:** five open questions (stored depth, pace at band 0,
+  sound, weirdness check, night)
+  ([band 0](band0-spec.md#7-open-questions)).
+- **Decision lists** with defaults in force until reviewed:
+  [sim-space](../worklogs/2026-12-11-sim-space.md#decisions-for-review),
+  [data schemas](data-schemas.md#6-decisions-for-review),
+  [band 0](band0-spec.md#6-decisions-for-review),
+  [baseline](../worklogs/2026-12-11-baseline.md#decisions-for-review),
+  [0c port plan](port-plan-0c.md#93-decisions-for-review).
 - Decisions from 0.1 still awaiting review are listed in the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#open-questions-and-decisions-for-the-owner).
 
@@ -65,6 +74,14 @@ Outward-facing, so agents don't do them:
   [units status](units-as-types-status.md#left-to-do)
 
 ## Settled
+
+- 2026-12-12: the 0c port plan's decisions are accepted as proposed,
+  including level 7 leaves with climate at cube level 5 and life regions
+  at level 4 (decisions 1–3), and Earth-like ocean ages (decision 9: the
+  old-margin subduction backstop goes in if the oldest floor stays above
+  300 Myr; the fixture's max-age entry becomes a bound near 280 Myr).
+  Agents work overnight unattended: sensible defaults, documented, and
+  continue past unknowns.
 
 - 2026-12-11: the replan is the roadmap. Old saves need not load, and the
   migration may be a big bang. Shells, not a volume. Crust particles now,
