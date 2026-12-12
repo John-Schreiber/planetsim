@@ -10,9 +10,9 @@
 #                colour is mixed linearly.
 # [colour]       single colours, by name.
 # [boundary]     plate-boundary colours (Plates layer), by boundary kind.
-# [[coast]]      Coast layer colours, one per coast type, in the order of
-#                `coast::CoastType` (beach = 1, ...). `name` is the legend
-#                label.
+# [[coast]]      Coast layer colours, one per coast type, keyed by the
+#                type's `id` in coasts.toml (which also has the legend
+#                label); a test checks both files name the same ids.
 # [plants]       land plant colours by kind and pigment (render.rs life
 #                colours and stand.rs).
 
@@ -97,43 +97,43 @@ collision = "#e63cdc"
 island_arc = "#fa8c28"
 
 [[coast]]
-name = "beach"
+id = "beach"
 colour = "#ebd796"
 
 [[coast]]
-name = "dunes"
+id = "dunes"
 colour = "#faebb9"
 
 [[coast]]
-name = "barrier"
+id = "barrier"
 colour = "#f0be5a"
 
 [[coast]]
-name = "cliff"
+id = "cliff"
 colour = "#786964"
 
 [[coast]]
-name = "delta"
+id = "delta"
 colour = "#966432"
 
 [[coast]]
-name = "tidal flat"
+id = "tidal_flat"
 colour = "#96876e"
 
 [[coast]]
-name = "marsh"
+id = "marsh"
 colour = "#829646"
 
 [[coast]]
-name = "mangrove"
+id = "mangrove"
 colour = "#286e32"
 
 [[coast]]
-name = "reef"
+id = "reef"
 colour = "#f06e96"
 
 [[coast]]
-name = "ice"
+id = "ice"
 colour = "#e1f0fa"
 
 [plants]

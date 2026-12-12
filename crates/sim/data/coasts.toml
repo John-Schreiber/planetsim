@@ -2,19 +2,23 @@
 # Coast types: which kind of shore forms where (docs/band0-spec.md
 # decision 19; docs/data-schemas.md, "coasts.toml").
 #
-# DRAFT (2026-12-11, branch data-schemas): not read yet. Replaces the Rust
-# enum `coast::CoastType`, its `TYPES` list, the score array in
-# `coast::classify`, and palette.toml's [[coast]] rows (their colours move
-# here, keyed by id instead of by enum position).
+# Read by `coast::table()` through `sim_core::data` (wired 2026-12-12,
+# branch port-pre). It replaces the score array that `coast::classify` had
+# in Rust; the scores now come from these rows. Still Rust for now: the
+# `coast::CoastType` enum, whose order the rows must follow (checked at
+# load, "needs Rust" otherwise, until 0c rewrites coast.rs on leaves), and
+# the colours, which stay in palette.toml's [[coast]] rows keyed by `id`
+# (a test checks both files name the same ids).
 #
 # Each type's score is a product of terms over factors. The factors are
 # Rust (computed per shore leaf in coast.rs: wave, sediment, shelf, tide,
 # slope, climate, life); the products are data. A mod adds a coast type
 # from existing factors without Rust; a new factor is "needs Rust".
 #
-# WIRING: the rows below are a transcription of today's `s = [...]` array
-# in coast.rs, and must reproduce it bit for bit (a test against the old
-# code, then the old code goes). The build session checks each product.
+# The rows below are a transcription of the `s = [...]` array coast.rs had
+# until 2026-12-12 and reproduce it bit for bit (the test
+# `coast::tests::table_reproduces_the_old_scores_bit_for_bit` keeps a copy
+# of the old array). Products multiply left to right in row order.
 #
 # Factor vocabulary (each 0–1, from coast.rs):
 #   sand, wave, wide, big_tide, sheltered, mud, gentle, green, steep,
@@ -28,11 +32,13 @@
 # [[coast]]
 #   id         bare id.
 #   label      legend label.
-#   colour     Coast layer colour, sRGB "#rrggbb".
 #   score      product of terms: each { f = "<factor>" } is the factor;
-#              add `one_minus = k` for (1 − k·f), `floor = m` for max(f, m).
-#   takes_over true: where this type's score is high, the others fade by
-#              (1 − its score) (ice today).
+#              add `one_minus = k` for (1 − k·f), `floor = m` for max(f, m)
+#              (not both).
+#   takes_over "<factor>": where that factor is high this type takes over:
+#              every other type's score is multiplied by (1 − factor), and
+#              this type's score is max(product, factor) (ice today; at
+#              most one row).
 #   fallback   true: used when no score passes `min_score` (beach today).
 #   material   the shore's surface material for band 0 (materials.toml).
 #   visibility, writable, grant   as for every row.
@@ -46,8 +52,7 @@ format = 1
 [settings]
 min_score = 0.05
 
-# Colours: WIRING moves them from palette.toml's [[coast]] rows, in this
-# order; they are left out here so there is one copy.
+# Colours are palette.toml's [[coast]] rows, keyed by these ids (one copy).
 
 [[coast]]
 id = "beach"
@@ -101,5 +106,5 @@ score = [{ f = "warm_reef" }, { f = "sediment", one_minus = 1.0 }, { f = "wide",
 id = "ice"
 label = "ice"
 score = [{ f = "ice" }, { f = "ice_slope" }]
-takes_over = true
+takes_over = "ice"
 material = "glacier_ice"

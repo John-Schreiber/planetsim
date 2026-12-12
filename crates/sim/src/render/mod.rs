@@ -147,7 +147,12 @@ pub fn legend(layer: Layer) -> Legend {
             note: "",
         },
         Layer::Coast => {
-            let mut e: Vec<(String, [f32; 3])> = pal().coast.iter().map(|(n, c)| sw(n, *c)).collect();
+            // Labels from coasts.toml, colours from the palette by id.
+            let mut e: Vec<(String, [f32; 3])> = crate::coast::table()
+                .types
+                .iter()
+                .filter_map(|t| pal().coast.iter().find(|(id, _)| *id == t.id).map(|(_, c)| sw(&t.label, *c)))
+                .collect();
             e.push(sw("inland", pal().colour.coast_land));
             e.push(sw("open sea", pal().colour.coast_sea));
             Legend { title: "COAST", scales: Vec::new(), swatches: e, note: "" }
