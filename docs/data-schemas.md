@@ -898,7 +898,9 @@ notes. *Reverse* says how to undo it.
 9. **No Rust field is writable by mods yet;** `core:soil_organic` (data)
    is. Candidates for the reviewed list: `core:soil_fertility` (nutrient
    mods), `core:dust_deposition` (dust and ash mods), `core:regolith`
-   (soil mods). Owner to pick. *Reverse:* flag them in `[[rust_field]]`.
+   (soil mods). **Owner, 2026-12-11: none for now; keep them closed.** A
+   mod-permissions pass follows once the sim core works (after 0d).
+   *Reverse:* flag them in `[[rust_field]]`.
 10. **The band 0 mosaic hold is a rule, not a number:** hold when an
     epoch passes in under `hold_factor × blend_s` of real time.
     *Reverse:* restore a fixed `hold_above_pace` knob.

@@ -34,6 +34,7 @@ fit (owner, 2026-12-11). The rest wait for the review.
 | **0d** | Adaptive stored refinement, tuned to the baseline; determinism and cross-platform hash; pulse test and tick cost spread | climate cadence (T2, T4) and gyre cadence calibrated once here; T11 made moot; cross-platform check (DESIGN 17); Level 7 question answered by refinement | open |
 | **0e** | Shell layers: rock columns (with 0c), ocean, air | tier 1 geology record (S6) on the particle columns; data table H as the column generator; rock erodibility and albedo (rock to ground 6) | open |
 | **1** | Human scale: band 0 spec and scenes, viewed refinement to ~1 m, microclimate, placeholder life by role, marks (craters first), band 0 bench and planet-size cap, retire the focus patch, interpolation one tick behind with eased discrete changes and a pace controller | display delay and ease (T6, T8), `smooth.rs` cut to a fallback; impacts plan steps 1 and 5 (`CRATER_RATIO`, craters that stay); rock to ground chain re-pointed to samples; close-up look goals; G3's close-up shader budget as the band 0 budget; G0's generated shader constants for the Rust twins; vegetation B as role placeholders; camera keys and feel (DESIGN 25) | band 0 spec done ([band0-spec.md](band0-spec.md), 35aa901; 21 decisions for review); rest open |
+| **Mod perms** | Mod permissions pass: which core fields and rows mods may write, `write_policy` default, grants (owner: after the sim core works) | data-schemas decision 9 | after 0d |
 | **Review** | Re-evaluate the rest of the previous queue in the new context; rewrite layers 2–5 | everything not pulled in | after 1 |
 | 2–5 | Bands outward, game, life, graphics (provisional) | see the replan's layer lists | provisional |
 | Parallel | U1 (UI style, in progress); Early Earth phases 0–4 and 6 as box models (S2/S3, grid-independent); life measurements; owner actions B1–B6 | U1, S2/S3 box-model parts | as available |
@@ -74,5 +75,7 @@ Outward-facing, so agents don't do them:
   TOML. Mods (data and rules) load in release builds too. Every id that
   data or Luau touches is namespaced (`core:`, `<mod>:`), with explicit
   patches for overrides and per-mod Luau environments.
+- 2026-12-11: no core Rust field is writable by mods for now. A mod
+  permissions pass follows once the sim core works.
 - Earlier settled decisions: see the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#settled-kept-for-reference).
