@@ -6,6 +6,12 @@ built. The scenes' input lists are the requirements for steps 0c and 0e, and
 for layers 2–4. Open choices are in "Decisions for review" at the end and in
 the worklog `worklogs/2026-12-11-band0-spec.md`.*
 
+*Updated 2026-12-12: the twelve changes [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables)
+proposed are applied, each marked "accepted 2026-12-12 from band 1 §7";
+the marks, microclimate and per-band tables now point at their one
+source ([marks spec](marks-spec.md), [microclimate spec](microclimate-spec.md),
+`bands.toml`).*
+
 Band 0 is ~1 m detail, seen out to ~100 m. Band 1 is ~10 m detail, seen
 out to ~1 km ([scale ladder](growth-directions.md#the-scale-ladder-planned-from-human-scale-outward)).
 The method: design the closest layer first, write down every input it needs
@@ -550,10 +556,10 @@ saves, replays and Luau use the names.
 | `core:height` (ground surface) | m | evaluated per band 0 vertex | today in part (CDLOD, landform detail); planned (viewed refinement) | all | Rust (detail function + twin) |
 | `core:slope`, `core:aspect` | m/m, angle | band 1 (~10 m) | derived from `height` | lava, burn, karst, glacier | Rust (derived) |
 | `core:curvature` (plan, profile) | 1/m | band 1 | new (derived) | burn, karst | Rust (derived) |
-| `core:openness` (sky view, enclosure) | sr or 0–1 | band 2 (~100 m) | new (derived) | burn, forest (fog), glacier | Rust (derived) |
+| `core:openness` (sky view, enclosure) | sr or 0–1 | band 1, per context tile *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 7)* | new (derived) | burn, forest (fog), glacier | Rust (derived) |
 | `core:channel_distance`, `core:channel_order` | m, Strahler order | band 1–3 | planned (sub-cell channels, growth §8) | burn, glacier, mat shore | Rust (detail function) |
 | `core:water_depth` (sea or lake over ground) | m | band 1 | derived from `height`, sea and lake level | mat shore, glacier | Rust (derived) |
-| `core:upslope_area` (topographic wetness) | m² | band 2 | new (derived from the channel function) | burn, karst | Rust (derived) |
+| `core:upslope_area` (topographic wetness) | m² | band 1, per context tile *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 7)* | new (derived from the channel function) | burn, karst | Rust (derived) |
 
 ### 2.2 Sim fields on leaves (F)
 
@@ -607,14 +613,15 @@ saves, replays and Luau use the names.
 
 ### 2.4 Marks (M)
 
-| Kind | Parameters band 0 reads | Resolution of the stored shape | Status | Scenes | Declared in |
-|---|---|---|---|---|---|
-| lava flow (`core:lava`) | outline (lobes), vent, age, composition, thickness, tephra radius | ~100 m (band 2); edges below that are stateless | planned (layer 1 step 5) | lava | kind in `marks.toml`; made by Luau from events |
-| burn (`core:burn`) | perimeter, age, severity mean, spread direction, pre-fire order | ~100 m | planned | burn | kind in `marks.toml`; made by Luau |
-| ice maximum, moraine and trimline (`core:ice_max`) | terminus line, ice surface height, age | ~100 m | new | glacier, karst | kind in `marks.toml`; made by Luau from the ice field |
-| crater (`core:crater`) | centre, diameter, age | exact | planned (first kind) | (all, background) | kind in `marks.toml`; made by the sim (impacts) |
-| landslide, scarp (`core:landslide`, `core:scarp`) | outline, age, offset | ~100 m | planned | (background) | kind in `marks.toml`; made by Luau from events |
-| strandline, old shore (`core:strandline`) | line, height, age | ~100 m | new, optional | mat shore | kind in `marks.toml`; made by Luau |
+The mark kinds, their parameters, bands, budgets and looks are rows of
+`marks.toml`, specified in the [marks spec](marks-spec.md) (§4.1; craters
+in §3). Band 0's scenes read `core:lava` (§1.1), `core:burn` (§1.3),
+`core:ice_max` (§1.5, §1.6), `core:strandline` (§1.2), and craters and
+slides as background. The kinds as drafted:
+
+```toml
+{{#include ../crates/sim/data/marks.toml:kinds}}
+```
 
 ### 2.5 Life order statistics and roles (O)
 
@@ -638,15 +645,13 @@ tree.
 
 ### 2.6 Microclimate (µ), derived
 
-| Output | Units | From | Status | Declared in |
-|---|---|---|---|---|
-| `core:local_temperature` | °C | leaf temperature, height difference × lapse rate, aspect insolation, cold pooling (openness), foehn (wind × lee) | new | Rust function; knobs TOML |
-| `core:frost_frequency` | days/yr | local temperature, amplitude, openness | new | Rust function; knobs TOML |
-| `core:fog` | 0–1 | humidity, cold pooling, water nearby, time of day | new | Rust function; knobs TOML |
-| `core:wind_exposure` | 0–2 multiplier | wind direction, openness, slope position | new | Rust function; knobs TOML |
-| `core:local_moisture` | 0–1 | soil moisture × upslope area / slope (topographic wetness) | new | Rust function; knobs TOML |
-| `core:snow_persistence` | 0–1 | local temperature, amplitude, aspect, season | new | Rust function; knobs TOML |
-| `core:insolation` | W/m² | sun, slope, aspect, cloud fraction, horizon | new | Rust function |
+The outputs, their units and which are climatological (placing life) or
+shown (season and hour) are in the [microclimate spec §1.3](microclimate-spec.md#13-outputs),
+their one description until Rust declares them. Band 0's scenes read
+`core:local_temperature`, `core:frost_frequency`, `core:fog`,
+`core:wind_exposure`, `core:local_moisture`, `core:snow_persistence` and
+`core:insolation`, and **`core:snow_depth`** (drifts and scour, for the
+season shown) *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 9)*.
 
 ### 2.7 Events (E)
 
@@ -706,9 +711,10 @@ Sampling requirements:
 
 ### 3.2 Rock column contents (0e)
 
-- **Top layers matter most.** Band 0 reads at most the top 4 layers of the
-  column under a point (the surface layer and what a cliff, grike or
-  ice-scoured face exposes). The column store's `RockLayer` (material,
+- **Top layers matter most.** Bands 0 and 1 read the layers of the
+  column under a point down to ~100 m below the surface, or the top 4,
+  whichever is more (the surface layer and what a cliff, grike, scarp or
+  ice-scoured face exposes) *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 8)*. The column store's `RockLayer` (material,
   thickness, age) is enough per layer.
 - **Per particle, not per layer** (new, a few bytes per particle):
   `bedding` (dip and strike, 2 × u8 or f16) and a stress-history
@@ -748,8 +754,9 @@ Sampling requirements:
   traits: sociality, eyes, endothermy). Phenology (shedding leaves,
   dormancy) from traits and the seasonal amplitude.
 - **Representative species** are drawn per (order, region, rank, seed)
-  statelessly (growth §1h). Band 0 shows at most 3 species per order in
-  view (knob), weighted by rank.
+  statelessly (growth §1h), per species cell: at most
+  `species_per_cell` per order per `species_cell_m` cell (`detail.toml`
+  `[stand]`), weighted by rank, never per view *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 4)*.
 - **Downscaling to a point:** the region's biomass is spread over the
   ground by suitability (local moisture, local temperature against the
   order's thermal optimum and spread, regolith, slope), normalised so it
@@ -758,9 +765,9 @@ Sampling requirements:
 
 ### 3.4 Marks (L1 step 5)
 
-- **Kinds in `marks.toml`**: `core:crater`, `core:lava`, `core:burn`,
-  `core:ice_max`, `core:landslide`, `core:scarp`, `core:strandline`. Each
-  with its band, budget, fade rate and the parameters above. A mod adds
+- **Kinds in `marks.toml`** (§2.4; the [marks spec](marks-spec.md)
+  supersedes the details below). Each has its band, budget, fade model
+  and parameters. A mod adds
   `<mod>:kind` rows; it changes a core kind only through an explicit
   `[[patch]] target = "core:marks/lava"`. Budgets are per kind, so a mod's
   kinds can't starve the core's.
@@ -780,23 +787,14 @@ Sampling requirements:
 
 ### 3.5 Microclimate (L1 step 3)
 
-A pure function, Rust with a GPU twin where shading needs it:
-
-```rust
-pub fn microclimate(
-    leaf: &LeafClimate,      // temperature, amplitude, humidity, wind, cloud, soil moisture (sampled)
-    terrain: &LocalTerrain,  // height above the leaf's mean, slope, aspect, openness, curvature, upslope area
-    sun: &SunState,          // direction, season, time of day, star spectrum
-    k: &MicroKnobs,          // lapse rates, pooling depth, foehn gain (TOML)
-) -> LocalClimate;           // the outputs in §2.6
-```
-
-- Lapse rates are the existing knob (`core:atmosphere.lapse_rate`, 6.5 K/km)
-  plus a dry rate (9.8 K/km) for foehn.
-- Cold pooling: up to `pool_depth_k` (default 4 K) colder at night in
-  closed hollows, scaled by openness and calm wind.
-- It never feeds back into the sim in layer 1. Growth §8c's denser samples
-  on relief are the sim's way to see the contrast.
+Specified in the [microclimate spec](microclimate-spec.md): a pure
+function of the sampled leaf climate, the terrain at fixed physical
+scales and the view clock, with its constants in `microclimate.toml`.
+Its climatology is computed once per context tile in Rust and uploaded
+(the twin is the only copy for placement); the GPU computes only the
+season and hour dependent "now" layer. It never feeds back into the sim
+in layer 1. Growth §8c's denser samples on relief are the sim's way to
+see the contrast.
 
 ### 3.6 Events (L3, with layer 1 stand-ins)
 
@@ -842,6 +840,10 @@ band 0 bench (`scripts/bench-frame.ps1` with band 0 views):
 | Post | 0.7 | |
 | **Total** | **13.2** | 3.5 ms headroom |
 
+Band 1 takes 2.3 ms of the 3.5 ms headroom ([band 1 §5.1](band1-spec.md#51-frame-budget)),
+leaving 1.2 ms; this split is a starting point, and the band 0 bench's
+priced split replaces it once measured *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 10)*.
+
 CPU: the main thread stays under 4 ms. Tile input gathering and instance
 placement run on worker threads, cached by tile key, and are spread over
 frames (at most 2 ms of new tiles per frame, the rest queued, eased in).
@@ -850,22 +852,24 @@ frames (at most 2 ms of new tiles per frame, the rest queued, eased in).
 
 | Output | Pure function of | Computed |
 |---|---|---|
-| tile context (`TileCtx`) | tile key; leaf fields sampled at the tile centre with gradients; the top 4 layers of the nearest particles; marks overlapping the tile; order statistics of the region; G | once per tile, CPU, cached |
+| tile context (`TileCtx`) | context tile key (the coarsest tile no larger than `context_tile_m`, shared by bands 0 and 1); leaf fields sampled at its centre with gradients; the layers of the nearest particles to ~100 m or the top 4; marks overlapping it; order statistics of the region; G | once per context tile, CPU, cached *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 2 and 8)* |
 | ground height | rest-frame position, `TileCtx`, outer band heights, seed | per vertex, GPU, with a Rust twin |
 | surface materials (top 2–4 ids and weights), wetness, snow, char, cover by layer | position, `TileCtx`, D, µ, seed | baked per tile into a 65×65 texture (GPU compute, Rust twin for picking) |
-| microclimate | `TileCtx`, D, G | per tile texel (baked with the surface) |
-| organism instances | tile key, `TileCtx` order stats, surface bake, seed | per tile, CPU (Rust), cached |
+| microclimate | context tile key, `TileCtx`, D at fixed scales, G; the view clock for the shown outputs | climatology once per context tile, CPU (Rust), uploaded; "now" layer on the GPU ([microclimate spec §7](microclimate-spec.md#7-cost)) |
+| organism instances | placement cell key (keyed to the order's spacing, not to render tiles), downscaled density, rank, seed | per placement cell, CPU (Rust), cached *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 1)* |
 | clutter instances | tile key, surface bake, seed | per frame, GPU (vertex shader from hash) |
-| motion (sway, water, steam, flutter) | instance, wind, presentation time | per frame, GPU |
+| motion (sway, water, steam, flutter) | instance, wind (from presentation time), the view clock (wall time) | per frame, GPU *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 6)* |
 
 Rules:
 - **No camera input** except to choose which tiles exist and which LOD an
   instance uses. An instance's position, shape and colour never depend on
   the LOD or on where the camera was before. Coming back gives the same
   scene, changed only by the sim.
-- **Sim inputs are per tile, not per vertex.** Every sim input varies on
-  the leaf scale (≥ ~1 km), so a 10–40 m tile takes them as constants plus
-  a linear gradient. That keeps sampling cost off the GPU.
+- **Sim inputs are per context tile, not per vertex.** Every sim input
+  varies on the leaf scale (≥ ~1 km), so a ~150 m context tile takes them
+  as constants plus a linear gradient, and every band 0 and band 1 tile
+  inside it evaluates the same linear model. That keeps sampling cost off
+  the GPU and makes the inputs identical across the band edge.
 - **Hashes key on integers.** Noise lattices and instance seeds come from
   the tile key's integer coordinates plus a local index, hashed with the
   seed (`sim-core::rng` SplitMix64), so precision doesn't fall off far
@@ -878,15 +882,16 @@ Rules:
 
 ### 4.3 Octave and instance limits per band
 
-| Band | Geometry wavelengths | Noise octaves (geometry) | Feature functions | Per-pixel noise | Instances in view |
-|---|---|---|---|---|---|
-| 0 (to 100 m) | 0.6–10 m | ≤ 4 | ≤ 2 per material blend (ropes, clints, polygons, ripples) | none | ≤ 5k organisms (LOD0/1), ≤ 60k clutter |
-| 1 (to 1 km) | 6–100 m | ≤ 4 | ≤ 2 (tumuli, dolines, rills, crevasses) | none | ≤ 20k organisms (LOD2, impostors) |
-| 2 (to 10 km) | 60 m–1 km | ≤ 4 | landform functions (LoD phases 3–5) | none | canopy as baked texture |
-| below 0.6 m | — | — | — | — | baked material textures (normal, height, albedo, roughness) |
+The band table is `bands.toml`, the one source *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 12)*:
 
-A band never covers two orders of size. Detail finer than a band's vertex
-spacing goes into the baked material textures, never into per-pixel noise.
+```toml
+{{#include ../crates/sim/data/bands.toml:bands}}
+```
+
+Below band 0's shortest wavelength (0.6 m), detail is in the baked
+material textures (normal, height, albedo, roughness). A band never
+covers two orders of size. Detail finer than a band's vertex spacing goes
+into the baked material textures, never into per-pixel noise.
 
 ### 4.4 Time: stationary samples of fast processes
 
@@ -920,6 +925,11 @@ Following "bake, don't compute per pixel":
 - **Per vertex:** height and normal, wind sway, swim and gait.
 - **Per pixel:** at most 8 texture reads for the ground (2–4 materials ×
   packed pattern texels, plus the tile bake), the BRDF and fog. No noise.
+- **Filtered evaluation.** Every feature function and pattern provides an
+  area-mean evaluation at a given filter width as well as a point value.
+  The bake calls it with its own texel size, so band 0 and band 1 agree
+  on the mean and nothing aliases ([band 1 §4.3](band1-spec.md#43-the-bake-prefiltered-so-it-doesnt-alias))
+  *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 5)*.
 
 ### 4.6 Rust twin and GPU
 
@@ -938,9 +948,10 @@ Following "bake, don't compute per pixel":
 - **The twin is used for:** walking and camera clearance, picking (which
   material, which organism), instance placement on the ground, and the
   checker.
-- **A test compares them:** for each reference scene preset, a grid of
-  points evaluated on the GPU (read back) and in Rust agree within 1 mm
-  in height and exactly in material ids.
+- **A test compares them:** for each reference scene preset, band 0 and
+  band 1, and band 1's hover poses, a grid of points evaluated on the GPU
+  (read back) and in Rust agree within 1 mm in height and exactly in
+  material ids, and rock placement agrees exactly *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 11)*.
 - Positions are f64 camera-relative on the CPU and tile-relative f32 in
   shaders.
 
@@ -965,7 +976,7 @@ checker reports the second kind as "needs Rust".
 | Surface materials | blend, colour from composition, the bake | `rocks.toml` (namespaced ids, interned handles; new rows, `joint_m`, `glass`); new `surface.toml` for non-rock surfaces (snow, firn, ice, ash, char, salt crust, mat, cushion floor, water films) with optics | — | a new rock or surface, using existing patterns |
 | Material patterns | the pattern generators (ropes, polygons, clints, ripples, clinker, bubbly crust, flutes) | `patterns.toml`: generator, scales, contrast per material | — | a new pattern from an existing generator with new parameters |
 | Height detail | detail functions per band, feature functions, twins | `bands.toml`: band list, wavelengths, octaves, instance and time budgets | — | retuned octaves and budgets |
-| Microclimate | the function | `microclimate.toml`: lapse rates, pooling, foehn, fog thresholds | — | retuned constants |
+| Microclimate | the function ([microclimate spec §9](microclimate-spec.md#9-rust-toml-and-luau)) | `microclimate.toml` (drafted): every term's constants, modifiers, life responses | per-order tolerances | retuned constants, modifiers from their fields, life responses |
 | Roles | — | `roles.toml`: capability and energy rules to roles; per role the drawing defaults (layer, placement rule, motion style) | matching edge cases a table can't say (`looks.luau`) | a new role mapped to existing placement and motion styles |
 | Per-order looks | placement, LOD, drawing | `habitus.toml` (exists), `bodies.toml` (exists) | per-order look parameters at order birth: habitus nudges, group size, activity period, phenology (`looks.luau`); a world's own body plans and marks (`bodies.luau`, exists) | new looks, body plans and marks from existing frames |
 | Look bindings | the bake reads any field by handle | `looks.toml`: binds a field (Rust or data) to a bake channel (tint, darkening, wetness, cover overlay, glow) with a ramp | — | a mod's own data field shown on the ground (a "soil spirit" glow, a pollution stain) |
@@ -1047,6 +1058,10 @@ to undo it.
    planet frame for water, ice and life, plate frame for rock only.
 5. **Organisms are placed on the CPU (Rust), clutter on the GPU.**
    Organisms must be pickable and named in the field guide; pebbles don't.
+   Clutter still has no twin; a **rocks class** (boulders, blocks and logs
+   from ~0.5 m) is placed by a pure hash on the GPU for drawing and by the
+   Rust twin near the walker ([band 1 §4.4](band1-spec.md#44-instances-placement-cells-thinning-and-cover))
+   *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 3)*.
    *Reverse:* place all on the GPU with a readback for picking.
 6. **A new crate `sim-detail`** for the stateless functions and their
    tables. *Reverse:* keep them as a module in `sim` or `sim-space`.
@@ -1055,7 +1070,8 @@ to undo it.
    *Reverse:* derive thickness from temperature and precipitation history
    (no flow); the glacier scene then shows ice caps but no tongues.
 8. **No stored seasonal snow.** Perennial snow is `ice_m`; seasonal snow
-   is µ's `snow_persistence` with the season setting.
+   is µ's `snow_persistence`, and its depth with drifts and scour is µ's
+   `snow_depth` for the season setting *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 9)*.
 9. **Soil moisture derived first,** stored only when hydrology moves to
    the tree.
 10. **Fresh lava glass may go to roughness 0.35** with faint sheen for its
@@ -1071,9 +1087,12 @@ to undo it.
     epochs over 2 s, so play speed doesn't flicker. *Reverse:* set the
     limit to infinity.
 15. **Inputs are gathered per tile, not per vertex**, since every sim input
-    varies on the leaf scale. *Reverse:* per-vertex sampling (more GPU
+    varies on the leaf scale; the tile is the shared context tile
+    *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 2)*. *Reverse:* per-vertex sampling (more GPU
     cost, no visible gain at leaf ≥ 1 km).
-16. **Representative species: at most 3 per order in view.** Knob.
+16. **Representative species: at most 3 per order per species cell**
+    (`species_per_cell`, `species_cell_m` in `detail.toml`), not per view,
+    since a view depends on the camera *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 4)*. Knob.
 17. **Underwater band 0 is out of scope** for the first pass. Water
     surface and the bottom through shallow water (under ~2 m) are in.
 18. **Look bindings** (`looks.toml`) let any field, a mod's data fields

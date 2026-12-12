@@ -588,6 +588,10 @@ spacing. Two new kinds are proposed, not drafted (§7):
 
 ### 2.6 Microclimate (µ)
 
+The full output list and the models are in the
+[microclimate spec](microclimate-spec.md#13-outputs); the table below is
+what band 1 asked for.
+
 | Output | Units | From | Status | Declared in |
 |---|---|---|---|---|
 | `core:snow_depth` | m | snow persistence, the season's precipitation (precipitation × seasonality), drift in the lee and scour on crests by wind exposure above `transport_wind` | new | Rust function; `[snow]` knobs |
@@ -970,7 +974,7 @@ namespaced.
 | Surf | surf function, swash, cusps, foam | `[surf]`; `foam` material | — | retuned constants; a foam colour |
 | Scarps and steps | diffusion profile with free face | `[scarp]`; `core:scarp` in `marks.toml` | which events make scarps (`marks.luau`) | a new step-like mark kind from the `fault_scarp` feature |
 | Cliffs and talus | cliff mask, talus cones, block supply | `[talus]`; `talus` material (`tint = "source"`) and pattern | — | a talus look per rock (a pattern row) |
-| Snow | µ: drift and scour | `[snow]` (moves to `microclimate.toml`) | — | retuned thresholds |
+| Snow | µ: drift and scour | `[snow]` in `microclimate.toml` (moved 2026-12-12) | — | retuned thresholds |
 | Stands | placement cells, ranks, shell, impostor selection, limit gradients | `[stand]`, `habitus.toml`, `roles.toml` | lifespan, clonal growth, habitus nudges (`looks.luau`) | new stand looks from existing placement rules |
 | Movers at band 1 | herd function, trails network, piosphere | `[movers]`, `roles.toml` | water dependence, group size, activity (`looks.luau`) | retuned ranges; a mover look |
 | Mounds | `mounds` height feature | `[mounds]` | which orders build mounds (`looks.luau`, from traits) | a mod's order that builds mounds |
@@ -1017,7 +1021,9 @@ inputs; per-band feature caps hold for each preset.
 
 ## 7. What band 1 changes in band 0 and in the tables
 
-**In the band 0 spec** (accepted; these are proposals for the owner):
+**In the band 0 spec** (proposed here; the owner accepted all twelve on
+2026-12-12, and they are **applied** in [band 0](band0-spec.md), each
+marked "accepted 2026-12-12 from band 1 §7"):
 
 1. **Organism placement** (band 0 §4.2: "organism instances: tile key")
    becomes placement cells keyed to the order's spacing (§4.4). Otherwise
@@ -1061,7 +1067,7 @@ inputs; per-band feature caps hold for each preset.
 | `roles.toml` | per role a far representation: `far = "impostor"`, `"shell"`, `"group"` or `"texture"` (harvester: impostor or shell by spacing; mover: group; shaper: texture or mounds) | proposed |
 | `shells.toml` | a depth (`keep_top_m`, ~100 m) beside `keep_top` | proposed (the file isn't in this tree) |
 | `scenes.toml` | six band 1 presets with hover poses | proposed, with band 0's presets |
-| `microclimate.toml` | takes `[snow]` from `detail.toml` | proposed, with band 0's file |
+| `microclimate.toml` | takes `[snow]` from `detail.toml` | drafted ([microclimate spec](microclimate-spec.md), 2026-12-12) |
 
 The drafted rows:
 

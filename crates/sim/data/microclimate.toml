@@ -1,0 +1,461 @@
+# ANCHOR: schema
+# Constants of the microclimate function µ: the stateless layer that turns
+# a leaf's climate into the local climate bands 0–3 need at ~1–100 m
+# (docs/microclimate-spec.md; band0-spec §2.6 and §3.5; band1-spec §2.6).
+#
+# DRAFT (2026-12-12, branch microclimate-spec): read by no code yet.
+# Unlike the other band tables, this file stays in crates/sim/data when
+# `sim-detail` exists: the cryosphere (a sim module) reads the rain–snow
+# partition in [snow], so the sim and µ share one threshold
+# (microclimate-spec decision 9).
+#
+# Each section belongs to one Rust term of µ; the term's shape is Rust,
+# its coefficients are here. A mod retunes a section with a [[patch]]
+# whose target is the section (`core:microclimate/pooling`); a new
+# section is a new term ("needs Rust"). A mod may add [[modifier]] and
+# [[life_response]] rows (below) without Rust.
+#
+# Not copied here, read by name: the moist lapse rate
+# (`atmosphere.lapse_rate`), the solar constant, obliquity, rotation and
+# surface pressure (planet and atmosphere knobs), surface gravity (derived
+# from the radius), the epoch blend time (bands.toml [mosaic] blend_s),
+# the stand thinning margin (detail.toml [stand] limit_spreads).
+#
+# Units: SI (m, s, K, W/m²); °C for temperatures on the Celsius scale;
+# slopes as m/m (tan of the angle); angles in degrees where named _deg.
+# Values marked TUNE need tuning against reference scenes; everything else
+# is an Earth value with its source beside it.
+#
+# [reference]   what the leaf fields mean, and air properties
+#   air_height_m        height of the leaf's air temperature (screen).
+#   wind_height_m       height of the leaf's wind.
+#   cp_air_j_kg_k       specific heat of air at constant pressure; the dry
+#                       adiabatic lapse rate is g / cp (Rust), so it follows
+#                       the planet's gravity and air.
+#
+# [terrain]     fixed physical scales of the terrain inputs (camera free)
+#   grid                µ nodes per context tile edge (bands.toml
+#                       context_tile_m), shared edge nodes.
+#   horizon_grid        nodes per edge for horizon angles (coarser).
+#   insolation_scale_m  slope and aspect are taken from the limit surface
+#                       low-passed at this wavelength.
+#   horizon_azimuths    directions of the horizon map.
+#   horizon_near_m      reach of the near horizon march (band 1–3 height).
+#   horizon_far_m       reach of the far horizon march (band 3+ height).
+#   sx_dmax_m           upwind reach of the shelter index Sx.
+#   tpi_radii_m         radii of the depth-below-surroundings rings.
+#   shore_reach_m       farthest shoreline distance looked for.
+#
+# [radiation]   slope and aspect insolation and shading
+#   clear_transmissivity  direct-beam transmittance at zenith, sea-level
+#                       pressure; air mass scales with surface pressure.
+#   diffuse_coeff       clear-sky diffuse = coeff · (1 − τ^m) · S cos z.
+#   cloud               { a, b }: global = clear · (1 − a · N^b).
+#   cloud_diffuse       { base, gain }: diffuse share = base + gain · N².
+#   air_k_per_w_m2      air temperature gain per W/m² of extra absorbed
+#                       daily-mean shortwave against flat ground.
+#   wind_mixing_m_s     the gain is divided by (1 + u / this).
+#   surface_albedo      default ground albedo when no material is known.
+#
+# [diurnal]     the day's cycle
+#   dtr_clear_k         daily temperature range under clear skies, dry
+#                       ground, 24 h day.
+#   dtr_cloud_damp      share of the range removed by full overcast.
+#   dtr_moist_damp      share removed by saturated soil.
+#   dtr_day_exp         range ∝ (day length / 24 h)^exp.
+#   tmax_solar_h        local solar hour of the daily maximum.
+#   night_decay_h       e-folding time of the night cooling curve.
+#   synoptic_sd_k       { base, per_amplitude }: day-to-day sd of the daily
+#                       mean = base + per_amplitude · seasonal amplitude.
+#   year_samples        evaluations per year in the year loop.
+#
+# [pooling]     cold-air pools, inversions and the thermal belt
+#   pool_k              floor-to-rim deficit on a clear, calm night in an
+#                       open valley of depth ≥ inversion_max_m.
+#   pool_max_k          cap for closed basins (sinkholes).
+#   closed_gain         multiplier for closed basins over open valleys.
+#   calm_wind_m_s       wind at wind_height_m below which the surface layer
+#                       decouples (a "calm" night).
+#   inversion_max_m     deepest inversion; deeper valleys fill this far.
+#   thermal_belt_k      warmth of the slope band at the inversion top.
+#   night_mean_share    mean night deficit as a share of the dawn deficit.
+#   ramp_k              width of every temperature ramp µ uses (no hard
+#                       thresholds anywhere).
+#
+# [frost]       frost hollows and the growing season
+#   frost_c             daily minimum below which a day is a frost day.
+#   growing_c           daily mean above which a day is a growing day.
+#
+# [wind]        exposure, shelter, speed-up and foehn
+#   speedup             { ridge, escarpment, cap }: fractional speed-up
+#                       ΔS = coeff · H / L on crests, capped.
+#   sx_full_deg         Sx (upwind horizon angle) at which shelter is full.
+#   shelter_min         exposure multiplier in full shelter.
+#   exposure_range      [min, max] of the exposure multiplier.
+#   variable_wind_m_s   prevailing-direction weight = |v| / (|v| + this);
+#                       the rest of the exposure is averaged over all
+#                       directions.
+#   valley_steering     share of the wind turned along an enclosed valley.
+#   z0                  { bare_m, snow_m, water_m, over_height }:
+#                       roughness lengths; vegetation z0 = over_height ·
+#                       stand height.
+#   foehn_share         share of the dry–moist lapse difference over the
+#                       descent that shows in the annual mean on lee slopes.
+#   foehn_min_drop_m    descents shorter than this give no foehn.
+#   foehn_fetch_m       how far upwind the crest is looked for.
+#
+# [fog]         radiation fog, cloud immersion, sea fog
+#   magnus              { a, b_c }: dewpoint from humidity (Magnus form).
+#   lcl_m_per_k         cloud base height per K of dewpoint depression.
+#   immersion_band_m    ground this far above the cloud base is in cloud
+#                       on upslope-wind days.
+#   radiation_ramp_k    fog grows from 0 to full as night cooling exceeds
+#                       the dusk dewpoint depression by this much.
+#   burn_off_h          hours after sunrise until radiation fog is gone.
+#   sea               { contrast_k, inland_m, top_m }: sea fog where air is
+#                       warmer than the water by contrast_k (full at 2×),
+#                       reaching inland with e-folding inland_m, below top_m.
+#   density             { radiation, immersion, sea }: fog density (0–1)
+#                       of each kind at full strength.
+#
+# [snow]        snow fraction, pack, melt, drift (moved from detail.toml)
+#   rain_snow_c         temperature at which half of precipitation falls as
+#                       snow. The one source: the cryosphere and
+#                       weather.toml (through `snow_fraction`) use it.
+#   rain_snow_width_k   10–90 % width of the rain–snow transition.
+#   ddf_mm_k_day        melt per positive degree-day, temperature part.
+#   rad_melt_mm_k_day_w melt per positive degree-day per W/m² of absorbed
+#                       shortwave (enhanced temperature index).
+#   snow_albedo         albedo used in the radiation melt term.
+#   density_kg_m3       settled seasonal snow, to turn water into depth.
+#   transport_wind      wind at wind_height_m above which dry snow drifts.
+#   drift_gain          snow depth in a full lee, as a multiple of level.
+#   scour               depth left on a fully exposed crest, as a share.
+#   shed_slope          [holds, sheds]: full snow below, none above, m/m.
+#   avalanche_slope     [min, max] slope of avalanche start zones, m/m.
+#   interception        share of snowfall a closed canopy holds (and
+#                       sublimates), times cover.
+#   carryover_years     most years of carryover a perennial patch shows
+#                       (glaciers are the sim's `ice`, not µ).
+#
+# [moisture]    soil moisture by topographic position
+#   twi_ref             topographic wetness index of a typical point; the
+#                       leaf's soil moisture is read as the value there.
+#   twi_gain            moisture per unit of TWI above twi_ref.
+#   hand_wet_m          height above nearest drainage below which ground
+#                       is seasonally waterlogged.
+#   hand_width_m        width of that ramp.
+#   sun_dry_per_w_m2    moisture lost per W/m² of extra insolation.
+#   wetland_slope       below this slope, saturated ground is a wetland.
+#
+# [spray]       salt spray inland from breaking waves
+#   distance_m          e-folding distance inland.
+#   height_m            e-folding height above the sea.
+#   wave_ref_w_m        wave power at which spray is full strength.
+#   onshore_min         share of the wind onshore below which spray stops.
+#
+# [canopy]      under a closed stand (the floor stratum)
+#   extinction          Beer–Lambert k for light through leaves.
+#   lai_closed          leaf area index of a closed stand (cover 1,
+#                       openness 0); LAI = this · cover · (1 − openness).
+#   tmax_offset_k       daily maximum under full cover against open ground.
+#   tmin_offset_k       daily minimum under full cover.
+#   wind_attenuation    canopy wind profile u(z) = u_h · e^(a (z/h − 1)).
+#   floor_height_m      height the floor stratum is evaluated at.
+#
+# [view]        the shown (not climatological) outputs
+#   season              default season setting: "median" (each point's
+#                       median day), "summer", "winter" or "running"
+#                       (follows the view clock's year).
+#   now_update_s        wall seconds between updates of the "now" layer.
+#   rebake_tolerance    { temperature_k, moisture, snow_m }: a context
+#                       tile's climatology is recomputed when its sampled
+#                       inputs move this far, then cross-faded.
+#   rebake_per_s        most context tiles rebaked per wall second
+#                       (nearest first; the rest hold, eased).
+#
+# [[modifier]]  a field (Rust or a mod's data field) that adds to a µ
+#   output, so a mod can make a hot spring warm and foggy without Rust.
+#   id                  bare id.
+#   field               the field read (sampled per context tile).
+#   output              the µ output it changes (Rust vocabulary, §1.3 of
+#                       the spec; only climatological outputs).
+#   op                  "add" or "scale".
+#   ramp                [[value, amount], ...] field value → amount.
+#   visibility, writable, grant   as for every row.
+#   At most [settings] max_modifiers per context tile, by priority.
+#
+# [[life_response]]  how a µ output limits an order's stand (read by the
+#   placement downscaling, band0-spec §3.3, band1-spec §3.5).
+#   id                  bare id.
+#   output              µ output (climatological only).
+#   stat                the order statistic it is compared with: a Rust
+#                       order stat ("thermal", "water") or a per-order
+#                       tolerance written once by Luau ("frost", "salt",
+#                       "wind", "shade", "snow").
+#   curve               Rust vocabulary: "gaussian" (value against the
+#                       stat's mean and spread) or "limit" (full up to the
+#                       stat's limit, thinning over detail.toml's
+#                       limit_spreads).
+#   strata              which strata it applies to: "open", "floor".
+# ANCHOR_END: schema
+
+format = 1
+
+# ANCHOR: values
+[settings]
+max_modifiers = 2          # TUNE with the bench
+
+[reference]
+# WMO guide (WMO-No. 8): air temperature at 1.25–2 m in a screen, wind
+# at 10 m over open level ground. 0c's leaf fields are defined this way.
+air_height_m = 2.0
+wind_height_m = 10.0
+# Dry air, 1004 J/(kg·K); g/cp = 9.8 K/km on Earth. A CO2 atmosphere is
+# ~840, an H2 one ~14,000.
+cp_air_j_kg_k = 1004.0
+
+[terrain]
+grid = 33                  # ~4.7 m spacing in a 150 m context tile
+horizon_grid = 17          # ~9.4 m; TUNE with the cost
+insolation_scale_m = 20.0  # air near the ground feels slopes ≥ ~10–30 m (Bennie et al. 2008); TUNE
+horizon_azimuths = 16
+horizon_near_m = 1000.0    # band1-spec §3.7's ~1 km apron
+horizon_far_m = 30000.0    # a 2 km peak at 30 km shades below ~4° sun; TUNE
+# Winstral, Elder & Davis 2002: the upwind shelter index Sx with a 100 m
+# search distance explained drift and scour best.
+sx_dmax_m = 100.0
+tpi_radii_m = [300.0, 2000.0]   # slope hollows and valley floors; TUNE
+shore_reach_m = 20000.0
+
+[radiation]
+# Clear-sky transmittance ~0.6–0.75 at sea level; diffuse 0.3 · (1 − τ^m)
+# (Campbell & Norman 1998, An Introduction to Environmental Biophysics,
+# ch. 11).
+clear_transmissivity = 0.75
+diffuse_coeff = 0.3
+# Kasten & Czeplak 1980 (Solar Energy 24): G/G_clear = 1 − 0.75 N^3.4;
+# diffuse share = 0.3 + 0.7 N².
+cloud = { a = 0.75, b = 3.4 }
+cloud_diffuse = { base = 0.3, gain = 0.7 }
+# Pole- and equator-facing slopes differ by ~1–3 K in near-surface air
+# and more at the ground (Bennie et al. 2008, Ecol. Model. 216; Maclean
+# et al. 2019, microclima). Order of magnitude; TUNE.
+air_k_per_w_m2 = 0.02
+wind_mixing_m_s = 3.0      # TUNE
+surface_albedo = 0.2
+
+[diurnal]
+# Clear, dry continental days range ~12–16 K; clouds and wet soil cut it
+# by about half (Dai, Trenberth & Karl 1999, J. Climate 12).
+dtr_clear_k = 14.0
+dtr_cloud_damp = 0.6
+dtr_moist_damp = 0.3
+# A periodic surface forcing penetrates ∝ √period, so a longer day gives a
+# larger range. Physical scaling, not an Earth measurement; TUNE.
+dtr_day_exp = 0.5
+# Parton & Logan 1981 (Agric. Meteorol. 23): sine by day with the maximum
+# ~1.5–2 h after solar noon in air, exponential decay at night.
+tmax_solar_h = 14.0
+night_decay_h = 4.0
+# Day-to-day sd of the daily mean: ~1 K in the tropics, 3–5 K in
+# continental mid-latitudes. TUNE.
+synoptic_sd_k = { base = 1.0, per_amplitude = 0.15 }
+year_samples = 12
+
+[pooling]
+# Valley floors on clear, calm nights run 5–10 K below the slopes; closed
+# sinkholes 20–30 K (Whiteman 2000, Mountain Meteorology; Clements et al.
+# 2003, Peter Sinks). Pools drive microrefugia (Dobrowski 2011, Glob.
+# Change Biol. 17).
+pool_k = 6.0
+pool_max_k = 20.0
+closed_gain = 2.0          # TUNE
+calm_wind_m_s = 2.0        # decoupling below ~1.5–2.5 m/s at 10 m; TUNE
+inversion_max_m = 300.0    # valley inversions 100–600 m deep (Whiteman 2000)
+# The thermal belt: mid-slopes at the inversion top stay warmest at night
+# (Geiger, Aron & Todhunter, The Climate Near the Ground).
+thermal_belt_k = 2.0
+night_mean_share = 0.6     # TUNE
+ramp_k = 1.0               # TUNE
+
+[frost]
+frost_c = 0.0
+# Treelines sit at a growing-season mean of ~6–7 °C worldwide; a growing
+# day has a daily mean above ~1–3 °C in Körner & Paulsen 2004 (J.
+# Biogeogr. 31). TUNE.
+growing_c = 3.0
+
+[wind]
+# Speed-up over low hills ΔS ≈ 1.6 H/L on 2-D ridges, 0.8 H/L on
+# escarpments (Jackson & Hunt 1975; Taylor & Lee 1984, Climatol. Bull. 18).
+speedup = { ridge = 1.6, escarpment = 0.8, cap = 1.0 }
+sx_full_deg = 20.0         # TUNE
+shelter_min = 0.3          # TUNE
+exposure_range = [0.2, 2.0]
+variable_wind_m_s = 3.0    # TUNE
+valley_steering = 0.5      # TUNE
+# Roughness lengths: snow ~1 mm, bare soil ~5 mm, open water ~0.2 mm
+# (Wieringa 1993, Bound.-Layer Meteorol. 63); z0 ≈ 0.1 × canopy height
+# (Brutsaert 1982, Evaporation into the Atmosphere).
+z0 = { bare_m = 0.005, snow_m = 0.001, water_m = 0.0002, over_height = 0.1 }
+# Foehn warms lee valleys by several K while it blows (Richner & Hächler
+# 2013, in Mountain Meteorology); its annual-mean share is small. TUNE.
+foehn_share = 0.15
+foehn_min_drop_m = 300.0
+foehn_fetch_m = 20000.0
+
+[fog]
+# Alduchov & Eskridge 1996 (J. Appl. Meteor. 35).
+magnus = { a = 17.625, b_c = 243.04 }
+# Cloud base ≈ 125 m per K of dewpoint depression (Lawrence 2005, BAMS 86).
+lcl_m_per_k = 125.0
+immersion_band_m = 200.0   # TUNE
+radiation_ramp_k = 2.0     # TUNE
+burn_off_h = 3.0           # radiation fog lifts ~2–4 h after sunrise
+# Sea fog: warm, moist air over colder (upwelling) water; marine layers
+# 300–800 m deep, fog reaching tens of km inland on desert coasts (Namib,
+# Atacama, California; Koračin et al. 2014, Atmos. Res. 143).
+sea = { contrast_k = 2.0, inland_m = 15000.0, top_m = 600.0 }
+density = { radiation = 0.8, immersion = 1.0, sea = 0.7 }   # TUNE
+
+[snow]
+# Jennings et al. 2018 (Nat. Commun. 9): global mean rain–snow threshold
+# 1.0 °C, the transition spread over a few K.
+rain_snow_c = 1.0
+rain_snow_width_k = 3.0
+# Enhanced temperature index (Hock 1999, J. Glaciol. 45): melt =
+# (MF + a · I) · T⁺, with MF ~1.8 mm/(K·d) and a ~0.6e-3 mm/(K·h) per
+# W/m² (×24 = 0.0144 per day); with ~150 W/m² absorbed that gives
+# ~4 mm/(K·d), inside snow's 3–5 typical (Hock 2003, J. Hydrol. 282).
+ddf_mm_k_day = 1.8
+rad_melt_mm_k_day_w = 0.0144
+snow_albedo = 0.75
+# Seasonal snow densities ~220–350 kg/m³ by snow class (Sturm et al.
+# 2010, J. Hydrometeor. 11).
+density_kg_m3 = 300.0
+# Dry snow starts to drift at ~7–8 m/s of wind at 10 m (Li & Pomeroy 1997:
+# mean threshold 7.7 m/s for dry snow).
+transport_wind = 7.5
+drift_gain = 3.0           # TUNE: lee drifts several times the level depth
+scour = 0.3                # TUNE
+# Snow holds on slopes up to ~45° and rarely builds above ~60°; most slab
+# avalanches start on 30–45° (McClung & Schaerer, The Avalanche Handbook).
+shed_slope = [1.0, 1.73]
+avalanche_slope = [0.58, 1.0]
+# Dense conifer canopies intercept up to ~60 % of snowfall, much of it
+# sublimating (Hedstrom & Pomeroy 1998, Hydrol. Process. 12). TUNE.
+interception = 0.4
+carryover_years = 1.0
+
+[moisture]
+# TWI = ln(a / tan β) (Beven & Kirkby 1979); catchment means ~6–9 at
+# 10–30 m resolution (Sørensen, Zinko & Seibert 2006, HESS 10). A fixed
+# reference keeps µ seamless (no per-tile mean). TUNE.
+twi_ref = 7.0
+twi_gain = 0.05            # TUNE
+# HAND classes in central Amazonia: below ~5 m waterlogged, 5–15 m
+# ecotone, above upland (Rennó et al. 2008, Remote Sens. Environ. 112).
+hand_wet_m = 5.0
+hand_width_m = 5.0
+sun_dry_per_w_m2 = 0.001   # TUNE
+wetland_slope = 0.02       # TUNE
+
+[spray]
+# Salt deposition falls by an order of magnitude within the first
+# ~100–300 m inland (Boyce 1954, Ecol. Monogr. 24). TUNE.
+distance_m = 100.0
+height_m = 40.0            # cliff tops catch less; TUNE
+# Mean wave power on exposed coasts ~20–60 kW/m (Gunn & Stock-Williams
+# 2012, Renew. Energy 44).
+wave_ref_w_m = 20000.0
+onshore_min = 0.1          # TUNE
+
+[canopy]
+# Beer–Lambert through leaves, k ≈ 0.5 for a spherical leaf-angle
+# distribution (Monsi & Saeki 1953; Campbell & Norman 1998).
+extinction = 0.5
+# Forest LAI ~4–6 (Asner, Scurlock & Hicke 2003, Glob. Ecol. Biogeogr. 12).
+lai_closed = 5.0
+# Under forest canopies maxima are ~4.1 K lower and minima ~1.1 K higher
+# than in the open (De Frenne et al. 2019, Nat. Ecol. Evol. 3).
+tmax_offset_k = -4.1
+tmin_offset_k = 1.1
+# Canopy wind attenuation coefficient ~1–4 (Cionco 1965, J. Appl. Meteor. 4).
+wind_attenuation = 2.5
+floor_height_m = 0.5
+
+[view]
+season = "median"          # band0-spec decision 3: a view setting
+now_update_s = 1.0         # TUNE
+rebake_tolerance = { temperature_k = 0.1, moisture = 0.01, snow_m = 0.02 }   # TUNE
+rebake_per_s = 20          # TUNE with the bench
+
+# Core life responses. A mod adds rows for its own tolerances.
+[[life_response]]
+id = "thermal"
+output = "local_temperature"
+stat = "thermal"
+curve = "gaussian"
+strata = ["open", "floor"]
+
+[[life_response]]
+id = "growing"
+output = "growing_temperature"
+stat = "thermal"
+curve = "limit"
+strata = ["open"]
+
+[[life_response]]
+id = "water"
+output = "local_moisture"
+stat = "water"
+curve = "gaussian"
+strata = ["open", "floor"]
+
+[[life_response]]
+id = "frost"
+output = "frost_frequency"
+stat = "frost"
+curve = "limit"
+strata = ["open", "floor"]
+
+[[life_response]]
+id = "snow"
+output = "snow_persistence"
+stat = "snow"
+curve = "limit"
+strata = ["open", "floor"]
+
+[[life_response]]
+id = "wind"
+output = "wind_exposure"
+stat = "wind"
+curve = "limit"
+strata = ["open"]
+
+[[life_response]]
+id = "salt"
+output = "spray"
+stat = "salt"
+curve = "limit"
+strata = ["open"]
+
+[[life_response]]
+id = "shade"
+output = "floor_light"
+stat = "shade"
+curve = "limit"
+strata = ["floor"]
+# ANCHOR_END: values
+
+# ANCHOR: modifier_example
+# Example (commented): a mod's data field `hot_springs:heat` (W/m² of
+# geothermal flux) warms the ground and fogs it.
+# [[modifier]]
+# id = "spring_warmth"
+# field = "hot_springs:heat"
+# output = "local_temperature"
+# op = "add"
+# ramp = [[0.0, 0.0], [50.0, 3.0]]
+# ANCHOR_END: modifier_example

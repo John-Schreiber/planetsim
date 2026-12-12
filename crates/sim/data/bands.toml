@@ -7,8 +7,7 @@
 # crates/sim/data because marks (sim state) name bands; it moves to the
 # `sim-detail` crate's data folder when that crate exists (band0-spec
 # decision 6). Once wired, this file is the one source of the band table:
-# growth §8 and band0-spec §4.3 should include it instead of their own
-# tables.
+# band0-spec §4.3 includes it (anchor `bands`); growth §8 should too.
 #
 # Bands need Rust detail functions, so a mod can retune a band (patch) but
 # not add one: a new row fails as "needs Rust" unless it only names
@@ -76,6 +75,7 @@
 
 format = 1
 
+# ANCHOR: bands
 [[band]]
 id = "band0"
 label = "human"
@@ -175,6 +175,8 @@ organisms = 0
 clutter = 0
 rocks = 0
 made_by = "sim"
+
+# ANCHOR_END: bands
 
 # ANCHOR: blend
 [blend]

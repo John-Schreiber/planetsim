@@ -1,7 +1,7 @@
 # ANCHOR: schema
 # Constants of the stateless detail functions of band 1 ("stand", ~10 m;
 # docs/band1-spec.md). Each section belongs to one Rust detail function
-# (channels, surf, scarps, talus, snow, stands, movers, mounds); the
+# (channels, surf, scarps, talus, stands, movers, mounds); the
 # function's shape is Rust, its coefficients are here.
 #
 # DRAFT (2026-12-12, branch band1-spec): not read yet. Moves with the
@@ -9,8 +9,8 @@
 # patterns.toml) to the `sim-detail` crate's data folder when it exists
 # (band0-spec decision 6). A mod retunes a section with a [[patch]]; it
 # can't add a section (that is a new detail function: "needs Rust").
-# The microclimate's constants go in their own `microclimate.toml`
-# (band0-spec §5); [snow] moves there when that file is drafted.
+# The microclimate's constants are in their own `microclimate.toml`
+# (docs/microclimate-spec.md); [snow] moved there on 2026-12-12.
 #
 # Units: SI (m, s, m³/s); slopes as m/m (tan of the angle).
 #
@@ -55,14 +55,6 @@
 #   repose_slope        slope of the talus apron, m/m.
 #   block_joint_factor  block size = factor · the source rock's joint
 #                       spacing (joint_m, scaled by bed thickness).
-#
-# [snow]  snow on the ground in the season shown (µ outputs)
-#   transport_wind      wind at 10 m above which dry snow drifts, m/s.
-#   drift_gain          snow depth in a full lee, as a multiple of the
-#                       level depth.
-#   scour               snow depth left on a fully exposed crest, as a
-#                       share of the level depth.
-#   avalanche_slope     [min, max] slope of avalanche start zones, m/m.
 #
 # [stand]  stands of sessile orders (harvesters, shaper colonies)
 #   shell_spacing_m     orders whose mean spacing is below this are drawn
@@ -140,15 +132,6 @@ wet_factor = { dry = 0.5, wet = 3.0 }   # TUNE
 cliff_slope = 1.2          # ~50°; TUNE
 repose_slope = 0.7         # ~35°, angular debris
 block_joint_factor = 1.0   # TUNE
-
-[snow]
-# Dry snow starts to drift at ~7–8 m/s of wind at 10 m (Li & Pomeroy 1997:
-# mean threshold 7.7 m/s for dry snow).
-transport_wind = 7.5
-drift_gain = 3.0           # TUNE: lee drifts several times the level depth
-scour = 0.3                # TUNE
-# Most slab avalanches start on 30–45° slopes (tan 0.58–1.0).
-avalanche_slope = [0.58, 1.0]
 
 [stand]
 shell_spacing_m = 4.0      # ~one band 1 vertex spacing at 1 km; TUNE with the bench
