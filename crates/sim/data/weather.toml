@@ -20,8 +20,9 @@
 #                { humid = { rh_above = x, wind_below_m_s = y } };
 #                { windy_dry = { precip_below_m_yr = p, wind_above_m_s = w } };
 #                { always = p }.
-#   needs      AND-ed ranges on the local climate (µ outputs, band0-spec
-#              §2.6): { local_temperature_above / _below, ... }.
+#   needs      AND-ed ranges on the local climate (µ outputs,
+#              microclimate-spec §1.3): { <output>_above / _below, ... },
+#              e.g. local_temperature_above, snow_fraction_above.
 #   look       channels (Rust vocabulary): { particles = "rain" | "snow" |
 #              "dust" | "none", fog = 0–1, wetness = 0–1, gust = ×,
 #              cloud = 0–1 }.
@@ -31,14 +32,14 @@
 format = 1
 
 # Earth's wet days average ~10 mm (global mean precipitation ~1 m/yr over
-# ~100–150 wet days). Rain turns to snow below ~1 °C (Jennings et al.
-# 2018: global mean rain–snow threshold 1.0 °C).
+# ~100–150 wet days). Rain or snow follows µ's `snow_fraction`, whose
+# threshold is microclimate.toml's [snow] rain_snow_c (one source).
 [[weather]]
 id = "snow"
 label = "snow"
 priority = 50
 chance = { wet_days = { mean_mm_per_wet_day = 8.0 } }
-needs = { local_temperature_below = 1.0 }
+needs = { snow_fraction_above = 0.5 }
 look = { particles = "snow", fog = 0.2, wetness = 0.0, gust = 1.0, cloud = 1.0 }
 
 # Thunderstorms: warm, wet, convective. TUNE.
@@ -55,7 +56,7 @@ id = "rain"
 label = "rain"
 priority = 40
 chance = { wet_days = { mean_mm_per_wet_day = 10.0 } }
-needs = { local_temperature_above = 1.0 }
+needs = { snow_fraction_below = 0.5 }
 look = { particles = "rain", fog = 0.1, wetness = 1.0, gust = 1.2, cloud = 1.0 }
 
 # Radiation and advection fog: relative humidity near saturation, calm.
