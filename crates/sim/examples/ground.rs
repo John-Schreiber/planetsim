@@ -36,14 +36,14 @@ fn main() {
         world.step(1e5);
     }
     let sea = world.params.sea_level_m;
-    let land: Vec<usize> = (0..world.space.len()).filter(|&i| world.elevation[i] > sea).collect();
+    let land: Vec<usize> = (0..world.space.len()).filter(|&i| world.elevation()[i] > sea).collect();
     println!("{} land cells of {} at {:.0} Myr (level {level}, seed {seed})", land.len(), world.space.len(), world.time_yr / 1e6);
     let of = |f: &dyn Fn(usize) -> f64| land.iter().map(|&i| f(i)).collect::<Vec<_>>();
     println!("-- inputs (land) --");
-    quantiles("height m", of(&|i| world.elevation[i] - sea));
-    quantiles("uplift m/yr", of(&|i| world.uplift[i]));
+    quantiles("height m", of(&|i| world.elevation()[i] - sea));
+    quantiles("uplift m/yr", of(&|i| world.uplift()[i]));
     quantiles("tectonic_m", of(&|i| world.plates.tectonic_m[i]));
-    quantiles("surf_load m", of(&|i| world.surface_load[i]));
+    quantiles("surf_load m", of(&|i| world.surface_load()[i]));
     quantiles("precip m/yr", of(&|i| world.climate.precip_m_yr[i]));
     quantiles("temp C", of(&|i| world.climate.temperature_c[i]));
     quantiles("vegetation", of(&|i| world.climate.vegetation[i]));
@@ -95,7 +95,7 @@ fn main() {
     let dir = std::path::Path::new("out/ground");
     std::fs::create_dir_all(dir).expect("create out/ground");
     let colour: Vec<[f64; 3]> = (0..world.space.len())
-        .map(|i| if world.elevation[i] > sea { sim::ground::cell_ground(&world, i).comp.colour() } else { [20.0, 30.0, 50.0] })
+        .map(|i| if world.elevation()[i] > sea { sim::ground::cell_ground(&world, i).comp.colour() } else { [20.0, 30.0, 50.0] })
         .collect();
     let mut px = vec![0u8; w * h * 3];
     for y in 0..h {

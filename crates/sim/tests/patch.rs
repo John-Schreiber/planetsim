@@ -51,7 +51,7 @@ fn cut_from_a_world() {
     // The land cell carrying the most water: a big river crosses it.
     let sea = w.params.sea_level_m;
     let c = (0..w.space.len())
-        .filter(|&i| w.elevation[i] > sea + 50.0)
+        .filter(|&i| w.elevation()[i] > sea + 50.0)
         .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
         .expect("land");
     let make = || {
@@ -369,7 +369,7 @@ fn coarse_to_fine_512_spin_up_is_deterministic_and_continuous() {
     }
     let sea = w.params.sea_level_m;
     let c = (0..w.space.len())
-        .filter(|&i| w.elevation[i] > sea + 50.0)
+        .filter(|&i| w.elevation()[i] > sea + 50.0)
         .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
         .expect("land");
     let center = w.space.sample_pos(c);

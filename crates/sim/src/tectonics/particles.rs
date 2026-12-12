@@ -1430,7 +1430,7 @@ impl Tectonics {
     /// Uplift from the boundaries: convergence times the setting's gain,
     /// plus crust waiting to be accreted, spread into belts of
     /// `orogen_width_km`; then the plumes' volcanism.
-    pub(super) fn boundary_uplift(&mut self, space: &Space, p: &TectonicParams, dt_yr: f64, uplift: &mut Vec<f64>) {
+    pub(super) fn boundary_uplift(&mut self, space: &Space, p: &TectonicParams, dt_yr: f64, uplift: &mut [f64]) {
         let n = space.len();
         let release = 1.0 - (-dt_yr / (p.accretion_myr * 1e6).max(1.0)).exp_d();
         let width = REFERENCE_NODE_KM / self.hood.spacing_km;
@@ -1448,8 +1448,9 @@ impl Tectonics {
             *out = conv[i] * gain * width + r / dt_yr;
         });
         space.smooth(&mut raw, belt_passes(p.orogen_width_km, self.hood.spacing_km));
-        uplift.clear();
-        uplift.extend(raw.iter().zip(&self.volcanic_m_yr).map(|(r, v)| r + v));
+        for ((u, r), v) in uplift.iter_mut().zip(&raw).zip(&self.volcanic_m_yr) {
+            *u = r + v;
+        }
         self.tectonic_uplift = raw;
     }
 

@@ -23,7 +23,7 @@ fn land_compositions_sum_to_one_and_words_are_in_range() {
         for word in ground_words(c) {
             assert!(word.iter().all(|v| (0.0..=1.0).contains(v)), "cell {i}: {word:?}");
         }
-        if w.elevation[i] <= sea {
+        if w.elevation()[i] <= sea {
             continue;
         }
         land += 1;

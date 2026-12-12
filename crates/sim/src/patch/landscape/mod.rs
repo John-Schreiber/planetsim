@@ -437,7 +437,7 @@ impl Patch {
         let field = |f: &[f64]| -> Vec<f64> { (0..n * n).map(|k| located.apply(k, f)).collect() };
         let noise = Noise::new(seed);
         // Fine relief below the cell scale: rougher where the ground is high.
-        let base_h = field(&world.elevation);
+        let base_h = field(world.elevation());
         let h: Vec<f64> = base_h
             .iter()
             .enumerate()
@@ -451,7 +451,7 @@ impl Patch {
         let runoff = field(&world.climate.runoff_m_yr).into_iter().map(|r| r.max(0.0)).collect();
         let cover: Vec<f64> = field(&world.climate.vegetation).into_iter().map(|v| v.clamp(0.0, 1.0)).collect();
         // The surface rises by the isostatic share of crustal thickening.
-        let uplift = field(&world.uplift).into_iter().map(|u| (0.15 * u).max(0.0)).collect();
+        let uplift = field(world.uplift()).into_iter().map(|u| (0.15 * u).max(0.0)).collect();
 
         // The main river through the centre cell.
         let c = space.locate(center) as usize;
@@ -472,7 +472,7 @@ impl Patch {
         // flows on to (relative to sea level), never above the exit itself.
         // Pinning an inland exit at sea level would let the patch erode down
         // to the sea while the land around it stays high.
-        let exit: Option<(usize, f64)> = (r != c).then(|| (edge_toward(space.sample_pos(r)), world.elevation[r] - sea));
+        let exit: Option<(usize, f64)> = (r != c).then(|| (edge_toward(space.sample_pos(r)), world.elevation()[r] - sea));
         // Faults and karst (docs/deprecated/tectonic-landforms.md B2, C2), keyed by the
         // world's seed so every patch of a world sees the same ones.
         let reach = half * std::f64::consts::SQRT_2;

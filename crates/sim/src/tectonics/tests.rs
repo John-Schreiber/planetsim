@@ -39,7 +39,7 @@ fn rotation_is_orthonormal_and_moves_points() {
 }
 
 /// One tick of `dt_yr` with a plate step after it.
-fn step(t: &mut Tectonics, space: &Space, p: &TectonicParams, dt_yr: f64, elev: &mut [f64], load: &mut [f64], uplift: &mut Vec<f64>) {
+fn step(t: &mut Tectonics, space: &Space, p: &TectonicParams, dt_yr: f64, elev: &mut [f64], load: &mut [f64], uplift: &mut [f64]) {
     t.tick(space, p, 0.0, 6.371e6, dt_yr, elev, load, uplift);
     t.dynamics_pass(space, p, 6.371e6, dt_yr, elev);
 }
@@ -49,7 +49,7 @@ fn run(p: &TectonicParams, steps: usize) -> (Space, Tectonics, f64, usize, usize
     let mut elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
     let mut t = Tectonics::new(&space, &elev, 0.0, p, 6.371e6, 3);
     let cont0 = t.continental_fraction(&space);
-    let (mut carried, mut uplift) = (vec![0.0; space.len()], Vec::new());
+    let (mut carried, mut uplift) = (vec![0.0; space.len()], vec![0.0; space.len()]);
     let (mut spread, mut converge) = (0, 0);
     for _ in 0..steps {
         step(&mut t, &space, p, 2e6, &mut elev, &mut carried, &mut uplift);
@@ -113,7 +113,7 @@ fn slow_plates_still_move() {
         normalize(c)
     };
     let before = marker(&t);
-    let (mut carried, mut uplift) = (vec![0.0; space.len()], Vec::new());
+    let (mut carried, mut uplift) = (vec![0.0; space.len()], vec![0.0; space.len()]);
     // 1 cm/yr for 0.2 Myr steps = 2 km per step, far below the ~290 km cell.
     for _ in 0..500 {
         step(&mut t, &space, &p, 2e5, &mut elev, &mut carried, &mut uplift);
@@ -147,7 +147,7 @@ fn scatter_conserves_crust_volume_and_rides_with_the_plate() {
     let p = TectonicParams { plate_count: 3, rift_rate_per_myr: 0.0, plume_initial_count: 0, plume_rate_per_myr: 0.0, ..Default::default() };
     let mut elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
     let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
-    let (mut load, mut uplift) = (vec![0.0; space.len()], Vec::new());
+    let (mut load, mut uplift) = (vec![0.0; space.len()], vec![0.0; space.len()]);
     for _ in 0..5 {
         step(&mut t, &space, &p, 2e5, &mut elev, &mut load, &mut uplift);
     }

@@ -250,7 +250,7 @@ fn karst_needs_soluble_rock_and_water() {
         assert_eq!(none.fraction, 0.0, "no soluble rock, no karst");
         assert_eq!(none.style, KarstStyle::None);
         let k = karst_at(w, c, &AllLimestone);
-        if w.climate.runoff_m_yr[c] <= KARST_MIN_RUNOFF || w.elevation[c] <= sea {
+        if w.climate.runoff_m_yr[c] <= KARST_MIN_RUNOFF || w.elevation()[c] <= sea {
             assert_eq!(k.fraction, 0.0, "cell {c}: too dry or under the sea");
         }
         wet_karst += (k.fraction > 0.1) as usize;
@@ -314,7 +314,7 @@ fn faulted_patch_from_a_world() {
     let w = world();
     let sea = w.params.sea_level_m;
     // A land cell whose patch gets faults, and a stable land cell.
-    let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation[c] > sea + 50.0).collect();
+    let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation()[c] > sea + 50.0).collect();
     // Dip-slip faults (a transform's strike-slip faults lift nothing).
     let fc = land
         .iter()

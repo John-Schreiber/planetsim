@@ -544,7 +544,7 @@ impl Tectonics {
         dt_yr: f64,
         elevation: &mut [f64],
         surface_load: &mut [f64],
-        uplift: &mut Vec<f64>,
+        uplift: &mut [f64],
     ) {
         self.ensure_hood(space, radius_m);
         self.ticks += 1;

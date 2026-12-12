@@ -70,9 +70,9 @@ fn run(level: u32, myr: f64, seed: u32, params: Params) {
     let w = World::new(level, seed, params.clone());
     let tp = &params.tectonics;
     let (space, mut t) = (w.space.clone(), w.plates.clone());
-    let (mut elevation, mut load, mut uplift) = (w.elevation.clone(), w.surface_load.clone(), w.uplift.clone());
+    let (mut elevation, mut load, mut uplift) = (w.elevation().to_vec(), w.surface_load().to_vec(), w.uplift().to_vec());
     let sea = w.params.sea_level_m;
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
     let ticks = (myr * 1e6 / dt).round() as usize;
     let every = (50e6 / dt) as usize;
     let mut clock = 0.0;

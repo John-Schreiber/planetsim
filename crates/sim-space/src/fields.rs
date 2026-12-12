@@ -57,6 +57,40 @@ pub enum Visibility {
     Private,
 }
 
+/// How the viewer shows a field between two keyframes (pace spec §2.3).
+/// Every declaration carries one; the default follows from the kind
+/// (stocks and intensive fields are `linear`), and a declaration or a
+/// `fields.toml` row overrides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Present {
+    /// Lerp between keyframes (planet-frame fields: temperature, ice, cover).
+    Linear,
+    /// Rides the crust: lerp in the plate frame at positions turned by the
+    /// plate's slerped rotation (relief, crust thickness, rock).
+    Plate,
+    /// Ids and classes: the old value until the change's ease blends it.
+    Discrete,
+    /// Written in jumps (Luau writes outside tendencies): a minimum-jerk
+    /// path over four keyframes.
+    Smooth,
+    /// One component of a vector: lerped per component.
+    Vector,
+}
+
+impl Present {
+    /// The id the pace spec and `fields.toml` use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Present::Linear => "linear",
+            Present::Plate => "plate",
+            Present::Discrete => "discrete",
+            Present::Smooth => "smooth",
+            Present::Vector => "vector",
+        }
+    }
+}
+
 /// Where a declaration came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Declared {
@@ -107,6 +141,8 @@ pub struct FieldDecl {
     /// The palette ramp of its map layer, if any (data fields).
     pub ramp: Option<String>,
     pub declared: Declared,
+    /// How the viewer shows it between keyframes.
+    pub present: Present,
 }
 
 impl FieldDecl {
@@ -129,6 +165,7 @@ impl FieldDecl {
             process: Vec::new(),
             ramp: None,
             declared: Declared::Rust,
+            present: Present::Linear,
         }
     }
 
@@ -156,6 +193,19 @@ impl FieldDecl {
 
     pub fn with_default(mut self, v: f64) -> FieldDecl {
         self.default = v;
+        self
+    }
+
+    /// What the UI shows: a short label and the definition.
+    pub fn about(mut self, label: &str, doc: &str) -> FieldDecl {
+        self.label = label.to_string();
+        self.doc = doc.to_string();
+        self
+    }
+
+    /// Override the presentation kind.
+    pub fn present(mut self, p: Present) -> FieldDecl {
+        self.present = p;
         self
     }
 }
@@ -222,6 +272,11 @@ pub enum AccessError {
 
 /// All fields of a world: declarations, values parallel to the leaves,
 /// tendencies, and the write log.
+///
+/// Serde (G12): a snapshot holds the `saved` fields' values and
+/// tendencies by id, never the declarations; the loader declares the
+/// fields again (Rust registry, then `fields.toml` layers) and calls
+/// [`FieldSet::adopt_saved`]. The write log is not saved.
 #[derive(Clone, Debug, Default)]
 pub struct FieldSet {
     decls: Vec<FieldDecl>,
@@ -229,6 +284,44 @@ pub struct FieldSet {
     tend: Vec<Option<Vec<f64>>>,
     len: usize,
     log: Vec<WriteRecord>,
+    /// Saved fields not (yet) declared: a set fresh from a snapshot, or ids
+    /// of mods that aren't loaded, kept so a save round-trips them.
+    orphans: Vec<SavedField>,
+}
+
+/// One field in a snapshot.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SavedField {
+    id: String,
+    values: Vec<f64>,
+    tendency: Option<Vec<f64>>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedFields {
+    leaves: usize,
+    fields: Vec<SavedField>,
+}
+
+impl serde::Serialize for FieldSet {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut fields: Vec<SavedField> = self
+            .decls
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.saved && d.storage == Storage::Stored)
+            .map(|(k, d)| SavedField { id: d.id.to_string(), values: self.values[k].clone(), tendency: self.tend[k].clone() })
+            .collect();
+        fields.extend(self.orphans.iter().cloned());
+        SavedFields { leaves: self.len, fields }.serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FieldSet {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let saved = SavedFields::deserialize(d)?;
+        Ok(FieldSet { len: saved.leaves, orphans: saved.fields, ..Default::default() })
+    }
 }
 
 impl FieldSet {
@@ -287,6 +380,28 @@ impl FieldSet {
 
     pub fn values_mut<U>(&mut self, f: Field<U>) -> &mut [f64] {
         &mut self.values[f.id as usize]
+    }
+
+    /// Two fields' values at once, both writable. Panics if `a == b`.
+    pub fn values_mut2<A, B>(&mut self, a: Field<A>, b: Field<B>) -> (&mut [f64], &mut [f64]) {
+        let [x, y] = self.values.get_disjoint_mut([a.id as usize, b.id as usize]).expect("two distinct fields");
+        (x, y)
+    }
+
+    /// Three fields' values at once, all writable. Panics on a repeat.
+    pub fn values_mut3<A, B, C>(&mut self, a: Field<A>, b: Field<B>, c: Field<C>) -> (&mut [f64], &mut [f64], &mut [f64]) {
+        let [x, y, z] =
+            self.values.get_disjoint_mut([a.id as usize, b.id as usize, c.id as usize]).expect("three distinct fields");
+        (x, y, z)
+    }
+
+    /// One field writable and the rest readable: `f(values_mut, set)`
+    /// where reading `f`'s own values from the set panics.
+    pub fn with_mut<U, R>(&mut self, f: Field<U>, body: impl FnOnce(&mut [f64], &FieldSet) -> R) -> R {
+        let mut v = std::mem::take(&mut self.values[f.id as usize]);
+        let r = body(&mut v, self);
+        self.values[f.id as usize] = v;
+        r
     }
 
     /// Bare values of any field.
@@ -401,6 +516,9 @@ impl FieldSet {
                 }
                 d.writable = row.writable.unwrap_or(d.writable);
                 d.grant = row.grant;
+                if let Some(p) = row.present {
+                    d.present = p;
+                }
             }
         }
         Ok(())
@@ -501,6 +619,31 @@ impl FieldSet {
     /// Every write through the gate, in order.
     pub fn write_log(&self) -> &[WriteRecord] {
         &self.log
+    }
+
+    // --------------------------------------------------------------- saves
+
+    /// Take the saved values of `from` (a set read from a snapshot, which
+    /// holds values by id but no declarations) into this freshly declared
+    /// set, by id. Saved ids this set lacks (a mod that isn't loaded) are
+    /// kept as named blobs and listed in the result; declared fields the
+    /// save lacks keep their defaults. Tendencies come back with values.
+    pub fn adopt_saved(&mut self, from: FieldSet) -> Result<Vec<String>, String> {
+        let mut missing = Vec::new();
+        for f in from.orphans {
+            let Some(k) = self.find(&f.id) else {
+                missing.push(f.id.clone());
+                self.orphans.push(f);
+                continue;
+            };
+            let k = k.0 as usize;
+            if f.values.len() != self.len {
+                return Err(format!("field {}: {} saved values for {} leaves", f.id, f.values.len(), self.len));
+            }
+            self.values[k] = f.values;
+            self.tend[k] = f.tendency;
+        }
+        Ok(missing)
     }
 
     /// A stable hash of ids and value bits, in handle and leaf order.
@@ -740,6 +883,7 @@ struct DataFieldRow {
     #[serde(default)]
     grant: Vec<String>,
     layer: Option<LayerRow>,
+    present: Option<Present>,
 }
 
 fn yes() -> bool {
@@ -754,6 +898,7 @@ struct RustFieldRow {
     writable: Option<bool>,
     #[serde(default)]
     grant: Vec<String>,
+    present: Option<Present>,
 }
 
 impl DataFieldRow {
@@ -802,6 +947,9 @@ impl DataFieldRow {
             process: self.process,
             ramp: self.layer.map(|l| l.ramp),
             declared: Declared::Data,
+            // A Luau write outside tendencies lands in a jump; a row can say
+            // otherwise (pace spec §8, request 5).
+            present: self.present.unwrap_or(Present::Linear),
         })
     }
 }
@@ -822,6 +970,41 @@ mod tests {
         let water = fs.declare::<M>(FieldDecl::intensive::<M>("water"));
         let temp = fs.declare::<Celsius>(FieldDecl::intensive::<Celsius>("temperature").with_default(15.0));
         (space, fs, sed, water, temp)
+    }
+
+    #[test]
+    fn saved_set_round_trips_by_id() {
+        let (space, mut fs, sed, water, temp) = world();
+        let relief = fs.declare::<M>(FieldDecl::intensive::<M>("relief").derived().present(Present::Plate));
+        for i in 0..space.len() {
+            fs.values_mut(sed)[i] = i as f64 * 0.5;
+            fs.values_mut(water)[i] = (i as f64).sqrt();
+            fs.values_mut(relief)[i] = 7.0;
+        }
+        fs.tendency_mut(temp)[3] = 0.25;
+        assert_eq!(fs.decl(relief.id()).present, Present::Plate);
+        let bytes = postcard::to_stdvec(&fs).unwrap();
+        let back: FieldSet = postcard::from_bytes(&bytes).unwrap();
+        // Declared again in another order, plus a field the save lacks.
+        let mut fresh = FieldSet::new(space.len());
+        let t2 = fresh.declare::<Celsius>(FieldDecl::intensive::<Celsius>("temperature").with_default(15.0));
+        let extra = fresh.declare::<M>(FieldDecl::intensive::<M>("snow").with_default(2.0));
+        let w2 = fresh.declare::<M>(FieldDecl::intensive::<M>("water"));
+        let missing = fresh.adopt_saved(back).unwrap();
+        assert_eq!(missing, vec!["core:sediment".to_string()]);
+        assert_eq!(fresh.values(w2), fs.values(water));
+        assert_eq!(fresh.tendency(t2.id()).unwrap()[3], 0.25);
+        assert!(fresh.values(extra).iter().all(|&v| v == 2.0));
+        // The unknown field survives the next save.
+        let again: FieldSet = postcard::from_bytes(&postcard::to_stdvec(&fresh).unwrap()).unwrap();
+        let mut third = FieldSet::new(space.len());
+        let s3 = third.declare::<Kg>(FieldDecl::stock::<Kg>("sediment"));
+        third.adopt_saved(again).unwrap();
+        assert_eq!(third.values(s3), fs.values(sed));
+        let (a, b) = fs.values_mut2(sed, water);
+        a[0] = 1.0;
+        b[0] = 2.0;
+        assert_eq!(fs.values(sed)[0] + fs.values(water)[0], 3.0);
     }
 
     #[test]

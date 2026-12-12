@@ -77,7 +77,7 @@ impl Default for ForecastParams {
             ensembles_per_horizon: 3.0,
             horizon_myr: 20.0,
             sample_myr: 0.5,
-            dt_yr: 1e5,
+            dt_yr: sim::world::Params::default().step_yr,
             climate_every_steps: 5,
         }
     }

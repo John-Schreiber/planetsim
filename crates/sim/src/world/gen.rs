@@ -133,6 +133,10 @@ impl World {
         let life = Evolution::new(&space, &params.evolution, seed as u64);
         let climate_grid = ClimateGrid::new(&space, params.climate_level as u8);
         let climate_region = super::climate_regions(&climate_grid, &life);
+        let mut fields = crate::fields::new_set(n);
+        let h = crate::fields::h();
+        fields.values_mut(h.elevation).copy_from_slice(&elevation);
+        fields.values_mut(h.uplift).copy_from_slice(&uplift);
 
         let mut world = World {
             flow: Flow::new(n),
@@ -142,8 +146,7 @@ impl World {
             space,
             params,
             seed,
-            elevation,
-            uplift,
+            fields,
             area_m2,
             spacing_km,
             time_yr: 0.0,
@@ -153,7 +156,6 @@ impl World {
             lake_evaporation: vec![0.0; n],
             erosive_floor: vec![0.0; n],
             scratch: Vec::new(),
-            surface_load: vec![0.0; n],
             timings: Timings::default(),
             surface_change: vec![0.0; n],
             pre_incision: vec![0.0; n],
@@ -162,14 +164,11 @@ impl World {
             delivered_water_m3: 0.0,
             impact_dust_kg: 0.0,
             geochem: GeochemState::default(),
-            soil_fertility: vec![0.5; n],
-            sea_fertility: vec![0.5; n],
             impacts: Vec::new(),
             pending_impacts: Vec::new(),
             rng: Rng::new(seed as u64 ^ 0x1a9_ac75),
             life,
             climate_region,
-            erodibility: vec![1.0; n],
             ledger: crate::game::Ledger::default(),
             coast: crate::coast::Coast::default(),
         };

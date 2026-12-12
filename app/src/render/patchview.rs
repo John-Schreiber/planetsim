@@ -151,7 +151,7 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
             let _detail = add_near_detail(w, &f, &mut patch);
             patch.reset_sea();
             let half = 0.5 * (start_n - 1) as f64 * start_dx / w.params.radius_m;
-            let sea_level_m = if f.elevation.len() == w.elevation.len() {
+            let sea_level_m = if f.elevation.len() == w.elevation().len() {
                 f.sea_level as f64
             } else {
                 w.params.sea_level_m
@@ -176,10 +176,10 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
     use rayon::prelude::*;
     let center = focus.at;
     let topology = &w.space;
-    let (elevation, sea) = if focus.elevation.len() == w.elevation.len() {
+    let (elevation, sea) = if focus.elevation.len() == w.elevation().len() {
         (focus.elevation.clone(), focus.sea_level as f64)
     } else {
-        (w.elevation.iter().map(|&e| e as f32).collect(), w.params.sea_level_m)
+        (w.elevation().iter().map(|&e| e as f32).collect(), w.params.sea_level_m)
     };
     let above_cells: Vec<f32> = elevation.iter().map(|&e| e - sea as f32).collect();
     let rough = sim::detail::cell_roughness(topology, &above_cells);
@@ -239,7 +239,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
         eprintln!(
             "demo: cut at cell {c}: shown {:.0} m, live world {:.0} m (at {:.2} Myr)",
             elevation[c] as f64 - sea,
-            w.elevation[c] - w.params.sea_level_m,
+            w.elevation()[c] - w.params.sea_level_m,
             w.time_yr / 1e6
         );
     }
@@ -856,7 +856,7 @@ mod tests {
     #[allow(clippy::too_many_arguments)]
     fn live_surface(w: &sim::World, center: [f64; 3], n: usize, dx: f64, i: usize, detail: f64, delta: f64) -> (f64, f64) {
         let sea = w.params.sea_level_m as f32;
-        let above: Vec<f32> = w.elevation.iter().map(|&e| e as f32 - sea).collect();
+        let above: Vec<f32> = w.elevation().iter().map(|&e| e as f32 - sea).collect();
         let amps = crate::render::shore::cell_noise_amp(&w.space, &above);
         let radius = w.params.radius_m;
         let (east, north) = sim::geom::tangent_frame(center);
@@ -880,10 +880,10 @@ mod tests {
         }
         let sea = w.params.sea_level_m;
         let c = (0..w.space.len())
-            .find(|&i| w.elevation[i] > sea && w.space.adjacent(i).any(|j| w.elevation[j] < sea))
+            .find(|&i| w.elevation()[i] > sea && w.space.adjacent(i).any(|j| w.elevation()[j] < sea))
             .expect("a shore");
         let at = w.space.sample_pos(c);
-        let focus = Focus { at, elevation: w.elevation.iter().map(|&e| e as f32).collect(), sea_level: sea as f32 };
+        let focus = Focus { at, elevation: w.elevation().iter().map(|&e| e as f32).collect(), sea_level: sea as f32 };
         let (n, dx) = (48, 4000.0);
         let mut patch = Patch::from_world(&w, at, n, dx, w.seed, PatchParams::default());
         let detail = add_near_detail(&w, &focus, &mut patch);

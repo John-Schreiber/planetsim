@@ -152,6 +152,16 @@ category = "Numerics"
 doc = "Climate update interval."
 
 [[knob]]
+key = "numerics.step_yr"
+field = "step_yr"
+units = "yr"
+min = 1.0e3
+max = 1.0e7
+default = 100000.0
+category = "Numerics"
+doc = "The base tick: sim time per world step (World::tick). Every cadence in schedule.toml counts these ticks; the app's pace controller and the forecasts read it."
+
+[[knob]]
 key = "numerics.climate_level"
 field = "climate_level"
 units = ""

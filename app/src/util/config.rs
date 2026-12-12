@@ -50,6 +50,9 @@ pub(crate) struct AppConfig {
     pub(crate) no_audio: bool,
     /// `PLANETSIM_MUTE`: start with procedural audio muted.
     pub(crate) mute: bool,
+    /// `PLANETSIM_NO_FORECAST`: never run the forecast ensemble (frame-rate
+    /// and step-cost measurements, slow machines).
+    pub(crate) no_forecast: bool,
 }
 
 static CONFIG: OnceLock<AppConfig> = OnceLock::new();
@@ -106,6 +109,7 @@ impl AppConfig {
             companion_port,
             no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),
             mute: is_truthy(get("PLANETSIM_MUTE").as_deref()),
+            no_forecast: is_truthy(get("PLANETSIM_NO_FORECAST").as_deref()),
         }
     }
 

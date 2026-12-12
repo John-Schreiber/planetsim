@@ -36,7 +36,7 @@ fn main() {
         params.set_knob_text(k, v).unwrap_or_else(|e| panic!("{e}"));
     }
     let mut world = World::new(level, seed, params);
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
     let steps = (myr * 1e6 / dt) as usize;
     let every = (steps / checkpoints).max(1);
     let print = |w: &World| {

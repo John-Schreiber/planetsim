@@ -456,7 +456,7 @@ fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), ScenarioError> 
 /// Hold plates, rivers, hillslopes, landslides and impacts still and step,
 /// so isostasy, flexure and climate settle against the loaded fields.
 pub fn relax(world: &mut World, spec: &RelaxSpec) -> RelaxReport {
-    let before = world.elevation.clone();
+    let before = world.elevation().to_vec();
     let s0 = world.stats();
     let dt = world.params.mantle_relaxation_yr * spec.step_relaxation_times;
     let opts = StepOptions { erosion: false, impacts: false, tectonics: false, coast: true };
@@ -465,7 +465,7 @@ pub fn relax(world: &mut World, spec: &RelaxSpec) -> RelaxReport {
     }
     let s1 = world.stats();
     let (mut sq, mut max) = (0.0f64, 0.0f64);
-    for (a, b) in before.iter().zip(&world.elevation) {
+    for (a, b) in before.iter().zip(world.elevation()) {
         let d = b - a;
         sq += d * d;
         max = max.max(d.abs());
@@ -502,7 +502,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, description: &st
     std::fs::create_dir_all(dir).map_err(|e| ScenarioError::Io(dir.to_path_buf(), e))?;
     let height = (width / 2).max(1);
     let sea = world.params.sea_level_m;
-    let rel: Vec<f64> = world.elevation.iter().map(|h| h - sea).collect();
+    let rel: Vec<f64> = world.elevation().iter().map(|h| h - sea).collect();
     let write = |file: &str, field: &[f64]| {
         let path = dir.join(file);
         Raster::from_space_cells(&world.space, field, width, height)
@@ -510,7 +510,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, description: &st
             .map_err(|e| ScenarioError::Raster(path, e))
     };
     write("elevation.tif", &rel)?;
-    write("uplift.tif", &world.uplift)?;
+    write("uplift.tif", world.uplift())?;
     let t = &world.plates;
     // Only plates that own cells, renumbered densely in id order.
     let mut used: Vec<u16> = t.plate.clone();
@@ -626,14 +626,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
 
         let sea = w.params.sea_level_m;
-        let orig: Vec<f64> = w.elevation.iter().map(|h| h - sea).collect();
+        let orig: Vec<f64> = w.elevation().iter().map(|h| h - sea).collect();
         let close = |a: &[f64], b: &[f64], what: &str| {
             for (i, (x, y)) in a.iter().zip(b).enumerate() {
                 assert!((x - y).abs() <= 1e-6 * x.abs().max(1.0), "{what} at cell {i}: {x} vs {y}");
             }
         };
         close(&orig, &f.elevation, "elevation");
-        close(&w.uplift, &f.uplift, "uplift");
+        close(w.uplift(), &f.uplift, "uplift");
 
         // Plates come back renumbered densely, with the same poles and crust.
         let t = &w.plates;

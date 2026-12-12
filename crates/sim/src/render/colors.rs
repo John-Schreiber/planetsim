@@ -272,7 +272,7 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
     (0..world.space.len())
         .into_par_iter()
         .map(|i| {
-            let e = world.elevation[i];
+            let e = world.elevation()[i];
             let sample = ColorSample {
                 elev: e,
                 temp_c: c.temperature_c[i],
@@ -280,8 +280,8 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
                 vegetation: c.vegetation[i],
                 basin_depth: world.flow.filled[i] - e,
                 lake_fraction: world.flow.lake_fraction[i],
-                soil_fertility: world.soil_fertility[i],
-                sea_fertility: world.sea_fertility[i],
+                soil_fertility: world.soil_fertility()[i],
+                sea_fertility: world.sea_fertility()[i],
                 dry_rgb: if layer == Layer::Terrain { ground[i].comp.colour() } else { [0.0; 3] },
                 plant_rgb: plants.as_ref().and_then(|ps| ps[i]),
                 cell: i,

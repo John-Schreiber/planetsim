@@ -416,7 +416,7 @@ pub fn flexural_filter(space: &Space, field: &mut Vec<f64>, passes: u32) {
 #[allow(clippy::too_many_arguments)]
 pub fn diffuse(
     space: &Space,
-    h: &mut Vec<f64>,
+    h: &mut [f64],
     area_m2: &[f64],
     sea: f64,
     kappa: f64,
@@ -450,7 +450,7 @@ pub fn diffuse(
                 .sum();
             *out = hi + dts * s / area_m2[i];
         });
-        std::mem::swap(h, scratch);
+        h.copy_from_slice(scratch);
     }
 }
 

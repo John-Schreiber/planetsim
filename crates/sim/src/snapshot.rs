@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::world::World;
 
 pub const MAGIC: &[u8; 8] = b"PLANSNAP";
-pub const FORMAT: u32 = 24;
+pub const FORMAT: u32 = 25;
 /// Conventional file extension.
 pub const EXTENSION: &str = "psnap";
 
@@ -58,6 +58,8 @@ pub enum SnapshotError {
     Format { found: u32, expected: u32 },
     Encode(postcard::Error),
     Decode(postcard::Error),
+    /// Saved fields that don't fit the declared ones (wrong leaf count).
+    Fields(String),
 }
 
 impl std::fmt::Display for SnapshotError {
@@ -70,6 +72,7 @@ impl std::fmt::Display for SnapshotError {
             }
             SnapshotError::Encode(e) => write!(f, "encoding snapshot: {e}"),
             SnapshotError::Decode(e) => write!(f, "decoding snapshot: {e}"),
+            SnapshotError::Fields(e) => write!(f, "snapshot fields: {e}"),
         }
     }
 }
@@ -157,6 +160,7 @@ impl World {
     /// Inverse of `snapshot_bytes`.
     pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<World, SnapshotError> {
         let mut world: World = postcard::from_bytes(bytes).map_err(SnapshotError::Decode)?;
+        world.restore_fields().map_err(SnapshotError::Fields)?;
         world.climate_grid.restore_geometry(&world.space);
         world.life.restore_geometry(&world.space);
         world.climate_region = crate::world::climate_regions(&world.climate_grid, &world.life);

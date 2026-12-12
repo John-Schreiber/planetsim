@@ -25,7 +25,7 @@ pub fn world_stats(w: &World, defs: &Defs) -> Stats {
     let speed = plate_speeds(w);
     let s = Surface {
         area_m2: &w.area_m2,
-        elevation_m: &w.elevation,
+        elevation_m: w.elevation(),
         sea_level_m: w.params.sea_level_m,
         continental: &w.plates.continental,
         crust_age_myr: &w.plates.age_myr,
@@ -103,7 +103,7 @@ pub fn frame(w: &World) -> Frame {
     Frame {
         temperature_c: w.climate.temperature_c.clone(),
         vegetation: w.climate.vegetation.clone(),
-        elevation_m: w.elevation.clone(),
+        elevation_m: w.elevation().to_vec(),
         sea_level_m: w.params.sea_level_m,
         ice_temp_c: w.params.climate.ice_temp_c,
         biomass: w.life.totals.biomass,

@@ -304,7 +304,7 @@ pub const KARST_MIN_RUNOFF: f64 = 0.1;
 /// shelled life) is not built, and `lith` stands in for it.
 pub fn karst_at(world: &World, c: usize, lith: &dyn Lithology) -> KarstCell {
     let sea = world.params.sea_level_m;
-    let above = world.elevation[c] - sea;
+    let above = world.elevation()[c] - sea;
     if above <= 0.0 {
         return KarstCell::default();
     }
@@ -315,8 +315,8 @@ pub fn karst_at(world: &World, c: usize, lith: &dyn Lithology) -> KarstCell {
     let plants = cl.vegetation[c].clamp(0.0, 1.0);
     let climate = smoothstep(KARST_MIN_RUNOFF, 0.8, runoff) * smoothstep(-2.0, 8.0, temp) * (0.5 + 0.5 * plants);
     // Base level: the sea or the lowest neighbour, whichever is higher.
-    let low = world.space.adjacent(c).map(|j| world.elevation[j]).fold(f64::INFINITY, f64::min).max(sea);
-    let relief = (world.elevation[c] - low).max(0.0) + 0.2 * above;
+    let low = world.space.adjacent(c).map(|j| world.elevation()[j]).fold(f64::INFINITY, f64::min).max(sea);
+    let relief = (world.elevation()[c] - low).max(0.0) + 0.2 * above;
     let depth_m = lith.soluble_thickness_m(world, c).min(relief);
     let fraction = (soluble * climate * smoothstep(5.0, 120.0, depth_m)).clamp(0.0, 1.0);
     let style = if fraction < 0.02 {

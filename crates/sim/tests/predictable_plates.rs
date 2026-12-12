@@ -69,7 +69,7 @@ fn plates_ignore_the_hidden_seed() {
     }
     // The test means something only if the branches really differ above
     // the plates and the plates really did something.
-    assert_ne!(a.elevation, b.elevation, "hidden seeds should change the surface");
+    assert_ne!(a.elevation(), b.elevation(), "hidden seeds should change the surface");
     let (pa, pb) = (&a.plates, &b.plates);
     assert!(pa.rifts > 0 || pa.crust_gained_arc > 0, "no rifting or arc growth in {myr} Myr");
     assert_eq!(pa.rifts, pb.rifts, "rifting differs");

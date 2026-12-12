@@ -27,7 +27,7 @@ fn main() {
         w.step(1.0e5);
     }
     let sea = w.params.sea_level_m;
-    let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation[c] > sea).collect();
+    let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation()[c] > sea).collect();
     let defs: Vec<_> = (0..w.space.len()).map(|c| BoundaryProxy.deformation(&w, c)).collect();
     println!("level {level}, seed {seed}, {:.1} Myr; {} cells, {} land; cell {:.0} km", w.time_yr / 1e6, w.space.len(), land.len(), sim::grid::mean_spacing(&w.space) * w.params.radius_m / 1000.0);
     let mut th: Vec<f64> = land.iter().filter(|&&c| w.plates.continental[c]).map(|&c| w.plates.tectonic_m[c] / 1000.0).collect();

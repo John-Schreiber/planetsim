@@ -57,9 +57,9 @@ fn generated_parent_rock_co2_baseline() {
     let mut land_cells = 0usize;
     let mut fertile_sum = 0.0;
     for i in 0..w.space.len() {
-        if w.elevation[i] > sea {
+        if w.elevation()[i] > sea {
             land_cells += 1;
-            fertile_sum += w.soil_fertility[i];
+            fertile_sum += w.soil_fertility()[i];
         }
     }
     let mean_soil = if land_cells > 0 { fertile_sum / land_cells as f64 } else { 0.0 };

@@ -1,6 +1,7 @@
 //! Read-only inspection, rules snapshot, trait/body-plan bridge, and stats
 //! façade consumed by `app` and `rules`.
 
+use crate::fields::H;
 use super::World;
 
 /// A species present at an inspected cell (most abundant first).
@@ -74,14 +75,14 @@ impl World {
     /// species sorted most abundant first).
     pub fn inspect_cell(&self, cell: usize) -> CellInspection {
         let sea = self.params.sea_level_m;
-        let elevation_m = self.elevation[cell] - sea;
+        let elevation_m = self.fields.values(H.elevation)[cell] - sea;
         let is_land = elevation_m >= 0.0;
         let c = &self.climate;
         let temperature_c = c.temperature_c.get(cell).copied().unwrap_or(f64::NAN);
         let precip_m_yr = c.precip_m_yr.get(cell).copied().unwrap_or(0.0);
         let vegetation = c.vegetation.get(cell).copied().unwrap_or(0.0);
-        let soil_fertility = self.soil_fertility.get(cell).copied().unwrap_or(0.0);
-        let sea_fertility = self.sea_fertility.get(cell).copied().unwrap_or(0.0);
+        let soil_fertility = self.fields.values(H.soil_fertility).get(cell).copied().unwrap_or(0.0);
+        let sea_fertility = self.fields.values(H.sea_fertility).get(cell).copied().unwrap_or(0.0);
         let ground_description = if is_land { crate::ground::describe(self, cell) } else { String::new() };
         let life = &self.life;
         let region = life.owner.get(cell).copied().unwrap_or(0) as usize;
@@ -238,7 +239,7 @@ impl World {
         let (mut land_area, mut sum_h, mut sum_p, mut lake_area, mut max_h) = (0.0, 0.0, 0.0, 0.0, f64::MIN);
         let total: f64 = self.area_m2.iter().sum();
         for i in 0..self.space.len() {
-            let h = self.elevation[i];
+            let h = self.fields.values(H.elevation)[i];
             max_h = max_h.max(h - sea);
             if h > sea {
                 land_area += self.area_m2[i];
@@ -288,8 +289,8 @@ mod tests {
 
         let cell = w.inspect_cell(0);
         assert_eq!(cell.cell, 0);
-        assert!((cell.elevation_m - (w.elevation[0] - w.params.sea_level_m)).abs() < 1e-12);
-        assert_eq!(cell.is_land, w.elevation[0] >= w.params.sea_level_m);
+        assert!((cell.elevation_m - (w.elevation()[0] - w.params.sea_level_m)).abs() < 1e-12);
+        assert_eq!(cell.is_land, w.elevation()[0] >= w.params.sea_level_m);
 
         let cw = crate::render::coast_weights(&w);
         assert_eq!(cw.len(), w.space.len());

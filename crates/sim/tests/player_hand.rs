@@ -6,7 +6,7 @@ use sim::{Params, World};
 /// The cell nearest a direction and its elevation.
 fn at(w: &World, dir: [f64; 3]) -> (usize, f64) {
     let c = w.space.locate(dir);
-    (c, w.elevation[c])
+    (c, w.elevation()[c])
 }
 
 #[test]
@@ -16,11 +16,11 @@ fn uplift_and_subsidence_persist() {
     let dir = w.space.sample_pos(123);
     let (c, before) = at(&w, dir);
     w.reshape(dir, 800e3, 3000.0);
-    assert!((w.elevation[c] - before - 3000.0).abs() < 1.0, "centre rises by the full amount");
+    assert!((w.elevation()[c] - before - 3000.0).abs() < 1.0, "centre rises by the full amount");
     for _ in 0..5 {
         w.step(1.0e5);
     }
-    let raised = w.elevation[c] - before;
+    let raised = w.elevation()[c] - before;
     assert!(raised > 1500.0, "isostasy keeps most of the uplift: {raised:.0} m");
 
     // Lowering needs crust to thin: try it on a continent (thin ocean crust
@@ -32,7 +32,7 @@ fn uplift_and_subsidence_persist() {
     for _ in 0..12 {
         w.step(1.0e5);
     }
-    let sunk = before2 - w.elevation[c2];
+    let sunk = before2 - w.elevation()[c2];
     assert!(sunk > 1000.0, "isostasy keeps most of the subsidence: {sunk:.0} m");
 }
 
@@ -43,7 +43,7 @@ fn aimed_strike_digs_at_the_spot() {
     let (c, before) = at(&w, dir);
     w.strike(Some(dir), 50.0, false);
     w.step(1.0e5);
-    assert!(w.elevation[c] < before - 500.0, "crater at the aimed spot: {:.0} → {:.0}", before, w.elevation[c]);
+    assert!(w.elevation()[c] < before - 500.0, "crater at the aimed spot: {:.0} → {:.0}", before, w.elevation()[c]);
 }
 
 /// A modern-start planet with life spread out.

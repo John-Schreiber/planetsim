@@ -19,7 +19,7 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
     let climate = &world.climate;
     let lake_depth: Vec<f64> = (0..space.len())
         .map(|i| {
-            let h = world.elevation[i];
+            let h = world.elevation()[i];
             if h > sea { world.flow.filled[i] - h } else { 0.0 }
         })
         .collect();
@@ -27,11 +27,11 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
     let samples = sample_grid(space, width, height);
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     let plants = if layer == Layer::Terrain { Some(plant_colours(world)) } else { None };
-    let elev: Vec<f32> = samples.par_iter().map(|s| s.of(&world.elevation) as f32).collect();
+    let elev: Vec<f32> = samples.par_iter().map(|s| s.of(world.elevation()) as f32).collect();
     // Bare ground's colour per cell, one channel per field so samples blend it.
     let ground: [Vec<f64>; 3] = if layer == Layer::Terrain {
         let g = crate::ground::ground_cells(world);
-        let land = |i: usize| world.elevation[i] > sea;
+        let land = |i: usize| world.elevation()[i] > sea;
         // Sea cells take their land neighbours' colour, so coastal pixels
         // that blend in a sea corner don't darken.
         let cols: Vec<[f64; 3]> = (0..space.len())
@@ -99,8 +99,8 @@ pub fn equirect(world: &World, width: usize, height: usize, layer: Layer) -> Vec
                 vegetation: s.of(&climate.vegetation),
                 basin_depth: s.of(&lake_depth),
                 lake_fraction: s.of(&world.flow.lake_fraction),
-                soil_fertility: s.of(&world.soil_fertility),
-                sea_fertility: s.of(&world.sea_fertility),
+                soil_fertility: s.of(world.soil_fertility()),
+                sea_fertility: s.of(world.sea_fertility()),
                 dry_rgb: if layer == Layer::Terrain {
                     [s.of(&ground[0]), s.of(&ground[1]), s.of(&ground[2])]
                 } else {
@@ -165,7 +165,7 @@ fn draw_rivers(world: &World, rgb: &mut [u8], width: usize, height: usize) {
     for i in 0..space.len() {
         let q = world.flow.discharge[i];
         let rcv = world.flow.receiver[i] as usize;
-        if rcv == i || q < threshold || world.elevation[i] <= world.params.sea_level_m {
+        if rcv == i || q < threshold || world.elevation()[i] <= world.params.sea_level_m {
             continue;
         }
         let (a, b) = (to_px(i), to_px(rcv));
@@ -186,7 +186,7 @@ fn draw_arrows(world: &World, field: &[[f64; 2]], scale: f64, ocean_only: bool, 
             let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;
             let lon = -PI + (x as f64 + 0.5) / width as f64 * 2.0 * PI;
             let v = world.space.locate(from_lon_lat(lon, lat));
-            if ocean_only && world.elevation[v as usize] > world.params.sea_level_m {
+            if ocean_only && world.elevation()[v as usize] > world.params.sea_level_m {
                 continue;
             }
             let [u, vn] = field[v as usize];

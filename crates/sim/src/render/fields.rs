@@ -169,7 +169,7 @@ pub fn wildfire(world: &World) -> Vec<f32> {
     (0..world.space.len())
         .into_par_iter()
         .map(|i| {
-            if world.elevation[i] <= sea {
+            if world.elevation()[i] <= sea {
                 return 0.0;
             }
             let s = &samples[i];
@@ -276,7 +276,7 @@ pub fn rivers(world: &World) -> Vec<(u32, u32, f32)> {
         .filter_map(|i| {
             let q = world.flow.discharge[i];
             let rcv = world.flow.receiver[i] as usize;
-            if rcv == i || q < threshold || world.elevation[i] <= sea {
+            if rcv == i || q < threshold || world.elevation()[i] <= sea {
                 return None;
             }
             let strength = ((q / threshold).ln_d() / 1000f64.ln_d()).clamp(0.0, 1.0);
@@ -337,7 +337,7 @@ pub fn volcanic_glow(world: &World) -> Vec<f32> {
         field(imp.pos, 0.5 * world.params.impacts.crater_ratio * imp.diameter_km, fade);
     }
     for (i, x) in g.iter_mut().enumerate() {
-        if world.elevation[i] <= sea {
+        if world.elevation()[i] <= sea {
             *x *= 0.2;
         }
     }

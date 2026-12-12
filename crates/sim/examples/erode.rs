@@ -87,16 +87,16 @@ fn report(world: &World) {
     let edges = [-6000.0, -2000.0, -1000.0, -300.0, 0.0, 1e9];
     for i in 0..world.space.len() {
         if t.continental[i] {
-            let h = world.elevation[i] - sea;
+            let h = world.elevation()[i] - sea;
             let b = (0..5).find(|&b| h < edges[b + 1] && h >= edges[b]).unwrap_or(0);
             bins[b] += 1;
         }
     }
-    let top = (0..world.space.len()).max_by(|&a, &b| world.elevation[a].total_cmp(&world.elevation[b])).unwrap();
+    let top = (0..world.space.len()).max_by(|&a, &b| world.elevation()[a].total_cmp(&world.elevation()[b])).unwrap();
     let iso = world.params.tectonics.isostatic_elevation(t.thickness_m[top], t.continental[top], sea);
     println!(
         "    peak cell: h {:.0} m, thickness {:.1} km, isostatic {:.0} m, swell {:.0} m, uplift {:.2e} m/yr, continental {}, boundary {:?}",
-        world.elevation[top], t.thickness_m[top] / 1e3, iso, t.dynamic_topo[top], world.uplift[top], t.continental[top], t.boundary[top]
+        world.elevation()[top], t.thickness_m[top] / 1e3, iso, t.dynamic_topo[top], world.uplift()[top], t.continental[top], t.boundary[top]
     );
     println!("    continental crust by depth: <-2km {} | -2..-1km {} | -1km..-300 {} | -300..0 {} | land {}", bins[0], bins[1], bins[2], bins[3], bins[4]);
 }
@@ -106,7 +106,7 @@ fn main() {
     let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(7);
     let myr: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20.0);
     let seed: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
 
     let t0 = Instant::now();
     let mut params = Params::default();

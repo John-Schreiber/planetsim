@@ -47,7 +47,7 @@ pub mod view;
 pub use config::{ShellId, ShellsConfig, SpaceConfig};
 pub use cube::Edge;
 pub use key::{Key, MAX_LEVEL};
-pub use fields::{Field, FieldDecl, FieldId, FieldSet, Kind};
+pub use fields::{Field, FieldDecl, FieldId, FieldSet, Kind, Present, Storage};
 pub use refine::RefineConfig;
 pub use schedule::{ScheduleConfig, Scheduler};
 pub use sample::Stencils;

@@ -264,7 +264,7 @@ fn main() {
         }
         let sea = w.params.sea_level_m;
         let c = (0..w.space.len())
-            .filter(|&i| w.elevation[i] > sea + 100.0)
+            .filter(|&i| w.elevation()[i] > sea + 100.0)
             .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
             .expect("land");
         let (lon, lat) = sim::geom::to_lon_lat(w.space.sample_pos(c));
@@ -273,7 +273,7 @@ fn main() {
             lat.to_degrees(),
             lon.to_degrees(),
             w.flow.discharge[c] / sim::climate::SECONDS_PER_YEAR,
-            w.elevation[c] - sea
+            w.elevation()[c] - sea
         );
         Patch::from_world(&w, w.space.sample_pos(c), n, 100.0, seed, params)
     } else {

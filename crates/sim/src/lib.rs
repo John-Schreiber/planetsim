@@ -13,6 +13,7 @@ pub mod coast;
 pub mod detail;
 pub mod erosion;
 pub mod evolution;
+pub mod fields;
 pub mod game;
 pub mod geochem;
 pub mod ground;

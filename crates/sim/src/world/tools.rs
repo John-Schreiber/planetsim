@@ -1,6 +1,7 @@
 //! Player and forecast world-modification tools: strikes, crustal reshaping,
 //! wildfire ignition, mantle plumes, and reseeding.
 
+use crate::fields::H;
 use super::World;
 use crate::dmath::DetMath;
 use crate::impacts;
@@ -41,11 +42,11 @@ impl World {
             // Smooth bump: 1 at the centre, flat-topped, 0 with zero slope at the edge.
             let w = 0.5 * (1.0 + (std::f64::consts::PI * x).cos_d());
             let cont = self.plates.continental[i];
-            let h = self.elevation[i];
+            let h = self.fields.values(H.elevation)[i];
             let dh = dh_m * w;
             let dt = tp.thickness_for(h + dh, cont, sea) - tp.thickness_for(h, cont, sea);
             self.plates.thickness_m[i] = (self.plates.thickness_m[i] + dt).max(0.0);
-            self.elevation[i] = h + dh;
+            self.fields.values_mut(H.elevation)[i] = h + dh;
             touched += 1;
         }
         touched

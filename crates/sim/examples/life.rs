@@ -18,7 +18,7 @@ fn main() {
     }
     let start = std::time::Instant::now();
     let mut world = World::new(level, seed, params);
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
     let steps = (myr * 1e6 / dt) as usize;
     let report_every = (steps / 20).max(1);
     println!(
