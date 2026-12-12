@@ -59,6 +59,16 @@
 #   species_in_view     most distinct species meshes and impostors resident
 #                       at once (band1-spec §5.2's cap); the rest wait.
 #   mesh_build_per_frame  most new species meshes built per frame (workers).
+#   establish_share     after a disturbance (a burn or lava mark, a fire
+#                       mosaic phase), a figure's instances reach full size
+#                       at age ≈ establish_share × the order's lifespan;
+#                       short-lived orders (films, herbs) come back first.
+#
+# [motion.<style>] — constants of the Rust motion styles (life-roles-spec
+# §4). Frequencies follow f = coeff_hz · x^exp, x the instance's height in
+# m (sway, flutter, stream) or its body mass in kg (walk, crawl, swim,
+# fly); amp is the displacement at flex 1 per unit wind or per stride, in
+# body lengths.
 #
 # [[figure]] — a placeholder look for (order, role), built only from Rust
 # building blocks. An order gets, per role it holds, the highest-scoring
@@ -207,7 +217,52 @@ species_tint = { hue_deg = 40.0, lightness = 0.15 }      # TUNE
 cover_half_kg_m2 = 1.0
 species_in_view = 64       # band1-spec §5.2's impostor cap, now its one source
 mesh_build_per_frame = 2   # TUNE
+establish_share = 0.2      # TUNE
 # ANCHOR_END: draw
+
+# ANCHOR: motion
+# Earth scalings, all TUNE. Trees sway at ~0.2–0.6 Hz for 10–30 m heights
+# (Moore & Maguire 2004), herbs at a few Hz. Stride frequency scales with
+# ~M^-0.14 in mammals (Heglund & Taylor 1988); wingbeat with ~M^-1/3
+# (Pennycuick 1996); tail beat in fish roughly with L^-1 at a given speed.
+[motion.sway]
+coeff_hz = 2.0
+exp = -0.5                 # 20 m → 0.45 Hz, 1 m → 2 Hz
+amp = 0.05                 # per m/s of wind × µ wind_exposure
+
+[motion.flutter]
+coeff_hz = 4.0
+exp = -0.5
+amp = 0.02
+
+[motion.stream]
+coeff_hz = 0.25
+exp = 0.0
+amp = 0.15                 # per unit wave energy (water) or wind (air)
+
+[motion.walk]
+coeff_hz = 1.6
+exp = -0.14
+amp = 0.05                 # body bob per stride
+wander_bodies = 2.0        # members drift at most this many body lengths in a snapshot
+froude = 0.1               # walking speed v = sqrt(froude · g · L) (Alexander 1989)
+
+[motion.crawl]
+coeff_hz = 0.5
+exp = -0.1
+amp = 0.1
+
+[motion.swim]
+coeff_hz = 2.0
+exp = -0.2
+amp = 0.1
+
+[motion.fly]
+coeff_hz = 4.0
+exp = -0.3
+amp = 0.3                  # wing sweep per beat, in spans
+orbit_bodies = [20.0, 200.0]   # flock circle radius, in body lengths
+# ANCHOR_END: motion
 
 # ANCHOR: figures_plants
 # --- Harvester figures: stands, shrubs, herbs, carpets, crusts, sea forests

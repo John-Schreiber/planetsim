@@ -202,7 +202,7 @@ includes that output, and this table goes (one source).
 | shells | `crates/sim-space/data/shells.toml` | `id` | `[[shell]]` | no (needs Rust) | merge | no |
 | bands | `bands.toml` | `id` | `[[band]]`, `[[mosaic.process]]` | no (needs Rust) | merge | ladder order |
 | marks | `marks.toml` | `id` | `[[kind]]` | yes | all | no |
-| realms, tiers, roles | their files | `id` | `[[realm]]`, `[[tier]]`, `[[role]]` | yes | all | tiers: by `rank` |
+| realms, tiers, roles | their files | `id` | `[[realm]]`, `[[tier]]`, `[[role]]`, `[[figure]]` (roles.toml; patched as `core:figures/<id>`) | yes | all | tiers: by `rank`; figures: ties by file order |
 | looks | `looks.toml` | `id` | `[[binding]]` | yes | all | by `priority` |
 | coasts, karst, weather | their files | `id` | `[[coast]]`, `[[style]]`, `[[weather]]` | yes, existing factors and channels | all | karst: first match; weather: by `priority` |
 | events | `events.toml` (mods; core's later) | `id` | `[[event]]` | yes | merge | no |
@@ -260,7 +260,7 @@ here: a table lives with the crate whose Rust gives it meaning.
 | `marks.toml` | sim | — | kinds | a shape, fade model or feature function |
 | `realms.toml` | sim | `Habitat` (sea, land), later | realms | a bound on a new field |
 | `tiers.toml` | sim | — | tiers | a match term |
-| `roles.toml` | sim | — | roles | a layer, placement or motion style |
+| `roles.toml` | sim | — | roles, figures | a layer, placement or motion style; a building block, input, skin or far form ([life roles spec](life-roles-spec.md) §7) |
 | `looks.toml` | sim (later sim-detail) | — | bindings | a channel |
 | `materials.toml` | sim (later sim-detail) | `Rock` enum, `rocks.toml`, planned `surface.toml` | materials | a pattern generator |
 | `patterns.toml` | sim (later sim-detail) | — | patterns | a generator |
@@ -388,6 +388,12 @@ one source.
 Roles say how an order looks; tiers say what it eats. The match is a
 weighted sum of trait and energy terms, so an order can hold several
 roles with draw weights (growth §1f).
+
+The same file holds the placeholder figures (`[[figure]]`, built from
+Rust building blocks), the sub-order draw constants (`[draw]`), the
+motion constants (`[motion.*]`) and life's budgets per band
+(`[[budget]]`); their schema and rows are in the
+[life roles spec](life-roles-spec.md#27-the-schema-and-the-rows).
 
 ### 2.10 `looks.toml`
 

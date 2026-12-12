@@ -13,6 +13,7 @@
 - [Marks spec: lasting traces of events, craters first](marks-spec.md)
 - [Microclimate spec: local climate from the leaves down to a metre](microclimate-spec.md)
 - [Pace spec: smooth time from the sim to the screen](pace-spec.md)
+- [Life roles spec: placeholder life by role, before procedural bodies](life-roles-spec.md)
 - [Data schemas and the mod format](data-schemas.md)
 - [Port plan for 0c: the sim and the app onto sim-space](port-plan-0c.md)
 
