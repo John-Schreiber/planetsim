@@ -1,0 +1,19 @@
+# Example mod: lantern caves. Spores of glowing cave mats, fed by fires
+# above, shown on the ground at night. It shows the mod format end to end
+# and is the headless checker's first test fixture (docs/data-schemas.md,
+# "The example mod"): it must pass with no errors, and its interface
+# report must list exactly the public ids below.
+
+format = 1                  # mod format version
+id = "example"              # the namespace; must match the folder name
+name = "Lantern caves (example)"
+version = "0.1.0"           # semver of this mod
+game = ">=0.2.0, <0.3.0"    # game versions it works with (data format)
+api = "^1.0"                # Luau API versions it works with
+authors = ["planetsim"]
+description = "A cave realm, a glowing role, a spore field fed by fires, and its look at night."
+
+[dependencies]              # must be loaded, at these versions; implies load_after
+core = ">=0.2.0"
+
+# load_after = []           # ordering only, for mods that may be absent

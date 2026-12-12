@@ -1,0 +1,17 @@
+# Which mods load, and in what order (docs/data-schemas.md, "mods.toml and
+# load order"). The player's file: the game and the checker read it; mods
+# never do.
+#
+#   load     mod ids, in load order. A mod's dependencies and `load_after`
+#            mods must come earlier; the checker fails otherwise and prints
+#            an order that works. `core` always loads first and is never
+#            listed.
+#   off      mods present in this folder but not loaded (the checker still
+#            validates them with --all).
+#
+# `example` is the checker's first fixture, not a game mod, so it is off by
+# default. Run it with: checker --mods example  (or put it in `load`).
+
+format = 1
+load = []
+off = ["example"]
