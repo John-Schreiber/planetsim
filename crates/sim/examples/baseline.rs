@@ -1,0 +1,333 @@
+//! Record the baseline fixture (replan step 0a): the numbers the 0.2 world
+//! must match or beat. Definitions in `sim::baseline`; thresholds, run
+//! settings and tolerance rules in `tests/fixtures/baseline-defs.toml`.
+//! `scripts/baseline.ps1` runs all three parts in order.
+//!
+//!   cargo ex baseline -- stats
+//!       Run every seed (in parallel) and write tests/fixtures/baseline-0.1.toml.
+//!       Also saves the frame bench's world (out/bench/world-L6-S1-400.psnap)
+//!       when seed 1 passes the pulse world's age and the file is missing.
+//!   cargo run --release -p sim --example baseline -- perf [build-label]
+//!       Step time on a fresh world and on the 400 Myr world, the pulse series
+//!       and spectra; writes the [perf], [pulse_top] and [cadence] parts of
+//!       tests/fixtures/baseline-0.1-perf.toml and the series as
+//!       baseline-0.1-pulse.csv. Run it under the queue hold, in release.
+//!   cargo ex baseline -- frame <label> [out/bench.jsonl]
+//!       Copy the frame bench's lines for <label> into the [frame] part of
+//!       the perf file.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use sim::baseline::fixture::{self, Entry, Kind};
+use sim::baseline::{pulse, world, Defs, Stats};
+use sim::World;
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+fn defs() -> Defs {
+    let path = fixtures().join("baseline-defs.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    Defs::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The commit the sim was built from (short hash and date), for the files'
+/// meta.
+fn commit() -> String {
+    std::process::Command::new("git")
+        .args(["log", "-1", "--format=%h %cs"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn repo_out(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("stats") => stats(),
+        Some("perf") => perf(args.get(1).cloned().unwrap_or_else(|| "unknown".into())),
+        Some("frame") => frame(
+            args.get(1).expect("frame <label> [jsonl]"),
+            args.get(2).map(PathBuf::from).unwrap_or_else(|| repo_out("out/bench.jsonl")),
+        ),
+        _ => eprintln!("usage: baseline stats | perf [build-label] | frame <label> [jsonl]"),
+    }
+}
+
+fn stats() {
+    let defs = defs();
+    let r = &defs.run;
+    let bench_world = repo_out(&format!("out/bench/world-L{}-S1-{}.psnap", r.level, defs.pulse.world_myr));
+    let t0 = std::time::Instant::now();
+    let runs: Vec<world::SeedRun> = std::thread::scope(|s| {
+        let handles: Vec<_> = r
+            .seeds
+            .iter()
+            .map(|&seed| {
+                let defs = &defs;
+                let bench_world = &bench_world;
+                s.spawn(move || {
+                    world::run_seed(defs, seed, |w: &World, myr| {
+                        eprintln!("  seed {seed}: {myr:.0} Myr, {:.0} s", t0.elapsed().as_secs_f64());
+                        if seed == 1 && myr == defs.pulse.world_myr && !bench_world.exists() {
+                            std::fs::create_dir_all(bench_world.parent().unwrap()).ok();
+                            w.save(bench_world).unwrap_or_else(|e| panic!("save {}: {e}", bench_world.display()));
+                            eprintln!("  saved {}", bench_world.display());
+                        }
+                    })
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("seed run")).collect()
+    });
+
+    let mut stat = BTreeMap::new();
+    for (phase, pick) in [("start", 0usize), ("end", 1)] {
+        let names: Vec<String> = runs[0].start.keys().cloned().collect();
+        for name in names {
+            let vals: Vec<f64> =
+                runs.iter().map(|run| if pick == 0 { run.start[&name] } else { run.end[&name] }).collect();
+            let key = format!("{phase}.{name}");
+            stat.insert(key.clone(), fixture::entry(&defs.rules, &key, vals));
+        }
+    }
+    let mut series = BTreeMap::new();
+    for name in &defs.series {
+        let seeds: Vec<Vec<f64>> =
+            runs.iter().map(|run| run.series.iter().map(|s: &Stats| s.get(name).copied().unwrap_or(f64::NAN)).collect()).collect();
+        series.insert(name.clone(), fixture::Series { myr: runs[0].series_myr.clone(), seeds });
+    }
+    let file = fixture::File {
+        meta: fixture::Meta {
+            generated_by: "cargo ex baseline -- stats".into(),
+            commit: commit(),
+            level: r.level,
+            seeds: r.seeds.clone(),
+            myr: r.myr,
+            dt_yr: r.dt_yr,
+        },
+        stat,
+        series,
+    };
+    let header = "# Baseline fixture (replan step 0a), generated by `cargo ex baseline -- stats`\n\
+                  # from tests/fixtures/baseline-defs.toml. Do not edit by hand: change the defs\n\
+                  # and regenerate. value = mean over meta.seeds; seeds = per-seed values;\n\
+                  # tol and kind from the defs' rules (sim::baseline::fixture).\n\n";
+    let path = fixtures().join("baseline-0.1.toml");
+    std::fs::write(&path, format!("{header}{}", toml::to_string_pretty(&file).expect("serialize")))
+        .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    println!("wrote {} in {:.0} s", path.display(), t0.elapsed().as_secs_f64());
+    for (name, e) in &file.stat {
+        if name.starts_with("end.") {
+            println!("{name:<40} {:>12.4} ±{:<10.4} {:?} {:?}", e.value, e.tol, e.kind, e.seeds);
+        }
+    }
+}
+
+fn perf_path() -> PathBuf {
+    fixtures().join("baseline-0.1-perf.toml")
+}
+
+fn read_perf() -> toml::Table {
+    std::fs::read_to_string(perf_path()).ok().and_then(|t| t.parse::<toml::Table>().ok()).unwrap_or_default()
+}
+
+fn write_perf(t: &toml::Table) {
+    let header = "# Baseline performance and pulse reference (replan step 0a), generated by\n\
+                  # `cargo ex baseline -- perf` (release, queue held) and `-- frame <label>`.\n\
+                  # Machine-dependent: the owner's Ryzen 7 5700X3D. [perf] entries use\n\
+                  # sim::baseline::fixture::Entry; kind \"max\" = match or beat.\n\n";
+    let path = perf_path();
+    std::fs::write(&path, format!("{header}{}", toml::to_string_pretty(t).expect("serialize")))
+        .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    println!("wrote {}", path.display());
+}
+
+fn value<T: serde::Serialize>(x: &T) -> toml::Value {
+    toml::Value::try_from(x).expect("toml value")
+}
+
+fn perf_entry(defs: &Defs, v: f64, kind: Kind) -> Entry {
+    let tol = if kind == Kind::Record { 0.0 } else { defs.perf_rel_tol * v.abs() };
+    Entry { value: v, tol, kind, seeds: Vec::new() }
+}
+
+/// Step-time statistics into `out` under `prefix`.
+fn step_stats(defs: &Defs, prefix: &str, ms: &[f64], out: &mut BTreeMap<String, Entry>) {
+    let med = pulse::percentile(ms, 0.5);
+    let p99 = pulse::percentile(ms, 0.99);
+    let mean = fixture::mean(ms);
+    let mut put = |k: &str, v: f64, kind| {
+        out.insert(format!("{prefix}.{k}"), perf_entry(defs, v, kind));
+    };
+    put("median_ms", med, Kind::Max);
+    put("p99_ms", p99, Kind::Max);
+    put("mean_ms", mean, Kind::Max);
+    put("p10_ms", pulse::percentile(ms, 0.1), Kind::Record);
+    put("p90_ms", pulse::percentile(ms, 0.9), Kind::Record);
+    put("max_ms", pulse::percentile(ms, 1.0), Kind::Record);
+    // The cost spread the 0.2 pulse test bounds (replan: under ~1.5).
+    put("p99_over_median", if med > 0.0 { p99 / med } else { 0.0 }, Kind::Record);
+}
+
+/// Mean of `x` by index modulo `period`.
+fn by_phase(x: &[f64], period: usize) -> Vec<f64> {
+    (0..period)
+        .map(|k| {
+            let v: Vec<f64> = x.iter().skip(k).step_by(period).copied().collect();
+            fixture::mean(&v)
+        })
+        .collect()
+}
+
+fn perf(build: String) {
+    let defs = defs();
+    let p = &defs.pulse;
+    let r = &defs.run;
+    let mut table = read_perf();
+    let mut perf: BTreeMap<String, Entry> = BTreeMap::new();
+    let mut top = toml::Table::new();
+    let mut cadence = toml::Table::new();
+
+    // A fresh world, as `profile` measures (after a short warm-up).
+    eprintln!("fresh world: level {}, seed 1, {} steps", r.level, p.fresh_steps);
+    let mut w = World::new(r.level, 1, sim::Params::default());
+    let fresh = world::pulse_run(&mut w, r.dt_yr, p.warmup_steps, p.fresh_steps);
+    step_stats(&defs, "step.fresh", &fresh.step_ms, &mut perf);
+    for (name, v) in world::PHASES.iter().zip(fresh.phase_ms) {
+        perf.insert(format!("step.fresh.phase.{name}_ms"), perf_entry(&defs, v, Kind::Record));
+    }
+
+    // The aged world: the frame bench's file.
+    let path = repo_out(&format!("out/bench/world-L{}-S1-{}.psnap", r.level, p.world_myr));
+    eprintln!("aged world: {}", path.display());
+    let mut w = World::load(&path).unwrap_or_else(|e| panic!("load {} (run `baseline stats` first): {e}", path.display()));
+    let aged = world::pulse_run(&mut w, r.dt_yr, p.warmup_steps, p.steps);
+    step_stats(&defs, "step.aged", &aged.step_ms, &mut perf);
+    for (name, v) in world::PHASES.iter().zip(aged.phase_ms) {
+        perf.insert(format!("step.aged.phase.{name}_ms"), perf_entry(&defs, v, Kind::Record));
+    }
+    perf.insert("step.aged.lineages".into(), perf_entry(&defs, aged.lineages as f64, Kind::Record));
+
+    // Spectra: each change channel and the step time.
+    let n = p.steps;
+    let mut channels: Vec<(String, Vec<f64>)> = pulse::CHANNELS
+        .iter()
+        .enumerate()
+        .map(|(c, name)| (name.to_string(), aged.changes.iter().map(|x| x[c]).collect()))
+        .collect();
+    channels.push(("step_ms".into(), aged.step_ms.clone()));
+    for (name, x) in &channels {
+        let power = pulse::power_spectrum(x);
+        perf.insert(format!("pulse.{name}.mean"), perf_entry(&defs, fixture::mean(x), Kind::Record));
+        perf.insert(format!("pulse.{name}.p99"), perf_entry(&defs, pulse::percentile(x, 0.99), Kind::Record));
+        for &period in &p.loop_periods {
+            perf.insert(
+                format!("pulse.{name}.peak_p{period}"),
+                perf_entry(&defs, pulse::peak_ratio(&power, n, period), Kind::Record),
+            );
+        }
+        let t = pulse::top_periods(&power, n, p.top);
+        let mut row = toml::Table::new();
+        row.insert("period_steps".into(), value(&t.iter().map(|x| x.0).collect::<Vec<_>>()));
+        row.insert("ratio".into(), value(&t.iter().map(|x| x.1).collect::<Vec<_>>()));
+        top.insert(name.clone(), toml::Value::Table(row));
+    }
+    // The cheap/dear alternation: mean step time by step index modulo
+    // each loop period.
+    for &period in &p.loop_periods {
+        cadence.insert(format!("step_ms_mod_{period}"), value(&by_phase(&aged.step_ms, period)));
+    }
+
+    let mut meta = toml::Table::new();
+    meta.insert("generated_by".into(), value(&"cargo run --release -p sim --example baseline -- perf"));
+    meta.insert("commit".into(), value(&commit()));
+    meta.insert("build".into(), value(&build));
+    meta.insert("world".into(), value(&format!("level {}, seed 1, {} Myr (out/bench)", r.level, p.world_myr)));
+    meta.insert("warmup_steps".into(), value(&p.warmup_steps));
+    meta.insert("steps".into(), value(&p.steps));
+    meta.insert("fresh_steps".into(), value(&p.fresh_steps));
+    meta.insert("dt_yr".into(), value(&r.dt_yr));
+    table.insert("meta".into(), toml::Value::Table(meta));
+    table.insert("perf".into(), value(&perf));
+    table.insert("pulse_top".into(), toml::Value::Table(top));
+    table.insert("cadence".into(), toml::Value::Table(cadence));
+    write_perf(&table);
+
+    // The series itself, for the 0.2 pulse test to compare against.
+    let csv = fixtures().join("baseline-0.1-pulse.csv");
+    let mut text = format!("step,step_ms,{}\n", pulse::CHANNELS.join(","));
+    for (k, (c, ms)) in aged.changes.iter().zip(&aged.step_ms).enumerate() {
+        let vals: Vec<String> = c.iter().map(|v| format!("{v:.6e}")).collect();
+        text.push_str(&format!("{k},{ms:.3},{}\n", vals.join(",")));
+    }
+    std::fs::write(&csv, text).unwrap_or_else(|e| panic!("write {}: {e}", csv.display()));
+    println!("wrote {}", csv.display());
+    for (k, e) in &perf {
+        if (k.starts_with("step.") && !k.contains(".phase.")) || (k.contains("peak_p") && e.value > 4.0) {
+            println!("{k:<40} {:>10.3}", e.value);
+        }
+    }
+}
+
+fn frame(label: &str, jsonl: PathBuf) {
+    let defs = defs();
+    let text = std::fs::read_to_string(&jsonl).unwrap_or_else(|e| panic!("read {}: {e}", jsonl.display()));
+    // The last run with this label wins, view by view.
+    let mut views: BTreeMap<String, BTreeMap<String, Entry>> = BTreeMap::new();
+    let mut meta = toml::Table::new();
+    for line in text.lines() {
+        let Ok(j) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if j["bench"].as_str() != Some(label) || j.get("sweep").is_some() {
+            continue;
+        }
+        let view = j["view"].as_str().unwrap_or("?");
+        let window = j["window"].as_str().unwrap_or("?");
+        let key = format!("{view}@{window}");
+        let mut e = BTreeMap::new();
+        for (name, field, kind) in [
+            ("mean_ms", "frame_ms_mean", Kind::Max),
+            ("p50_ms", "frame_ms_p50", Kind::Record),
+            ("p99_ms", "frame_ms_p99", Kind::Max),
+        ] {
+            if let Some(v) = j[field].as_f64() {
+                e.insert(name.to_string(), perf_entry(&defs, v, kind));
+            }
+        }
+        if let Some(passes) = j["passes_ms"].as_object() {
+            for (pass, v) in passes {
+                let main = pass.contains("main_opaque") || pass.contains("main_transparent");
+                if let (true, Some(v)) = (pass.ends_with("elapsed_gpu") && main, v.as_f64()) {
+                    e.insert(format!("gpu.{}", pass.replace('/', ".")), perf_entry(&defs, v, Kind::Record));
+                }
+            }
+        }
+        if let Some(t) = j["tris"]["total"].as_f64() {
+            e.insert("ktris".into(), perf_entry(&defs, t / 1000.0, Kind::Record));
+        }
+        views.insert(key, e);
+        for f in ["adapter", "profile", "run"] {
+            if let Some(v) = j[f].as_str() {
+                meta.insert(f.into(), value(&v));
+            }
+        }
+    }
+    assert!(!views.is_empty(), "no lines labelled {label} in {}", jsonl.display());
+    meta.insert("label".into(), value(&label));
+    let mut table = read_perf();
+    table.insert("frame_meta".into(), toml::Value::Table(meta));
+    table.insert("frame".into(), value(&views));
+    write_perf(&table);
+    for (k, e) in &views {
+        println!("{k:<40} mean {:>7.2}  p99 {:>7.2}", e["mean_ms"].value, e.get("p99_ms").map_or(0.0, |x| x.value));
+    }
+}

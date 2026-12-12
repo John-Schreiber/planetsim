@@ -5459,6 +5459,7 @@ dependencies = [
  "postcard",
  "rayon",
  "serde",
+ "serde_json",
  "sim-core",
  "tiff",
  "toml",

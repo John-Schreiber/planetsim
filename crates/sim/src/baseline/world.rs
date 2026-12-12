@@ -1,0 +1,144 @@
+//! Today's [`World`] as baseline samples: the one place the baseline reads
+//! the icosphere. After the port to `sim-space`, rewrite this file (and only
+//! this file) to hand the new samples to the same definitions.
+
+use std::time::Instant;
+
+use super::pulse::{self, Frame};
+use super::{Air, Defs, Drainage, Life, Stats, Surface};
+use crate::mesh::length;
+use crate::{Params, World};
+
+/// Speed of the crust at each cell, m/yr (its plate's rotation).
+pub fn plate_speeds(w: &World) -> Vec<f64> {
+    let r = w.params.radius_m;
+    (0..w.mesh.len())
+        .map(|i| match w.plates.plates.get(w.plates.plate[i] as usize) {
+            Some(p) => length(p.velocity(w.mesh.pos[i], r)),
+            None => 0.0,
+        })
+        .collect()
+}
+
+/// Every baseline statistic of `w`.
+pub fn world_stats(w: &World, defs: &Defs) -> Stats {
+    let speed = plate_speeds(w);
+    let s = Surface {
+        area_m2: &w.area_m2,
+        elevation_m: &w.elevation,
+        sea_level_m: w.params.sea_level_m,
+        continental: &w.plates.continental,
+        crust_age_myr: &w.plates.age_myr,
+        plate_speed_m_yr: &speed,
+        plates_active: if w.params.tectonics.plate_count > 0 { w.plates.active_plates() } else { 0 },
+        temperature_c: &w.climate.temperature_c,
+        ice_temp_c: w.params.climate.ice_temp_c,
+        precip_m_yr: &w.climate.precip_m_yr,
+        vegetation: &w.climate.vegetation,
+    };
+    let d = Drainage {
+        receiver: &w.flow.receiver,
+        receiver_dist_m: &w.flow.receiver_dist_m,
+        discharge_m3_yr: &w.flow.discharge,
+    };
+    let c = &w.params.climate;
+    let air = Air { co2_ppm: c.co2_ppm(), o2_bar: c.o2_bar.get(), ch4_ubar: c.ch4_ubar.get() };
+    let t = &w.life.totals;
+    let l = Life {
+        region_area: &w.life.mesh.area,
+        density: w.life.lineages.iter().map(|l| l.pop.as_slice()).collect(),
+        occupancy: w.params.evolution.occupancy,
+        alive: t.alive,
+        ever: w.life.tree.len(),
+        biomass: t.biomass,
+        land_biomass: t.land_biomass,
+    };
+    super::all(&s, &d, &air, &l, &defs.thresholds)
+}
+
+/// One seed's run: statistics at the start, at every checkpoint, and at
+/// the end.
+pub struct SeedRun {
+    pub seed: u32,
+    pub start: Stats,
+    pub end: Stats,
+    /// Checkpoint times, Myr, starting at 0.
+    pub series_myr: Vec<f64>,
+    pub series: Vec<Stats>,
+}
+
+/// Make the world for `seed` with default parameters, run it for
+/// `defs.run.myr`, and measure. `at_checkpoint` sees the world at every
+/// checkpoint (for progress, or to save it).
+pub fn run_seed(defs: &Defs, seed: u32, mut at_checkpoint: impl FnMut(&World, f64)) -> SeedRun {
+    let r = &defs.run;
+    let mut w = World::new(r.level, seed, Params::default());
+    let per = (r.checkpoint_myr * 1e6 / r.dt_yr).round().max(1.0) as usize;
+    let total = (r.myr * 1e6 / r.dt_yr).round() as usize;
+    let start = world_stats(&w, defs);
+    let mut series_myr = vec![0.0];
+    let mut series = vec![start.clone()];
+    at_checkpoint(&w, 0.0);
+    for k in 1..=total {
+        w.step(r.dt_yr);
+        if k % per == 0 || k == total {
+            let myr = k as f64 * r.dt_yr / 1e6;
+            series_myr.push(myr);
+            series.push(world_stats(&w, defs));
+            at_checkpoint(&w, myr);
+        }
+    }
+    let end = series.last().cloned().unwrap_or_default();
+    SeedRun { seed, start, end, series_myr, series }
+}
+
+/// The displayed fields of `w` for the pulse series.
+pub fn frame(w: &World) -> Frame {
+    Frame {
+        temperature_c: w.climate.temperature_c.clone(),
+        vegetation: w.climate.vegetation.clone(),
+        elevation_m: w.elevation.clone(),
+        sea_level_m: w.params.sea_level_m,
+        ice_temp_c: w.params.climate.ice_temp_c,
+        biomass: w.life.totals.biomass,
+    }
+}
+
+/// Step-to-step changes and step times over `steps` steps.
+pub struct PulseRun {
+    pub changes: Vec<[f64; 6]>,
+    /// Wall time of each `World::step`, ms.
+    pub step_ms: Vec<f64>,
+    /// Mean ms per step by phase: crust, surface, isostasy, tectonics,
+    /// climate, life, routing (`world::Timings`).
+    pub phase_ms: [f64; 7],
+    pub lineages: usize,
+}
+
+pub const PHASES: [&str; 7] = ["crust", "surface", "isostasy", "tectonics", "climate", "life", "routing"];
+
+/// Step `w` `warmup` times, then `steps` times while recording the change
+/// of the displayed fields and the wall time of every step. Only the step
+/// itself is timed.
+pub fn pulse_run(w: &mut World, dt_yr: f64, warmup: usize, steps: usize) -> PulseRun {
+    for _ in 0..warmup {
+        w.step(dt_yr);
+    }
+    let mut prev = frame(w);
+    let mut changes = Vec::with_capacity(steps);
+    let mut step_ms = Vec::with_capacity(steps);
+    // `World::step` adds to its timings; start them from zero.
+    w.timings = Default::default();
+    for _ in 0..steps {
+        let t0 = Instant::now();
+        w.step(dt_yr);
+        step_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        let cur = frame(w);
+        changes.push(pulse::change(&prev, &cur, &w.area_m2));
+        prev = cur;
+    }
+    let t = w.timings;
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / steps.max(1) as f64;
+    let phase = [t.crust, t.surface, t.isostasy, t.tectonics, t.climate, t.life, t.routing].map(ms);
+    PulseRun { changes, step_ms, phase_ms: phase, lineages: w.life.lineages.len() }
+}

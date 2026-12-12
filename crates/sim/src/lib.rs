@@ -3,6 +3,7 @@
 
 pub use sim_core::{dmath, mesh, noise, palette, rng, units};
 
+pub mod baseline;
 pub mod bench;
 pub mod biospheres;
 pub mod bodies;
