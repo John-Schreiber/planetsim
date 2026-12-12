@@ -625,9 +625,10 @@ slides as background. The kinds as drafted:
 
 ### 2.5 Life order statistics and roles (O)
 
-Per region, per order. Region size: today's life regions are ~500 km
-(icosphere level 4); in the new tree they are a coarse level of the same
-tree.
+Per region, per order. Life regions are a coarse level of the same
+tree: the cube level set by the knob `life.regions_level`
+(`crates/sim/data/knobs/life.toml`, whose doc string gives the region
+count and size; its default is [port plan decision 2](port-plan-0c.md#93-decisions-for-review)).
 
 | Input | Units | Resolution | Status | Scenes | Declared in |
 |---|---|---|---|---|---|
@@ -831,18 +832,26 @@ band 0 bench (`scripts/bench-frame.ps1` with band 0 views):
 |---|---|---|
 | Terrain geometry to band 0 (CDLOD tiles) | 1.5 | ~1.5–3 M triangles in view |
 | Ground material shading | 2.5 | baked texture reads only (below) |
-| Organism instances (harvesters, shapers) | 3.0 | LOD0 near, LOD1/impostors out to 1 km |
+| Life: organism instances (harvesters, shapers) and movers | `gpu_ms` of `roles.toml`'s band 0 `[[budget]]` row (below) | LOD0 near, LOD1/impostors out to 1 km |
 | Clutter (pebbles, tufts, blades, char) | 1.0 | GPU-placed, no twin |
-| Movers | 0.5 | |
 | Water (sea, lake, streams, pans) | 1.0 | Beer–Lambert with silt and flour |
 | Shadows (sun, cascades over 100 m) | 2.0 | |
 | Sky, haze, fog | 1.0 | fog density from µ |
 | Post | 0.7 | |
-| **Total** | **13.2** | 3.5 ms headroom |
+| **Total without life** | **9.7** | life's row and band 1's additions come out of the rest of the 16.7 ms |
 
-Band 1 takes 2.3 ms of the 3.5 ms headroom ([band 1 §5.1](band1-spec.md#51-frame-budget)),
-leaving 1.2 ms; this split is a starting point, and the band 0 bench's
-priced split replaces it once measured *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 10)*.
+Life's share (GPU and CPU time, memory, triangles per LOD) has one
+source, `roles.toml`'s `[[budget]]` rows, specified in the
+[life roles spec §6](life-roles-spec.md#6-budgets-per-band):
+
+```toml
+{{#include ../crates/sim/data/roles.toml:budget}}
+```
+
+Band 1's additions are in [band 1 §5.1](band1-spec.md#51-frame-budget).
+This split is a starting point, and the band 0 bench's priced split
+replaces it once measured *(accepted 2026-12-12 from [band 1 §7](band1-spec.md#7-what-band-1-changes-in-band-0-and-in-the-tables), change 10;
+life's rows moved to `roles.toml` 2026-12-12, layer 1 plan)*.
 
 CPU: the main thread stays under 4 ms. Tile input gathering and instance
 placement run on worker threads, cached by tile key, and are spread over

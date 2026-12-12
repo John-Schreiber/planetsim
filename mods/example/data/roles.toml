@@ -14,3 +14,53 @@ layer = "floor"
 placement = "colony"
 motion = "still"
 ground = { albedo = 0.0, roughness = 0.0, erosion_protection = 0.2, binds_sediment = 0.4 }
+
+# Its placeholder figure (docs/life-roles-spec.md §7): clusters of pale,
+# translucent stalks with glowing bulbs, built only from core's building
+# blocks (stalk, blob, spot), inputs and vocabularies, so it needs no
+# build. Its size reads the mod's own per-order input `order:lantern_scale`,
+# which a mod rule may write at order birth (absent: 0, so the ramp's
+# first value). DRAFT (2026-12-12, branch life-roles-spec): read by no code.
+[[figure]]
+id = "lantern_cluster"
+label = "lantern cluster"
+role = "glower"
+match = [{ when = { traits_any = ["core:bioluminescence"] }, weight = 1.0 }]
+budget = "plants"
+layer = "floor"
+placement = "colony"
+motion = "sway"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 0.1
+
+[[figure.part]]
+name = "stalks"
+block = "stalk"
+at = "base"
+count = { from = "clumping", ramp = [[0.0, 4.0], [1.0, 12.0]] }
+arrange = "cluster"
+length_m = { from = "order:lantern_scale", ramp = [[0.0, 0.15], [1.0, 0.6]], jitter = 0.4 }
+radius_m = 0.006
+taper = 0.3
+bend = 0.5
+colour = "secondary"
+skin = "translucent"
+flex = 0.8
+
+[[figure.part]]
+block = "blob"
+on = "stalks"
+at = "tip"
+radius_m = { from = "order:lantern_scale", ramp = [[0.0, 0.02], [1.0, 0.05]] }
+lumps = 0.2
+colour = "accent"
+skin = "translucent"
+
+[[figure.part]]
+block = "spot"
+on = "stalks"
+at = "tip"
+radius_m = 0.015
+colour = "accent"
+skin = "emissive"

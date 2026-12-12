@@ -841,7 +841,8 @@ and with layer 1's tile context:
 - band 0 §2.4's table of kinds and their parameters, and data-schemas
   §2.6's list of kinds, repeat `marks.toml`. Data-schemas §2.6 now points
   here; band 0 §2.4 should include the kinds anchor of `marks.toml` when
-  next edited.
+  next edited. *Done (checked 2026-12-12, layer 1 plan): band 0 §2.4
+  includes it.*
 
 ## 8. Decisions for review
 

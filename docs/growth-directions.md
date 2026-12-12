@@ -597,17 +597,28 @@ person standing there sees, and work outward. For each band, write down:
   budget.
 - **Budget:** frame time and memory at the band's typical view.
 
-**The bands** (a first pass to fill in, not a decision):
+**The bands.** The first pass of this table (2026-12-11) became
+`bands.toml`, the one source of each band's id, name, detail size, view
+distance, wavelengths, budgets and whether it is stateless or simulated
+(drafted for [band 0 §4.3](band0-spec.md#43-octave-and-instance-limits-per-band)):
 
-| Band | Scale | What you see | Made by | Needs from outside |
-|---|---|---|---|---|
-| 0 Human | ~1 m (view to ~100 m) | ground cover, soil and rock surface, plants and creatures at body size, water edges, ash, snow, tracks | stateless: surface material, plant and creature instances | substrate and regolith, moisture, local climate (§3), the lineages present and their roles (§1f) and body plans, marks |
-| 1 Stand | ~10 m (view to ~1 km) | trees and stands, boulders, outcrops, streams, small gullies, burrows, reefs' heads | stateless | slope and aspect, rock type and jointing, the channel network down to first order, stand density by role |
-| 2 Slope | ~100 m (view to ~10 km) | hillslopes, scree, terraces, gullies, dune fields, lava lobes, small craters | stateless landforms | landform record (style, age, strike), drainage, erosion rate, marks |
-| 3 Valley | ~1 km (view to ~100 km) | river valleys, cones, scarps, calderas, karst, glacial cirques | stateless landforms, guided by the sim's routing | sampled sim fields, tier 1 rock record, routing and discharge |
-| 4 Landscape | ~10 km | ranges, basins, plateaus, coasts, deltas | sampled sim fields (variable density, §8c) | the sim |
-| 5 Sim cell | ~100 km | climate, rock record, life regions, plates | the simulation | — |
-| 6 Planet | 1,000 km and up | climate belts, continents, oceans, sky | the simulation and the sky table | — |
+```toml
+{{#include ../crates/sim/data/bands.toml:bands}}
+```
+
+What each band shows and what it needs from the band outside it, in
+words (the [band 0](band0-spec.md) and [band 1](band1-spec.md) specs
+replace the first two rows with full input lists):
+
+| Band | What you see | Needs from outside |
+|---|---|---|
+| `band0` | ground cover, soil and rock surface, plants and creatures at body size, water edges, ash, snow, tracks | substrate and regolith, moisture, local climate (§3), the lineages present and their roles (§1f) and body plans, marks |
+| `band1` | trees and stands, boulders, outcrops, streams, small gullies, burrows, reefs' heads | slope and aspect, rock type and jointing, the channel network down to first order, stand density by role |
+| `band2` | hillslopes, scree, terraces, gullies, dune fields, lava lobes, small craters | landform record (style, age, strike), drainage, erosion rate, marks |
+| `band3` | river valleys, cones, scarps, calderas, karst, glacial cirques (guided by the sim's routing) | sampled sim fields, tier 1 rock record, routing and discharge |
+| `band4` | ranges, basins, plateaus, coasts, deltas | the sim (sampled fields, variable density, §8c) |
+| `band5` | climate, rock record, life regions, plates | — (the simulation) |
+| `band6` | climate belts, continents, oceans, sky | — (the simulation and the sky table) |
 
 **What this changes:**
 - **Band 0 is designed first**, as a target look: a few reference scenes
@@ -639,8 +650,8 @@ afford, not by physics. A bigger radius costs in three places:
 
 So:
 - **The cap is `planet.radius`'s `max`** in `crates/sim/data/knobs/planet.toml`,
-  the one source of truth. Today it is 20,000 km (about 3× Earth), which
-  was set for physics range, not performance.
+  the one source of truth. Today's value (about 3× Earth's radius when
+  this was written) was set for physics range, not performance.
 - **It is derived, not guessed:** a frame-bench view at band 0 (person
   height, on the busiest scene from the band 0 spec) runs on a world at
   the cap, and must meet LD6's frame target (under 16.7 ms at the 99th

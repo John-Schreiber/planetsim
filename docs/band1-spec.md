@@ -681,7 +681,7 @@ state.
 - **Downscaling to placement cells:** band 0's rule (region biomass
   spread by suitability and normalised back to the region's total) is
   applied once per placement cell (§4.4), not per band 0 tile.
-- **Representative species per species cell** (`species_cell_m`, 1 km),
+- **Representative species per species cell** (`detail.toml` `[stand] species_cell_m`),
   not per view (§7).
 
 ### 3.6 Marks (L1 step 5, L3)
@@ -862,20 +862,22 @@ to be priced by the bench with band 1 poses:
 |---|---|---|---|---|
 | Terrain geometry | 1.5 | 0.3 | 1.8 | band 1 octaves and features on levels 16–19 |
 | Ground material shading | 2.5 | 0.3 | 2.8 | band 1 bake reads; shell texture |
-| Organisms (LOD0–2, impostors, shell) | 3.0 | 0.4 | 3.4 | 20k band 1 instances; shell as one extra surface |
+| Life: organisms (LOD0–2, impostors, shell) and movers (herds as impostors) | `roles.toml` band 0 `[[budget]]` `gpu_ms` | `roles.toml` band 1 `[[budget]]` `gpu_ms` | the sum of the two | life's one source ([life roles spec §6](life-roles-spec.md#6-budgets-per-band)); shell as one extra surface |
 | Rocks (boulders, blocks, logs) | — | 0.4 | 0.4 | both bands |
 | Clutter | 1.0 | 0 | 1.0 | band 0 only |
-| Movers | 0.5 | 0.2 | 0.7 | herds as impostors |
 | Water | 1.0 | 0.4 | 1.4 | rivers with riffles, surf zone, swash |
 | Shadows | 2.0 | 0.3 | 2.3 | the outer cascade to 1 km for impostors and the shell |
 | Sky, haze, fog | 1.0 | 0 | 1.0 | |
 | Post | 0.7 | 0 | 0.7 | |
-| **Total** | **13.2** | **2.3** | **15.5** | 1.2 ms headroom |
+| **Total without life** | **9.7** | **1.7** | **11.4** | life's two rows and the headroom share the rest of the 16.7 ms |
 
-That leaves 1.2 ms of the 3.5 ms band 0 kept. If the bench says over,
-the levers in order: a larger `shell_spacing_m` (more shell, fewer
-impostors); a shorter `instance_fade`; impostor shadows baked into the
-shell instead of cast; a smaller `rocks` budget.
+Life's rows (instances, impostors, shell, movers; GPU and CPU time,
+memory and triangles) are `roles.toml`'s, included in
+[band 0 §4.1](band0-spec.md#41-frame-budget) and the life roles spec. If
+the bench says over, the levers in order: a larger `shell_spacing_m`
+(more shell, fewer impostors); a shorter `instance_fade`; impostor
+shadows baked into the shell instead of cast; a smaller `rocks` budget.
+*(Life's rows moved to `roles.toml` 2026-12-12, layer 1 plan.)*
 
 CPU: unchanged rule (main thread under 4 ms; tiles and placement on
 workers, at most 2 ms of new work a frame, eased in). Band 1 adds the
@@ -891,7 +893,7 @@ constant):
 |---|---|---|
 | Tile bakes, bands 0–1 | ~30 MB | ~400 tiles × 65×65 texels × ~18 B (material handles as u16, weights, wetness, snow, char, cover, shell height, microclimate) |
 | Pattern texture array | ~25 MB | ~35 patterns × 512² × 2 BC layers, with mips |
-| Impostor atlases | ~45 MB | octahedral, 8×8 views of 64², two BC7 layers (~0.7 MB a species); a cap of 64 species in view (knob) |
+| Impostor atlases | ~45 MB | octahedral, 8×8 views of 64², two BC7 layers (~0.7 MB a species); the species cap is `roles.toml` `[draw] species_in_view` |
 | Organism and rock meshes | ~20 MB | LOD0–2 per representative species; the rock mesh library |
 | Instance buffers | ~2 MB | ~25k organisms × 48 B, ~22k rocks × 32 B |
 | **GPU total** | **~120 MB** | of the 3070's 8 GB |

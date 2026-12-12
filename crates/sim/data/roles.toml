@@ -32,8 +32,117 @@
 #   visibility, writable, grant   as for every row.
 # ANCHOR_END: schema
 
+# ANCHOR: figure_schema
+# Placeholder figures, sub-order draws and life budgets: how layer 1 draws
+# an order before procedural bodies exist (docs/life-roles-spec.md).
+#
+# DRAFT (2026-12-12, branch life-roles-spec): read by no code yet.
+#
+# [draw] — constants of the sub-order draws (life-roles-spec §1.4).
+#   min_role_weight     an order draws a figure for each role whose
+#                       normalized weight is at least this.
+#   pool_max            most species evaluated per order per region (the
+#                       pool's index k runs 0 .. min(richness, pool_max)).
+#   rank_k              geometric-series rank-abundance: species k's share
+#                       is rank_k · (1 − rank_k)^k, renormalized.
+#   spread_min          floors on the per-axis spread (one lineage per
+#                       order gives zero spread today).
+#   spread_default      per-axis spread when the source gives none.
+#   truncate_sd         species and individual draws are clipped at this
+#                       many spreads from the mean.
+#   individual_cv       within-species variation of linear size (CV).
+#   individual_tint     within-species colour jitter: { hue_deg, lightness }.
+#   species_tint        between-species colour spread per unit pigment
+#                       spread: { hue_deg, lightness }.
+#   cover_half_kg_m2    default biomass at which a stand covers 1 − 1/e of
+#                       the ground (figures may override).
+#   species_in_view     most distinct species meshes and impostors resident
+#                       at once (band1-spec §5.2's cap); the rest wait.
+#   mesh_build_per_frame  most new species meshes built per frame (workers).
+#   establish_share     after a disturbance (a burn or lava mark, a fire
+#                       mosaic phase), a figure's instances reach full size
+#                       at age ≈ establish_share × the order's lifespan;
+#                       short-lived orders (films, herbs) come back first.
+#
+# [motion.<style>] — constants of the Rust motion styles (life-roles-spec
+# §4). Frequencies follow f = coeff_hz · x^exp, x the instance's height in
+# m (sway, flutter, stream) or its body mass in kg (walk, crawl, swim,
+# fly); amp is the displacement at flex 1 per unit wind or per stride, in
+# body lengths.
+#
+# [[figure]] — a placeholder look for (order, role), built only from Rust
+# building blocks. An order gets, per role it holds, the highest-scoring
+# figure of that role (ties: file order). A Luau hook may override it
+# (`core:looks.order_born` returns `figures`).
+#   id, label    bare id, UI text.
+#   role         the role it draws (a [[role]] id).
+#   match        as [[role]]'s match, with extra `when` keys:
+#                realm_any (realms.toml ids), habit_layer_any (habitus
+#                layer: "canopy", "ground", "climber", "crust"),
+#                size_above_log10_kg, size_below_log10_kg, and
+#                inputs_above / inputs_below = { <input> = x } (inputs
+#                below). A score <= 0 rules the figure out.
+#   budget       the budget class it counts against ([[budget]] shares).
+#   layer, placement, motion   as [[role]] (Rust vocabularies); override
+#                the role's defaults.
+#   far          what replaces it past its instance range (Rust
+#                vocabulary): "shell" (canopy shell, band1-spec §4.4),
+#                "impostor" (octahedral), "cover" (the ground bake's cover
+#                channel), "group" (one glyph per herd or flock), "speck"
+#                (sub-pixel dots in the bake), "none".
+#   size_from    "habitus" (height from habitus.toml, sessile figures) or
+#                "mass" (linear size from body mass, mobile figures).
+#   cover_half_kg_m2  stands only: overrides [draw]'s.
+#
+# [[figure.part]] — one building block, in order; later parts attach to
+# earlier ones.
+#   name         optional, for `on`.
+#   block        a Rust building block (life-roles-spec §2.2; the checker
+#                lists them with their parameters and anchors).
+#   on, at       the parent part's name (default: the figure's ground
+#                point) and its anchor ("base", "tip", "along", "top",
+#                "head", "tail", "back", "belly", "sides", "surface").
+#   count, arrange   copies and how they are laid out: "single",
+#                "radial", "along", "pairs", "cluster", "scatter".
+#   tilt_deg     copies' tilt from the parent's axis.
+#   <param>      the block's parameters. A value is a number or
+#                { from = "<input>", ramp = [[x, y], ...] or scale = a,
+#                add = b, times = "<input>", jitter = j }: y = ramp(from)
+#                (piecewise linear, clamped) or a·from + b; then × times;
+#                then × (1 + j·(2u − 1)), u a per-species uniform.
+#   colour       "primary" (habitus colour), "secondary" (colour2),
+#                "accent" (the colour word's complement), "dark" (pigment
+#                at its maximum).
+#   skin         Rust material class: "matte", "waxy", "glossy",
+#                "translucent", "chitin", "emissive".
+#   flex         0–1 bend under motion (the anim attribute's flexibility).
+#   season       "all" (default) or "growing": hidden in the winter view
+#                for orders with core:deciduous.
+#   when         as a match term's `when`: the part exists only if it holds.
+#
+# Inputs (Rust vocabulary, life-roles-spec §2.3): size_m, log_mass,
+# pigment, height_m, crown, crown_size, openness, spacing, clumping, blade,
+# twist, gloss, rough, contrast, form_a .. form_d, group_size, lifespan_yr,
+# u, trait:<id> (1 or 0), order:<key> (any number Luau's
+# `core:looks.order_born` wrote for the order: a mod's own input).
+#
+# [[budget]] — life's share of a band (life-roles-spec §6). The instance
+# total is bands.toml's `organisms` for the band (not repeated here).
+#   band         a bands.toml id.
+#   share        { <class> = fraction } of the band's organisms; a class
+#                that uses less lends the rest, plants first.
+#   gpu_ms       GPU time for all life at this band (instances, impostors,
+#                shell, movers; not the ground bake's cover channel).
+#   gpu_mb       resident GPU memory for life meshes, impostors and
+#                instance buffers at this band.
+#   cpu_ms       worker time per frame for new placement cells, species
+#                draws and mesh builds (part of the 2 ms new-tile budget).
+#   lod_tris     most triangles per species mesh by LOD, nearest first.
+# ANCHOR_END: figure_schema
+
 format = 1
 
+# ANCHOR: roles
 # Sessile autotrophs: ground cover and stands. Earth: a closed forest
 # canopy has albedo ~0.1–0.15 against ~0.2–0.35 for bare soil, and
 # vegetation cuts soil erosion by up to ~90 % (USLE cover factor C ~0.001
@@ -66,6 +175,10 @@ motion = "walk"
 ground = { albedo = 0.0, roughness = 0.0, erosion_protection = -0.1, binds_sediment = 0.0 }   # grazing and trampling; TUNE
 
 # Builders and recyclers: reefs, mats, peat, chalk, decomposer floors.
+# Sessile heterotrophs (filter feeders, sea-lily and sponge-like orders)
+# are shapers too (life-roles-spec decision 6): without the last term a
+# sessile heterotroph scores 0 as a mover and holds no role. Earth's
+# mussel, sponge and crinoid beds bind and build the bottom.
 [[role]]
 id = "shaper"
 label = "shaper"
@@ -74,8 +187,1033 @@ match = [
     { when = { traits_any = ["lignin_decay", "burrow_networks", "rock_dissolving", "carbon_pump"] }, weight = 0.8 },
     { when = { traits_any = ["lichen", "mycorrhizae"] }, weight = 0.4 },
     { when = { traits_none = ["multicellularity"], energy_any = ["photo"] }, weight = 0.3 },   # mats
+    { when = { traits_all = ["sessile"], energy_any = ["hetero"] }, weight = 0.6 },          # sessile animals; TUNE
 ]
 layer = "floor"
 placement = "cover"
 motion = "still"
 ground = { albedo = 0.0, roughness = 0.1, erosion_protection = 0.6, binds_sediment = 0.9 }   # TUNE
+# ANCHOR_END: roles
+
+# ANCHOR: draw
+[draw]
+min_role_weight = 0.25     # TUNE
+pool_max = 32              # TUNE with the bench
+# Species-poor communities follow a geometric series (Motomura 1932;
+# Whittaker 1965), each species taking a share k of the niche left; k ~
+# 0.2–0.6 in plant communities (Magurran 2004). TUNE.
+rank_k = 0.4
+# Spreads in each axis's unit: log10 kg, pigment 0–1, °C, water need 0–1.
+spread_min = { log_mass = 0.1, pigment = 0.03, thermal_c = 1.0, water = 0.05 }      # TUNE
+spread_default = { log_mass = 0.5, pigment = 0.1, thermal_c = 3.0, water = 0.15 }  # band0-spec §3.3's default knob; TUNE
+truncate_sd = 2.5
+# Tree heights inside an even-aged stand vary with a CV of ~0.1–0.3
+# (forest mensuration); animal body length within a species ~0.05–0.15.
+individual_cv = 0.15       # TUNE
+individual_tint = { hue_deg = 4.0, lightness = 0.03 }    # TUNE
+species_tint = { hue_deg = 40.0, lightness = 0.15 }      # TUNE
+# A grassland closes at ~0.3–0.5 kg/m² of above-ground biomass, a forest
+# canopy at a few kg/m² (stocks 10–40 kg/m²); figures override.
+cover_half_kg_m2 = 1.0
+species_in_view = 64       # band1-spec §5.2's impostor cap, now its one source
+mesh_build_per_frame = 2   # TUNE
+establish_share = 0.2      # TUNE
+# ANCHOR_END: draw
+
+# ANCHOR: motion
+# Earth scalings, all TUNE. Trees sway at ~0.2–0.6 Hz for 10–30 m heights
+# (Moore & Maguire 2004), herbs at a few Hz. Stride frequency scales with
+# ~M^-0.14 in mammals (Heglund & Taylor 1988); wingbeat with ~M^-1/3
+# (Pennycuick 1996); tail beat in fish roughly with L^-1 at a given speed.
+[motion.sway]
+coeff_hz = 2.0
+exp = -0.5                 # 20 m → 0.45 Hz, 1 m → 2 Hz
+amp = 0.05                 # per m/s of wind × µ wind_exposure
+
+[motion.flutter]
+coeff_hz = 4.0
+exp = -0.5
+amp = 0.02
+
+[motion.stream]
+coeff_hz = 0.25
+exp = 0.0
+amp = 0.15                 # per unit wave energy (water) or wind (air)
+
+[motion.walk]
+coeff_hz = 1.6
+exp = -0.14
+amp = 0.05                 # body bob per stride
+wander_bodies = 2.0        # members drift at most this many body lengths in a snapshot
+froude = 0.1               # walking speed v = sqrt(froude · g · L) (Alexander 1989)
+
+[motion.crawl]
+coeff_hz = 0.5
+exp = -0.1
+amp = 0.1
+
+[motion.swim]
+coeff_hz = 2.0
+exp = -0.2
+amp = 0.1
+
+[motion.fly]
+coeff_hz = 4.0
+exp = -0.3
+amp = 0.3                  # wing sweep per beat, in spans
+orbit_bodies = [20.0, 200.0]   # flock circle radius, in body lengths
+# ANCHOR_END: motion
+
+# ANCHOR: figures_plants
+# --- Harvester figures: stands, shrubs, herbs, carpets, crusts, sea forests
+
+# A tall stand: a stem with a crown whose shape, size and openness come
+# from the habitus. Blade fans, feathers, fruit and light are trait
+# options, so a column forest with black vanes and a spire forest with
+# plumes come from the same row (band0-spec §1.4).
+[[figure]]
+id = "canopy"
+label = "canopy stand"
+role = "harvester"
+match = [
+    { when = { habit_layer_any = ["canopy"] }, weight = 1.0 },
+    { when = { traits_any = ["lignin"] }, weight = 0.5 },
+    { when = { size_above_log10_kg = 2.0 }, weight = 0.3 },
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "vents"] }, weight = -2.0 },
+]
+budget = "plants"
+layer = "canopy"
+placement = "stand"
+motion = "sway"
+far = "shell"
+size_from = "habitus"
+cover_half_kg_m2 = 5.0     # TUNE
+
+[[figure.part]]
+name = "stem"
+block = "stalk"
+at = "base"
+length_m = { from = "height_m", scale = 0.6 }
+radius_m = { from = "height_m", scale = 0.025, jitter = 0.3 }
+taper = 0.5
+bend = { from = "twist", scale = 0.5 }
+ribs = { from = "trait:thick_bark", scale = 0.6, add = 0.1 }
+colour = "secondary"
+skin = "matte"
+flex = 0.1
+
+[[figure.part]]
+name = "crown"
+block = "crown"
+on = "stem"
+at = "tip"
+radius_m = { from = "crown_size", times = "height_m", scale = 0.5 }
+height_m = { from = "height_m", scale = 0.45 }
+shape = { from = "crown" }
+openness = { from = "openness" }
+lumps = { from = "rough", scale = 0.8, add = 0.2 }
+colour = "primary"
+skin = "waxy"
+flex = 0.4
+season = "growing"
+
+# Stiff blades in fans where the words make blades (flabellatus, linearis).
+[[figure.part]]
+block = "blade"
+on = "crown"
+at = "surface"
+count = { from = "openness", ramp = [[0.0, 12.0], [1.0, 40.0]] }
+arrange = "scatter"
+length_m = { from = "height_m", scale = 0.03, jitter = 0.3 }
+width_m = { from = "height_m", scale = 0.004 }
+curl = { from = "twist" }
+colour = "dark"
+skin = "glossy"
+flex = 0.8
+when = { inputs_above = { blade = 0.5 } }
+
+# Feathers apart from flight: plumage on a stand is plumes on its crown.
+[[figure.part]]
+block = "tuft"
+on = "crown"
+at = "surface"
+length_m = { from = "height_m", scale = 0.02 }
+density = 0.6
+colour = "accent"
+skin = "matte"
+flex = 0.9
+when = { traits_any = ["plumage"] }
+
+[[figure.part]]
+block = "blob"
+on = "crown"
+at = "surface"
+count = 8
+arrange = "scatter"
+radius_m = { from = "height_m", scale = 0.012, jitter = 0.4 }
+colour = "accent"
+skin = "glossy"
+when = { traits_any = ["fruit", "flowers"] }
+
+[[figure.part]]
+block = "spot"
+on = "crown"
+at = "surface"
+count = 24
+arrange = "scatter"
+radius_m = { from = "height_m", scale = 0.004 }
+colour = "accent"
+skin = "emissive"
+when = { traits_any = ["bioluminescence"] }
+
+# Several stems from one base, each with a lump of foliage.
+[[figure]]
+id = "shrub"
+label = "shrub"
+role = "harvester"
+match = [
+    { when = { habit_layer_any = ["canopy", "ground"] }, weight = 0.6 },
+    { when = { size_above_log10_kg = -0.5, size_below_log10_kg = 2.0 }, weight = 0.6 },
+    { when = { traits_any = ["roots"] }, weight = 0.2 },
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "vents"] }, weight = -2.0 },
+]
+budget = "plants"
+layer = "ground"
+placement = "stand"
+motion = "sway"
+far = "shell"
+size_from = "habitus"
+cover_half_kg_m2 = 2.0     # TUNE
+
+[[figure.part]]
+name = "stems"
+block = "stalk"
+at = "base"
+count = { from = "openness", ramp = [[0.0, 3.0], [1.0, 9.0]] }
+arrange = "radial"
+tilt_deg = { from = "crown", ramp = [[0.0, 10.0], [1.0, 45.0]] }
+length_m = { from = "height_m", scale = 0.8, jitter = 0.25 }
+radius_m = { from = "height_m", scale = 0.02 }
+taper = 0.7
+bend = { from = "twist", scale = 0.6, add = 0.1 }
+colour = "secondary"
+skin = "matte"
+flex = 0.5
+
+[[figure.part]]
+block = "blob"
+on = "stems"
+at = "tip"
+radius_m = { from = "crown_size", times = "height_m", scale = 0.25, jitter = 0.3 }
+squash = { from = "crown", ramp = [[0.0, 1.6], [1.0, 0.5]] }
+lumps = { from = "rough", add = 0.2 }
+colour = "primary"
+skin = "waxy"
+flex = 0.6
+season = "growing"
+
+[[figure.part]]
+block = "filament"
+on = "stems"
+at = "along"
+count = 6
+length_m = { from = "height_m", scale = 0.15 }
+radius_m = 0.003
+curl = 0.8
+colour = "accent"
+skin = "matte"
+flex = 1.0
+when = { traits_any = ["carnivorous_leaves"] }
+
+# Low herbs: a rosette of blades, with a stalked head where the order
+# flowers or makes spores.
+[[figure]]
+id = "herb"
+label = "herb layer"
+role = "harvester"
+match = [
+    { when = { habit_layer_any = ["ground", "climber"] }, weight = 0.8 },
+    { when = { size_below_log10_kg = -0.5 }, weight = 0.5 },
+    { when = { traits_any = ["grass", "roots"] }, weight = 0.3 },
+    { when = { traits_none = ["multicellularity"] }, weight = -2.0 },
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "vents"] }, weight = -2.0 },
+]
+budget = "plants"
+layer = "floor"
+placement = "stand"
+motion = "flutter"
+far = "shell"
+size_from = "habitus"
+cover_half_kg_m2 = 0.3     # TUNE
+
+[[figure.part]]
+name = "rosette"
+block = "blade"
+at = "base"
+count = { from = "openness", ramp = [[0.0, 5.0], [1.0, 14.0]] }
+arrange = "radial"
+tilt_deg = { from = "blade", ramp = [[0.0, 70.0], [1.0, 15.0]] }
+length_m = { from = "height_m", scale = 0.9, jitter = 0.3 }
+width_m = { from = "blade", ramp = [[0.0, 0.04], [1.0, 0.006]] }
+curl = { from = "twist" }
+twist = { from = "twist", scale = 0.5 }
+colour = "primary"
+skin = "waxy"
+flex = 0.9
+season = "growing"
+
+[[figure.part]]
+name = "scape"
+block = "stalk"
+at = "base"
+length_m = { from = "height_m", scale = 1.4 }
+radius_m = { from = "height_m", scale = 0.01 }
+taper = 0.6
+colour = "secondary"
+skin = "matte"
+flex = 0.9
+when = { traits_any = ["flowers", "spores", "fruit"] }
+
+[[figure.part]]
+block = "blob"
+on = "scape"
+at = "tip"
+radius_m = { from = "height_m", scale = 0.08, jitter = 0.3 }
+lumps = 0.5
+colour = "accent"
+skin = "glossy"
+when = { traits_any = ["flowers", "spores", "fruit"] }
+
+# A many-celled carpet: cushions in the bake's cover, with low domes as
+# instances near the eye.
+[[figure]]
+id = "carpet"
+label = "cushion carpet"
+role = "harvester"
+match = [
+    { when = { habit_layer_any = ["ground", "crust"] }, weight = 0.5 },
+    { when = { inputs_below = { blade = 0.3 } }, weight = 0.4 },
+    { when = { size_below_log10_kg = -2.0 }, weight = 0.5 },
+    { when = { traits_none = ["multicellularity"] }, weight = -2.0 },
+]
+budget = "plants"
+layer = "floor"
+placement = "cover"
+motion = "still"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 0.1     # TUNE
+
+[[figure.part]]
+block = "sheet"
+material = "cushion_floor"
+cover = 1.0
+
+[[figure.part]]
+block = "blob"
+at = "base"
+count = { from = "clumping", ramp = [[0.0, 3.0], [1.0, 9.0]] }
+arrange = "cluster"
+radius_m = { from = "height_m", scale = 2.0, jitter = 0.4 }
+squash = 0.4
+lumps = { from = "rough", add = 0.3 }
+colour = "primary"
+skin = "matte"
+
+# Crusts on rock and dry soil: lichen-like rosettes in the bake.
+[[figure]]
+id = "crust"
+label = "crust"
+role = "harvester"
+match = [
+    { when = { habit_layer_any = ["crust"] }, weight = 1.0 },
+    { when = { traits_any = ["lichen", "desiccation"] }, weight = 0.3 },
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "vents"] }, weight = -2.0 },
+]
+budget = "plants"
+layer = "floor"
+placement = "cover"
+motion = "still"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 0.05    # TUNE
+
+[[figure.part]]
+block = "sheet"
+material = "bio_crust"
+cover = 1.0
+
+# A film of single cells on wet ground, pans and shallow water.
+[[figure]]
+id = "film"
+label = "film"
+role = "harvester"
+match = [
+    { when = { traits_none = ["multicellularity"] }, weight = 1.0 },
+]
+budget = "plants"
+layer = "floor"
+placement = "cover"
+motion = "still"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 0.02    # TUNE
+
+[[figure.part]]
+block = "sheet"
+material = "microbial_mat"
+cover = 1.0
+
+# Sea forests: long flexible stalks with blades along them, reaching the
+# surface in shallow water (band0-spec decision 17: band 0 shows the
+# surface and the bottom under ~2 m).
+[[figure]]
+id = "sea_forest"
+label = "sea forest"
+role = "harvester"
+match = [
+    { when = { realm_any = ["sunlit_sea", "fresh_water", "shore"] }, weight = 0.6 },
+    { when = { traits_any = ["kelp", "sea_grass"] }, weight = 1.0 },
+    { when = { traits_none = ["multicellularity"] }, weight = -2.0 },
+]
+budget = "aquatic"
+layer = "water_column"
+placement = "stand"
+motion = "stream"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 1.0     # TUNE
+
+[[figure.part]]
+name = "stipe"
+block = "stalk"
+at = "base"
+count = { from = "clumping", ramp = [[0.0, 1.0], [1.0, 5.0]] }
+arrange = "cluster"
+length_m = { from = "height_m", jitter = 0.3 }
+radius_m = { from = "height_m", scale = 0.005 }
+taper = 0.2
+bend = 0.6
+colour = "secondary"
+skin = "glossy"
+flex = 1.0
+
+[[figure.part]]
+block = "blade"
+on = "stipe"
+at = "along"
+count = { from = "openness", ramp = [[0.0, 6.0], [1.0, 18.0]] }
+length_m = { from = "height_m", scale = 0.08 }
+width_m = { from = "height_m", scale = 0.02 }
+curl = 0.6
+colour = "primary"
+skin = "translucent"
+flex = 1.0
+# ANCHOR_END: figures_plants
+
+# ANCHOR: figures_animals
+# --- Mover figures: walkers, crawlers, swarms, flyers, swimmers, drifters
+
+# Anything with limbs on the ground. Legs, segments and coverings come from
+# the traits and body-form axes, not from an Earth animal: an armoured
+# six-legged grazer and a feathered two-legged one use this row.
+[[figure]]
+id = "walker"
+label = "walker"
+role = "mover"
+match = [
+    { when = { traits_any = ["endoskeleton", "exoskeleton"] }, weight = 0.8 },
+    { when = { size_above_log10_kg = -3.0 }, weight = 0.4 },
+    { when = { realm_any = ["lowland", "upland", "shore", "ice"] }, weight = 0.3 },
+    { when = { traits_any = ["flight"] }, weight = -1.5 },
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "vents"] }, weight = -1.0 },
+]
+budget = "movers"
+layer = "ground"
+placement = "herd"
+motion = "walk"
+far = "group"
+size_from = "mass"
+
+[[figure.part]]
+name = "body"
+block = "segments"
+at = "base"
+count = { from = "trait:exoskeleton", ramp = [[0.0, 2.0], [1.0, 4.0]] }
+length_m = { from = "size_m", scale = 0.7 }
+radius_m = { from = "size_m", scale = 0.16, jitter = 0.3 }
+taper = { from = "form_a", ramp = [[-1.5, 0.0], [1.5, 0.6]] }
+arch = { from = "form_b", ramp = [[-1.5, -0.2], [1.5, 0.4]] }
+colour = "primary"
+skin = "matte"
+flex = 0.2
+
+[[figure.part]]
+block = "limb"
+on = "body"
+at = "belly"
+count = { from = "trait:exoskeleton", ramp = [[0.0, 2.0], [1.0, 3.0]] }
+arrange = "pairs"
+length_m = { from = "size_m", scale = 0.45, jitter = 0.3 }
+radius_m = { from = "size_m", scale = 0.04 }
+joints = { from = "trait:exoskeleton", add = 1.0 }
+splay_deg = { from = "form_c", ramp = [[-1.5, 5.0], [1.5, 60.0]] }
+colour = "secondary"
+skin = "matte"
+flex = 0.3
+
+[[figure.part]]
+name = "head"
+block = "blob"
+on = "body"
+at = "head"
+radius_m = { from = "size_m", scale = 0.12, jitter = 0.3 }
+stretch = { from = "form_d", ramp = [[-1.5, 0.7], [1.5, 1.8]] }
+colour = "primary"
+skin = "matte"
+
+[[figure.part]]
+block = "spot"
+on = "head"
+at = "sides"
+count = 1
+arrange = "pairs"
+radius_m = { from = "trait:nocturnality", ramp = [[0.0, 0.02], [1.0, 0.04]], times = "size_m" }
+colour = "dark"
+skin = "glossy"
+when = { traits_any = ["eyes"] }
+
+# Feathers apart from flight: a feathered walker has a crest, a fringe
+# along its back and a tail fan.
+[[figure.part]]
+block = "tuft"
+on = "body"
+at = "back"
+length_m = { from = "size_m", scale = 0.12 }
+density = 0.8
+colour = "accent"
+skin = "matte"
+flex = 0.7
+when = { traits_any = ["plumage"] }
+
+[[figure.part]]
+block = "fan"
+on = "body"
+at = "tail"
+radius_m = { from = "size_m", scale = 0.35 }
+spread_deg = 70.0
+ribs = 0.8
+colour = "accent"
+skin = "matte"
+flex = 0.6
+when = { traits_any = ["plumage"] }
+
+[[figure.part]]
+block = "tuft"
+on = "body"
+at = "surface"
+length_m = { from = "size_m", scale = 0.03 }
+density = 1.0
+colour = "primary"
+skin = "matte"
+flex = 0.3
+when = { traits_any = ["insulation"], traits_none = ["plumage"] }
+
+[[figure.part]]
+block = "stalk"
+on = "body"
+at = "back"
+count = 6
+arrange = "along"
+length_m = { from = "size_m", scale = 0.1 }
+radius_m = { from = "size_m", scale = 0.015 }
+taper = 1.0
+colour = "secondary"
+skin = "chitin"
+when = { traits_any = ["hard_parts"] }
+
+[[figure.part]]
+block = "filament"
+on = "head"
+at = "base"
+count = 6
+arrange = "radial"
+length_m = { from = "size_m", scale = 0.4 }
+radius_m = { from = "size_m", scale = 0.01 }
+curl = 0.5
+colour = "secondary"
+skin = "glossy"
+flex = 1.0
+when = { traits_any = ["tentacles"] }
+
+[[figure.part]]
+block = "spot"
+on = "body"
+at = "surface"
+count = 12
+arrange = "scatter"
+radius_m = { from = "size_m", scale = 0.015 }
+colour = "accent"
+skin = "emissive"
+when = { traits_any = ["bioluminescence"] }
+
+# Long bodies with no limbs, on or in the ground.
+[[figure]]
+id = "crawler"
+label = "crawler"
+role = "mover"
+match = [
+    { when = { traits_none = ["endoskeleton", "exoskeleton"] }, weight = 0.7 },
+    { when = { traits_any = ["burrowing"] }, weight = 0.5 },
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "vents"] }, weight = -0.5 },
+]
+budget = "movers"
+layer = "ground"
+placement = "solitary"
+motion = "crawl"
+far = "speck"
+size_from = "mass"
+
+[[figure.part]]
+name = "body"
+block = "segments"
+at = "base"
+count = { from = "form_a", ramp = [[-1.5, 6.0], [1.5, 20.0]] }
+length_m = { from = "size_m", scale = 1.2 }
+radius_m = { from = "size_m", scale = 0.06, jitter = 0.3 }
+taper = 0.3
+arch = 0.0
+colour = "primary"
+skin = "glossy"
+flex = 1.0
+
+[[figure.part]]
+block = "filament"
+on = "body"
+at = "head"
+count = { from = "trait:tentacles", ramp = [[0.0, 2.0], [1.0, 8.0]] }
+arrange = "radial"
+length_m = { from = "size_m", scale = 0.15 }
+radius_m = { from = "size_m", scale = 0.008 }
+curl = 0.4
+colour = "secondary"
+skin = "glossy"
+flex = 1.0
+
+# Small movers seen as a stream or cloud: one tiny body, many copies.
+[[figure]]
+id = "swarm"
+label = "swarm"
+role = "mover"
+match = [
+    { when = { size_below_log10_kg = -3.0 }, weight = 1.0 },
+    { when = { traits_any = ["eusociality", "schooling", "sociality"] }, weight = 0.3 },
+]
+budget = "movers"
+layer = "ground"
+placement = "swarm"
+motion = "stream"
+far = "speck"
+size_from = "mass"
+
+[[figure.part]]
+name = "body"
+block = "segments"
+at = "base"
+count = 3
+length_m = { from = "size_m" }
+radius_m = { from = "size_m", scale = 0.2 }
+taper = 0.3
+arch = 0.1
+colour = "primary"
+skin = "chitin"
+
+[[figure.part]]
+block = "limb"
+on = "body"
+at = "belly"
+count = 3
+arrange = "pairs"
+length_m = { from = "size_m", scale = 0.6 }
+radius_m = { from = "size_m", scale = 0.03 }
+joints = 2.0
+splay_deg = 50.0
+colour = "secondary"
+skin = "chitin"
+
+# Flyers and gliders: a body and one pair of wings. Plumage makes vanes,
+# otherwise membranes; feathers without flight stay on walkers.
+[[figure]]
+id = "flyer"
+label = "flyer"
+role = "mover"
+match = [
+    { when = { traits_any = ["flight"] }, weight = 2.0 },
+    { when = { traits_any = ["gliding"] }, weight = 1.0 },
+]
+budget = "flyers"
+layer = "air"
+placement = "swarm"
+motion = "fly"
+far = "speck"
+size_from = "mass"
+
+[[figure.part]]
+name = "body"
+block = "blob"
+at = "base"
+radius_m = { from = "size_m", scale = 0.15 }
+stretch = { from = "form_a", ramp = [[-1.5, 1.5], [1.5, 3.5]] }
+colour = "primary"
+skin = "matte"
+
+[[figure.part]]
+block = "wing"
+on = "body"
+at = "sides"
+count = { from = "form_b", ramp = [[-1.5, 1.0], [1.5, 2.0]] }
+arrange = "pairs"
+span_m = { from = "size_m", scale = 1.1, jitter = 0.2 }
+chord_m = { from = "size_m", scale = 0.3 }
+vane = { from = "trait:plumage" }
+colour = "secondary"
+skin = "translucent"
+flex = 0.8
+
+[[figure.part]]
+block = "spot"
+on = "body"
+at = "head"
+count = 2
+arrange = "pairs"
+radius_m = { from = "size_m", scale = 0.03 }
+colour = "dark"
+skin = "glossy"
+when = { traits_any = ["eyes"] }
+
+# Swimmers in shallow water and at the surface.
+[[figure]]
+id = "swimmer"
+label = "swimmer"
+role = "mover"
+match = [
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "vents", "fresh_water"] }, weight = 1.0 },
+    { when = { traits_any = ["schooling", "endoskeleton"] }, weight = 0.4 },
+    { when = { traits_any = ["radial_body"] }, weight = -0.5 },
+]
+budget = "aquatic"
+layer = "water_column"
+placement = "swarm"
+motion = "swim"
+far = "speck"
+size_from = "mass"
+
+[[figure.part]]
+name = "body"
+block = "segments"
+at = "base"
+count = 3
+length_m = { from = "size_m" }
+radius_m = { from = "size_m", scale = 0.14, jitter = 0.3 }
+taper = 0.7
+arch = { from = "form_b", ramp = [[-1.5, -0.1], [1.5, 0.3]] }
+colour = "primary"
+skin = "glossy"
+flex = 0.8
+
+[[figure.part]]
+block = "fan"
+on = "body"
+at = "tail"
+radius_m = { from = "size_m", scale = 0.25 }
+spread_deg = { from = "form_c", ramp = [[-1.5, 30.0], [1.5, 100.0]] }
+ribs = 0.6
+colour = "secondary"
+skin = "translucent"
+flex = 1.0
+
+[[figure.part]]
+block = "blade"
+on = "body"
+at = "sides"
+count = 1
+arrange = "pairs"
+length_m = { from = "size_m", scale = 0.2 }
+width_m = { from = "size_m", scale = 0.08 }
+curl = 0.2
+colour = "secondary"
+skin = "translucent"
+flex = 0.9
+
+# Bells and floats: a translucent dome trailing threads.
+[[figure]]
+id = "drifter"
+label = "drifter"
+role = "mover"
+match = [
+    { when = { realm_any = ["sunlit_sea", "deep_sea", "fresh_water"] }, weight = 0.6 },
+    { when = { traits_any = ["radial_body", "gas_vesicles"] }, weight = 1.0 },
+    { when = { traits_any = ["tentacles"] }, weight = 0.3 },
+]
+budget = "aquatic"
+layer = "water_column"
+placement = "swarm"
+motion = "swim"
+far = "speck"
+size_from = "mass"
+
+[[figure.part]]
+name = "bell"
+block = "blob"
+at = "base"
+radius_m = { from = "size_m", scale = 0.4 }
+squash = { from = "form_a", ramp = [[-1.5, 0.3], [1.5, 1.2]] }
+lumps = 0.1
+colour = "primary"
+skin = "translucent"
+flex = 0.5
+
+[[figure.part]]
+block = "filament"
+on = "bell"
+at = "belly"
+count = { from = "form_b", ramp = [[-1.5, 4.0], [1.5, 24.0]] }
+arrange = "radial"
+length_m = { from = "size_m", scale = 2.0, jitter = 0.4 }
+radius_m = { from = "size_m", scale = 0.01 }
+curl = 0.7
+colour = "secondary"
+skin = "translucent"
+flex = 1.0
+
+[[figure.part]]
+block = "spot"
+on = "bell"
+at = "surface"
+count = 16
+arrange = "scatter"
+radius_m = { from = "size_m", scale = 0.02 }
+colour = "accent"
+skin = "emissive"
+when = { traits_any = ["bioluminescence"] }
+# ANCHOR_END: figures_animals
+
+# ANCHOR: figures_shapers
+# --- Shaper figures: microbial mats, reefs, decomposer floors, sessile animals
+
+# Mats that bind sediment: the bake's mat cover, with domes (stromatolite
+# heads) near the eye where the mat builds upward (band0-spec §1.2).
+[[figure]]
+id = "microbial_mat"
+label = "microbial mat"
+role = "shaper"
+match = [
+    { when = { traits_none = ["multicellularity"] }, weight = 1.0 },
+    { when = { realm_any = ["shore", "sunlit_sea", "brine", "fresh_water"] }, weight = 0.3 },
+]
+budget = "plants"
+layer = "floor"
+placement = "cover"
+motion = "still"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 0.02    # TUNE
+
+[[figure.part]]
+block = "sheet"
+material = "microbial_mat"
+cover = 1.0
+
+[[figure.part]]
+block = "blob"
+at = "base"
+count = { from = "clumping", ramp = [[0.0, 1.0], [1.0, 6.0]] }
+arrange = "cluster"
+radius_m = { from = "u", ramp = [[0.0, 0.1], [1.0, 0.5]] }
+squash = 0.5
+lumps = 0.6
+colour = "primary"
+skin = "matte"
+when = { traits_any = ["carbon_pump", "chalk_plates"] }
+
+# Reef heads in shallow water: branching or massive by the body-form axis.
+[[figure]]
+id = "reef"
+label = "reef"
+role = "shaper"
+match = [
+    { when = { traits_any = ["reef_building", "chalk_plates"] }, weight = 1.0 },
+    { when = { realm_any = ["sunlit_sea", "shore"] }, weight = 0.3 },
+]
+budget = "sessile"
+layer = "seabed"
+placement = "reef"
+motion = "still"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 2.0     # TUNE
+
+[[figure.part]]
+name = "head"
+block = "blob"
+at = "base"
+radius_m = { from = "height_m", scale = 0.5, jitter = 0.4 }
+squash = { from = "form_a", ramp = [[-1.5, 0.4], [1.5, 1.0]] }
+lumps = { from = "rough", add = 0.4 }
+colour = "primary"
+skin = "matte"
+
+[[figure.part]]
+block = "stalk"
+on = "head"
+at = "surface"
+count = { from = "openness", ramp = [[0.0, 0.0], [1.0, 24.0]] }
+arrange = "scatter"
+length_m = { from = "height_m", scale = 0.4, jitter = 0.4 }
+radius_m = { from = "height_m", scale = 0.04 }
+taper = 0.3
+bend = 0.4
+colour = "primary"
+skin = "matte"
+
+[[figure.part]]
+block = "filament"
+on = "head"
+at = "surface"
+count = 30
+arrange = "scatter"
+length_m = { from = "height_m", scale = 0.05 }
+radius_m = 0.002
+curl = 0.3
+colour = "accent"
+skin = "translucent"
+flex = 1.0
+when = { traits_any = ["tentacles", "filter_feeding"] }
+
+# A decomposer floor: the cushion carpet with spore towers rising from it
+# (the weird forest's floor, band0-spec §1.4).
+[[figure]]
+id = "rot_floor"
+label = "decomposer floor"
+role = "shaper"
+match = [
+    { when = { traits_any = ["lignin_decay"] }, weight = 1.0 },
+    { when = { traits_any = ["spores", "mycorrhizae"] }, weight = 0.3 },
+]
+budget = "plants"
+layer = "floor"
+placement = "cover"
+motion = "still"
+far = "cover"
+size_from = "habitus"
+cover_half_kg_m2 = 0.2     # TUNE
+
+[[figure.part]]
+block = "sheet"
+material = "cushion_floor"
+cover = 1.0
+
+[[figure.part]]
+name = "tower"
+block = "stalk"
+at = "base"
+count = { from = "clumping", ramp = [[0.0, 1.0], [1.0, 7.0]] }
+arrange = "cluster"
+length_m = { from = "height_m", scale = 0.5, add = 0.05, jitter = 0.4 }
+radius_m = { from = "height_m", scale = 0.03, add = 0.004 }
+taper = 0.4
+ribs = { from = "rough" }
+colour = "accent"
+skin = "glossy"
+when = { traits_any = ["spores"] }
+
+[[figure.part]]
+block = "spot"
+on = "tower"
+at = "tip"
+radius_m = 0.01
+colour = "accent"
+skin = "emissive"
+when = { traits_any = ["bioluminescence"] }
+
+# Sessile animals: a stalk with a crown of arms (radial bodies), or a vase.
+[[figure]]
+id = "sessile"
+label = "sessile animal"
+role = "shaper"
+match = [
+    { when = { traits_all = ["sessile"], energy_any = ["hetero"] }, weight = 1.0 },
+    { when = { traits_any = ["filter_feeding", "tentacles", "radial_body"] }, weight = 0.4 },
+]
+budget = "sessile"
+layer = "seabed"
+placement = "colony"
+motion = "sway"
+far = "cover"
+size_from = "mass"
+
+[[figure.part]]
+name = "stalk"
+block = "stalk"
+at = "base"
+length_m = { from = "form_a", ramp = [[-1.5, 0.2], [1.5, 1.5]], times = "size_m" }
+radius_m = { from = "size_m", scale = 0.08 }
+taper = 0.3
+bend = 0.3
+segments = { from = "trait:hard_parts", ramp = [[0.0, 1.0], [1.0, 12.0]] }
+colour = "secondary"
+skin = "matte"
+flex = 0.6
+
+[[figure.part]]
+block = "filament"
+on = "stalk"
+at = "tip"
+count = { from = "form_b", ramp = [[-1.5, 5.0], [1.5, 20.0]] }
+arrange = "radial"
+tilt_deg = 50.0
+length_m = { from = "size_m", scale = 0.5 }
+radius_m = { from = "size_m", scale = 0.02 }
+curl = 0.4
+colour = "primary"
+skin = "translucent"
+flex = 1.0
+when = { traits_any = ["tentacles", "filter_feeding", "radial_body"] }
+
+[[figure.part]]
+block = "shell"
+on = "stalk"
+at = "tip"
+radius_m = { from = "size_m", scale = 0.3 }
+whorls = 0.6
+flare = { from = "form_c", ramp = [[-1.5, 0.2], [1.5, 1.0]] }
+ribs = { from = "rough" }
+colour = "primary"
+skin = "matte"
+when = { traits_none = ["tentacles", "filter_feeding", "radial_body"] }
+# ANCHOR_END: figures_shapers
+
+# ANCHOR: budget
+# Life's share of bands 0 and 1. Instance totals are bands.toml's
+# `organisms` column (not repeated here). gpu_ms started as band0-spec
+# §4.1's organisms + movers rows and band1-spec §5.1's band 1 additions;
+# these rows now own them, and both specs' budget tables point here
+# (life-roles-spec §6 and §11).
+# Bands 2 and up draw life only through the ground bake (cover channel and
+# canopy texture), priced in ground shading.
+[[budget]]
+band = "band0"
+share = { plants = 0.6, sessile = 0.08, movers = 0.17, flyers = 0.1, aquatic = 0.05 }   # TUNE
+gpu_ms = 3.5
+gpu_mb = 8.0               # 64 species × LOD0–1 (~0.08 MB) + 5k × 48 B instances + motion tables
+cpu_ms = 0.8
+lod_tris = [1500, 300]     # LOD0, LOD1; TUNE with the bench
+
+[[budget]]
+band = "band1"
+share = { plants = 0.85, sessile = 0.04, movers = 0.08, flyers = 0.02, aquatic = 0.01 }  # TUNE
+gpu_ms = 0.6
+gpu_mb = 48.0              # impostor atlases (64 × ~0.7 MB) + LOD2 + 20k × 48 B
+cpu_ms = 0.5
+lod_tris = [60]            # LOD2; then impostors (2 triangles)
+# ANCHOR_END: budget
