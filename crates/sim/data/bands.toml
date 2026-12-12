@@ -27,9 +27,33 @@
 #                      baked into material textures (bake, don't compute
 #                      per pixel).
 #   organisms          most organism instances in view (LOD0/1 near).
-#   clutter            most clutter instances in view (GPU-placed).
+#   clutter            most clutter instances in view (GPU-placed, no twin:
+#                      pebbles, tufts, blades, char under ~0.5 m).
+#   rocks              most rock instances in view: boulders, blocks and
+#                      logs from ~0.5 m up. Placed by a pure hash on the
+#                      GPU for drawing and by the Rust twin near the
+#                      walker for clearance and picking (band1-spec §4.4).
 #   made_by            "stateless" (detail functions of the band outside,
 #                      the seed and marks) or "sim" (stored state).
+#
+# [blend] — how neighbouring bands hand over with no pop and no seam
+# (docs/band1-spec.md §4). Bands are ranges of levels of one CDLOD tree,
+# not separate meshes.
+#   octave_fade        [low, high]: a geometry octave of wavelength λ has
+#                      full amplitude when λ ≥ high × the morphed vertex
+#                      spacing and none when λ ≤ low ×, smoothstep between.
+#                      What fades out of geometry is in the baked normal.
+#   instance_fade      share of a band's view_m over which its instances
+#                      thin out (by hash rank) while the next band's
+#                      cover texture takes up the same cover.
+#   grow_margin        soft margin on an instance's rank: an instance grows
+#                      in (scale 0 → 1) as the local density rises past
+#                      its rank over this share of density, so a stand
+#                      thickening between ticks never pops.
+#   context_tile_m     tile contexts (sampled sim inputs) are built at the
+#                      coarsest tile level no larger than this and shared
+#                      by every finer tile, so bands 0 and 1 read the same
+#                      inputs. Must stay below ~1/8 of the finest leaf.
 #
 # [mosaic] — band 0's stationary samples of fast processes (band0-spec §4.4)
 #   blend_s            seconds to cross-fade from one epoch to the next.
@@ -44,8 +68,9 @@
 #   id                 bare id.
 #   period_yr          the process's cycle in years; or
 #   period_field       a field read per leaf (the fire return interval); or
-#   period_from        a period Rust derives from planet knobs ("tide"),
-#                      so it isn't a second copy of the day and moon.
+#   period_from        a period Rust derives from planet knobs ("tide",
+#                      "day"), so it isn't a second copy of the day and
+#                      moon.
 #   bands              the bands that draw it.
 # ANCHOR_END: schema
 
@@ -62,8 +87,10 @@ features = 2
 per_pixel_noise = false
 organisms = 5000
 clutter = 60000
+rocks = 2000               # LOD0 near; band1-spec §4.4
 made_by = "stateless"
 
+# ANCHOR: band1
 [[band]]
 id = "band1"
 label = "stand"
@@ -71,11 +98,13 @@ detail_m = 10.0
 view_m = 1000.0
 wavelengths_m = [6.0, 100.0]
 octaves = 4
-features = 2
+features = 3               # channel + bars + one landform or mark (band1-spec §1.1)
 per_pixel_noise = false
-organisms = 20000          # LOD2 and impostors
+organisms = 20000          # LOD2 and impostors; denser stands as a canopy shell (band1-spec §4.4)
 clutter = 0
+rocks = 20000              # LOD1/2; band1-spec §4.4
 made_by = "stateless"
+# ANCHOR_END: band1
 
 [[band]]
 id = "band2"
@@ -88,6 +117,7 @@ features = 2               # landform functions
 per_pixel_noise = false
 organisms = 0              # canopy as a baked texture
 clutter = 0
+rocks = 0
 made_by = "stateless"
 
 [[band]]
@@ -101,6 +131,7 @@ features = 2
 per_pixel_noise = false
 organisms = 0
 clutter = 0
+rocks = 0
 made_by = "stateless"      # guided by the sim's routing
 
 [[band]]
@@ -114,6 +145,7 @@ features = 0
 per_pixel_noise = false
 organisms = 0
 clutter = 0
+rocks = 0
 made_by = "sim"            # sampled stored leaves
 
 [[band]]
@@ -127,6 +159,7 @@ features = 0
 per_pixel_noise = false
 organisms = 0
 clutter = 0
+rocks = 0
 made_by = "sim"
 
 [[band]]
@@ -140,7 +173,16 @@ features = 0
 per_pixel_noise = false
 organisms = 0
 clutter = 0
+rocks = 0
 made_by = "sim"
+
+# ANCHOR: blend
+[blend]
+octave_fade = [4.0, 8.0]   # Nyquist is 2 spacings; 4–8 keeps octaves stable under morphing. TUNE
+instance_fade = 0.2        # TUNE with the bench
+grow_margin = 0.05         # TUNE
+context_tile_m = 150.0     # a level-16 tile on Earth (~153 m); finest leaf ~1.2 km
+# ANCHOR_END: blend
 
 [mosaic]
 blend_s = 2.0
@@ -175,3 +217,40 @@ bands = ["band0"]
 id = "calving"
 period_yr = 0.05           # ~2–3 weeks
 bands = ["band0", "band1"]
+
+# ANCHOR: band1_mosaic
+# Band 1 processes (band1-spec §5.4). Earth periods, all TUNE.
+# Canopy gaps: closed forests open ~1 % of their area a year to tree
+# falls, a turnover of ~100 yr (Runkle 1985; tropical and temperate
+# forests 0.5–2 %/yr). Later per order, from its lifespan.
+[[mosaic.process]]
+id = "canopy_gaps"
+period_yr = 100.0
+bands = ["band1", "band2"]
+
+# Bars in a gravel-bed river move in the bankfull flood, which recurs
+# every ~1.5 yr (Leopold, Wolman & Miller 1964).
+[[mosaic.process]]
+id = "bar_migration"
+period_yr = 1.5
+bands = ["band0", "band1"]
+
+# Avalanche paths: large avalanches reset the path's stand every ~10–50 yr
+# (dendrochronology of paths; the trimmed stand shows the stage).
+[[mosaic.process]]
+id = "avalanche"
+period_yr = 30.0
+bands = ["band1", "band2"]
+
+# Beach cusps form and re-form over a few tides to days.
+[[mosaic.process]]
+id = "beach_cusps"
+period_yr = 0.02           # ~1 week
+bands = ["band0", "band1"]
+
+# Where a herd grazes today: one draw per day (period from the day length).
+[[mosaic.process]]
+id = "herds"
+period_from = "day"
+bands = ["band0", "band1"]
+# ANCHOR_END: band1_mosaic

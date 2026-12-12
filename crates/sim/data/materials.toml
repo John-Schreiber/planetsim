@@ -30,8 +30,11 @@
 #   albedo      for surfaces whose colour isn't from composition; rocks
 #               take colour from `comp` (Composition::colour).
 #   tint        "comp" (default for rock and sediment), "albedo" (a grey
-#               of that albedo), or "order" (the covering order's pigment:
-#               mats, cushion floors).
+#               of that albedo), "order" (the covering order's pigment:
+#               mats, cushion floors), or "source" (the comp of the rock
+#               it broke from: the column's top rock under or above it,
+#               read at view time; such rows have no `comp`; band1-spec
+#               §7).
 #   wet_dark    how much darker it gets wet, 0–1 (Earth soils lose ~half
 #               their albedo when wet; TUNE).
 #   sound       footstep cue set (audio, later).
@@ -315,3 +318,44 @@ albedo = 0.06
 tint = "albedo"
 wet_dark = 0.0
 sound = "splash"
+
+# ANCHOR: band1_materials
+# --- Band 1 rows (docs/band1-spec.md §7) -------------------------------------
+
+# Talus and scree: angular blocks shed by a cliff, lying at the angle of
+# repose of coarse angular debris, ~33–37° (tan ≈ 0.65–0.75). Its colour
+# is the cliff's rock, so it takes `tint = "source"`. Block size follows
+# the source rock's joint spacing (band1-spec §1.4).
+[[material]]
+id = "talus"
+label = "talus"
+class = "sediment"
+patterns = ["talus"]
+roughness = 0.85
+tint = "source"
+k = 1.5
+sc = 0.7
+retreat = 4.0e-4
+d = 0.02
+weathering = 0.8          # TUNE
+yield = 1.0
+grain = "scree"
+solubility = 0.0
+wet_dark = 0.3
+sound = "scree"
+
+# Sea foam in the surf zone and the swash's strand lines (band1-spec
+# §1.2). Fresh, thick foam reflects about half the visible light
+# (Whitlock et al. 1982 measured ~0.55); it thins and greys within
+# seconds, so the mean over a surf zone is lower. TUNE.
+[[material]]
+id = "foam"
+label = "foam"
+class = "surface"
+patterns = []
+roughness = 0.7
+albedo = 0.5
+tint = "albedo"
+wet_dark = 0.0
+sound = "surf"
+# ANCHOR_END: band1_materials

@@ -33,7 +33,7 @@ fit (owner, 2026-12-11). The rest wait for the review.
 | **0c** | Big-bang port on one branch: tectonics to particles, all sim modules and app readers to `sim-space`, each written as solve → tendency, plates as continuous rotation; delete the icosphere and rest-frame maps | thermostat audit (DESIGN 7a) as modules are rewritten; tectonic landforms B/C and collapse kept; forecast branches (DESIGN 15, F1–F3) and routing (DESIGN 16) ported; companion and audio readers | plan done ([port-plan-0c.md](port-plan-0c.md), merged d9c862f; 17 decisions for review, owner's eye on 1–3 leaf/climate/life levels and 9 Earth-like ocean ages); pre-tasks P1 (sim-space with gaps), P2 (knob defaults in TOML), P3 (`coasts.toml`) next in the build slot, then branch `port-0c` |
 | **0d** | Adaptive stored refinement, tuned to the baseline; determinism and cross-platform hash; pulse test and tick cost spread | climate cadence (T2, T4) and gyre cadence calibrated once here; T11 made moot; cross-platform check (DESIGN 17); Level 7 question answered by refinement | open |
 | **0e** | Shell layers: rock columns (with 0c), ocean, air | tier 1 geology record (S6) on the particle columns; data table H as the column generator; rock erodibility and albedo (rock to ground 6) | open |
-| **1** | Human scale: band 0 spec and scenes, viewed refinement to ~1 m, microclimate, placeholder life by role, marks (craters first), band 0 bench and planet-size cap, retire the focus patch, interpolation one tick behind with eased discrete changes and a pace controller | display delay and ease (T6, T8), `smooth.rs` cut to a fallback; impacts plan steps 1 and 5 (`CRATER_RATIO`, craters that stay); rock to ground chain re-pointed to samples; close-up look goals; G3's close-up shader budget as the band 0 budget; G0's generated shader constants for the Rust twins; vegetation B as role placeholders; camera keys and feel (DESIGN 25) | band 0 spec done ([band0-spec.md](band0-spec.md), 35aa901; 21 decisions for review); band 1 spec in progress (build-free); rest open |
+| **1** | Human scale: band 0 spec and scenes, viewed refinement to ~1 m, microclimate, placeholder life by role, marks (craters first), band 0 bench and planet-size cap, retire the focus patch, interpolation one tick behind with eased discrete changes and a pace controller | display delay and ease (T6, T8), `smooth.rs` cut to a fallback; impacts plan steps 1 and 5 (`CRATER_RATIO`, craters that stay); rock to ground chain re-pointed to samples; close-up look goals; G3's close-up shader budget as the band 0 budget; G0's generated shader constants for the Rust twins; vegetation B as role placeholders; camera keys and feel (DESIGN 25) | band 0 spec done ([band0-spec.md](band0-spec.md), 35aa901; 21 decisions for review); band 1 spec done ([band1-spec.md](band1-spec.md), merged a0d2b36; 22 decisions for review, 12 proposed band 0 changes in its §7, taken as defaults); marks spec in progress (build-free); rest open |
 | **Mod perms** | Mod permissions pass: which core fields and rows mods may write, `write_policy` default, grants (owner: after the sim core works) | data-schemas decision 9 | after 0d |
 | **Review** | Re-evaluate the rest of the previous queue in the new context; rewrite layers 2–5 | everything not pulled in | after 1 |
 | 2–5 | Bands outward, game, life, graphics (provisional) | see the replan's layer lists | provisional |
@@ -41,10 +41,19 @@ fit (owner, 2026-12-11). The rest wait for the review.
 
 ## Open questions for the owner
 
-- **Replan:** shell layer counts and the stored depth
-  ([replan](replan-human-scale.md#questions-for-the-owner)).
-- **Growth directions:** questions 1–11
-  ([growth](growth-directions.md#questions-for-the-owner)).
+- **Stored depth: equal cells or equally interesting cells?** (band 0
+  [§7 question 1](band0-spec.md#7-open-questions); owner, 2026-12-12,
+  unsure.) Uniform stored depth everywhere, or refinement where the
+  world is interesting (relief, coasts, rivers, plate boundaries) so
+  each leaf carries about the same amount of change. *Default until 0d:*
+  adaptive (equally interesting), as `refinement.toml` drafts, with the
+  plate decisions on the fixed crust grid either way. 0d runs both on
+  the baseline worlds (fixture statistics, step time, pulse test, band 0
+  bench) and reports which to keep; a uniform depth is one setting in
+  `refinement.toml`.
+- Growth directions Q1–11, the replan questions, band 0 §7 and the
+  decision lists: defaults accepted (owner, 2026-12-12). Pacing in time
+  at band 0 and sound are deferred to later.
 - Decisions from 0.1 still awaiting review are listed in the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#open-questions-and-decisions-for-the-owner).
 
@@ -65,6 +74,19 @@ Outward-facing, so agents don't do them:
   [units status](units-as-types-status.md#left-to-do)
 
 ## Settled
+
+- 2026-12-12: defaults accepted on all open questions and decision lists
+  (growth Q1–11 leanings, replan shell counts 24/4/4, stored depth
+  10–14 tuned in 0d, band 0 §6–7, sim-space, data schemas, baseline).
+  Band 0 pace and sound wait for later.
+
+- 2026-12-12: the 0c port plan's decisions are accepted as proposed,
+  including level 7 leaves with climate at cube level 5 and life regions
+  at level 4 (decisions 1–3), and Earth-like ocean ages (decision 9: the
+  old-margin subduction backstop goes in if the oldest floor stays above
+  300 Myr; the fixture's max-age entry becomes a bound near 280 Myr).
+  Agents work overnight unattended: sensible defaults, documented, and
+  continue past unknowns.
 
 - 2026-12-11: the replan is the roadmap. Old saves need not load, and the
   migration may be a big bang. Shells, not a volume. Crust particles now,
