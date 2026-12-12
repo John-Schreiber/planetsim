@@ -624,7 +624,7 @@ number within `rain_snow_width_k` of it).
 - Rock columns give surface albedo by material; µ's `surface_albedo`
   default then gives way to the material's.
 
-**Life placement** ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4),
+**Life placement** ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4-for-real),
 [band 1 §3.5](band1-spec.md#35-life-l1-placeholders-l4)):
 - Suitability reads **climatological outputs only**, through the
   `[[life_response]]` rows. The season setting and the hour never move a

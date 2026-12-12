@@ -108,7 +108,7 @@ interpolated by presentation time like any stock
 | mean and spread of `water` (need) | 0–1 | as above | as above |
 
 Spreads are floored at `spread_min` and take `spread_default` where the
-source has nothing ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4)'s
+source has nothing ([band 0 §3.3](band0-spec.md#33-life-order-statistics-and-roles-l1-placeholders-l4-for-real)'s
 default knob). Both are in `[draw]` (§1.4).
 
 ### 1.3 Layer 1's source: orders from today's lineages
