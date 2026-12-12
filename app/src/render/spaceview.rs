@@ -235,14 +235,17 @@ pub(crate) fn update_space_view(
             sv.last_submit = None;
         }
     }
+    // Retained gizmos ignore `Visibility`, so hiding the lines left them
+    // drawn (owner's report: B turned the inspector on but not off). Off,
+    // or under the flat map, the line entities go; the next build makes
+    // them again.
     let shown = sv.on && map.t <= 0.0;
-    for (_, mut vis) in &mut lines {
-        let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
-        if *vis != want {
-            *vis = want;
-        }
+    if !shown && let Some((le, se)) = sv.entities.take() {
+        commands.entity(le).despawn();
+        commands.entity(se).despawn();
+        sv.last_submit = None;
     }
-    if !sv.on {
+    if !shown {
         return;
     }
     if sv.look.is_none() {

@@ -62,6 +62,18 @@ const UI_DEMO: &[(f32, &str)] = &[
     (12.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=spaceview`: the sim-space inspector on (B), off, on
+/// again, with a shot in each state (it must vanish when off).
+const SPACEVIEW_DEMO: &[(f32, &str)] = &[
+    (6.0, "shot"),
+    (6.5, "spaceview"),
+    (10.0, "shot"),
+    (10.5, "spaceview"),
+    (12.0, "shot"),
+    (12.5, "spaceview"),
+    (16.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.
 const FOCUS_DEMO: &[(f32, &str)] = &[
     (5.0, "rugged"),
@@ -179,6 +191,7 @@ pub(crate) fn demo(
         Some("descend") => DESCEND_DEMO,
         Some("coast") => COAST_DEMO,
         Some("ui") => UI_DEMO,
+        Some("spaceview") => SPACEVIEW_DEMO,
         _ => DEMO,
     };
     while let Some(&(at, what)) = script.get(*step) {
@@ -315,6 +328,7 @@ pub(crate) fn demo(
                     }
                 }
             }),
+            "spaceview" => crate::input::keys::press(crate::input::keys::Action::SpaceView, false),
             "fans" => commands.queue(|w: &mut World| w.resource_mut::<crate::ui::ForecastFans>().0 = true),
             "species" => {
                 let _ = link.tx.send(Command::Page(sim_lore::encyclopedia::Topic::Species));
