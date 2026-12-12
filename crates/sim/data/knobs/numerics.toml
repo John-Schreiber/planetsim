@@ -1,4 +1,5 @@
-# Numerics simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+# Numerics simulation knobs (read by crates/sim/build.rs into knobs_gen.rs;
+# `default` is read at run time, see ../README.md).
 
 [[knob]]
 key = "numerics.current_smoothing"
@@ -6,6 +7,7 @@ field = "climate.current_smoothing_passes"
 units = ""
 min = 0.0
 max = 50.0
+default = 4.0
 category = "Numerics"
 doc = "Ocean current smoothing passes."
 
@@ -15,6 +17,7 @@ field = "climate.maritime_passes"
 units = ""
 min = 0.0
 max = 50.0
+default = 3.0
 category = "Numerics"
 doc = "How far inland SST influence spreads, in passes."
 
@@ -24,6 +27,7 @@ field = "climate.ocean_step_days"
 units = "days"
 min = 0.1
 max = 365.0
+default = 10.0
 category = "Numerics"
 doc = "Pseudo-time step of the SST solver."
 
@@ -33,6 +37,7 @@ field = "climate.ocean_iterations"
 units = ""
 min = 1.0
 max = 500.0
+default = 8.0
 category = "Numerics"
 doc = "SST iterations per climate update."
 
@@ -42,6 +47,7 @@ field = "climate.gyre_level"
 units = ""
 min = 2.0
 max = 8.0
+default = 5.0
 category = "Numerics"
 doc = "Icosphere level of the coarse gyre grid."
 
@@ -51,6 +57,7 @@ field = "climate.gyre_iterations"
 units = ""
 min = 1.0
 max = 10000.0
+default = 50.0
 category = "Numerics"
 doc = "Gyre solver iterations per climate update."
 
@@ -60,6 +67,7 @@ field = "climate.gyre_relaxation"
 units = ""
 min = 0.05
 max = 1.0
+default = 0.8
 category = "Numerics"
 doc = "Damping of gyre solver updates."
 
@@ -69,6 +77,7 @@ field = "climate.gyre_every"
 units = ""
 min = 1.0
 max = 100.0
+default = 3.0
 category = "Numerics"
 doc = "Solve the ocean gyres every this many climate updates."
 
@@ -78,6 +87,7 @@ field = "geochem.calibration_plate_steps"
 units = "plate steps"
 min = 0.0
 max = 1000.0
+default = 20.0
 category = "Numerics"
 doc = "Plate steps before the carbon and water cycles are calibrated."
 
@@ -87,6 +97,7 @@ field = "reference_spacing_km"
 units = "km"
 min = 1.0
 max = 1000.0
+default = 60.0
 category = "Numerics"
 doc = "Grid spacing at which surface knobs are specified."
 
@@ -96,6 +107,7 @@ field = "threshold_slope_scale_exp"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.5
 category = "Numerics"
 doc = "Landslide slope ∝ spacing^-this."
 
@@ -105,6 +117,7 @@ field = "kappa_scale_exp"
 units = ""
 min = 0.0
 max = 3.0
+default = 1.0
 category = "Numerics"
 doc = "Effective diffusivity ∝ spacing^this."
 
@@ -114,6 +127,7 @@ field = "fill_epsilon_m"
 units = "m"
 min = 1.0e-6
 max = 1.0
+default = 0.001
 category = "Numerics"
 doc = "Gradient forced across filled lakes."
 
@@ -123,6 +137,7 @@ field = "flood_bucket_m"
 units = "m"
 min = 1.0e-4
 max = 1000.0
+default = 1.0
 category = "Numerics"
 doc = "Height resolution of the drainage flood queue."
 
@@ -132,6 +147,7 @@ field = "climate_every_steps"
 units = "steps"
 min = 1.0
 max = 1000.0
+default = 1.0
 category = "Numerics"
 doc = "Climate update interval."
 
@@ -141,6 +157,7 @@ field = "climate_level_offset"
 units = "levels"
 min = 0.0
 max = 4.0
+default = 1.0
 category = "Numerics"
 doc = "Climate runs this many icosphere levels coarser than terrain (set at creation)."
 
@@ -150,6 +167,7 @@ field = "tectonics.step_yr"
 units = "yr"
 min = 1.0e4
 max = 1.0e8
+default = 1000000.0
 category = "Numerics"
 doc = "Time between plate moves."
 
@@ -159,6 +177,7 @@ field = "climate.step_hours"
 units = "h"
 min = 0.5
 max = 48.0
+default = 6.0
 category = "Numerics"
 doc = "Pseudo-time step of the moisture solver."
 
@@ -168,6 +187,7 @@ field = "climate.precip_relaxation"
 units = ""
 min = 0.01
 max = 1.0
+default = 0.25
 category = "Numerics"
 doc = "Smoothing of precipitation across iterations."
 
@@ -177,6 +197,7 @@ field = "climate.wind_smoothing_passes"
 units = ""
 min = 0.0
 max = 20.0
+default = 2.0
 category = "Numerics"
 doc = "Wind field smoothing passes."
 
@@ -186,6 +207,7 @@ field = "climate.orographic_smoothing_passes"
 units = ""
 min = 0.0
 max = 20.0
+default = 1.0
 category = "Numerics"
 doc = "Upslope field smoothing passes."
 
@@ -195,6 +217,7 @@ field = "climate.bands"
 units = ""
 min = 10.0
 max = 720.0
+default = 90.0
 category = "Numerics"
 doc = "Latitude bands in the energy balance."
 
@@ -204,6 +227,7 @@ field = "climate.ebm_iterations"
 units = ""
 min = 1.0
 max = 50.0
+default = 8.0
 category = "Numerics"
 doc = "Ice–albedo iterations per climate update."
 
@@ -213,6 +237,7 @@ field = "climate.iterations_per_step"
 units = ""
 min = 1.0
 max = 500.0
+default = 12.0
 category = "Numerics"
 doc = "Moisture iterations per climate update."
 
@@ -222,6 +247,7 @@ field = "climate.spinup_iterations"
 units = ""
 min = 0.0
 max = 5000.0
+default = 160.0
 category = "Numerics"
 doc = "Moisture iterations at planet creation."
 

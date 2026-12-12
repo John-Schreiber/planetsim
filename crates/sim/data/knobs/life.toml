@@ -1,4 +1,5 @@
-# Life simulation knobs (read by crates/sim/build.rs into knobs_gen.rs).
+# Life simulation knobs (read by crates/sim/build.rs into knobs_gen.rs;
+# `default` is read at run time, see ../README.md).
 
 [[knob]]
 key = "life.impact_local_kill"
@@ -6,6 +7,7 @@ field = "impacts.local_kill"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.98
 category = "Life"
 doc = "Share of life killed at ground zero of a strike."
 
@@ -15,6 +17,7 @@ field = "impacts.local_kill_radii"
 units = ""
 min = 0.0
 max = 20.0
+default = 4.0
 category = "Life"
 doc = "Reach of a strike's local kill, in crater radii."
 
@@ -24,6 +27,7 @@ field = "impacts.extinction_diameter_km"
 units = "km"
 min = 0.1
 max = 1000.0
+default = 12.0
 category = "Life"
 doc = "Impactor size that kills 63 % of exposed life worldwide."
 
@@ -33,6 +37,7 @@ field = "impacts.vent_survival"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.9
 category = "Life"
 doc = "Share of vent chemotrophs spared a strike's global die-off."
 
@@ -42,6 +47,7 @@ field = "impacts.microbe_survival"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.6
 category = "Life"
 doc = "Share of single-celled life spared a strike's global die-off."
 
@@ -51,6 +57,7 @@ field = "impacts.winter_column_kg_m2"
 units = "kg/m²"
 min = 0.1
 max = 1.0e5
+default = 30.0
 category = "Life"
 doc = "Impact dust column that produces a 63 % peak impact winter."
 
@@ -60,6 +67,7 @@ field = "impacts.winter_kill"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.6
 category = "Life"
 doc = "Maximum share of exposed life killed by a saturated impact winter."
 
@@ -69,6 +77,7 @@ field = "impacts.winter_photo_factor"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.5
 category = "Life"
 doc = "Extra impact-winter exposure of photosynthetic surface producers."
 
@@ -78,6 +87,7 @@ field = "impacts.winter_specialist_exponent"
 units = ""
 min = 0.0
 max = 3.0
+default = 0.5
 category = "Life"
 doc = "How much worse thermal specialists fare in an impact winter."
 
@@ -87,6 +97,7 @@ field = "evolution.region_level"
 units = ""
 min = 1.0
 max = 6.0
+default = 4.0
 category = "Life"
 doc = "Ecoregion icosphere level (4 = 2562 regions; at creation)."
 
@@ -96,6 +107,7 @@ field = "evolution.max_lineages"
 units = ""
 min = 1.0
 max = 2000.0
+default = 240.0
 category = "Life"
 doc = "Most lineages alive at once."
 
@@ -105,6 +117,7 @@ field = "evolution.growth_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 1000.0
+default = 4.0
 category = "Life"
 doc = "Population growth toward capacity."
 
@@ -114,6 +127,7 @@ field = "evolution.dispersal_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 100.0
+default = 0.6
 category = "Life"
 doc = "Share of a population spreading to neighbor regions."
 
@@ -123,6 +137,7 @@ field = "evolution.jump_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 100.0
+default = 0.05
 category = "Life"
 doc = "Long-distance founder jumps (rafting, storms) per lineage."
 
@@ -132,6 +147,7 @@ field = "evolution.jump_max_hops"
 units = "regions"
 min = 2.0
 max = 50.0
+default = 6.0
 category = "Life"
 doc = "Longest founder jump."
 
@@ -141,6 +157,7 @@ field = "evolution.flight_jump_factor"
 units = "×"
 min = 0.0
 max = 1000.0
+default = 10.0
 category = "Life"
 doc = "Founder jumps for fliers, relative."
 
@@ -150,6 +167,7 @@ field = "evolution.speciation_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 100.0
+default = 0.08
 category = "Life"
 doc = "Background speciation per lineage."
 
@@ -159,6 +177,7 @@ field = "evolution.radiation_boost"
 units = "×"
 min = 0.0
 max = 100.0
+default = 6.0
 category = "Life"
 doc = "Extra speciation right after a key innovation."
 
@@ -168,6 +187,7 @@ field = "evolution.radiation_decay_myr"
 units = "Myr"
 min = 0.01
 max = 1000.0
+default = 5.0
 category = "Life"
 doc = "How long an adaptive radiation lasts."
 
@@ -177,6 +197,7 @@ field = "evolution.split_min_share"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.05
 category = "Life"
 doc = "Share of a lineage a cut-off range fragment needs to become its own lineage."
 
@@ -186,6 +207,7 @@ field = "evolution.occupancy"
 units = "density"
 min = 1e-8
 max = 0.5
+default = 0.001
 category = "Life"
 doc = "Density that counts as present in a region."
 
@@ -195,6 +217,7 @@ field = "evolution.extinction_biomass"
 units = ""
 min = 0.0
 max = 0.1
+default = 2e-6
 category = "Life"
 doc = "Global biomass below which a lineage dies out."
 
@@ -204,6 +227,7 @@ field = "evolution.mutation_temp_k"
 units = "K"
 min = 0.0
 max = 50.0
+default = 4.0
 category = "Life"
 doc = "Thermal-niche shift at speciation."
 
@@ -213,6 +237,7 @@ field = "evolution.mutation_trait"
 units = ""
 min = 0.0
 max = 5.0
+default = 0.2
 category = "Life"
 doc = "Drift of other traits at speciation (log scale)."
 
@@ -222,6 +247,7 @@ field = "evolution.adaptation_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 100.0
+default = 0.05
 category = "Life"
 doc = "Rate thermal niches track their range."
 
@@ -231,6 +257,7 @@ field = "evolution.innovation_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 10.0
+default = 0.004
 category = "Life"
 doc = "Innovation chance per lineage at full pressure."
 
@@ -240,6 +267,7 @@ field = "evolution.innovation_lock_chance"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.1
 category = "Life"
 doc = "Chance each innovation is locked out on a world (at creation)."
 
@@ -249,6 +277,7 @@ field = "evolution.innovation_weight_sigma"
 units = ""
 min = 0.0
 max = 5.0
+default = 1.0
 category = "Life"
 doc = "How unevenly a world favors innovations (at creation)."
 
@@ -258,6 +287,7 @@ field = "evolution.generated_price"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.15
 category = "Life"
 doc = "What a trait the rules generate must pay: upkeep at most 1 − this × its benefit."
 
@@ -267,6 +297,7 @@ field = "evolution.transfer_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 100.0
+default = 0.2
 category = "Life"
 doc = "Innovation sharing between newly split relatives."
 
@@ -276,6 +307,7 @@ field = "evolution.transfer_distance_myr"
 units = "Myr"
 min = 0.01
 max = 1.0e4
+default = 30.0
 category = "Life"
 doc = "Sharing falls e-fold per this time since relatives split."
 
@@ -285,6 +317,7 @@ field = "evolution.complex_transfer"
 units = "×"
 min = 0.0
 max = 1.0
+default = 0.02
 category = "Life"
 doc = "Sharing by multicellular life, relative to microbes."
 
@@ -294,6 +327,7 @@ field = "evolution.attractor_count"
 units = ""
 min = 0.0
 max = 20.0
+default = 3.0
 category = "Life"
 doc = "Body-plan attractors per world (at creation)."
 
@@ -303,6 +337,7 @@ field = "evolution.attractor_capture"
 units = ""
 min = 0.0
 max = 5.0
+default = 0.9
 category = "Life"
 doc = "Body plans this close to an attractor fall toward it."
 
@@ -312,6 +347,7 @@ field = "evolution.genus_span_myr"
 units = "Myr"
 min = 0.0
 max = 1.0e4
+default = 15.0
 category = "Life"
 doc = "Daughters of a genus older than this found a new genus (naming only)."
 
@@ -321,6 +357,7 @@ field = "evolution.family_span_myr"
 units = "Myr"
 min = 0.0
 max = 1.0e5
+default = 60.0
 category = "Life"
 doc = "Daughters of a family older than this found a new family (naming only)."
 
@@ -330,6 +367,7 @@ field = "evolution.name_coined"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.15
 category = "Life"
 doc = "Share of genus names with a root coined in the world's own sounds instead of Latin or Greek (naming only)."
 
@@ -339,6 +377,7 @@ field = "evolution.attractor_pull"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.35
 category = "Life"
 doc = "Share of the gap to an attractor closed per speciation."
 
@@ -348,6 +387,7 @@ field = "evolution.attractor_bonus"
 units = "×"
 min = 0.0
 max = 5.0
+default = 0.25
 category = "Life"
 doc = "Capacity bonus for reaching an attractor."
 
@@ -357,6 +397,7 @@ field = "evolution.vent_energy"
 units = ""
 min = 0.0
 max = 100.0
+default = 1.0
 category = "Life"
 doc = "Chemical energy at hydrothermal vents."
 
@@ -366,6 +407,7 @@ field = "evolution.rock_energy"
 units = ""
 min = 0.0
 max = 10.0
+default = 0.04
 category = "Life"
 doc = "Chemical energy from rock everywhere."
 
@@ -375,6 +417,7 @@ field = "evolution.methanogen_energy"
 units = ""
 min = 0.0
 max = 10.0
+default = 0.15
 category = "Life"
 doc = "Methanogens' energy in anoxic water."
 
@@ -384,6 +427,7 @@ field = "evolution.oxygenic_gain"
 units = "×"
 min = 0.0
 max = 100.0
+default = 3.0
 category = "Life"
 doc = "Oxygenic photosynthesis yield over anoxygenic."
 
@@ -393,6 +437,7 @@ field = "evolution.photorespiration_bar"
 units = "bar"
 min = 1e-4
 max = 100.0
+default = 0.5
 category = "Life"
 doc = "Oxygen that halves oxygenic yield."
 
@@ -402,6 +447,7 @@ field = "evolution.fire_o2_bar"
 units = "bar"
 min = 0.0
 max = 100.0
+default = 0.25
 category = "Life"
 doc = "Oxygen above which wildfires burn land life."
 
@@ -411,6 +457,7 @@ field = "evolution.fire_scale_bar"
 units = "bar"
 min = 1e-4
 max = 100.0
+default = 0.08
 category = "Life"
 doc = "Fire losses rise e-fold per this much extra oxygen."
 
@@ -420,6 +467,7 @@ field = "evolution.fire_ignite_o2_bar"
 units = "bar"
 min = 0.0
 max = 100.0
+default = 0.15
 category = "Life"
 doc = "Oxygen below which nothing burns."
 
@@ -429,6 +477,7 @@ field = "evolution.fire_wet_m_yr"
 units = "m/yr"
 min = 1e-3
 max = 100.0
+default = 1.2
 category = "Life"
 doc = "Rain at which wildfires are a fifth as common as in dry country."
 
@@ -438,6 +487,7 @@ field = "evolution.mat_yield"
 units = "×"
 min = 0.0
 max = 1.0
+default = 0.25
 category = "Life"
 doc = "Land producers without roots, relative to rooted."
 
@@ -447,6 +497,7 @@ field = "evolution.trophic_efficiency"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.15
 category = "Life"
 doc = "Share of producers available to consumers."
 
@@ -456,6 +507,7 @@ field = "evolution.shared_resource"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.85
 category = "Life"
 doc = "How much a guild shares one resource rather than separate niches."
 
@@ -465,6 +517,7 @@ field = "evolution.generalist_cost"
 units = ""
 min = 0.0
 max = 5.0
+default = 0.5
 category = "Life"
 doc = "Yield penalty exponent for wide thermal tolerance."
 
@@ -474,6 +527,7 @@ field = "evolution.reference_tolerance_k"
 units = "K"
 min = 0.1
 max = 100.0
+default = 10.0
 category = "Life"
 doc = "Thermal tolerance with no generalist cost."
 
@@ -483,6 +537,7 @@ field = "evolution.predation"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.4
 category = "Life"
 doc = "Largest share of producers consumers can take."
 
@@ -492,6 +547,7 @@ field = "evolution.shell_defense"
 units = "×"
 min = 0.0
 max = 1.0
+default = 0.3
 category = "Life"
 doc = "Predation on shelled lineages, relative."
 
@@ -501,6 +557,7 @@ field = "evolution.o2_poison_bar"
 units = "bar"
 min = 1e-6
 max = 10.0
+default = 0.05
 category = "Life"
 doc = "Oxygen that halves anaerobic life."
 
@@ -510,6 +567,7 @@ field = "evolution.complex_o2_bar"
 units = "bar"
 min = 0.0
 max = 10.0
+default = 0.03
 category = "Life"
 doc = "Oxygen multicellular life needs."
 
@@ -519,6 +577,7 @@ field = "evolution.land_water_m_yr"
 units = "m/yr"
 min = 0.01
 max = 10.0
+default = 0.5
 category = "Life"
 doc = "Rain giving land life 63 % of its water."
 
@@ -528,6 +587,7 @@ field = "evolution.coupling"
 units = ""
 min = 0.0
 max = 1.0
+default = 1.0
 category = "Life"
 doc = "Strength of all of life's effects on the planet (0 = none)."
 
@@ -537,6 +597,7 @@ field = "evolution.o2_bar_per_biomass"
 units = "bar"
 min = 0.0
 max = 100.0
+default = 0.6
 category = "Life"
 doc = "Steady oxygen per unit of oxygenic biomass."
 
@@ -546,6 +607,7 @@ field = "evolution.o2_residence_myr"
 units = "Myr"
 min = 0.01
 max = 1000.0
+default = 4.0
 category = "Life"
 doc = "Oxygen residence time against its sinks on an Earth-like planet."
 
@@ -555,6 +617,7 @@ field = "evolution.o2_volcanic_share"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.5
 category = "Life"
 doc = "Share of oxygen's sink from volcanic gases (the rest: weathering of fresh rock)."
 
@@ -564,6 +627,7 @@ field = "evolution.ch4_flux_per_biomass"
 units = "µbar/yr"
 min = 0.0
 max = 100.0
+default = 0.3
 category = "Life"
 doc = "Methane production flux per unit of methanogen biomass."
 
@@ -573,6 +637,7 @@ field = "evolution.ch4_abiotic_flux"
 units = "µbar/yr"
 min = 0.0
 max = 10.0
+default = 0.001
 category = "Life"
 doc = "Abiotic methane flux from hydrothermal vents and volcanoes."
 
@@ -582,6 +647,7 @@ field = "evolution.ch4_o2_half_bar"
 units = "bar"
 min = 1e-8
 max = 10.0
+default = 0.0002
 category = "Life"
 doc = "Oxygen that halves methane's lifetime."
 
@@ -591,6 +657,7 @@ field = "evolution.cover_per_density"
 units = ""
 min = 0.0
 max = 100.0
+default = 4.0
 category = "Life"
 doc = "Land cover per unit of producer density."
 
@@ -600,6 +667,7 @@ field = "evolution.pigment_albedo"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.08
 category = "Life"
 doc = "Albedo change per unit of pigment and density."
 
@@ -609,6 +677,7 @@ field = "evolution.rock_weathering"
 units = "×"
 min = 0.0
 max = 100.0
+default = 1.0
 category = "Life"
 doc = "Extra weathering under rock-dissolving life."
 
@@ -618,6 +687,7 @@ field = "evolution.shell_burial"
 units = "×"
 min = 0.0
 max = 100.0
+default = 0.5
 category = "Life"
 doc = "Extra carbon burial at full shelled sea life."
 
@@ -627,6 +697,7 @@ field = "evolution.erosion_protection"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.6
 category = "Life"
 doc = "Erosion reduction under full vegetation."
 
@@ -636,6 +707,7 @@ field = "evolution.burrow_erodibility"
 units = "×"
 min = 0.0
 max = 10.0
+default = 0.5
 category = "Life"
 doc = "Erodibility increase under dense burrowers."
 
@@ -645,6 +717,7 @@ field = "evolution.lignin_gain"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.3
 category = "Life"
 doc = "Capacity of woody land plants relative to soft ones."
 
@@ -654,6 +727,7 @@ field = "evolution.wood_food"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.0
 category = "Life"
 doc = "Decomposers' food per unit of wood, relative to living prey."
 
@@ -663,6 +737,7 @@ field = "evolution.decay_strength"
 units = ""
 min = 0.0
 max = 1000.0
+default = 20.0
 category = "Life"
 doc = "How thoroughly decomposers clear wood."
 
@@ -672,6 +747,7 @@ field = "evolution.wood_burial"
 units = "×"
 min = 0.0
 max = 100.0
+default = 0.6
 category = "Life"
 doc = "Extra carbon burial at full cover of undecayed wood (coal)."
 
@@ -681,6 +757,7 @@ field = "evolution.o2_per_coal"
 units = "bar"
 min = 0.0
 max = 100.0
+default = 0.3
 category = "Life"
 doc = "Steady oxygen per unit of undecayed wood."
 
@@ -690,6 +767,7 @@ field = "evolution.tool_gain"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.4
 category = "Life"
 doc = "Capacity of tool users relative to others."
 
@@ -699,6 +777,7 @@ field = "evolution.endotherm_tolerance"
 units = "×"
 min = 1.0
 max = 10.0
+default = 2.0
 category = "Life"
 doc = "Widening of both sides of the thermal niche by warm blood."
 
@@ -708,6 +787,7 @@ field = "evolution.vision_hunt"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.25
 category = "Life"
 doc = "Hunting gain from eyes."
 
@@ -717,6 +797,7 @@ field = "evolution.vision_defense"
 units = "×"
 min = 0.0
 max = 1.0
+default = 0.8
 category = "Life"
 doc = "Predation on prey with eyes, relative to without."
 
@@ -726,6 +807,7 @@ field = "evolution.social_gain"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.15
 category = "Life"
 doc = "Capacity of lineages living in societies."
 
@@ -735,6 +817,7 @@ field = "evolution.culture_gain"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.5
 category = "Life"
 doc = "Capacity gain from language and culture."
 
@@ -744,6 +827,7 @@ field = "evolution.fire_use_gain"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.3
 category = "Life"
 doc = "Capacity of fire-makers relative to others."
 
@@ -753,6 +837,7 @@ field = "evolution.fire_use_burn"
 units = ""
 min = 0.0
 max = 100.0
+default = 3.0
 category = "Life"
 doc = "Wildfire fire-makers add to their land, per unit density."
 
@@ -762,6 +847,7 @@ field = "evolution.size_drift"
 units = "log10 kg"
 min = 0.0
 max = 3.0
+default = 0.35
 category = "Life"
 doc = "Spread of body-size change at each split."
 
@@ -771,6 +857,7 @@ field = "evolution.size_trend"
 units = "log10 kg"
 min = -1.0
 max = 1.0
+default = 0.04
 category = "Life"
 doc = "Mean body-size change per split (Cope's rule if positive)."
 
@@ -780,6 +867,7 @@ field = "evolution.size_cap_log_kg"
 units = "log10 kg"
 min = -10.0
 max = 6.0
+default = 3.0
 category = "Life"
 doc = "Largest body today's oxygen supports."
 
@@ -789,6 +877,7 @@ field = "evolution.size_o2_slope"
 units = ""
 min = 0.0
 max = 20.0
+default = 6.0
 category = "Life"
 doc = "How the size cap scales with log10 of oxygen."
 
@@ -798,6 +887,7 @@ field = "evolution.size_speciation_exponent"
 units = ""
 min = 0.0
 max = 2.0
+default = 0.25
 category = "Life"
 doc = "How much slower big-bodied lineages split (per order of magnitude over 1 kg)."
 
@@ -807,6 +897,7 @@ field = "impacts.impact_size_exponent"
 units = ""
 min = 0.0
 max = 5.0
+default = 0.3
 category = "Life"
 doc = "How much worse big bodies fare in impact die-offs."
 
@@ -816,6 +907,7 @@ field = "evolution.t_min_c"
 units = "°C"
 min = -100.0
 max = 50.0
+default = -20.0
 category = "Life"
 doc = "Coldest water life can use (brines stay liquid below 0 °C)."
 
@@ -825,6 +917,7 @@ field = "evolution.t_max_c"
 units = "°C"
 min = 0.0
 max = 200.0
+default = 122.0
 category = "Life"
 doc = "Hottest water life can use (~122 °C is Earth's record)."
 
@@ -834,6 +927,7 @@ field = "evolution.sea_min_temp_c"
 units = "°C"
 min = -10.0
 max = 10.0
+default = -1.8
 category = "Life"
 doc = "Sea water stays at least this warm under ice (its freezing point)."
 
@@ -843,6 +937,7 @@ field = "evolution.ice_shading"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.85
 category = "Life"
 doc = "Share of light ice cover takes from producers."
 
@@ -852,6 +947,7 @@ field = "evolution.dark_ice_shading"
 units = ""
 min = 0.0
 max = 1.0
+default = 0.3
 category = "Life"
 doc = "The same for producers with dark pigment (ice algae)."
 
@@ -861,6 +957,7 @@ field = "evolution.photo_floor"
 units = ""
 min = 0.0
 max = 5.0
+default = 0.2
 category = "Life"
 doc = "Producers' yield at zero fertility, relative to full."
 
@@ -870,6 +967,7 @@ field = "evolution.rock_floor"
 units = ""
 min = 0.0
 max = 5.0
+default = 0.3
 category = "Life"
 doc = "Rock-eaters' energy at zero fertility, relative to full."
 
@@ -879,6 +977,7 @@ field = "evolution.respiration_gain"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.0
 category = "Life"
 doc = "Extra food consumers get from oxygen respiration at today's oxygen."
 
@@ -888,6 +987,7 @@ field = "evolution.burrow_food"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.2
 category = "Life"
 doc = "Food of burrowing consumers relative to others (soil and sediment)."
 
@@ -897,6 +997,7 @@ field = "evolution.rock_mining"
 units = ""
 min = 0.0
 max = 10.0
+default = 0.5
 category = "Life"
 doc = "Capacity gain of rock-dissolving life on infertile ground."
 
@@ -906,6 +1007,7 @@ field = "evolution.complex_gain"
 units = "×"
 min = 0.0
 max = 10.0
+default = 1.3
 category = "Life"
 doc = "Capacity of multicellular life with enough oxygen, relative to microbes."
 
@@ -915,6 +1017,7 @@ field = "evolution.antifreeze_tolerance"
 units = "×"
 min = 1.0
 max = 10.0
+default = 2.0
 category = "Life"
 doc = "Widening of the cold side of the niche by antifreeze."
 
@@ -924,6 +1027,7 @@ field = "evolution.loss_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 100.0
+default = 0.1
 category = "Life"
 doc = "Trait loss per lineage per Myr, scaled by the trait's upkeep, when nothing pushes to keep it."
 
@@ -933,6 +1037,7 @@ field = "evolution.loss_pressure"
 units = ""
 min = 1e-6
 max = 100.0
+default = 0.2
 category = "Life"
 doc = "Pressure that halves the chance of losing a trait."
 
@@ -942,6 +1047,7 @@ field = "evolution.disease_per_myr"
 units = "1/Myr"
 min = 0.0
 max = 100.0
+default = 0.5
 category = "Life"
 doc = "Disease mortality of a lineage that holds all of its habitat's biomass in a region."
 
@@ -951,6 +1057,7 @@ field = "evolution.reef_cover"
 units = ""
 min = 0.0
 max = 100.0
+default = 4.0
 category = "Life"
 doc = "Reef cover per unit density of shelled sea life (feeds reef coasts)."
 
@@ -960,6 +1067,7 @@ field = "evolution.disease_exponent"
 units = ""
 min = 0.0
 max = 10.0
+default = 2.0
 category = "Life"
 doc = "How sharply disease falls with a lineage's share of its region."
 

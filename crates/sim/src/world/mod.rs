@@ -158,7 +158,21 @@ pub struct Params {
 }
 
 impl Default for Params {
+    /// The defaults from data: [`Params::rust_defaults`] with every knob's
+    /// `default` column from `data/knobs/*.toml` applied (read once, through
+    /// `sim_core::data`, so a dev build or a mod can retune them without a
+    /// rebuild). A test keeps the embedded TOML equal to the Rust values bit
+    /// for bit.
     fn default() -> Self {
+        crate::knobs::data_defaults().clone()
+    }
+}
+
+impl Params {
+    /// The built-in values: the schema's fallback, and what the TOML
+    /// defaults are checked against (`knobs::tests`). Fields that are not
+    /// knobs (lists, names, flags) only have these.
+    pub fn rust_defaults() -> Self {
         Params {
             radius_m: 6.371e6,
             sea_level_m: 0.0,

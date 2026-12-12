@@ -99,6 +99,93 @@ macro_rules! knobs {
 
 include!(concat!(env!("OUT_DIR"), "/knobs_gen.rs"));
 
+// ------------------------------------------------------- defaults from data
+
+/// One row of a knob file, as the loader reads it. The generated table is
+/// the schema; this reads the `default` column at run time.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)] // the schema columns are checked by build.rs; only key and default are used here
+struct KnobRow {
+    key: String,
+    field: String,
+    units: String,
+    min: f64,
+    max: f64,
+    default: f64,
+    category: String,
+    doc: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnobRows {
+    knob: Vec<KnobRow>,
+}
+
+/// The knob data files (`data/knobs/*.toml`), in subsystem order.
+pub fn knob_files() -> &'static [sim_core::data::DataFile] {
+    KNOB_DATA
+}
+
+/// Every knob's `default` from the data files, in file and row order:
+/// `(key, value)`. Core layers only (embedded, or the dev override); a mod's
+/// knob file is reported and ignored until patches exist. Checks that each
+/// key is a knob the build knows ("needs Rust" otherwise), that each knob
+/// has exactly one default, and that it lies in the knob's range.
+pub fn load_defaults() -> Result<Vec<(&'static str, f64)>, sim_core::data::DataError> {
+    use sim_core::data::{DataError, core_layer_in, roots};
+    let mut out: Vec<(&'static str, f64)> = Vec::with_capacity(KNOBS.len());
+    for f in KNOB_DATA {
+        let layer = core_layer_in(roots(), f)?;
+        let rows: KnobRows = layer.parse(f.name)?;
+        for r in rows.knob {
+            let err = |m: String| DataError::new(f.name, layer.source.clone(), m);
+            let Some(k) = KNOBS.iter().find(|k| k.key == r.key) else {
+                return Err(err(format!("needs Rust: knob {:?} is not in this build", r.key)));
+            };
+            if out.iter().any(|(key, _)| *key == k.key) {
+                return Err(err(format!("knob {:?} has two defaults", r.key)));
+            }
+            if !(r.default.is_finite() && k.min <= r.default && r.default <= k.max) {
+                return Err(err(format!("default {} of knob {:?} is outside [{}, {}]", r.default, r.key, k.min, k.max)));
+            }
+            out.push((k.key, r.default));
+        }
+    }
+    if let Some(k) = KNOBS.iter().find(|k| !out.iter().any(|(key, _)| *key == k.key)) {
+        let f = &KNOB_DATA[0];
+        return Err(DataError::new(f.name, sim_core::data::DataSource::Embedded, format!("knob {:?} has no default row", k.key)));
+    }
+    Ok(out)
+}
+
+/// [`Params::rust_defaults`] with the data defaults applied, built once.
+/// A knob whose data default has the same bits as the Rust value is left
+/// untouched, so with the embedded data the result is the Rust value
+/// exactly. If the data don't load, the Rust values are used and the error
+/// is printed.
+pub fn data_defaults() -> &'static Params {
+    use std::sync::OnceLock;
+    static P: OnceLock<Params> = OnceLock::new();
+    P.get_or_init(|| {
+        let mut p = Params::rust_defaults();
+        match load_defaults() {
+            Ok(rows) => {
+                for (key, v) in rows {
+                    if p.knob(key).map(f64::to_bits) != Some(v.to_bits())
+                        && let Err(e) = p.set_knob(key, v)
+                    {
+                        eprintln!("knob defaults: {e}");
+                    }
+                }
+            }
+            Err(e) => eprintln!("knob defaults: {e}; using the built-in values"),
+        }
+        p
+    })
+}
+
 // ------------------------------------------------- per-innovation knobs
 
 /// Fields every innovation has a knob for: `life.trait.<slug>.<field>`.
@@ -268,6 +355,26 @@ mod tests {
             let v = p.knob(k.key).unwrap();
             assert!(v >= k.min && v <= k.max, "{} = {v} outside [{}, {}]", k.key, k.min, k.max);
         }
+    }
+
+    /// The TOML defaults equal today's Rust values bit for bit, so reading
+    /// them changes nothing (data-schemas finding 3; the Rust values stay
+    /// until this test is the only thing that reads them).
+    #[test]
+    fn toml_defaults_match_rust_bit_for_bit() {
+        let rust = Params::rust_defaults();
+        let rows = load_defaults().expect("knob defaults load");
+        assert_eq!(rows.len(), KNOBS.len());
+        let mut differ = Vec::new();
+        for (key, v) in &rows {
+            let r = rust.knob(key).expect("a knob");
+            if r.to_bits() != v.to_bits() {
+                differ.push(format!("{key}: toml {v:?}, rust {r:?}"));
+            }
+        }
+        assert!(differ.is_empty(), "TOML defaults differ from Rust:\n{}", differ.join("\n"));
+        // The whole struct, knobs or not, comes out the same.
+        assert_eq!(format!("{:?}", Params::default()), format!("{rust:?}"));
     }
 
     #[test]
