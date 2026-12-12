@@ -1,0 +1,419 @@
+# ANCHOR: schema
+# Pace and presentation: how fast sim time runs against wall time, how
+# the viewer shows the sim between ticks, how every discrete change eases,
+# and the thresholds of the pulse test (docs/pace-spec.md).
+#
+# DRAFT (2026-12-12, branch pace-spec): read by no code yet. Layer 1
+# builds the reader (the presentation clock, the pace controller, the
+# eases); 0d reads [pulse]. Until then the app runs on the constants this
+# file will replace: PACE_EASE_S, VIEW_EASE_S, MIN/MAX_PACE_BIAS
+# (sim_bridge/simthread/runner.rs), view_time (protocol.rs), MARGIN_FRAMES,
+# CATCH_UP_S, PACE_WINDOW_S, TICK (sim_bridge/smooth.rs), the stage table
+# in rules/pace.luau, and the bench's POP_RATIO, POP_FLOOR, HITCH_RATIO
+# (dev/bench/runner.rs). Each of those is deleted when its key here is read.
+#
+# Lives in app/assets: pace is the app's (the sim never reads wall time),
+# but the checker validates it and rules/pace.luau reads [[era]] rows.
+# A mod adds [[era]] and [[ease]] rows in its namespace, and retunes core
+# rows and the singleton sections with patches (data-schemas §1.6).
+#
+# Not copied here, read by name:
+#   the base tick length      numerics.step_yr (a sim knob, 0c; 0.1 Myr)
+#   the mosaic epoch blend    bands.toml [mosaic] blend_s and hold_factor
+#   µ's rebake limits         microclimate.toml [view]
+#   the home altitude         input::camera::HOME_ALTITUDE (Rust)
+#   the milestone tests       milestones.toml, by key
+#
+# Units: wall seconds (_s), sim years (_yr), Myr per wall second (_myr_s),
+# ticks (base ticks, _ticks), hertz (_hz). Every value is a knob; values
+# marked TUNE wait for the pulse test or playtests, the rest cite their
+# source beside them.
+#
+# [presentation]   the presentation clock (spec §2)
+#   lag_keys           keyframes the presentation clock runs behind the
+#                      newest; 1 = "one tick behind" when a key is a tick.
+#   max_keys_per_s     most keyframes a wall second; above it a keyframe
+#                      spans several ticks (stride = ceil(ticks/s / this)).
+#   margin_min_s       least extra lag against late ticks.
+#   margin_jitter_k    margin = max(margin_min_s, k × p99 arrival jitter).
+#   jitter_window_s    span the arrival jitter is measured over.
+#   catch_up_s         time constant pulling the clock back onto its lag.
+#   max_speed_dev      largest relative change of the shown speed a
+#                      catch-up may make (0.25 = ±25 %).
+#   max_delay_s        when one keyframe spans more wall time than this,
+#                      the clock runs at the newest tick and extrapolates.
+#   extrapolate_max    how far past the newest keyframe the clock may run,
+#                      in keyframes, before it holds.
+#   correction_s       time to blend out an extrapolation's error.
+#   slots              keyframe slots on the GPU (2 for the segment, 1
+#                      arriving, 2 more for the min-jerk fallback).
+#
+# [controller]     the pace controller (spec §4)
+#   default_mode       "gameplay" or "snowglobe".
+#   seconds_per_decision   wall seconds one player decision takes.
+#   pace_ease_s        time constant of the target's ease between eras.
+#   mode_ease_s        time constant of a mode switch.
+#   bias_ease_s        time constant of a [ or ] press.
+#   bias_min, bias_max, bias_step   the player's factor and its step.
+#   pause_ease_s, resume_ease_s     brake and start, wall seconds.
+#   max_bank_ticks     most ticks the metronome may owe before it slips.
+#   cost_window_s      span the step cost is measured over.
+#   cost_quantile      the step cost the capacity is planned on.
+#   cpu_share          share of a wall second the sim thread may be busy.
+#   cpu_down_ease_s    ease toward a lower capacity.
+#   cpu_up_ease_s      ease back up when capacity returns (hysteresis).
+#   cpu_mark_ratio     achieved / target below which the UI marks
+#   cpu_mark_after_s   "CPU-limited", after this long.
+#
+# [view_factor]    zoom slows time: factor = clamp((alt / home)^exponent,
+#                  floor, 1), eased with ease_s.
+#
+# [forecast]       the forecast ensemble and fan (port-plan decision 13
+#                  moves the ensemble cadence out of schedule.toml).
+#   every_s            a fresh ensemble this often (one at a time).
+#   horizon_myr        how far each branch runs.
+#   min_ensembles      the fan shows while its horizon lasts at least this
+#                      many ensemble times at the achieved pace.
+#
+# [[era]]          pace per era, in order (spec §4.1)
+#   id                 namespaced id; bare ids are core's.
+#   enter              what starts it: "start", a milestone key, or a
+#                      world share named by blend_by.
+#   blend_by, full     the era fades in as the world share `blend_by`
+#                      goes from 0 to `full` (log-space blend of the pace),
+#                      as rules/pace.luau does today.
+#   decisions_per_100myr   gameplay: Myr/s = 100 / (this × seconds_per_decision).
+#   snowglobe_myr_s    snowglobe: the pace, a cap the CPU may hold lower.
+#   planned            true: the era's phase isn't simulated yet; kept so
+#                      the table is whole.
+#
+# [[ease]]         one row per class of discrete change (spec §3)
+#   id                 namespaced id.
+#   what               the change, in words (shown by the checker).
+#   curve              "linear", "smoothstep", "smootherstep", "cut"; the
+#                      shapes are Rust's (the `Ease` enum), names only here.
+#   wall_s             ease length in wall seconds ...
+#   min_ticks          ... but at least this many ticks of presentation
+#                      time (so slow paces don't ease faster than the
+#                      fields around them move) ...
+#   max_wall_s         ... and at most this many wall seconds.
+#   paused             "freeze" (default): progress stops while paused;
+#                      "run": eases in wall time even when paused.
+#   wall_s_from        instead of wall_s: a value read by name elsewhere.
+#
+# [events]         sim events played at their timestamps (spec §3.6)
+# [pulse]          pulse-test thresholds (spec §5); the run settings stay
+#                  in crates/sim/tests/fixtures/baseline-defs.toml [pulse].
+#
+# Unknown keys are an error.
+# ANCHOR_END: schema
+
+format = 1
+
+# ANCHOR: presentation
+[presentation]
+lag_keys = 1                 # the replan: interpolate one tick behind
+max_keys_per_s = 20          # 50 ms keys: smooth to the eye, and prep packs at most 20 frames/s; TUNE with the frame bench
+margin_min_s = 0.05          # 3 frames at 60 Hz; today's MARGIN_FRAMES is 2 arrival spacings
+margin_jitter_k = 2.0        # TUNE: 2 × p99 jitter left the 0a cost beats (p99/median 1.8) inside the margin
+jitter_window_s = 5.0
+catch_up_s = 1.5             # today's CATCH_UP_S: corrections don't read as speed changes
+max_speed_dev = 0.25         # TUNE: under the ~30 % speed change a viewer reads as a lurch
+max_delay_s = 3.0            # timescales T8
+extrapolate_max = 0.5        # half a keyframe of dead reckoning, then hold
+correction_s = 0.5           # TUNE
+slots = 5                    # today's SLOTS
+# ANCHOR_END: presentation
+
+# ANCHOR: controller
+[controller]
+default_mode = "gameplay"    # T5 said snowglobe until actions exist; they do (tools, credits)
+seconds_per_decision = 60.0  # timescales §5: read 10-20 s, fan 5-10 s, act 5 s, watch 20-30 s; TUNE by playtest
+pace_ease_s = 3.0            # today's PACE_EASE_S
+mode_ease_s = 5.0            # timescales T6
+bias_ease_s = 1.0            # TUNE: today a [ or ] applies at once
+bias_min = 0.015625          # 1/64, today's MIN_PACE_BIAS
+bias_max = 64.0              # today's MAX_PACE_BIAS; one more ] runs unthrottled
+bias_step = 2.0              # [ and ] halve and double, as today
+pause_ease_s = 0.25          # TUNE: a brake, not a stop
+resume_ease_s = 0.5          # TUNE
+max_bank_ticks = 2.0         # today's due counter banks 4: a burst of 4 ticks after a stall
+cost_window_s = 3.0
+cost_quantile = 0.95         # plan on the dear ticks, so the planned rate is one the sim can hold evenly
+cpu_share = 0.9              # leave the sim thread 10 % slack
+cpu_down_ease_s = 2.0        # TUNE
+cpu_up_ease_s = 5.0          # TUNE: slower up than down, so it doesn't hunt
+cpu_mark_ratio = 0.9         # timescales §7.2
+cpu_mark_after_s = 2.0       # timescales §7.2
+# ANCHOR_END: controller
+
+# ANCHOR: view_factor
+[view_factor]
+exponent = 0.6               # today's view_time
+floor = 0.03                 # timescales T9
+ease_s = 1.0                 # today's VIEW_EASE_S
+# ANCHOR_END: view_factor
+
+# ANCHOR: forecast
+[forecast]
+every_s = 6.0                # today's FORECAST_EVERY
+horizon_myr = 20.0           # today's ForecastParams
+min_ensembles = 3.0          # timescales §7.3
+# ANCHOR_END: forecast
+
+# ANCHOR: eras
+# Gameplay Myr/s = 100 / (decisions_per_100myr × seconds_per_decision);
+# at 60 s per decision, 3 → 0.56, 4 → 0.42, 5 → 0.33, 6 → 0.28, 15 → 0.11.
+# Densities and snowglobe paces: timescales §7.2 (T1, T7). The Hadean at
+# 0.56 Myr/s takes ~16 min for its ~530 Myr; today it takes ~2.3 min.
+
+[[era]]
+id = "magma_ocean"
+enter = "start"
+decisions_per_100myr = 100.0 # one per Myr: a few minutes for a 1-5 Myr box phase
+snowglobe_myr_s = 0.5
+planned = true               # early-earth phase 0 isn't simulated yet
+
+[[era]]
+id = "hadean"
+enter = "start"              # the surface era, lifeless
+decisions_per_100myr = 3.0
+snowglobe_myr_s = 4.0
+
+[[era]]
+id = "microbial"
+enter = "first_life"
+decisions_per_100myr = 3.0
+snowglobe_myr_s = 4.0
+
+[[era]]
+id = "oxygen"
+enter = "oxygenic"
+blend_by = "oxygenic_share"
+full = 0.2                   # rules/pace.luau's stage
+decisions_per_100myr = 4.0
+snowglobe_myr_s = 3.0
+
+[[era]]
+id = "complex_sea"
+enter = "multicellular"
+blend_by = "multicellular_share"
+full = 0.1                   # rules/pace.luau's stage
+decisions_per_100myr = 4.0   # timescales merges it with oxygen; a row of its own to tune
+snowglobe_myr_s = 3.0
+
+[[era]]
+id = "land"
+enter = "land"
+blend_by = "land_share"
+full = 0.2                   # rules/pace.luau's stage
+decisions_per_100myr = 5.0
+snowglobe_myr_s = 2.0
+
+[[era]]
+id = "flight"
+enter = "flight"
+blend_by = "flight_share"
+full = 0.02                  # rules/pace.luau's stage
+decisions_per_100myr = 6.0
+snowglobe_myr_s = 1.5
+
+[[era]]
+id = "tool_users"
+enter = "tool_users"
+blend_by = "tool_user_share"
+full = 0.01                  # rules/pace.luau's stage
+decisions_per_100myr = 15.0
+snowglobe_myr_s = 1.0
+# ANCHOR_END: eras
+
+# ANCHOR: eases
+# Durations: under ~0.1 s a change reads as a pop; 0.3-1 s reads as
+# motion (UI motion guidance, CDLOD morph practice); growth and death of
+# things the eye tracks read best over 2-3 s. TUNE all with the pulse
+# test's pop check and the owner's eye.
+
+[[ease]]
+id = "refine"
+what = "a stored leaf splits; its children start at the parent's smooth sample"
+curve = "smootherstep"
+wall_s = 0.75
+min_ticks = 1.0
+max_wall_s = 3.0
+
+[[ease]]
+id = "coarsen"
+what = "stored leaves merge; the parent starts at the children's smooth sample"
+curve = "smootherstep"
+wall_s = 0.75
+min_ticks = 1.0
+max_wall_s = 3.0
+
+[[ease]]
+id = "crust_insert"
+what = "a crust particle is born at a ridge or gap; its weight in the bins rises"
+curve = "smoothstep"
+wall_s = 1.0
+min_ticks = 1.0
+max_wall_s = 4.0
+
+[[ease]]
+id = "crust_remove"
+what = "a crust particle is subducted or swallowed; its weight in the bins falls"
+curve = "smoothstep"
+wall_s = 1.0
+min_ticks = 1.0
+max_wall_s = 4.0
+
+[[ease]]
+id = "plate_relabel"
+what = "a leaf's plate changes (rift, merge, boundary moves): plate colours and boundary lines"
+curve = "smoothstep"
+wall_s = 0.5
+min_ticks = 1.0
+max_wall_s = 2.0
+
+[[ease]]
+id = "coast_flip"
+what = "a leaf's coast class or land/sea flag changes"
+curve = "smoothstep"
+wall_s = 1.0
+min_ticks = 1.0
+max_wall_s = 4.0
+
+[[ease]]
+id = "channel_switch"
+what = "a river leaves its channel (avulsion); the old bed eases to an abandoned one"
+curve = "smoothstep"
+wall_s = 2.0                 # band1-spec §5.4
+min_ticks = 1.0
+max_wall_s = 6.0
+
+[[ease]]
+id = "climate_class"
+what = "a categorical climate output flips (biome, sea-ice class, permafrost flag)"
+curve = "smoothstep"
+wall_s = 2.0
+min_ticks = 2.0              # the climate's cadence in schedule.toml today; TUNE in 0d
+max_wall_s = 8.0
+
+[[ease]]
+id = "mosaic_epoch"
+what = "a stationary mosaic moves to its next epoch (band 0 and band 1)"
+curve = "smoothstep"
+wall_s_from = "bands.toml [mosaic] blend_s"
+min_ticks = 0.0
+max_wall_s = 8.0
+
+[[ease]]
+id = "microclimate_rebake"
+what = "a context tile's microclimate is recomputed (microclimate-spec §4)"
+curve = "smoothstep"
+wall_s_from = "bands.toml [mosaic] blend_s"
+min_ticks = 0.0
+max_wall_s = 8.0
+
+[[ease]]
+id = "mark_birth"
+what = "a mark's relief and fresh look arrive, after its event plays (marks-spec §2.3)"
+curve = "smootherstep"
+wall_s = 1.0
+min_ticks = 0.0              # the event has its own timestamp inside the tick
+max_wall_s = 4.0
+
+[[ease]]
+id = "mark_end"
+what = "a mark ends (overflow, overprint, subduction); the fold channel rises by the same amount"
+curve = "smoothstep"
+wall_s = 2.0
+min_ticks = 1.0
+max_wall_s = 8.0
+
+[[ease]]
+id = "order_appear"
+what = "an order arrives in a life region; its organisms grow in by rank"
+curve = "smoothstep"
+wall_s = 3.0
+min_ticks = 2.0              # life's cadence in schedule.toml today
+max_wall_s = 12.0
+
+[[ease]]
+id = "order_vanish"
+what = "an order dies out in a life region; its organisms shrink away by rank"
+curve = "smoothstep"
+wall_s = 3.0
+min_ticks = 2.0
+max_wall_s = 12.0
+
+[[ease]]
+id = "role_switch"
+what = "the dominant role or look in a region changes (cover colour, placeholder set)"
+curve = "smoothstep"
+wall_s = 2.0
+min_ticks = 2.0
+max_wall_s = 8.0
+
+[[ease]]
+id = "tile_arrive"
+what = "a viewed tile arrives late from a worker thread (band0-spec §4.1)"
+curve = "smoothstep"
+wall_s = 0.3
+min_ticks = 0.0
+max_wall_s = 0.3
+paused = "run"
+
+[[ease]]
+id = "layer_switch"
+what = "the player switches the drawn layer or map mode"
+curve = "smoothstep"
+wall_s = 0.4
+min_ticks = 0.0
+max_wall_s = 0.4
+paused = "run"
+
+[[ease]]
+id = "player_edit"
+what = "a player's action changes the newest state; shown at once, past the lag"
+curve = "smoothstep"
+wall_s = 0.2
+min_ticks = 0.0
+max_wall_s = 0.2
+paused = "run"
+
+[[ease]]
+id = "scene_cut"
+what = "a load, a new world, or time running backwards: no ease"
+curve = "cut"
+wall_s = 0.0
+min_ticks = 0.0
+max_wall_s = 0.0
+paused = "run"
+# ANCHOR_END: eases
+
+# ANCHOR: events
+[events]
+max_per_s = 4.0              # TUNE: more than this a wall second and the rest show only their eases
+hold_rule = "bands.toml [mosaic] hold_factor"   # above the hold pace only the ease plays (marks-spec §2.3)
+# ANCHOR_END: events
+
+# ANCHOR: pulse
+[pulse]
+# Sim side (0d): per-tick change of drawn fields and the step cost.
+field_peak_ratio_max = 6.0   # Welch power at a loop period over the median bin; 0.1 had 1e3-1e5
+cost_peak_ratio_max = 6.0    # same, on the step-cost series; 0.1 had 920 at the gyre period
+cost_spread_max = 1.5        # p99 / median tick cost (the replan)
+seam_ratio_max = 1.5         # change across stagger chunk edges / within chunks
+welch_segment_periods = 4.0  # Welch segment = this × the longest loop period, 50 % overlap
+# Presentation side (0d records, layer 1 enforces): per display frame.
+band_hz = [0.1, 15.0]        # 10 s "breathing" up to 15 Hz flicker; lower is the sim side's
+frame_peak_ratio_max = 6.0   # Welch power in band_hz over the median bin
+welch_segment_s = 20.0
+run_s = 120.0                # 12 periods of the band's lowest frequency
+probe_leaves = 4096          # leaves spread in Morton order, sampled every frame
+clock_cv_max = 0.05          # shown speed's coefficient of variation at a steady pace
+frame_spread_max = 1.5       # p99 / median frame time
+pop_ratio = 3.0              # the bench's POP_RATIO: a frame's change over 3 × its running median
+pop_floor = 0.01             # the bench's POP_FLOOR (luminance)
+hitch_ratio = 2.0            # the bench's HITCH_RATIO; and over one refresh interval
+holds_max = 0                # times the clock stopped at the newest keyframe
+# ANCHOR_END: pulse
