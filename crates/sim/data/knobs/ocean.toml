@@ -111,3 +111,13 @@ default = 0.002
 category = "Ocean"
 doc = "Sea fertility from river mouths."
 
+
+[[knob]]
+key = "ocean.mixed_layer"
+field = "climate.ocean_mixed_layer_m"
+units = "m"
+min = 0.0
+max = 1000.0
+default = 50.0
+category = "Ocean"
+doc = "Depth of the ocean's mixed layer, whose heat capacity damps the seasonal cycle at sea (Earth: ~30–70 m)."

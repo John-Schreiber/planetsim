@@ -530,6 +530,17 @@ impl World {
         let t1 = Instant::now();
         self.climate =
             self.climate_grid.update(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m, iterations, gyres);
+        let s = crate::climate::seasons::seasons(
+            &p.climate,
+            &self.space,
+            self.fields.values(H.elevation),
+            sea,
+            self.climate.itcz_deg,
+            p.radius_m,
+        );
+        self.climate.temperature_amplitude_k = s.amplitude_k;
+        self.climate.precip_seasonality = s.precip_seasonality;
+        self.climate.precip_phase = s.precip_phase;
         let t2 = Instant::now();
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
         self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
@@ -624,7 +635,9 @@ impl World {
         match id {
             "temperature" => Some(Cow::Borrowed(&c.temperature_c)),
             "precipitation" => Some(Cow::Borrowed(&c.precip_m_yr)),
-            "precipitation_phase" => owned(vec![0.0; n]),
+            "precipitation_phase" => Some(Cow::Borrowed(&c.precip_phase)),
+            "precipitation_seasonality" => Some(Cow::Borrowed(&c.precip_seasonality)),
+            "temperature_amplitude" => Some(Cow::Borrowed(&c.temperature_amplitude_k)),
             "runoff" => Some(Cow::Borrowed(&c.runoff_m_yr)),
             "vegetation" => Some(Cow::Borrowed(&c.vegetation)),
             "wind.east" => owned(c.wind.iter().map(|w| w[0]).collect()),

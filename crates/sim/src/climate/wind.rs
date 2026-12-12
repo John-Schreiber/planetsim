@@ -30,6 +30,25 @@ pub fn cell_boundaries(p: &ClimateParams) -> Vec<f64> {
     b
 }
 
+/// The rain factor of the circulation's belts at `s` degrees from the
+/// ITCZ (0–90): rising air is wet (the ITCZ, polar fronts), sinking air
+/// dry (subtropical highs, the poles). `bounds` are
+/// [`cell_boundaries`]. The seasons (`seasons.rs`) read it at the ITCZ's
+/// summer and winter positions.
+pub(super) fn rain_belts(p: &ClimateParams, bounds: &[f64], s: f64) -> f64 {
+    let ncell = bounds.len() - 1;
+    let mut c = p.rain_base - p.polar_dryness * gauss(s, 90.0, 15.0);
+    for (j, &bj) in bounds.iter().enumerate().take(ncell) {
+        let width = (bounds[(j + 1).min(ncell)] - bounds[j.saturating_sub(1)]) / 2.0;
+        c += match j {
+            0 => p.rain_itcz * gauss(s, 0.0, p.rain_itcz_width_deg),
+            _ if j % 2 == 0 => p.rain_front * gauss(s, bj - 0.15 * width, 0.42 * width),
+            _ => -p.subsidence_dryness * gauss(s, bj, 0.27 * width),
+        };
+    }
+    c.max(p.rain_floor)
+}
+
 pub(super) fn gauss(x: f64, mu: f64, w: f64) -> f64 {
     let d = (x - mu) / w;
     (-d * d).exp_d()
@@ -123,18 +142,7 @@ impl Climate {
                 let drag = 1.0 / (1.0 + land * p.land_drag + p.roughness_drag_per_km * relief[i] / 1000.0);
                 *w = [u * drag, v * drag];
 
-                // Rising air is wet (ITCZ, polar fronts). Sinking air is dry
-                // (subtropical highs, the poles).
-                let mut c = p.rain_base - p.polar_dryness * gauss(s, 90.0, 15.0);
-                for (j, &bj) in bounds.iter().enumerate().take(ncell) {
-                    let width = (bounds[(j + 1).min(ncell)] - bounds[j.saturating_sub(1)]) / 2.0;
-                    c += match j {
-                        0 => p.rain_itcz * gauss(s, 0.0, p.rain_itcz_width_deg),
-                        _ if j % 2 == 0 => p.rain_front * gauss(s, bj - 0.15 * width, 0.42 * width),
-                        _ => -p.subsidence_dryness * gauss(s, bj, 0.27 * width),
-                    };
-                }
-                *circ = c.max(p.rain_floor);
+                *circ = rain_belts(p, &bounds, s);
             });
 
         self.smooth_wind(space, p.wind_smoothing_passes);

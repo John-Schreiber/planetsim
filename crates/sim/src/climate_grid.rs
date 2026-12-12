@@ -30,6 +30,12 @@ pub struct ClimateFields {
     pub upwelling_k: Vec<f64>,
     pub dust_source_m_yr: Vec<f64>,
     pub dust_deposition_m_yr: Vec<f64>,
+    /// The seasons (`climate::seasons`): half the yearly temperature
+    /// range, K; the rain's yearly cycle (relative amplitude) and when it
+    /// peaks (fraction of the year after the warmest month).
+    pub temperature_amplitude_k: Vec<f64>,
+    pub precip_seasonality: Vec<f64>,
+    pub precip_phase: Vec<f64>,
     pub global_mean_c: f64,
     pub itcz_deg: f64,
 }
@@ -200,6 +206,9 @@ impl ClimateGrid {
             upwelling_k,
             dust_source_m_yr,
             dust_deposition_m_yr,
+            temperature_amplitude_k: Vec::new(),
+            precip_seasonality: Vec::new(),
+            precip_phase: Vec::new(),
             global_mean_c: c.global_mean_c,
             itcz_deg: c.itcz_deg,
         }

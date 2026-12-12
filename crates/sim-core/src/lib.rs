@@ -17,4 +17,5 @@ pub mod geom;
 pub mod noise;
 pub mod palette;
 pub mod rng;
+pub mod snow;
 pub mod units;

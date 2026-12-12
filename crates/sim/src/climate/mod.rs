@@ -31,6 +31,7 @@ pub use wind::cell_boundaries;
 
 mod moisture;
 mod radiation;
+pub mod seasons;
 mod wind;
 
 #[cfg(test)]
@@ -163,10 +164,22 @@ pub struct ClimateParams {
     pub vegetation_temp_range_k: f64,
     /// Planetary albedo over fully vegetated land (`albedo_land` is bare ground).
     pub albedo_vegetation: f64,
+    /// Effective heat capacity of land and the air above it for the
+    /// seasonal cycle, m of water (`climate::seasons`).
+    pub land_seasonal_depth_m: f64,
+    /// Distance inland over which the sea's small seasonal swing gives way
+    /// to the land's (e-folding), km.
+    pub continentality_km: f64,
+    /// Seasonal shift of the ITCZ and the circulation cells poleward in
+    /// summer, per degree of obliquity.
+    pub season_shift_per_obliquity: f64,
     /// Dust emission scales with (1 − cover)^this.
     pub vegetation_dust_exponent: f64,
 
     // --- Ocean ---
+    /// Heat capacity of the ocean's mixed layer for the seasonal cycle, m
+    /// of water.
+    pub ocean_mixed_layer_m: f64,
     /// Coriolis turning of the surface current from the wind (Ekman, ~45°).
     pub ekman_turning_deg: f64,
     /// Surface current speed per unit wind speed (~3 %).
@@ -295,7 +308,11 @@ impl Default for ClimateParams {
             vegetation_temp_range_k: 15.0,
             albedo_vegetation: 0.30,
             vegetation_dust_exponent: 2.0,
+            land_seasonal_depth_m: 6.0,
+            continentality_km: 500.0,
+            season_shift_per_obliquity: 0.3,
 
+            ocean_mixed_layer_m: 50.0,
             ekman_turning_deg: 45.0,
             current_wind_factor: 0.03,
             current_smoothing_passes: 4,

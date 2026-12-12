@@ -112,7 +112,15 @@ pub fn derived() -> Vec<FieldDecl> {
             .about("precipitation", "Annual precipitation, water equivalent.")),
         d(FieldDecl::intensive::<One>("precipitation_phase").about(
             "wettest season",
-            "Month of the wettest season relative to the warmest, as a fraction of the year (0 = rain peaks with the warmth, summer monsoon; 0.5 = winter rain, Mediterranean). The climate has no seasons of precipitation yet, so it is 0 everywhere and precipitation counts as even through the year (microclimate spec §10, decision 3).",
+            "When precipitation peaks, as a fraction of the year after the warmest month: 0 = with the warmth (summer monsoon), 0.5 = winter rain (Mediterranean). The rain belts read at the ITCZ's summer and winter positions (`climate::seasons`).",
+        )),
+        d(FieldDecl::intensive::<One>("precipitation_seasonality").about(
+            "rain seasonality",
+            "Amplitude of the yearly precipitation cycle relative to its mean, 0 (even) to 1 (all in one season); rain is one cosine through the year peaking at core:precipitation_phase.",
+        )),
+        d(FieldDecl::intensive::<crate::units::Kelvin>("temperature_amplitude").about(
+            "seasonal temperature swing",
+            "Half the yearly range of monthly mean temperature: solstice insolation difference over the heat capacity of the mixed layer at sea or of land inland (`climate::seasons`).",
         )),
         d(FieldDecl::intensive::<MPerYr>("runoff").about("runoff", "Precipitation minus evaporation that leaves the leaf as surface water.")),
         d(FieldDecl::intensive::<One>("vegetation")
