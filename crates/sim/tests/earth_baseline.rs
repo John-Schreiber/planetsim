@@ -45,7 +45,7 @@ fn earth_today_baseline() {
 /// bounded CO2 and temperate climate over 20 Myr without runaway drift.
 #[test]
 fn generated_parent_rock_co2_baseline() {
-    let mut w = World::new(4, 1, Params::default());
+    let mut w = World::new(5, 1, Params::default());
     let t0 = w.climate.global_mean_c;
     let co2_0 = w.params.climate.co2_ppm();
     for _ in 0..200 {

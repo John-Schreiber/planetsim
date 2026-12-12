@@ -11,7 +11,7 @@ fn digest(w: &World) -> u64 {
     w.digest()
 }
 
-const LEVEL: u32 = 4;
+const LEVEL: u32 = 5;
 const DT: f64 = 1e5;
 
 fn run(seed: u32, steps: usize) -> World {

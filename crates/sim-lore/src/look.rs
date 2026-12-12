@@ -221,7 +221,7 @@ mod tests {
     /// field guide uses the look's words.
     #[test]
     fn look_is_stable_and_harmless() {
-        let mut w = World::new(4, 5, Params::default());
+        let mut w = World::new(5, 5, Params::default());
         for _ in 0..40 {
             w.step(1e5);
         }

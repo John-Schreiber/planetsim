@@ -910,7 +910,7 @@ mod tests {
     /// leads to a page, and writing pages changes nothing in the world.
     #[test]
     fn links_resolve_and_change_nothing() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         for _ in 0..40 {
             w.step(1e5);
         }
@@ -956,7 +956,7 @@ mod tests {
     /// The plain text of the rich entry is the old entry.
     #[test]
     fn rich_entry_matches_plain() {
-        let mut w = World::new(4, 5, Params::default());
+        let mut w = World::new(5, 5, Params::default());
         for _ in 0..30 {
             w.step(1e5);
         }

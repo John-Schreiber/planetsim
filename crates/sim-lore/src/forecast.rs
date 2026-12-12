@@ -266,7 +266,7 @@ mod tests {
     /// bit; the count follows the pace.
     #[test]
     fn fewer_branches_are_a_prefix() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         for _ in 0..10 {
             w.step(1e5);
         }
@@ -292,7 +292,7 @@ mod tests {
     /// is untouched.
     #[test]
     fn ensemble_branches_diverge() {
-        let mut w = World::new(4, 5, Params::default());
+        let mut w = World::new(5, 5, Params::default());
         w.params.impacts.rate_per_myr = 2.0;
         for _ in 0..20 {
             w.step(1e5);

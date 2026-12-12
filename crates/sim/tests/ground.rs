@@ -6,7 +6,7 @@ use sim::ground::{ground_cells, ground_words};
 use sim::{Params, World};
 
 fn world() -> World {
-    let mut w = World::new(5, 3, Params::default());
+    let mut w = World::new(6, 3, Params::default());
     for _ in 0..30 {
         w.step(1e5);
     }

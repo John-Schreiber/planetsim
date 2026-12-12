@@ -830,7 +830,7 @@ mod tests {
     /// balance within a few carbon timescales.
     #[test]
     fn weathering_thermostat_recovers_from_co2_spike() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         let dt = 1e5;
         // Let the plates settle so the cycle calibrates.
         for _ in 0..300 {
@@ -849,7 +849,7 @@ mod tests {
     /// Comet water raises the sea; deeper oceans regas faster, pulling back.
     #[test]
     fn comet_water_raises_sea_level() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         let dt = 1e5;
         for _ in 0..10 {
             w.step(dt);
@@ -869,7 +869,7 @@ mod tests {
     /// green and diversifies.
     #[test]
     fn modern_biosphere_holds_oxygen() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         let lineages = w.life.lineages.len();
         for _ in 0..400 {
             w.step(1e5);
@@ -885,7 +885,7 @@ mod tests {
     fn lifeless_planet_loses_oxygen() {
         let mut params = Params::default();
         params.evolution.biosphere = "lifeless".into();
-        let mut w = World::new(4, 3, params);
+        let mut w = World::new(5, 3, params);
         for _ in 0..200 {
             w.step(1e5);
         }

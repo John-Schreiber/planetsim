@@ -11,7 +11,7 @@ fn at(w: &World, dir: [f64; 3]) -> (usize, f64) {
 
 #[test]
 fn uplift_and_subsidence_persist() {
-    let mut w = World::new(4, 7, Params::default());
+    let mut w = World::new(5, 7, Params::default());
     w.step(1.0e5);
     let dir = w.space.sample_pos(123);
     let (c, before) = at(&w, dir);
@@ -38,7 +38,7 @@ fn uplift_and_subsidence_persist() {
 
 #[test]
 fn aimed_strike_digs_at_the_spot() {
-    let mut w = World::new(4, 7, Params::default());
+    let mut w = World::new(5, 7, Params::default());
     let dir = w.space.sample_pos(500);
     let (c, before) = at(&w, dir);
     w.strike(Some(dir), 50.0, false);
@@ -50,7 +50,7 @@ fn aimed_strike_digs_at_the_spot() {
 fn living_world() -> World {
     let mut p = Params::default();
     p.evolution.biosphere = "modern".into();
-    let mut w = World::new(4, 11, p);
+    let mut w = World::new(5, 11, p);
     for _ in 0..3 {
         w.step(1.0e5);
     }
@@ -89,7 +89,7 @@ fn carried_life_is_planted_elsewhere() {
 
 #[test]
 fn plume_is_added_where_aimed() {
-    let mut w = World::new(4, 7, Params::default());
+    let mut w = World::new(5, 7, Params::default());
     let n = w.plates.plumes.len();
     let dir = w.space.sample_pos(900);
     w.add_plume(dir, 1.5);

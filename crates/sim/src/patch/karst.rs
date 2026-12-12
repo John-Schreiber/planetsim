@@ -128,14 +128,14 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
     // of it near the patch.
     let cell = crate::grid::mean_spacing(&space);
     let mut plates: Vec<u16> = Vec::new();
-    for &c in &space.disc(center, cos_of(radius_m / r + cell)) {
+    for &c in &space.disc(center, radius_m / r + cell) {
         plates.push(world.plates.plate[c]);
     }
     plates.sort_unstable();
     plates.dedup();
     for &k in &plates {
         let rc = world.plates.to_rest(k as usize, center);
-        for rest in space.disc(rc, cos_of(radius_m / r + 1.5 * cell)) {
+        for rest in space.disc(rc, radius_m / r + 1.5 * cell) {
             let frac = fraction(k, rest as u32);
             if frac <= 0.0 {
                 continue;

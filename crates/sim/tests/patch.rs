@@ -44,7 +44,7 @@ fn carves_a_canyon() {
 #[test]
 fn cut_from_a_world() {
     use sim::{Params, World};
-    let mut w = World::new(4, 2, Params::default());
+    let mut w = World::new(5, 2, Params::default());
     for _ in 0..5 {
         w.step(1.0e5);
     }
@@ -363,7 +363,7 @@ fn coarse_to_fine_512_spin_up_is_deterministic_and_continuous() {
     use sim::patch::upsample_bilinear;
     use sim::{Params, World};
 
-    let mut w = World::new(4, 2, Params::default());
+    let mut w = World::new(5, 2, Params::default());
     for _ in 0..5 {
         w.step(1.0e5);
     }

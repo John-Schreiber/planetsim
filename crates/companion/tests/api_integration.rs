@@ -110,7 +110,7 @@ fn read_sse_first_event(addr: SocketAddr) -> (u16, String, String) {
 }
 
 fn test_world() -> World {
-    let mut w = World::new(4, 3, Params::default());
+    let mut w = World::new(5, 3, Params::default());
     for _ in 0..45 {
         w.step(1e5);
     }

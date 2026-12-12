@@ -338,7 +338,7 @@ impl FaultSet {
         let center = normalize(center);
         // Plates present: any cell within the region (plus a cell).
         let plates = {
-            let reach = (radius_m / r + cell).cos_d();
+            let reach = radius_m / r + cell;
             let mut ps: Vec<u16> = space.disc(center, reach).into_iter().map(|c| world.plates.plate[c]).collect();
             ps.sort_unstable();
             ps.dedup();
@@ -346,7 +346,7 @@ impl FaultSet {
         };
         // A fault reaches at most 0.8 cells from its midpoint, and its
         // midpoint is within ~0.7 cells of its owner's centre.
-        let owners_within = (radius_m / r + 2.2 * cell).min(std::f64::consts::PI).cos_d();
+        let owners_within = radius_m / r + 2.2 * cell;
         let mut faults = Vec::new();
         for &k in &plates {
             let rest_center = world.plates.to_rest(k as usize, center);

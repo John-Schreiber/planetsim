@@ -697,7 +697,7 @@ mod tests {
     fn relax_holds_plates_and_restores_knobs() {
         let mut params = Params::default();
         params.evolution.biosphere = "lifeless".into();
-        let mut w = World::new(4, 5, params);
+        let mut w = World::new(5, 5, params);
         let plates = w.plates.plate.clone();
         let before = w.params.clone();
         let r = relax(&mut w, &RelaxSpec { steps: 5, step_relaxation_times: 1.0 });

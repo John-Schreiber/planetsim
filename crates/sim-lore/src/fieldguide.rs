@@ -447,7 +447,7 @@ mod tests {
     /// changes nothing in the world.
     #[test]
     fn entries_are_complete_and_harmless() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         for _ in 0..30 {
             w.step(1e5);
         }

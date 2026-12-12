@@ -2488,7 +2488,7 @@ mod tests {
     /// unchanged.
     #[test]
     fn plates_draw_and_change_nothing() {
-        let mut w = World::new(4, 6, Params::default());
+        let mut w = World::new(5, 6, Params::default());
         for _ in 0..20 {
             w.step(1e5);
         }

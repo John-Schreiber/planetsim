@@ -251,7 +251,7 @@ mod tests {
     /// lands on exactly the level that bisecting on the exact volume does.
     #[test]
     fn sea_level_matches_exact_bisection() {
-        let mut w = World::new(4, 5, Params::default());
+        let mut w = World::new(5, 5, Params::default());
         for _ in 0..30 {
             w.step(1e5);
         }

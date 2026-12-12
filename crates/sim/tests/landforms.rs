@@ -18,7 +18,7 @@ use sim::{Params, World};
 fn world() -> &'static World {
     static W: OnceLock<World> = OnceLock::new();
     W.get_or_init(|| {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         for _ in 0..6 {
             w.step(1.0e5);
         }
@@ -315,7 +315,12 @@ fn faulted_patch_from_a_world() {
     let sea = w.params.sea_level_m;
     // A land cell whose patch gets faults, and a stable land cell.
     let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation[c] > sea + 50.0).collect();
-    let fc = land.iter().copied().find(|&c| BoundaryProxy.deformation(w, c).regime != Regime::Stable).expect("faulted land");
+    // Dip-slip faults (a transform's strike-slip faults lift nothing).
+    let fc = land
+        .iter()
+        .copied()
+        .find(|&c| !matches!(BoundaryProxy.deformation(w, c).regime, Regime::Stable | Regime::Transform))
+        .expect("faulted land");
     let stable = land.iter().copied().find(|&c| {
         let mut near = vec![c];
         near.extend(w.space.adjacent(c));

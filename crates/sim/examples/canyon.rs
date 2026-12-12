@@ -258,7 +258,7 @@ fn main() {
     std::fs::create_dir_all("out").ok();
 
     let mut m = if from_world {
-        let mut w = sim::World::new(5, seed, sim::Params::default());
+        let mut w = sim::World::new(6, seed, sim::Params::default());
         for _ in 0..20 {
             w.step(1.0e5);
         }

@@ -7,7 +7,7 @@ use sim::{Params, World};
 fn base() -> World {
     let mut p = Params::default();
     p.evolution.biosphere = "modern".into();
-    let mut w = World::new(4, 1, p);
+    let mut w = World::new(5, 1, p);
     for _ in 0..10 {
         w.step(1.0e5);
     }

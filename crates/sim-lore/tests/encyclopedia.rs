@@ -8,7 +8,7 @@ use sim_lore::fieldguide::FieldGuideExt;
 /// A world's generated trait gets an encyclopedia page of its own.
 #[test]
 fn generated_trait_has_encyclopedia_page() {
-    let mut w = World::new(4, 3, Params::default());
+    let mut w = World::new(5, 3, Params::default());
     let row: TraitRow = toml::from_str(
         "slug = 'w_frost'\nname = 'w_frost test'\nnote = 'A test.'\nupkeep = 1.0\nrarity = 0.5\n\
          pressure = { terms = [['cold', 2.0]] }\neffect = [{ channel = 'cold_tolerance', k = 0.4 }]",
@@ -25,7 +25,7 @@ fn generated_trait_has_encyclopedia_page() {
 /// extinct) and every trait, discovered or not.
 #[test]
 fn field_guide_pages_write_out() {
-    let mut w = World::new(4, 1, Params::default());
+    let mut w = World::new(5, 1, Params::default());
     let row: TraitRow = toml::from_str(
         "slug = 'w_gloom'\nname = 'gloom night eyes'\nnote = 'A test.'\ntheme = 'dark'\nupkeep = 0.9\nrarity = 1.0\n\
          pressure = { gate = { habitat = 'land', energy = 'hetero' }, terms = [['dark', 3.0], ['crowd', 1.0]] }\n\

@@ -6,7 +6,7 @@
 use sim::{Params, World};
 
 fn branch(hidden: u64) -> World {
-    let mut w = World::new(4, 5, Params::default());
+    let mut w = World::new(5, 5, Params::default());
     w.reseed(hidden);
     w
 }
