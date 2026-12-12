@@ -28,15 +28,23 @@
   pwsh -File scripts/published.ps1 -Run planetsim-check -- --run 20
   $env:PLANETSIM_RUN = "marks spec check"; pwsh -File scripts/published.ps1 -Run app -- 5 1
 #>
-param(
-    [switch]$Publish,
-    [switch]$SkipBuild,
-    [switch]$List,
-    [string]$Run,
-    [string]$Commit,
-    [string]$Data,
-    [Parameter(ValueFromRemainingArguments)][string[]]$Rest
-)
+# No param() block: PowerShell would bind the program's own `--run` to -Run
+# and drop a bare `--` (as in cargo-queue.ps1). Switches come first; the
+# first `--` ends them and the rest goes to the program unchanged.
+$Publish = $false; $SkipBuild = $false; $List = $false
+$Run = $null; $Commit = $null; $Data = $null; $Rest = @()
+for ($i = 0; $i -lt $args.Count; $i++) {
+    switch -CaseSensitive ($args[$i]) {
+        '-Publish' { $Publish = $true }
+        '-SkipBuild' { $SkipBuild = $true }
+        '-List' { $List = $true }
+        '-Run' { $Run = $args[++$i] }
+        '-Commit' { $Commit = $args[++$i] }
+        '-Data' { $Data = $args[++$i] }
+        '--' { $Rest = @($args | Select-Object -Skip ($i + 1)); $i = $args.Count }
+        default { Write-Error "unknown switch $($args[$i]) (program arguments go after --)"; exit 2 }
+    }
+}
 $ErrorActionPreference = 'Stop'
 
 $repo = (git -C $PSScriptRoot rev-parse --show-toplevel).Trim()
@@ -109,9 +117,8 @@ if ($Run) {
     $env:PLANETSIM_DATA = $worktree
     if (-not $env:PLANETSIM_RULES) { $env:PLANETSIM_RULES = Join-Path $worktree 'rules' }
     if ($Run -eq 'app') { $env:BEVY_ASSET_ROOT = Join-Path $worktree 'app' }
-    $args2 = @($Rest | Where-Object { $_ -ne '--' })
     Write-Host "published $($b.commit): $Run against $worktree"
-    & $exe @args2
+    & $exe @Rest
     exit $LASTEXITCODE
 }
 
