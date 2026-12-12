@@ -18,6 +18,10 @@ uom = { version = "0.38.0", default-features = false, features = ["std", "f64", 
 # Dev builds: let the app swap the map palette (crates/sim/data/palette.toml)
 # while it runs. Visual only; switched on by the app's `dev` feature via `sim`.
 palette-reload = []
+# Dev builds: data files are read from a worktree (PLANETSIM_DATA, else the
+# worktree the binary was built from) on top of the embedded copies, so a
+# data edit needs no rebuild (sim_core::data). Switched on by the app's `dev`.
+dev-data = []
 
 [dev-dependencies]
 postcard = { version = "1.2.0", features = ["use-std"] }
