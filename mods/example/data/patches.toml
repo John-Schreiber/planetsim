@@ -1,0 +1,28 @@
+# Changes to rows of other namespaces. Patches may sit in any data file;
+# a patches.toml keeps them in one place. Each one is reported by the
+# checker, with the load order that resolves any conflict.
+
+format = 1
+
+# merge: deep-merge `set` into the row (tables merge, arrays and values
+# replace), `append` adds to arrays, `unset` removes keys.
+[[patch]]
+target = "core:roles/shaper"
+op = "merge"
+append = { match = [{ when = { traits_any = ["core:bioluminescence"] }, weight = -0.2 }] }
+
+# The subsurface realm gains the mod's spore field as a source of variety.
+[[patch]]
+target = "core:realms/subsurface"
+op = "merge"
+append = { varied_by = ["spore_load"] }
+
+# replace and remove look like this (not used by this mod):
+# [[patch]]
+# target = "core:weather/dust"
+# op = "replace"
+# row = { id = "dust", label = "dust", priority = 20, chance = { always = 0.0 }, needs = {}, look = { particles = "dust" } }
+#
+# [[patch]]
+# target = "core:marks/strandline"
+# op = "remove"

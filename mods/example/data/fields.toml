@@ -1,0 +1,30 @@
+# The example mod's data fields. Bare ids resolve to `example`.
+
+format = 1
+
+# Spores in the ground, shown as a glow at night (looks.toml). Public, so
+# other mods can read it; not writable by them.
+[[field]]
+id = "spore_load"
+label = "cave spores"
+doc = "Spores of the lantern mats in the ground, g per m²."
+unit = "g/m^2"
+kind = "intensive"
+default = 0.0
+min = 0.0
+max = 50.0
+process = [{ decay = { half_life_yr = 30.0 } }, { diffuse = { length_m = 2000.0, time_yr = 100.0 } }]
+visibility = "public"
+writable = false
+
+# Internal bookkeeping: how much fire has fed each place since the last
+# bloom. Private: no other mod's rules see it, under any write policy.
+[[field]]
+id = "bloom_debt"
+label = "bloom debt"
+unit = "1"
+kind = "intensive"
+default = 0.0
+min = 0.0
+saved = true
+# visibility defaults to "private" for a mod's fields

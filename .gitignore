@@ -2,6 +2,7 @@
 /out
 data/
 !crates/sim/data/
+!mods/*/data/
 saves/
 # Local cache of an editor/agent tool
 /.serena/

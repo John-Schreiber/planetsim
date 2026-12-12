@@ -1,0 +1,13 @@
+# The spores glow at night: a binding from the mod's data field to the
+# bake's glow channel. No Rust needed.
+
+format = 1
+
+[[binding]]
+id = "spore_glow"
+field = "spore_load"
+channel = "glow"
+colour = "#5fd0c0"
+ramp = [[0.5, 0.0], [5.0, 0.4], [20.0, 1.0]]
+mask = { land = true }
+priority = 1

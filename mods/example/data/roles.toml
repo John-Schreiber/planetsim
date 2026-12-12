@@ -1,0 +1,16 @@
+# A drawing role for orders that make light. Uses existing Rust layers,
+# placements and motions only, so it needs no build.
+
+format = 1
+
+[[role]]
+id = "glower"
+label = "glower"
+match = [
+    { when = { traits_any = ["core:bioluminescence"] }, weight = 1.0 },
+    { when = { traits_none = ["core:bioluminescence"] }, weight = -1.0 },
+]
+layer = "floor"
+placement = "colony"
+motion = "still"
+ground = { albedo = 0.0, roughness = 0.0, erosion_protection = 0.2, binds_sediment = 0.4 }

@@ -1,0 +1,21 @@
+# The mod's own knobs: data knobs with no Rust field, read by its rules
+# (`w.knobs:get("spores_per_fire")`) and shown in the knobs panel under
+# the mod's name. Keys resolve to `example:`.
+
+format = 1
+
+[[knob]]
+key = "spores_per_fire"
+units = "g/m^2"
+min = 0.0
+max = 20.0
+default = 4.0
+doc = "Spores released per unit of fire intensity where a fire burns over caves."
+
+[[knob]]
+key = "bloom_threshold"
+units = "1"
+min = 0.1
+max = 10.0
+default = 1.0
+doc = "Bloom debt at which the mats bloom and emit a spore_bloom event."
