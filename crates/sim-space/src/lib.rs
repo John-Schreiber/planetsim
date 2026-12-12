@@ -6,12 +6,18 @@
 //! - [`tree`] and [`space`]: the linear quadtree with per-leaf geometry
 //!   (area, sample point, neighbours with face lengths), refine and coarsen
 //!   with 2:1 edge balance;
-//! - [`sample`]: jittered samples, `locate` and smooth interpolation;
+//! - [`sample`]: jittered samples, `locate` and smooth interpolation
+//!   (`sample`, `sample_weights`, `sample_many`);
+//! - [`stencil`]: per-leaf gradients, smoothing, discs, rings and the face
+//!   iterator;
+//! - [`view`]: coarse views (the tree at one level) with restriction and
+//!   prolongation;
 //! - [`fields`]: one declaration per field (Rust fields and TOML data
 //!   fields, namespaced, with the mod permission gate), conserving remap,
 //!   tendencies;
 //! - [`columns`]: shell layer columns (rock, ocean, air);
-//! - [`particles`]: the crust particle store and its binning;
+//! - [`particles`]: the crust particle store (plate-frame positions,
+//!   areas, states, attribute columns) and its binning;
 //! - [`schedule`]: the staggered scheduler (`schedule.toml`);
 //! - [`refine`]: stored-refinement criteria (`refinement.toml`);
 //! - [`config`]: `space.toml` and `shells.toml`;
@@ -34,7 +40,9 @@ pub mod refine;
 pub mod sample;
 pub mod schedule;
 pub mod space;
+pub mod stencil;
 pub mod tree;
+pub mod view;
 
 pub use config::{ShellId, ShellsConfig, SpaceConfig};
 pub use cube::Edge;
@@ -43,3 +51,4 @@ pub use fields::{Field, FieldDecl, FieldId, FieldSet, Kind};
 pub use refine::RefineConfig;
 pub use schedule::{ScheduleConfig, Scheduler};
 pub use space::{Neighbour, Origin, Remap, Space};
+pub use view::CoarseView;
