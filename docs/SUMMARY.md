@@ -17,6 +17,7 @@
 - [Layer 1 build plan: human scale, from the specs to code](layer1-plan.md)
 - [Data schemas and the mod format](data-schemas.md)
 - [Port plan for 0c: the sim and the app onto sim-space](port-plan-0c.md)
+- [Plan for 0d and 0e: adaptive refinement and shell layers](port-plan-0d0e.md)
 
 # Status and handovers
 
