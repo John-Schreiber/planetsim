@@ -49,12 +49,14 @@ pub enum AppSet {
 pub(crate) struct Exaggeration {
     pub(crate) globe: f32,
     pub(crate) close: f32,
+    /// How much more slopes shade under an overhead sun (globe.wgsl).
+    pub(crate) overhead_contrast: f32,
 }
 
 impl Default for Exaggeration {
     fn default() -> Self {
         let c = input::camera::relief_config();
-        Exaggeration { globe: c.globe.default, close: c.close.default }
+        Exaggeration { globe: c.globe.default, close: c.close.default, overhead_contrast: c.overhead_slope_contrast }
     }
 }
 

@@ -26,7 +26,7 @@ pub(crate) struct AppConfig {
     pub(crate) start_map: bool,
     /// `PLANETSIM_MENU`: window/menu to open at startup.
     pub(crate) menu: Option<String>,
-    /// `PLANETSIM_DEMO`: demo script selector (`1`, `focus`, `fire`, `descend`, `coast`, `ui`).
+    /// `PLANETSIM_DEMO`: demo script selector (`1`, `focus`, `fire`, `descend`, `coast`, `holes`, `relief`, `ui`, `spaceview`).
     pub(crate) demo: Option<String>,
     /// `PLANETSIM_DEMO_ROWS`: show rows instead of clades in the tree demo.
     pub(crate) demo_rows: bool,

@@ -90,6 +90,17 @@ fn main() {
     let all = sim::ground::ground_cells(&world);
     println!("ground_cells: {} cells in {:.1} ms", all.len(), t0.elapsed().as_secs_f64() * 1e3);
 
+    // The near-field detail's inputs on land (what the app packs per cell):
+    // the recipe word (ridge, rock, age, erode) and the sub-cell roughness.
+    let recipe: Vec<[f32; 4]> = land.iter().map(|&i| sim::ground::ground_words(&all[i])[3]).collect();
+    for (k, name) in ["recipe ridge", "recipe rock", "recipe age", "recipe erode"].iter().enumerate() {
+        quantiles(name, recipe.iter().map(|r| r[k] as f64).collect());
+    }
+    let above: Vec<f32> = world.elevation().iter().map(|&h| (h - sea) as f32).collect();
+    let rough = sim::detail::cell_roughness(&world.space, &above);
+    quantiles("roughness m", land.iter().map(|&i| rough[i] as f64).collect());
+    quantiles("height m", land.iter().map(|&i| above[i] as f64).collect());
+
     // Maps: nearest cell per pixel, land only.
     let (w, h) = (1024usize, 512usize);
     let dir = std::path::Path::new("out/ground");

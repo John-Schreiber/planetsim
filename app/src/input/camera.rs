@@ -89,6 +89,9 @@ pub(crate) struct ReliefConfig {
     pub(crate) globe: ReliefRange,
     /// From `hold_altitude` down.
     pub(crate) close: ReliefRange,
+    /// How much more slopes shade under an overhead sun (globe.wgsl), the
+    /// default of `Exaggeration::overhead_contrast`.
+    pub(crate) overhead_slope_contrast: f32,
 }
 
 /// The relief settings, read once.
@@ -98,7 +101,7 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
         let file = sim_core::data_file!("assets", "relief.toml");
         let cfg: ReliefConfig = sim_core::data::load_core_table(&file).unwrap_or_else(|e| panic!("relief.toml: {e}"));
         let ok = |r: &ReliefRange| r.min >= 1.0 && r.min <= r.default && r.default <= r.max;
-        let hold = cfg.hold_altitude > MIN_ALTITUDE && cfg.hold_altitude < GLOBE_ALTITUDE;
+        let hold = cfg.hold_altitude > MIN_ALTITUDE && cfg.hold_altitude < GLOBE_ALTITUDE && cfg.overhead_slope_contrast >= 0.0;
         assert!(
             cfg.format == 1 && cfg.step > 1.0 && hold && ok(&cfg.globe) && ok(&cfg.close),
             "relief.toml: format 1, step > 1, hold_altitude between the camera floor and globe view, 1 <= min <= default <= max"

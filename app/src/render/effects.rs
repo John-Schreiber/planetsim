@@ -662,7 +662,8 @@ pub struct GlobeUniform {
     /// copy's offset on the map, radians (0, or ±2π for the copies that let
     /// the map scroll endlessly; see `mapview.rs`).
     pub relief: Vec4,
-    /// x cells per keyframe slot.
+    /// x cells per keyframe slot; y the overhead slope contrast
+    /// (`relief.toml`), as f32 bits.
     pub cells: UVec4,
     /// Player effects (see `interact.rs`): xyz direction (Bevy), w seconds
     /// since it landed (negative while the bolide falls; far negative =
@@ -797,6 +798,7 @@ pub fn update_globe_material(
     globe: Option<Res<Globe>>,
     map: Res<crate::input::mapview::MapView>,
     orbit: Res<crate::input::camera::Orbit>,
+    relief: Res<crate::Exaggeration>,
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
     let ambient = if day.on { 0.025 } else { crate::input::camera::lit_ambient(&orbit) };
@@ -820,7 +822,7 @@ pub fn update_globe_material(
             let b = &g.blend;
             m.data.slots = UVec4::from_array(b.slots);
             m.data.weights = Vec4::from_array(b.weights);
-            m.data.cells = UVec4::new(b.n_cells, 0, 0, 0);
+            m.data.cells = UVec4::new(b.n_cells, relief.overhead_contrast.to_bits(), 0, 0);
             // w is the map copy's offset, fixed per material (see main.rs).
             m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, map.t, map.relief_t, m.data.relief.w);
         }

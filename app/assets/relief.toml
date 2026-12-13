@@ -15,6 +15,13 @@
 #                  Below 0.01 radii only fine detail eases toward true scale
 #                  (DETAIL_EXPONENT in camera.rs), so it doesn't turn spiky.
 #   min, max       the key's range for each.
+#   overhead_slope_contrast
+#                  under a high sun slopes barely shade, so relief seen
+#                  from above at midday reads flat. The sun's light on a
+#                  slope differs from level ground's by (1 + this) times as
+#                  much with the sun at the zenith, easing as sin² of the
+#                  sun's height to none at the horizon. 0 = physical
+#                  (Burley diffuse only). Owner, 2026-12-13 (part D).
 #
 # Owner, 2026-12-13: at the regional maximum (200) the old curve showed
 # 120x at 130 km (spiky needles) and 9.9x at the 25 km floor (flat); "it
@@ -26,6 +33,7 @@
 format = 1
 step = 1.5
 hold_altitude = 0.0157
+overhead_slope_contrast = 1.5
 
 [globe]
 default = 2.25
