@@ -187,13 +187,68 @@ fn mark(i: usize, marked: &mut [bool], active: &mut Vec<usize>) {
     }
 }
 
-/// Active leaves per parallel task in the flow's substeps; fewer than two
-/// such chunks run on the calling thread. A substep's work is ~40 ns a
-/// leaf, so for the few thousand leaves an ice cap covers, handing it to
-/// the thread pool (and waiting for it) took longer than doing it (level 7,
-/// 2026-12-13: 200 substeps over ~1700 leaves 11–13 ms on one thread, 15–21 ms
-/// in parallel). Performance only: the result is the same either way.
-const PAR_CHUNK: usize = 4096;
+/// Faces per parallel task in the flow's substeps; fewer than two such
+/// chunks run on the calling thread. A substep costs a few ns a face, so
+/// for the few thousand leaves an ice cap covers, handing it to the thread
+/// pool (and waiting for it) took longer than doing it (level 7,
+/// 2026-12-13: 200 substeps over ~2000 active leaves 6.6 ms on one
+/// thread; the same work split over the pool was never faster).
+/// Performance only: the result is the same either way.
+const PAR_CHUNK: usize = 8192;
+
+/// A face between two leaves of the flow's active set (or one of them and
+/// a bare neighbour), with its geometry: `coef` = face length / sample
+/// distance, `inv` = 1 / sample distance in metres.
+struct Face {
+    a: u32,
+    b: u32,
+    coef: f64,
+    inv: f64,
+}
+
+/// The faces around the flow's active leaves, each once: `ents[off[k]..
+/// off[k + 1]]` are active leaf `k`'s faces in its neighbour order, the
+/// high bit set where the leaf is the face's `b` side.
+#[derive(Default)]
+struct Faces {
+    slot: Vec<u32>,
+    off: Vec<u32>,
+    ents: Vec<u32>,
+    faces: Vec<Face>,
+}
+
+const B_SIDE: u32 = 1 << 31;
+
+impl Faces {
+    /// Adds leaf `i` as the next active leaf: its faces with leaves
+    /// already added are shared, the others new (geometry from `i`'s
+    /// side; both sides' lengths agree to ~1e-15).
+    fn add(&mut self, space: &Space, r: f64, i: usize) {
+        self.slot[i] = (self.off.len() - 1) as u32;
+        let start = self.ents.len();
+        for nb in space.neighbours(i) {
+            let j = nb.leaf as usize;
+            let e = if self.slot[j] != u32::MAX {
+                let k = self.slot[j] as usize;
+                let f = self.ents[self.off[k] as usize..self.off[k + 1] as usize]
+                    .iter()
+                    .map(|&e| e & !B_SIDE)
+                    // (A face not taken yet, should two faces join the pair.)
+                    .find(|&f| {
+                        let fc = &self.faces[f as usize];
+                        (fc.a as usize == i || fc.b as usize == i) && !self.ents[start..].iter().any(|&e| e & !B_SIDE == f)
+                    })
+                    .expect("neighbours are symmetric");
+                if self.faces[f as usize].a as usize == i { f } else { f | B_SIDE }
+            } else {
+                self.faces.push(Face { a: i as u32, b: j as u32, coef: nb.length / nb.dist, inv: 1.0 / (nb.dist * r) });
+                (self.faces.len() - 1) as u32
+            };
+            self.ents.push(e);
+        }
+        self.off.push(self.ents.len() as u32);
+    }
+}
 
 /// The shallow-ice flow's fixed inputs for one run.
 struct Flow<'a> {
@@ -206,6 +261,8 @@ struct Flow<'a> {
     area_m2: &'a [f64],
     /// Balance, m of ice per year.
     b: &'a [f64],
+    /// Faces per parallel task ([`PAR_CHUNK`]).
+    par_chunk: usize,
 }
 
 impl Flow<'_> {
@@ -215,60 +272,68 @@ impl Flow<'_> {
         if self.bed[i] > self.sea || h > 0.0 { self.b[i] } else { 0.0 }
     }
 
-    /// Shallow-ice conductance across a face (m²/yr: D · length /
-    /// distance) and the volume per year it carries into leaf `i` (m³/yr),
-    /// from both sides' thickness and surface. Only ice that is there
-    /// moves.
-    #[inline]
-    fn face(&self, hi: f64, si: f64, hj: f64, sj: f64, nb: &sim_space::Neighbour) -> (f64, f64) {
-        let hf = 0.5 * (hi + hj);
-        if hf <= 0.0 {
-            return (0.0, 0.0);
-        }
-        let ds = sj - si;
-        let slope = ds / (nb.dist * self.r);
-        let g = self.gamma * hf.powi(GLEN_N + 2) * slope.abs().powi(GLEN_N - 1) * nb.length / nb.dist;
-        let q = g * ds;
-        let q = if (q > 0.0 && hj <= 0.0) || (q < 0.0 && hi <= 0.0) { 0.0 } else { q };
-        (g, q)
-    }
-
-    /// The explicit substeps over `dt` years (see [`step`]): one pass per
-    /// substep gathers each active leaf's conductance (for the step size)
-    /// and net flux together, from surfaces kept up to date as the ice
-    /// changes (in parallel only for large active sets, [`PAR_CHUNK`]);
-    /// the update and the growth of the active set follow in order.
-    /// Returns the years integrated and the substeps taken. The same
-    /// arithmetic in the same order as [`Flow::run_reference`], so the
-    /// same bits (test `fast_flow_matches_the_reference`).
+    /// The explicit substeps over `dt` years (see [`step`]). Each face's
+    /// conductance and flux are computed once per substep, from one
+    /// geometry, and applied to both sides with opposite signs, so what
+    /// leaves one leaf enters its neighbour to the bit; then each active
+    /// leaf gathers its faces for the step size and its net flux, and the
+    /// update and the growth of the active set follow in order (passes
+    /// in parallel only for large sets, [`PAR_CHUNK`]). Returns the years
+    /// integrated and the substeps taken.
     fn run(&self, h: &mut [f64], active: &mut Vec<usize>, marked: &mut [bool], dt: f64) -> (f64, u32) {
-        let (bed, sea) = (self.bed, self.sea);
-        // The neutral element `Sum for f64` starts from, so the sums below
-        // add exactly as `Iterator::sum` does in the reference.
-        let zero: f64 = std::iter::empty::<f64>().sum();
-        let mut surf: Vec<f64> = (0..h.len()).map(|i| surface(bed, h, sea, i)).collect();
+        let (bed, sea, gamma) = (self.bed, self.sea, self.gamma);
+        let n = h.len();
+        let mut fs = Faces { slot: vec![u32::MAX; n], off: vec![0], ..Faces::default() };
+        for &i in active.iter() {
+            fs.add(self.space, self.r, i);
+        }
+        let mut surf: Vec<f64> = (0..n).map(|i| surface(bed, h, sea, i)).collect();
+        let mut fv: Vec<(f64, f64)> = Vec::new();
         let mut parts: Vec<(f64, f64)> = Vec::new();
         let (mut t, mut steps) = (0.0, 0u32);
         while t < dt && steps < self.p.max_substeps.max(1) {
             {
                 let (h, surf) = (&*h, &surf);
-                // (conductance over area, or 0 without ice; net flux in).
-                let leaf = |&i: &usize| {
-                    let (hi, si) = (h[i], surf[i]);
-                    let (mut c, mut flux) = (zero, zero);
-                    for nb in self.space.neighbours(i) {
-                        let j = nb.leaf as usize;
-                        let (g, q) = self.face(hi, si, h[j], surf[j], nb);
-                        c += g;
-                        flux += q;
+                // Conductance (m²/yr) and the volume per year carried
+                // into side `a`; only ice that is there moves.
+                let face = |f: &Face| {
+                    let (a, b) = (f.a as usize, f.b as usize);
+                    let (ha, hb) = (h[a], h[b]);
+                    let hf = 0.5 * (ha + hb);
+                    if hf <= 0.0 {
+                        return (0.0, 0.0);
                     }
-                    (if hi <= 0.0 { 0.0 } else { c / self.area_m2[i] }, flux)
+                    let ds = surf[b] - surf[a];
+                    let slope = ds * f.inv;
+                    let g = gamma * hf.powi(GLEN_N + 2) * slope.abs().powi(GLEN_N - 1) * f.coef;
+                    let q = g * ds;
+                    let q = if (q > 0.0 && hb <= 0.0) || (q < 0.0 && ha <= 0.0) { 0.0 } else { q };
+                    (g, q)
                 };
-                if active.len() < 2 * PAR_CHUNK {
-                    parts.clear();
-                    parts.extend(active.iter().map(leaf));
+                let chunk = self.par_chunk.max(1);
+                let par = fs.faces.len() >= 2 * chunk;
+                if par {
+                    fs.faces.par_iter().with_min_len(chunk).map(face).collect_into_vec(&mut fv);
                 } else {
-                    active.par_iter().with_min_len(PAR_CHUNK).map(leaf).collect_into_vec(&mut parts);
+                    fv.clear();
+                    fv.extend(fs.faces.iter().map(face));
+                }
+                // (conductance over area, or 0 without ice; net flux in).
+                let (fv, off, ents) = (&fv, &fs.off, &fs.ents);
+                let leaf = |(k, &i): (usize, &usize)| {
+                    let (mut c, mut flux) = (0.0, 0.0);
+                    for &e in &ents[off[k] as usize..off[k + 1] as usize] {
+                        let (g, q) = fv[(e & !B_SIDE) as usize];
+                        c += g;
+                        flux += if e & B_SIDE != 0 { -q } else { q };
+                    }
+                    (if h[i] <= 0.0 { 0.0 } else { c / self.area_m2[i] }, flux)
+                };
+                if par {
+                    active.par_iter().enumerate().with_min_len(chunk.div_ceil(4)).map(leaf).collect_into_vec(&mut parts);
+                } else {
+                    parts.clear();
+                    parts.extend(active.iter().enumerate().map(leaf));
                 }
             }
             let (mut limit, mut growth) = (0.0f64, 0.0f64);
@@ -293,7 +358,10 @@ impl Flow<'_> {
                 surf[i] = surface(bed, h, sea, i);
                 if fresh {
                     for j in self.space.adjacent(i) {
-                        mark(j, marked, active);
+                        if !marked[j] {
+                            mark(j, marked, active);
+                            fs.add(self.space, self.r, j);
+                        }
                     }
                 }
             }
@@ -304,9 +372,10 @@ impl Flow<'_> {
     }
 
     /// The substeps as first written (two parallel passes per substep,
-    /// each evaluating every face from both sides): the reference
-    /// [`Flow::run`] must match bit for bit. Only the test calls it; to
-    /// go back to it, call it from [`step`] instead of [`Flow::run`].
+    /// each evaluating every face from both sides, with that side's face
+    /// length and plain divisions): [`Flow::run`] matches it to rounding
+    /// (test `fast_flow_matches_the_reference`). Only the test calls it;
+    /// to go back to it, call it from [`step`] instead of [`Flow::run`].
     #[cfg_attr(not(test), allow(dead_code))]
     fn run_reference(&self, h: &mut [f64], active: &mut Vec<usize>, marked: &mut [bool], dt: f64) -> (f64, u32) {
         let (bed, sea, r, gamma) = (self.bed, self.sea, self.r, self.gamma);
@@ -406,7 +475,7 @@ pub fn step(p: &IceParams, inp: &Inputs, ice: &mut [f64], out: &mut Cryosphere, 
         }
     }
     let gamma = glen_gamma(p, r);
-    let flow = Flow { p, space: inp.space, bed, sea, r, gamma, area_m2: inp.area_m2, b: &b };
+    let flow = Flow { p, space: inp.space, bed, sea, r, gamma, area_m2: inp.area_m2, b: &b, par_chunk: PAR_CHUNK };
     let mut h = h0.clone();
     let (t, steps) = flow.run(&mut h, &mut active, &mut marked, dt);
     // Floating ice calves.
@@ -536,7 +605,8 @@ mod tests {
     #[test]
     fn fast_flow_matches_the_reference() {
         // Ice grown on a cold plateau and a cold sloping lowland, then one
-        // more run's flow both ways: the same bits, steps and active set.
+        // more run's flow both ways: the same steps and active set, the
+        // same ice to rounding, and the volume kept to rounding.
         let cap = 20f64.to_radians().cos_d();
         let s = setup(5, |p| if p[2] > cap { 3000.0 } else { 200.0 + 300.0 * p[0] }, |p| if p[2] > cap { -25.0 } else { 8.0 - 30.0 * p[2] });
         let p = IceParams::default();
@@ -567,17 +637,26 @@ mod tests {
                 }
             }
         }
-        let flow = Flow { p: &p, space: &s.space, bed: &s.bed, sea: 0.0, r: R, gamma: glen_gamma(&p, R), area_m2: &s.area, b: &b };
+        let flow = Flow { p: &p, space: &s.space, bed: &s.bed, sea: 0.0, r: R, gamma: glen_gamma(&p, R), area_m2: &s.area, b: &b, par_chunk: PAR_CHUNK };
         let (mut h1, mut a1, mut m1) = (ice.clone(), active.clone(), marked.clone());
         let r1 = flow.run_reference(&mut h1, &mut a1, &mut m1, 1e5);
-        let (mut h2, mut a2, mut m2) = (ice.clone(), active, marked);
+        let (mut h2, mut a2, mut m2) = (ice.clone(), active.clone(), marked.clone());
         let r2 = flow.run(&mut h2, &mut a2, &mut m2, 1e5);
         assert!(h1.iter().filter(|&&x| x > 0.0).count() > 50, "enough ice to test");
         assert!(m1 == m2);
-        assert_eq!(r1.0.to_bits(), r2.0.to_bits());
+        assert!((r1.0 - r2.0).abs() <= 1e-9 * r1.0, "years {} vs {}", r1.0, r2.0);
         assert_eq!(r1.1, r2.1);
         assert_eq!(a1, a2);
-        assert!(h1.iter().zip(&h2).all(|(x, y)| x.to_bits() == y.to_bits()), "same thickness bits");
+        // The parallel passes give the same bits as the serial ones.
+        let par = Flow { par_chunk: 16, ..flow };
+        let (mut h3, mut a3, mut m3) = (ice.clone(), active, marked);
+        let r3 = par.run(&mut h3, &mut a3, &mut m3, 1e5);
+        assert_eq!((r3.0.to_bits(), r3.1), (r2.0.to_bits(), r2.1));
+        assert!(a3 == a2 && h3.iter().zip(&h2).all(|(x, y)| x.to_bits() == y.to_bits()), "parallel and serial agree");
+        let worst = h1.iter().zip(&h2).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max);
+        assert!(worst < 1e-6, "thickness differs by up to {worst} m");
+        let vol = |h: &[f64]| h.iter().zip(&s.area).map(|(x, a)| x * a).sum::<f64>();
+        assert!((vol(&h1) - vol(&h2)).abs() < 1e-9 * vol(&h1));
     }
 
     #[test]
