@@ -130,6 +130,11 @@ fn tnoise(p: vec3<f32>) -> vec4<f32> {
 // yzw: its gradient with respect to p (analytic, for bump normals).
 // Gradient noise with each octave rotated, so nothing lines up on the
 // lattice axes (docs/deprecated/globe-surface-texture.md, phase 1).
+// How much steep faces' patterns are stretched up the face: the cells'
+// height times this, a texture coordinate only (about the close-up relief).
+const WALL_TEXTURE_LIFT: f32 = 55.0;
+const EARTH_RADIUS_M: f32 = 6.371e6;
+
 fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
     var sum = 0.0;
     var grad = vec3<f32>(0.0);
@@ -764,15 +769,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // it close up).
         let geo = length(n0 - up * dot(n0, up));
         // Steep faces (from ~30°, all of it by ~58°) also read the patterns
-        // at the displaced point, blended by slope like a triplanar
-        // projection, with the bump's gradient in the face's own plane:
+        // at a point lifted by the cells' height there, blended by slope like
+        // a triplanar projection, with the bump's gradient in the face's own
+        // plane:
         // read at the sphere direction alone, every pixel down a cliff saw
         // the same point and the face smeared into vertical streaks (owner,
         // 2026-12-13). Gentle ground keeps the sphere direction, so its
         // texture doesn't drift when heights or the relief scale change.
         // Globe only.
         let wall = smoothstep(0.5, 0.85, geo) * (1.0 - map);
-        let q = up * length(p);
+        // The lift comes from the cell lookup, a function of `up` alone, not
+        // from the drawn position: that moves with the relief scale and the
+        // mesh's morph, and the patterns swam on cliffs (owner, 2026-12-13).
+        var q = up;
+        if (wall > 0.01 && PIXEL_COAST && g.cells.z == 1u) {
+            let code_m = max(pixel_cells(up).x - 0.5, 0.0) * 2.0 * 6000.0;
+            q = up * (1.0 + code_m * WALL_TEXTURE_LIFT / EARTH_RADIUS_M);
+        }
         if (wall > 0.01 && !BENCH_NO_BUMP) {
             let hw = fbm_recipe_split(q, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
             let gw = hw.yzw - n0 * dot(hw.yzw, n0);
