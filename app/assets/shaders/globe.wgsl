@@ -373,6 +373,9 @@ fn fbm_recipe_split(
 // uses) and zooming in reveals what it is made of.
 // a: quartz, feldspar, clay, carbonate; b: mafic, evaporite, fe, ox;
 // c: corg, cover, wetness, grain. `wind` is along the surface (m/s).
+// How far a mineral's share swings between rock provinces (1 = up to double).
+const PROVINCE: f32 = 0.8;
+
 fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, wind: vec3<f32>) -> vec3<f32> {
     // Written with scalars, not arrays: a dynamically indexed array lands in
     // slow scratch memory on most GPUs, and per-layer branches then skip
@@ -476,22 +479,28 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     // Height blend: where a layer's pattern stands high it wins, so sand
     // fills the hollows between basalt lobes and salt crusts the low
     // ground, with crisp edges instead of a muddy cross-fade.
-    let sq = select(-10.0, fq + 0.25 * hq, fq > 0.05);
-    let sf = select(-10.0, ff + 0.25 * hf, ff > 0.05);
-    let sc = select(-10.0, fc + 0.25 * hc, fc > 0.05);
-    let sk = select(-10.0, fk + 0.25 * hk, fk > 0.05);
-    let sm = select(-10.0, fm + 0.25 * hm, fm > 0.05);
-    let se = select(-10.0, fe + 0.25 * he, fe > 0.05);
+    // Rock provinces: over a few hundred km, and again over tens of km,
+    // one of the minerals present comes out on top, so a mixed cell shows as
+    // patches of its rocks and not their average (owner, 2026-12-13).
+    let prov = (tnoise(up * 22.0 * GN_FREQ + seed + vec3<f32>(11.3)).x
+        + 0.6 * b_loc * tnoise(up * 170.0 * GN_FREQ + seed + vec3<f32>(5.9)).x) * GN_GAIN;
+    let turn = 6.2832 * 1.3 * prov;
+    let sq = select(-10.0, fq * (1.0 + PROVINCE * cos(turn)) + 0.25 * hq, fq > 0.05);
+    let sf = select(-10.0, ff * (1.0 + PROVINCE * cos(turn + 1.047)) + 0.25 * hf, ff > 0.05);
+    let sc = select(-10.0, fc * (1.0 + PROVINCE * cos(turn + 2.094)) + 0.25 * hc, fc > 0.05);
+    let sk = select(-10.0, fk * (1.0 + PROVINCE * cos(turn + 3.142)) + 0.25 * hk, fk > 0.05);
+    let sm = select(-10.0, fm * (1.0 + PROVINCE * cos(turn + 4.189)) + 0.25 * hm, fm > 0.05);
+    let se = select(-10.0, fe * (1.0 + PROVINCE * cos(turn + 5.236)) + 0.25 * he, fe > 0.05);
     let top = max(max(max(sq, sf), max(sc, sk)), max(sm, se));
     if (top < -5.0) {
         return vec3<f32>(1.0);
     }
-    let wq = max(sq - top + 0.3, 0.0);
-    let wf = max(sf - top + 0.3, 0.0);
-    let wc = max(sc - top + 0.3, 0.0);
-    let wk = max(sk - top + 0.3, 0.0);
-    let wm = max(sm - top + 0.3, 0.0);
-    let we = max(se - top + 0.3, 0.0);
+    let wq = max(sq - top + 0.2, 0.0);
+    let wf = max(sf - top + 0.2, 0.0);
+    let wc = max(sc - top + 0.2, 0.0);
+    let wk = max(sk - top + 0.2, 0.0);
+    let wm = max(sm - top + 0.2, 0.0);
+    let we = max(se - top + 0.2, 0.0);
     let wsum = wq + wf + wc + wk + wm + we;
     let blended = (wq * COL_QUARTZ * (1.0 + 0.12 * hq) + wf * COL_FELDSPAR * (1.0 + 0.15 * hf)
         + wc * COL_CLAY * (1.0 + 0.12 * hc) + wk * COL_CARBONATE * (1.0 + 0.15 * hk)
@@ -504,11 +513,13 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     // Clamp extremes (a black lobe in a pale cell) to a plausible range.
     var detail = clamp(blended / mean, vec3<f32>(0.35), vec3<f32>(1.7));
 
+    // Lighter and darker beds, whatever the minerals.
+    detail *= 1.0 + 0.22 * clamp(prov, -1.0, 1.0);
     // Iron tint in broad bands and patches: ochre to rust, zero-mean.
     let fe_ox = b.z * b.w;
     if (fe_ox > 0.02) {
         let n = tnoise(up * 12.0 * GN_FREQ + seed).x * GN_GAIN * 1.3;
-        detail *= mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.88, 0.72), clamp(fe_ox * 0.8 * n, -0.6, 0.6));
+        detail *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 0.85, 0.62), clamp(fe_ox * 1.8 * n, -0.8, 0.9));
     }
     // Organic carbon darkens along the clay's swells.
     detail *= 1.0 - 0.3 * c.x * hc;
@@ -817,7 +828,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // What the ground is made of, where it is bare (plants own
             // the colour where they cover it).
             let wind_s = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
-            let bare = 1.0 - 0.8 * clamp(in.life.x, 0.0, 1.0);
+            // Plants grow in patches: denser and sparser than the cell's
+            // cover over tens of km (soil shows through the thin places).
+            let cover = clamp(in.life.x, 0.0, 1.0);
+            let forest = clamp(in.life.y, 0.0, 1.0);
+            var thick = cover;
+            if (cover > 0.01) {
+                let seed = vec3<f32>(g.params.w + 21.7);
+                let patches = (tnoise(up * 60.0 * GN_FREQ + seed).x
+                    + 0.7 * band(500.0, footprint) * tnoise(up * 500.0 * GN_FREQ + seed).x) * GN_GAIN;
+                thick = clamp(cover * (1.0 + 1.6 * patches * band(60.0, footprint)), 0.0, 1.0);
+            }
+            let bare = 1.0 - 0.85 * thick;
             var ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
@@ -828,6 +850,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 looks = mix(looks, fbm_looks(q, footprint), wall);
             }
             base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
+            // What grows there, by wetness and wood: straw on dry ground,
+            // fresh green on wet, deep blue-green forest. Thin places turn
+            // toward soil.
+            let wet = smoothstep(0.15, 0.65, in.ground_c.z);
+            let herbs = mix(vec3<f32>(1.30, 1.08, 0.62), vec3<f32>(0.80, 1.18, 0.62), wet);
+            let plant = mix(herbs, vec3<f32>(0.52, 0.74, 0.55), forest);
+            base *= mix(vec3<f32>(1.0), plant, thick * g.params.z);
+            base *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 1.0, 0.75), max(cover - thick, 0.0) * g.params.z);
             let mottle = looks.y;
             base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * (1.0 + 0.5 * close_up(footprint)) * mottle;
             let canopy = in.life.y * in.life.x;
