@@ -44,18 +44,18 @@ fn carves_a_canyon() {
 #[test]
 fn cut_from_a_world() {
     use sim::{Params, World};
-    let mut w = World::new(4, 2, Params::default());
+    let mut w = World::new(5, 2, Params::default());
     for _ in 0..5 {
         w.step(1.0e5);
     }
     // The land cell carrying the most water: a big river crosses it.
     let sea = w.params.sea_level_m;
-    let c = (0..w.mesh.len())
-        .filter(|&i| w.elevation[i] > sea + 50.0)
+    let c = (0..w.space.len())
+        .filter(|&i| w.elevation()[i] > sea + 50.0)
         .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
         .expect("land");
     let make = || {
-        let mut p = Patch::from_world(&w, w.mesh.pos[c], 64, 400.0, 7, PatchParams::default());
+        let mut p = Patch::from_world(&w, w.space.sample_pos(c), 64, 400.0, 7, PatchParams::default());
         for _ in 0..50 {
             p.step(DT);
         }
@@ -363,16 +363,16 @@ fn coarse_to_fine_512_spin_up_is_deterministic_and_continuous() {
     use sim::patch::upsample_bilinear;
     use sim::{Params, World};
 
-    let mut w = World::new(4, 2, Params::default());
+    let mut w = World::new(5, 2, Params::default());
     for _ in 0..5 {
         w.step(1.0e5);
     }
     let sea = w.params.sea_level_m;
-    let c = (0..w.mesh.len())
-        .filter(|&i| w.elevation[i] > sea + 50.0)
+    let c = (0..w.space.len())
+        .filter(|&i| w.elevation()[i] > sea + 50.0)
         .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
         .expect("land");
-    let center = w.mesh.pos[c];
+    let center = w.space.sample_pos(c);
 
     let run_once = || {
         let t0 = Instant::now();

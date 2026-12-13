@@ -18,3 +18,6 @@ toml = "1.2.3"
 # Dev builds read data files from a worktree (sim_core::data). Switched on
 # by the app's `dev` feature.
 dev-data = ["sim-core/dev-data"]
+
+[dev-dependencies]
+postcard = { version = "1.2.0", features = ["use-std"] }

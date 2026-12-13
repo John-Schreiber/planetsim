@@ -100,9 +100,9 @@ pub(crate) fn code_of(above_m: f64) -> f64 {
 /// fragment shader takes the slope per pixel instead, which jumps at the
 /// cells' triangle edges; close up that drew dotted lines of islands.)
 /// `above`: the cells' heights above sea, m.
-pub(crate) fn cell_noise_amp(topology: &sim::mesh::Mesh, above: &[f32]) -> Vec<f32> {
+pub(crate) fn cell_noise_amp(topology: &sim_space::Space, above: &[f32]) -> Vec<f32> {
     let codes: Vec<f32> = above.iter().map(|&a| code_of(a as f64) as f32).collect();
-    let cell = topology.mean_spacing();
+    let cell = sim::grid::mean_spacing(topology);
     crate::sim_bridge::prep::land_gradient(topology, &codes)
         .into_iter()
         .map(|g| ((g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt() as f64 * cell * NOISE_PER_SLOPE).clamp(NOISE_AMP_MIN, NOISE_AMP_MAX) as f32)

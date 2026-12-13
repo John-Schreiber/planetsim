@@ -151,12 +151,12 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
             let _detail = add_near_detail(w, &f, &mut patch);
             patch.reset_sea();
             let half = 0.5 * (start_n - 1) as f64 * start_dx / w.params.radius_m;
-            let sea_level_m = if f.elevation.len() == w.elevation.len() {
+            let sea_level_m = if f.elevation.len() == w.elevation().len() {
                 f.sea_level as f64
             } else {
                 w.params.sea_level_m
             };
-            let cell = w.mesh.nearest_fast(c) as usize;
+            let cell = w.space.locate(c);
             let (temp, rain) = (w.climate.temperature_c[cell], w.climate.precip_m_yr[cell]);
             let weathering = sim::noise::smoothstep(0.0, 28.0, temp) * sim::noise::smoothstep(0.2, 2.5, rain);
             Some(Request { patch, center: c, weathering, half, sea_level_m, refine_to_n })
@@ -175,19 +175,19 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
 fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
     use rayon::prelude::*;
     let center = focus.at;
-    let topology = &w.mesh;
-    let (elevation, sea) = if focus.elevation.len() == w.elevation.len() {
+    let topology = &w.space;
+    let (elevation, sea) = if focus.elevation.len() == w.elevation().len() {
         (focus.elevation.clone(), focus.sea_level as f64)
     } else {
-        (w.elevation.iter().map(|&e| e as f32).collect(), w.params.sea_level_m)
+        (w.elevation().iter().map(|&e| e as f32).collect(), w.params.sea_level_m)
     };
     let above_cells: Vec<f32> = elevation.iter().map(|&e| e - sea as f32).collect();
     let rough = sim::detail::cell_roughness(topology, &above_cells);
     let amps = crate::render::shore::cell_noise_amp(topology, &above_cells);
     let recipes: Vec<[f32; 4]> = sim::ground::ground_cells(w).iter().map(|g| sim::ground::ground_words(g)[3]).collect();
-    let cell = topology.mean_spacing();
+    let cell = sim::grid::mean_spacing(topology);
     let radius = w.params.radius_m;
-    let (east, north) = sim::mesh::tangent_frame(center);
+    let (east, north) = sim::geom::tangent_frame(center);
     let n = p.g.n;
     // Symmetric around `center` so cell 0 maps to uv=0 and cell n-1 to uv=1.
     let half = 0.5 * (n - 1) as f64 * p.g.dx;
@@ -198,7 +198,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
         .into_par_iter()
         .map(|i| {
             let (x, y) = ((i % n) as f64 * p.g.dx - half, (i / n) as f64 * p.g.dx - half);
-            let d = sim::mesh::normalize([0, 1, 2].map(|k| center[k] + (x * east[k] + y * north[k]) / radius));
+            let d = sim::geom::normalize([0, 1, 2].map(|k| center[k] + (x * east[k] + y * north[k]) / radius));
             let (tri, wts) = locate_cell(topology, d);
             let r = tri.iter().zip(wts).map(|(&c, w)| rough[c as usize] * w).sum::<f32>();
             let above = tri.map(|c| elevation[c as usize] as f64 - sea);
@@ -226,7 +226,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
         })
         .unzip();
     if crate::util::config::AppConfig::get().is_demo() {
-        let c = topology.nearest_fast(center) as usize;
+        let c = topology.locate(center);
         let (lo, hi) = detail.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         let sea_share = start.iter().filter(|&&(f, s)| !crate::render::shore::is_land(f, s)).count() as f64 / start.len().max(1) as f64;
         eprintln!(
@@ -239,7 +239,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
         eprintln!(
             "demo: cut at cell {c}: shown {:.0} m, live world {:.0} m (at {:.2} Myr)",
             elevation[c] as f64 - sea,
-            w.elevation[c] - w.params.sea_level_m,
+            w.elevation()[c] - w.params.sea_level_m,
             w.time_yr / 1e6
         );
     }
@@ -247,14 +247,21 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
     detail
 }
 
-/// Locate the simulation triangle containing `d` (simulation axes) and its
-/// barycentric weights, falling back to the nearest cell on degenerate edges.
-fn locate_cell(topology: &sim::mesh::Mesh, d: [f64; 3]) -> ([u32; 3], [f32; 3]) {
-    let hint = topology.hint(d);
-    match topology.locate(d, hint) {
-        (_, Some((tri, w))) => (tri, w.map(|x| x as f32)),
-        (c, None) => ([c, c, c], [1.0, 0.0, 0.0]),
+/// The three heaviest leaves of the space's kernel at `d` (simulation
+/// axes) and their weights, renormalised (as `Topology::locate3`, without
+/// its precomputed candidate lists, which a one-off cut doesn't need).
+fn locate_cell(space: &sim_space::Space, d: [f64; 3]) -> ([u32; 3], [f32; 3]) {
+    let mut w = space.sample_weights(d);
+    w.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    w.truncate(3);
+    let total: f64 = w.iter().map(|x| x.1).sum::<f64>().max(1e-300);
+    let c = w.first().map_or(space.locate(d), |x| x.0) as u32;
+    let (mut tri, mut wt) = ([c; 3], [1.0f32, 0.0, 0.0]);
+    for (k, &(j, wj)) in w.iter().enumerate() {
+        tri[k] = j as u32;
+        wt[k] = (wj / total) as f32;
     }
+    (tri, wt)
 }
 
 /// The shortest wavelength of the patch's starting detail, radians: two cells.
@@ -393,7 +400,7 @@ fn run_thread() {
 
 /// Angle between two directions, radians.
 fn angle(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let (a, b) = (sim::mesh::normalize(a), sim::mesh::normalize(b));
+    let (a, b) = (sim::geom::normalize(a), sim::geom::normalize(b));
     (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0).acos()
 }
 
@@ -849,14 +856,14 @@ mod tests {
     #[allow(clippy::too_many_arguments)]
     fn live_surface(w: &sim::World, center: [f64; 3], n: usize, dx: f64, i: usize, detail: f64, delta: f64) -> (f64, f64) {
         let sea = w.params.sea_level_m as f32;
-        let above: Vec<f32> = w.elevation.iter().map(|&e| e as f32 - sea).collect();
-        let amps = crate::render::shore::cell_noise_amp(&w.mesh, &above);
+        let above: Vec<f32> = w.elevation().iter().map(|&e| e as f32 - sea).collect();
+        let amps = crate::render::shore::cell_noise_amp(&w.space, &above);
         let radius = w.params.radius_m;
-        let (east, north) = sim::mesh::tangent_frame(center);
+        let (east, north) = sim::geom::tangent_frame(center);
         let half = 0.5 * (n - 1) as f64 * dx;
         let (x, y) = ((i % n) as f64 * dx - half, (i / n) as f64 * dx - half);
-        let d = sim::mesh::normalize([0, 1, 2].map(|k| center[k] + (x * east[k] + y * north[k]) / radius));
-        let (tri, wts) = locate_cell(&w.mesh, d);
+        let d = sim::geom::normalize([0, 1, 2].map(|k| center[k] + (x * east[k] + y * north[k]) / radius));
+        let (tri, wts) = locate_cell(&w.space, d);
         let coast = crate::render::shore::vertex_noise(crate::to_bevy(d).normalize(), 0.5 * dx / radius) as f64;
         crate::render::shore::surface(tri.map(|c| above[c as usize] as f64), tri.map(|c| amps[c as usize]), wts, coast, detail, delta)
     }
@@ -867,16 +874,16 @@ mod tests {
     /// coast, and `relief_map` carries `delta = mesh_h - seed`.
     #[test]
     fn patch_sea_follows_the_live_sea_level() {
-        let mut w = sim::World::new(4, 3, sim::Params::default());
+        let mut w = sim::World::new(5, 3, sim::Params::default());
         for _ in 0..10 {
             w.step(1e5);
         }
         let sea = w.params.sea_level_m;
-        let c = (0..w.mesh.len())
-            .find(|&i| w.elevation[i] > sea && w.mesh.neighbors(i).iter().any(|&j| w.elevation[j as usize] < sea))
+        let c = (0..w.space.len())
+            .find(|&i| w.elevation()[i] > sea && w.space.adjacent(i).any(|j| w.elevation()[j] < sea))
             .expect("a shore");
-        let at = w.mesh.pos[c];
-        let focus = Focus { at, elevation: w.elevation.iter().map(|&e| e as f32).collect(), sea_level: sea as f32 };
+        let at = w.space.sample_pos(c);
+        let focus = Focus { at, elevation: w.elevation().iter().map(|&e| e as f32).collect(), sea_level: sea as f32 };
         let (n, dx) = (48, 4000.0);
         let mut patch = Patch::from_world(&w, at, n, dx, w.seed, PatchParams::default());
         let detail = add_near_detail(&w, &focus, &mut patch);

@@ -4,7 +4,7 @@
 use super::Evolution;
 use super::types::{Energy, Event, EventKind, EvolutionParams, Habitat};
 use crate::dmath::DetMath;
-use crate::mesh::{V3, dot};
+use crate::geom::{V3, dot};
 
 impl Evolution {
     /// Regions whose centres lie within `radius` (radians) of `center`, with
@@ -14,17 +14,20 @@ impl Evolution {
     pub(super) fn regions_near(&self, center: V3, radius: f64) -> Vec<(usize, f64)> {
         let nearest = self.region_of(center);
         let cos_r = radius.min(std::f64::consts::PI).cos_d();
-        let mut out: Vec<(usize, f64)> = (0..self.mesh.len())
+        let mut out: Vec<(usize, f64)> = (0..self.space.len())
             .filter_map(|r| {
-                let c = dot(self.mesh.pos[r], center);
+                let c = dot(self.space.sample_pos(r), center);
                 (c > cos_r).then(|| {
                     let x = c.clamp(-1.0, 1.0).acos_d() / radius.max(1e-9);
                     (r, 0.5 * (1.0 + (std::f64::consts::PI * x).cos_d()))
                 })
             })
             .collect();
-        if !out.iter().any(|&(r, _)| r == nearest) {
-            out.push((nearest, 1.0));
+        // The region holding the centre takes the full effect, also when
+        // its sample sits near the rim of the disc.
+        match out.iter_mut().find(|e| e.0 == nearest) {
+            Some(e) => e.1 = 1.0,
+            None => out.push((nearest, 1.0)),
         }
         out
     }
@@ -118,7 +121,7 @@ impl Evolution {
 
     /// The lineage with the most biomass in each region, if any.
     pub fn dominant(&self) -> Vec<Option<usize>> {
-        (0..self.mesh.len())
+        (0..self.space.len())
             .map(|r| {
                 let mut best: Option<(usize, f32)> = None;
                 for (li, l) in self.lineages.iter().enumerate() {
@@ -133,7 +136,7 @@ impl Evolution {
 
     /// Total density per region.
     pub fn density(&self) -> Vec<f64> {
-        let mut d = vec![0.0; self.mesh.len()];
+        let mut d = vec![0.0; self.space.len()];
         for l in &self.lineages {
             for (x, &y) in d.iter_mut().zip(&l.pop) {
                 *x += y as f64;

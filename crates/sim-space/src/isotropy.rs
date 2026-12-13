@@ -12,7 +12,7 @@
 //! `tests/isotropy.rs` and `cargo ex`-style by the `isotropy` example.
 
 use sim_core::dmath::DetMath;
-use sim_core::mesh::dot;
+use sim_core::geom::dot;
 
 use crate::config::SpaceConfig;
 use crate::cube::{self, FACES};

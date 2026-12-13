@@ -170,7 +170,7 @@ mod tests {
     use super::*;
     use crate::config::SpaceConfig;
     use crate::cube;
-    use sim_core::mesh::{length, sub};
+    use sim_core::geom::{length, sub};
     use sim_core::rng::Rng;
 
     fn adaptive() -> Space {

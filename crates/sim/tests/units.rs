@@ -50,7 +50,7 @@ fn scenario_with_units_loads_to_fixed_bits() {
         ("planet.co2", "0.4 mbar", 0x4079000000000000), // 400.0
         ("planet.n2", "780 mbar", 0x3fe8f5c28f5c28f6), // 0.78
         ("interior.delamination_rate", "5e-8 1/yr", 0x3fa999999999999a), // 0.05 (one ulp under with Julian years)
-        ("numerics.tectonic_step", "1 Myr", 0x412e848000000000), // 1e6
+        ("numerics.step_yr", "0.1 Myr", 0x40f86a0000000000), // 1e5
         ("atmosphere.ice_temperature", "263.15 K", 0xc024000000000000), // -10.0
         ("planet.rotation", "1 d", 0x4038000000000000), // 24.0
         ("planet.radius", "6371 km", 0x41584dae00000000), // 6.371e6

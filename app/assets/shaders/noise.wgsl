@@ -224,7 +224,7 @@ fn disp_recipe(p: vec3<f32>, base: f32, v_spacing: f32, ridge: f32, rock: f32, a
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(max(age, 0.0));
     for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let fade = band(freq, v_spacing);
         if (fade <= 0.0) {

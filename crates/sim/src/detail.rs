@@ -470,7 +470,7 @@ pub fn fbm_recipe(p: V3, base: f32, footprint: f32, ridge: f32, rock: f32, age: 
     let mut freq = base;
     let mut m = IDENTITY;
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.max(0.0).sqrt();
     for i in 0..FBM_OCTAVES {
         let fade = band(freq, footprint);
         if fade <= 0.0 {
@@ -510,7 +510,7 @@ pub struct DispSample {
 /// Per-cell sub-cell roughness (metres, zero at sea): relief between
 /// neighbouring cells plus height-driven mountain relief, faded in over
 /// `ROUGH_FADE_M` above sea level so rising cells gain detail smoothly.
-pub fn cell_roughness(topology: &crate::mesh::Mesh, above_m: &[f32]) -> Vec<f32> {
+pub fn cell_roughness(topology: &sim_space::Space, above_m: &[f32]) -> Vec<f32> {
     (0..topology.len())
         .map(|i| {
             let a = above_m.get(i).copied().unwrap_or(0.0);
@@ -519,11 +519,11 @@ pub fn cell_roughness(topology: &crate::mesh::Mesh, above_m: &[f32]) -> Vec<f32>
             }
             let t = (a / ROUGH_FADE_M).clamp(0.0, 1.0);
             let fade = t * t * (3.0 - 2.0 * t);
-            let nb = topology.neighbors(i);
+            let nb = topology.neighbours(i);
             let ms: f64 = nb
                 .iter()
-                .map(|&j| {
-                    let d = (above_m.get(j as usize).copied().unwrap_or(a).max(0.0) - a) as f64;
+                .map(|n| {
+                    let d = (above_m.get(n.leaf as usize).copied().unwrap_or(a).max(0.0) - a) as f64;
                     d * d
                 })
                 .sum::<f64>()
@@ -549,7 +549,7 @@ pub fn disp_recipe(p: V3, base: f32, v_spacing: f32, ridge: f32, rock: f32, age:
     let mut freq = base;
     let mut m = IDENTITY;
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.max(0.0).sqrt();
     for i in 0..FBM_OCTAVES {
         let fade = band(freq, v_spacing);
         if fade <= 0.0 {
@@ -599,7 +599,7 @@ pub fn fbm_recipe_split(
     let mut freq = base;
     let mut m = IDENTITY;
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.max(0.0).sqrt();
     for i in 0..FBM_OCTAVES {
         let w_total = band(freq, footprint);
         if w_total <= 0.0 {

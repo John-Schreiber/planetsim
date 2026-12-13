@@ -99,7 +99,7 @@ min = 1.0
 max = 6.0
 default = 4.0
 category = "Life"
-doc = "Ecoregion icosphere level (4 = 2562 regions; at creation)."
+doc = "Cube level of the life regions (4 = 1,536 regions, ~580 km; at creation)."
 
 [[knob]]
 key = "life.max_lineages"
@@ -482,6 +482,26 @@ category = "Life"
 doc = "Rain at which wildfires are a fifth as common as in dry country."
 
 [[knob]]
+key = "life.fire_return"
+field = "evolution.fire_return_yr"
+units = "yr"
+min = 0.1
+max = 1000.0
+default = 2.0
+category = "Life"
+doc = "Fire return interval of the most fire-prone ground (wildfire activity 1): Earth's most burnt savannas burn every 1–3 years. A leaf at activity a burns every fire_return / a years (core:fire_regime)."
+
+[[knob]]
+key = "life.fire_return_max"
+field = "evolution.fire_return_max_yr"
+units = "yr"
+min = 1.0
+max = 1e9
+default = 1e4
+category = "Life"
+doc = "Longest fire return interval core:fire_regime reports (ground that practically never burns: ice, sea, wet forest)."
+
+[[knob]]
 key = "life.mat_yield"
 field = "evolution.mat_yield"
 units = "×"
@@ -660,6 +680,16 @@ max = 100.0
 default = 4.0
 category = "Life"
 doc = "Land cover per unit of producer density."
+
+[[knob]]
+key = "life.cover_land_floor"
+field = "evolution.cover_land_floor"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.05
+category = "Life"
+doc = "Smallest land share a life region's cover is spread over (cover = 1 − exp(−life.cover · density / max(land, floor)))."
 
 [[knob]]
 key = "life.pigment_albedo"

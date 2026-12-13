@@ -65,6 +65,16 @@ seeds = [
     390.5166050459492,
 ]
 
+[stat."end.climate.glacier_fraction"]
+value = 0.0
+tol = 0.0
+kind = "record"
+seeds = [
+    0.0,
+    0.0,
+    0.0,
+]
+
 [stat."end.climate.ice_fraction"]
 value = 0.047750120882462326
 tol = 0.06711153366548517
@@ -473,6 +483,16 @@ seeds = [
     280.11745324814694,
     280.11745324814694,
     280.11745324814694,
+]
+
+[stat."start.climate.glacier_fraction"]
+value = 0.0
+tol = 0.0
+kind = "record"
+seeds = [
+    0.0,
+    0.0,
+    0.0,
 ]
 
 [stat."start.climate.ice_fraction"]

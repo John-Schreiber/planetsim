@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn describe_place_populates_luau_spec_and_falls_back_cleanly() {
-        let sim_world = sim::World::new(3, 1, sim::Params::default());
+        let sim_world = sim::World::new(4, 1, sim::Params::default());
         let pos = [1.0, 0.0, 0.0];
         let fallback = describe_place(&sim_world, pos);
         assert_eq!(fallback.spec, None);

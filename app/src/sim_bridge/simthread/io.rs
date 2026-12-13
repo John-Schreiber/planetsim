@@ -36,7 +36,18 @@ pub(super) fn fresh_world(level: u32, seed: u32, mut params: Params) -> World {
 /// Build the starting planet, or explain why not. Also says whether the
 /// world is new (it then needs its own traits and bodies, `new_life`) or
 /// restored exactly (a save, or a scenario's snapshot).
+///
+/// The knob `numerics.leaf_level` is set to the opened world's level, so
+/// the knob panel shows the level in play and Restart and New seed build
+/// at the knob's level (the same one unless it was changed in the panel).
 pub(super) fn open(start: &Start) -> Result<(World, String, bool), String> {
+    open_world(start).map(|(mut world, note, fresh)| {
+        world.params.leaf_level = world.space.finest_level() as u32;
+        (world, note, fresh)
+    })
+}
+
+fn open_world(start: &Start) -> Result<(World, String, bool), String> {
     use sim::scenario::Opened;
     match start {
         Start::Generate(level, seed) => {
@@ -54,9 +65,12 @@ pub(super) fn open(start: &Start) -> Result<(World, String, bool), String> {
             let scenario = sim::scenario::Scenario::read(dir).map_err(|e| format!("scenario: {e}"))?;
             let name = scenario.manifest.name.clone();
             let (world, how) = scenario.open().map_err(|e| format!("scenario {name}: {e}"))?;
-            let mut note = format!("opened scenario \"{name}\" (level {})", world.mesh.level);
+            let mut note = format!("opened scenario \"{name}\" (level {})", world.space.finest_level() as u32);
             let report = match how {
-                Opened::Exact => return Ok((world, note + ", exactly as saved", false)),
+                Opened::Exact => {
+                    let snap = scenario.manifest.snapshot.as_ref().map(|f| dir.join(f));
+                    return Ok((world, note + ", exactly as saved" + &data_note(snap.as_deref()), false));
+                }
                 Opened::Built(r) => r,
                 Opened::Rebuilt(why, r) => {
                     note += &format!("\nits snapshot can't be read ({why}): built from its maps, with new life");
@@ -70,10 +84,20 @@ pub(super) fn open(start: &Start) -> Result<(World, String, bool), String> {
         }
         Start::Load(path) => {
             let world = World::load(path).map_err(|e| format!("load {}: {e}", path.display()))?;
-            let note = format!("loaded {} ({:.1} Myr, level {})", path.display(), world.time_yr / 1e6, world.mesh.level);
+            let note = format!("loaded {} ({:.1} Myr, level {})", path.display(), world.time_yr / 1e6, world.space.finest_level() as u32)
+                + &data_note(Some(path));
             Ok((world, note, false))
         }
     }
+}
+
+/// Where the data and mods differ from the ones a snapshot was saved with
+/// (its header), as lines to add to the open notice; empty if they agree.
+fn data_note(snapshot: Option<&Path>) -> String {
+    let Some(info) = snapshot.and_then(|p| sim::snapshot::peek(p).ok()) else {
+        return String::new();
+    };
+    info.data_differences().iter().map(|d| format!("\n{d}: it runs on, but won't replay as saved")).collect()
 }
 
 /// Save `world` to `saves/quick.psnap` (`named = false`) or a timestamped snapshot.

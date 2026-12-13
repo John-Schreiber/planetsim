@@ -116,6 +116,7 @@ struct VertexOutput {
     @location(11) ground_c: vec4<f32>,
     @location(12) ground_d: vec4<f32>,
     @location(13) fire: f32,
+    @location(14) coast_fd: vec2<f32>,
 };
 "
     .to_string()

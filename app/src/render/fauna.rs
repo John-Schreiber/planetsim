@@ -111,7 +111,7 @@ impl Fauna {
 
     /// A random unit vector in the tangent plane at `p`.
     fn tangent(&mut self, p: [f64; 3]) -> [f64; 3] {
-        let (e, n) = sim::mesh::tangent_frame(p);
+        let (e, n) = sim::geom::tangent_frame(p);
         let a = self.random() * std::f64::consts::TAU;
         [0, 1, 2].map(|d| e[d] * a.cos() + n[d] * a.sin())
     }
@@ -128,7 +128,7 @@ impl Fauna {
         let spot = self.spots[self.near[r] as usize];
         let off = self.tangent(spot.dir);
         let reach = spacing * 0.6 * self.random().sqrt();
-        let centre = sim::mesh::normalize([0, 1, 2].map(|d| spot.dir[d] + off[d] * reach));
+        let centre = sim::geom::normalize([0, 1, 2].map(|d| spot.dir[d] + off[d] * reach));
         let cell = globe.topology.nearest_fast(centre);
         let land = globe.elevation.get(cell as usize).is_some_and(|&e| e > globe.sea_level);
         let (density, colour, kind) = if land {
@@ -146,7 +146,7 @@ impl Fauna {
         for _ in 0..size {
             let o = self.tangent(centre);
             let spread = spacing * 0.04 * self.random();
-            let pos = sim::mesh::normalize([0, 1, 2].map(|d| centre[d] + o[d] * spread));
+            let pos = sim::geom::normalize([0, 1, 2].map(|d| centre[d] + o[d] * spread));
             let life = life * (0.8 + 0.4 * self.random() as f32);
             let size = 0.75 + 0.5 * density.min(1.0);
             self.specks.push(Speck { pos, heading, kind, colour, cell, age: 0.0, life, size });
@@ -279,7 +279,7 @@ pub(crate) fn update_fauna(
             Kind::Shoal => SWIM,
         };
         let step = speed * dt as f64;
-        let next = sim::mesh::normalize([0, 1, 2].map(|d| s.pos[d] + s.heading[d] * step));
+        let next = sim::geom::normalize([0, 1, 2].map(|d| s.pos[d] + s.heading[d] * step));
         let cell = topo.nearest(next, s.cell);
         let land = globe.elevation[cell as usize] > globe.sea_level;
         // Herds keep to land and shoals to the sea: turn back at the shore.
@@ -292,7 +292,7 @@ pub(crate) fn update_fauna(
         // Keep the heading in the tangent plane as the speck moves.
         let up = s.pos;
         let along = s.heading[0] * up[0] + s.heading[1] * up[1] + s.heading[2] * up[2];
-        s.heading = sim::mesh::normalize([0, 1, 2].map(|d| s.heading[d] - along * up[d]));
+        s.heading = sim::geom::normalize([0, 1, 2].map(|d| s.heading[d] - along * up[d]));
         true
     });
     // One camera-facing quad per speck, turned to its heading on screen.

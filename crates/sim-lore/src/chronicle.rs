@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn export_is_balanced_json() {
-        let mut w = World::new(4, 2, Params::default());
+        let mut w = World::new(5, 2, Params::default());
         for _ in 0..20 {
             w.step(1e5);
         }

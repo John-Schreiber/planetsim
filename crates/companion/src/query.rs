@@ -249,7 +249,7 @@ pub fn build_state_dto(world: &World, meta: &SimMeta) -> StateDto {
         era: era.name,
         era_etymology: era.etymology,
         seed: world.seed,
-        level: world.mesh.level,
+        level: world.level(),
         mean_temp_c: stats.global_mean_temp_c,
         co2_ppm: world.params.climate.co2_ppm(),
         co2_ubar: world.params.climate.co2_ubar.get(),
@@ -977,7 +977,7 @@ fn peak_lineage_dir(world: &World, lineage_id: u32) -> Option<[f64; 3]> {
         .iter()
         .enumerate()
         .max_by(|a, b| a.1.total_cmp(b.1))?;
-    world.life.mesh.pos.get(region).copied()
+    (region < world.life.space.len()).then(|| world.life.space.sample_pos(region))
 }
 
 fn run_command(world: &World, meta: &SimMeta, req: CommandReq) -> (CompanionReply, CompanionEffect) {

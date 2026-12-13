@@ -42,9 +42,21 @@ pub enum AppSet {
     PostUi,
 }
 
-/// Vertical exaggeration of relief on the globe (adjustable with - and =).
-#[derive(Resource)]
-pub(crate) struct Exaggeration(pub(crate) f32);
+/// Vertical exaggeration of relief, the same at every camera height
+/// (adjustable with - and =; `app/assets/relief.toml`).
+#[derive(Resource, Clone, Copy, Debug)]
+pub(crate) struct Exaggeration {
+    pub(crate) scale: f32,
+    /// How much more slopes shade under an overhead sun (globe.wgsl).
+    pub(crate) overhead_contrast: f32,
+}
+
+impl Default for Exaggeration {
+    fn default() -> Self {
+        let c = input::camera::relief_config();
+        Exaggeration { scale: c.default, overhead_contrast: c.overhead_slope_contrast }
+    }
+}
 
 #[derive(Component)]
 pub(crate) struct Sun;
@@ -59,8 +71,9 @@ Usage: app [LEVEL] [SEED]   the default generated scenario at this level and see
        app --load FILE         continue a .psnap save (e.g. saves/quick.psnap)
        app --companion [PORT]  start local web companion (default 127.0.0.1:7373)
 
-  LEVEL  mesh subdivision level (default 6, about 41k cells). Each step
-         quadruples the cell count and roughly quadruples the cost.
+  LEVEL  cube-sphere leaf level (default: the knob numerics.leaf_level,
+         7 = 98k leaves; 6 = 25k). Each step quadruples the leaf count and
+         roughly quadruples the cost.
   SEED   world seed (default 1). Same level and seed give the same planet,
          on any platform.
 
@@ -141,7 +154,7 @@ fn parse_args() -> (Start, u32, Option<u16>) {
     let number = |i: usize, name: &str, default: u32| -> u32 {
         args.get(i).map_or(default, |s| s.parse().unwrap_or_else(|_| fail(format!("{name} must be a whole number, got {s:?}"))))
     };
-    let level = number(0, "LEVEL", 6);
+    let level = number(0, "LEVEL", sim::Params::default().leaf_level);
     if !(1..=9).contains(&level) {
         fail(format!("LEVEL must be 1 to 9, got {level}"));
     }

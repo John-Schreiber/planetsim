@@ -18,7 +18,7 @@ fn main() {
     }
     let start = std::time::Instant::now();
     let mut world = World::new(level, seed, params);
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
     let steps = (myr * 1e6 / dt) as usize;
     let report_every = (steps / 20).max(1);
     println!(
@@ -68,7 +68,7 @@ fn main() {
     let ct = world.climate_grid.climate.timings;
     let names = ["energy", "terrain", "circulation", "gyres", "ocean", "moisture", "veg+dust"];
     let total: f64 = ct.iter().map(|d| d.as_secs_f64()).sum();
-    print!("climate (coarse mesh) share:");
+    print!("climate (coarse space) share:");
     for (n, d) in names.iter().zip(ct) {
         print!("  {n} {:.0}%", 100.0 * d.as_secs_f64() / total.max(1e-12));
     }

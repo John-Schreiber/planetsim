@@ -11,10 +11,11 @@ use bevy::mesh::{MeshVertexAttribute, VertexFormat};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 
-use crate::input::camera::{DayNight, Orbit, shown_exaggeration};
+use crate::input::camera::DayNight;
 use crate::render::effects::{AtmosphereShell, GlobeMaterial};
 use crate::render::flow::FlowField;
 use crate::render::refine;
+use crate::render::topology::Topology;
 use crate::sim_bridge::prep::PrepLink;
 use crate::{Exaggeration, Sun, ui};
 
@@ -35,9 +36,7 @@ pub(crate) struct Globe {
     pub(crate) terrain_colors: Vec<[f32; 3]>,
     /// Relief exaggeration currently shown.
     pub(crate) shown_exaggeration: f32,
-    /// Sub-cell detail's share of `shown_exaggeration` (`camera::detail_share`).
-    pub(crate) detail_share: f32,
-    pub(crate) topology: sim::mesh::Mesh,
+    pub(crate) topology: crate::render::topology::Topology,
     /// The finer render mesh over `topology`.
     pub(crate) refined: Arc<refine::Refined>,
     /// Per-cell keyframes on the GPU, and how to blend them this frame.
@@ -72,11 +71,7 @@ impl Globe {
         }
         let up = bevy_dir.normalize_or(Vec3::Y);
         let sim_d = crate::util::math::to_sim(up);
-        let hint = self.topology.hint(sim_d);
-        let (tri, w) = match self.topology.locate(sim_d, hint) {
-            (_, Some((tri, w))) => (tri, w.map(|x| x as f32)),
-            (c, None) => ([c, c, c], [1.0, 0.0, 0.0]),
-        };
+        let (tri, w) = self.topology.locate3(sim_d);
         let above = tri.map(|c| (self.elevation[c as usize] - self.sea_level) as f64);
         let floored: f64 = (0..3).map(|k| w[k] as f64 * above[k].max(0.0)).sum();
         let code: f64 = (0..3).map(|k| w[k] as f64 * crate::render::shore::code_of(above[k])).sum();
@@ -110,7 +105,6 @@ impl Globe {
         };
         let s = crate::render::shore::coast_height(code, amp, c_noise);
         let on = crate::render::shore::gate(s);
-        let fine = if self.detail_share > 0.0 { self.detail_share as f64 } else { 1.0 };
         let disp_m = if on > 0.0 && rough > 0.0 && v_spacing > 0.0 {
             let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
             let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
@@ -120,7 +114,7 @@ impl Globe {
             0.0
         };
         let patch_delta = crate::render::patchview::delta_m_at(up, self.radius_m as f64);
-        let f_h = crate::render::shore::base(floored, s) + (disp_m * on + patch_delta) * fine;
+        let f_h = crate::render::shore::base(floored, s) + (disp_m * on + patch_delta);
         crate::render::shore::draw_height(f_h, s).max(0.0) as f32
     }
 
@@ -159,13 +153,14 @@ pub(crate) const ATTRIBUTE_LON_SHIFT: MeshVertexAttribute =
 #[derive(Component)]
 pub(crate) struct LegacyGlobeMesh;
 
-/// The simulation mesh at `level`, its render refinement, and its cube-map
-/// cell lookup for CDLOD globe tiles.
+/// The world's space at `level` with sample seed `seed`, its render
+/// refinement, and its cube-map cell lookup for CDLOD globe tiles.
 pub(crate) fn render_mesh_for(
     level: u32,
-) -> (sim::mesh::Mesh, Arc<refine::Refined>, Arc<crate::render::tiles::CellLookup>) {
-    let topology = sim::mesh::Mesh::icosphere(level);
-    let refined = Arc::new(refine::refine(&topology, refine::factor_for(topology.len(), RENDER_VERTEX_BUDGET)));
+    seed: u64,
+) -> (Topology, Arc<refine::Refined>, Arc<crate::render::tiles::CellLookup>) {
+    let topology = Topology::new(level, seed);
+    let refined = Arc::new(refine::refine(&topology, RENDER_VERTEX_BUDGET));
     let lookup = Arc::new(crate::render::tiles::bake_lookup(&topology));
     (topology, refined, lookup)
 }
@@ -241,13 +236,11 @@ pub(crate) const RENDER_VERTEX_BUDGET: usize = 1_500_000;
 pub(crate) fn reshape_globe(
     mut globe: ResMut<Globe>,
     exaggeration: Res<Exaggeration>,
-    orbit: Res<Orbit>,
     prep: Res<PrepLinkRes>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut telemetry: ResMut<crate::dev::telemetry::Telemetry>,
 ) {
-    globe.shown_exaggeration = shown_exaggeration(exaggeration.0, &orbit);
-    globe.detail_share = crate::input::camera::detail_share(globe.shown_exaggeration, &orbit);
+    globe.shown_exaggeration = exaggeration.scale;
     let Ok(mut slot) = prep.0.shown.try_lock() else { return };
     let Some(up) = slot.take() else { return };
     drop(slot);
@@ -329,7 +322,7 @@ pub(crate) fn apply_frame(
 /// The simulation mesh and its render refinement, built at startup (the prep
 /// thread needs them too) and moved into [`Globe`] in [`setup`].
 #[derive(Resource)]
-pub(crate) struct RenderMesh(pub(crate) Option<(sim::mesh::Mesh, Arc<refine::Refined>)>);
+pub(crate) struct RenderMesh(pub(crate) Option<(Topology, Arc<refine::Refined>)>);
 
 pub(crate) fn setup(
     mut commands: Commands,
@@ -379,7 +372,6 @@ pub(crate) fn setup(
         recipe: Vec::new(),
         terrain_colors: Vec::new(),
         shown_exaggeration: 0.0,
-        detail_share: 1.0,
         refined,
         cells,
         blend: Blend::default(),
@@ -415,16 +407,16 @@ mod tests {
     /// `v_spacing` refines across LOD levels.
     #[test]
     fn surface_height_twin_continuity() {
-        let topology = sim::mesh::Mesh::icosphere(3);
+        let topology = Topology::new(4, 1);
         let n = topology.len();
         // Northern hemisphere land (+2000 m), southern hemisphere ocean (-2000 m).
         let elevation: Vec<f32> = topology.pos.iter().map(|p| (p[2] as f32) * 3000.0).collect();
         let sea_level = 0.0;
         let above: Vec<f32> = elevation.iter().map(|&e| e - sea_level).collect();
-        let roughness = sim::detail::cell_roughness(&topology, &above);
-        let coast_amp = crate::render::shore::cell_noise_amp(&topology, &above);
+        let roughness = sim::detail::cell_roughness(&topology.space, &above);
+        let coast_amp = crate::render::shore::cell_noise_amp(&topology.space, &above);
         let recipe = vec![[0.6, 0.4, 0.2, 0.5]; n];
-        let refined = Arc::new(refine::refine(&topology, 1));
+        let refined = Arc::new(refine::refine(&topology, 1000));
         let globe = Globe {
             mesh: Handle::default(),
             radius_m: 6.371e6,
@@ -435,7 +427,6 @@ mod tests {
             recipe,
             terrain_colors: Vec::new(),
             shown_exaggeration: 4.0,
-            detail_share: 0.7,
             topology,
             refined,
             cells: Handle::default(),

@@ -77,7 +77,7 @@ impl Default for ForecastParams {
             ensembles_per_horizon: 3.0,
             horizon_myr: 20.0,
             sample_myr: 0.5,
-            dt_yr: 1e5,
+            dt_yr: sim::world::Params::default().step_yr,
             climate_every_steps: 5,
         }
     }
@@ -195,7 +195,16 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
             // Branches are only measured, never drawn.
             let opts = StepOptions { coast: false, ..StepOptions::default() };
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));
-            w.params.climate_every_steps = p.climate_every_steps;
+            // Climate and life every `climate_every_steps` ticks; gyres
+            // keep their share of climate updates.
+            let s = &mut w.schedule;
+            let (cl, life, gy) = (s.id("climate"), s.id("life"), s.id("gyres"));
+            if let (Some(cl), Some(life), Some(gy)) = (cl, life, gy) {
+                let per = s.cadence(gy) / s.cadence(cl).max(1);
+                s.set_cadence(cl, p.climate_every_steps);
+                s.set_cadence(life, p.climate_every_steps);
+                s.set_cadence(gy, p.climate_every_steps * per.max(1));
+            }
             w.timings = Timings::default();
             let mut out = Vec::with_capacity(samples + 1);
             out.push(w.probe());
@@ -266,7 +275,7 @@ mod tests {
     /// bit; the count follows the pace.
     #[test]
     fn fewer_branches_are_a_prefix() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         for _ in 0..10 {
             w.step(1e5);
         }
@@ -292,7 +301,7 @@ mod tests {
     /// is untouched.
     #[test]
     fn ensemble_branches_diverge() {
-        let mut w = World::new(4, 5, Params::default());
+        let mut w = World::new(5, 5, Params::default());
         w.params.impacts.rate_per_myr = 2.0;
         for _ in 0..20 {
             w.step(1e5);

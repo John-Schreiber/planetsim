@@ -1,23 +1,27 @@
 //! Planet simulation core: geometry, climate, landscape evolution, plate
 //! tectonics, and life. No rendering engine or scripting lives here.
 
-pub use sim_core::{dmath, mesh, noise, palette, rng, units};
+pub use sim_core::{dmath, geom, noise, palette, rng, units};
 
 pub mod baseline;
 pub mod bench;
 pub mod biospheres;
 pub mod bodies;
+pub mod changes;
 pub mod climate;
-pub mod climate_grid;
 pub mod coast;
+pub mod cryosphere;
 pub mod detail;
 pub mod erosion;
 pub mod evolution;
+pub mod fields;
 pub mod game;
 pub mod geochem;
 pub mod ground;
+pub mod grid;
 pub mod gyre;
 pub mod impacts;
+pub mod isostasy;
 pub mod knobs;
 pub mod landforms;
 pub mod milestones;
@@ -25,7 +29,9 @@ pub mod names;
 pub mod patch;
 pub mod raster;
 pub mod render;
+pub mod routing;
 pub mod scenario;
+pub mod schedule;
 pub mod snapshot;
 pub mod tectonics;
 pub mod traits;

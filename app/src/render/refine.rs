@@ -1,77 +1,43 @@
-//! A finer render mesh over the simulation mesh.
+//! The legacy render mesh over the simulation's space (shown on the flat
+//! map, during the globe↔map blend, or with `PLANETSIM_LEGACY_GLOBE=1`).
 //!
-//! Each simulation triangle is split `m`×`m`; the new vertices sit on the
-//! sphere (not on the flat triangle), so the silhouette is round, and their
-//! elevation and colour are blended from the triangle's three corners, so
-//! colours shade smoothly instead of in flat facets. Shared edges and
-//! corners are welded. The GPU blends each vertex's three cells (`source`)
+//! Its vertices are a render-only icosphere (`topology::render_icosphere`)
+//! with about `budget` vertices; each samples the space's three heaviest
+//! leaves (`Topology::locate3`) at a point displaced by fractal noise (a
+//! domain warp of about a cell), so the edges of cells — a lone land leaf,
+//! straight runs of coast, biome borders — come out ragged instead of
+//! tracing the grid. The GPU blends each vertex's three cells (`source`)
 //! from per-cell data; see `globe_vertex.wesl`.
-//!
-//! Each render vertex samples the simulation fields at a point displaced by
-//! fractal noise (a domain warp of about half a cell), so the edges of
-//! cells — a lone land cell's hexagon, straight runs of coast, biome borders —
-//! come out ragged instead of tracing the simulation mesh.
-
-use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use sim::mesh::{Mesh, normalize};
+use sim::geom::normalize;
 use sim::noise::Noise;
 
+use crate::render::topology::{Topology, render_icosphere};
+
 pub struct Refined {
-    /// Each render vertex: three simulation vertices and their weights.
+    /// Each render vertex: three simulation leaves and their weights.
     pub source: Vec<([u32; 3], [f32; 3])>,
     /// Unit direction of each render vertex, simulation coordinates.
     pub dir: Vec<[f64; 3]>,
     pub tris: Vec<[u32; 3]>,
 }
 
-/// Split factor that keeps the render mesh near `budget` vertices.
-pub fn factor_for(cells: usize, budget: usize) -> u32 {
-    let m = ((budget as f64 / cells.max(1) as f64).sqrt()).floor() as u32;
-    m.clamp(1, 6)
+/// Icosphere level with at most `budget` vertices (at least 2).
+pub fn level_for(budget: usize) -> u32 {
+    let mut l = 2;
+    while 10 * 4usize.pow(l + 1) + 2 <= budget && l < 10 {
+        l += 1;
+    }
+    l
 }
 
-pub fn refine(mesh: &Mesh, m: u32) -> Refined {
-    let m = m.max(1);
-    // Weld key: the vertex's simulation corners and integer weights, sorted.
-    let mut index: HashMap<Vec<(u32, u32)>, u32> = HashMap::new();
-    let mut source = Vec::new();
-    let mut dir = Vec::new();
-    let mut tris = Vec::new();
-    for t in &mesh.tris {
-        let mut ids = vec![vec![0u32; (m + 1) as usize]; (m + 1) as usize];
-        for a in 0..=m {
-            for b in 0..=(m - a) {
-                let c = m - a - b;
-                let mut key: Vec<(u32, u32)> =
-                    [(t[0], a), (t[1], b), (t[2], c)].into_iter().filter(|&(_, w)| w > 0).collect();
-                key.sort_unstable();
-                let id = *index.entry(key).or_insert_with(|| {
-                    let w = [a, b, c].map(|x| x as f64 / m as f64);
-                    let p = [0, 1, 2].map(|d| {
-                        w[0] * mesh.pos[t[0] as usize][d] + w[1] * mesh.pos[t[1] as usize][d] + w[2] * mesh.pos[t[2] as usize][d]
-                    });
-                    dir.push(normalize(p));
-                    source.push((*t, w.map(|x| x as f32)));
-                    (source.len() - 1) as u32
-                });
-                ids[a as usize][b as usize] = id;
-            }
-        }
-        // Same winding as the simulation triangle (corner 0 → 1 → 2).
-        for a in 0..m {
-            for b in 0..(m - a) {
-                let (a, b) = (a as usize, b as usize);
-                tris.push([ids[a + 1][b], ids[a][b + 1], ids[a][b]]);
-                if a + b + 1 < m as usize {
-                    tris.push([ids[a + 1][b], ids[a + 1][b + 1], ids[a][b + 1]]);
-                }
-            }
-        }
-    }
-    warp_sources(mesh, &dir, &mut source);
+pub fn refine(topo: &Topology, budget: usize) -> Refined {
+    let (dir, tris) = render_icosphere(level_for(budget));
+    let spacing = topo.mean_spacing();
+    let noise = warp_noises();
+    let source = dir.par_iter().map(|&d| topo.locate3(warp_dir(d, spacing, &noise))).collect();
     Refined { source, dir, tris }
 }
 
@@ -101,20 +67,6 @@ pub(crate) fn warp_dir(d: [f64; 3], spacing: f64, noise: &[Noise; 3]) -> [f64; 3
         t = t.map(|c| c * spacing / len);
     }
     normalize([d[0] + t[0], d[1] + t[1], d[2] + t[2]])
-}
-
-/// Move each render vertex's sample point by a fractal vector field and
-/// re-locate it on the simulation mesh.
-fn warp_sources(mesh: &Mesh, dir: &[[f64; 3]], source: &mut [([u32; 3], [f32; 3])]) {
-    let spacing = mesh.mean_spacing();
-    let noise = warp_noises();
-    source.par_iter_mut().zip(dir).for_each(|(src, &d)| {
-        let p = warp_dir(d, spacing, &noise);
-        let hint = src.0[(0..3).max_by(|&a, &b| src.1[a].total_cmp(&src.1[b])).unwrap_or(0)];
-        if let (_, Some((tri, w))) = mesh.locate(p, hint) {
-            *src = (tri, w.map(|x| x as f32));
-        }
-    });
 }
 
 impl Refined {

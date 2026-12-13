@@ -1,17 +1,19 @@
 //! The planet state and its time step.
 
+use crate::fields::H;
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
 use crate::climate::ClimateParams;
-use crate::climate_grid::{ClimateFields, ClimateGrid};
+use crate::climate::grid::{ClimateFields, ClimateGrid};
 use crate::dmath::DetMath;
-use crate::erosion::{self, Flow};
+use crate::erosion;
+use crate::routing::{self, Flow};
 use crate::evolution::{Evolution, EvolutionParams};
 use crate::geochem::{GeochemParams, GeochemState};
 use crate::impacts::{self, Impact, ImpactParams};
-use crate::mesh::Mesh;
+use sim_space::Space;
 use crate::rng::Rng;
 use crate::tectonics::{TectonicParams, Tectonics};
 use crate::units::In;
@@ -20,20 +22,20 @@ use crate::units::In;
 /// `world.life` stays free to mutate. Defined before submodules so `gen` can
 /// invoke it too.
 macro_rules! environment {
-    ($w:expr, $vent:expr, $plumes:expr, $omega:expr) => {
+    ($w:expr, $vent:expr, $plumes:expr, $omega:expr, $ice:expr) => {
         $crate::evolution::Environment {
-            mesh: &$w.mesh,
-            elevation: &$w.elevation,
+            space: &$w.space,
+            elevation: &$w.fields.values($crate::fields::H.elevation),
             sea: $w.params.sea_level_m,
             temperature_c: &$w.climate.temperature_c,
             precip_m_yr: &$w.climate.precip_m_yr,
-            soil_fertility: &$w.soil_fertility,
-            sea_fertility: &$w.sea_fertility,
+            soil_fertility: &$w.fields.values($crate::fields::H.soil_fertility),
+            sea_fertility: &$w.fields.values($crate::fields::H.sea_fertility),
             vent: $vent,
             plumes: $plumes,
             plate: &$w.plates.plate,
             plate_omega: $omega,
-            ice_temp_c: $w.params.climate.ice_temp_c,
+            ice_cover: $ice,
             o2_bar: $w.params.climate.o2_bar.get(),
             surface_pressure_bar: $w.params.climate.surface_pressure_bar(),
             radius_m: $w.params.radius_m,
@@ -42,7 +44,6 @@ macro_rules! environment {
 }
 
 mod r#gen;
-mod isostasy;
 mod tools;
 mod view;
 
@@ -109,6 +110,8 @@ pub struct Params {
     pub impacts: ImpactParams,
     pub geochem: GeochemParams,
     pub evolution: EvolutionParams,
+    /// The cryosphere (`crate::cryosphere`).
+    pub ice: crate::cryosphere::IceParams,
     /// Coast classification thresholds (older saves predate them).
     #[serde(default)]
     pub coast: crate::coast::CoastParams,
@@ -147,14 +150,32 @@ pub struct Params {
     pub fill_epsilon_m: f64,
     /// Height resolution of the drainage flood's bucket queue, m.
     pub flood_bucket_m: f64,
-    /// Steps between climate, carbon-cycle and life updates.
-    pub climate_every_steps: u32,
+    /// Regolith production rate on bare bedrock, m/yr (soil production
+    /// function, Heimsath et al. 1997: P = P0 · w · exp(−h / h0)).
+    pub regolith_production_m_yr: f64,
+    /// Depth over which regolith production falls off (h0), m; also the
+    /// thickness at which the ground counts as ~63 % covered.
+    pub regolith_depth_m: f64,
+    /// Erodibility of ground under thick regolith relative to bedrock.
+    pub regolith_erodibility: f64,
     /// Ocean water volume relative to the planet's starting ocean. Sea level
     /// is solved so the oceans hold exactly this much water.
     pub ocean_volume_factor: f64,
-    /// The climate runs this many icosphere levels coarser than the terrain
-    /// (each level is 4× fewer cells). Fixed when the planet is created.
-    pub climate_level_offset: u32,
+    /// Cube level of the climate's coarse view (each level is 4× more
+    /// nodes). Fixed when the planet is created.
+    pub climate_level: u32,
+    /// Cube level of the leaves of a new world (6·4^L leaves; 7 ≈ 72 km).
+    /// [`World::with_params`] reads it; [`World::new`] takes the level
+    /// as an argument. Fixed when the planet is created.
+    pub leaf_level: u32,
+    /// The base tick, years: what [`World::tick`] advances. Cadences in
+    /// `schedule.toml` count these ticks. Older saves predate it.
+    #[serde(default = "default_step_yr")]
+    pub step_yr: f64,
+}
+
+fn default_step_yr() -> f64 {
+    Params::rust_defaults().step_yr
 }
 
 impl Default for Params {
@@ -183,6 +204,7 @@ impl Params {
             geochem: GeochemParams::default(),
             evolution: EvolutionParams::default(),
             coast: crate::coast::CoastParams::default(),
+            ice: crate::cryosphere::IceParams::default(),
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
@@ -205,11 +227,13 @@ impl Params {
             kappa_scale_exp: 1.0,
             fill_epsilon_m: 1e-3,
             flood_bucket_m: 1.0,
-            // Every step: life and climate change on the same 0.1 Myr clock
-            // as the surface, so slower game speeds show evolution finely.
-            climate_every_steps: 1,
             ocean_volume_factor: 1.0,
-            climate_level_offset: 1,
+            regolith_production_m_yr: 7.7e-5,
+            regolith_depth_m: 0.5,
+            regolith_erodibility: 1.0,
+            climate_level: 5,
+            leaf_level: 7,
+            step_yr: 1e5,
         }
     }
 }
@@ -227,7 +251,7 @@ pub struct Timings {
     /// Parts of `climate` (wall time, accumulated): the carbon cycle, sea
     /// level and impact dust; closed-basin depths for dust; the climate
     /// grid's update (regridding plus `Climate::update`, whose own phases
-    /// are in `Climate::timings`); fine-mesh water fields; fertility.
+    /// are in `Climate::timings`); fine-space water fields; fertility.
     pub climate_parts: ClimateParts,
 }
 
@@ -239,6 +263,10 @@ pub struct ClimateParts {
     pub grid: Duration,
     pub water: Duration,
     pub fertility: Duration,
+    /// The cryosphere's run (`World::step_ice`).
+    pub cryosphere: Duration,
+    /// The seasons (`climate::seasons`), inside `grid`.
+    pub seasons: Duration,
 }
 
 impl Timings {
@@ -260,6 +288,8 @@ impl Timings {
                 grid: d(self.climate_parts.grid, before.climate_parts.grid),
                 water: d(self.climate_parts.water, before.climate_parts.water),
                 fertility: d(self.climate_parts.fertility, before.climate_parts.fertility),
+                cryosphere: d(self.climate_parts.cryosphere, before.climate_parts.cryosphere),
+                seasons: d(self.climate_parts.seasons, before.climate_parts.seasons),
             },
         }
     }
@@ -283,38 +313,54 @@ impl Default for StepOptions {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
-    pub mesh: Mesh,
+    pub space: Space,
     pub params: Params,
     pub seed: u32,
-    /// Meters relative to the sea-level datum.
-    pub elevation: Vec<f64>,
-    /// Crustal thickening rate, m/yr, from tectonics and plumes. The surface
-    /// rises by the isostatic share of it (~15 %).
-    pub uplift: Vec<f64>,
+    /// The stored per-leaf fields (`crate::fields`: elevation, uplift,
+    /// surface load, fertility, erodibility), with their tendencies. Saved
+    /// by id; declarations are rebuilt on load (`restore_fields`).
+    pub fields: sim_space::FieldSet,
     pub flow: Flow,
-    /// Climate interpolated to the terrain mesh.
+    /// Climate interpolated to the terrain space.
     pub climate: ClimateFields,
-    /// The climate itself, on its own (coarser) mesh.
+    /// The climate itself, on its own (coarser) space.
     pub climate_grid: ClimateGrid,
     pub plates: Tectonics,
+    /// The cryosphere's derived output and totals (the ice itself is the
+    /// stored field `core:ice`).
+    pub cryosphere: crate::cryosphere::Cryosphere,
     pub area_m2: Vec<f64>,
     pub spacing_km: f64,
     pub time_yr: f64,
     steps: u64,
-    tectonic_clock_yr: f64,
+    /// Which processes run on which tick (`schedule.toml`); saved, so a
+    /// loaded game continues the same rotation.
+    pub schedule: sim_space::Scheduler,
+    /// Impact dust (kg/m²) the climate saw that life hasn't yet.
+    life_dust_kg_m2: f64,
+    /// The last tick's discrete changes (`crate::changes`); rebuilt every
+    /// tick, not saved. Readers that skip ticks collect them per tick.
+    #[serde(skip)]
+    pub changes: Vec<crate::changes::Change>,
     runoff: Vec<f64>,
     /// Open-water evaporation per cell if it held a lake, m³/yr.
     lake_evaporation: Vec<f64>,
     /// Minimum runoff for erosion only (flash floods), m³/yr per cell.
     erosive_floor: Vec<f64>,
     scratch: Vec<f64>,
-    /// Net thickness added (+) or removed (−) by surface processes, m. Rides
-    /// with the crust and is compensated flexurally.
-    pub surface_load: Vec<f64>,
     #[serde(skip)]
     pub timings: Timings,
-    surface_change: Vec<f64>,
+    /// Distances to the sea for the seasons, repaired where the coast
+    /// moves (not saved: a function of the heights).
+    #[serde(skip)]
+    sea_distance: crate::climate::seasons::SeaDistance,
+    pub(crate) surface_change: Vec<f64>,
     pre_incision: Vec<f64>,
+    /// Lowering of the surface by surface processes in the last tick, m/yr
+    /// (erosion positive, deposition negative): `core:erosion_rate`.
+    /// Derived each tick, not saved.
+    #[serde(skip)]
+    pub erosion_rate: Vec<f64>,
     /// Sediment carried past the shelf into the deep ocean, m³ (cumulative).
     pub sediment_to_deep_ocean_m3: f64,
     /// Ocean water volume at creation, m³. Sea level holds
@@ -326,9 +372,6 @@ pub struct World {
     impact_dust_kg: f64,
     /// Carbon and water cycles.
     pub geochem: GeochemState,
-    /// Nutrient indices, 0–1: soil on land, water at sea.
-    pub soil_fertility: Vec<f64>,
-    pub sea_fertility: Vec<f64>,
     /// Every impact so far, oldest first.
     pub impacts: Vec<Impact>,
     /// Impacts queued by the player, applied next step.
@@ -336,11 +379,10 @@ pub struct World {
     rng: Rng,
     /// Life: lineages on ecoregions.
     pub life: Evolution,
-    /// Climate cell → ecoregion.
-    climate_region: Vec<u32>,
-    /// Stream-power erodibility relative to bare rock, per cell (roots
-    /// protect, burrowers loosen).
-    pub erodibility: Vec<f64>,
+    /// Climate node → life region (its ancestor at the region level, or
+    /// the region holding it when regions are finer): rebuilt on load.
+    #[serde(skip)]
+    pub(crate) climate_region: Vec<u32>,
     /// The player's credits (the game layer prices; the sim only keeps them).
     pub ledger: crate::game::Ledger,
     /// Coast type per shoreline cell, from the climate, rivers and relief.
@@ -350,21 +392,69 @@ pub struct World {
     pub coast: crate::coast::Coast,
 }
 
-/// Coasts are reclassified every this many climate updates (they are only
-/// drawn, and change slowly).
-const COAST_EVERY_UPDATES: u64 = 5;
+/// Climate node → life region: key arithmetic on the shared tree (each
+/// node's sample lies in exactly one region).
+pub(crate) fn climate_regions(grid: &ClimateGrid, life: &Evolution) -> Vec<u32> {
+    grid.space().samples().iter().map(|&x| life.region_of(x) as u32).collect()
+}
+
 
 /// The most extra sunlight a dust veil can reflect, however thick: beyond
 /// this, more dust darkens the sky without brightening the planet further.
 const DUST_VEIL_MAX_ALBEDO: f64 = 0.5;
 
+/// Read and write accessors of the stored fields (`crate::fields`).
+macro_rules! field_access {
+    ($($name:ident, $name_mut:ident;)*) => {
+        $(
+            #[doc = concat!("The stored field `core:", stringify!($name), "` (see `crate::fields`).")]
+            pub fn $name(&self) -> &[f64] {
+                self.fields.values(crate::fields::h().$name)
+            }
+            #[doc = concat!("`core:", stringify!($name), "`, writable.")]
+            pub fn $name_mut(&mut self) -> &mut [f64] {
+                self.fields.values_mut(crate::fields::h().$name)
+            }
+        )*
+    };
+}
+
 impl World {
+    field_access! {
+        elevation, elevation_mut;
+        uplift, uplift_mut;
+        surface_load, surface_load_mut;
+        soil_fertility, soil_fertility_mut;
+        sea_fertility, sea_fertility_mut;
+        erodibility, erodibility_mut;
+        ice, ice_mut;
+        regolith, regolith_mut;
+    }
+
+    /// Rebuild the field declarations after a snapshot load: declare the
+    /// stored fields afresh and take the saved values by id.
+    pub(crate) fn restore_fields(&mut self) -> Result<(), String> {
+        let saved = std::mem::take(&mut self.fields);
+        let mut fs = crate::fields::new_set_with_data(self.space.len());
+        let missing = fs.adopt_saved(saved)?;
+        if !missing.is_empty() {
+            eprintln!("snapshot fields not declared here, kept as named blobs: {missing:?}");
+        }
+        self.fields = fs;
+        Ok(())
+    }
+
+    /// The leaf level of the world's (uniform) space.
+    pub fn level(&self) -> u32 {
+        self.space.finest_level() as u32
+    }
+
     /// Reclassify the shoreline from the current climate, rivers and relief.
     pub fn update_coast(&mut self) {
         let reef = self.life.reef_life(&self.params.evolution);
         let input = crate::coast::CoastInputs {
-            mesh: &self.mesh,
-            elevation: &self.elevation,
+            space: &self.space,
+            elevation: self.fields.values(H.elevation),
             sea: self.params.sea_level_m,
             radius_m: self.params.radius_m,
             wind: &self.climate.wind,
@@ -392,7 +482,7 @@ impl World {
             .collect()
     }
 
-    pub(super) fn plate_inputs(&self) -> (Vec<crate::mesh::V3>, Vec<crate::mesh::V3>) {
+    pub(super) fn plate_inputs(&self) -> (Vec<crate::geom::V3>, Vec<crate::geom::V3>) {
         (self.plates.plumes.iter().map(|p| p.pos).collect(), self.plates.plates.iter().map(|p| p.omega).collect())
     }
 
@@ -407,7 +497,8 @@ impl World {
             self.life.impact_winter(&ep, &ip, impact_dust_kg_m2);
         }
         {
-            let env = environment!(self, &vent, &plumes, &omega);
+            let ice = self.ice_cover();
+            let env = environment!(self, &vent, &plumes, &omega, &ice);
             self.life.step(&ep, &env, dt_yr);
         }
         // Gases. Oxygen is a stock: oxygenic life releases it, and so does
@@ -455,7 +546,7 @@ impl World {
         let ep = &self.params.evolution;
         let c = ep.coupling.clamp(0.0, 1.0);
         let (veg, owner, burrow) = (&self.climate.vegetation, &self.life.owner, &self.life.burrow);
-        self.erodibility.par_iter_mut().enumerate().for_each(|(i, k)| {
+        self.fields.values_mut(H.erodibility).par_iter_mut().enumerate().for_each(|(i, k)| {
             let v = veg.get(i).copied().unwrap_or(0.0);
             let b = burrow[owner[i] as usize];
             *k = (1.0 - c * ep.erosion_protection * v) * (1.0 + c * ep.burrow_erodibility * b);
@@ -463,21 +554,43 @@ impl World {
     }
 
     /// Returns the wall time of its parts (basin depths, the grid's update,
-    /// the fine-mesh water fields) for `Timings::climate_parts`.
-    pub(super) fn update_climate(&mut self, iterations: usize) -> (Duration, Duration, Duration) {
+    /// the fine-space water fields, and the seasons inside the grid's
+    /// part) for `Timings::climate_parts`.
+    pub(super) fn update_climate(&mut self, iterations: usize, gyres: bool) -> (Duration, Duration, Duration, Duration) {
         let t0 = Instant::now();
         let p = &self.params;
         let sea = p.sea_level_m;
-        let basin: Vec<f64> = (0..self.mesh.len())
-            .map(|i| if self.elevation[i] > sea { self.flow.basin_depth(i, &self.elevation) } else { 0.0 })
+        let basin: Vec<f64> = (0..self.space.len())
+            .map(|i| if self.fields.values(H.elevation)[i] > sea { self.flow.basin_depth(i, self.fields.values(H.elevation)) } else { 0.0 })
             .collect();
         let t1 = Instant::now();
-        self.climate =
-            self.climate_grid.update(&p.climate, &self.mesh, &self.elevation, &basin, sea, p.radius_m, iterations);
+        // Glacier cover for the climate once the cryosphere has run (until
+        // then the climate's temperature rule stands in for it).
+        let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
+        self.climate_grid.set_glaciers(&self.space, &glaciers);
+        let p = &self.params;
+        self.climate = self.climate_grid.update(
+            &p.climate,
+            &self.space,
+            self.fields.values(H.elevation),
+            &basin,
+            sea,
+            p.radius_m,
+            iterations,
+            gyres,
+            &glaciers,
+        );
+        let t_seasons = Instant::now();
+        let dist = self.sea_distance.get(&self.space, self.fields.values(H.elevation), sea);
+        let s = crate::climate::seasons::seasons_with(&p.climate, &self.space, dist, self.climate.itcz_deg, p.radius_m);
+        self.climate.temperature_amplitude_k = s.amplitude_k;
+        self.climate.precip_seasonality = s.precip_seasonality;
+        self.climate.precip_phase = s.precip_phase;
         let t2 = Instant::now();
+        let seasons = t2 - t_seasons;
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
         self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
-        let elev = &self.elevation;
+        let elev = self.fields.values(H.elevation);
         self.erosive_floor
             .par_iter_mut()
             .enumerate()
@@ -487,25 +600,108 @@ impl World {
             .par_iter_mut()
             .enumerate()
             .for_each(|(i, e)| *e = p.climate.lake_evaporation_m_yr(temp[i]) * area[i]);
-        (t1 - t0, t2 - t1, t2.elapsed())
+        (t1 - t0, t2 - t1, t2.elapsed(), seasons)
     }
 
     pub(super) fn route(&mut self) {
         let p = &self.params;
-        let lakes = erosion::LakeBalance {
+        let lakes = routing::LakeBalance {
             erosive_floor_m3_yr: &self.erosive_floor,
             evaporation_m3_yr: &self.lake_evaporation,
             flood_bucket_m: p.flood_bucket_m,
             min_depth_m: p.lake_min_depth_m,
         };
-        erosion::route(&self.mesh, &self.elevation, p.sea_level_m, &self.runoff, lakes, p.radius_m, p.fill_epsilon_m, &mut self.flow);
+        routing::route(&self.space, self.fields.values(H.elevation), p.sea_level_m, &self.runoff, lakes, p.radius_m, p.fill_epsilon_m, &mut self.flow);
     }
 
-    /// Surface knobs rescaled to this mesh's spacing.
+    /// Surface knobs rescaled to this space's spacing.
     fn scaled_surface(&self) -> (f64, f64) {
         let p = &self.params;
         let r = (self.spacing_km / p.reference_spacing_km).max(1e-6);
         (p.threshold_slope * r.powf_d(-p.threshold_slope_scale_exp), p.kappa_m2_per_yr * r.powf_d(p.kappa_scale_exp))
+    }
+
+    /// A periodic hook's write (`schedule.toml` row `hook`, `runs =
+    /// "luau"`) to a field, spread in equal parts over the hook's cadence
+    /// so the field doesn't step (pace spec §8 request 5). Goes through
+    /// the fields' permission gate under `mod_policy.toml`'s policy.
+    pub fn periodic_write(&mut self, ns: &str, field: &str, writes: &[(u32, f64)], hook: &str) -> Result<(), String> {
+        let cadence = crate::schedule::config().spec(hook).map_or(1, |s| s.cadence);
+        let policy = sim_core::data::ModPolicy::load().map(|p| p.write_policy).unwrap_or_default();
+        self.fields.spread_as(ns, field, writes, cadence, self.steps, policy).map_err(|e| format!("{e:?}"))
+    }
+
+    /// `order_appear` / `order_vanish` from two sorted (region, order) lists.
+    fn push_order_changes(&mut self, before: &[(u32, u32)], after: &[(u32, u32)], t_yr: f64) {
+        use crate::changes::{Change, Ease};
+        let (mut i, mut j) = (0, 0);
+        while i < before.len() || j < after.len() {
+            let (b, a) = (before.get(i), after.get(j));
+            match (b, a) {
+                (Some(x), Some(y)) if x == y => {
+                    i += 1;
+                    j += 1;
+                }
+                (Some(x), Some(y)) if x < y => {
+                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: x.0, what: x.1 });
+                    i += 1;
+                }
+                (Some(x), None) => {
+                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: x.0, what: x.1 });
+                    i += 1;
+                }
+                (_, Some(y)) => {
+                    self.changes.push(Change { t_yr, class: Ease::OrderAppear, at: y.0, what: y.1 });
+                    j += 1;
+                }
+                (None, None) => break,
+            }
+        }
+    }
+
+    /// Every plate's cumulative rotation (plate frame → now), row-major,
+    /// as of the last tick: the frame ships it so the viewer can slerp
+    /// plate-carried fields between keyframes (pace spec §8 request 4).
+    pub fn plate_rotations(&self) -> Vec<[[f64; 3]; 3]> {
+        self.plates.plates.iter().map(|p| p.rotation).collect()
+    }
+
+    /// Any declared field's values by id (`crate::fields::all`): stored
+    /// fields from the set, derived ones from their module, `None` for an
+    /// unknown id. Vector fields read one component each.
+    pub fn field(&self, id: &str) -> Option<std::borrow::Cow<'_, [f64]>> {
+        use std::borrow::Cow;
+        let id = id.strip_prefix("core:").unwrap_or(id);
+        if let Some(f) = self.fields.find(id) {
+            return Some(Cow::Borrowed(self.fields.raw(f)));
+        }
+        crate::fields::DERIVED.iter().find(|d| d.decl.id.name == id).map(|d| (d.read)(self))
+    }
+
+    /// `core:life_cover` per leaf: the leaf's life region's cover,
+    /// `1 − exp(−life.cover_per_density · Σ density · yield / max(land,
+    /// life.cover_land_floor))` (`Evolution::feedbacks`), blended by
+    /// `life.coupling` as `1 − c + c · cover`.
+    pub fn life_cover(&self) -> Vec<f64> {
+        let c = self.params.evolution.coupling.clamp(0.0, 1.0);
+        self.life.owner.iter().map(|&r| 1.0 - c + c * self.life.cover[r as usize]).collect()
+    }
+
+    /// The longest interval between two runs of any scheduled Rust
+    /// process, years (its cadence × the base tick): the slowest beat.
+    pub fn longest_beat_yr(&self) -> f64 {
+        let longest = crate::schedule::PROCESSES.iter().filter_map(|p| self.schedule.id(p)).map(|p| self.schedule.cadence(p)).max().unwrap_or(1);
+        longest as f64 * self.params.step_yr
+    }
+
+    /// Advance one base tick (`numerics.step_yr`) with every phase enabled.
+    pub fn tick(&mut self) {
+        self.step(self.params.step_yr);
+    }
+
+    /// Advance one base tick (`numerics.step_yr`), running the phases in `opts`.
+    pub fn tick_with(&mut self, opts: StepOptions) {
+        self.step_with(self.params.step_yr, opts);
     }
 
     /// Advance by `dt` years with all phases enabled (see [`World::step_with`]).
@@ -519,7 +715,8 @@ impl World {
     ///    impacts (`opts.impacts`).
     /// 3. Those surface loads change crustal thickness, and the isostatic
     ///    response spreads flexurally and relaxes on the mantle's timescale.
-    /// 4. Plates move when their clock is due (`opts.tectonics`).
+    /// 4. Plates move (`opts.tectonics`); plate forces, rifts and plumes
+    ///    run when the plate clock is due.
     /// 5. The climate, life and (when `opts.coast`) coasts update on schedule.
     /// 6. Water is re-routed, so `flow` always matches the current surface.
     pub fn step_with(&mut self, dt: f64, opts: StepOptions) {
@@ -531,6 +728,13 @@ impl World {
         };
         let mut timings = self.timings;
         let (s_crit, kappa) = self.scaled_surface();
+        // The base tick's index: what the scheduler's cadences count.
+        let tick = self.steps;
+        self.changes.clear();
+        let t_end = self.time_yr + dt;
+        let sea0 = self.params.sea_level_m;
+        let land_before: Vec<bool> = self.elevation().iter().map(|&h| h > sea0).collect();
+        let procs = crate::schedule::Procs::of(&self.schedule);
 
         self.step_crust_airy(dt);
         lap(&mut timings.crust);
@@ -539,8 +743,18 @@ impl World {
             let p = &self.params;
             let sea = p.sea_level_m;
             if opts.erosion {
-                self.pre_incision.copy_from_slice(&self.elevation);
-                erosion::stream_power(&mut self.elevation, &self.flow, sea, p.k_fluvial, &self.erodibility, p.m_exp, dt);
+                self.pre_incision.copy_from_slice(self.fields.values(H.elevation));
+                // Loose cover erodes more easily than bedrock
+                // (`surface.regolith_erodibility`; 1 = no difference).
+                let k_reg = p.regolith_erodibility;
+                let covered: Option<Vec<f64>> = (k_reg != 1.0).then(|| {
+                    let d = p.regolith_depth_m.max(1e-9);
+                    let (erod, reg) = (self.fields.values(H.erodibility), self.fields.values(H.regolith));
+                    erod.iter().zip(reg).map(|(&e, &r)| e * (1.0 + (k_reg - 1.0) * (1.0 - (-r / d).exp_d()))).collect()
+                });
+                let (elev, erod) = self.fields.values_mut2(H.elevation, H.erodibility);
+                let erod: &[f64] = covered.as_deref().unwrap_or(erod);
+                erosion::stream_power(elev, &self.flow, sea, p.k_fluvial, erod, p.m_exp, dt);
                 let dep = erosion::Deposition {
                     g: p.deposition_g,
                     alluvial_slope: p.alluvial_slope
@@ -551,15 +765,15 @@ impl World {
                     lake_min_depth_m: p.lake_min_depth_m,
                 };
                 self.sediment_to_deep_ocean_m3 +=
-                    erosion::deposit(&self.mesh, &mut self.elevation, &self.pre_incision, &self.flow, &self.area_m2, sea, dt, &dep);
+                    erosion::deposit(&self.space, self.fields.values_mut(H.elevation), &self.pre_incision, &self.flow, &self.area_m2, sea, dt, &dep);
                 // Wind: deflation of bare dry ground, dust fall downwind and in basins.
                 {
                     let (src, fall) = (&self.climate.dust_source_m_yr, &self.climate.dust_deposition_m_yr);
-                    self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| *h += (fall[i] - src[i]) * dt);
+                    self.fields.values_mut(H.elevation).par_iter_mut().enumerate().for_each(|(i, h)| *h += (fall[i] - src[i]) * dt);
                 }
                 let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
-                erosion::diffuse(&self.mesh, &mut self.elevation, &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
-                erosion::threshold_slopes(&self.mesh, &mut self.elevation, &self.flow.stack, sea, p.radius_m, s_crit);
+                erosion::diffuse(&self.space, self.fields.values_mut(H.elevation), &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
+                erosion::threshold_slopes(&self.space, self.fields.values_mut(H.elevation), &self.flow.stack, sea, p.radius_m, s_crit);
             }
             if opts.impacts {
                 // Bombardment: craters are surface loads (big basins rebound
@@ -571,7 +785,7 @@ impl World {
                 arrived.append(&mut self.pending_impacts);
                 for imp in &arrived {
                     if !imp.airburst {
-                        impacts::apply_crater(&self.mesh, &mut self.elevation, &self.params.impacts, imp, self.params.radius_m);
+                        impacts::apply_crater(&self.space, self.fields.values_mut(H.elevation), &self.params.impacts, imp, self.params.radius_m);
                         // Life near the strike and, by its size, worldwide.
                         let ip = &self.params.impacts;
                         let rim = 0.5 * ip.crater_ratio * imp.diameter_km * 1000.0 / self.params.radius_m;
@@ -585,38 +799,55 @@ impl World {
         }
         lap(&mut timings.surface);
 
+        self.update_regolith(dt);
         self.relax_isostasy(dt);
         lap(&mut timings.isostasy);
 
-        if opts.tectonics {
-            self.tectonic_clock_yr += dt;
-            if self.params.tectonics.plate_count > 0 && self.tectonic_clock_yr >= self.params.tectonics.step_yr {
-                let tdt = std::mem::take(&mut self.tectonic_clock_yr);
-                self.plates.step(
-                    &self.mesh,
-                    &self.params.tectonics,
-                    self.params.sea_level_m,
-                    self.params.radius_m,
-                    tdt,
-                    &mut self.elevation,
-                    &mut self.surface_load,
-                    &mut self.uplift,
-                    &mut self.scratch,
-                );
-                // Re-sampling crust onto the nearest cell leaves cell-scale jitter
-                // in thickness; raise any lone thin continental cell to its
-                // thinnest continental neighbor.
-                crate::tectonics::smooth_continental_pits(&self.mesh, &self.plates.continental, &mut self.plates.thickness_m);
+        if opts.tectonics && self.params.tectonics.plate_count > 0 {
+            // Plates move every tick; forces, rifts, plumes and the deep
+            // water cycle run on the plate clock.
+            let plate_before = self.plates.plate.clone();
+            let (elev, load, uplift) = self.fields.values_mut3(H.elevation, H.surface_load, H.uplift);
+            self.plates.tick(
+                &self.space,
+                &self.params.tectonics,
+                self.params.sea_level_m,
+                self.params.radius_m,
+                dt,
+                elev,
+                load,
+                uplift,
+            );
+            use crate::changes::{Change, Ease};
+            for &(born, leaf, plate) in &self.plates.crust_events {
+                let class = if born { Ease::CrustInsert } else { Ease::CrustRemove };
+                self.changes.push(Change { t_yr: t_end, class, at: leaf, what: plate as u32 });
+            }
+            for (i, (&a, &b)) in plate_before.iter().zip(&self.plates.plate).enumerate() {
+                if a != b {
+                    self.changes.push(Change { t_yr: t_end, class: Ease::PlateRelabel, at: i as u32, what: b as u32 });
+                }
+            }
+            if !self.schedule.due(procs.tectonics, tick, &self.space).is_empty() {
+                let tdt = self.schedule.cadence(procs.tectonics) as f64 * dt;
+                self.plates.dynamics_pass(&self.space, &self.params.tectonics, self.params.radius_m, tdt, self.fields.values_mut(H.elevation));
                 self.water_cycle(tdt);
             }
         }
 
         lap(&mut timings.tectonics);
 
+        if !self.schedule.due(procs.cryosphere, tick, &self.space).is_empty() {
+            let idt = self.schedule.cadence(procs.cryosphere) as f64 * dt;
+            let t_ice = Instant::now();
+            self.step_ice(idt);
+            timings.climate_parts.cryosphere += t_ice.elapsed();
+        }
+        lap(&mut timings.climate);
+
         self.steps += 1;
-        let every = self.params.climate_every_steps.max(1);
-        if self.steps.is_multiple_of(every as u64) {
-            let interval_yr = every as f64 * dt;
+        if !self.schedule.due(procs.climate, tick, &self.space).is_empty() {
+            let interval_yr = self.schedule.cadence(procs.climate) as f64 * dt;
             let t_carbon = Instant::now();
             self.carbon_cycle(interval_yr);
             self.update_sea_level();
@@ -634,30 +865,142 @@ impl World {
             let aloft = (self.params.impacts.dust_residence_yr / interval_yr).min(1.0);
             self.climate_grid.climate.impact_dust_g_m2 = veil * aloft / k;
             self.impact_dust_kg = 0.0;
+            self.life_dust_kg_m2 = self.life_dust_kg_m2.max(impact_dust_kg_m2);
             let iterations = self.params.climate.iterations_per_step;
             timings.climate_parts.carbon += t_carbon.elapsed();
-            let (basin, grid, water) = self.update_climate(iterations);
+            let gyres = !self.schedule.due(procs.gyres, tick, &self.space).is_empty();
+            let (basin, grid, water, seasons) = self.update_climate(iterations, gyres);
             timings.climate_parts.basin += basin;
             timings.climate_parts.grid += grid;
             timings.climate_parts.water += water;
-            let t_fert = Instant::now();
-            self.update_fertility();
-            timings.climate_parts.fertility += t_fert.elapsed();
-            lap(&mut timings.climate);
-            self.evolve(interval_yr, impact_dust_kg_m2);
-            // Coasts are only drawn, never fed back, so they are classified
-            // every few climate updates (they change slowly), and never when
-            // `opts.coast` is false (forecast branches).
-            if opts.coast && (self.steps / every as u64).is_multiple_of(COAST_EVERY_UPDATES) {
-                self.update_coast();
-            }
-            lap(&mut timings.life);
+            timings.climate_parts.seasons += seasons;
         }
+        let chunk = self.schedule.due(procs.fertility, tick, &self.space);
+        if !chunk.is_empty() {
+            let t_fert = Instant::now();
+            let cadence = self.schedule.cadence(procs.fertility);
+            self.update_fertility(chunk, cadence);
+            timings.climate_parts.fertility += t_fert.elapsed();
+        }
+        lap(&mut timings.climate);
+        if !self.schedule.due(procs.life, tick, &self.space).is_empty() {
+            let interval_yr = self.schedule.cadence(procs.life) as f64 * dt;
+            let dust = std::mem::take(&mut self.life_dust_kg_m2);
+            let before = self.life.order_presence();
+            self.evolve(interval_yr, dust);
+            let after = self.life.order_presence();
+            self.push_order_changes(&before, &after, t_end);
+        }
+        // Coasts are only drawn, never fed back, so they are classified
+        // every few ticks (they change slowly), and never when `opts.coast`
+        // is false (forecast branches).
+        if !self.schedule.due(procs.coast, tick, &self.space).is_empty() && opts.coast {
+            self.update_coast();
+        }
+        lap(&mut timings.life);
+        // Data fields' built-in processes (fields.toml), then every
+        // tendency in equal parts per tick, and spread writes (Luau
+        // periodic hooks) in theirs.
+        if !self.schedule.due(procs.data_fields, tick, &self.space).is_empty() {
+            let ddt = self.schedule.cadence(procs.data_fields) as f64 * dt;
+            self.fields.apply_builtins(&self.space, ddt, self.params.radius_m);
+        }
+        self.fields.apply_tendencies(1.0);
+        self.fields.apply_spreads();
         lap(&mut timings.climate);
         self.route();
         lap(&mut timings.routing);
+        let sea1 = self.params.sea_level_m;
+        let elev = self.fields.values(H.elevation);
+        for (i, (&was, &h)) in land_before.iter().zip(elev).enumerate() {
+            if was != (h > sea1) {
+                self.changes.push(crate::changes::Change { t_yr: t_end, class: crate::changes::Ease::CoastFlip, at: i as u32, what: (h > sea1) as u32 });
+            }
+        }
         self.timings = timings;
         self.time_yr += dt;
+    }
+
+    /// Regolith as a stock (port plan §3.3): weathering produces it from
+    /// bedrock (`P0 · w · exp(−h / h0)`, integrated exactly over `dt`, `w`
+    /// the climate's weathering factor, `ground::weathering_factor`), then
+    /// this tick's surface lowering removes it first and deposition and
+    /// dust fall add to it. Bedrock below takes what the regolith can't
+    /// give. Erosion still moves `core:elevation`; the regolith only
+    /// tracks how much of the change was loose cover. Also writes
+    /// `erosion_rate`.
+    pub(crate) fn update_regolith(&mut self, dt: f64) {
+        let p = &self.params;
+        let (p0, h0, sea) = (p.regolith_production_m_yr, p.regolith_depth_m.max(1e-9), p.sea_level_m);
+        let c = &self.climate;
+        let before = &self.surface_change;
+        let (reg, elev) = self.fields.values_mut2(H.regolith, H.elevation);
+        let mut rate = vec![0.0; reg.len()];
+        reg.par_iter_mut().zip(rate.par_iter_mut()).enumerate().for_each(|(i, (r, e))| {
+            let change = elev[i] - before[i];
+            *e = -change / dt.max(1e-12);
+            if elev[i] > sea && c.temperature_c.len() == elev.len() {
+                let w = crate::ground::weathering_factor(c.temperature_c[i], c.precip_m_yr[i]);
+                // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h0 ln(e^(h/h0) + P0 w t / h0)
+                *r = h0 * ((*r / h0).exp_d() + p0 * w * dt / h0).ln_d();
+            }
+            *r = (*r + change).max(0.0);
+        });
+        self.erosion_rate = rate;
+    }
+
+    /// One run of the cryosphere over `dt` years on the current climate
+    /// (`crate::cryosphere::step`).
+    pub(super) fn step_ice(&mut self, dt: f64) {
+        let p = &self.params;
+        let c = &self.climate;
+        if c.temperature_c.len() != self.space.len() {
+            return;
+        }
+        let inp = crate::cryosphere::Inputs {
+            space: &self.space,
+            bed: self.fields.values(H.elevation),
+            sea: p.sea_level_m,
+            area_m2: &self.area_m2,
+            radius_m: p.radius_m,
+            temperature_c: &c.temperature_c,
+            amplitude_k: &c.temperature_amplitude_k,
+            precip_m_yr: &c.precip_m_yr,
+            seasonality: &c.precip_seasonality,
+            phase: &c.precip_phase,
+            lapse_k_per_km: p.climate.lapse_k_per_km,
+            water_density_kg_m3: p.tectonics.water_density_kg_m3,
+            rain_snow: crate::cryosphere::rain_snow(),
+        };
+        let mut ice = self.fields.values(H.ice).to_vec();
+        crate::cryosphere::step(&p.ice, &inp, &mut ice, &mut self.cryosphere, dt);
+        self.fields.values_mut(H.ice).copy_from_slice(&ice);
+    }
+
+    /// Water held in the ice, m³ (taken from the ocean).
+    pub fn ice_water_m3(&self) -> f64 {
+        crate::cryosphere::ice_water_m3(self.fields.values(H.ice), &self.area_m2, self.params.tectonics.water_density_kg_m3)
+    }
+
+    /// Ice cover per leaf, 0 or 1: glacier ice thicker than `ice.cover_m`,
+    /// or sea ice where the sea's annual mean air temperature is below
+    /// `climate.ice_temp_c` (the cryosphere has no sea ice; decision 49).
+    pub fn ice_cover(&self) -> Vec<f64> {
+        (0..self.space.len()).map(|i| if self.ice_covered(i) { 1.0 } else { 0.0 }).collect()
+    }
+
+    /// Whether leaf `i` is under ice (see [`World::ice_cover`]).
+    pub fn ice_covered(&self, i: usize) -> bool {
+        let p = &self.params;
+        let sea_ice = self.fields.values(H.elevation)[i] <= p.sea_level_m
+            && self.climate.temperature_c.get(i).is_some_and(|&t| t < p.climate.ice_temp_c);
+        self.fields.values(H.ice)[i] > p.ice.cover_m || sea_ice
+    }
+
+    /// Glacier cover per leaf, 0 or 1 (`ice.cover_m`; no sea ice).
+    pub fn glacier_cover(&self) -> Vec<f64> {
+        let cover_m = self.params.ice.cover_m;
+        self.fields.values(H.ice).iter().map(|&h| if h > cover_m { 1.0 } else { 0.0 }).collect()
     }
 
     /// Deep water cycle and escape, once per plate step (`geochem::GeochemState::step_water`).
@@ -665,7 +1008,7 @@ impl World {
         self.geochem.step_water(
             &self.params.geochem,
             crate::geochem::WaterInputs {
-                elevation: &self.elevation,
+                elevation: self.fields.values(H.elevation),
                 area_m2: &self.area_m2,
                 sea_level_m: self.params.sea_level_m,
                 radius_m: self.params.radius_m,
@@ -680,13 +1023,14 @@ impl World {
 
     /// The slow carbon cycle (`geochem::GeochemState::step_carbon`).
     fn carbon_cycle(&mut self, dt_yr: f64) {
+        let ice = self.ice_cover();
         self.geochem.step_carbon(
             &self.params.geochem,
             crate::geochem::CarbonInputs {
-                elevation: &self.elevation,
+                elevation: self.fields.values(H.elevation),
                 area_m2: &self.area_m2,
                 sea_level_m: self.params.sea_level_m,
-                ice_temp_c: self.params.climate.ice_temp_c,
+                ice_cover: &ice,
                 temperature_c: &self.climate.temperature_c,
                 runoff_m_yr: &self.climate.runoff_m_yr,
                 vegetation: &self.climate.vegetation,
@@ -704,26 +1048,32 @@ impl World {
     /// rock has to give, `ground::parent_nutrients`), dust fall, volcanic ash
     /// and fresh sediment, minus leaching by heavy rain. Sea: upwelling, dust
     /// fall and river mouths. Soil fertility scales vegetation.
-    pub(super) fn update_fertility(&mut self) {
+    /// Solve soil and sea nutrients for the leaves in `chunk` (the
+    /// scheduler's due range). With `cadence` 1 the solution is written
+    /// directly; otherwise each solved leaf gets the tendency
+    /// `(solved − current) / cadence`, applied every tick, so the field
+    /// moves smoothly between solves.
+    pub(super) fn update_fertility(&mut self, chunk: std::ops::Range<usize>, cadence: u32) {
         let g = &self.params.geochem;
         let sea = self.params.sea_level_m;
         let c = &self.climate;
-        let n = self.mesh.len();
-        let land: Vec<usize> = (0..n).filter(|&i| self.elevation[i] > sea).collect();
+        let n = self.space.len();
+        let land: Vec<usize> = (0..n).filter(|&i| self.fields.values(H.elevation)[i] > sea).collect();
         let mean_runoff = land.iter().map(|&i| c.runoff_m_yr[i]).sum::<f64>() / land.len().max(1) as f64;
         let mean_cell_runoff = self.runoff.iter().sum::<f64>() / land.len().max(1) as f64;
-        let (soil, water): (Vec<f64>, Vec<f64>) = (0..n)
+        let (soil, water): (Vec<f64>, Vec<f64>) = chunk
+            .clone()
             .into_par_iter()
             .map(|i| {
                 let dust = c.dust_deposition_m_yr[i] * 1000.0 * g.fertility_dust;
-                if self.elevation[i] > sea {
+                if self.fields.values(H.elevation)[i] > sea {
                     let weathering = g.fertility_weathering
                         * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf_d(g.weathering_runoff_exponent)
                         * ((c.temperature_c[i] - g.fertility_weathering_reference_c.get()) / g.weathering_temp_efold_k.get()).exp_d()
                         // What the rock has to give: basalt rich, quartz sandstone poor.
                         * crate::ground::parent_nutrients(self, i);
-                    let ash = g.fertility_ash * self.uplift[i].max(0.0) * 1000.0;
-                    let sediment = g.fertility_sediment * self.surface_load[i].max(0.0);
+                    let ash = g.fertility_ash * self.fields.values(H.uplift)[i].max(0.0) * 1000.0;
+                    let sediment = g.fertility_sediment * self.fields.values(H.surface_load)[i].max(0.0);
                     let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr.get()).max(0.0)).exp_d();
                     ((1.0 - (-(weathering + dust + ash + sediment)).exp_d()) * leach, 0.0)
                 } else {
@@ -734,11 +1084,23 @@ impl World {
             })
             .unzip();
         let floor = g.vegetation_fertility_floor;
-        for (v, s) in self.climate.vegetation.iter_mut().zip(&soil) {
+        if cadence <= 1 {
+            self.fields.values_mut(H.soil_fertility)[chunk.clone()].copy_from_slice(&soil);
+            self.fields.values_mut(H.sea_fertility)[chunk].copy_from_slice(&water);
+        } else {
+            let n = cadence as f64;
+            for (field, solved) in [(H.soil_fertility, &soil), (H.sea_fertility, &water)] {
+                let now = self.fields.values(field)[chunk.clone()].to_vec();
+                let rate = &mut self.fields.tendency_mut(field)[chunk.clone()];
+                for ((r, s), v) in rate.iter_mut().zip(solved).zip(&now) {
+                    *r = (s - v) / n;
+                }
+            }
+        }
+        let soil_now = self.fields.values(H.soil_fertility);
+        for (v, s) in self.climate.vegetation.iter_mut().zip(soil_now) {
             *v *= floor + (1.0 - floor) * s;
         }
-        self.soil_fertility = soil;
-        self.sea_fertility = water;
     }
 }
 
@@ -774,12 +1136,12 @@ impl World {
 
         let mut h = DigestFnv::new();
         h.f(w.time_yr);
-        h.fs(&w.elevation);
-        h.fs(&w.uplift);
-        h.fs(&w.surface_load);
-        h.fs(&w.erodibility);
-        h.fs(&w.soil_fertility);
-        h.fs(&w.sea_fertility);
+        h.fs(w.elevation());
+        h.fs(w.uplift());
+        h.fs(w.surface_load());
+        h.fs(w.erodibility());
+        h.fs(w.soil_fertility());
+        h.fs(w.sea_fertility());
         let t = &w.plates;
         t.plate.iter().for_each(|&k| h.u64(k as u64));
         t.continental.iter().for_each(|&c| h.u64(c as u64));
@@ -818,7 +1180,7 @@ mod tests {
     /// balance within a few carbon timescales.
     #[test]
     fn weathering_thermostat_recovers_from_co2_spike() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         let dt = 1e5;
         // Let the plates settle so the cycle calibrates.
         for _ in 0..300 {
@@ -837,7 +1199,7 @@ mod tests {
     /// Comet water raises the sea; deeper oceans regas faster, pulling back.
     #[test]
     fn comet_water_raises_sea_level() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         let dt = 1e5;
         for _ in 0..10 {
             w.step(dt);
@@ -857,7 +1219,7 @@ mod tests {
     /// green and diversifies.
     #[test]
     fn modern_biosphere_holds_oxygen() {
-        let mut w = World::new(4, 3, Params::default());
+        let mut w = World::new(5, 3, Params::default());
         let lineages = w.life.lineages.len();
         for _ in 0..400 {
             w.step(1e5);
@@ -873,7 +1235,7 @@ mod tests {
     fn lifeless_planet_loses_oxygen() {
         let mut params = Params::default();
         params.evolution.biosphere = "lifeless".into();
-        let mut w = World::new(4, 3, params);
+        let mut w = World::new(5, 3, params);
         for _ in 0..200 {
             w.step(1e5);
         }

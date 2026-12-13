@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use rayon::prelude::*;
 use sim_core::dmath::DetMath;
-use sim_core::mesh::{V3, dot, sub, tangent_frame};
+use sim_core::geom::{V3, dot, sub, tangent_frame};
 
 use crate::space::Space;
 
@@ -171,7 +171,7 @@ mod tests {
     use super::*;
     use crate::config::SpaceConfig;
     use crate::cube;
-    use sim_core::mesh::length;
+    use sim_core::geom::length;
     use sim_core::rng::Rng;
 
     fn adaptive() -> Space {

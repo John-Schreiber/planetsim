@@ -76,7 +76,7 @@ fn later_rows_use_channels_only() {
 #[test]
 fn generated_traits_join_the_world() {
     use sim::traits::TraitRow;
-    let mut w = sim::world::World::new(4, 3, sim::world::Params::default());
+    let mut w = sim::world::World::new(5, 3, sim::world::Params::default());
     let row = |slug: &str, k: f64, upkeep: f64| -> TraitRow {
         toml::from_str(&format!(
             "slug = '{slug}'\nname = '{slug} test'\nnote = 'A test.'\nupkeep = {upkeep}\nrarity = 0.5\npressure = {{ terms = [['cold', 2.0]] }}\neffect = [{{ channel = 'cold_tolerance', k = {k} }}]"

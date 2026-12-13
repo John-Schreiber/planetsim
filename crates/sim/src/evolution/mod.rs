@@ -1,7 +1,8 @@
 //! Life: lineages on ecoregions, a hidden innovation tree, and feedbacks.
 //!
 //! Fast because it works with lineages, not individuals:
-//! - **Ecoregions** are cells of a coarse icosphere. Each gets climate,
+//! - **Ecoregions** are the nodes of a coarse level view of the world's
+//!   space (`region_level`). Each gets climate,
 //!   light, nutrients, vents and land/sea shares from the physics.
 //! - **Lineages** carry a few traits (habitat, energy source, thermal niche,
 //!   water need, dispersal, pigment, a hidden body-plan vector) plus a set of
@@ -23,10 +24,10 @@
 //!   rock-dissolving weathering, shell burial, erosion protection and
 //!   burrowing go back to the physics.
 
-use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, V3};
+use crate::geom::V3;
+use sim_space::Space;
 use crate::milestones::Reached;
 use crate::names;
 use crate::rng::Rng;
@@ -48,8 +49,12 @@ pub use types::*;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Evolution {
-    pub mesh: Mesh,
-    /// Terrain cell → region.
+    /// The life regions: the world's space seen at `region_level` (a
+    /// coarse view's nodes, so regions share keys with the leaves).
+    pub space: Space,
+    /// Leaf → region (the leaf's ancestor at the region level): key
+    /// arithmetic, rebuilt on load (`restore_geometry`).
+    #[serde(skip)]
     pub owner: Vec<u32>,
     pub env: Vec<RegionEnv>,
     area: Vec<f64>,
@@ -93,6 +98,11 @@ pub struct Evolution {
     /// Fire the player set per region (`Evolution::ignite`), 0–1, dying
     /// down e-fold per `IGNITED_MYR`; it adds to `fire`.
     pub ignited: Vec<f64>,
+    /// Wildfire activity per land leaf of the world's space, 0–1
+    /// (`Evolution::leaf_fires`); derived each step, not saved (empty
+    /// until the first step after a load).
+    #[serde(skip)]
+    pub fire_leaf: Vec<f64>,
     /// Orders, families and genera.
     pub taxa: Vec<Taxon>,
     /// The world's phonology, as indices into `CONSONANTS` and `VOWELS`.
@@ -115,9 +125,10 @@ pub struct Evolution {
 }
 
 impl Evolution {
-    pub fn new(fine: &Mesh, p: &EvolutionParams, seed: u64) -> Self {
-        let mesh = Mesh::icosphere(p.region_level.min(fine.level));
-        let owner = fine.pos.par_iter().map(|&x| mesh.nearest_fast(x)).collect();
+    pub fn new(fine: &Space, p: &EvolutionParams, seed: u64) -> Self {
+        let view = fine.level_view((p.region_level as u8).min(fine.finest_level()));
+        let owner = view.owners().to_vec();
+        let space = view.space().clone();
         let mut rng = Rng::new(seed ^ 0x11fe_5eed);
         let mut name_rng = Rng::new(seed ^ 0x7a40_0a3e);
         // A phonology per world: names sound alike within a world.
@@ -130,8 +141,8 @@ impl Evolution {
             }
         }
         let nt = weights.len();
-        let n = mesh.len();
-        let area = mesh.area.clone();
+        let n = space.len();
+        let area = space.areas().to_vec();
         let mut evo = Evolution {
             owner,
             env: vec![RegionEnv::default(); n],
@@ -158,6 +169,7 @@ impl Evolution {
             undecayed: vec![0.0; n],
             fire: vec![0.0; n],
             ignited: vec![0.0; n],
+            fire_leaf: Vec::new(),
             taxa: Vec::new(),
             consonants,
             vowels,
@@ -167,7 +179,7 @@ impl Evolution {
             reached: Vec::new(),
             eras: Vec::new(),
             recovery_target: None,
-            mesh,
+            space,
         };
         for _ in 0..p.attractor_count {
             let form = [0; 4].map(|_| evo.rng.range(-1.0, 1.0));
@@ -203,7 +215,7 @@ impl Evolution {
                 form,
                 converged: None,
                 radiation: 0.0,
-                pop: vec![0.0; self.mesh.len()],
+                pop: vec![0.0; self.space.len()],
                 biomass: 0.0,
                 size: if innov & bit(innov::MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
                 genus: 0,
@@ -222,7 +234,7 @@ impl Evolution {
             // Start at capacity alone; competition settles the rest.
             let t_max = p.max_temp_c(env.surface_pressure_bar);
             let food = [1.0, 0.5];
-            for r in 0..self.mesh.len() {
+            for r in 0..self.space.len() {
                 let fold = self.fold(p, &l);
                 l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, food, [0.0; 2], ecology::Local::default()) as f32;
             }
@@ -247,6 +259,7 @@ impl Evolution {
         }
         self.feedbacks(p);
         self.fires(p, env.o2_bar, 0.0);
+        self.leaf_fires(p, env);
         self.check_milestones(env.o2_bar, false);
     }
 
@@ -329,7 +342,93 @@ impl Evolution {
     }
 
     pub fn region_of(&self, p: V3) -> usize {
-        self.mesh.nearest_fast(p) as usize
+        self.space.locate(p)
+    }
+
+    /// A region's stable key: its cube-tree node's Morton key bits (regions
+    /// are a fixed level, so keys never change; life-roles request 1).
+    pub fn region_key(&self, r: usize) -> u64 {
+        self.space.keys()[r].bits()
+    }
+
+    /// The run of `leaves` (a finer space's keys, Morton-sorted) that region
+    /// `r` holds: one contiguous range, by key arithmetic.
+    pub fn region_leaves(&self, r: usize, leaves: &[sim_space::Key]) -> std::ops::Range<usize> {
+        let k = self.space.keys()[r];
+        let lo = leaves.partition_point(|x| x.bits() < k.bits());
+        let hi = leaves.partition_point(|x| x.bits() < k.end());
+        lo..hi
+    }
+
+    /// A lineage's order: the taxon id (stable across ticks) at order rank.
+    pub fn order_of(&self, lineage: usize) -> u32 {
+        self.taxon_at(self.lineages[lineage].genus, Rank::Order)
+    }
+
+    /// Every (region, order) with population, sorted: what
+    /// `order_appear` / `order_vanish` compare across a life step.
+    pub fn order_presence(&self) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        for (l, lin) in self.lineages.iter().enumerate() {
+            if lin.pop.iter().all(|&p| p <= 0.0) {
+                continue;
+            }
+            let order = self.order_of(l);
+            for (r, &p) in lin.pop.iter().enumerate() {
+                if p > 0.0 {
+                    out.push((r as u32, order));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// What readers outside the sim need of life per region and lineage
+    /// (life-roles spec §8 request 2): built on demand from the live
+    /// state, so it can't drift from it.
+    pub fn snapshot(&self) -> LifeSnapshot {
+        let alive: Vec<usize> = (0..self.lineages.len()).filter(|&l| self.lineages[l].pop.iter().any(|&p| p > 0.0)).collect();
+        let mut regions: Vec<RegionLife> =
+            (0..self.space.len()).map(|r| RegionLife { key: self.region_key(r), lineages: Vec::new() }).collect();
+        for &l in &alive {
+            for (r, &p) in self.lineages[l].pop.iter().enumerate() {
+                if p > 0.0 {
+                    regions[r].lineages.push((l as u32, p));
+                }
+            }
+        }
+        let lineages = alive
+            .iter()
+            .map(|&l| {
+                let x = &self.lineages[l];
+                LineageStats {
+                    lineage: l as u32,
+                    order: self.order_of(l),
+                    traits: (0..128u16).filter(|&k| x.innov & (1u128 << k) != 0).collect(),
+                    energy: x.energy,
+                    habitat: x.habitat,
+                    form: x.form,
+                    log_mass_kg: x.size,
+                    pigment: x.pigment,
+                    t_opt_c: x.t_opt,
+                    t_tol_k: x.t_tol,
+                    water_need: x.water_need,
+                }
+            })
+            .collect();
+        LifeSnapshot { regions, lineages }
+    }
+
+    /// The region level (cube level of the region view).
+    pub fn region_level(&self) -> u8 {
+        self.space.finest_level()
+    }
+
+    /// Rebuild the leaf → region map a snapshot leaves out.
+    pub(crate) fn restore_geometry(&mut self, fine: &Space) {
+        self.owner = fine.level_view(self.region_level()).owners().to_vec();
     }
 
     /// One evolutionary step of `dt_yr`.
@@ -360,6 +459,7 @@ impl Evolution {
         self.extinguish(p);
         self.feedbacks(p);
         self.fires(p, env.o2_bar, dt_yr / 1e6);
+        self.leaf_fires(p, env);
         self.check_milestones(env.o2_bar, true);
         self.time_myr
     }

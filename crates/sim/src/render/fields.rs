@@ -1,17 +1,19 @@
-//! GPU/viewer field packers and mesh-to-region sampling caches.
+//! GPU/viewer field packers and space-to-region sampling caches.
 
 use std::f64::consts::PI;
 
 use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, from_lon_lat};
+use crate::geom::{V3, from_lon_lat};
+use sim_space::Space;
 use crate::noise::smoothstep;
 use crate::world::World;
 
 use super::colors::lineage_hue;
 
-/// Where each pixel falls on the mesh: three cells and interpolation weights.
+/// Where each pixel falls on the space: the three leaves with the largest
+/// weights of the space's smooth kernel (`sample_weights`), renormalised.
 pub(crate) struct Sample {
     pub(crate) tri: [u32; 3],
     pub(crate) w: [f32; 3],
@@ -30,64 +32,56 @@ impl Sample {
     }
 }
 
-pub(crate) fn sample_grid(mesh: &Mesh, width: usize, height: usize) -> Vec<Sample> {
+impl Sample {
+    /// The kernel's three heaviest leaves at `p`.
+    pub(crate) fn at(space: &Space, p: V3) -> Sample {
+        let mut w = space.sample_weights(p);
+        w.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        w.truncate(3);
+        let total: f64 = w.iter().map(|x| x.1).sum();
+        let mut s = Sample { tri: [w[0].0 as u32; 3], w: [1.0, 0.0, 0.0] };
+        for (k, &(j, wj)) in w.iter().enumerate() {
+            s.tri[k] = j as u32;
+            s.w[k] = (wj / total) as f32;
+        }
+        s
+    }
+}
+
+pub(crate) fn sample_grid(space: &Space, width: usize, height: usize) -> Vec<Sample> {
     let mut out: Vec<Sample> = (0..width * height).map(|_| Sample { tri: [0; 3], w: [1.0, 0.0, 0.0] }).collect();
     out.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
         let lat = PI / 2.0 - (y as f64 + 0.5) / height as f64 * PI;
-        let mut hint = 0u32;
         for (x, s) in row.iter_mut().enumerate() {
             let lon = -PI + (x as f64 + 0.5) / width as f64 * 2.0 * PI;
-            let (v, tri) = mesh.locate(from_lon_lat(lon, lat), hint);
-            hint = v;
-            *s = match tri {
-                Some((t, w)) => Sample { tri: t, w: w.map(|x| x as f32) },
-                None => Sample { tri: [v; 3], w: [1.0, 0.0, 0.0] },
-            };
+            *s = Sample::at(space, from_lon_lat(lon, lat));
         }
     });
     out
 }
 
-/// Where each cell lies among the life regions (a triangle of the region
-/// mesh and weights), cached per pair of mesh sizes: both meshes are fixed
-/// for a given level.
+/// Where each leaf lies among the life regions (the region view's kernel
+/// weights), cached per pair of space sizes: both trees are fixed for a
+/// given level.
 pub(crate) fn region_samples(world: &World) -> std::sync::Arc<Vec<Sample>> {
     use std::sync::{Arc, Mutex};
     type Cache = Option<((usize, usize), Arc<Vec<Sample>>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
-    let key = (world.mesh.len(), world.life.mesh.len());
+    let key = (world.space.len(), world.life.space.len());
     let mut cache = CACHE.lock().expect("region sample cache");
     if let Some((k, v)) = cache.as_ref()
         && *k == key
     {
         return v.clone();
     }
-    let regions = &world.life.mesh;
-    let v: Vec<Sample> = world
-        .mesh
-        .pos
-        .par_chunks(1024)
-        .flat_map_iter(|chunk| {
-            let mut hint = regions.nearest_fast(chunk[0]);
-            chunk
-                .iter()
-                .map(move |&p| {
-                    let (v, tri) = regions.locate(p, hint);
-                    hint = v;
-                    match tri {
-                        Some((t, w)) => Sample { tri: t, w: w.map(|x| x as f32) },
-                        None => Sample { tri: [v; 3], w: [1.0, 0.0, 0.0] },
-                    }
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let regions = &world.life.space;
+    let v: Vec<Sample> = world.space.samples().par_iter().map(|&p| Sample::at(regions, p)).collect();
     let v = Arc::new(v);
     *cache = Some((key, v.clone()));
     v
 }
 
-/// Map each terrain cell's nearest life-region index (cached per mesh-level pair).
+/// Map each terrain cell's nearest life-region index (cached per space-level pair).
 pub fn map_nearest_regions<T>(world: &World, mut f: impl FnMut(usize) -> T) -> Vec<T> {
     region_samples(world).iter().map(|s| f(s.nearest())).collect()
 }
@@ -106,7 +100,7 @@ pub fn life_fields(world: &World) -> Vec<[f32; 4]> {
     use crate::evolution::{Energy, Habitat};
     use crate::traits::bit;
     let life = &world.life;
-    let n = life.mesh.len();
+    let n = life.space.len();
     // Per region: land producers, woody land producers, sea producers, tool users.
     let mut sums = vec![[0.0f64; 4]; n];
     for l in &life.lineages {
@@ -149,7 +143,7 @@ pub fn life_fields(world: &World) -> Vec<[f32; 4]> {
         })
         .collect();
     let samples = region_samples(world);
-    (0..world.mesh.len())
+    (0..world.space.len())
         .into_par_iter()
         .map(|i| {
             let s = &samples[i];
@@ -172,10 +166,10 @@ pub fn wildfire(world: &World) -> Vec<f32> {
     let fire = &world.life.fire;
     let sea = world.params.sea_level_m;
     let samples = region_samples(world);
-    (0..world.mesh.len())
+    (0..world.space.len())
         .into_par_iter()
         .map(|i| {
-            if world.elevation[i] <= sea {
+            if world.elevation()[i] <= sea {
                 return 0.0;
             }
             let s = &samples[i];
@@ -204,7 +198,7 @@ pub fn fauna(world: &World) -> Vec<FaunaSpot> {
     use crate::evolution::{Energy, Habitat};
     use crate::traits::bit;
     let life = &world.life;
-    let n = life.mesh.len();
+    let n = life.space.len();
     // Per region and habitat: total density, and the densest lineage.
     let mut total = vec![[0.0f64; 2]; n];
     let mut best = vec![[(usize::MAX, 0.0f32); 2]; n];
@@ -235,7 +229,7 @@ pub fn fauna(world: &World) -> Vec<FaunaSpot> {
             let sea_room = (1.0 - env.land).max(0.05);
             let (land_li, sea_li) = (best[r][1].0, best[r][0].0);
             FaunaSpot {
-                dir: life.mesh.pos[r],
+                dir: life.space.sample_pos(r),
                 land_density: (total[r][1] / land_room) as f32,
                 land_colour: colour(land_li),
                 land_flies: land_li != usize::MAX && life.lineages[land_li].innov & bit(FLIGHT) != 0,
@@ -248,7 +242,7 @@ pub fn fauna(world: &World) -> Vec<FaunaSpot> {
 
 /// Shader coast weights per cell: `[sand, rock, mud, ice]` (0–1).
 pub fn coast_weights(world: &World) -> Vec<[f32; 4]> {
-    let n = world.mesh.len();
+    let n = world.space.len();
     if world.coast.scores.len() != n {
         return vec![[0.0; 4]; n];
     }
@@ -278,11 +272,11 @@ pub fn rivers(world: &World) -> Vec<(u32, u32, f32)> {
     let mean_area = world.area_m2.iter().sum::<f64>() / world.area_m2.len().max(1) as f64;
     let threshold = 40.0 * mean_area * 0.3;
     let sea = world.params.sea_level_m;
-    (0..world.mesh.len())
+    (0..world.space.len())
         .filter_map(|i| {
             let q = world.flow.discharge[i];
             let rcv = world.flow.receiver[i] as usize;
-            if rcv == i || q < threshold || world.elevation[i] <= sea {
+            if rcv == i || q < threshold || world.elevation()[i] <= sea {
                 return None;
             }
             let strength = ((q / threshold).ln_d() / 1000f64.ln_d()).clamp(0.0, 1.0);
@@ -297,8 +291,8 @@ pub fn rivers(world: &World) -> Vec<(u32, u32, f32)> {
 /// glow only faintly.
 pub fn volcanic_glow(world: &World) -> Vec<f32> {
     use crate::tectonics::Boundary;
-    let mesh = &world.mesh;
-    let n = mesh.len();
+    let space = &world.space;
+    let n = space.len();
     let sea = world.params.sea_level_m;
     let tp = &world.params.tectonics;
     let r = world.params.radius_m;
@@ -311,10 +305,10 @@ pub fn volcanic_glow(world: &World) -> Vec<f32> {
             _ => 0.0,
         })
         .collect();
-    let mut field = |centre: crate::mesh::V3, radius_km: f64, strength: f32| {
+    let mut field = |centre: crate::geom::V3, radius_km: f64, strength: f32| {
         let cos_r = (radius_km * 1000.0 / r).min(std::f64::consts::PI).cos_d();
-        for (i, &p) in mesh.pos.iter().enumerate() {
-            let c = crate::mesh::dot(p, centre);
+        for (i, &p) in space.samples().iter().enumerate() {
+            let c = crate::geom::dot(p, centre);
             if c > cos_r {
                 // Brightest at the centre, patchy toward the edge.
                 let edge = ((c - cos_r) / (1.0 - cos_r)).clamp(0.0, 1.0) as f32;
@@ -343,7 +337,7 @@ pub fn volcanic_glow(world: &World) -> Vec<f32> {
         field(imp.pos, 0.5 * world.params.impacts.crater_ratio * imp.diameter_km, fade);
     }
     for (i, x) in g.iter_mut().enumerate() {
-        if world.elevation[i] <= sea {
+        if world.elevation()[i] <= sea {
             *x *= 0.2;
         }
     }

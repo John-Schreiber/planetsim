@@ -3,11 +3,12 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::mesh::{MAT3_IDENTITY, Mesh, V3, cross, normalize, scale};
+use crate::geom::{MAT3_IDENTITY, V3, cross, normalize, scale};
+use sim_space::Space;
 use crate::rng::Rng;
 
 use super::motion::align_pole;
-use super::{Boundary, Crust, FxMap, Plate, PlateFields, Plume, TectonicParams, Tectonics};
+use super::{Boundary, Plate, PlateFields, Plume, TectonicParams, Tectonics};
 
 #[derive(Clone, Copy)]
 struct Grow {
@@ -37,8 +38,8 @@ impl Ord for Grow {
 }
 
 impl Tectonics {
-    pub fn new(mesh: &Mesh, elevation: &[f64], sea: f64, p: &TectonicParams, radius_m: f64, seed: u64) -> Self {
-        Self::from_fields(mesh, elevation, sea, p, radius_m, seed, PlateFields::default())
+    pub fn new(space: &Space, elevation: &[f64], sea: f64, p: &TectonicParams, radius_m: f64, seed: u64) -> Self {
+        Self::from_fields(space, elevation, sea, p, radius_m, seed, PlateFields::default())
     }
 
     /// Plates and crust from given fields (scenarios). Whatever `fields`
@@ -46,9 +47,10 @@ impl Tectonics {
     /// with random Euler poles, continents where elevation clears the shelf,
     /// ocean-floor age from depth, thickness that floats each column where it
     /// is. `tectonic_m` starts equal to thickness (no surface loads yet),
-    /// `datum_m` at `sea`, and the step counter at zero.
+    /// `datum_m` at `sea`, and the step counter at zero. Each leaf gets one
+    /// crust particle at its sample.
     pub fn from_fields(
-        mesh: &Mesh,
+        space: &Space,
         elevation: &[f64],
         sea: f64,
         p: &TectonicParams,
@@ -56,12 +58,12 @@ impl Tectonics {
         seed: u64,
         fields: PlateFields,
     ) -> Self {
-        let n = mesh.len();
+        let n = space.len();
         let mut rng = Rng::new(seed ^ 0x7ec7_0000_0000);
         let PlateFields { plates: given, age_myr, continental, thickness_m } = fields;
         let (plate, omega) = match given {
             Some((plate, omega)) => {
-                assert_eq!(plate.len(), n, "plate ids for {} cells, mesh has {n}", plate.len());
+                assert_eq!(plate.len(), n, "plate ids for {} cells, space has {n}", plate.len());
                 assert!(
                     plate.iter().all(|&k| (k as usize) < omega.len()),
                     "plate ids must index the {} Euler vectors",
@@ -69,7 +71,7 @@ impl Tectonics {
                 );
                 (plate, omega)
             }
-            None => Self::random_plates(mesh, p, radius_m, &mut rng),
+            None => Self::random_plates(space, p, radius_m, &mut rng),
         };
         for (what, len) in [
             ("continental", continental.as_ref().map(Vec::len)),
@@ -77,7 +79,7 @@ impl Tectonics {
             ("thickness", thickness_m.as_ref().map(Vec::len)),
         ] {
             if let Some(len) = len {
-                assert_eq!(len, n, "{what} for {len} cells, mesh has {n}");
+                assert_eq!(len, n, "{what} for {len} cells, space has {n}");
             }
         }
 
@@ -107,22 +109,8 @@ impl Tectonics {
                 .collect()
         });
 
-        let mut plates: Vec<Plate> = omega
-            .into_iter()
-            .map(|omega| Plate { omega, rotation: MAT3_IDENTITY, rest: FxMap::default(), subducting: 0, colliding: 0 })
-            .collect();
-        for i in 0..n {
-            let crust = Crust {
-                elevation: elevation[i],
-                carried: 0.0,
-                continental: continental[i],
-                age_myr: age_myr[i],
-                dynamic_m: 0.0,
-                thickness_m: thickness_m[i],
-                tectonic_m: thickness_m[i],
-            };
-            plates[plate[i] as usize].rest.insert(i as u32, crust);
-        }
+        let plates: Vec<Plate> =
+            omega.into_iter().map(|omega| Plate::new(omega, MAT3_IDENTITY)).collect();
 
         let mut t = Tectonics {
             plates,
@@ -132,6 +120,7 @@ impl Tectonics {
             boundary: vec![Boundary::Interior; n],
             convergence_m_yr: vec![0.0; n],
             rifts: 0,
+            subduction_starts: 0,
             elapsed_myr: 0.0,
             vigor: p.mantle_vigor,
             crust_lost_collision: 0,
@@ -140,15 +129,45 @@ impl Tectonics {
             crust_lost_erosion: 0,
             spread_area_sr: 0.0,
             subducted_area_sr: 0.0,
+            spread_acc_sr: 0.0,
+            subducted_acc_sr: 0.0,
             plumes: Vec::new(),
             dynamic_topo: vec![0.0; n],
             tectonic_m: thickness_m.clone(),
             thickness_m,
             datum_m: sea,
-            rest_index: (0..n as u32).collect(),
             seed,
             steps: 0,
+            ticks: 0,
+            particles: super::particles::new_store(),
+            inserted: 0,
+            holes_filled: 0,
+            hidden_folded: 0,
+            merged: 0,
+            fragments_merged: 0,
+            plates_fused: 0,
+            plates_welded: 0,
+            plates_consumed: 0,
+            pair_calm_myr: Vec::new(),
+            ease_left: 0,
+            tick_yr: 0.0,
+            crust_events: Vec::new(),
+            gathered: Default::default(),
+            weights: Default::default(),
+            pending_m: vec![0.0; n],
+            volcanic_m_yr: vec![0.0; n],
+            tectonic_uplift: vec![0.0; n],
+            cache: Default::default(),
+            rest_leaf: Vec::new(),
+            hood: Default::default(),
+            scratch_nodes: Vec::new(),
+            scratch_shares: Vec::new(),
+            tick_seconds: [0.0; 11],
+            gathered_nodes: 0,
         };
+        // One particle per leaf, at its sample (port plan §4.2). Surface
+        // loads start at zero.
+        t.seed_particles(space, &vec![0.0; n]);
         for _ in 0..p.plume_initial_count {
             let pos = rng.unit_vector();
             let lifetime = p.plume_lifetime_myr * rng.range(0.5, 1.5);
@@ -163,8 +182,8 @@ impl Tectonics {
 
     /// Plates grown from random seeds (jittered costs give ragged outlines),
     /// each with a random Euler pole and speed.
-    fn random_plates(mesh: &Mesh, p: &TectonicParams, radius_m: f64, rng: &mut Rng) -> (Vec<u16>, Vec<V3>) {
-        let n = mesh.len();
+    fn random_plates(space: &Space, p: &TectonicParams, radius_m: f64, rng: &mut Rng) -> (Vec<u16>, Vec<V3>) {
+        let n = space.len();
         let count = (p.plate_count.max(1) as usize).min(n).min(u16::MAX as usize);
         let jitter: Vec<f64> = (0..n).map(|_| rng.f64()).collect();
         let mut plate = vec![u16::MAX; n];
@@ -178,9 +197,10 @@ impl Tectonics {
                 continue;
             }
             plate[c] = k;
-            for (&j, &a) in mesh.neighbors(c).iter().zip(mesh.neighbor_angles(c)) {
+            for nb in space.neighbours(c) {
+                let j = nb.leaf;
                 if plate[j as usize] == u16::MAX {
-                    let step = a * (1.0 + p.plate_irregularity * jitter[j as usize]);
+                    let step = nb.dist * (1.0 + p.plate_irregularity * jitter[j as usize]);
                     heap.push(Grow { cost: cost + step, cell: j, plate: k });
                 }
             }

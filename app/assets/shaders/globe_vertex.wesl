@@ -36,34 +36,9 @@ struct TileGpu {
 @if(GLOBE_TILES)
 @group(3) @binding(16) var<storage, read> tile_data: array<TileGpu>;
 
-// Tangent (equiangular) cube-face projection matching `tiles::cube_to_sphere`.
-// Right-handed bases (right × up == normal) in Bevy axes (Y up).
-@if(GLOBE_TILES)
-fn cube_to_sphere(face: u32, uv01: vec2<f32>) -> vec3<f32> {
-    let s = tan((uv01.x * 2.0 - 1.0) * TILE_FRAC_PI_4);
-    let t = tan((uv01.y * 2.0 - 1.0) * TILE_FRAC_PI_4);
-    var p: vec3<f32>;
-    if (face == 0u) {
-        p = vec3<f32>(1.0, t, -s);
-    } else if (face == 1u) {
-        p = vec3<f32>(-1.0, t, s);
-    } else if (face == 2u) {
-        p = vec3<f32>(s, 1.0, -t);
-    } else if (face == 3u) {
-        p = vec3<f32>(s, -1.0, t);
-    } else if (face == 4u) {
-        p = vec3<f32>(s, t, 1.0);
-    } else {
-        p = vec3<f32>(-s, t, -1.0);
-    }
-    return normalize(p);
-}
-
-@if(GLOBE_TILES)
-fn unpack_lookup_weights(t: vec4<u32>) -> vec3<f32> {
-    let w01 = unpack2x16unorm(t.w);
-    return vec3<f32>(w01.x, w01.y, max(1.0 - w01.x - w01.y, 0.0));
-}
+// `cube_to_sphere(face, uv01)`, the tangent (equiangular) cube-face
+// projection, is generated from the one face table (`tiles::wgsl_consts`,
+// from `sim_space::cube::FACES`), as is its inverse `sphere_to_cube_uv`.
 
 // ------------------------------------------------------------ focus patch
 
@@ -174,48 +149,8 @@ fn ground_at(uv: vec2<f32>, lod: f32) -> PatchGround {
 
 // ------------------------------------------------------------------ coast
 
-// The close-up coast (app/src/shore.rs, which has the same functions in
-// Rust): the coast height `s` (m, signed) is the cells' code as metres plus
-// the globe's coast noise, so its zero line is the coast the globe paints.
-// The surface is the cells' height eased to sea level as `s` falls to 0
-// (a gently rising plain where the noise draws land over cells at sea, a
-// depth at sea), plus the sub-cell detail faded in around the coast, plus
-// the patch's change since its seed. Land is where that surface is above
-// sea level, so the paint and the geometry agree.
-
-// The coast height, m (`shore::coast_height`), for the cells' blended code
-// and coast noise amplitude (`shore::cell_noise_amp`); the noise only on
-// the terrain layer, as the fragment shader's.
-fn coast_height(code: f32, amp: f32, noise: f32) -> f32 {
-    let n = select(0.0, noise, g.params.x > 0.5);
-    return (code - 0.5 + amp * n) * 12000.0;
-}
-
-// The base surface, m (`shore::base`).
-fn coast_base(floored: f32, s: f32) -> f32 {
-    if (s < 0.0) {
-        return s;
-    }
-    return max(floored * smoothstep(0.0, COAST_EASE_M, s), min(s * COAST_PLAIN_RISE, COAST_PLAIN_MAX_M));
-}
-
-// The detail's share at the coast (`shore::gate`).
-fn coast_gate(s: f32) -> f32 {
-    return smoothstep(-COAST_GATE_M, COAST_GATE_M, s);
-}
-
-// Well inland, pits below sea level stay dry land (`shore::is_land`):
-// the height drawn (the sea surface over sea) ...
-fn coast_draw(f: f32, s: f32) -> f32 {
-    return mix(max(f, 0.0), f, smoothstep(COAST_EASE_M, 2.0 * COAST_EASE_M, s));
-}
-
-// ... and the height code the fragment shader draws the coast and colours
-// by.
-fn coast_code(f: f32, s: f32) -> f32 {
-    let fl = mix(f, max(f, 1.0), smoothstep(COAST_EASE_M, 2.0 * COAST_EASE_M, s));
-    return 0.5 + 0.5 * clamp(fl / 6000.0, -1.0, 1.0);
-}
+// The coast surface (`coast_height` … `coast_code`) is in coast.wgsl,
+// shared with the fragment shader.
 
 // ------------------------------------------------------------ cell gather
 
@@ -394,6 +329,25 @@ fn vertex(v: Vertex) -> VertexOutput {
         accum_tri(v.cells, v.cell_weights, 1.0, &acc);
     }
 
+    // The smoother's minimum-jerk weights reach below 0 and above 1
+    // between keyframes (they sum to 1), so a blend of 0–1 values can
+    // overshoot. Keep them in range: a negative terrain age made
+    // `sqrt(age)` NaN in `disp_recipe`, and a NaN vertex blanked the six
+    // triangles around it (the black hexagons, owner feedback 2026-12-12);
+    // coast weights above 1 showed as white slivers.
+    acc.rgb = max(acc.rgb, vec3<f32>(0.0));
+    acc.glow = clamp(acc.glow, 0.0, 1.0);
+    acc.coast = clamp(acc.coast, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.life = clamp(acc.life, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.climate = clamp(acc.climate, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_a = clamp(acc.ground_a, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_b = clamp(acc.ground_b, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_c = clamp(acc.ground_c, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_d = clamp(acc.ground_d, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.fire = clamp(acc.fire, 0.0, 1.0);
+    acc.rough = max(acc.rough, 0.0);
+    acc.amp = max(acc.amp, 0.0);
+
     // Down to sea level at the coast: `land` blends the cells' heights
     // floored at sea level, so between a highland cell and a deep-sea cell
     // it stayed hundreds of metres up right to the shore and over the sea
@@ -414,14 +368,14 @@ fn vertex(v: Vertex) -> VertexOutput {
     var ground_c = acc.ground_c;
     var ground_d = acc.ground_d;
 
-    // Sub-cell detail (CDLOD tiles, patch) at its share of the relief scale
-    // (detail.w; camera.rs `detail_share`): the cells' heights carry the
-    // full scale, finer shapes less of it close to the ground.
-    let fine = select(1.0, g.detail.w, g.detail.w > 0.0);
     // LoD handoff to `globe.wgsl`: x = vertex spacing (rad), y = displaced
     // height signal (for cavity/snow), z = erosion damping acc², w = 1 when
     // vertices carry coast shaping & coarse relief.
     var lod_info = vec4<f32>(0.0);
+    // For the fragment shader's per-pixel coast (coast.wgsl): the cells'
+    // height floored at sea level, and what the surface adds to the coast
+    // surface (sub-cell detail, the patch), m.
+    var coast_fd = vec2<f32>(0.0);
     @if(GLOBE_TILES) {
         // Unified coastal shaping (`shore.rs`): evaluate `coast_fbm_s` down to
         // 2 * v_spacing only near coastlines (skipped inland and deep ocean).
@@ -441,12 +395,12 @@ fn vertex(v: Vertex) -> VertexOutput {
             let ds = disp_recipe(up, DISP_BASE, v_spacing, r_ridge, ground_d.y, ground_d.z, ground_d.w, g.params.w);
             let amp_m = acc.rough * DISP_SCALE * g.params.y;
             disp_m = ds.h * amp_m;
-            grad += ds.grad * (amp_m * on * fine);
+            grad += ds.grad * (amp_m * on);
             lod_info = vec4<f32>(v_spacing, ds.h * on, ds.acc2, 1.0);
         } else {
             lod_info = vec4<f32>(v_spacing, 0.0, 0.0, 1.0);
         }
-        var f_h = coast_base(floored, s) + disp_m * on * fine;
+        var f_h = coast_base(floored, s) + disp_m * on;
         // Focus patch sampled directly on the CDLOD tile surface (DESIGN 31
         // Phase 6): adds the patch's carved height delta, normal gradient, and
         // ground composition/colour/cover variation smoothly inside `g.focus`,
@@ -468,8 +422,8 @@ fn vertex(v: Vertex) -> VertexOutput {
                     let lod = log2(max(v_spacing / node, 1.0));
                     let patch_w = (1.0 - smoothstep(PATCH_RIM_INNER, 1.0, rim)) * g.patch_lod.y;
                     let r = relief_at(uv, lod);
-                    f_h += r.x * patch_w * fine;
-                    grad += (pe * r.y + pn * r.z) * (on * fine * patch_w);
+                    f_h += r.x * patch_w;
+                    grad += (pe * r.y + pn * r.z) * (on * patch_w);
                     let pg = ground_at(uv, lod);
                     let ground_w = (1.0 - smoothstep(0.6, PATCH_RIM_INNER, rim)) * g.patch_lod.y * on;
                     ground_a = clamp(ground_a + (pg.a - 0.5) * ground_w, vec4<f32>(0.0), vec4<f32>(1.0));
@@ -484,6 +438,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         }
         land = coast_draw(f_h, s);
         shown_code = coast_code(f_h, s);
+        coast_fd = vec2<f32>(floored, f_h - coast_base(floored, s));
     }
 
     let k = g.relief.x;
@@ -522,5 +477,6 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.ground_d = ground_d;
     out.fire = acc.fire;
     out.lod_info = lod_info;
+    out.coast_fd = coast_fd;
     return out;
 }

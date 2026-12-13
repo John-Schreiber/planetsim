@@ -128,20 +128,18 @@ pub struct CellGround {
     pub leaching: f64,
 }
 
-/// Steepest slope from cell `c` to a neighbour, m/m.
+/// Steepest slope from leaf `c` to a neighbour, m/m (over the sample
+/// distance).
 pub fn slope(world: &World, c: usize) -> f64 {
-    let p = world.mesh.pos[c];
     let r = world.params.radius_m;
-    let e = world.elevation[c].max(world.params.sea_level_m);
-    let mut s = 0.0f64;
-    for &j in world.mesh.neighbors(c) {
-        let j = j as usize;
-        let q = world.mesh.pos[j];
-        let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt() * r;
-        let ej = world.elevation[j].max(world.params.sea_level_m);
-        s = s.max((e - ej).abs() / d.max(1.0));
-    }
-    s
+    let sea = world.params.sea_level_m;
+    let e = world.elevation()[c].max(sea);
+    world
+        .space
+        .neighbours(c)
+        .iter()
+        .map(|nb| (e - world.elevation()[nb.leaf as usize].max(sea)).abs() / (nb.dist * r).max(1.0))
+        .fold(0.0, f64::max)
 }
 
 /// Bedrock at `c`: the `rocks.toml` entries by setting, with weights.
@@ -152,18 +150,18 @@ pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(R
         Setting::Orogen => {
             // Sutures carry slivers of ocean floor (ophiolite).
             let suture = t.boundary[c] == Boundary::Collision
-                || world.mesh.neighbors(c).iter().any(|&j| t.boundary[j as usize] == Boundary::Collision);
+                || world.space.adjacent(c).any(|j| t.boundary[j] == Boundary::Collision);
             let mafic = if suture { 0.3 } else { 0.0 };
             vec![(Rock::Schist, 0.6), (Rock::Granite, 0.4), (Rock::TiltedBasalt, mafic)]
         }
         Setting::Platform => {
             // Stripped deep → the basement shows; filled → young mud and
             // sand; otherwise the strata, red beds and shale.
-            let load = world.surface_load[c];
+            let load = world.surface_load()[c];
             let stripped = smoothstep(200.0, 2500.0, -load);
             let filled = smoothstep(50.0, 800.0, load);
             // Warm low ground near the sea: carbonate platforms.
-            let above = world.elevation[c] - world.params.sea_level_m;
+            let above = world.elevation()[c] - world.params.sea_level_m;
             let warm = smoothstep(16.0, 24.0, world.climate.temperature_c[c]) * (1.0 - smoothstep(100.0, 600.0, above));
             let strata = (1.0 - stripped) * (1.0 - filled);
             vec![
@@ -211,6 +209,16 @@ pub fn parent_nutrients(world: &World, c: usize) -> f64 {
     0.3 + 1.4 * rock.p + 0.6 * (rock.mafic + 0.5 * rock.carbonate + 0.3 * rock.feldspar)
 }
 
+/// How readily the climate weathers bedrock into regolith, 0.55–1: warm
+/// and wet ground chemically, arid ground mechanically (salt, heat);
+/// `World::update_regolith` scales soil production by it.
+pub fn weathering_factor(temp_c: f64, rain_m_yr: f64) -> f64 {
+    let wet_rain = smoothstep(0.2, 2.5, rain_m_yr);
+    let arid = 1.0 - smoothstep(0.1, 0.5, rain_m_yr);
+    let weathering = smoothstep(0.0, 28.0, temp_c) * wet_rain;
+    0.55 + 0.45 * weathering.max(arid)
+}
+
 /// The ground at cell `c`.
 pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let setting = crate::patch::landscape::setting_at(world, c);
@@ -219,7 +227,7 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let temp = cl.temperature_c[c];
     let rain = cl.precip_m_yr[c];
     let sea = world.params.sea_level_m;
-    let above = world.elevation[c] - sea;
+    let above = world.elevation()[c] - sea;
     let s = slope(world, c);
     let steep = smoothstep(0.004, 0.03, s);
     let wet_rain = smoothstep(0.2, 2.5, rain);
@@ -228,7 +236,7 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let weathering = smoothstep(0.0, 28.0, temp) * wet_rain;
     let cold = 1.0 - smoothstep(-8.0, 4.0, temp);
     let lake = world.flow.lake_fraction[c].clamp(0.0, 1.0);
-    let basin = (world.flow.filled[c] - world.elevation[c]) > world.params.lake_min_depth_m;
+    let basin = (world.flow.filled[c] - world.elevation()[c]) > world.params.lake_min_depth_m;
 
     // Regolith fractions: clay from weathering, sand where arid, coarse on
     // steep or cold ground, salt in closed dry basins.
@@ -277,9 +285,10 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     regolith.ox *= 1.0 - 0.8 * gley;
     let regolith = regolith.normalised();
 
-    // Cover: thin on steep or high ground, full where gentle.
-    let alpine = smoothstep(2500.0, 4500.0, above);
-    let cover = ((1.0 - 0.9 * steep) * (1.0 - 0.7 * alpine) * (0.55 + 0.45 * (weathering.max(arid)))).clamp(0.0, 1.0);
+    // Cover: from the regolith stock (`core:regolith`), ~63 % at the
+    // production depth.
+    let depth = world.params.regolith_depth_m.max(1e-9);
+    let cover = (1.0 - (-world.regolith()[c] / depth).exp_d()).clamp(0.0, 1.0);
     let mut comp = Composition::mix(&[(rock, 1.0 - cover), (regolith, cover)]);
     // Blends of values at 1 can land a rounding step above it.
     for v in [&mut comp.fe, &mut comp.ox, &mut comp.corg, &mut comp.p] {
@@ -299,7 +308,7 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     } * smoothstep(0.0, 600.0, above);
     let rockiness = ((1.0 - cover) * 0.7 + 0.3 * grain).clamp(0.0, 1.0);
     // Age: quiet ground (low uplift) rounds off; soft rock faster.
-    let quiet = 1.0 - smoothstep(1e-4, 2e-3, world.uplift[c].abs());
+    let quiet = 1.0 - smoothstep(1e-4, 2e-3, world.uplift()[c].abs());
     let age = (quiet * (0.5 + 0.5 * (kappa / 10.0).min(1.0))).clamp(0.0, 1.0);
     let erosion = (wet_rain * smoothstep(0.002, 0.02, s)).clamp(0.0, 1.0);
 
@@ -311,9 +320,9 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
 pub fn ground_cells(world: &World) -> Vec<CellGround> {
     use rayon::prelude::*;
     let sea = world.params.sea_level_m;
-    (0..world.mesh.len())
+    (0..world.space.len())
         .into_par_iter()
-        .map(|c| if world.elevation[c] > sea { cell_ground(world, c) } else { CellGround::default() })
+        .map(|c| if world.elevation()[c] > sea { cell_ground(world, c) } else { CellGround::default() })
         .collect()
 }
 
@@ -354,7 +363,7 @@ pub fn describe(world: &World, c: usize) -> String {
     let temp = world.climate.temperature_c[c];
     let lake = world.flow.lake_fraction[c].clamp(0.0, 1.0);
     // Under ice (the globe draws it white), say so.
-    if temp < world.params.climate.ice_temp_c {
+    if world.ice_covered(c) {
         return format!("ice over {rock}");
     }
     if m.evaporite > 0.3 {

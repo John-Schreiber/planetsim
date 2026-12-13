@@ -34,7 +34,7 @@ fn report(world: &World) {
         s.mean_land_precip_m_yr,
     );
     let (mut age_sum, mut ocean_n) = (0.0, 0usize);
-    for i in 0..world.mesh.len() {
+    for i in 0..world.space.len() {
         if !world.plates.continental[i] {
             age_sum += world.plates.age_myr[i];
             ocean_n += 1;
@@ -45,7 +45,9 @@ fn report(world: &World) {
         .plates
         .plates
         .iter()
-        .filter(|p| !p.rest.is_empty())
+        .enumerate()
+        .filter(|(k, _)| world.plates.plate.contains(&(*k as u16)))
+        .map(|(_, p)| p)
         .map(|p| (p.omega[0].powi(2) + p.omega[1].powi(2) + p.omega[2].powi(2)).sqrt() * world.params.radius_m * 100.0)
         .collect();
     println!(
@@ -83,18 +85,18 @@ fn report(world: &World) {
     let sea = world.params.sea_level_m;
     let mut bins = [0usize; 6];
     let edges = [-6000.0, -2000.0, -1000.0, -300.0, 0.0, 1e9];
-    for i in 0..world.mesh.len() {
+    for i in 0..world.space.len() {
         if t.continental[i] {
-            let h = world.elevation[i] - sea;
+            let h = world.elevation()[i] - sea;
             let b = (0..5).find(|&b| h < edges[b + 1] && h >= edges[b]).unwrap_or(0);
             bins[b] += 1;
         }
     }
-    let top = (0..world.mesh.len()).max_by(|&a, &b| world.elevation[a].total_cmp(&world.elevation[b])).unwrap();
+    let top = (0..world.space.len()).max_by(|&a, &b| world.elevation()[a].total_cmp(&world.elevation()[b])).unwrap();
     let iso = world.params.tectonics.isostatic_elevation(t.thickness_m[top], t.continental[top], sea);
     println!(
         "    peak cell: h {:.0} m, thickness {:.1} km, isostatic {:.0} m, swell {:.0} m, uplift {:.2e} m/yr, continental {}, boundary {:?}",
-        world.elevation[top], t.thickness_m[top] / 1e3, iso, t.dynamic_topo[top], world.uplift[top], t.continental[top], t.boundary[top]
+        world.elevation()[top], t.thickness_m[top] / 1e3, iso, t.dynamic_topo[top], world.uplift()[top], t.continental[top], t.boundary[top]
     );
     println!("    continental crust by depth: <-2km {} | -2..-1km {} | -1km..-300 {} | -300..0 {} | land {}", bins[0], bins[1], bins[2], bins[3], bins[4]);
 }
@@ -104,7 +106,7 @@ fn main() {
     let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(7);
     let myr: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20.0);
     let seed: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
 
     let t0 = Instant::now();
     let mut params = Params::default();
@@ -116,7 +118,7 @@ fn main() {
     let mut world = World::new(level, seed, params);
     println!(
         "level {level}: {} cells, ~{:.0} km spacing, {} plates, built in {:.2?}",
-        world.mesh.len(),
+        world.space.len(),
         world.spacing_km,
         world.plates.plates.len(),
         t0.elapsed()

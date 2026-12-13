@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use super::Evolution;
 use super::types::{Energy, Environment, EvolutionParams, Habitat, LifeTotals, Lineage, RegionEnv, innov::MULTICELLULAR};
 use crate::dmath::DetMath;
-use crate::mesh::{cross, dot, normalize, sub};
+use crate::geom::{cross, dot, normalize, sub};
 use crate::traits::{Effect, Fold, Jumps, Pressure, Signal, Table};
 
 impl Evolution {
@@ -15,7 +15,7 @@ impl Evolution {
     /// classifier turns it into reef coasts where the water is warm,
     /// shallow and clear.
     pub fn reef_life(&self, p: &EvolutionParams) -> Vec<f64> {
-        let mut density = vec![0.0; self.mesh.len()];
+        let mut density = vec![0.0; self.space.len()];
         for l in &self.lineages {
             if l.habitat != Habitat::Sea || self.table().hooks(l.innov) & Effect::Armor.bit() == 0 {
                 continue;
@@ -30,23 +30,21 @@ impl Evolution {
 
     /// Aggregate the physics onto the regions.
     pub(super) fn update_env(&mut self, env: &Environment) {
-        let n = self.mesh.len();
+        let n = self.space.len();
         let mut sum = vec![RegionEnv::default(); n];
         let mut w = vec![0.0; n];
         let mut land_w = vec![0.0; n];
         let mut sea_w = vec![0.0; n];
         for (i, &o) in self.owner.iter().enumerate() {
             let r = o as usize;
-            let a = env.mesh.area[i];
+            let a = env.space.area(i);
             let s = &mut sum[r];
             let is_land = env.elevation[i] > env.sea;
             w[r] += a;
             s.temp_c += a * env.temperature_c[i];
             s.precip_m_yr += a * env.precip_m_yr[i];
             s.vent += a * env.vent[i];
-            if env.temperature_c[i] < env.ice_temp_c {
-                s.ice += a;
-            }
+            s.ice += a * env.ice_cover[i];
             if is_land {
                 s.land += a;
                 land_w[r] += a;
@@ -63,8 +61,8 @@ impl Evolution {
         for r in 0..n {
             let s = &sum[r];
             let wr = w[r].max(1e-30);
-            let z = self.mesh.pos[r][2];
-            let centre = env.mesh.nearest_fast(self.mesh.pos[r]) as usize;
+            let z = self.space.sample_pos(r)[2];
+            let centre = env.space.locate(self.space.sample_pos(r));
             self.env[r] = RegionEnv {
                 land: s.land / wr,
                 temp_c: s.temp_c / wr,
@@ -82,22 +80,22 @@ impl Evolution {
     /// Populations ride the crust: each region passes density downstream to
     /// neighbors on the same plate, in proportion to plate speed.
     pub(super) fn ride_plates(&mut self, env: &Environment, dt_yr: f64) {
-        let n = self.mesh.len();
-        let spacing_m = self.mesh.mean_spacing() * env.radius_m;
+        let n = self.space.len();
+        let spacing_m = crate::grid::mean_spacing(&self.space) * env.radius_m;
         let mut moves: Vec<Vec<(u32, f32)>> = vec![Vec::new(); n];
         for r in 0..n {
             let plate = self.env[r].plate as usize;
             let Some(&omega) = env.plate_omega.get(plate) else { continue };
-            let x = self.mesh.pos[r];
-            let v = crate::mesh::scale(cross(omega, x), env.radius_m);
-            for &j in self.mesh.neighbors(r) {
-                if self.env[j as usize].plate as usize != plate {
+            let x = self.space.sample_pos(r);
+            let v = crate::geom::scale(cross(omega, x), env.radius_m);
+            for j in self.space.adjacent(r) {
+                if self.env[j].plate as usize != plate {
                     continue;
                 }
-                let d = normalize(sub(self.mesh.pos[j as usize], x));
+                let d = normalize(sub(self.space.sample_pos(j), x));
                 let f = (dot(v, d) * dt_yr / spacing_m).max(0.0);
                 if f > 0.0 {
-                    moves[r].push((j, f.min(0.5) as f32));
+                    moves[r].push((j as u32, f.min(0.5) as f32));
                 }
             }
         }
@@ -122,21 +120,21 @@ impl Evolution {
     }
 
     pub(super) fn disperse(&mut self, p: &EvolutionParams, dt: f64) {
-        let mesh = &self.mesh;
+        let space = &self.space;
         self.lineages.par_iter_mut().for_each(|l| {
             let s = (1.0 - (-p.dispersal_per_myr * l.dispersal * dt).exp_d()) as f32;
             let mut next = l.pop.clone();
-            for r in 0..mesh.len() {
+            for r in 0..space.len() {
                 let n0 = l.pop[r];
                 if n0 <= 0.0 {
                     continue;
                 }
-                let nb = mesh.neighbors(r);
+                let nb = space.adjacent(r);
                 let out = n0 * s;
                 next[r] -= out;
                 let each = out / nb.len() as f32;
-                for &j in nb {
-                    next[j as usize] += each;
+                for j in nb {
+                    next[j] += each;
                 }
             }
             l.pop = next;
@@ -163,8 +161,8 @@ impl Evolution {
             let mut r = from;
             let hops = 2 + self.rng.below(p.jump_max_hops.max(2) as usize - 1);
             for _ in 0..hops {
-                let nb = self.mesh.neighbors(r);
-                r = nb[self.rng.below(nb.len())] as usize;
+                let nb = self.space.neighbours(r);
+                r = nb[self.rng.below(nb.len())].leaf as usize;
             }
             let founders = (p.occupancy * 3.0) as f32;
             let l = &mut self.lineages[li];
@@ -195,7 +193,7 @@ impl Evolution {
 
     /// Growth and competition. Returns per-lineage pressure statistics.
     pub(super) fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64) -> Vec<Pressures> {
-        let n = self.mesh.len();
+        let n = self.space.len();
         let count = self.lineages.len();
         // Each region lists its lineages in index order, on its own, in
         // parallel.
@@ -323,7 +321,7 @@ impl Evolution {
 
     /// Life's footprint on the physics, per region and globally.
     pub(super) fn feedbacks(&mut self, p: &EvolutionParams) {
-        let n = self.mesh.len();
+        let n = self.space.len();
         let (mut cover, mut rock, mut burrow, mut albedo) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
         let (mut wood, mut decomposers) = (vec![0.0; n], vec![0.0; n]);
         let mut t = LifeTotals::default();
@@ -395,7 +393,7 @@ impl Evolution {
             }
         }
         for r in 0..n {
-            let land = self.env[r].land.max(0.05);
+            let land = self.env[r].land.max(p.cover_land_floor);
             cover[r] = 1.0 - (-p.cover_per_density * cover[r].max(0.0) / land).exp_d();
             rock[r] = 1.0 - (-2.0 * rock[r].max(0.0) / land).exp_d();
             burrow[r] = 1.0 - (-2.0 * burrow[r].max(0.0)).exp_d();

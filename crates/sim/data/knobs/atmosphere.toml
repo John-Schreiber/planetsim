@@ -571,3 +571,43 @@ default = 10.0
 category = "Atmosphere"
 doc = "Methane photochemical lifetime in anoxic air (shortened by oxygen)."
 
+
+[[knob]]
+key = "atmosphere.land_seasonal_depth"
+field = "climate.land_seasonal_depth_m"
+units = "m"
+min = 0.0
+max = 200.0
+default = 6.0
+category = "Atmosphere"
+doc = "Heat capacity of land and its air for the seasonal cycle, as metres of water; with the solstice insolation difference it gives continental interiors at 60° Earth's ~25–30 K swing (Yakutsk, Siberia). TUNE."
+
+[[knob]]
+key = "atmosphere.continentality"
+field = "climate.continentality_km"
+units = "km"
+min = 1.0
+max = 10000.0
+default = 500.0
+category = "Atmosphere"
+doc = "Distance inland over which the sea's small seasonal swing gives way to the land's (e-folding). TUNE."
+
+[[knob]]
+key = "atmosphere.cloud_critical_humidity"
+field = "climate.cloud_critical_humidity"
+units = ""
+min = 0.0
+max = 0.99
+default = 0.8
+category = "Atmosphere"
+doc = "Relative humidity at which clouds start (Sundqvist 1989; ~0.8 near the surface in GCMs). Feeds the derived core:cloud_fraction only, until the air shells (0e)."
+
+[[knob]]
+key = "atmosphere.season_shift_per_obliquity"
+field = "climate.season_shift_per_obliquity"
+units = "×"
+min = 0.0
+max = 2.0
+default = 0.3
+category = "Atmosphere"
+doc = "Poleward summer shift of the ITCZ and the circulation cells per degree of obliquity (Earth: ~7° of the zonal-mean ITCZ at 23.4°). Sets which belts rain in summer and which in winter."

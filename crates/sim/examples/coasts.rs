@@ -16,7 +16,7 @@ fn main() {
         world.step(1e5);
     }
     let c = &world.coast;
-    let shore: Vec<usize> = (0..world.mesh.len()).filter(|&i| c.kind[i] != 0).collect();
+    let shore: Vec<usize> = (0..world.space.len()).filter(|&i| c.kind[i] != 0).collect();
     println!("{} shore cells at {:.0} Myr (level {level}, seed {seed})", shore.len(), world.time_yr / 1e6);
     println!("{:<16} {:>6} {:>7}  {:>5} {:>8} {:>8} {:>6}", "type", "cells", "share", "wave", "sediment", "shelf km", "tide m");
     for t in TYPES {

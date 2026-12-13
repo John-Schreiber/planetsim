@@ -246,7 +246,6 @@ const NAMES: &[(&str, &str)] = &[
     ("life.t_min", "Coldest life"),
     ("life.t_max", "Hottest life"),
     ("life.coupling", "Life's grip on the planet"),
-    ("numerics.climate_every_steps", "Climate update interval"),
 ];
 
 /// Abbreviations kept upper-case in derived names.
@@ -306,6 +305,9 @@ impl Params {
     /// Set a knob from text: a plain number in the knob's unit, or a value
     /// with a unit (`"400 µbar"`, `"0.05 /Myr"`, `"1 Myr"`), converted once
     /// to the knob's unit (`units::edge::value_in`), then range-checked.
+    /// The cadence knobs retired in 0c (`numerics.tectonic_step`,
+    /// `numerics.climate_every_steps`, `numerics.gyre_every`; now
+    /// `schedule.toml`) are unknown keys like any other.
     pub fn set_knob_text(&mut self, key: &str, text: &str) -> Result<(), KnobError> {
         let knob = all_knobs().find(|k| k.key == key).ok_or_else(|| KnobError::Unknown(key.to_string()))?;
         let value = crate::units::edge::value_in(text, knob.units).map_err(|error| KnobError::Units { key: key.to_string(), error })?;

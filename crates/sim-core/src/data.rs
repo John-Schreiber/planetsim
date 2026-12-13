@@ -507,7 +507,7 @@ pub fn load_core_table<T: DeserializeOwned>(f: &DataFile) -> Result<T, DataError
 // ------------------------------------------------------------- hashes
 
 /// The hash of one loaded layer, for saves and replays.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct DataHash {
     pub file: String,
     pub source: String,
@@ -536,9 +536,40 @@ pub fn data_hashes() -> Vec<DataHash> {
         .unwrap_or_default()
 }
 
+/// The ids of the mods that load, in load order.
+pub fn mod_ids() -> Vec<String> {
+    roots().mods.iter().map(|m| m.id.clone()).collect()
+}
+
+/// Where two lists of loaded data (`saved`, from a save or replay, and
+/// `now`, this process's [`data_hashes`]) disagree: each file both read,
+/// whose layers' hashes differ, by name. Sources are not compared, since
+/// a dev override names its worktree's path; a file only one side read
+/// can't be judged and is skipped.
+pub fn data_differences(saved: &[DataHash], now: &[DataHash]) -> Vec<String> {
+    fn by_file(list: &[DataHash]) -> BTreeMap<&str, Vec<u64>> {
+        let mut m: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+        for h in list {
+            m.entry(h.file.as_str()).or_default().push(h.hash);
+        }
+        m
+    }
+    let (saved, now) = (by_file(saved), by_file(now));
+    saved.iter().filter(|(f, s)| now.get(*f).is_some_and(|n| n != *s)).map(|(f, _)| f.to_string()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_differences_compare_hashes_not_sources() {
+        let h = |file: &str, source: &str, hash| DataHash { file: file.into(), source: source.into(), hash };
+        let saved = [h("a.toml", "core", 1), h("b.toml", "core", 2), h("c.toml", "core", 3)];
+        let now = [h("a.toml", "override C:/w", 1), h("b.toml", "core", 2), h("b.toml", "mod x", 9)];
+        assert_eq!(data_differences(&saved, &now), vec!["b.toml".to_string()]);
+        assert!(data_differences(&saved, &saved).is_empty());
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("planetsim-data-test-{name}-{}", std::process::id()));

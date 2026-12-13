@@ -1,4 +1,4 @@
-//! Pick the mesh level for this machine, then check that landscapes look
+//! Pick the space level for this machine, then check that landscapes look
 //! alike across resolutions.
 //!
 //!   cargo run --release -p sim --example bench -- [budget_ms] [max_level] [compare_myr]
@@ -11,7 +11,7 @@ fn main() {
     let max_level: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(9);
     let compare_myr: f64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(10.0);
     let params = Params::default();
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
 
     let (pick, table) = sim::bench::choose_level(budget, max_level, &params, dt);
     println!("budget {budget} ms per 100-kyr step");

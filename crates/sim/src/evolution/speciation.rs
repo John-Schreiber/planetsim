@@ -128,7 +128,7 @@ impl Evolution {
         let back = gain.habitat.is_some();
         let region = if back {
             let l = &self.lineages[li];
-            (0..self.mesh.len())
+            (0..self.space.len())
                 .filter(|&r| l.pop[r] as f64 > p.occupancy && self.env[r].land < 0.95)
                 .min_by(|&a, &b| (self.env[a].land - 0.5).abs().total_cmp(&(self.env[b].land - 0.5).abs()))
         } else {
@@ -176,7 +176,7 @@ impl Evolution {
         // Land founders start on the most coastal occupied region.
         let region = if gain.at_coast {
             let l = &self.lineages[li];
-            (0..self.mesh.len())
+            (0..self.space.len())
                 .filter(|&r| l.pop[r] as f64 > p.occupancy && self.env[r].land > 0.05)
                 .max_by(|&a, &b| self.env[a].land.min(0.5).total_cmp(&self.env[b].land.min(0.5)))
         } else {
@@ -269,7 +269,7 @@ impl Evolution {
         let g = [0; 8].map(|_| self.rng.gaussian());
         let mut d = self.lineages[li].clone();
         let parent = &mut self.lineages[li];
-        d.pop = vec![0.0; self.mesh.len()];
+        d.pop = vec![0.0; self.space.len()];
         let take = parent.pop[region] * share;
         parent.pop[region] -= take;
         d.pop[region] = take;
@@ -346,7 +346,7 @@ impl Evolution {
             if n == 2 {
                 self.reach(milestones::index("convergence"), Some(d.node), Some(&d.name));
             }
-            if n >= 2 && n <= 6 {
+            if (2..=6).contains(&n) {
                 self.event(
                     EventKind::Convergence,
                     Some(d.node),
@@ -404,7 +404,7 @@ impl Evolution {
     /// Allopatric speciation: a range broken into separate pieces becomes
     /// separate lineages.
     pub(super) fn split_ranges(&mut self, p: &EvolutionParams, t_max: f64) {
-        let n = self.mesh.len();
+        let n = self.space.len();
         let count = self.lineages.len();
         let mut comp = vec![u32::MAX; n];
         for li in 0..count {
@@ -426,8 +426,7 @@ impl Evolution {
                 while let Some(r) = stack.pop() {
                     cells.push(r);
                     mass += l.pop[r] as f64 * self.area[r];
-                    for &j in self.mesh.neighbors(r) {
-                        let j = j as usize;
+                    for j in self.space.adjacent(r) {
                         if comp[j] == u32::MAX && l.pop[j] as f64 > p.occupancy {
                             comp[j] = id;
                             stack.push(j);

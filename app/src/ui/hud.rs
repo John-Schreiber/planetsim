@@ -44,6 +44,9 @@ pub(crate) struct ScaleBar;
 pub(crate) struct ScaleLabel;
 #[derive(Component)]
 pub(crate) struct AltLabel;
+/// The relief exaggeration's readout, under the altitude.
+#[derive(Component)]
+pub(crate) struct ReliefLabel;
 /// The ladder's ticks, rebuilt when the planet's size changes.
 #[derive(Component)]
 pub(crate) struct AltMarks;
@@ -112,6 +115,10 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
                 row.spawn((AltLabel, Text::new(""), fonts.regular(12.0), TextColor(bright())));
             });
             crate::ui::windows::handle(&mut title);
+            p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::Baseline, ..default() }).with_children(|row| {
+                row.spawn((Text::new("RELIEF"), fonts.bold(11.0), TextColor(dim())));
+                row.spawn((ReliefLabel, Text::new(""), fonts.regular(12.0), TextColor(bright())));
+            });
             p.spawn(Node { width: Val::Px(LADDER_W), height: Val::Px(LADDER_PX), ..default() }).with_children(|ladder| {
                 // The line, then the marks (filled in by `update_altimeter`),
                 // then the markers on top.
@@ -163,6 +170,8 @@ pub(crate) fn update_altimeter(
     mut now: Query<&mut Node, (With<AltNow>, Without<AltTarget>)>,
     mut target: Query<&mut Node, (With<AltTarget>, Without<AltNow>)>,
     mut label: Query<&mut Text, With<AltLabel>>,
+    mut relief: Query<&mut Text, (With<ReliefLabel>, Without<AltLabel>)>,
+    exaggeration: Res<crate::Exaggeration>,
 ) {
     use crate::input::camera::{MAX_ALTITUDE, MIN_ALTITUDE};
     let radius_km = globe.radius_m / 1000.0;
@@ -180,6 +189,13 @@ pub(crate) fn update_altimeter(
     }
     if let Ok(mut t) = label.single_mut() {
         let s = km_text(orbit.altitude * radius_km);
+        if t.0 != s {
+            t.0 = s;
+        }
+    }
+    if let Ok(mut t) = relief.single_mut() {
+        let x = exaggeration.scale;
+        let s = if x < 10.0 { format!("{x:.1}× height") } else { format!("{x:.0}× height") };
         if t.0 != s {
             t.0 = s;
         }

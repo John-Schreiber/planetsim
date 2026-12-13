@@ -230,13 +230,13 @@ pub fn setting_at(world: &crate::world::World, c: usize) -> super::geology::Sett
     use super::geology::Setting;
     use crate::tectonics::Boundary;
     let t = &world.plates;
-    let p = world.mesh.pos[c];
-    let near_plume = t.plumes.iter().any(|pl| crate::mesh::dot(pl.pos, p) > (600e3 / world.params.radius_m).cos_d());
+    let p = world.space.sample_pos(c);
+    let near_plume = t.plumes.iter().any(|pl| crate::geom::dot(pl.pos, p) > (600e3 / world.params.radius_m).cos_d());
     if !t.continental[c] || near_plume {
         return Setting::Volcanic;
     }
     let converging = |i: usize| matches!(t.boundary[i], Boundary::Collision | Boundary::Subduction | Boundary::IslandArc);
-    if converging(c) || world.mesh.neighbors(c).iter().any(|&j| converging(j as usize)) || t.tectonic_m[c] > 45_000.0 {
+    if converging(c) || world.space.adjacent(c).any(converging) || t.tectonic_m[c] > 45_000.0 {
         return Setting::Orogen;
     }
     Setting::Platform
@@ -406,9 +406,9 @@ impl Patch {
     /// neighbour, with that neighbour's discharge, and leaves at the edge
     /// facing the cell it drains to (or at the sea). The rock column is the
     /// test plateau's until per-cell layer stacks exist.
-    pub fn from_world(world: &crate::world::World, center: crate::mesh::V3, n: usize, dx: f64, seed: u32, params: PatchParams) -> Self {
-        use crate::mesh::{dot, normalize, tangent_frame};
-        let mesh = &world.mesh;
+    pub fn from_world(world: &crate::world::World, center: crate::geom::V3, n: usize, dx: f64, seed: u32, params: PatchParams) -> Self {
+        use crate::geom::{dot, normalize, tangent_frame};
+        let space = &world.space;
         let radius = world.params.radius_m;
         let sea = world.params.sea_level_m;
         let center = normalize(center);
@@ -417,29 +417,27 @@ impl Patch {
         let l = n as f64 * dx;
         let half = 0.5 * l;
         // Direction of a patch point (m from the patch centre).
-        let dir_of = |x: f64, y: f64| -> crate::mesh::V3 {
+        let dir_of = |x: f64, y: f64| -> crate::geom::V3 {
             let (a, b) = ((x - half) / radius, (y - half) / radius);
             normalize([0, 1, 2].map(|k| center[k] + a * east[k] + b * north[k]))
         };
         // Patch coordinates of a direction (tangent-plane projection).
-        let xy_of = |p: crate::mesh::V3| -> (f64, f64) {
+        let xy_of = |p: crate::geom::V3| -> (f64, f64) {
             let c = dot(p, center).max(1e-9);
             (half + radius * dot(p, east) / c, half + radius * dot(p, north) / c)
         };
         // Interpolate a per-cell field at each patch node.
-        let mut hint = mesh.nearest_fast(center);
-        let located: Vec<([u32; 3], [f64; 3])> = (0..n * n)
+        let points: Vec<crate::geom::V3> = (0..n * n)
             .map(|i| {
                 let (x, y) = g.xy(i);
-                let (v, tri) = mesh.locate(dir_of(x, y), hint);
-                hint = v;
-                tri.unwrap_or(([v; 3], [1.0, 0.0, 0.0]))
+                dir_of(x, y)
             })
             .collect();
-        let field = |f: &[f64]| -> Vec<f64> { located.iter().map(|(t, w)| (0..3).map(|k| w[k] * f[t[k] as usize]).sum()).collect() };
+        let located = sim_space::Stencils::new(space, &points);
+        let field = |f: &[f64]| -> Vec<f64> { (0..n * n).map(|k| located.apply(k, f)).collect() };
         let noise = Noise::new(seed);
         // Fine relief below the cell scale: rougher where the ground is high.
-        let base_h = field(&world.elevation);
+        let base_h = field(world.elevation());
         let h: Vec<f64> = base_h
             .iter()
             .enumerate()
@@ -453,11 +451,11 @@ impl Patch {
         let runoff = field(&world.climate.runoff_m_yr).into_iter().map(|r| r.max(0.0)).collect();
         let cover: Vec<f64> = field(&world.climate.vegetation).into_iter().map(|v| v.clamp(0.0, 1.0)).collect();
         // The surface rises by the isostatic share of crustal thickening.
-        let uplift = field(&world.uplift).into_iter().map(|u| (0.15 * u).max(0.0)).collect();
+        let uplift = field(world.uplift()).into_iter().map(|u| (0.15 * u).max(0.0)).collect();
 
         // The main river through the centre cell.
-        let c = mesh.nearest_fast(center) as usize;
-        let edge_toward = |p: crate::mesh::V3| -> usize {
+        let c = space.locate(center) as usize;
+        let edge_toward = |p: crate::geom::V3| -> usize {
             let (x, y) = xy_of(p);
             let (vx, vy) = (x - half, y - half);
             let s = half / vx.abs().max(vy.abs()).max(1e-9);
@@ -465,20 +463,20 @@ impl Patch {
             ((ey / dx) as usize).min(n - 1) * n + ((ex / dx) as usize).min(n - 1)
         };
         let flow = &world.flow;
-        let donor = (0..mesh.len())
+        let donor = (0..space.len())
             .filter(|&j| flow.receiver[j] as usize == c && j != c)
             .max_by(|&a, &b| flow.discharge[a].total_cmp(&flow.discharge[b]));
-        let inflows: Vec<(usize, f64)> = donor.map(|d| (edge_toward(mesh.pos[d]), flow.discharge[d])).into_iter().collect();
+        let inflows: Vec<(usize, f64)> = donor.map(|d| (edge_toward(space.sample_pos(d)), flow.discharge[d])).into_iter().collect();
         let r = flow.receiver[c] as usize;
         // Where the river leaves, and the level it leaves at: the land it
         // flows on to (relative to sea level), never above the exit itself.
         // Pinning an inland exit at sea level would let the patch erode down
         // to the sea while the land around it stays high.
-        let exit: Option<(usize, f64)> = (r != c).then(|| (edge_toward(mesh.pos[r]), world.elevation[r] - sea));
+        let exit: Option<(usize, f64)> = (r != c).then(|| (edge_toward(space.sample_pos(r)), world.elevation()[r] - sea));
         // Faults and karst (docs/deprecated/tectonic-landforms.md B2, C2), keyed by the
         // world's seed so every patch of a world sees the same ones.
         let reach = half * std::f64::consts::SQRT_2;
-        let dirs: Vec<crate::mesh::V3> = (0..n * n).map(|i| g.xy(i)).map(|(x, y)| dir_of(x, y)).collect();
+        let dirs: Vec<crate::geom::V3> = (0..n * n).map(|i| g.xy(i)).map(|(x, y)| dir_of(x, y)).collect();
         let faults = super::faults::PatchFaults::new(world, &crate::landforms::BoundaryProxy, world.seed, center, reach, &dirs);
         let karst = {
             let lith = crate::landforms::GroundLithology;

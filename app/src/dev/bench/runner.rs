@@ -55,7 +55,7 @@ fn count_triangles(meshes: Res<bevy::render::render_asset::RenderAssets<bevy::re
 fn ablate_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>, mut shown: Local<Ablate>) {
     let want = Ablate::ALL[ABLATE.load(Ordering::Relaxed) as usize % Ablate::ALL.len()];
     if want != *shown {
-        let _ = shaders.insert(&crate::render::effects::GLOBE_SHADER, crate::render::effects::globe_shader(want));
+        crate::render::effects::register_globe_shaders(&mut shaders, want);
         eprintln!("bench: ground shader rebuilt with {want:?}");
         *shown = want;
     }
@@ -132,7 +132,7 @@ pub(crate) struct State {
     phase: Phase,
     view: usize,
     /// (pitch, yaw) of each site, found once.
-    sites: Option<[(f32, f32); 4]>,
+    sites: Option<[(f32, f32); 5]>,
     frame_ms: Vec<f32>,
     /// GPU (and CPU) ms per pass, one sample per new measurement.
     passes: BTreeMap<String, Vec<f64>>,
@@ -180,6 +180,7 @@ pub(crate) fn run(
     mut ui_state: ResMut<crate::ui::UiState>,
     camera: Query<&Transform, With<Camera3d>>,
     mut flow: ResMut<crate::render::flow::FlowField>,
+    mut pixel_coast: ResMut<crate::render::effects::PixelCoast>,
     drawn: Drawn,
     mut state: Local<State>,
 ) {
@@ -238,6 +239,9 @@ pub(crate) fn run(
     }
     if flow.mode != view.flow {
         flow.mode = view.flow;
+    }
+    if pixel_coast.0 != view.pixel_coast {
+        pixel_coast.0 = view.pixel_coast;
     }
     // Hold the camera on the view (a pan turns it steadily; the sweep sets
     // the altitude from its clock, so a slow frame moves it further).
@@ -383,7 +387,7 @@ fn finish(
     write_line(state, view, &tris, window, adapter, &extra);
 }
 
-fn next(state: &mut State, sites: &[(f32, f32); 4], orbit: &mut Orbit) {
+fn next(state: &mut State, sites: &[(f32, f32); 5], orbit: &mut Orbit) {
     state.view += 1;
     if state.view >= state.views.len() {
         eprintln!("bench: done, results in out/bench.jsonl");
@@ -396,7 +400,7 @@ fn next(state: &mut State, sites: &[(f32, f32); 4], orbit: &mut Orbit) {
 
 /// Move the camera to a view's site (changing site drops any focus patch:
 /// the trigger follows the camera).
-fn enter(view: &View, sites: &[(f32, f32); 4], orbit: &mut Orbit, state: &mut State) {
+fn enter(view: &View, sites: &[(f32, f32); 5], orbit: &mut Orbit, state: &mut State) {
     let (pitch, yaw) = sites[site_index(view.site)];
     orbit.pitch = pitch;
     orbit.yaw = yaw;

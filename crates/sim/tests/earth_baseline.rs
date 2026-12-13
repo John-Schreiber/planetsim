@@ -12,9 +12,9 @@ fn earth_today_baseline() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/earth-today");
     let scen = Scenario::read(&dir).expect("read earth-today");
     let p = scen.params().expect("earth-today params");
-    let mesh = sim::mesh::Mesh::icosphere(scen.manifest.level);
-    let fields = scen.fields(&mesh, &p).expect("earth-today fields");
-    let mut w = World::assemble(mesh, fields, scen.manifest.seed, p);
+    let space = sim::grid::uniform(scen.manifest.level as u8, scen.manifest.seed as u64);
+    let fields = scen.fields(&space, &p).expect("earth-today fields");
+    let mut w = World::assemble(space, fields, scen.manifest.seed, p);
     if let Some(ref r) = scen.manifest.relax {
         sim::scenario::relax(&mut w, r);
     }
@@ -45,7 +45,7 @@ fn earth_today_baseline() {
 /// bounded CO2 and temperate climate over 20 Myr without runaway drift.
 #[test]
 fn generated_parent_rock_co2_baseline() {
-    let mut w = World::new(4, 1, Params::default());
+    let mut w = World::new(5, 1, Params::default());
     let t0 = w.climate.global_mean_c;
     let co2_0 = w.params.climate.co2_ppm();
     for _ in 0..200 {
@@ -56,10 +56,10 @@ fn generated_parent_rock_co2_baseline() {
     let sea = w.params.sea_level_m;
     let mut land_cells = 0usize;
     let mut fertile_sum = 0.0;
-    for i in 0..w.mesh.len() {
-        if w.elevation[i] > sea {
+    for i in 0..w.space.len() {
+        if w.elevation()[i] > sea {
             land_cells += 1;
-            fertile_sum += w.soil_fertility[i];
+            fertile_sum += w.soil_fertility()[i];
         }
     }
     let mean_soil = if land_cells > 0 { fertile_sum / land_cells as f64 } else { 0.0 };

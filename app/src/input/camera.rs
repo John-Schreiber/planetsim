@@ -59,16 +59,36 @@ pub(crate) const GLOBE_ALTITUDE: f32 = 2.0;
 
 pub(crate) const CLOSE_ALTITUDE: f32 = 0.03;
 
-/// Below this altitude the relief scale holds (about 3× at the default
-/// knob): the look the owner picked as best close up (docs/deprecated/close-up-look.md).
-/// Lower, only the fine detail eases toward true scale (`detail_share`).
-const RELIEF_HOLD_ALTITUDE: f32 = 0.01;
+/// `app/assets/relief.toml`: the relief exaggeration.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReliefConfig {
+    format: u32,
+    /// The scale at start and the keys' range.
+    pub(crate) default: f32,
+    pub(crate) min: f32,
+    pub(crate) max: f32,
+    /// Factor per key press.
+    pub(crate) step: f32,
+    /// How much more slopes shade under an overhead sun (globe.wgsl), the
+    /// default of `Exaggeration::overhead_contrast`.
+    pub(crate) overhead_slope_contrast: f32,
+}
 
-/// Fine detail's share of the relief scale at the lowest camera height:
-/// detail is exaggerated by the cell-scale relief to this power there
-/// (~2.6× against ~3.3×), so big shapes stay readable and small ones don't
-/// turn spiky. 0.5 left the ground at 25 km soft (docs/deprecated/close-up-look.md).
-const DETAIL_EXPONENT: f32 = 0.8;
+/// The relief settings, read once.
+pub(crate) fn relief_config() -> &'static ReliefConfig {
+    static CONFIG: std::sync::OnceLock<ReliefConfig> = std::sync::OnceLock::new();
+    CONFIG.get_or_init(|| {
+        let file = sim_core::data_file!("assets", "relief.toml");
+        let cfg: ReliefConfig = sim_core::data::load_core_table(&file).unwrap_or_else(|e| panic!("relief.toml: {e}"));
+        let range = cfg.min >= 1.0 && cfg.min <= cfg.default && cfg.default <= cfg.max;
+        assert!(
+            cfg.format == 2 && cfg.step > 1.0 && range && cfg.overhead_slope_contrast >= 0.0,
+            "relief.toml: format 2, step > 1, 1 <= min <= default <= max"
+        );
+        cfg
+    })
+}
 
 /// Sun height above the local horizon close up, without day and night:
 /// low, for long shadows that read the relief.
@@ -223,38 +243,6 @@ pub(crate) fn camera_keys(
             notice(format!("No view {} yet: Shift+{} stores one", i + 1, key_label(a)));
         }
     }
-}
-
-/// Relief exaggeration shown at this zoom: the globe view is nearly true to
-/// scale (a round planet); at regional zoom relief is exaggerated by the
-/// full knob, so continents read; then, descending toward the ground, it
-/// decays (geometrically) toward true scale, and holds from
-/// `RELIEF_HOLD_ALTITUDE` down. Held at true scale the close-up went flat
-/// and milky (slopes of a few degrees barely shade; docs/deprecated/close-up-look.md).
-pub(crate) fn shown_exaggeration(base: f32, orbit: &Orbit) -> f32 {
-    let t = orbit.closeness();
-    let regional = base * (0.15 + 0.85 * t * t);
-    let a = orbit.altitude.max(RELIEF_HOLD_ALTITUDE);
-    let g = ((CLOSE_ALTITUDE / a).ln() / (CLOSE_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
-    let s = crate::util::math::smoothstep01(g);
-    (regional.max(1.0).ln() * (1.0 - s)).exp()
-}
-
-/// 0 at `RELIEF_HOLD_ALTITUDE` and above, 1 at the lowest camera height
-/// (log scale, eased).
-fn below_hold(orbit: &Orbit) -> f32 {
-    let g = ((RELIEF_HOLD_ALTITUDE / orbit.altitude).ln() / (RELIEF_HOLD_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
-    crate::util::math::smoothstep01(g)
-}
-
-/// The share of the shown relief scale that sub-cell detail (near-field
-/// fractal, focus patch) gets: all of it from `RELIEF_HOLD_ALTITUDE` up;
-/// below, easing so that at the floor detail is exaggerated by
-/// `shown ^ DETAIL_EXPONENT`. As the camera descends, finer octaves appear,
-/// and at the full scale they turned spiky.
-pub(crate) fn detail_share(shown: f32, orbit: &Orbit) -> f32 {
-    let floor = shown.max(1.0).powf(DETAIL_EXPONENT - 1.0);
-    1.0 + (floor - 1.0) * below_hold(orbit)
 }
 
 /// Ambient light at this zoom (day and night off): lower toward the

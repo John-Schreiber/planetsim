@@ -1,20 +1,21 @@
-//! Today's [`World`] as baseline samples: the one place the baseline reads
-//! the icosphere. After the port to `sim-space`, rewrite this file (and only
-//! this file) to hand the new samples to the same definitions.
+//! The [`World`] as baseline samples: the one place the baseline reads the
+//! world's representation. Since 0c the samples are `sim-space` leaves and
+//! the regions are the life regions' level view; the definitions in
+//! [`super`] did not change with the port.
 
 use std::time::Instant;
 
 use super::pulse::{self, Frame};
 use super::{Air, Defs, Drainage, Life, Stats, Surface};
-use crate::mesh::length;
+use crate::geom::length;
 use crate::{Params, World};
 
 /// Speed of the crust at each cell, m/yr (its plate's rotation).
 pub fn plate_speeds(w: &World) -> Vec<f64> {
     let r = w.params.radius_m;
-    (0..w.mesh.len())
+    (0..w.space.len())
         .map(|i| match w.plates.plates.get(w.plates.plate[i] as usize) {
-            Some(p) => length(p.velocity(w.mesh.pos[i], r)),
+            Some(p) => length(p.velocity(w.space.sample_pos(i), r)),
             None => 0.0,
         })
         .collect()
@@ -25,7 +26,7 @@ pub fn world_stats(w: &World, defs: &Defs) -> Stats {
     let speed = plate_speeds(w);
     let s = Surface {
         area_m2: &w.area_m2,
-        elevation_m: &w.elevation,
+        elevation_m: w.elevation(),
         sea_level_m: w.params.sea_level_m,
         continental: &w.plates.continental,
         crust_age_myr: &w.plates.age_myr,
@@ -33,6 +34,8 @@ pub fn world_stats(w: &World, defs: &Defs) -> Stats {
         plates_active: if w.params.tectonics.plate_count > 0 { w.plates.active_plates() } else { 0 },
         temperature_c: &w.climate.temperature_c,
         ice_temp_c: w.params.climate.ice_temp_c,
+        glacier_m: w.ice(),
+        glacier_cover_m: w.params.ice.cover_m,
         precip_m_yr: &w.climate.precip_m_yr,
         vegetation: &w.climate.vegetation,
     };
@@ -45,7 +48,7 @@ pub fn world_stats(w: &World, defs: &Defs) -> Stats {
     let air = Air { co2_ppm: c.co2_ppm(), o2_bar: c.o2_bar.get(), ch4_ubar: c.ch4_ubar.get() };
     let t = &w.life.totals;
     let l = Life {
-        region_area: &w.life.mesh.area,
+        region_area: w.life.space.areas(),
         density: w.life.lineages.iter().map(|l| l.pop.as_slice()).collect(),
         occupancy: w.params.evolution.occupancy,
         alive: t.alive,
@@ -70,9 +73,15 @@ pub struct SeedRun {
 /// Make the world for `seed` with default parameters, run it for
 /// `defs.run.myr`, and measure. `at_checkpoint` sees the world at every
 /// checkpoint (for progress, or to save it).
-pub fn run_seed(defs: &Defs, seed: u32, mut at_checkpoint: impl FnMut(&World, f64)) -> SeedRun {
+pub fn run_seed(defs: &Defs, seed: u32, at_checkpoint: impl FnMut(&World, f64)) -> SeedRun {
+    run_seed_with(defs, seed, Params::default(), at_checkpoint)
+}
+
+/// [`run_seed`] with given parameters (the port's checks run with plates
+/// off, for example).
+pub fn run_seed_with(defs: &Defs, seed: u32, params: Params, mut at_checkpoint: impl FnMut(&World, f64)) -> SeedRun {
     let r = &defs.run;
-    let mut w = World::new(r.level, seed, Params::default());
+    let mut w = World::new(r.level, seed, params);
     let per = (r.checkpoint_myr * 1e6 / r.dt_yr).round().max(1.0) as usize;
     let total = (r.myr * 1e6 / r.dt_yr).round() as usize;
     let start = world_stats(&w, defs);
@@ -97,7 +106,7 @@ pub fn frame(w: &World) -> Frame {
     Frame {
         temperature_c: w.climate.temperature_c.clone(),
         vegetation: w.climate.vegetation.clone(),
-        elevation_m: w.elevation.clone(),
+        elevation_m: w.elevation().to_vec(),
         sea_level_m: w.params.sea_level_m,
         ice_temp_c: w.params.climate.ice_temp_c,
         biomass: w.life.totals.biomass,

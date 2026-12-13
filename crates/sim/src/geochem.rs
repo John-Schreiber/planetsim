@@ -186,7 +186,8 @@ pub(crate) struct CarbonInputs<'a> {
     pub elevation: &'a [f64],
     pub area_m2: &'a [f64],
     pub sea_level_m: f64,
-    pub ice_temp_c: f64,
+    /// Ice cover per cell, 0–1 (`World::ice_cover`): no weathering under ice.
+    pub ice_cover: &'a [f64],
     pub temperature_c: &'a [f64],
     pub runoff_m_yr: &'a [f64],
     pub vegetation: &'a [f64],
@@ -256,7 +257,6 @@ impl GeochemState {
             return;
         }
         let sea = inp.sea_level_m;
-        let ice = inp.ice_temp_c;
         let ep = inp.evolution;
         let coupling = ep.coupling.clamp(0.0, 1.0);
         // Plants (and rock-eating life) weather less as CO2 nears the level
@@ -282,7 +282,7 @@ impl GeochemState {
         let per_cell: Vec<(f64, f64)> = (0..inp.elevation.len())
             .into_par_iter()
             .map(|i| {
-                if !(inp.elevation[i] > sea && inp.temperature_c[i] > ice) {
+                if !(inp.elevation[i] > sea && inp.ice_cover[i] < 1.0) {
                     return (0.0, 0.0);
                 }
                 let erosion = inp.area_m2[i]

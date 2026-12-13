@@ -45,8 +45,9 @@ use bevy::window::PrimaryWindow;
 use rayon::prelude::*;
 
 use crate::input::mapview::MapView;
-use crate::render::effects::{GLOBE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
+use crate::render::effects::{GLOBE_TILE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
 use crate::render::globe::{Globe, LegacyGlobeMesh};
+use crate::util::math::{to_bevy, to_bevy_f64};
 
 // ---------------------------------------------------------------- constants
 
@@ -90,12 +91,62 @@ const MEAN_QUAD_EDGE_0: f32 = 1.35 / TILE_QUADS as f32;
 /// Initial pooled tile entity count; grows on demand if a view ever needs more.
 const INITIAL_POOL: usize = 384;
 
-/// Single-source WGSL constants injected into `globe_vertex.wesl` by
-/// `shader_defs.rs`.
+/// Single-source WGSL constants injected into `globe_vertex.wesl` (by
+/// `shader_defs.rs`) and `globe.wgsl` (by `effects.rs`), with the cube
+/// projection both ways generated from [`FACES`], so the shaders never
+/// carry their own copy of the face table.
 pub(crate) fn wgsl_consts() -> String {
     format!(
-        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\nconst TILE_FRAC_PI_2: f32 = {:?};\n",
-        FRAC_PI_4, FRAC_PI_2
+        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\nconst TILE_FRAC_PI_2: f32 = {:?};\n{}",
+        FRAC_PI_4,
+        FRAC_PI_2,
+        cube_wgsl()
+    )
+}
+
+/// `cube_face_frame(face)` (columns normal, right, up), `cube_to_sphere`
+/// (as [`cube_to_sphere`]) and `sphere_to_cube_uv` (as the test-only `sphere_to_cube`,
+/// returning face and (u, v) in 0 … 1), in WGSL, from [`FACES`].
+fn cube_wgsl() -> String {
+    let v = |a: Vec3| format!("vec3<f32>({:?}, {:?}, {:?})", a.x, a.y, a.z);
+    let mut frame = String::from("fn cube_face_frame(face: u32) -> mat3x3<f32> {\n");
+    for (f, &(n, r, u)) in FACES.iter().enumerate() {
+        let cond = if f + 1 < FACES.len() { format!("if (face == {f}u) ") } else { String::new() };
+        frame += &format!("    {cond}{{ return mat3x3<f32>({}, {}, {}); }}\n", v(n), v(r), v(u));
+    }
+    frame += "}\n";
+    // The face whose normal is the dominant axis `axis` with sign `pos`.
+    let face_of = |axis: usize, pos: bool| {
+        FACES.iter().position(|&(n, _, _)| (n[axis] > 0.5 && pos) || (n[axis] < -0.5 && !pos)).expect("a face per axis and sign")
+    };
+    let pick = |axis: usize, c: char| format!("select({}u, {}u, d.{c} >= 0.0)", face_of(axis, false), face_of(axis, true));
+    format!(
+        "{frame}\
+fn cube_to_sphere(face: u32, uv01: vec2<f32>) -> vec3<f32> {{
+    let s = tan((uv01.x * 2.0 - 1.0) * TILE_FRAC_PI_4);
+    let t = tan((uv01.y * 2.0 - 1.0) * TILE_FRAC_PI_4);
+    let m = cube_face_frame(face);
+    return normalize(m[0] + m[1] * s + m[2] * t);
+}}
+fn sphere_to_cube_uv(d: vec3<f32>) -> vec3<f32> {{
+    let a = abs(d);
+    var face = {z};
+    if (a.x >= a.y && a.x >= a.z) {{
+        face = {x};
+    }} else if (a.y >= a.z) {{
+        face = {y};
+    }}
+    let m = cube_face_frame(face);
+    let k = 1.0 / (2.0 * TILE_FRAC_PI_4);
+    let dn = max(dot(d, m[0]), 1e-7);
+    let st = clamp(vec2<f32>(dot(d, m[1]), dot(d, m[2])) / dn, vec2<f32>(-1.0), vec2<f32>(1.0));
+    let uv = clamp(vec2<f32>(atan(st.x), atan(st.y)) * k + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    return vec3<f32>(f32(face), uv);
+}}
+",
+        x = pick(0, 'x'),
+        y = pick(1, 'y'),
+        z = pick(2, 'z'),
     )
 }
 
@@ -103,25 +154,33 @@ pub(crate) fn wgsl_consts() -> String {
 
 /// Right-handed cube face frames `(normal, right, up)` in Bevy axes (`Y` up),
 /// satisfying `right × up == normal` so grid quads `(u, v)` wind CCW outward.
+/// Derived from `sim_space::cube::FACES` (the one table; docs/sim-space.md
+/// §1), so a sim leaf and a tile with the same `(face, level, ix, iy)` cover
+/// the same patch.
 ///
 /// Face order: 0 = `+X`, 1 = `-X`, 2 = `+Y`, 3 = `-Y`, 4 = `+Z`, 5 = `-Z`.
-pub(crate) const FACES: [(Vec3, Vec3, Vec3); 6] = [
-    (Vec3::X, Vec3::NEG_Z, Vec3::Y),     // 0: +X
-    (Vec3::NEG_X, Vec3::Z, Vec3::Y),     // 1: -X
-    (Vec3::Y, Vec3::X, Vec3::NEG_Z),     // 2: +Y
-    (Vec3::NEG_Y, Vec3::X, Vec3::Z),     // 3: -Y
-    (Vec3::Z, Vec3::X, Vec3::Y),         // 4: +Z
-    (Vec3::NEG_Z, Vec3::NEG_X, Vec3::Y), // 5: -Z
-];
+pub(crate) const FACES: [(Vec3, Vec3, Vec3); 6] = {
+    let mut out = [(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO); 6];
+    let mut f = 0;
+    while f < 6 {
+        let (n, r, u) = sim_space::cube::FACES[f];
+        out[f] = (to_bevy(n), to_bevy(r), to_bevy(u));
+        f += 1;
+    }
+    out
+};
 
-const FACES_F64: [([f64; 3], [f64; 3], [f64; 3]); 6] = [
-    ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
-    ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
-    ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
-    ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-    ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-    ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-];
+/// [`FACES`] in double precision, for the lookup bake.
+const FACES_F64: [([f64; 3], [f64; 3], [f64; 3]); 6] = {
+    let mut out = [([0.0; 3], [0.0; 3], [0.0; 3]); 6];
+    let mut f = 0;
+    while f < 6 {
+        let (n, r, u) = sim_space::cube::FACES[f];
+        out[f] = (to_bevy_f64(n), to_bevy_f64(r), to_bevy_f64(u));
+        f += 1;
+    }
+    out
+};
 
 /// Map `(face, u01, v01)` with `u01, v01 ∈ [0, 1]` to a unit direction on the
 /// sphere (Bevy axes) via the tangent (equiangular) cube projection.
@@ -222,9 +281,11 @@ fn pack_weights(w: [f64; 3]) -> u32 {
 /// Bake the 6-face domain-warped cell lookup for `topology`.
 ///
 /// Uses the exact same warp (`refine::warp_dir` + `refine::warp_noises`) as
-/// `refine.rs`, parallelised deterministically over `(face, row)` with
-/// row-wise cell-hint propagation.
-pub(crate) fn bake_lookup(topology: &sim::mesh::Mesh) -> CellLookup {
+/// `refine.rs`; each texel holds the space's three heaviest kernel leaves
+/// at the warped direction (`Topology::locate3`), renormalised (decision 32
+/// in the 0c worklog: the plan's four leaves wait for layer 1's lookup by
+/// key). Parallel over `(face, row)`, deterministic.
+pub(crate) fn bake_lookup(topology: &crate::render::topology::Topology) -> CellLookup {
     let res = lookup_res_for(topology.level);
     let r = res as usize;
     let spacing = topology.mean_spacing();
@@ -236,20 +297,14 @@ pub(crate) fn bake_lookup(topology: &sim::mesh::Mesh) -> CellLookup {
         let face = row_idx / r;
         let y = row_idx % r;
         let v01 = y as f64 * inv_span;
-        let mut hint: Option<u32> = None;
         for (x, out) in row.iter_mut().enumerate() {
             let u01 = x as f64 * inv_span;
             let bevy_d = cube_to_sphere_f64(face, u01, v01);
             // Bevy (x, y, z) → simulation (x, -z, y) (`util::math::to_sim`).
             let sim_d = [bevy_d[0], -bevy_d[2], bevy_d[1]];
             let warped = crate::render::refine::warp_dir(sim_d, spacing, &noises);
-            let h = hint.unwrap_or_else(|| topology.hint(warped));
-            let (nearest, located) = topology.locate(warped, h);
-            hint = Some(nearest);
-            *out = match located {
-                Some((tri, w)) => [tri[0], tri[1], tri[2], pack_weights(w)],
-                None => [nearest, nearest, nearest, 65535],
-            };
+            let (tri, w) = topology.locate3(warped);
+            *out = [tri[0], tri[1], tri[2], pack_weights(w.map(|x| x as f64))];
         }
     });
 
@@ -598,8 +653,9 @@ pub(crate) struct TileMaterial {
     #[texture(13)]
     #[sampler(14)]
     pub(crate) life: Handle<Image>,
-    /// 6-layer `Rgba32Uint` cube-map lookup (`CellLookup`).
-    #[texture(15, dimension = "2d_array", sample_type = "u_int", visibility(vertex))]
+    /// 6-layer `Rgba32Uint` cube-map lookup (`CellLookup`); the fragment
+    /// shader reads it for the per-pixel coast (`coast_tiles.wgsl`).
+    #[texture(15, dimension = "2d_array", sample_type = "u_int", visibility(vertex, fragment))]
     pub(crate) cell_lookup: Handle<Image>,
     /// Per-tile descriptors indexed by `mesh_functions::get_tag(instance_index)`.
     #[storage(16, read_only, visibility(vertex))]
@@ -611,7 +667,7 @@ impl Material for TileMaterial {
         bevy::shader::ShaderRef::Handle(GLOBE_VERTEX_SHADER)
     }
     fn fragment_shader() -> bevy::shader::ShaderRef {
-        bevy::shader::ShaderRef::Handle(GLOBE_SHADER)
+        bevy::shader::ShaderRef::Handle(GLOBE_TILE_SHADER)
     }
     fn enable_prepass() -> bool {
         false
@@ -944,12 +1000,10 @@ mod tests {
         }
     }
 
-    /// `sim_space::cube` owns the face table (docs/sim-space.md §1); these
-    /// tiles must address the sphere the same way, so a sim leaf and a
-    /// tile with the same `(face, level, ix, iy)` cover the same patch.
-    /// Until the tiles derive their frames from it (0c), this checks the
-    /// two copies match after the axis change (Bevy `(x, y, z)` = sim
-    /// `(x, −z, y)`), point by point and seam by seam.
+    /// `sim_space::cube` owns the face table (docs/sim-space.md §1) and the
+    /// tiles derive theirs from it; this checks the axis change (Bevy
+    /// `(x, y, z)` = sim `(x, −z, y)`) and the projection agree, point by
+    /// point and seam by seam.
     #[test]
     fn faces_match_sim_space() {
         use crate::util::math::to_sim;
@@ -1050,7 +1104,7 @@ mod tests {
 
     #[test]
     fn lookup_bake_determinism_and_seam_validity() {
-        let topo = sim::mesh::Mesh::icosphere(3);
+        let topo = crate::render::topology::Topology::new(3, 1);
         let a = bake_lookup(&topo);
         let b = bake_lookup(&topo);
         assert_eq!(a.res, 128);

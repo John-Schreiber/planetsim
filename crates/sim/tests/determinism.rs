@@ -11,7 +11,7 @@ fn digest(w: &World) -> u64 {
     w.digest()
 }
 
-const LEVEL: u32 = 4;
+const LEVEL: u32 = 5;
 const DT: f64 = 1e5;
 
 fn run(seed: u32, steps: usize) -> World {
@@ -40,8 +40,8 @@ fn different_seeds_differ() {
 fn assemble_matches_new() {
     let p = Params::default();
     let a = World::new(LEVEL, 3, p.clone());
-    let mesh = sim::mesh::Mesh::icosphere(LEVEL);
-    let fields: InitialFields = World::noise_fields(&mesh, 3, &p);
-    let b = World::assemble(mesh, fields, 3, p);
+    let space = sim::grid::uniform(LEVEL as u8, 3);
+    let fields: InitialFields = World::noise_fields(&space, 3, &p);
+    let b = World::assemble(space, fields, 3, p);
     assert_eq!(digest(&a), digest(&b));
 }

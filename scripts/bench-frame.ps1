@@ -27,7 +27,7 @@ param(
     [switch]$Vsync,
     [string[]]$Views = @(),
     [int]$Repeat = 1,
-    [string]$World = "out/bench/world-L6-S1-400.psnap"
+    [string]$World = "out/bench/world-L7-S1-400.psnap"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -36,8 +36,8 @@ $queue = Join-Path $PSScriptRoot 'cargo-queue.ps1'
 . (Join-Path $PSScriptRoot 'queue-hold.ps1')
 
 if (-not (Test-Path $World)) {
-    Write-Host "Making the bench world $World (about two minutes)..."
-    pwsh -NoProfile -File $queue ex bench_world -- 6 1 400 $World
+    Write-Host "Making the bench world $World (level 7: about seven minutes)..."
+    pwsh -NoProfile -File $queue ex bench_world -- 7 1 400 $World
     if ($LASTEXITCODE -ne 0) { throw "bench_world failed" }
 }
 

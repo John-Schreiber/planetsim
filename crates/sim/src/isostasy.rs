@@ -1,8 +1,9 @@
 //! Airy and flexural isostasy, and sea-level conservation by volume bisection.
 
+use crate::fields::H;
 use rayon::prelude::*;
 
-use super::World;
+use crate::World;
 use crate::dmath::DetMath;
 use crate::erosion;
 use crate::tectonics::Tectonics;
@@ -12,15 +13,15 @@ impl World {
     /// roots delaminate, and crust past the maximum thickness flows sideways.
     /// Only surface loads go through flexure later; spreading tectonic
     /// thickening flexurally would sink every coast near a mountain belt.
-    pub(super) fn step_crust_airy(&mut self, dt: f64) {
+    pub(crate) fn step_crust_airy(&mut self, dt: f64) {
         let tp = &self.params.tectonics;
         let sea = self.params.sea_level_m;
         {
             let (thick, cont) = (&mut self.plates.thickness_m, &self.plates.continental);
-            self.elevation
-                .par_iter_mut()
+            let (elev, uplift) = self.fields.values_mut2(H.elevation, H.uplift);
+            elev.par_iter_mut()
                 .zip(thick.par_iter_mut())
-                .zip(&self.uplift)
+                .zip(&*uplift)
                 .enumerate()
                 .for_each(|(i, ((h, t), &u))| {
                     let room = (1.0 - *t / tp.max_crust_thickness_m).clamp(0.0, 1.0);
@@ -35,21 +36,21 @@ impl World {
                 });
         }
         crate::tectonics::apply_crustal_flow(
-            &self.mesh,
+            &self.space,
             tp,
             sea,
-            &mut self.elevation,
+            self.fields.values_mut(H.elevation),
             &mut self.plates.thickness_m,
             &self.plates.continental,
             dt,
         );
-        self.surface_change.copy_from_slice(&self.elevation);
+        self.surface_change.copy_from_slice(self.fields.values(H.elevation));
     }
 
     /// Phase 3: Surface loads change crustal thickness, relax viscoelastically
     /// into local compensation, and the elevation relaxes toward its flexural
     /// Airy + thermal + dynamic target on the mantle's timescale.
-    pub(super) fn relax_isostasy(&mut self, dt: f64) {
+    pub(crate) fn relax_isostasy(&mut self, dt: f64) {
         let p = &self.params;
         let tp = &p.tectonics;
         let sea = p.sea_level_m;
@@ -58,8 +59,8 @@ impl World {
         // and is tracked separately as the surface load S.
         {
             let forget = (-dt / (p.flexural_memory_myr * 1e6).max(1.0)).exp_d();
-            let (thick, load) = (&mut self.plates.thickness_m, &mut self.surface_load);
-            let elev = &self.elevation;
+            let (load, elev) = self.fields.values_mut2(H.surface_load, H.elevation);
+            let thick = &mut self.plates.thickness_m;
             thick.par_iter_mut().zip(load.par_iter_mut()).zip(&self.surface_change).enumerate().for_each(
                 |(i, ((t, s), &before))| {
                     let delta = elev[i] - before;
@@ -81,8 +82,9 @@ impl World {
         // - Plus thermal subsidence of ocean floor and plume swell.
         {
             let t = &self.plates;
-            let load = &self.surface_load;
-            let n = self.mesh.len();
+            let ice = self.fields.values(H.ice).to_vec();
+            let (elev, load) = self.fields.values_mut2(H.elevation, H.surface_load);
+            let n = self.space.len();
             let tectonic: Vec<f64> = (0..n)
                 .into_par_iter()
                 .map(|i| tp.isostatic_elevation((t.thickness_m[i] - load[i]).max(0.0), t.continental[i], sea))
@@ -90,15 +92,19 @@ impl World {
             let (rc_c, rc_o, rm, rw) =
                 (tp.continental_density_kg_m3, tp.oceanic_density_kg_m3, tp.mantle_density_kg_m3, tp.water_density_kg_m3);
             let comp = &mut self.surface_change;
+            // Glacier ice presses the bed down by its weight over the
+            // mantle's (flexurally, like any surface load); it never enters
+            // crustal thickness.
+            let ri = crate::cryosphere::ICE_DENSITY_KG_M3;
             comp.par_iter_mut().enumerate().for_each(|(i, c)| {
                 let rc = if t.continental[i] { rc_c } else { rc_o };
                 let ratio = if tectonic[i] + load[i] > sea { rc / rm } else { (rc - rw) / (rm - rw) };
-                *c = load[i] * ratio;
+                *c = load[i] * ratio + ice[i] * ri / rm;
             });
-            erosion::flexural_filter(&self.mesh, comp, p.flexure_passes, &mut self.scratch);
+            erosion::flexural_filter(&self.space, comp, p.flexure_passes);
             let max_depth = sea + tp.max_ocean_depth_m;
             let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp_d();
-            self.elevation.par_iter_mut().enumerate().for_each(|(i, h)| {
+            elev.par_iter_mut().enumerate().for_each(|(i, h)| {
                 let thermal = if t.continental[i] { 0.0 } else { Tectonics::ocean_floor(tp, sea, t.age_myr[i]) - max_depth };
                 let target = tectonic[i] + load[i] - comp[i] + thermal + t.dynamic_topo[i];
                 *h += (target - *h) * frac;
@@ -111,16 +117,17 @@ impl World {
         let g = &self.geochem;
         (self.initial_ocean_volume_m3 * self.params.ocean_volume_factor + self.delivered_water_m3 + g.degassed_m3
             - g.regassed_m3
-            - g.escaped_m3)
+            - g.escaped_m3
+            - self.ice_water_m3())
             .max(0.0)
     }
 
     /// Volume of water below level `s`, m³.
-    pub(super) fn ocean_volume_at(&self, s: f64) -> f64 {
+    pub(crate) fn ocean_volume_at(&self, s: f64) -> f64 {
         // Fixed-size chunks summed in order: parallel but deterministic (see
         // the weathering sum).
         const CHUNK: usize = 4096;
-        self.elevation
+        self.fields.values(H.elevation)
             .par_chunks(CHUNK)
             .zip(self.area_m2.par_chunks(CHUNK))
             .map(|(h, a)| h.iter().zip(a).map(|(&h, &a)| (s - h).max(0.0) * a).sum::<f64>())
@@ -132,13 +139,13 @@ impl World {
     /// Solve sea level so the oceans hold the conserved water volume. Crust
     /// that rises (plumes, young ocean floor, sediment) pushes the sea up;
     /// basins that deepen let it fall.
-    pub(super) fn update_sea_level(&mut self) {
+    pub(crate) fn update_sea_level(&mut self) {
         self.params.sea_level_m = self.sea_level_for(self.ocean_water_m3());
     }
 
     /// The sea level at which the oceans hold `target` m³.
-    pub(super) fn sea_level_for(&self, target: f64) -> f64 {
-        let (mut lo, mut hi) = self.elevation.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+    pub(crate) fn sea_level_for(&self, target: f64) -> f64 {
+        let (mut lo, mut hi) = self.fields.values(H.elevation).iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
         if target <= 0.0 {
             return lo;
         }
@@ -152,17 +159,17 @@ impl World {
         // rounding of both sums; the exact sum runs only where the bounds
         // can't tell, so every step goes the same way as with the exact sum.
         let margin = {
-            let mag: f64 = self.elevation.iter().zip(&self.area_m2).map(|(&h, &a)| h.abs() * a).sum();
-            let terms = (self.elevation.len() + VolumeBounds::BUCKETS + 16) as f64;
+            let mag: f64 = self.fields.values(H.elevation).iter().zip(&self.area_m2).map(|(&h, &a)| h.abs() * a).sum();
+            let terms = (self.fields.values(H.elevation).len() + VolumeBounds::BUCKETS + 16) as f64;
             move |s: f64| 8.0 * terms * f64::EPSILON * (s.abs() * total + mag)
         };
-        let mut bounds = VolumeBounds::new(&self.elevation, &self.area_m2, lo, hi);
+        let mut bounds = VolumeBounds::new(self.fields.values(H.elevation), &self.area_m2, lo, hi);
         for _ in 0..40 {
             let mid = 0.5 * (lo + hi);
             let e = margin(mid);
             let (mut l, mut u) = bounds.at(mid);
             if l - e < target && target <= u + e && u - l > e && hi - lo < bounds.width / 4.0 {
-                bounds = VolumeBounds::new(&self.elevation, &self.area_m2, lo, hi);
+                bounds = VolumeBounds::new(self.fields.values(H.elevation), &self.area_m2, lo, hi);
                 (l, u) = bounds.at(mid);
             }
             let below = if u + e < target {
@@ -244,19 +251,19 @@ impl VolumeBounds {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Params;
     use super::*;
+    use crate::world::Params;
 
     /// The sea-level solve, which decides most bisection steps from bounds,
     /// lands on exactly the level that bisecting on the exact volume does.
     #[test]
     fn sea_level_matches_exact_bisection() {
-        let mut w = World::new(4, 5, Params::default());
+        let mut w = World::new(5, 5, Params::default());
         for _ in 0..30 {
             w.step(1e5);
         }
         let exact = |w: &World, target: f64| {
-            let (mut lo, mut hi) = w.elevation.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+            let (mut lo, mut hi) = w.elevation().iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
             for _ in 0..40 {
                 let mid = 0.5 * (lo + hi);
                 if w.ocean_volume_at(mid) < target { lo = mid } else { hi = mid }
@@ -267,7 +274,7 @@ mod tests {
         // Shallow to nearly drowned, plus the world's own water.
         for f in [1e-6, 0.01, 0.1, 0.37, 0.5, 0.8, 0.99, 1.0, 1.3, 2.0] {
             let target = now * f;
-            if w.ocean_volume_at(w.elevation.iter().cloned().fold(f64::MIN, f64::max)) < target {
+            if w.ocean_volume_at(w.elevation().iter().cloned().fold(f64::MIN, f64::max)) < target {
                 continue;
             }
             let (got, want) = (w.sea_level_for(target), exact(&w, target));

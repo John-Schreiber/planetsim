@@ -287,9 +287,9 @@ field = "tectonics.pole_alignment"
 units = ""
 min = 0.0
 max = 1.0
-default = 0.6
+default = 0.0
 category = "Interior"
-doc = "Pull of Euler poles toward the spin axis (N–S ranges)."
+doc = "Extra pull of Euler poles toward the spin axis, on top of the poles the plate forces give. 0 = poles from the forces alone (Earth's are scattered)."
 
 [[knob]]
 key = "interior.rift_thinning"
@@ -330,6 +330,26 @@ max = 1.0
 default = 0.12
 category = "Interior"
 doc = "Plates smaller than this fraction never rift."
+
+[[knob]]
+key = "interior.min_plate_area"
+field = "tectonics.min_plate_area_fraction"
+units = ""
+min = 0.0
+max = 0.1
+default = 0.001
+category = "Interior"
+doc = "A plate smaller than this fraction of the planet joins the neighbour it shares the longest edge with (about Juan de Fuca's size). 0 = off."
+
+[[knob]]
+key = "interior.min_plate_fragment"
+field = "tectonics.min_plate_fragment_fraction"
+units = ""
+min = 0.0
+max = 0.2
+default = 0.01
+category = "Interior"
+doc = "A detached piece of a plate smaller than this fraction of the planet joins the neighbour it shares the longest edge with (guard against plate soup until plates fuse). 0 = off."
 
 [[knob]]
 key = "interior.rift_speed"
@@ -437,9 +457,9 @@ field = "tectonics.subduction_erosion"
 units = ""
 min = 0.0
 max = 2.0
-default = 0.15
+default = 0.0065
 category = "Interior"
-doc = "Margin crust scraped off per unit convergence where ocean floor dives under a continent."
+doc = "Margin crust scraped off per unit convergence where ocean floor dives under a continent. 0.0065 ≈ 36 km³ per km of trench per Myr at 5 cm/yr (Earth's eroding margins: 31–40)."
 
 [[knob]]
 key = "interior.island_arc_uplift"
@@ -452,14 +472,124 @@ category = "Interior"
 doc = "Crustal thickening per unit convergence, ocean under ocean."
 
 [[knob]]
-key = "interior.orogen_width_passes"
-field = "tectonics.orogen_width_passes"
+key = "interior.subduction_start_age"
+field = "tectonics.subduction_start_age_myr"
+units = "Myr"
+min = 0.0
+max = 2000.0
+default = 180.0
+category = "Interior"
+doc = "Ocean floor older than this, next to its own plate's continent, may start to subduct there (Earth's oldest ocean floor in place is ~180 Myr)."
+
+[[knob]]
+key = "interior.subduction_start_rate"
+field = "tectonics.subduction_start_rate_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 1.0
+default = 0.02
+category = "Interior"
+doc = "Chance per Myr that old ocean floor splits off at its continent's margin and starts to subduct there, for a plate whose whole edge were such a margin (scales with the margin's share). 0 turns it off."
+
+[[knob]]
+key = "interior.orogen_width_km"
+field = "tectonics.orogen_width_km"
+units = "km"
+min = 0.0
+max = 2000.0
+default = 300.0
+category = "Interior"
+doc = "Width of mountain belts: convergence uplift is spread over this width (300 km gives the old three smoothing passes at ~110 km cells), at any leaf size."
+
+[[knob]]
+key = "interior.bin_radius"
+field = "tectonics.bin_radius"
+units = ""
+min = 0.5
+max = 4.0
+default = 1.5
+category = "Interior"
+doc = "Reach of a crust particle when crust is gathered onto the crust grid, in node sizes (Wendland kernel support)."
+
+[[knob]]
+key = "interior.cover_min"
+field = "tectonics.cover_min"
+units = ""
+min = 0.05
+max = 1.0
+default = 0.5
+category = "Interior"
+doc = "Share of a fully covered node's particle weight a plate needs to cover a node. Below it in total, the node is a gap: new crust at a ridge, or a hole filled from its plate."
+
+[[knob]]
+key = "interior.hidden_fold_myr"
+field = "tectonics.hidden_fold_myr"
+units = "Myr"
+min = 0.0
+max = 100.0
+default = 1.0
+category = "Interior"
+doc = "Crust hidden under another plate's crust (an overlap the boundary solve didn't resolve) this long goes under: ocean floor subducts, continent is folded into the covering plate with its volume. 0 = never."
+
+[[knob]]
+key = "interior.merge_area"
+field = "tectonics.merge_area"
 units = ""
 min = 0.0
-max = 50.0
-default = 3.0
+max = 2.0
+default = 0.6
 category = "Interior"
-doc = "Width of mountain belts, in smoothing passes."
+doc = "In plate interiors, two nearby crust particles each smaller than this many node areas merge into one (crust volume conserved), so ridge patches grow into about one particle per node. 0 = never."
+
+[[knob]]
+key = "interior.gather_every"
+field = "tectonics.gather_every"
+units = ""
+min = 1.0
+max = 50.0
+default = 1.0
+category = "Interior"
+doc = "Crust-grid nodes away from plate boundaries gather their crust from the particles every this many ticks, staggered by node (a plate interior moves less than a node per tick); nodes near a boundary gather every tick. 1 = every node every tick."
+
+[[knob]]
+key = "interior.slab_reach_km"
+field = "tectonics.slab_reach_km"
+units = "km"
+min = 0.0
+max = 2000.0
+default = 150.0
+category = "Interior"
+doc = "A subducting slab is removed after riding this far under the overriding plate (Earth's arcs stand ~100-200 km behind the trench); its arc magma rises there."
+
+[[knob]]
+key = "interior.slab_time_myr"
+field = "tectonics.slab_time_myr"
+units = "Myr"
+min = 0.1
+max = 200.0
+default = 10.0
+category = "Interior"
+doc = "A subducting slab is removed after this long at the latest."
+
+[[knob]]
+key = "interior.arc_magma_fraction"
+field = "tectonics.arc_magma_fraction"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.1
+category = "Interior"
+doc = "Share of a removed slab's crust that rises as arc magma and thickens the crust above it."
+
+[[knob]]
+key = "interior.accretion_myr"
+field = "tectonics.accretion_myr"
+units = "Myr"
+min = 0.01
+max = 50.0
+default = 1.0
+category = "Interior"
+doc = "Crust added at a boundary in one go (a consumed continent's crust, arc magma from a removed slab) thickens the overriding plate e-folding over this time, so ranges rise instead of jumping."
 
 [[knob]]
 key = "interior.collision_thickening"
@@ -601,3 +731,102 @@ default = 500.0
 category = "Interior"
 doc = "Oceanic crust above this becomes continental."
 
+[[knob]]
+key = "interior.keel_drag_ratio"
+field = "tectonics.keel_drag_ratio"
+units = ""
+min = 0.0
+max = 20.0
+default = 3.0
+category = "Interior"
+doc = "Basal drag under continental keels relative to under ocean floor: a continent anchors its plate's Euler pole."
+
+[[knob]]
+key = "interior.ridge_push"
+field = "tectonics.ridge_push_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+default = 3.0
+category = "Interior"
+doc = "Push away from a spreading ridge, in the units of slab pull (Earth: about an eighth of it)."
+
+[[knob]]
+key = "interior.trench_suction"
+field = "tectonics.trench_suction_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+default = 3.0
+category = "Interior"
+doc = "Pull of a trench on the overriding plate (roll-back), in the units of slab pull."
+
+[[knob]]
+key = "interior.fuse_speed"
+field = "tectonics.fuse_speed_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 10.0
+default = 0.5
+category = "Interior"
+doc = "Touching plates moving within this of each other along their shared edge for interior.fuse_time fuse into one. 0 = off."
+
+[[knob]]
+key = "interior.fuse_time"
+field = "tectonics.fuse_myr"
+units = "Myr"
+min = 0.0
+max = 1000.0
+default = 20.0
+category = "Interior"
+doc = "How long plates must move together before they fuse."
+
+[[knob]]
+key = "interior.weld_share"
+field = "tectonics.weld_share"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.3
+category = "Interior"
+doc = "Share of a shared edge that is continent against continent for two plates to count as welded by a collision."
+
+[[knob]]
+key = "interior.weld_speed"
+field = "tectonics.weld_speed_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 10.0
+default = 1.5
+category = "Interior"
+doc = "Welded plates whose relative speed stays below this for interior.weld_time fuse. 0 = off."
+
+[[knob]]
+key = "interior.weld_time"
+field = "tectonics.weld_myr"
+units = "Myr"
+min = 0.0
+max = 1000.0
+default = 10.0
+category = "Interior"
+doc = "How long a collision must stay nearly closed before the plates fuse."
+
+[[knob]]
+key = "interior.consumed_ocean_share"
+field = "tectonics.consumed_ocean_share"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.1
+category = "Interior"
+doc = "A small plate with less than this share of ocean floor left is consumed: its remnant accretes to the plate it converges on."
+
+[[knob]]
+key = "interior.terrane_max"
+field = "tectonics.terrane_max_fraction"
+units = ""
+min = 0.0
+max = 0.5
+default = 0.02
+category = "Interior"
+doc = "Largest plate, as a fraction of the planet, that is consumed when its ocean floor is used up. 0 = off."

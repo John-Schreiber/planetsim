@@ -1,7 +1,7 @@
 //! Small deterministic RNG (SplitMix64). Same sequence on every platform.
 
 use crate::dmath::DetMath;
-use crate::mesh::{V3, normalize};
+use crate::geom::{V3, normalize};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Rng(u64);

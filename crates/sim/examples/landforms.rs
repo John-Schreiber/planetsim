@@ -27,9 +27,9 @@ fn main() {
         w.step(1.0e5);
     }
     let sea = w.params.sea_level_m;
-    let land: Vec<usize> = (0..w.mesh.len()).filter(|&c| w.elevation[c] > sea).collect();
-    let defs: Vec<_> = (0..w.mesh.len()).map(|c| BoundaryProxy.deformation(&w, c)).collect();
-    println!("level {level}, seed {seed}, {:.1} Myr; {} cells, {} land; cell {:.0} km", w.time_yr / 1e6, w.mesh.len(), land.len(), w.mesh.mean_spacing() * w.params.radius_m / 1000.0);
+    let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation()[c] > sea).collect();
+    let defs: Vec<_> = (0..w.space.len()).map(|c| BoundaryProxy.deformation(&w, c)).collect();
+    println!("level {level}, seed {seed}, {:.1} Myr; {} cells, {} land; cell {:.0} km", w.time_yr / 1e6, w.space.len(), land.len(), sim::grid::mean_spacing(&w.space) * w.params.radius_m / 1000.0);
     let mut th: Vec<f64> = land.iter().filter(|&&c| w.plates.continental[c]).map(|&c| w.plates.tectonic_m[c] / 1000.0).collect();
     th.sort_by(f64::total_cmp);
     if !th.is_empty() {
@@ -49,8 +49,8 @@ fn main() {
             // The rest cell whose crust is here now.
             let k = w.plates.plate[c];
             let m = w.plates.plates[k as usize].rotation;
-            let p = w.mesh.pos[c];
-            let rest = w.mesh.nearest_fast([0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2]));
+            let p = w.space.sample_pos(c);
+            let rest = w.space.locate([0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2])) as u32;
             cell_faults(&w, &BoundaryProxy, w.seed, k, rest)
         })
         .collect();
@@ -98,7 +98,7 @@ fn main() {
     }
     for (name, c) in picks {
         let n = 128;
-        let mut p = Patch::from_world(&w, w.mesh.pos[c], n, 200.0, seed, PatchParams::default());
+        let mut p = Patch::from_world(&w, w.space.sample_pos(c), n, 200.0, seed, PatchParams::default());
         let (lo, hi) = p.faults.as_ref().map_or((0.0, 0.0), |f| f.rate.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x))));
         let mean = p.faults.as_ref().map_or(0.0, |f| f.rate.iter().sum::<f64>() / f.rate.len() as f64);
         let k = p.karst.as_ref().map(|k| (k.cell.fraction, k.sites.len()));

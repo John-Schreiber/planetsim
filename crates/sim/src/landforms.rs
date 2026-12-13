@@ -19,7 +19,7 @@
 //! by setting) by each rock's `solubility` in rocks.toml. Tier 1 layer
 //! stacks or a carbonate stock can implement it later.
 
-use crate::mesh::{V3, cross, dot, length, sub, tangent};
+use crate::geom::{V3, cross, dot, length, sub, tangent};
 use crate::noise::smoothstep;
 use crate::tectonics::Boundary;
 use crate::world::World;
@@ -122,15 +122,14 @@ pub struct BoundaryProxy;
 /// speed (+ apart), tangential speed, unit tangent along the boundary), m/yr.
 pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
     let t = &world.plates;
-    let mesh = &world.mesh;
-    let p = mesh.pos[c];
+    let space = &world.space;
+    let p = space.sample_pos(c);
     let r = world.params.radius_m;
     let mine = t.plate[c] as usize;
     // The foreign neighbour moving fastest relative to this plate (ties to
     // the lowest index), so the choice doesn't depend on neighbour order.
     let mut best: Option<(f64, usize)> = None;
-    for &j in mesh.neighbors(c) {
-        let j = j as usize;
+    for j in space.adjacent(c) {
         if t.plate[j] as usize == mine {
             continue;
         }
@@ -141,7 +140,7 @@ pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
         }
     }
     let (_, j) = best?;
-    let q = mesh.pos[j];
+    let q = space.sample_pos(j);
     let n = tangent(p, sub(q, p))?;
     let v = sub(t.plates[t.plate[j] as usize].velocity(p, r), t.plates[mine].velocity(p, r));
     let vn = dot(v, n);
@@ -156,16 +155,16 @@ impl DeformationSource for BoundaryProxy {
         if !t.continental[c] {
             return Deformation::stable();
         }
-        let mesh = &world.mesh;
-        let p = mesh.pos[c];
-        let width_m = mesh.mean_spacing() * world.params.radius_m;
+        let space = &world.space;
+        let p = space.sample_pos(c);
+        let width_m = crate::grid::mean_spacing(space) * world.params.radius_m;
         let make = |regime, axis: V3, rate: f64, cap: f64| {
             let rate = rate.clamp(0.0, cap);
             Deformation { regime, axis, rate, total: rate * PROXY_ACTIVE_YR, proxy: true }
         };
-        let near = mesh.rings(c, 3);
+        let near = space.rings(c, 3);
         let converging = |i: usize| matches!(t.boundary[i], Boundary::Collision | Boundary::Subduction | Boundary::IslandArc);
-        let toward = |i: usize| tangent(p, sub(mesh.pos[i], p));
+        let toward = |i: usize| tangent(p, sub(space.sample_pos(i), p));
 
         // 2. Shortening at or beside a converging boundary.
         if let Some(&(j, _)) = near.iter().find(|&&(i, d)| d <= 1 && converging(i)) {
@@ -194,8 +193,7 @@ impl DeformationSource for BoundaryProxy {
         if !held && thick > COLLAPSE_THICKNESS_M {
             // Spreading flows from thick toward thin crust.
             let mut g = [0.0; 3];
-            for &j in mesh.neighbors(c) {
-                let j = j as usize;
+            for j in space.adjacent(c) {
                 if let Some(d) = toward(j) {
                     let w = thick - t.tectonic_m[j];
                     g = [g[0] + w * d[0], g[1] + w * d[1], g[2] + w * d[2]];
@@ -208,7 +206,7 @@ impl DeformationSource for BoundaryProxy {
         // 5b. Behind a trench consuming old ocean floor (slab rollback).
         let trench = near.iter().find(|&&(i, d)| {
             d >= 2 && t.boundary[i] == Boundary::Subduction && t.plate[i] == t.plate[c] && {
-                mesh.neighbors(i).iter().any(|&k| !t.continental[k as usize] && t.age_myr[k as usize] > 60.0)
+                space.adjacent(i).any(|k| !t.continental[k] && t.age_myr[k] > 60.0)
             }
         });
         if let Some(&(i, _)) = trench
@@ -223,12 +221,12 @@ impl DeformationSource for BoundaryProxy {
 
 /// A tangent direction at `p` when nothing better is known: east.
 fn fallback_axis(p: V3) -> V3 {
-    crate::mesh::tangent_frame(p).0
+    crate::geom::tangent_frame(p).0
 }
 
 /// Deformation for every cell.
 pub fn deformation_map(world: &World, src: &dyn DeformationSource) -> Vec<Deformation> {
-    (0..world.mesh.len()).map(|c| src.deformation(world, c)).collect()
+    (0..world.space.len()).map(|c| src.deformation(world, c)).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -306,7 +304,7 @@ pub const KARST_MIN_RUNOFF: f64 = 0.1;
 /// shelled life) is not built, and `lith` stands in for it.
 pub fn karst_at(world: &World, c: usize, lith: &dyn Lithology) -> KarstCell {
     let sea = world.params.sea_level_m;
-    let above = world.elevation[c] - sea;
+    let above = world.elevation()[c] - sea;
     if above <= 0.0 {
         return KarstCell::default();
     }
@@ -317,8 +315,8 @@ pub fn karst_at(world: &World, c: usize, lith: &dyn Lithology) -> KarstCell {
     let plants = cl.vegetation[c].clamp(0.0, 1.0);
     let climate = smoothstep(KARST_MIN_RUNOFF, 0.8, runoff) * smoothstep(-2.0, 8.0, temp) * (0.5 + 0.5 * plants);
     // Base level: the sea or the lowest neighbour, whichever is higher.
-    let low = world.mesh.neighbors(c).iter().map(|&j| world.elevation[j as usize]).fold(f64::INFINITY, f64::min).max(sea);
-    let relief = (world.elevation[c] - low).max(0.0) + 0.2 * above;
+    let low = world.space.adjacent(c).map(|j| world.elevation()[j]).fold(f64::INFINITY, f64::min).max(sea);
+    let relief = (world.elevation()[c] - low).max(0.0) + 0.2 * above;
     let depth_m = lith.soluble_thickness_m(world, c).min(relief);
     let fraction = (soluble * climate * smoothstep(5.0, 120.0, depth_m)).clamp(0.0, 1.0);
     let style = if fraction < 0.02 {

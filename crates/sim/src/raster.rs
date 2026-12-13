@@ -15,7 +15,8 @@ use rayon::prelude::*;
 use tiff::decoder::{Decoder, DecodingResult};
 use tiff::encoder::{Compression, DeflateLevel, TiffEncoder, colortype};
 
-use crate::mesh::{Mesh, from_lon_lat};
+use crate::geom::from_lon_lat;
+use sim_space::Space;
 
 #[derive(Debug)]
 pub enum RasterError {
@@ -51,7 +52,7 @@ impl From<tiff::TiffError> for RasterError {
     }
 }
 
-/// How a field is resampled onto the mesh.
+/// How a field is resampled onto the space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Area-weighted mean (elevation, age, thickness).
@@ -154,11 +155,11 @@ impl Raster {
         Raster { width: w, height: h, data }
     }
 
-    /// A mesh field drawn as a raster: linear inside triangles for
+    /// A space field drawn as a raster: linear inside triangles for
     /// continuous fields, the dominant cell for categorical ones.
-    pub fn from_mesh(mesh: &Mesh, field: &[f64], kind: Kind, width: usize, height: usize) -> Raster {
-        assert_eq!(field.len(), mesh.len());
-        let grid = crate::render::sample_grid(mesh, width, height);
+    pub fn from_space(space: &Space, field: &[f64], kind: Kind, width: usize, height: usize) -> Raster {
+        assert_eq!(field.len(), space.len());
+        let grid = crate::render::sample_grid(space, width, height);
         let data = grid
             .par_iter()
             .map(|s| match kind {
@@ -169,44 +170,42 @@ impl Raster {
         Raster { width, height, data }
     }
 
-    /// The mesh cell each pixel centre falls in (nearest cell). `to_mesh`
-    /// and `from_mesh_cells` share it, so a field written per cell reads
+    /// The leaf each pixel centre falls in. `to_space`
+    /// and `from_space_cells` share it, so a field written per cell reads
     /// back exactly.
-    fn owners(width: usize, height: usize, mesh: &Mesh) -> Vec<u32> {
+    fn owners(width: usize, height: usize, space: &Space) -> Vec<u32> {
         let geo = Raster { width, height, data: Vec::new() };
         let geo = &geo;
         (0..height)
             .into_par_iter()
             .flat_map_iter(|y| {
-                let mut hint = 0u32;
                 (0..width).map(move |x| {
                     let (lon, lat) = geo.lon_lat(x, y);
-                    hint = mesh.nearest(from_lon_lat(lon, lat), hint);
-                    hint
+                    space.locate(from_lon_lat(lon, lat)) as u32
                 })
             })
             .collect()
     }
 
-    /// A mesh field drawn cell by cell: every pixel takes the value of the
-    /// cell it falls in. Blocky, but `to_mesh` reads it back exactly (up to
+    /// A space field drawn cell by cell: every pixel takes the value of the
+    /// cell it falls in. Blocky, but `to_space` reads it back exactly (up to
     /// f32 rounding) wherever a cell owns at least one pixel.
-    pub fn from_mesh_cells(mesh: &Mesh, field: &[f64], width: usize, height: usize) -> Raster {
-        assert_eq!(field.len(), mesh.len());
-        let data = Self::owners(width, height, mesh).into_par_iter().map(|c| field[c as usize] as f32).collect();
+    pub fn from_space_cells(space: &Space, field: &[f64], width: usize, height: usize) -> Raster {
+        assert_eq!(field.len(), space.len());
+        let data = Self::owners(width, height, space).into_par_iter().map(|c| field[c as usize] as f32).collect();
         Raster { width, height, data }
     }
 
-    /// Resample onto the mesh. Each pixel votes for its nearest cell with
-    /// its area; cells no pixel lands in (raster coarser than the mesh) take
+    /// Resample onto the space. Each pixel votes for its nearest cell with
+    /// its area; cells no pixel lands in (raster coarser than the space) take
     /// a bilinear (continuous) or nearest (categorical) sample instead.
     /// Deterministic: votes are tallied in pixel order.
-    pub fn to_mesh(&self, mesh: &Mesh, kind: Kind) -> Vec<f64> {
-        let n = mesh.len();
-        let owner = Self::owners(self.width, self.height, mesh);
+    pub fn to_space(&self, space: &Space, kind: Kind) -> Vec<f64> {
+        let n = space.len();
+        let owner = Self::owners(self.width, self.height, space);
         let row_weight: Vec<f64> = (0..self.height).map(|y| self.lon_lat(0, y).1.cos_d()).collect();
         let fill = |i: usize| {
-            let (lon, lat) = crate::mesh::to_lon_lat(mesh.pos[i]);
+            let (lon, lat) = crate::geom::to_lon_lat(space.sample_pos(i));
             match kind {
                 Kind::Continuous => self.bilinear(lon, lat),
                 Kind::Categorical => self.nearest(lon, lat),
@@ -283,14 +282,14 @@ mod tests {
 
     #[test]
     fn to_mesh_matches_smooth_field() {
-        let mesh = Mesh::icosphere(4);
-        // Finer than the mesh (area means) and coarser (bilinear fill).
+        let space = crate::grid::uniform(4, 0);
+        // Finer than the space (area means) and coarser (bilinear fill).
         for (w, h) in [(720, 360), (24, 12)] {
             let r = raster_of(w, h, smooth);
-            let f = r.to_mesh(&mesh, Kind::Continuous);
-            let worst = (0..mesh.len())
+            let f = r.to_space(&space, Kind::Continuous);
+            let worst = (0..space.len())
                 .map(|i| {
-                    let (lon, lat) = crate::mesh::to_lon_lat(mesh.pos[i]);
+                    let (lon, lat) = crate::geom::to_lon_lat(space.sample_pos(i));
                     (f[i] - smooth(lon, lat)).abs()
                 })
                 .fold(0.0, f64::max);
@@ -300,11 +299,11 @@ mod tests {
 
     #[test]
     fn categorical_keeps_labels() {
-        let mesh = Mesh::icosphere(4);
+        let space = crate::grid::uniform(4, 0);
         let r = raster_of(360, 180, |lon, lat| if lat > 0.3 { 7.0 } else if lon > 0.0 { 2.0 } else { 3.0 });
-        let f = r.to_mesh(&mesh, Kind::Categorical);
+        let f = r.to_space(&space, Kind::Categorical);
         assert!(f.iter().all(|&v| v == 7.0 || v == 2.0 || v == 3.0));
-        let back = Raster::from_mesh(&mesh, &f, Kind::Categorical, 360, 180);
+        let back = Raster::from_space(&space, &f, Kind::Categorical, 360, 180);
         let agree = back.data.iter().zip(&r.data).filter(|(a, b)| a == b).count() as f64 / r.data.len() as f64;
         assert!(agree > 0.97, "agreement {agree}");
     }

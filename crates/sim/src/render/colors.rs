@@ -16,7 +16,7 @@ pub(super) type LifePalette = (Vec<[f64; 3]>, Vec<[f64; 3]>);
 pub(super) fn life_palette(world: &World) -> LifePalette {
     use crate::evolution::Habitat;
     let life = &world.life;
-    let n = life.mesh.len();
+    let n = life.space.len();
     let mut best = vec![[(usize::MAX, 0.0f32); 2]; n];
     let mut total = vec![[0.0f64; 2]; n];
     for (li, l) in life.lineages.iter().enumerate() {
@@ -70,7 +70,7 @@ fn plant_colour(l: &crate::evolution::Lineage) -> [f64; 3] {
 pub(super) fn plant_colours(world: &World) -> Vec<Option<[f64; 3]>> {
     use crate::evolution::{Energy, Habitat};
     let life = &world.life;
-    let n = life.mesh.len();
+    let n = life.space.len();
     let mut sum = vec![[0.0f64; 4]; n];
     for l in life.lineages.iter().filter(|l| l.habitat == Habitat::Land && l.energy == Energy::Photo) {
         let c = plant_colour(l);
@@ -82,7 +82,7 @@ pub(super) fn plant_colours(world: &World) -> Vec<Option<[f64; 3]>> {
         }
     }
     let samples = region_samples(world);
-    (0..world.mesh.len())
+    (0..world.space.len())
         .into_par_iter()
         .map(|i| {
             let s = &samples[i];
@@ -171,11 +171,13 @@ fn plate_color(id: u16) -> [f64; 3] {
     [r, g, b].map(|c| 70.0 + 130.0 * c)
 }
 
-/// Inputs to [`layer_color_and_shade`]: either a single mesh cell or an
+/// Inputs to [`layer_color_and_shade`]: either a single space cell or an
 /// interpolated equirectangular pixel.
 pub(super) struct ColorSample {
     pub(super) elev: f64,
     pub(super) temp_c: f64,
+    /// Glacier ice thickness, m (`core:ice`).
+    pub(super) ice_m: f64,
     pub(super) precip_m_yr: f64,
     pub(super) vegetation: f64,
     pub(super) basin_depth: f64,
@@ -206,7 +208,7 @@ pub(super) fn layer_color_and_shade(
             if !land {
                 let col = if s.temp_c < ice_t { pal().colour.sea_ice } else { ramp(&pal().ocean.stops, sea - s.elev) };
                 (col, 0.85 + 0.15 * lambert)
-            } else if s.temp_c < ice_t {
+            } else if s.ice_m > world.params.ice.cover_m {
                 (pal().colour.ice, land_shade)
             } else if s.basin_depth > world.params.lake_min_depth_m {
                 (mix(pal().colour.salt, pal().colour.lake, s.lake_fraction.clamp(0.0, 1.0)), 1.0)
@@ -269,19 +271,20 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
     let c = &world.climate;
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     let plants = if layer == Layer::Terrain { Some(plant_colours(world)) } else { None };
-    (0..world.mesh.len())
+    (0..world.space.len())
         .into_par_iter()
         .map(|i| {
-            let e = world.elevation[i];
+            let e = world.elevation()[i];
             let sample = ColorSample {
                 elev: e,
                 temp_c: c.temperature_c[i],
+                ice_m: world.ice()[i],
                 precip_m_yr: c.precip_m_yr[i],
                 vegetation: c.vegetation[i],
                 basin_depth: world.flow.filled[i] - e,
                 lake_fraction: world.flow.lake_fraction[i],
-                soil_fertility: world.soil_fertility[i],
-                sea_fertility: world.sea_fertility[i],
+                soil_fertility: world.soil_fertility()[i],
+                sea_fertility: world.sea_fertility()[i],
                 dry_rgb: if layer == Layer::Terrain { ground[i].comp.colour() } else { [0.0; 3] },
                 plant_rgb: plants.as_ref().and_then(|ps| ps[i]),
                 cell: i,

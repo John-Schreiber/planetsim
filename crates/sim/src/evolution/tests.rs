@@ -3,8 +3,8 @@ use super::*;
 use crate::dmath::DetMath;
 use crate::names;
 
-fn world_like(level: u32) -> (Mesh, Evolution) {
-    let fine = Mesh::icosphere(level);
+fn world_like(level: u32) -> (Space, Evolution) {
+    let fine = crate::grid::uniform(level as u8, 0);
     let evo = Evolution::new(&fine, &EvolutionParams::default(), 7);
     (fine, evo)
 }
@@ -46,7 +46,7 @@ fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: Mask) -
         form: [0.0; 4],
         converged: None,
         radiation: 0.0,
-        pop: vec![0.0; evo.mesh.len()],
+        pop: vec![0.0; evo.space.len()],
         biomass: 0.0,
         size: if innov & bit(innov::MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
         genus,
@@ -182,7 +182,7 @@ fn ignite_burns_plants_in_oxygen() {
     evo.lineages.push(plant);
     evo.recount(0);
     let r = 5;
-    let at = evo.mesh.pos[r];
+    let at = evo.space.sample_pos(r);
     assert_eq!(evo.ignite(&p, at, 0.05, 0.10), 0.0, "nothing burns in thin air");
     assert!(evo.ignite(&p, at, 0.05, 0.21) > 0.0);
     assert!(evo.lineages[0].pop[r] < 0.5);
@@ -238,8 +238,8 @@ fn split_range_speciates() {
     let b = evo.region_of([-1.0, 0.0, 0.0]);
     for r in [a, b] {
         l.pop[r] = 0.5;
-        for &j in evo.mesh.neighbors(r) {
-            l.pop[j as usize] = 0.5;
+        for j in evo.space.adjacent(r) {
+            l.pop[j] = 0.5;
         }
     }
     evo.lineages.push(l);

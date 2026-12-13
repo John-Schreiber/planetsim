@@ -1,0 +1,25 @@
+# Relief exaggeration: how much taller than true scale the ground is drawn,
+# the same at every camera height. Read by app/src/input/camera.rs
+# (`relief_config`); the - and = keys step it and the altimeter shows it.
+#
+#   format         schema version (2).
+#   default        the scale at start.
+#   min, max       the keys' range.
+#   step           factor one key press multiplies or divides by.
+#   overhead_slope_contrast
+#                  under a high sun slopes barely shade, so relief seen
+#                  from above at midday reads flat. The sun's light on a
+#                  slope differs from level ground's by (1 + this) times as
+#                  much with the sun at the zenith, easing as sin² of the
+#                  sun's height to none at the horizon. 0 = physical
+#                  (Burley diffuse only). Owner, 2026-12-13 (part D).
+#
+# Owner, 2026-12-13: a scale that changes with height made everything feel
+# wiggly and fake, so it is one number.
+
+format = 2
+default = 15.0
+min = 1.0
+max = 100.0
+step = 1.5
+overhead_slope_contrast = 1.5

@@ -1,7 +1,8 @@
 //! Core parameters, data structures, and constants for the evolution subsystem.
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, V3};
+use crate::geom::V3;
+use sim_space::Space;
 use crate::names;
 use crate::units::{In, Kyr, MicrobarPerYr};
 pub use crate::traits::{Mask, TraitSpec, bit};
@@ -11,7 +12,8 @@ pub struct EvolutionParams {
     /// Starting biosphere: a key in `data/biospheres.toml`, chosen by the
     /// scenario (`[life] biosphere`). Used when a planet is created.
     pub biosphere: String,
-    /// Ecoregion icosphere level (level 4 = 2562 regions). Fixed at creation.
+    /// Ecoregion level: the level view of the world's space whose nodes are
+    /// the regions (level 4 = 1536). Fixed at creation.
     pub region_level: u32,
     pub max_lineages: u32,
     /// Population growth rate toward capacity, 1/Myr.
@@ -94,6 +96,11 @@ pub struct EvolutionParams {
     /// Rain at which fires are a fifth as common as in dry country, m/yr:
     /// wet forests rarely burn.
     pub fire_wet_m_yr: f64,
+    /// Fire return interval of the most fire-prone ground (activity 1), yr;
+    /// a leaf at activity `a` burns every `fire_return_yr / a` years.
+    pub fire_return_yr: f64,
+    /// Longest fire return interval reported (ground that never burns), yr.
+    pub fire_return_max_yr: f64,
     /// Land producers without roots (mats, crusts), relative to rooted.
     pub mat_yield: f64,
     /// Share of producer biomass available to consumers.
@@ -140,6 +147,9 @@ pub struct EvolutionParams {
     pub ch4_o2_half_bar: f64,
     /// Land cover per unit of producer density on land.
     pub cover_per_density: f64,
+    /// Smallest land share a region's cover is spread over, so a region
+    /// with a sliver of land does not get full cover from a few plants.
+    pub cover_land_floor: f64,
     /// Albedo change per unit pigment and density.
     pub pigment_albedo: f64,
     /// Extra weathering where rock-dissolving life covers the land.
@@ -281,6 +291,8 @@ impl Default for EvolutionParams {
             fire_scale_bar: 0.08,
             fire_ignite_o2_bar: 0.15,
             fire_wet_m_yr: 1.2,
+            fire_return_yr: 2.0,
+            fire_return_max_yr: 1e4,
             mat_yield: 0.25,
             trophic_efficiency: 0.15,
             shared_resource: 0.85,
@@ -300,6 +312,7 @@ impl Default for EvolutionParams {
             ch4_lifetime_anoxic_kyr: In::new(10.0),
             ch4_o2_half_bar: 2e-4,
             cover_per_density: 4.0,
+            cover_land_floor: 0.05,
             pigment_albedo: 0.08,
             rock_weathering: 1.0,
             shell_burial: 0.5,
@@ -501,6 +514,47 @@ impl Energy {
     }
 }
 
+/// Life per region and lineage, for readers (the app's `LineageOrders`,
+/// layer 1). Look words come from `sim-lore`'s habitus by lineage index.
+#[derive(Clone, Debug, Default)]
+pub struct LifeSnapshot {
+    /// Per region (index = region), its stable key and the lineages living
+    /// there with their density.
+    pub regions: Vec<RegionLife>,
+    /// Every living lineage.
+    pub lineages: Vec<LineageStats>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RegionLife {
+    /// Morton key bits of the region's cube node (fixed: regions are a
+    /// fixed level).
+    pub key: u64,
+    /// (lineage index, density in capacity units: the share of the region's
+    /// carrying capacity, as `Lineage::pop`).
+    pub lineages: Vec<(u32, f32)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LineageStats {
+    pub lineage: u32,
+    /// Order taxon id (stable across ticks).
+    pub order: u32,
+    /// Trait indices (bits of `Lineage::innov`, rows of the traits table).
+    pub traits: Vec<u16>,
+    pub energy: Energy,
+    pub habitat: Habitat,
+    /// Body-form axes.
+    pub form: [f64; 4],
+    /// Typical adult body mass, log10 kg.
+    pub log_mass_kg: f64,
+    pub pigment: f64,
+    /// Thermal optimum, °C, and tolerance, K.
+    pub t_opt_c: f64,
+    pub t_tol_k: f64,
+    pub water_need: f64,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Lineage {
     /// Node in the tree of life.
@@ -637,9 +691,9 @@ impl RegionEnv {
     }
 }
 
-/// Inputs from the physics, on the terrain mesh.
+/// Inputs from the physics, on the terrain space.
 pub struct Environment<'a> {
-    pub mesh: &'a Mesh,
+    pub space: &'a Space,
     pub elevation: &'a [f64],
     pub sea: f64,
     pub temperature_c: &'a [f64],
@@ -653,7 +707,8 @@ pub struct Environment<'a> {
     pub plate: &'a [u16],
     /// Angular velocity per plate, rad/yr.
     pub plate_omega: &'a [V3],
-    pub ice_temp_c: f64,
+    /// Ice cover per cell, 0–1 (glaciers, and sea ice: `World::ice_cover`).
+    pub ice_cover: &'a [f64],
     pub o2_bar: f64,
     pub surface_pressure_bar: f64,
     pub radius_m: f64,

@@ -277,7 +277,7 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
     // Crest softness grows with age: an old range's crests are rounded.
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(max(age, 0.0));
     for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let fade = band(freq, footprint);
         if (fade <= 0.0) {
@@ -330,7 +330,7 @@ fn fbm_recipe_split(
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(max(age, 0.0));
     for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let w_total = band(freq, footprint);
         if (w_total <= 0.0) {
@@ -368,6 +368,9 @@ fn fbm_recipe_split(
 // uses) and zooming in reveals what it is made of.
 // a: quartz, feldspar, clay, carbonate; b: mafic, evaporite, fe, ox;
 // c: corg, cover, wetness, grain. `wind` is along the surface (m/s).
+// How far a mineral's share swings between rock provinces (1 = up to double).
+const PROVINCE: f32 = 0.8;
+
 fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, wind: vec3<f32>) -> vec3<f32> {
     // Written with scalars, not arrays: a dynamically indexed array lands in
     // slow scratch memory on most GPUs, and per-layer branches then skip
@@ -471,22 +474,28 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     // Height blend: where a layer's pattern stands high it wins, so sand
     // fills the hollows between basalt lobes and salt crusts the low
     // ground, with crisp edges instead of a muddy cross-fade.
-    let sq = select(-10.0, fq + 0.25 * hq, fq > 0.05);
-    let sf = select(-10.0, ff + 0.25 * hf, ff > 0.05);
-    let sc = select(-10.0, fc + 0.25 * hc, fc > 0.05);
-    let sk = select(-10.0, fk + 0.25 * hk, fk > 0.05);
-    let sm = select(-10.0, fm + 0.25 * hm, fm > 0.05);
-    let se = select(-10.0, fe + 0.25 * he, fe > 0.05);
+    // Rock provinces: over a few hundred km, and again over tens of km,
+    // one of the minerals present comes out on top, so a mixed cell shows as
+    // patches of its rocks and not their average (owner, 2026-12-13).
+    let prov = (tnoise(up * 22.0 * GN_FREQ + seed + vec3<f32>(11.3)).x
+        + 0.6 * b_loc * tnoise(up * 170.0 * GN_FREQ + seed + vec3<f32>(5.9)).x) * GN_GAIN;
+    let turn = 6.2832 * 1.3 * prov;
+    let sq = select(-10.0, fq * (1.0 + PROVINCE * cos(turn)) + 0.25 * hq, fq > 0.05);
+    let sf = select(-10.0, ff * (1.0 + PROVINCE * cos(turn + 1.047)) + 0.25 * hf, ff > 0.05);
+    let sc = select(-10.0, fc * (1.0 + PROVINCE * cos(turn + 2.094)) + 0.25 * hc, fc > 0.05);
+    let sk = select(-10.0, fk * (1.0 + PROVINCE * cos(turn + 3.142)) + 0.25 * hk, fk > 0.05);
+    let sm = select(-10.0, fm * (1.0 + PROVINCE * cos(turn + 4.189)) + 0.25 * hm, fm > 0.05);
+    let se = select(-10.0, fe * (1.0 + PROVINCE * cos(turn + 5.236)) + 0.25 * he, fe > 0.05);
     let top = max(max(max(sq, sf), max(sc, sk)), max(sm, se));
     if (top < -5.0) {
         return vec3<f32>(1.0);
     }
-    let wq = max(sq - top + 0.3, 0.0);
-    let wf = max(sf - top + 0.3, 0.0);
-    let wc = max(sc - top + 0.3, 0.0);
-    let wk = max(sk - top + 0.3, 0.0);
-    let wm = max(sm - top + 0.3, 0.0);
-    let we = max(se - top + 0.3, 0.0);
+    let wq = max(sq - top + 0.2, 0.0);
+    let wf = max(sf - top + 0.2, 0.0);
+    let wc = max(sc - top + 0.2, 0.0);
+    let wk = max(sk - top + 0.2, 0.0);
+    let wm = max(sm - top + 0.2, 0.0);
+    let we = max(se - top + 0.2, 0.0);
     let wsum = wq + wf + wc + wk + wm + we;
     let blended = (wq * COL_QUARTZ * (1.0 + 0.12 * hq) + wf * COL_FELDSPAR * (1.0 + 0.15 * hf)
         + wc * COL_CLAY * (1.0 + 0.12 * hc) + wk * COL_CARBONATE * (1.0 + 0.15 * hk)
@@ -499,11 +508,13 @@ fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: v
     // Clamp extremes (a black lobe in a pale cell) to a plausible range.
     var detail = clamp(blended / mean, vec3<f32>(0.35), vec3<f32>(1.7));
 
+    // Lighter and darker beds, whatever the minerals.
+    detail *= 1.0 + 0.22 * clamp(prov, -1.0, 1.0);
     // Iron tint in broad bands and patches: ochre to rust, zero-mean.
     let fe_ox = b.z * b.w;
     if (fe_ox > 0.02) {
         let n = tnoise(up * 12.0 * GN_FREQ + seed).x * GN_GAIN * 1.3;
-        detail *= mix(vec3<f32>(1.0), vec3<f32>(1.25, 0.88, 0.72), clamp(fe_ox * 0.8 * n, -0.6, 0.6));
+        detail *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 0.85, 0.62), clamp(fe_ox * 1.8 * n, -0.8, 0.9));
     }
     // Organic carbon darkens along the clay's swells.
     detail *= 1.0 - 0.3 * c.x * hc;
@@ -595,7 +606,7 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
         let flash = exp(-age * 3.0) * exp(-x * x * 0.4);
         rgb += hot * flash * 8.0;
         // Shockwave: a bright front racing out, widening and fading.
-        let front = 1.0 + 5.0 * sqrt(age);
+        let front = 1.0 + 5.0 * sqrt(max(age, 0.0));
         let width = 0.25 + 0.35 * age;
         let ring = exp(-pow((x - front) / width, 2.0)) * exp(-age * 0.9);
         rgb += vec3<f32>(1.0, 0.9, 0.75) * ring * 1.6;
@@ -691,7 +702,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (abs(hc0 - 0.5) < coast_amp * COAST_MAX + 0.002) {
         coast_noise = coast_fbm(up, footprint);
     }
-    let hc = hc0 + select(0.0, coast_shift * coast_noise, terrain);
+    var hc = hc0 + select(0.0, coast_shift * coast_noise, terrain);
+    // CDLOD tiles near the shore: land or sea per pixel (coast_tiles.wgsl).
+    // The vertex coast is the cells' code plus noise down to the vertex
+    // spacing, interpolated linearly across triangles, so the shore followed
+    // triangle edges and moved as the tiles' sizes changed with the camera
+    // (owner, 2026-12-13). Here the code comes from the cell lookup at this
+    // pixel, the coast noise runs down to the pixel, and the vertex's coast
+    // surface is rebuilt around them (its floor height and detail,
+    // `coast_fd`, interpolated): the line is a smooth curve that stays put
+    // at every level of detail. Blended into the vertex code across the
+    // band's outer half, so colours by height have no seam.
+    if (PIXEL_COAST && g.cells.z == 1u && has_vert_lod && terrain) {
+        let band = COAST_NOISE_AMP_MAX * COAST_MAX + 0.06;
+        let dist = abs(hc0 - 0.5);
+        if (dist < band) {
+            let ca = pixel_cells(up);
+            let s_px = coast_height(ca.x, ca.y, coast_fbm(up, footprint));
+            let f_px = coast_base(in.coast_fd.x, s_px) + in.coast_fd.y;
+            hc = mix(coast_code(f_px, s_px), hc, smoothstep(0.5 * band, band, dist));
+        }
+    }
     let land = hc > 0.5;
     let height = clamp((hc - 0.5) * 2.0, 0.0, 1.0); // 0 coast … 1 at 6 km
 
@@ -739,12 +770,36 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let h0 = in.lod_info.y + hd.x;
         let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
         // Gradient in units of the planet radius; scale to a visible bump.
-        let slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
-        n = normalize(n0 - slope_vec);
-        // Steep by the bump, and close up also by the ground's own slope
-        // (near-field and patch relief carry it there): rock shows on the
-        // faces the low sun picks out. Sine of the slope; ~30° is bare.
+        var slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
+        // Sine of the ground's own slope (near-field and patch relief carry
+        // it close up).
         let geo = length(n0 - up * dot(n0, up));
+        // Steep faces (from ~30°, all of it by ~58°) also read the patterns
+        // at a point lifted by the cells' height there, blended by slope like
+        // a triplanar projection, with the bump's gradient in the face's own
+        // plane:
+        // read at the sphere direction alone, every pixel down a cliff saw
+        // the same point and the face smeared into vertical streaks (owner,
+        // 2026-12-13). Gentle ground keeps the sphere direction, so its
+        // texture doesn't drift when heights or the relief scale change.
+        // Globe only.
+        let wall = smoothstep(0.5, 0.85, geo) * (1.0 - map);
+        // The lift comes from the cell lookup, a function of `up` alone, not
+        // from the drawn position: that moves with the relief scale and the
+        // mesh's morph, and the patterns swam on cliffs (owner, 2026-12-13).
+        var q = up;
+        if (wall > 0.01 && PIXEL_COAST && g.cells.z == 1u) {
+            let code_m = max(pixel_cells(up).x - 0.5, 0.0) * 2.0 * 6000.0;
+            q = up * (1.0 + code_m * g.relief.x);
+        }
+        if (wall > 0.01 && !BENCH_NO_BUMP) {
+            let hw = fbm_recipe_split(q, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
+            let gw = hw.yzw - n0 * dot(hw.yzw, n0);
+            slope_vec = mix(slope_vec, gw * rough * 0.004, wall);
+        }
+        n = normalize(n0 - slope_vec);
+        // Steep by the bump, and close up also by the ground's own slope:
+        // rock shows on the faces the low sun picks out. ~30° is bare.
         let steep = clamp(max(length(slope_vec) * 2.5, geo * 1.5 * close_up(footprint)), 0.0, 1.0);
         // Hollows of the relief catch less sky.
         cavity = clamp(0.85 + 0.35 * h0, 0.6, 1.0);
@@ -768,12 +823,36 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // What the ground is made of, where it is bare (plants own
             // the colour where they cover it).
             let wind_s = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
-            let bare = 1.0 - 0.8 * clamp(in.life.x, 0.0, 1.0);
-            let ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
-            base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
+            // Plants grow in patches: denser and sparser than the cell's
+            // cover over tens of km (soil shows through the thin places).
+            let cover = clamp(in.life.x, 0.0, 1.0);
+            let forest = clamp(in.life.y, 0.0, 1.0);
+            var thick = cover;
+            if (cover > 0.01) {
+                let seed = vec3<f32>(g.params.w + 21.7);
+                let patches = (tnoise(up * 60.0 * GN_FREQ + seed).x
+                    + 0.7 * band(500.0, footprint) * tnoise(up * 500.0 * GN_FREQ + seed).x) * GN_GAIN;
+                thick = clamp(cover * (1.0 + 1.6 * patches * band(60.0, footprint)), 0.0, 1.0);
+            }
+            let bare = 1.0 - 0.85 * thick;
+            var ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
-            let looks = fbm_looks(up, footprint);
+            var looks = fbm_looks(up, footprint);
+            // Steep faces: the colour patterns too (`wall` above).
+            if (wall > 0.01) {
+                ground = mix(ground, ground_detail(q, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s), wall);
+                looks = mix(looks, fbm_looks(q, footprint), wall);
+            }
+            base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
+            // What grows there, by wetness and wood: straw on dry ground,
+            // fresh green on wet, deep blue-green forest. Thin places turn
+            // toward soil.
+            let wet = smoothstep(0.15, 0.65, in.ground_c.z);
+            let herbs = mix(vec3<f32>(1.30, 1.08, 0.62), vec3<f32>(0.80, 1.18, 0.62), wet);
+            let plant = mix(herbs, vec3<f32>(0.52, 0.74, 0.55), forest);
+            base *= mix(vec3<f32>(1.0), plant, thick * g.params.z);
+            base *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 1.0, 0.75), max(cover - thick, 0.0) * g.params.z);
             let mottle = looks.y;
             base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * (1.0 + 0.5 * close_up(footprint)) * mottle;
             let canopy = in.life.y * in.life.x;
@@ -929,6 +1008,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let burley = mix(1.0, brdf_burley(ndl, ndv, ldh, rough_l), 0.6);
         let rough_diffuse = burley * brdf_opposition(v, s, surge);
         diffuse = ndl * mix(rough_diffuse, 1.0, map);
+        // Under a high sun slopes barely shade: the light on a slope falls
+        // as 1 − cos(slope), second order, so noon seen from above reads
+        // flat (owner, 2026-12-13). Overhead, darken by the slope's sine
+        // (first order) and by the relief's hollows (`cavity`, the sky's
+        // occlusion, here also on the sun), by the overhead slope contrast
+        // (relief.toml, `g.cells.y` as f32 bits) times sin² of the sun's
+        // height: none at a low sun, where shadows carry the relief.
+        let level = max(su, 0.0);
+        let o = bitcast<f32>(g.cells.y) * level * level * (1.0 - map);
+        let nup = clamp(dot(n, up), 0.0, 1.0);
+        let slope_sin = sqrt(max(1.0 - nup * nup, 0.0));
+        diffuse *= max(1.0 - o * 0.5 * slope_sin, 0.2) * mix(1.0, cavity * cavity, min(o, 1.0));
         // A faint dielectric sheen (F0 0.04).
         spec = brdf_specular(n, v, s, rough_l, 0.04, extra_a2);
         // Glints: rare, faint, fixed per ~100 m cell (never per frame, so

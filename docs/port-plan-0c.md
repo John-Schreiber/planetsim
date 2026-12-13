@@ -1,6 +1,8 @@
 # Port plan for 0c: the sim and the app onto sim-space
 
-*Status: plan, build-free (2026-12-12, branch `port-plan`). Written against
+*Status: built on branch `port-0c`, steps 1–10 done (2026-12-13); 5c,
+optimisation and tuning to come (§5). Plan written build-free (2026-12-12,
+branch `port-plan`). Written against
 [sim-space.md](sim-space.md) as designed: the crate is being built on
 `sim-space-impl`, so names below are the design's. Decisions taken
 unattended are listed in §9 and in the worklog
@@ -178,7 +180,7 @@ Stage 1 exists only on the branch; stage 2 is what merges.
 ### 2.3 Coarse levels: one tree, coarse views
 
 Today three more icospheres exist: the climate (`climate_level_offset`,
-level 5), the gyres (`gyre_level` 5) and the life regions (`region_level`
+level 5), the gyres (`gyre_level` 5) and the life regions (`life.regions_level`
 4), each with its own nearest-cell owner map and triangle stencils. On the
 cube sphere they become **coarse views of the same keys**: a coarse level's
 nodes are the ancestors of the leaves, so
@@ -463,14 +465,14 @@ See §4 for the design. Summary for the table:
 
 ### 3.9 Evolution and life regions
 
-- **Today:** `Evolution` owns an icosphere at `region_level` 4 and
+- **Today:** `Evolution` owns an icosphere at `life.regions_level` 4 and
   `owner` (cell → region). `ecology.rs:30–100` sums per-cell environment
   into regions by area, picks a centre cell per region for plate and
   vent, and reads region neighbours for dispersal and plate-boundary
   barriers (`ecology.rs:125–170`). `World::climate_region` maps climate
   cells to regions; `apply_life` hands cover and albedo back per climate
   cell. Wildfire is per region (`ecology.rs`, `fire`).
-- **Regions:** a `CoarseView` at `numerics.region_level` (cube level 4,
+- **Regions:** a `CoarseView` at `life.regions_level` (cube level 4,
   1,536 regions, ~580 km; decision 2). `owner` is key arithmetic;
   region sums are run reductions; `climate_region` disappears (the
   climate view and the region view share keys, so one is an ancestor of
@@ -925,6 +927,45 @@ the knob and coast changes are bit for bit:
 - **P3.** `coasts.toml` with the bit-for-bit factor test (data-schemas
   §7 step 5), since it doesn't need the mesh.
 
+**Status on `port-0c`** (worklog `worklogs/2026-12-12-port-0c.md`,
+2026-12-13): steps 1–10 done. Step 2 kept the old plate algorithm on
+`locate` instead of the `plate_count = 0` stub, so C1 ran with plates on
+and off; where the build differs from this plan is in the worklog's
+decisions (1–65).
+
+**Order actually used:** 1–4 (C1), 8 early (sim-lore and companion with
+the sim), 5a, 5b (C2 partly), a speed pass on the particle tectonics, 9
+(app readers, moved ahead of 6 and 7 so the owner could play the port),
+6 (stage 2), 7 (new fields), the owner's play fixes (plate soup guard,
+subduction erosion at Earth's rate, black holes), then 10 (cleanup and the
+owner's look fixes: relief curve, steep faces, overhead light, coasts).
+
+**Steps still to come** (after the table's ten):
+- **5c plate lifecycle.** Complete subduction (a plate consumed to the
+  end, its slab and arc); fusing of welded continental collisions and of
+  plates moving with near-equal motion; the plate count emerges from
+  rifting against these rules (no target count; the soup guard of
+  decision 58 goes). Physical plate poles from forces replace
+  `interior.pole_alignment` (which compounds toward the spin axis today).
+  North–south ranges from subduction orogeny follow from the poles.
+- **Optimisation.** Plates (21–26 ms a tick at level 7), cryosphere and
+  seasons (~34 ms), and the forecast (~55 s per level-7 forecast, decision
+  44): a coarser forecast clone, a larger forecast step or cheaper plates.
+- **Tuning** for physical, Earth-feeling results (cold climate at 500 Myr,
+  land fraction, plate speeds, ocean age, clouds, ice lag), with the
+  baseline check.
+
+**Owner's rules for these steps (2026-12-12/13):**
+- **Publish first.** When a step's build, `ftest-all` and a short
+  `PLANETSIM_DEMO=1` run pass, publish the play build
+  (`scripts/published.ps1 -Publish`) and report its id before the docs, so
+  the owner can play while the rest is written.
+- **The baseline check only in tuning steps.** Port and feature steps run
+  a short land and plate check (`cargo ex plate_soup`) instead of the
+  full `cargo ex baseline -- check`.
+- **Physical feel over an exact baseline match.** The fixture's bands are
+  hints; tuning aims at physical, Earth-feeling results.
+
 On branch `port-0c` from `0.2` (one long branch; `cargo fast -p sim`
 compiles from step 3 on, the app from step 8):
 
@@ -1129,7 +1170,7 @@ to undo each.
    5–6. *Reverse:* `numerics.leaf_level` = 6 (cheaper, ~144 km).
 2. **Life regions at cube level 4** (1,536, ~580 km), cheaper than today
    but coarser; lineage ranges are recorded, not checked, in the fixture.
-   *Reverse:* `numerics.region_level` = 5 (6,144; life cost ~2.4× today).
+   *Reverse:* `life.regions_level` = 5 (6,144; life cost ~2.4× today).
 3. **Climate at absolute cube level 5** (6,144 nodes, ~290 km), not
    "leaf level − 1", so the leaf level doesn't drive the dearest phase.
    *Reverse:* `numerics.climate_level` = 6.

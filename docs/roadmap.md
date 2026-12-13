@@ -30,7 +30,7 @@ fit (owner, 2026-12-11). The rest wait for the review.
 |---|---|---|---|
 | **0a** | Baseline fixture on today's master: `compare` statistics on three seeds, step time, frame bench | frame bench views, `perf-baseline`, `tests/earth_baseline.rs` (S1) | done (f0c666c–3179ea7; fixture in `crates/sim/tests/fixtures/`, harness `cargo ex baseline`, [worklog](../worklogs/2026-12-11-baseline.md)) |
 | **0b** | `sim-space` crate: adaptive cube-sphere quadtree (Morton keys shared with LoD tiles), shell columns, crust particles, sampling, one declaration per field, tendencies and a staggered scheduler (smooth pacing); runtime data loading (`PLANETSIM_DATA`), a published build and a headless checker, so build-free agents can run against a previous build | crate split (U3), `In<U>` units on every new field (DESIGN 17a), one source of truth (DESIGN 22) for field lists | done (merged 6cad6a2; [sim-space.md](sim-space.md) §15 status, §16 inspector: key B, Shift+B with LoD tiles; isotropy jitter 0.75; 13 decisions in the [worklog](../worklogs/2026-12-11-sim-space-impl.md)); published build and headless checker moved to 0c P1 |
-| **0c** | Big-bang port on one branch: tectonics to particles, all sim modules and app readers to `sim-space`, each written as solve → tendency, plates as continuous rotation; delete the icosphere and rest-frame maps | thermostat audit (DESIGN 7a) as modules are rewritten; tectonic landforms B/C and collapse kept; forecast branches (DESIGN 15, F1–F3) and routing (DESIGN 16) ported; companion and audio readers | plan done ([port-plan-0c.md](port-plan-0c.md), merged d9c862f; 17 decisions for review, owner's eye on 1–3 leaf/climate/life levels and 9 Earth-like ocean ages); pre-tasks P1–P3 done (merged 84295cd: sim-space gaps G1–G5, G7–G10; knob defaults in TOML; `coasts.toml`; headless checker `planetsim-check` and published builds `scripts/published.ps1`; 14 decisions in the [worklog](../worklogs/2026-12-12-port-pre.md)); branch `port-0c` in progress (build slot). Requests folded in: microclimate (`core:precipitation_phase`, 2 m / 10 m heights), pace ([pace-spec.md](pace-spec.md) §8: `numerics.step_yr` knob, presentation kind per field, timestamped discrete changes, plate rotations per frame, Luau writes as tendencies), then branch `port-0c` |
+| **0c** | Big-bang port on one branch: tectonics to particles, all sim modules and app readers to `sim-space`, each written as solve → tendency, plates as continuous rotation; delete the icosphere and rest-frame maps | thermostat audit (DESIGN 7a) as modules are rewritten; tectonic landforms B/C and collapse kept; forecast branches (DESIGN 15, F1–F3) and routing (DESIGN 16) ported; companion and audio readers | plan done ([port-plan-0c.md](port-plan-0c.md), merged d9c862f; 17 decisions for review, owner's eye on 1–3 leaf/climate/life levels and 9 Earth-like ocean ages); pre-tasks P1–P3 done (merged 84295cd: sim-space gaps G1–G5, G7–G10; knob defaults in TOML; `coasts.toml`; headless checker `planetsim-check` and published builds `scripts/published.ps1`; 14 decisions in the [worklog](../worklogs/2026-12-12-port-pre.md)); **port done, physics untuned, baseline red** (branch `port-0c`, merge into `0.2` approved by the owner 2026-12-13 with the baseline failing): sim and app on sim-space, icosphere and rest frames gone, tectonics on crust particles with the 5c plate lifecycle, stage 2 fields and schedule, cryosphere, regolith, fire and derived fields, step 10 cleanup and the play-feedback look fixes; snapshot FORMAT 34 with data and mod hashes. Red: `world_matches_baseline` (last full check after step 7, before 5c: 21 of 84 statistics out on seed 1 at 500 Myr; ocean mean age 142 vs 53 Myr, plates slow, 4.4 °C vs 11.7); a level 7 tick costs ~70 ms in release (plates ~22 ms against the plan's "a few", cryosphere ~15 ms), a level 7 forecast ~55 s, and at 4K the frame bench's close views take about twice 0.1's frame time (C5). Next, as task branches from `0.2`: tuning, optimisation (plates, forecast), the leftover 5c rows, and the worklog's other open rows ([what is left](../worklogs/2026-12-12-port-0c.md#what-is-left-of-0c-plan-pass-2026-12-13); [ice-opt](../worklogs/2026-12-13-ice-opt.md)). Open decisions below |
 | **0d** | Adaptive stored refinement, tuned to the baseline; determinism and cross-platform hash; pulse test and tick cost spread | climate cadence (T2, T4) and gyre cadence calibrated once here; T11 made moot; cross-platform check (DESIGN 17); Level 7 question answered by refinement | open |
 | **0e** | Shell layers: rock columns (with 0c), ocean, air | tier 1 geology record (S6) on the particle columns; data table H as the column generator; rock erodibility and albedo (rock to ground 6) | open |
 | **1** | Human scale: band 0 spec and scenes, viewed refinement to ~1 m, microclimate, placeholder life by role, marks (craters first), band 0 bench and planet-size cap, retire the focus patch, interpolation one tick behind with eased discrete changes and a pace controller | display delay and ease (T6, T8), `smooth.rs` cut to a fallback; impacts plan steps 1 and 5 (`CRATER_RATIO`, craters that stay); rock to ground chain re-pointed to samples; close-up look goals; G3's close-up shader budget as the band 0 budget; G0's generated shader constants for the Rust twins; vegetation B as role placeholders; camera keys and feel (DESIGN 25) | band 0 spec done ([band0-spec.md](band0-spec.md), 35aa901; 21 decisions for review); band 1 spec done ([band1-spec.md](band1-spec.md), merged a0d2b36; 22 decisions for review, 12 proposed band 0 changes in its §7, taken as defaults); marks spec done ([marks-spec.md](marks-spec.md), merged d9cfaef; 22 decisions for review, build steps M1–M6; M2 restores `[process.marks]` in `schedule.toml`); microclimate spec done ([microclimate-spec.md](microclimate-spec.md), merged f2a4d66; 20 decisions, 5 open questions; band 1 §7 changes applied to band 0; asks 0c for `core:precipitation_phase` and 2 m / 10 m field heights, 0e for near-surface stability); pace spec done ([pace-spec.md](pace-spec.md), merged 56ae22e; 25 decisions, 6 open questions; 0d enforces its sim-side pulse test); life roles spec done ([life-roles-spec.md](life-roles-spec.md), merged bce410d; 24 decisions, 7 open questions; asks 0c for region views with stable keys, per-region lineage stats with stable order ids, `order_appear`/`order_vanish` changes, `core:life_cover` constants as knobs); build plan done ([layer1-plan.md](layer1-plan.md), merged 363820e; 9 steps K1–K9, 18–21 build sessions, one table of the 40 requests on 0c/0d/0e; 19 decisions; open: patch off at step 2 before gullies return, band 1 first pass vs all 18 features, Earth radius as starting cap); implementation open, after 0c |
@@ -54,6 +54,53 @@ fit (owner, 2026-12-11). The rest wait for the review.
 - Growth directions Q1–11, the replan questions, band 0 §7 and the
   decision lists: defaults accepted (owner, 2026-12-12). Pacing in time
   at band 0 and sound are deferred to later.
+- **0c port, open decisions** (each has a default in force; reasons and
+  reverses in the [0c worklog](../worklogs/2026-12-12-port-0c.md#owner-decisions-to-review),
+  numbers in brackets are its "Decisions for review"):
+  1. *Tendencies mostly deferred to 0d* (10, 37, 38): only fertility
+     writes tendencies; climate, gyres, coasts, life and the cryosphere
+     solve whole; the plate boundary solve isn't staggered. Default: 0d.
+  2. *Interim plate rules:* the plate-soup guard stays after 5c (58, 66);
+     `pole_alignment` 0, poles from forces (67); lifecycle thresholds are
+     first guesses (68). Default: tuning.
+  3. *Crust balance knobs* holding land near 0.22–0.24: subduction erosion
+     0.0065 (59), hidden crust folds after 1 Myr (27), 1 Myr accretion
+     pool (16), rates by node width (15). Default: tuning.
+  4. *Rock columns and `materials.toml` handles* deferred to 0e (20).
+  5. *The crust grid is the leaf space* (11): it must become a fixed
+     `CoarseView` (`interior.crust_level`) before 0d refines.
+  6. *Milestones and traits saved as indices and a `u128` mask*, not by
+     id: with the data-schemas work.
+  7. *Baseline level:* `world_matches_baseline` runs level 6, decision 1
+     says 7; the ocean max age is still a band, not the `max` near
+     280 Myr. Default: re-baseline in tuning or 0d.
+  8. *Ice:* the explicit ice flow's 200-substep cap, not the climate, sets
+     how much ice there is (100 substeps: −45 to −63 % ice volume,
+     [ice-opt](../worklogs/2026-12-13-ice-opt.md)); PDD 1.83 m/K/yr (52);
+     sea ice a temperature rule (49); planet cold (4.4 °C, ice 0.17 at
+     500 Myr). Default: tuning, and an implicit, multigrid or RKL2 flow.
+     ice-opt also took rounding-level drift for the face-once flow
+     (revert 673c398 for the bit-identical one), runs the flow on one
+     thread below 16k faces, and keeps `numerics.ice_substeps` 200.
+  9. *App until layer 1:* the flat map and the globe↔map blend draw
+     `refine.rs` over a render-only icosphere (33), lookup texels keep
+     three leaves (32), the map keeps the vertex coast.
+  10. *Look:* relief one fixed scale, 15× (71); steep faces read texture
+      at the displaced point (63); overhead contrast 1.5 (64); coasts per
+      pixel on the tiles (65; at 4K it costs 1.6 ms at the globe and
+      6.6–7.3 ms at 38 km and lower: 0c worklog, C5 bench); ground
+      looks as shader constants (70).
+  11. Accept as is unless the owner objects: clouds at 1 % until the air
+      shells (55); scenario `level` is a cube level (2); app default level
+      7 with a ~55 s forecast (34, 44); Restart and New seed build at
+      `numerics.leaf_level` (72); a save opened with other data or mods
+      loads with a notice, not refused (73).
+  12. *Hand-synced copies still open* (CLAUDE.md): the 6000 m height
+      code span (`shore.rs` and literals in `coast.wgsl`,
+      `coast_tiles.wgsl`, `globe_vertex.wesl`, `globe.wgsl`), and the
+      step literal `1e5` in tests and examples instead of
+      `numerics.step_yr`. (The WGSL cube face table is generated since
+      e237cae.)
 - Decisions from 0.1 still awaiting review are listed in the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#open-questions-and-decisions-for-the-owner).
 
@@ -74,6 +121,10 @@ Outward-facing, so agents don't do them:
   [units status](units-as-types-status.md#left-to-do)
 
 ## Settled
+
+- 2026-12-13: 0c merges into `0.2` as "port done, physics untuned" with
+  `world_matches_baseline` failing (0c decision 1); tuning comes later.
+  0d (adaptive refinement) and 0e (rock layers) come before layer 1.
 
 - 2026-12-12: defaults accepted on all open questions and decision lists
   (growth Q1–11 leanings, replan shell counts 24/4/4, stored depth

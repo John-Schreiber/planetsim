@@ -9,7 +9,7 @@
 //! per-sample Wendland C2 kernel (Shepard weights): constants to rounding,
 //! smooth across level changes and seams, never "the cell's value".
 
-use sim_core::mesh::{V3, length, sub};
+use sim_core::geom::{V3, length, sub};
 
 use crate::key::Key;
 use crate::space::Space;
@@ -142,12 +142,113 @@ impl Space {
     }
 }
 
+/// Precomputed interpolation stencils at many points: for each point, the
+/// normalised [`Space::sample_weights`] in compressed rows. For readers that
+/// interpolate many fields at the same points (a coarse view prolonged onto
+/// leaves, semi-Lagrangian upstream points, the app's lookup bake), so the
+/// kernel search runs once instead of once per field.
+#[derive(Clone, Debug, Default)]
+pub struct Stencils {
+    off: Vec<u32>,
+    leaf: Vec<u32>,
+    w: Vec<f64>,
+}
+
+impl Stencils {
+    /// The stencils of `space` at `points` (a parallel map, in order).
+    pub fn new(space: &Space, points: &[V3]) -> Stencils {
+        use rayon::prelude::*;
+        let rows: Vec<Vec<(usize, f64)>> = points.par_iter().map(|&p| space.sample_weights(p)).collect();
+        let mut s = Stencils { off: Vec::with_capacity(rows.len() + 1), leaf: Vec::new(), w: Vec::new() };
+        s.off.push(0);
+        for r in rows {
+            for (j, w) in r {
+                s.leaf.push(j as u32);
+                s.w.push(w);
+            }
+            s.off.push(s.leaf.len() as u32);
+        }
+        s
+    }
+
+    /// Number of points.
+    pub fn len(&self) -> usize {
+        self.off.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Point `k`'s `(leaf, weight)` pairs, ascending leaf order.
+    pub fn row(&self, k: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let r = self.off[k] as usize..self.off[k + 1] as usize;
+        self.leaf[r.clone()].iter().zip(&self.w[r]).map(|(&j, &w)| (j as usize, w))
+    }
+
+    /// Whether point `k` has no weights (after [`Stencils::masked`]).
+    pub fn row_is_empty(&self, k: usize) -> bool {
+        self.off[k] == self.off[k + 1]
+    }
+
+    /// The same stencils with only the leaves `keep` accepts, renormalised;
+    /// a row whose kept weight is below `1e-9` becomes empty.
+    pub fn masked(&self, keep: impl Fn(usize) -> bool) -> Stencils {
+        let mut s = Stencils { off: Vec::with_capacity(self.off.len()), leaf: Vec::new(), w: Vec::new() };
+        s.off.push(0);
+        for k in 0..self.len() {
+            let start = s.leaf.len();
+            let mut total = 0.0;
+            for (j, w) in self.row(k) {
+                if keep(j) {
+                    s.leaf.push(j as u32);
+                    s.w.push(w);
+                    total += w;
+                }
+            }
+            if total > 1e-9 {
+                s.w[start..].iter_mut().for_each(|w| *w /= total);
+            } else {
+                s.leaf.truncate(start);
+                s.w.truncate(start);
+            }
+            s.off.push(s.leaf.len() as u32);
+        }
+        s
+    }
+
+    /// `values` interpolated at point `k`: `Σ w · values[leaf]`.
+    #[inline]
+    pub fn apply(&self, k: usize, values: &[f64]) -> f64 {
+        let r = self.off[k] as usize..self.off[k + 1] as usize;
+        let mut v = 0.0;
+        for (&j, &w) in self.leaf[r.clone()].iter().zip(&self.w[r]) {
+            v += w * values[j as usize];
+        }
+        v
+    }
+
+    /// A vector per leaf (any number of components), interpolated
+    /// component by component at point `k`.
+    #[inline]
+    pub fn apply_vec<const N: usize>(&self, k: usize, values: &[[f64; N]]) -> [f64; N] {
+        let r = self.off[k] as usize..self.off[k + 1] as usize;
+        let mut v = [0.0; N];
+        for (&j, &w) in self.leaf[r.clone()].iter().zip(&self.w[r]) {
+            for d in 0..N {
+                v[d] += w * values[j as usize][d];
+            }
+        }
+        v
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::SpaceConfig;
     use crate::cube;
-    use sim_core::mesh::normalize;
+    use sim_core::geom::normalize;
     use sim_core::rng::Rng;
 
     fn adaptive() -> Space {
@@ -211,5 +312,21 @@ mod tests {
         // The path is ~1.5 rad over 20000 steps (~7.5e-5 rad each); a jump
         // from a candidate set change would be of order a leaf's value spread.
         assert!(worst < 2e-3, "largest step {worst}");
+    }
+
+    #[test]
+    fn stencils_match_sample_weights() {
+        let s = adaptive();
+        let f: Vec<f64> = (0..s.len()).map(|i| s.sample_pos(i)[2] * 2.0 - 0.5).collect();
+        let mut rng = Rng::new(5);
+        let pts: Vec<V3> = (0..300).map(|_| rng.unit_vector()).collect();
+        let st = Stencils::new(&s, &pts);
+        assert_eq!(st.len(), pts.len());
+        for (k, &p) in pts.iter().enumerate() {
+            let want: f64 = s.sample_weights(p).iter().map(|&(j, w)| w * f[j]).sum();
+            assert_eq!(st.apply(k, &f).to_bits(), want.to_bits());
+            let v = st.apply_vec(k, &f.iter().map(|&x| [x, -x]).collect::<Vec<_>>());
+            assert_eq!(v[0].to_bits(), want.to_bits());
+        }
     }
 }

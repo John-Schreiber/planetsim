@@ -258,24 +258,24 @@ fn main() {
     std::fs::create_dir_all("out").ok();
 
     let mut m = if from_world {
-        let mut w = sim::World::new(5, seed, sim::Params::default());
+        let mut w = sim::World::new(6, seed, sim::Params::default());
         for _ in 0..20 {
             w.step(1.0e5);
         }
         let sea = w.params.sea_level_m;
-        let c = (0..w.mesh.len())
-            .filter(|&i| w.elevation[i] > sea + 100.0)
+        let c = (0..w.space.len())
+            .filter(|&i| w.elevation()[i] > sea + 100.0)
             .max_by(|&a, &b| w.flow.discharge[a].total_cmp(&w.flow.discharge[b]))
             .expect("land");
-        let (lon, lat) = sim::mesh::to_lon_lat(w.mesh.pos[c]);
+        let (lon, lat) = sim::geom::to_lon_lat(w.space.sample_pos(c));
         println!(
             "world seed {seed}: patch at {:.1}°, {:.1}° on a river of {:.0} m³/s, ground {:.0} m",
             lat.to_degrees(),
             lon.to_degrees(),
             w.flow.discharge[c] / sim::climate::SECONDS_PER_YEAR,
-            w.elevation[c] - sea
+            w.elevation()[c] - sea
         );
-        Patch::from_world(&w, w.mesh.pos[c], n, 100.0, seed, params)
+        Patch::from_world(&w, w.space.sample_pos(c), n, 100.0, seed, params)
     } else {
         Patch::plateau(n, seed, params)
     };

@@ -49,7 +49,7 @@ min = 2.0
 max = 8.0
 default = 5.0
 category = "Numerics"
-doc = "Icosphere level of the coarse gyre grid."
+doc = "Cube level of the gyre view of the climate grid (at most the climate level)."
 
 [[knob]]
 key = "numerics.gyre_iterations"
@@ -70,16 +70,6 @@ max = 1.0
 default = 0.8
 category = "Numerics"
 doc = "Damping of gyre solver updates."
-
-[[knob]]
-key = "numerics.gyre_every"
-field = "climate.gyre_every"
-units = ""
-min = 1.0
-max = 100.0
-default = 3.0
-category = "Numerics"
-doc = "Solve the ocean gyres every this many climate updates."
 
 [[knob]]
 key = "numerics.geochem_calibration"
@@ -142,34 +132,34 @@ category = "Numerics"
 doc = "Height resolution of the drainage flood queue."
 
 [[knob]]
-key = "numerics.climate_every_steps"
-field = "climate_every_steps"
-units = "steps"
-min = 1.0
-max = 1000.0
-default = 1.0
-category = "Numerics"
-doc = "Climate update interval."
-
-[[knob]]
-key = "numerics.climate_level_offset"
-field = "climate_level_offset"
-units = "levels"
-min = 0.0
-max = 4.0
-default = 1.0
-category = "Numerics"
-doc = "Climate runs this many icosphere levels coarser than terrain (set at creation)."
-
-[[knob]]
-key = "numerics.tectonic_step"
-field = "tectonics.step_yr"
+key = "numerics.step_yr"
+field = "step_yr"
 units = "yr"
-min = 1.0e4
-max = 1.0e8
-default = 1000000.0
+min = 1.0e3
+max = 1.0e7
+default = 100000.0
 category = "Numerics"
-doc = "Time between plate moves."
+doc = "The base tick: sim time per world step (World::tick). Every cadence in schedule.toml counts these ticks; the app's pace controller and the forecasts read it."
+
+[[knob]]
+key = "numerics.climate_level"
+field = "climate_level"
+units = ""
+min = 2.0
+max = 8.0
+default = 5.0
+category = "Numerics"
+doc = "Cube level of the climate's coarse view (6·4^L nodes; 5 = 6,144, ~290 km). Leaves coarser than it count as themselves. At creation."
+
+[[knob]]
+key = "numerics.leaf_level"
+field = "leaf_level"
+units = ""
+min = 3.0
+max = 10.0
+default = 7.0
+category = "Numerics"
+doc = "Cube level of a new world's leaves (6·4^L leaves; 7 = 98,304, ~72 km; 6 is cheaper at ~144 km). At creation; the app's default level, its Restart and New seed (the app sets it to the opened world's level) and World::with_params read it."
 
 [[knob]]
 key = "numerics.climate_step"
@@ -251,3 +241,33 @@ default = 160.0
 category = "Numerics"
 doc = "Moisture iterations at planet creation."
 
+
+[[knob]]
+key = "numerics.ice_substeps"
+field = "ice.max_substeps"
+units = "steps"
+min = 1.0
+max = 100000.0
+default = 200.0
+category = "Numerics"
+doc = "Most ice-flow substeps per cryosphere run. Each substep is at most half the flow's stability limit, so when this binds the ice integrates less time than the tick: it lags the climate (mass is kept)."
+
+[[knob]]
+key = "numerics.ice_max_growth"
+field = "ice.max_growth_m"
+units = "m"
+min = 1.0
+max = 100000.0
+default = 100.0
+category = "Numerics"
+doc = "Most ice the mass balance may add or melt in one flow substep."
+
+[[knob]]
+key = "numerics.ice_spinup_runs"
+field = "ice.spinup_runs"
+units = "steps"
+min = 0.0
+max = 1000.0
+default = 4.0
+category = "Numerics"
+doc = "Cryosphere runs when a planet is made, so it starts with its ice."

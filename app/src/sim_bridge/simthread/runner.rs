@@ -47,6 +47,8 @@ pub(crate) fn run_sim(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<
 
 struct SimLoopState {
     world: World,
+    /// Changes of the ticks since the last frame (`World::changes`).
+    changes: Vec<sim::changes::Change>,
     rules: rules::Rules,
     notices: Vec<(u64, String)>,
     notice_id: u64,
@@ -134,7 +136,7 @@ impl SimLoopState {
                 if new_seed {
                     self.seed = self.seed.wrapping_add(1);
                 }
-                self.world = fresh_world(self.world.mesh.level, self.seed, self.world.params.clone());
+                self.world = fresh_world(self.world.params.leaf_level, self.seed, self.world.params.clone());
                 for n in new_life(&mut self.world, &self.rules) {
                     self.notify(n);
                 }
@@ -261,7 +263,7 @@ impl SimLoopState {
             }
             Command::Hover(pos) => {
                 self.hovering = pos;
-                mailbox.set_hovered(pos.map(|p| (self.world.mesh.nearest_fast(p), crate::ui::inspect::describe_brief(&self.world, p))));
+                mailbox.set_hovered(pos.map(|p| (self.world.space.locate(p) as u32, crate::ui::inspect::describe_brief(&self.world, p))));
             }
             Command::Drop => {
                 if let Some((_, name)) = self.carrying.take() {
@@ -354,6 +356,7 @@ impl SimLoopState {
         fparams: &sim_lore::forecast::ForecastParams,
         mailbox: &SimMailbox,
     ) -> Frame {
+        let changes = std::mem::take(&mut self.changes);
         let world = &self.world;
         // The ground under every land cell, once: the Terrain colour
         // and the shader's ground words both read it.
@@ -362,15 +365,10 @@ impl SimLoopState {
             time_myr: world.time_yr / 1e6,
             credits: world.ledger.credits,
             income_myr: self.income_myr,
-            burst_myr: world
-                .params
-                .tectonics
-                .step_yr
-                .max(world.params.climate_every_steps.max(1) as f64 * dt)
-                / 1e6,
+            burst_myr: world.longest_beat_yr().max(dt) / 1e6,
             seed: self.seed,
             sea_level: world.params.sea_level_m as f32,
-            elevation: world.elevation.iter().map(|&h| h as f32).collect(),
+            elevation: world.elevation().iter().map(|&h| h as f32).collect(),
             colors: sim::render::cell_colors_with(world, self.layer, &ground),
             stats: world.stats(),
             plates: world.plates.active_plates(),
@@ -396,7 +394,7 @@ impl SimLoopState {
             dust_g_m2: world.climate_grid.climate.dust_column_g_m2,
             wind: world.climate.wind.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
             current: world.climate.current.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
-            land: world.elevation.iter().map(|&h| h > world.params.sea_level_m).collect(),
+            land: world.elevation().iter().map(|&h| h > world.params.sea_level_m).collect(),
             co2: world.params.climate.co2_ppm(),
             outgassing: world.geochem.outgassing_now,
             weathering: world.geochem.weathering_now,
@@ -424,15 +422,19 @@ impl SimLoopState {
             forecasting,
             forecast_secs,
             step_ms: per_step,
-            level: world.mesh.level,
+            level: world.space.finest_level() as u32,
+            space_seed: world.space.seed(),
             notices: self.notices.clone(),
+            plate_rotations: world.plate_rotations(),
+            changes,
+            life_regions: std::sync::Arc::new(world.life.snapshot()),
         };
         mailbox.set_carrying(self.carrying.as_ref().map(|(_, name)| name.clone()));
         if let Some(p) = self.inspecting {
             mailbox.set_inspected(Some(crate::ui::inspect::describe_place_with_rules(world, p, Some(&self.rules))));
         }
         if let Some(p) = self.hovering {
-            mailbox.set_hovered(Some((world.mesh.nearest_fast(p), crate::ui::inspect::describe_brief(world, p))));
+            mailbox.set_hovered(Some((world.space.locate(p) as u32, crate::ui::inspect::describe_brief(world, p))));
         }
         (frame.fan, frame.spark, frame.fan_labels) = fan::draw(&self.history, self.forecast.as_ref(), world.probe(), fparams.horizon_myr);
         if let Some(f) = self.forecast.as_ref() {
@@ -488,7 +490,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let (mut world, note, fresh) = match open(&start) {
         Ok(w) => w,
         Err(e) => {
-            let (w, _, _) = open(&Start::Generate(6, 1)).expect("generated planet");
+            let (w, _, _) = open(&Start::Generate(sim::Params::default().leaf_level, 1)).expect("generated planet");
             (w, format!("{e} — started a generated planet instead"), true)
         }
     };
@@ -500,6 +502,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let pace_target = life_pace(&world, &rules);
     let history = vec![world.probe()];
     let mut s = SimLoopState {
+        changes: Vec::new(),
         world,
         rules,
         notices: Vec::new(),
@@ -542,7 +545,6 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         s.notify(format!("rules: {e}"));
     }
 
-    let dt = 1e5;
     let mut rules_clock = Instant::now();
     let mut last_refusal = (Instant::now() - Duration::from_secs(60), String::new());
     let (mut due, mut clock) = (0.0f64, Instant::now());
@@ -550,6 +552,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let (req_tx, res_rx) = spawn_forecast_worker();
     let mut forecast_seed = 0x5eed_f04e_ca57u64;
     let mut forecasting = false;
+    let no_forecast = crate::util::config::AppConfig::get().no_forecast;
     let mut forecast_secs: Option<f64> = None;
     let mut secs_per_branch: Option<f64> = None;
     let (mut last_timings, mut steps_since_frame) = (s.world.timings, 0u32);
@@ -596,6 +599,9 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             s.pace_target = life_pace(&s.world, &s.rules);
             publish_tool_prices(&s.world, &s.rules, s.brush_km, &mailbox);
         }
+        // The base tick (`numerics.step_yr`): read per loop, since a load or
+        // a new world may bring other params.
+        let dt = s.world.params.step_yr;
         let time_before = s.world.time_yr;
         let now = Instant::now();
         let elapsed = (now - clock).as_secs_f64();
@@ -611,7 +617,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             due = 0.0;
             thread::sleep(Duration::from_millis(15));
         } else if target_myr_s.is_infinite() {
-            s.world.step(dt);
+            s.world.tick();
+            s.changes.append(&mut s.world.changes);
             rate_steps += 1;
             steps_since_frame += 1;
         } else {
@@ -619,7 +626,8 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
             // trigger a burst to catch up.
             due = (due + target_myr_s * 1e6 / dt * elapsed).min(4.0);
             if due >= 1.0 {
-                s.world.step(dt);
+                s.world.tick();
+                s.changes.append(&mut s.world.changes);
                 due -= 1.0;
                 rate_steps += 1;
                 steps_since_frame += 1;
@@ -661,7 +669,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         if dirty {
             last_request = Instant::now() - Duration::from_secs(60);
         }
-        if !forecasting && !s.paused && last_request.elapsed() >= FORECAST_EVERY {
+        if !forecasting && !s.paused && !no_forecast && last_request.elapsed() >= FORECAST_EVERY {
             forecast_seed = forecast_seed.wrapping_add(0x9e37_79b9);
             let mut fp = fparams.clone();
             fp.branches = fparams.branches_at(steps_per_sec * dt / 1e6, secs_per_branch);

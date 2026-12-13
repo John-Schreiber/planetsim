@@ -5,7 +5,8 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 
 use crate::dmath::DetMath;
-use crate::mesh::{Mesh, V3, dot, normalize, scale, sub};
+use crate::geom::{V3, dot, normalize, scale, sub};
+use sim_space::{Space, Stencils};
 
 use super::{Climate, ClimateParams};
 
@@ -29,47 +30,63 @@ pub fn cell_boundaries(p: &ClimateParams) -> Vec<f64> {
     b
 }
 
+/// The rain factor of the circulation's belts at `s` degrees from the
+/// ITCZ (0–90): rising air is wet (the ITCZ, polar fronts), sinking air
+/// dry (subtropical highs, the poles). `bounds` are
+/// [`cell_boundaries`]. The seasons (`seasons.rs`) read it at the ITCZ's
+/// summer and winter positions.
+pub(super) fn rain_belts(p: &ClimateParams, bounds: &[f64], s: f64) -> f64 {
+    let ncell = bounds.len() - 1;
+    let mut c = p.rain_base - p.polar_dryness * gauss(s, 90.0, 15.0);
+    for (j, &bj) in bounds.iter().enumerate().take(ncell) {
+        let width = (bounds[(j + 1).min(ncell)] - bounds[j.saturating_sub(1)]) / 2.0;
+        c += match j {
+            0 => p.rain_itcz * gauss(s, 0.0, p.rain_itcz_width_deg),
+            _ if j % 2 == 0 => p.rain_front * gauss(s, bj - 0.15 * width, 0.42 * width),
+            _ => -p.subsidence_dryness * gauss(s, bj, 0.27 * width),
+        };
+    }
+    c.max(p.rain_floor)
+}
+
 pub(super) fn gauss(x: f64, mu: f64, w: f64) -> f64 {
     let d = (x - mu) / w;
     (-d * d).exp_d()
 }
 
-/// Where a cell's air or water was one time step ago: the mesh triangle
-/// and interpolation weights at the upstream point. Winds and currents are
-/// fixed within a climate update, so this is traced once and reused by
-/// every iteration (the main cost of semi-Lagrangian advection).
-pub(super) type Stencil = ([u32; 3], [f64; 3]);
-
-pub(super) fn upstream_stencil(mesh: &Mesh, east: &[V3], north: &[V3], vel: &[[f64; 2]], dt: f64, radius_m: f64) -> Vec<Stencil> {
-    (0..mesh.len())
+/// Where each cell's air or water was one time step ago: the interpolation
+/// stencil at the upstream point. Winds and currents are fixed within a
+/// climate update, so this is traced once and reused by every iteration
+/// (the main cost of semi-Lagrangian advection).
+pub(super) fn upstream_stencil(space: &Space, east: &[V3], north: &[V3], vel: &[[f64; 2]], dt: f64, radius_m: f64) -> Stencils {
+    let points: Vec<V3> = (0..space.len())
         .into_par_iter()
         .map(|i| {
             let v3 = [0, 1, 2].map(|k| east[i][k] * vel[i][0] + north[i][k] * vel[i][1]);
-            let upstream = normalize(sub(mesh.pos[i], scale(v3, dt / radius_m)));
-            let (v, loc) = mesh.locate(upstream, i as u32);
-            loc.unwrap_or(([v; 3], [1.0, 0.0, 0.0]))
+            normalize(sub(space.sample_pos(i), scale(v3, dt / radius_m)))
         })
-        .collect()
-}
-
-#[inline]
-pub(super) fn sample(s: &Stencil, f: &[f64]) -> f64 {
-    s.1[0] * f[s.0[0] as usize] + s.1[1] * f[s.0[1] as usize] + s.1[2] * f[s.0[2] as usize]
+        .collect();
+    Stencils::new(space, &points)
 }
 
 impl Climate {
-    /// Least-squares surface gradient in the local east/north plane, and the
+    /// Least-squares surface gradient in the local east/north plane (the
+    /// sample's frame), and the
     /// RMS relief to neighbors.
-    pub(super) fn terrain(&mut self, mesh: &Mesh, h: &[f64], sea: f64, radius_m: f64) {
-        let (east, north) = (&self.east, &self.north);
+    pub(super) fn terrain(&mut self, space: &Space, h: &[f64], sea: f64, radius_m: f64) {
+        let surf: Vec<f64> = h.iter().map(|&x| x.max(sea)).collect();
         self.grad.par_iter_mut().zip(self.relief_m.par_iter_mut()).enumerate().for_each(|(i, (g, rel))| {
-            (*g, *rel) = mesh.ls_gradient_with(i, east[i], north[i], radius_m, |j| h[j].max(sea));
+            let d = space.gradient(i, &surf);
+            *g = [d[0] / radius_m, d[1] / radius_m];
+            let nb = space.neighbours(i);
+            let ss: f64 = nb.iter().map(|n| (surf[n.leaf as usize] - surf[i]).powi(2)).sum();
+            *rel = (ss / nb.len() as f64).sqrt();
         });
     }
 
     /// Prevailing winds and rain factor from the circulation cells, then the
     /// terrain's effect on the wind, then the upslope component.
-    pub(super) fn circulation(&mut self, p: &ClimateParams, mesh: &Mesh, h: &[f64], sea: f64) {
+    pub(super) fn circulation(&mut self, p: &ClimateParams, space: &Space, h: &[f64], sea: f64) {
         let bounds = cell_boundaries(p);
         let ncell = bounds.len() - 1;
         // Coriolis turns equatorward surface flow westward (easterlies) and
@@ -125,43 +142,33 @@ impl Climate {
                 let drag = 1.0 / (1.0 + land * p.land_drag + p.roughness_drag_per_km * relief[i] / 1000.0);
                 *w = [u * drag, v * drag];
 
-                // Rising air is wet (ITCZ, polar fronts). Sinking air is dry
-                // (subtropical highs, the poles).
-                let mut c = p.rain_base - p.polar_dryness * gauss(s, 90.0, 15.0);
-                for (j, &bj) in bounds.iter().enumerate().take(ncell) {
-                    let width = (bounds[(j + 1).min(ncell)] - bounds[j.saturating_sub(1)]) / 2.0;
-                    c += match j {
-                        0 => p.rain_itcz * gauss(s, 0.0, p.rain_itcz_width_deg),
-                        _ if j % 2 == 0 => p.rain_front * gauss(s, bj - 0.15 * width, 0.42 * width),
-                        _ => -p.subsidence_dryness * gauss(s, bj, 0.27 * width),
-                    };
-                }
-                *circ = c.max(p.rain_floor);
+                *circ = rain_belts(p, &bounds, s);
             });
 
-        self.smooth_wind(mesh, p.wind_smoothing_passes);
+        self.smooth_wind(space, p.wind_smoothing_passes);
 
         let (wind, grad) = (&self.wind, &self.grad);
         self.upslope_m_s
             .par_iter_mut()
             .enumerate()
             .for_each(|(i, up)| *up = wind[i][0] * grad[i][0] + wind[i][1] * grad[i][1]);
-        mesh.smooth(&mut self.upslope_m_s, &mut self.scratch_w, p.orographic_smoothing_passes);
+        space.smooth(&mut self.upslope_m_s, p.orographic_smoothing_passes);
     }
 
     /// Average wind vectors with neighbors (in 3D, then back to east/north).
-    fn smooth_wind(&mut self, mesh: &Mesh, passes: u32) {
+    fn smooth_wind(&mut self, space: &Space, passes: u32) {
         let (east, north) = (&self.east, &self.north);
         for _ in 0..passes {
             let to3 = |i: usize, w: [f64; 2]| [0, 1, 2].map(|k| east[i][k] * w[0] + north[i][k] * w[1]);
             let src = &self.wind;
-            let next: Vec<[f64; 2]> = (0..mesh.len())
+            let next: Vec<[f64; 2]> = (0..space.len())
                 .into_par_iter()
                 .map(|i| {
-                    let nb = mesh.neighbors(i);
+                    let nb = space.neighbours(i);
                     let mut acc = to3(i, src[i]).map(|x| 0.5 * x);
-                    for &j in nb {
-                        let v = to3(j as usize, src[j as usize]);
+                    for n in nb {
+                        let j = n.leaf as usize;
+                        let v = to3(j, src[j]);
                         for k in 0..3 {
                             acc[k] += 0.5 * v[k] / nb.len() as f64;
                         }

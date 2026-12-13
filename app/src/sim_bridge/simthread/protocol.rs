@@ -104,6 +104,18 @@ pub(crate) enum Start {
     Load(PathBuf),
 }
 
+impl Start {
+    /// The space's sample seed if known before the world is built (a
+    /// generated world's seed); otherwise 1, and the first frame's
+    /// `space_seed` makes the prep thread rebuild the app's copy.
+    pub(crate) fn space_seed(&self) -> u64 {
+        match self {
+            Start::Generate(_, seed) => *seed as u64,
+            _ => 1,
+        }
+    }
+}
+
 pub(crate) struct Frame {
     pub(crate) time_myr: f64,
     /// The player's credits, and what the planet pays now, per Myr.
@@ -183,10 +195,25 @@ pub(crate) struct Frame {
     pub(crate) forecast_secs: Option<f64>,
     /// Simulation cost per step since the previous frame, by phase.
     pub(crate) step_ms: sim::world::Timings,
-    /// Icosphere level of the planet's mesh (saves and scenarios carry their own).
+    /// Leaf level of the planet's uniform space (saves and scenarios carry their own).
     pub(crate) level: u32,
+    /// Sample seed of the planet's space (with `level`, rebuilds the app's copy).
+    pub(crate) space_seed: u64,
     /// Messages for the player (saves, loads, errors), newest last, with ids.
     pub(crate) notices: Vec<(u64, String)>,
+    /// Every plate's rotation (plate frame → now) at this frame's tick, so
+    /// the presenter can slerp plate-carried fields (pace spec §8.4).
+    #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
+    pub(crate) plate_rotations: Vec<[[f64; 3]; 3]>,
+    /// The discrete changes of every tick since the previous frame, with
+    /// sim timestamps and ease classes (pace spec §8.3; read by layer 1's
+    /// presenter). A frame the render thread never picks up drops its
+    /// changes.
+    #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
+    pub(crate) changes: Vec<sim::changes::Change>,
+    /// Life per region and lineage (life-roles spec §8.2).
+    #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
+    pub(crate) life_regions: std::sync::Arc<sim::evolution::LifeSnapshot>,
 }
 
 #[derive(Resource)]

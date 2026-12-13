@@ -153,7 +153,7 @@ impl Evolution {
     ) -> String {
         let place = region.map(|r| {
             let e = &self.env[r];
-            names::Place { z: self.mesh.pos[r][2], land: e.land, vent: e.vent, precip: e.precip_m_yr }
+            names::Place { z: self.space.sample_pos(r)[2], land: e.land, vent: e.vent, precip: e.precip_m_yr }
         });
         // Epithets already used in this genus: its species are the tree
         // nodes born since it was founded.

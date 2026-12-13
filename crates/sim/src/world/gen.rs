@@ -4,12 +4,13 @@
 use rayon::prelude::*;
 
 use super::{Params, Timings, World};
-use crate::climate_grid::{ClimateFields, ClimateGrid};
+use crate::climate::grid::{ClimateFields, ClimateGrid};
 use crate::dmath::DetMath;
-use crate::erosion::Flow;
+use crate::routing::Flow;
 use crate::evolution::Evolution;
 use crate::geochem::GeochemState;
-use crate::mesh::{Mesh, scale};
+use crate::geom::scale;
+use sim_space::Space;
 use crate::noise::{Noise, smoothstep};
 use crate::rng::Rng;
 use crate::tectonics::{PlateFields, Tectonics};
@@ -28,23 +29,31 @@ pub struct InitialFields {
 }
 
 impl World {
+    /// A new world at the leaf level of the knob `numerics.leaf_level`
+    /// ([`Params::leaf_level`]); otherwise the same as [`World::new`].
+    pub fn with_params(seed: u32, params: Params) -> Self {
+        Self::new(params.leaf_level, seed, params)
+    }
+
     /// A fresh planet: noise continents, ridged starting mountain belts, plates.
+    /// `level` is the leaf level of the uniform cube-sphere tree
+    /// (`6 · 4^level` leaves; 7 ≈ 72 km on Earth).
     pub fn new(level: u32, seed: u32, params: Params) -> Self {
-        let mesh = Mesh::icosphere(level);
-        let fields = Self::noise_fields(&mesh, seed, &params);
-        Self::assemble(mesh, fields, seed, params)
+        let space = crate::grid::uniform(level as u8, seed as u64);
+        let fields = Self::noise_fields(&space, seed, &params);
+        Self::assemble(space, fields, seed, params)
     }
 
     /// The generator's starting fields: noise continents with ocean floor
     /// aged by depth, and ridged mountain belts as uplift.
-    pub fn noise_fields(mesh: &Mesh, seed: u32, params: &Params) -> InitialFields {
-        let n = mesh.len();
+    pub fn noise_fields(space: &Space, seed: u32, params: &Params) -> InitialFields {
+        let n = space.len();
         let g = &params.generation;
         let continents = Noise::new(seed);
         let belts = Noise::new(seed ^ 0x9e37_79b9);
 
-        let raw: Vec<f64> = mesh
-            .pos
+        let raw: Vec<f64> = space
+            .samples()
             .par_iter()
             .map(|&p| {
                 // Compress z so features stretch north–south.
@@ -55,7 +64,23 @@ impl World {
             .collect();
         let mut sorted = raw.clone();
         sorted.sort_by(f64::total_cmp);
-        let q = sorted[((1.0 - g.land_fraction).clamp(0.0, 1.0) * (n - 1) as f64) as usize];
+        // The sea-level threshold by area (leaves differ in area by up to
+        // ~1.4× on the cube-sphere), so the land fraction is of the surface.
+        let q = {
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&a, &b| raw[a].total_cmp(&raw[b]).then(a.cmp(&b)));
+            let want = (1.0 - g.land_fraction).clamp(0.0, 1.0) * space.areas().iter().sum::<f64>();
+            let mut acc = 0.0;
+            let mut q = sorted[n - 1];
+            for &i in &order {
+                acc += space.area(i);
+                if acc >= want {
+                    q = raw[i];
+                    break;
+                }
+            }
+            q
+        };
         let vmax = sorted[n - 1];
         let sea = params.sea_level_m;
 
@@ -78,8 +103,8 @@ impl World {
             })
             .collect();
 
-        let uplift: Vec<f64> = mesh
-            .pos
+        let uplift: Vec<f64> = space
+            .samples()
             .par_iter()
             .zip(&raw)
             .map(|(&p, &v)| {
@@ -91,81 +116,94 @@ impl World {
         InitialFields { elevation, uplift, plates: PlateFields::default() }
     }
 
-    /// Build a planet from starting fields on `mesh`: plates, climate
+    /// Build a planet from starting fields on `space`: plates, climate
     /// spin-up, life. Every way of making a world (generator, scenario) ends
     /// here.
-    pub fn assemble(mesh: Mesh, fields: InitialFields, seed: u32, params: Params) -> Self {
-        let n = mesh.len();
-        let level = mesh.level;
+    pub fn assemble(space: Space, fields: InitialFields, seed: u32, params: Params) -> Self {
+        let n = space.len();
         let InitialFields { elevation, uplift, plates } = fields;
-        assert_eq!(elevation.len(), n, "elevation has {} cells, mesh has {n}", elevation.len());
-        assert_eq!(uplift.len(), n, "uplift has {} cells, mesh has {n}", uplift.len());
+        assert_eq!(elevation.len(), n, "elevation has {} cells, space has {n}", elevation.len());
+        assert_eq!(uplift.len(), n, "uplift has {} cells, space has {n}", uplift.len());
         let sea = params.sea_level_m;
 
         let r2 = params.radius_m * params.radius_m;
-        let area_m2: Vec<f64> = mesh.area.iter().map(|a| a * r2).collect();
-        let spacing_km = mesh.mean_spacing() * params.radius_m / 1000.0;
-        let plates = Tectonics::from_fields(&mesh, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates);
-        let life = Evolution::new(&mesh, &params.evolution, seed as u64);
-        let climate_grid = ClimateGrid::new(&mesh, level.saturating_sub(params.climate_level_offset));
-        let climate_region = climate_grid.mesh.pos.iter().map(|&x| life.region_of(x) as u32).collect();
+        let area_m2: Vec<f64> = space.areas().iter().map(|a| a * r2).collect();
+        let spacing_km = crate::grid::mean_spacing(&space) * params.radius_m / 1000.0;
+        let plates = Tectonics::from_fields(&space, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates);
+        let life = Evolution::new(&space, &params.evolution, seed as u64);
+        let climate_grid = ClimateGrid::new(&space, params.climate_level as u8);
+        let climate_region = super::climate_regions(&climate_grid, &life);
+        let mut fields = crate::fields::new_set_with_data(n);
+        let h = crate::fields::h();
+        fields.values_mut(h.elevation).copy_from_slice(&elevation);
+        fields.values_mut(h.uplift).copy_from_slice(&uplift);
 
         let mut world = World {
             flow: Flow::new(n),
             climate: ClimateFields::default(),
             climate_grid,
             plates,
-            mesh,
+            cryosphere: crate::cryosphere::Cryosphere::default(),
+            space,
             params,
             seed,
-            elevation,
-            uplift,
+            fields,
             area_m2,
             spacing_km,
             time_yr: 0.0,
             steps: 0,
-            tectonic_clock_yr: 0.0,
+            schedule: crate::schedule::new_scheduler(),
+            life_dust_kg_m2: 0.0,
+            changes: Vec::new(),
             runoff: vec![0.0; n],
             lake_evaporation: vec![0.0; n],
             erosive_floor: vec![0.0; n],
             scratch: Vec::new(),
-            surface_load: vec![0.0; n],
             timings: Timings::default(),
+            sea_distance: Default::default(),
             surface_change: vec![0.0; n],
             pre_incision: vec![0.0; n],
+            erosion_rate: Vec::new(),
             sediment_to_deep_ocean_m3: 0.0,
             initial_ocean_volume_m3: 0.0,
             delivered_water_m3: 0.0,
             impact_dust_kg: 0.0,
             geochem: GeochemState::default(),
-            soil_fertility: vec![0.5; n],
-            sea_fertility: vec![0.5; n],
             impacts: Vec::new(),
             pending_impacts: Vec::new(),
             rng: Rng::new(seed as u64 ^ 0x1a9_ac75),
             life,
             climate_region,
-            erodibility: vec![1.0; n],
             ledger: crate::game::Ledger::default(),
             coast: crate::coast::Coast::default(),
         };
         world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
-        world.update_climate(spinup);
-        world.update_fertility();
+        let all = 0..world.space.len();
+        world.update_climate(spinup, false);
+        // The ice the starting climate holds, taken from the sea.
+        for _ in 0..world.params.ice.spinup_runs {
+            world.step_ice(world.params.step_yr);
+        }
+        world.update_sea_level();
+        // The regolith one tick of weathering makes from bare bedrock.
+        world.surface_change.copy_from_slice(world.fields.values(h.elevation));
+        world.update_regolith(world.params.step_yr);
+        world.update_fertility(all.clone(), 1);
         // Seed life into that climate, then let the climate see its cover.
         {
             let vent = world.vent_field();
             let (plumes, omega) = world.plate_inputs();
             let ep = world.params.evolution.clone();
-            let env = environment!(world, &vent, &plumes, &omega);
+            let ice = world.ice_cover();
+            let env = environment!(world, &vent, &plumes, &omega, &ice);
             world.life.seed(&ep, &env);
         }
         // The founders' traits were never "discovered" here: no reward.
         world.ledger.discoveries_paid = world.life.discovered;
         world.apply_life();
-        world.update_climate((spinup / 4).max(1));
-        world.update_fertility();
+        world.update_climate((spinup / 4).max(1), false);
+        world.update_fertility(all, 1);
         world.update_erodibility();
         world.route();
         world.update_coast();

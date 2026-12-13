@@ -42,7 +42,7 @@ fn main() {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("pool");
     println!(
         "level {level} seed {seed}, {} cells, {} lineages, {} threads; {fp:?}",
-        world.mesh.len(),
+        world.space.len(),
         world.life.lineages.len(),
         pool.current_num_threads()
     );

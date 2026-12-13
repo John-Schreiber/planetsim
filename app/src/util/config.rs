@@ -26,11 +26,11 @@ pub(crate) struct AppConfig {
     pub(crate) start_map: bool,
     /// `PLANETSIM_MENU`: window/menu to open at startup.
     pub(crate) menu: Option<String>,
-    /// `PLANETSIM_DEMO`: demo script selector (`1`, `focus`, `fire`, `descend`, `coast`, `ui`).
+    /// `PLANETSIM_DEMO`: demo script selector (`1`, `focus`, `fire`, `descend`, `coast`, `holes`, `relief`, `overhead`, `coastab`, `ui`, `spaceview`).
     pub(crate) demo: Option<String>,
     /// `PLANETSIM_DEMO_ROWS`: show rows instead of clades in the tree demo.
     pub(crate) demo_rows: bool,
-    /// `PLANETSIM_DEMO_SITE`: optional demo target site (`tropics`, `coast`).
+    /// `PLANETSIM_DEMO_SITE`: optional demo target site (`tropics`, `coast`, or both: `tropics-coast`).
     pub(crate) demo_site: Option<String>,
     /// `PLANETSIM_BENCH`: benchmark run label (presence enables bench mode).
     pub(crate) bench: Option<String>,
@@ -50,6 +50,9 @@ pub(crate) struct AppConfig {
     pub(crate) no_audio: bool,
     /// `PLANETSIM_MUTE`: start with procedural audio muted.
     pub(crate) mute: bool,
+    /// `PLANETSIM_NO_FORECAST`: never run the forecast ensemble (frame-rate
+    /// and step-cost measurements, slow machines).
+    pub(crate) no_forecast: bool,
 }
 
 static CONFIG: OnceLock<AppConfig> = OnceLock::new();
@@ -106,6 +109,7 @@ impl AppConfig {
             companion_port,
             no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),
             mute: is_truthy(get("PLANETSIM_MUTE").as_deref()),
+            no_forecast: is_truthy(get("PLANETSIM_NO_FORECAST").as_deref()),
         }
     }
 

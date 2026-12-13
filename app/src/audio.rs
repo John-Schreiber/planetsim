@@ -222,7 +222,7 @@ fn sample_land_fraction(globe: &Globe, cell: usize) -> f32 {
 
 /// Unpack and smoothly average `[forest_cover, precip_m_yr, ice_cover, volcanic_glow]`
 /// around `cell` from `Frame::audio_cells`.
-fn sample_audio_cell(topo: &sim::mesh::Mesh, cells: &[[u8; 4]], cell: usize) -> (f32, f32, f32, f32) {
+fn sample_audio_cell(topo: &crate::render::topology::Topology, cells: &[[u8; 4]], cell: usize) -> (f32, f32, f32, f32) {
     if cells.len() != topo.len() || cell >= cells.len() {
         return (0.0, 0.0, 0.0, 0.0);
     }

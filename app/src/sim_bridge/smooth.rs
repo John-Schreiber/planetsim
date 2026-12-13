@@ -311,3 +311,25 @@ pub(crate) fn spawn(input: Arc<Mutex<Option<Prepared>>>, forward: Arc<Mutex<Opti
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::min_jerk_weights;
+
+    /// The weights sum to 1 but reach below 0, so a blend of 0–1 keyframe
+    /// values can leave 0–1: the vertex shader clamps them (a negative
+    /// terrain age made `sqrt(age)` NaN, the black hexagons of 2026-12-12).
+    #[test]
+    fn min_jerk_blends_overshoot_the_unit_range() {
+        let mut lowest = f32::MAX;
+        for k in 0..=20 {
+            let w = min_jerk_weights(k as f32 / 20.0, true, true);
+            assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            // A value that was 1 two and one keyframes back and 0 since.
+            for keys in [[1.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]] {
+                lowest = lowest.min((0..4).map(|i| w[i] * keys[i]).sum());
+            }
+        }
+        assert!(lowest < -0.01, "lowest blend {lowest}");
+    }
+}

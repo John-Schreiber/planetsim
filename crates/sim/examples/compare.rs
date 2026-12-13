@@ -10,7 +10,7 @@ use sim::{Params, World};
 fn hypsometry(w: &World) -> (f64, f64, f64, f64, f64) {
     let sea = w.params.sea_level_m;
     let mut land: Vec<(f64, f64)> =
-        (0..w.mesh.len()).filter(|&i| w.elevation[i] > sea).map(|i| (w.elevation[i] - sea, w.area_m2[i])).collect();
+        (0..w.space.len()).filter(|&i| w.elevation()[i] > sea).map(|i| (w.elevation()[i] - sea, w.area_m2[i])).collect();
     land.sort_by(|a, b| a.0.total_cmp(&b.0));
     let total: f64 = land.iter().map(|x| x.1).sum();
     let pct = |q: f64| {
@@ -44,7 +44,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(6);
     let myr: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(150.0);
-    let dt = 1e5;
+    let dt = sim::world::Params::default().step_yr;
 
     let mut cases: Vec<(String, u32, Params)> = Vec::new();
     for seed in [1, 2, 3] {

@@ -36,14 +36,14 @@ fn main() {
         world.step(1e5);
     }
     let sea = world.params.sea_level_m;
-    let land: Vec<usize> = (0..world.mesh.len()).filter(|&i| world.elevation[i] > sea).collect();
-    println!("{} land cells of {} at {:.0} Myr (level {level}, seed {seed})", land.len(), world.mesh.len(), world.time_yr / 1e6);
+    let land: Vec<usize> = (0..world.space.len()).filter(|&i| world.elevation()[i] > sea).collect();
+    println!("{} land cells of {} at {:.0} Myr (level {level}, seed {seed})", land.len(), world.space.len(), world.time_yr / 1e6);
     let of = |f: &dyn Fn(usize) -> f64| land.iter().map(|&i| f(i)).collect::<Vec<_>>();
     println!("-- inputs (land) --");
-    quantiles("height m", of(&|i| world.elevation[i] - sea));
-    quantiles("uplift m/yr", of(&|i| world.uplift[i]));
+    quantiles("height m", of(&|i| world.elevation()[i] - sea));
+    quantiles("uplift m/yr", of(&|i| world.uplift()[i]));
     quantiles("tectonic_m", of(&|i| world.plates.tectonic_m[i]));
-    quantiles("surf_load m", of(&|i| world.surface_load[i]));
+    quantiles("surf_load m", of(&|i| world.surface_load()[i]));
     quantiles("precip m/yr", of(&|i| world.climate.precip_m_yr[i]));
     quantiles("temp C", of(&|i| world.climate.temperature_c[i]));
     quantiles("vegetation", of(&|i| world.climate.vegetation[i]));
@@ -90,12 +90,23 @@ fn main() {
     let all = sim::ground::ground_cells(&world);
     println!("ground_cells: {} cells in {:.1} ms", all.len(), t0.elapsed().as_secs_f64() * 1e3);
 
+    // The near-field detail's inputs on land (what the app packs per cell):
+    // the recipe word (ridge, rock, age, erode) and the sub-cell roughness.
+    let recipe: Vec<[f32; 4]> = land.iter().map(|&i| sim::ground::ground_words(&all[i])[3]).collect();
+    for (k, name) in ["recipe ridge", "recipe rock", "recipe age", "recipe erode"].iter().enumerate() {
+        quantiles(name, recipe.iter().map(|r| r[k] as f64).collect());
+    }
+    let above: Vec<f32> = world.elevation().iter().map(|&h| (h - sea) as f32).collect();
+    let rough = sim::detail::cell_roughness(&world.space, &above);
+    quantiles("roughness m", land.iter().map(|&i| rough[i] as f64).collect());
+    quantiles("height m", land.iter().map(|&i| above[i] as f64).collect());
+
     // Maps: nearest cell per pixel, land only.
     let (w, h) = (1024usize, 512usize);
     let dir = std::path::Path::new("out/ground");
     std::fs::create_dir_all(dir).expect("create out/ground");
-    let colour: Vec<[f64; 3]> = (0..world.mesh.len())
-        .map(|i| if world.elevation[i] > sea { sim::ground::cell_ground(&world, i).comp.colour() } else { [20.0, 30.0, 50.0] })
+    let colour: Vec<[f64; 3]> = (0..world.space.len())
+        .map(|i| if world.elevation()[i] > sea { sim::ground::cell_ground(&world, i).comp.colour() } else { [20.0, 30.0, 50.0] })
         .collect();
     let mut px = vec![0u8; w * h * 3];
     for y in 0..h {
@@ -103,7 +114,7 @@ fn main() {
         for x in 0..w {
             let lon = (x as f64 + 0.5) / w as f64 * std::f64::consts::TAU - std::f64::consts::PI;
             let p = [lat.cos_d() * lon.cos_d(), lat.cos_d() * lon.sin_d(), lat.sin_d()];
-            let c = world.mesh.nearest_fast(p) as usize;
+            let c = world.space.locate(p) as usize;
             for k in 0..3 {
                 px[(y * w + x) * 3 + k] = colour[c][k].clamp(0.0, 255.0) as u8;
             }

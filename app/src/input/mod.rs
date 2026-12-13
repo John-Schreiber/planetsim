@@ -151,11 +151,12 @@ fn controls(
     if just(A::HomeView, &keys) {
         orbit.flying = Some(orbit.home());
     }
-    if just(A::ReliefUp, &keys) {
-        exaggeration.0 = (exaggeration.0 * 1.5).min(200.0);
-    }
-    if just(A::ReliefDown, &keys) {
-        exaggeration.0 = (exaggeration.0 / 1.5).max(1.0);
+    // Relief exaggeration (`app/assets/relief.toml`).
+    let (up, down) = (just(A::ReliefUp, &keys), just(A::ReliefDown, &keys));
+    if up || down {
+        let cfg = camera::relief_config();
+        let factor = if up { cfg.step } else { 1.0 / cfg.step };
+        exaggeration.scale = (exaggeration.scale * factor).clamp(cfg.min, cfg.max);
     }
     // Tools and the brush: see interact.rs; moving the camera: camera.rs.
     for (action, layer) in [
