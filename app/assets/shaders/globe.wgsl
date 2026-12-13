@@ -277,7 +277,7 @@ fn fbm_recipe(p: vec3<f32>, base: f32, footprint: f32, ridge: f32, rock: f32, ag
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
     // Crest softness grows with age: an old range's crests are rounded.
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(max(age, 0.0));
     for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let fade = band(freq, footprint);
         if (fade <= 0.0) {
@@ -330,7 +330,7 @@ fn fbm_recipe_split(
     var freq = base;
     var m = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(age);
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * sqrt(max(age, 0.0));
     for (var i = 0; i < FBM_OCTAVES; i = i + 1) {
         let w_total = band(freq, footprint);
         if (w_total <= 0.0) {
@@ -595,7 +595,7 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
         let flash = exp(-age * 3.0) * exp(-x * x * 0.4);
         rgb += hot * flash * 8.0;
         // Shockwave: a bright front racing out, widening and fading.
-        let front = 1.0 + 5.0 * sqrt(age);
+        let front = 1.0 + 5.0 * sqrt(max(age, 0.0));
         let width = 0.25 + 0.35 * age;
         let ring = exp(-pow((x - front) / width, 2.0)) * exp(-age * 0.9);
         rgb += vec3<f32>(1.0, 0.9, 0.75) * ring * 1.6;

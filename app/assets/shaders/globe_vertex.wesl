@@ -394,6 +394,25 @@ fn vertex(v: Vertex) -> VertexOutput {
         accum_tri(v.cells, v.cell_weights, 1.0, &acc);
     }
 
+    // The smoother's minimum-jerk weights reach below 0 and above 1
+    // between keyframes (they sum to 1), so a blend of 0–1 values can
+    // overshoot. Keep them in range: a negative terrain age made
+    // `sqrt(age)` NaN in `disp_recipe`, and a NaN vertex blanked the six
+    // triangles around it (the black hexagons, owner feedback 2026-12-12);
+    // coast weights above 1 showed as white slivers.
+    acc.rgb = max(acc.rgb, vec3<f32>(0.0));
+    acc.glow = clamp(acc.glow, 0.0, 1.0);
+    acc.coast = clamp(acc.coast, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.life = clamp(acc.life, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.climate = clamp(acc.climate, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_a = clamp(acc.ground_a, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_b = clamp(acc.ground_b, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_c = clamp(acc.ground_c, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.ground_d = clamp(acc.ground_d, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.fire = clamp(acc.fire, 0.0, 1.0);
+    acc.rough = max(acc.rough, 0.0);
+    acc.amp = max(acc.amp, 0.0);
+
     // Down to sea level at the coast: `land` blends the cells' heights
     // floored at sea level, so between a highland cell and a deep-sea cell
     // it stayed hundreds of metres up right to the shore and over the sea

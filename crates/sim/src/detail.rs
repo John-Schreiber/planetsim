@@ -470,7 +470,7 @@ pub fn fbm_recipe(p: V3, base: f32, footprint: f32, ridge: f32, rock: f32, age: 
     let mut freq = base;
     let mut m = IDENTITY;
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.max(0.0).sqrt();
     for i in 0..FBM_OCTAVES {
         let fade = band(freq, footprint);
         if fade <= 0.0 {
@@ -549,7 +549,7 @@ pub fn disp_recipe(p: V3, base: f32, v_spacing: f32, ridge: f32, rock: f32, age:
     let mut freq = base;
     let mut m = IDENTITY;
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.max(0.0).sqrt();
     for i in 0..FBM_OCTAVES {
         let fade = band(freq, v_spacing);
         if fade <= 0.0 {
@@ -599,7 +599,7 @@ pub fn fbm_recipe_split(
     let mut freq = base;
     let mut m = IDENTITY;
     let gain = mix(0.5, RECIPE_ROCK_GAIN, rock);
-    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.sqrt();
+    let soft = RECIPE_SOFT + RECIPE_SOFT_AGE * age.max(0.0).sqrt();
     for i in 0..FBM_OCTAVES {
         let w_total = band(freq, footprint);
         if w_total <= 0.0 {

@@ -136,6 +136,41 @@ const DESCEND_DEMO: &[(f32, &str)] = &[
     (44.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=holes`: high land near snow from a few thousand km,
+/// shot every second while the sim runs, then paused while the camera
+/// turns, then still: to tell holes that follow sim ticks from holes that
+/// follow the view (owner feedback 2026-12-12).
+const HOLES_DEMO: &[(f32, &str)] = &[
+    (5.0, "rugged"),
+    (5.1, "uninspect"),
+    (5.2, "bare"),
+    (5.25, "zoom"),
+    (5.3, "alt=0.3"),
+    (10.0, "shot"),
+    (11.0, "shot"),
+    (12.0, "shot"),
+    (13.0, "shot"),
+    (14.0, "shot"),
+    (15.0, "shot"),
+    (16.0, "shot"),
+    (17.0, "shot"),
+    (17.5, "pause"),
+    (18.0, "shot"),
+    (18.1, "turn"),
+    (19.0, "shot"),
+    (19.1, "turn"),
+    (20.0, "shot"),
+    (20.1, "turn"),
+    (21.0, "shot"),
+    (21.1, "alt=0.15"),
+    (24.0, "shot"),
+    (25.0, "shot"),
+    (25.5, "pause"),
+    (27.0, "shot"),
+    (29.0, "shot"),
+    (31.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=fire`: the most fire-prone land at midnight, from afar
 /// and closer.
 const FIRE_DEMO: &[(f32, &str)] = &[
@@ -190,6 +225,7 @@ pub(crate) fn demo(
         Some("fire") => FIRE_DEMO,
         Some("descend") => DESCEND_DEMO,
         Some("coast") => COAST_DEMO,
+        Some("holes") => HOLES_DEMO,
         Some("ui") => UI_DEMO,
         Some("spaceview") => SPACEVIEW_DEMO,
         _ => DEMO,
@@ -296,6 +332,12 @@ pub(crate) fn demo(
                 // centre, which may be sea).
                 let at = mailbox.fire_peak().unwrap_or(h.dir);
                 let _ = link.tx.send(Command::Ignite(at, state.brush_radians() * 2.0));
+            }
+            "pause" => {
+                let _ = link.tx.send(Command::TogglePause);
+            }
+            "turn" => {
+                orbit.yaw += 0.05;
             }
             "closer" => {
                 orbit.target_altitude = 0.15;
