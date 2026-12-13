@@ -4,7 +4,8 @@
 //!
 //!   cargo ex bench_world -- [level] [seed] [myr] [out.psnap]
 //!
-//! Defaults: level 6, seed 1, 400 Myr (life on land by then), and
+//! Defaults: the knob `numerics.leaf_level` (7), seed 1, 400 Myr (life on
+//! land by then), and
 //! `out/bench/world-L{level}-S{seed}-{myr}.psnap`. Rebuild the file after
 //! any sim change.
 
@@ -12,7 +13,7 @@ use sim::{Params, World};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(6);
+    let level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(Params::default().leaf_level);
     let seed: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
     let myr: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(400.0);
     let out = args.get(3).cloned().unwrap_or_else(|| format!("out/bench/world-L{level}-S{seed}-{myr}.psnap"));

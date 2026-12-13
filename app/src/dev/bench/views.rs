@@ -20,6 +20,9 @@ pub(super) enum Site {
     Sea,
     /// The greenest land: forest canopy (the crown tile only runs there).
     Green,
+    /// A coast with land and sea in about equal parts around it: where the
+    /// per-pixel coast (`PixelCoast`) works.
+    Coast,
 }
 
 pub(super) struct View {
@@ -46,6 +49,9 @@ pub(super) struct View {
     /// A zoom sweep (`SWEEP_*`) from `altitude` to the lowest camera and
     /// back, every frame logged, instead of a still view.
     pub(super) sweep: bool,
+    /// Land and sea decided per pixel on the tiles (`PixelCoast`, the
+    /// default); off draws the vertex coast, to price it.
+    pub(super) pixel_coast: bool,
 }
 
 /// A still view over the rugged site at 38 km: what the views below differ
@@ -61,6 +67,7 @@ const STILL: View = View {
     ablate: Ablate::Nothing,
     look_up: 0.0,
     sweep: false,
+    pixel_coast: true,
 };
 
 // ANCHOR: views
@@ -99,6 +106,14 @@ const VIEWS: &[View] = &[
     // From the globe to the lowest camera and back (`SWEEP_*`), logging every
     // frame to out/bench-sweep.jsonl.
     View { name: "zoom-sweep", altitude: crate::input::camera::HOME_ALTITUDE, sweep: true, settle: 6.0, ..STILL },
+    // The per-pixel coast (`PixelCoast`), priced against the vertex coast
+    // on the same views (a uniform switch: no shader rebuild).
+    View { name: "coast-globe", site: Site::Coast, altitude: crate::input::camera::HOME_ALTITUDE, ..STILL },
+    View { name: "coast-globe-vertex", site: Site::Coast, altitude: crate::input::camera::HOME_ALTITUDE, pixel_coast: false, ..STILL },
+    View { name: "coast-38km", site: Site::Coast, altitude: 0.006, ..STILL },
+    View { name: "coast-38km-vertex", site: Site::Coast, altitude: 0.006, pixel_coast: false, ..STILL },
+    View { name: "coast-lowest", site: Site::Coast, altitude: MIN_ALTITUDE, ..STILL },
+    View { name: "coast-lowest-vertex", site: Site::Coast, altitude: MIN_ALTITUDE, pixel_coast: false, ..STILL },
     // Ablations (`Ablate`): the ground shader cut to flat colour, and the bump
     // noise off. Last and grouped, since each change of ablation recompiles
     // the ground shader (a longer settle covers it).
@@ -123,6 +138,7 @@ pub(super) fn site_index(s: Site) -> usize {
         Site::Rugged => 1,
         Site::Sea => 2,
         Site::Green => 3,
+        Site::Coast => 4,
     }
 }
 
@@ -131,9 +147,9 @@ fn aim(d: Vec3) -> (f32, f32) {
     (d.y.clamp(-1.0, 1.0).asin(), d.x.atan2(d.z))
 }
 
-/// The sites, from the world's elevations: the highest land, and the sea
-/// cell farthest from any land (sampled, so it costs a few ms once).
-pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f32); 4]> {
+/// The sites, from the world's elevations: the highest land, the sea
+/// cell farthest from any land, the greenest land and a coast (sampled, so it costs a few ms once).
+pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f32); 5]> {
     let t = &globe.topology;
     let n = t.len().min(globe.elevation.len());
     // The green site needs the shown colours (sent with every terrain frame).
@@ -172,5 +188,22 @@ pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f
         sum
     };
     let lush = (0..n).filter(|&i| globe.elevation[i] > sea).max_by(|&a, &b| country(a).total_cmp(&country(b))).unwrap_or(high);
-    Some([(crate::input::camera::HOME_PITCH, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush))])
+    // The coast: a land cell on the sea whose two rings are closest to half
+    // land, half sea (a stretch of shore, not a cape or an inlet).
+    let is_land = |i: usize| globe.elevation[i] > sea;
+    let balance = |i: usize| {
+        let mut d = 0i32;
+        for &j in t.neighbors(i) {
+            for &k in t.neighbors(j as usize) {
+                d += if is_land(k as usize) { 1 } else { -1 };
+            }
+        }
+        d.abs()
+    };
+    let shore = (0..n)
+        .step_by(3)
+        .filter(|&i| is_land(i) && t.neighbors(i).iter().any(|&j| !is_land(j as usize)))
+        .min_by_key(|&i| balance(i))
+        .unwrap_or(high);
+    Some([(crate::input::camera::HOME_PITCH, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush)), aim(dir(shore))])
 }
