@@ -42,9 +42,21 @@ pub enum AppSet {
     PostUi,
 }
 
-/// Vertical exaggeration of relief on the globe (adjustable with - and =).
-#[derive(Resource)]
-pub(crate) struct Exaggeration(pub(crate) f32);
+/// Vertical exaggeration of relief on the globe (adjustable with - and =):
+/// the globe-view setting and the close-up one (`app/assets/relief.toml`,
+/// `input::camera::shown_exaggeration`).
+#[derive(Resource, Clone, Copy, Debug)]
+pub(crate) struct Exaggeration {
+    pub(crate) globe: f32,
+    pub(crate) close: f32,
+}
+
+impl Default for Exaggeration {
+    fn default() -> Self {
+        let c = input::camera::relief_config();
+        Exaggeration { globe: c.globe.default, close: c.close.default }
+    }
+}
 
 #[derive(Component)]
 pub(crate) struct Sun;

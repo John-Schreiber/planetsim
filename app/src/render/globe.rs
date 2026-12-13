@@ -244,7 +244,7 @@ pub(crate) fn reshape_globe(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut telemetry: ResMut<crate::dev::telemetry::Telemetry>,
 ) {
-    globe.shown_exaggeration = shown_exaggeration(exaggeration.0, &orbit);
+    globe.shown_exaggeration = shown_exaggeration(&exaggeration, &orbit);
     globe.detail_share = crate::input::camera::detail_share(globe.shown_exaggeration, &orbit);
     let Ok(mut slot) = prep.0.shown.try_lock() else { return };
     let Some(up) = slot.take() else { return };

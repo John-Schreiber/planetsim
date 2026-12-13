@@ -30,7 +30,7 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         patchview::spawn_thread();
 
-        app.insert_resource(crate::Exaggeration(15.0))
+        app.init_resource::<crate::Exaggeration>()
             .init_resource::<fauna::Fauna>()
             .init_resource::<flow::FlowField>()
             .init_resource::<skylut::SkyTableState>()

@@ -497,7 +497,7 @@ pub fn update_ui(
     fps.1 = std::time::Instant::now();
     telemetry.ui_rebuilds += 1;
     let Some(f) = &latest.0 else { return };
-    let shown = crate::input::camera::shown_exaggeration(exaggeration.0, &orbit);
+    let shown = crate::input::camera::shown_exaggeration(&exaggeration, &orbit);
     let planet = planet_table(f, orbit.altitude * globe.radius_m / 1000.0, shown);
     for (entity, &b) in &bodies {
         let mut sp: Spans = Vec::new();
