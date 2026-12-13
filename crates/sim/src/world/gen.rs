@@ -169,6 +169,7 @@ impl World {
         let mut world = World {
             flow: Flow::new(n),
             climate: ClimateFields::default(),
+            climate_tendency: Default::default(),
             climate_grid,
             plates,
             crust_grid,
@@ -227,7 +228,7 @@ impl World {
         // The regolith one tick of weathering makes from bare bedrock.
         world.surface_change.copy_from_slice(world.fields.values(h.elevation));
         world.update_regolith(world.params.step_yr);
-        world.update_fertility(all.clone(), 1);
+        world.update_fertility(all.clone(), 1, true);
         // Seed life into that climate, then let the climate see its cover.
         {
             let vent = world.vent_field();
@@ -241,7 +242,7 @@ impl World {
         world.ledger.discoveries_paid = world.life.discovered;
         world.apply_life();
         world.update_climate((spinup / 4).max(1), false);
-        world.update_fertility(all, 1);
+        world.update_fertility(all, 1, true);
         world.update_erodibility();
         world.route();
         world.update_coast();

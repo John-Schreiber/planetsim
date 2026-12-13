@@ -143,7 +143,7 @@ fn r(decl: FieldDecl, read: Reader) -> Derived {
 /// The derived fields with their readers, in a fixed order (ids are
 /// `core:`).
 pub static DERIVED: LazyLock<Vec<Derived>> = LazyLock::new(|| {
-    vec![
+    let mut list = vec![
         // Climate (on the climate's coarse view, prolonged to the leaves).
         r(
             FieldDecl::intensive::<Celsius>("temperature").about(
@@ -358,7 +358,32 @@ pub static DERIVED: LazyLock<Vec<Derived>> = LazyLock::new(|| {
             FieldDecl::intensive::<Deg>("latitude").about("latitude", "Latitude of the leaf's sample."),
             |w| o(w.space.samples().iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect()),
         ),
-    ]
+    ];
+    // Coast scores per type (one source of truth from `coast::TYPES`, 0d plan §3.4).
+    fn read_coast_score<const K: usize>(w: &crate::World) -> Cow<'_, [f64]> {
+        o((0..w.space.len()).map(|i| w.coast.scores.get(i).map_or(0.0, |s| s[K] as f64)).collect())
+    }
+    const SCORE_READERS: [Reader; crate::coast::COAST_TYPES] = [
+        read_coast_score::<0>,
+        read_coast_score::<1>,
+        read_coast_score::<2>,
+        read_coast_score::<3>,
+        read_coast_score::<4>,
+        read_coast_score::<5>,
+        read_coast_score::<6>,
+        read_coast_score::<7>,
+        read_coast_score::<8>,
+        read_coast_score::<9>,
+    ];
+    for (idx, kind) in crate::coast::TYPES.iter().enumerate() {
+        let name = format!("coast_score.{}", kind.id());
+        let label = format!("coast score ({})", kind.name());
+        list.push(r(
+            FieldDecl::intensive::<One>(&name).about(&label, "Smooth 0–1 coast type score; core:coast is their argmax."),
+            SCORE_READERS[idx],
+        ));
+    }
+    list
 });
 
 /// The derived fields' declarations, in order.

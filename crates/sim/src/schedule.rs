@@ -40,7 +40,7 @@ static CONFIG: LazyLock<Result<ScheduleConfig, String>> = LazyLock::new(|| {
     }
     for p in PROCESSES {
         let s = c.spec(p).expect("registered");
-        if *p != "fertility" && s.stagger && s.cadence > 1 {
+        if !matches!(*p, "fertility" | "coast") && s.stagger && s.cadence > 1 {
             return Err(format!("schedule.toml: {p} is a global solve; it needs stagger = false"));
         }
     }

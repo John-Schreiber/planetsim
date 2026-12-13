@@ -501,6 +501,15 @@ pub struct Tectonics {
     pub plumes: Vec<Plume>,
     /// Dynamic topography currently applied per cell, m.
     pub dynamic_topo: Vec<f64>,
+    /// Per-tick dynamic-topography tendency eased over the plate cycle, m.
+    #[serde(default)]
+    dynamic_topo_step: Vec<f64>,
+    /// Remaining ticks to ease `dynamic_topo` toward the latest plume swell.
+    #[serde(default)]
+    topo_ease_left: u32,
+    /// Staggered per-plate force/drag accumulator across the plate cycle.
+    #[serde(default)]
+    dyn_accum: motion::DynamicsAccum,
     /// Crustal thickness per cell, m. Surface processes change it too.
     pub thickness_m: Vec<f64>,
     /// Crustal thickness from tectonic processes alone (spreading, rifting,
@@ -681,9 +690,92 @@ impl Tectonics {
         lap(self, 3);
         self.gather(space, p, sea, radius_m, dt_yr, elevation, surface_load, &active);
         lap(self, 4);
+        if self.topo_ease_left > 0 && self.dynamic_topo_step.len() == space.len() {
+            for i in 0..space.len() {
+                let d = self.dynamic_topo_step[i];
+                self.dynamic_topo[i] += d;
+                elevation[i] += d;
+            }
+            self.topo_ease_left -= 1;
+        }
         self.boundary_uplift(space, p, dt_yr, uplift);
         self.emergence(p);
         lap(self, 5);
+    }
+
+    /// Staggered plate dynamics over `cadence` ticks (0d plan §3.4):
+    /// accumulates force/drag sums on `1/cadence` of crust nodes each tick,
+    /// runs `merge_fragments` and `lifecycle` on separate ticks, and finishes
+    /// Euler-pole updates, rifts, and plume tendencies on the final tick
+    /// (`slot == cadence - 1`). Returns `true` on the final tick of the cycle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dynamics_stagger_tick(
+        &mut self,
+        space: &Space,
+        p: &TectonicParams,
+        radius_m: f64,
+        dt_yr: f64,
+        slot: u32,
+        cadence: u32,
+        elevation: &mut [f64],
+    ) -> bool {
+        if cadence <= 1 {
+            self.dynamics_pass(space, p, radius_m, dt_yr, elevation);
+            return true;
+        }
+        let n = space.len();
+        let cad = cadence as usize;
+        let s = (slot as usize) % cad;
+        if s == 0 {
+            self.dyn_accum.reset(self.plates.len());
+        } else if self.dyn_accum.plates_len() != self.plates.len() {
+            // Re-sync if plate count changed mid-cycle (e.g. from merge/lifecycle).
+            self.dyn_accum.ensure_plates(self.plates.len());
+        }
+        let start = (s * n) / cad;
+        let end = ((s + 1) * n) / cad;
+        self.accumulate_dynamics(space, p, radius_m, start..end);
+
+        let merge_slot = cad / 2;
+        let life_slot = cad.saturating_sub(2);
+        if cad >= 3 && s == merge_slot {
+            self.merge_fragments(space, p);
+        }
+        if cad >= 3 && s == life_slot {
+            let tdt_myr = (dt_yr * cadence as f64) / 1e6;
+            self.lifecycle(space, p, radius_m, tdt_myr);
+        }
+
+        if s + 1 < cad {
+            return false;
+        }
+
+        // Final tick of the cycle: solve Euler poles, rifts, subduction starts,
+        // and plumes (dynamic topography is eased smoothly over `cadence` ticks).
+        let tdt = dt_yr * cadence as f64;
+        let dt_myr = tdt / 1e6;
+        self.steps += 1;
+        self.elapsed_myr += dt_myr;
+        self.vigor = p.mantle_vigor
+            * if p.mantle_heat_decay_gyr > 0.0 { (-self.elapsed_myr / (p.mantle_heat_decay_gyr * 1000.0)).exp_d() } else { 1.0 };
+        for pl in &mut self.plates {
+            pl.subducting = 0;
+            pl.colliding = 0;
+        }
+        self.finish_dynamics(space, p, radius_m, dt_myr);
+        if cad < 3 {
+            self.merge_fragments(space, p);
+            self.lifecycle(space, p, radius_m, dt_myr);
+        }
+        self.plumes_step_eased(space, p, radius_m, dt_myr, cadence, elevation);
+        let ticks = cadence as f64;
+        for pl in &mut self.plates {
+            pl.omega_step = scale(crate::geom::sub(pl.omega_next, pl.omega), 1.0 / ticks);
+        }
+        self.ease_left = cadence;
+        self.spread_area_sr = std::mem::take(&mut self.spread_acc_sr);
+        self.subducted_area_sr = std::mem::take(&mut self.subducted_acc_sr);
+        true
     }
 
     /// The plate step, on the plate clock (`schedule.toml` row `tectonics`): plate forces, pole

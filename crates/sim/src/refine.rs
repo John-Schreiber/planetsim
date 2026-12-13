@@ -470,6 +470,7 @@ impl World {
         let sea = p.sea_level_m;
         let old_climate = std::mem::take(&mut self.climate);
         self.climate = self.climate_grid.remap_fields(&old_climate, &remap, &p.climate, &self.space, self.fields.values(H.elevation), sea, &glaciers);
+        self.climate_tendency.remap(&remap, &self.space);
         self.sea_distance.invalidate();
 
         let floor = p.geochem.vegetation_fertility_floor;

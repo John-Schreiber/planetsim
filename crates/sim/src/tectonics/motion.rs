@@ -2,9 +2,69 @@
 
 use crate::dmath::DetMath;
 use crate::geom::{Mat3, V3, add, cross, dot, length, mat3_apply, normalize, scale, sub};
+use serde::{Deserialize, Serialize};
 use sim_space::Space;
 
 use super::{Plate, TectonicParams, Tectonics, purpose};
+
+/// Staggered per-plate accumulator for `dynamics` across a multi-tick plate cycle.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct DynamicsAccum {
+    area: Vec<f64>,
+    cont: Vec<f64>,
+    cells: Vec<usize>,
+    centroid: Vec<V3>,
+    edge: Vec<usize>,
+    trench: Vec<usize>,
+    jammed: Vec<usize>,
+    torque: Vec<V3>,
+    drag: Vec<Mat3>,
+    moment: Vec<Mat3>,
+}
+
+impl DynamicsAccum {
+    pub(super) fn reset(&mut self, np: usize) {
+        self.area.clear();
+        self.area.resize(np, 0.0);
+        self.cont.clear();
+        self.cont.resize(np, 0.0);
+        self.cells.clear();
+        self.cells.resize(np, 0);
+        self.centroid.clear();
+        self.centroid.resize(np, [0.0; 3]);
+        self.edge.clear();
+        self.edge.resize(np, 0);
+        self.trench.clear();
+        self.trench.resize(np, 0);
+        self.jammed.clear();
+        self.jammed.resize(np, 0);
+        self.torque.clear();
+        self.torque.resize(np, [0.0; 3]);
+        self.drag.clear();
+        self.drag.resize(np, [[0.0; 3]; 3]);
+        self.moment.clear();
+        self.moment.resize(np, [[0.0; 3]; 3]);
+    }
+
+    pub(super) fn plates_len(&self) -> usize {
+        self.area.len()
+    }
+
+    pub(super) fn ensure_plates(&mut self, np: usize) {
+        if self.area.len() < np {
+            self.area.resize(np, 0.0);
+            self.cont.resize(np, 0.0);
+            self.cells.resize(np, 0);
+            self.centroid.resize(np, [0.0; 3]);
+            self.edge.resize(np, 0);
+            self.trench.resize(np, 0);
+            self.jammed.resize(np, 0);
+            self.torque.resize(np, [0.0; 3]);
+            self.drag.resize(np, [[0.0; 3]; 3]);
+            self.moment.resize(np, [[0.0; 3]; 3]);
+        }
+    }
+}
 
 /// Rotation matrix about unit axis `k` by `theta` (Rodrigues).
 pub(super) fn rotation(k: V3, theta: f64) -> Mat3 {
@@ -57,48 +117,33 @@ fn solve3(m: &Mat3, b: V3) -> V3 {
 impl Tectonics {
     /// Plate forces (slab pull, keel drag), pole wander, and rifting.
     pub(super) fn dynamics(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, dt_myr: f64) {
-        let n = space.len();
-        let np = self.plates.len();
-        let total: f64 = space.areas().iter().sum();
-        let (mut area, mut cont, mut cells) = (vec![0.0; np], vec![0.0; np], vec![0usize; np]);
-        let mut centroid = vec![[0.0; 3]; np];
-        for i in 0..n {
-            let k = self.plate[i] as usize;
-            area[k] += space.area(i);
-            cells[k] += 1;
-            if self.continental[i] {
-                cont[k] += space.area(i);
-            }
-            centroid[k] = add(centroid[k], scale(space.sample_pos(i), space.area(i)));
-        }
+        self.dyn_accum.reset(self.plates.len());
+        self.accumulate_dynamics(space, p, radius_m, 0..space.len());
+        self.finish_dynamics(space, p, radius_m, dt_myr);
+    }
 
-        // Plate edges, measured geometrically (independent of how far plates
-        // moved this step, which would make slow plates feel no pull and stall
-        // further): a trench is an edge where this plate's ocean floor
-        // converges on more buoyant crust; a collision is converging continent
-        // against continent. Each edge pair also pushes or pulls the plate
-        // (port plan §4.1; Forsyth & Uyeda 1975): slab pull toward the
-        // trench, trench suction on the overriding plate, ridge push away
-        // from a ridge, collision resistance away from the other continent.
-        // Their torque, against basal drag (heavier under continental
-        // keels), sets where the plate's Euler pole is.
-        let (mut edge, mut trench, mut jammed) = (vec![0usize; np], vec![0usize; np], vec![0usize; np]);
-        let mut torque = vec![[0.0; 3]; np];
-        let mut drag = vec![[[0.0; 3]; 3]; np];
-        // Σ a·(I − x xᵀ) per plate: dirᵀ·moment·dir / area is the mean
-        // squared lever arm of the plate about an axis `dir`.
-        let mut moment = vec![[[0.0; 3]; 3]; np];
-        for i in 0..n {
+    /// Accumulate plate area, centroid, drag, moment, and boundary torque over
+    /// `chunk` of crust-grid nodes into `self.dyn_accum` (staggered over the
+    /// plate cycle).
+    pub(super) fn accumulate_dynamics(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, chunk: std::ops::Range<usize>) {
+        self.dyn_accum.ensure_plates(self.plates.len());
+        let acc = &mut self.dyn_accum;
+        for i in chunk {
             let k = self.plate[i] as usize;
-            let x = space.sample_pos(i);
-            let c = space.area(i) * if self.continental[i] { 1.0 + p.keel_drag_ratio } else { 1.0 };
-            // Drag of a rigid rotation ω at x is c·(I − x xᵀ)·ω.
             let a = space.area(i);
+            let x = space.sample_pos(i);
+            acc.area[k] += a;
+            acc.cells[k] += 1;
+            if self.continental[i] {
+                acc.cont[k] += a;
+            }
+            acc.centroid[k] = add(acc.centroid[k], scale(x, a));
+            let c = a * if self.continental[i] { 1.0 + p.keel_drag_ratio } else { 1.0 };
             for r in 0..3 {
                 for q in 0..3 {
                     let e = (r == q) as u8 as f64 - x[r] * x[q];
-                    drag[k][r][q] += c * e;
-                    moment[k][r][q] += a * e;
+                    acc.drag[k][r][q] += c * e;
+                    acc.moment[k][r][q] += a * e;
                 }
             }
             let vi = self.plates[k].velocity(x, radius_m);
@@ -127,15 +172,25 @@ impl Tectonics {
                     subducts = true;
                     force = add(force, scale(toward, p.slab_pull_cm_yr));
                 } else {
-                    // The neighbour dives under this plate.
                     force = add(force, scale(toward, p.trench_suction_cm_yr));
                 }
             }
-            edge[k] += on_edge as usize;
-            trench[k] += subducts as usize;
-            jammed[k] += collides as usize;
-            torque[k] = add(torque[k], cross(x, force));
+            acc.edge[k] += on_edge as usize;
+            acc.trench[k] += subducts as usize;
+            acc.jammed[k] += collides as usize;
+            acc.torque[k] = add(acc.torque[k], cross(x, force));
         }
+    }
+
+    /// Solve Euler poles, rifts, and subduction starts from `self.dyn_accum`.
+    pub(super) fn finish_dynamics(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, dt_myr: f64) {
+        let n = space.len();
+        let np = self.plates.len();
+        self.dyn_accum.ensure_plates(np);
+        let total: f64 = space.areas().iter().sum();
+        let acc = std::mem::take(&mut self.dyn_accum);
+        let (area, cont, cells, centroid, edge, trench, jammed, torque, drag, moment) =
+            (acc.area, acc.cont, acc.cells, acc.centroid, acc.edge, acc.trench, acc.jammed, acc.torque, acc.drag, acc.moment);
 
         let relax = 1.0 - (-dt_myr / p.plate_relaxation_myr.max(1e-6)).exp_d();
         let wander = p.pole_wander_deg_per_myr.to_radians() * dt_myr.sqrt();

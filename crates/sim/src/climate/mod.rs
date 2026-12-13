@@ -410,6 +410,12 @@ pub struct Climate {
     pub air_density_kg_m3: f64,
     /// Geostrophic gyre velocity [east, north], m/s (part of `current`).
     pub gyre_current: Vec<[f64; 2]>,
+    /// Per-tick tendency for `gyre_current` when gyres are spread over ticks.
+    #[serde(default)]
+    gyre_rate: Vec<[f64; 2]>,
+    /// Remaining ticks to apply `gyre_rate`.
+    #[serde(default)]
+    gyre_ease_left: u32,
     gyres: Option<GyreSolver>,
     /// Climate updates so far (for `gyre_every`).
     updates: u64,
@@ -498,6 +504,8 @@ impl Climate {
             dust_column_g_m2: 0.0,
             air_density_kg_m3: 1.2,
             gyre_current: vec![[0.0; 2]; n],
+            gyre_rate: Vec::new(),
+            gyre_ease_left: 0,
             gyres: None,
             updates: 0,
             wind_stencil: Default::default(),
@@ -552,6 +560,65 @@ impl Climate {
         self.update_vegetation(p, h, sea);
         self.dust(p, space, h, sea, radius_m, basin_depth, iterations);
         lap(6, &mut t);
+        self.timings = t;
+    }
+
+    /// First half of a spread climate cycle: radiation, terrain, winds, and
+    /// ocean SST/currents (0d plan §3.4).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_phase_a(&mut self, p: &ClimateParams, space: &Space, h: &[f64], sea: f64, radius_m: f64) {
+        let mut clock = std::time::Instant::now();
+        let mut lap = |k: usize, t: &mut [std::time::Duration; 8]| {
+            let now = std::time::Instant::now();
+            t[k] += now - clock;
+            clock = now;
+        };
+        let mut t = self.timings;
+        self.energy_balance(p, space, h, sea);
+        self.air_density_kg_m3 = p.air_density(self.global_mean_c);
+        lap(0, &mut t);
+        self.terrain(space, h, sea, radius_m);
+        lap(1, &mut t);
+        self.circulation(p, space, h, sea);
+        self.wind_stencil = upstream_stencil(space, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
+        lap(2, &mut t);
+        self.ocean(p, space, h, sea, radius_m, p.ocean_iterations.max(1));
+        lap(4, &mut t);
+        self.timings = t;
+    }
+
+    /// Moisture + dust + vegetation half (or slice) of a spread climate cycle.
+    /// Rebuilds `wind_stencil` if missing (e.g. after a snapshot load mid-cycle).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_phase_b(
+        &mut self,
+        p: &ClimateParams,
+        space: &Space,
+        h: &[f64],
+        sea: f64,
+        radius_m: f64,
+        iterations: usize,
+        basin_depth: Option<&[f64]>,
+        finish: bool,
+    ) {
+        let mut clock = std::time::Instant::now();
+        let mut lap = |k: usize, t: &mut [std::time::Duration; 8]| {
+            let now = std::time::Instant::now();
+            t[k] += now - clock;
+            clock = now;
+        };
+        let mut t = self.timings;
+        if self.wind_stencil.len() != space.len() {
+            self.wind_stencil = upstream_stencil(space, &self.east, &self.north, &self.wind, p.step_hours * 3600.0, radius_m);
+        }
+        self.moisture(p, space, h, sea, radius_m, iterations);
+        lap(5, &mut t);
+        if finish {
+            self.update_vegetation(p, h, sea);
+            self.dust(p, space, h, sea, radius_m, basin_depth, p.iterations_per_step.max(1));
+            self.updates += 1;
+            lap(6, &mut t);
+        }
         self.timings = t;
     }
 }

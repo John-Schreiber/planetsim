@@ -345,24 +345,39 @@ impl World {
         }
     }
 
-    /// The plate step (`Tectonics::dynamics_pass`) on the crust grid; the
-    /// plume swell's change of elevation goes to the leaves.
-    pub(crate) fn plate_dynamics(&mut self, dt: f64) {
+    /// Staggered plate dynamics tick on the crust grid (0d plan §3.4).
+    /// Returns `true` on the final tick of the plate cycle.
+    pub(crate) fn plate_dynamics_stagger_tick(&mut self, dt: f64, slot: u32, cadence: u32) -> bool {
         let tr = self.crust_grid.transfer(&self.space);
         let (tp, r) = (&self.params.tectonics, self.params.radius_m);
         if tr.is_identity() {
-            self.plates.dynamics_pass(&self.crust_grid.space, tp, r, dt, self.fields.values_mut(H.elevation));
+            let finished = self.plates.dynamics_stagger_tick(
+                &self.crust_grid.space,
+                tp,
+                r,
+                dt,
+                slot,
+                cadence,
+                self.fields.values_mut(H.elevation),
+            );
             self.crust.plate.clone_from(&self.plates.plate);
             self.crust.dynamic_topo.clone_from(&self.plates.dynamic_topo);
-            return;
+            return finished;
         }
         let mut elev_inc = vec![0.0; tr.nodes()];
-        self.plates.dynamics_pass(&self.crust_grid.space, tp, r, dt, &mut elev_inc);
-        for (h, d) in self.fields.values_mut(H.elevation).iter_mut().zip(tr.prolong(&elev_inc)) {
-            *h += d;
+        let finished = self.plates.dynamics_stagger_tick(&self.crust_grid.space, tp, r, dt, slot, cadence, &mut elev_inc);
+        if elev_inc.iter().any(|&d| d != 0.0) {
+            for (h, d) in self.fields.values_mut(H.elevation).iter_mut().zip(tr.prolong(&elev_inc)) {
+                *h += d;
+            }
         }
-        self.crust.plate = tr.inject(&self.plates.plate);
-        self.crust.dynamic_topo = tr.prolong(&self.plates.dynamic_topo);
+        if finished || slot == cadence / 2 || slot == cadence.saturating_sub(2) {
+            self.crust.plate = tr.inject(&self.plates.plate);
+        }
+        if finished {
+            self.crust.dynamic_topo = tr.prolong(&self.plates.dynamic_topo);
+        }
+        finished
     }
 
     /// The leaf holding crust-grid node `n`'s sample (for the change list).
