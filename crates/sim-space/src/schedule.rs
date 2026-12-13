@@ -244,7 +244,7 @@ mod tests {
     fn the_sims_schedule_parses() {
         let layers = data_layers_in(&Roots::embedded_only(), &ScheduleConfig::file()).unwrap();
         let c = ScheduleConfig::from_layers(&layers).unwrap();
-        assert_eq!(c.spec("climate").unwrap().cadence, 1);
+        assert_eq!(c.spec("climate").unwrap().cadence, 2);
         assert_eq!(c.spec("core:rules_era").unwrap().runs, Runs::Luau);
     }
 

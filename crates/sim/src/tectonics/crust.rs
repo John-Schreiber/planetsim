@@ -132,16 +132,16 @@ impl Tectonics {
             })
             .unzip();
         if ease_ticks <= 1 {
-            for i in 0..n {
-                elevation[i] += swell[i] - self.dynamic_topo[i];
-                self.dynamic_topo[i] = swell[i];
+            for ((e, d), &s) in elevation.iter_mut().zip(self.dynamic_topo.iter_mut()).zip(&swell) {
+                *e += s - *d;
+                *d = s;
             }
             self.topo_ease_left = 0;
         } else {
             let inv = 1.0 / ease_ticks as f64;
             self.dynamic_topo_step.resize(n, 0.0);
-            for i in 0..n {
-                self.dynamic_topo_step[i] = (swell[i] - self.dynamic_topo[i]) * inv;
+            for ((step, &s), &d) in self.dynamic_topo_step.iter_mut().zip(&swell).zip(&self.dynamic_topo) {
+                *step = (s - d) * inv;
             }
             self.topo_ease_left = ease_ticks;
         }

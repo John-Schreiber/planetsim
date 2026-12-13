@@ -691,10 +691,9 @@ impl Tectonics {
         self.gather(space, p, sea, radius_m, dt_yr, elevation, surface_load, &active);
         lap(self, 4);
         if self.topo_ease_left > 0 && self.dynamic_topo_step.len() == space.len() {
-            for i in 0..space.len() {
-                let d = self.dynamic_topo_step[i];
-                self.dynamic_topo[i] += d;
-                elevation[i] += d;
+            for ((e, dt), &d) in elevation.iter_mut().zip(self.dynamic_topo.iter_mut()).zip(&self.dynamic_topo_step) {
+                *dt += d;
+                *e += d;
             }
             self.topo_ease_left -= 1;
         }

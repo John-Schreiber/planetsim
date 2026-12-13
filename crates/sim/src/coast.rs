@@ -519,12 +519,12 @@ impl Coast {
                         }
                     }
                     *kd = old.kind[best];
-                    for k in 0..COAST_TYPES {
-                        sc[k] = 0.25 * (old.scores[f][k] + old.scores[f + 1][k] + old.scores[f + 2][k] + old.scores[f + 3][k]);
+                    for (k, slot) in sc.iter_mut().enumerate() {
+                        *slot = 0.25 * (old.scores[f][k] + old.scores[f + 1][k] + old.scores[f + 2][k] + old.scores[f + 3][k]);
                     }
                     if has_tend {
-                        for k in 0..COAST_TYPES {
-                            sr[k] = 0.25
+                        for (k, slot) in sr.iter_mut().enumerate() {
+                            *slot = 0.25
                                 * (old.score_rates[f][k]
                                     + old.score_rates[f + 1][k]
                                     + old.score_rates[f + 2][k]

@@ -57,7 +57,7 @@ impl PulseConfig {
         if !(p.field_peak_ratio_max > 0.0 && p.cost_peak_ratio_max > 0.0 && p.cost_spread_max >= 1.0 && p.seam_ratio_max >= 1.0) {
             return Err("pulse sim thresholds must be positive (spread/seam >= 1)".into());
         }
-        if !(p.welch_segment_periods >= 1.0) {
+        if p.welch_segment_periods < 1.0 || !p.welch_segment_periods.is_finite() {
             return Err("welch_segment_periods must be >= 1".into());
         }
         if !(p.band_hz[0] > 0.0 && p.band_hz[1] > p.band_hz[0]) {
@@ -329,9 +329,9 @@ fn local_background(power: &[f64], k: usize) -> f64 {
     let mut flank = Vec::with_capacity(8);
     let lo = k.saturating_sub(5).max(1);
     let hi = (k + 5).min(max_k);
-    for j in lo..=hi {
+    for (j, &p) in power.iter().enumerate().take(hi + 1).skip(lo) {
         if j.abs_diff(k) >= 2 {
-            flank.push(power[j]);
+            flank.push(p);
         }
     }
     if flank.is_empty() {
@@ -593,8 +593,8 @@ mod tests {
         assert!((seam_ratio(&space, &smooth, &chunks) - 1.0).abs() < 1e-12);
         // Step discontinuity at chunk boundary -> seam ratio >> 1.5.
         let mut stepped = vec![0.0; n];
-        for i in 0..n {
-            stepped[i] = if i < n / 2 { 1.0 } else { 0.0 } + 1e-3 * (i % 7) as f64;
+        for (i, v) in stepped.iter_mut().enumerate() {
+            *v = if i < n / 2 { 1.0 } else { 0.0 } + 1e-3 * (i % 7) as f64;
         }
         assert!(seam_ratio(&space, &stepped, &chunks) > 5.0);
     }
