@@ -776,7 +776,7 @@ pub(crate) fn setup(
     });
 
     for slot in 0..INITIAL_POOL as u32 {
-        spawn_tile_entity(&mut commands, slot, &grid_mesh, &material);
+        spawn_tile_entity(&mut commands, slot, &grid_mesh, &material, Visibility::Hidden);
     }
 
     commands.insert_resource(TileState {
@@ -799,6 +799,7 @@ fn spawn_tile_entity(
     slot: u32,
     grid_mesh: &Handle<Mesh>,
     material: &Handle<TileMaterial>,
+    visibility: Visibility,
 ) {
     commands.spawn((
         TileMesh(slot),
@@ -807,8 +808,39 @@ fn spawn_tile_entity(
         MeshTag::new(slot),
         Transform::IDENTITY,
         NoFrustumCulling,
-        Visibility::Hidden,
+        visibility,
     ));
+}
+
+/// Grow the pooled tile entities to at least `count` and sync visibility.
+///
+/// Newly spawned entities start as `Visibility::Inherited` because
+/// `commands.spawn` is deferred until after `update_tiles` runs: they are not
+/// yet in `tile_entities` during the loop below, so spawning them hidden would
+/// leave slots `old_pool_size..count` undrawn on this frame and indefinitely
+/// while the camera stays still.
+fn sync_tile_pool(
+    commands: &mut Commands,
+    state: &mut TileState,
+    count: u32,
+    changed: bool,
+    tile_entities: &mut Query<(&TileMesh, &mut Visibility), Without<LegacyGlobeMesh>>,
+) {
+    while state.pool_size < count {
+        let slot = state.pool_size;
+        spawn_tile_entity(commands, slot, &state.grid_mesh, &state.material, Visibility::Inherited);
+        state.pool_size += 1;
+    }
+
+    if count != state.last_active || changed {
+        for (tile, mut vis) in tile_entities.iter_mut() {
+            let want = if tile.0 < count { Visibility::Inherited } else { Visibility::Hidden };
+            if *vis != want {
+                *vis = want;
+            }
+        }
+        state.last_active = count;
+    }
 }
 
 /// Select CDLOD tiles for the current camera, upload the tile storage buffer,
@@ -896,13 +928,6 @@ pub(crate) fn update_tiles(
     let count = scratch.len() as u32;
     crate::dev::bench::record_tiles(count, elapsed);
 
-    // Grow the entity pool if this view needs more tiles than currently spawned.
-    while state.pool_size < count {
-        let slot = state.pool_size;
-        spawn_tile_entity(&mut commands, slot, &state.grid_mesh, &state.material);
-        state.pool_size += 1;
-    }
-
     // Update GPU tile buffer only when the selected tile list changed.
     let changed = state.last_gpu.len() != scratch.len()
         || state
@@ -925,16 +950,7 @@ pub(crate) fn update_tiles(
     }
     state.scratch = scratch;
 
-    // Toggle visibility only for entities whose active status changed.
-    if count != state.last_active || changed {
-        for (tile, mut vis) in &mut tile_entities {
-            let want = if tile.0 < count { Visibility::Inherited } else { Visibility::Hidden };
-            if *vis != want {
-                *vis = want;
-            }
-        }
-        state.last_active = count;
-    }
+    sync_tile_pool(&mut commands, &mut state, count, changed, &mut tile_entities);
 }
 
 #[cfg(test)]
@@ -1300,5 +1316,103 @@ mod tests {
             assert!(m + 1e-6 >= prev, "morph must be monotonically non-decreasing");
             prev = m;
         }
+    }
+
+    /// Regression test for the wall-glitch bug: jumping from a low-tile view
+    /// (e.g. `globe` at 138 tiles) to a stationary high-tile view exceeding
+    /// `INITIAL_POOL` (e.g. `land-lowest` at 553 tiles) previously spawned the
+    /// extra pool entities with `Visibility::Hidden` via deferred `Commands`,
+    /// leaving slots `INITIAL_POOL..count` invisible for the entire still view.
+    #[test]
+    fn pool_growth_makes_new_tiles_visible_immediately() {
+        #[derive(Resource, Default)]
+        struct StepInput {
+            count: u32,
+            changed: bool,
+        }
+
+        fn drive(
+            mut commands: Commands,
+            input: Res<StepInput>,
+            mut state: ResMut<TileState>,
+            mut tiles: Query<(&TileMesh, &mut Visibility), Without<LegacyGlobeMesh>>,
+        ) {
+            sync_tile_pool(&mut commands, &mut state, input.count, input.changed, &mut tiles);
+        }
+
+        let mut world = World::new();
+        let grid_mesh = Handle::<Mesh>::default();
+        let material = Handle::<TileMaterial>::default();
+        for slot in 0..INITIAL_POOL as u32 {
+            world.spawn((
+                TileMesh(slot),
+                Mesh3d(grid_mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                MeshTag::new(slot),
+                Transform::IDENTITY,
+                NoFrustumCulling,
+                Visibility::Hidden,
+            ));
+        }
+        world.insert_resource(TileState {
+            grid_mesh,
+            material,
+            cell_lookup: Handle::default(),
+            tile_buffer: Handle::default(),
+            dummy_relief: Handle::default(),
+            dummy_ground: Handle::default(),
+            pool_size: INITIAL_POOL as u32,
+            last_active: 0,
+            scratch: Vec::new(),
+            last_gpu: Vec::new(),
+            target_px_at_4k: TARGET_PX_AT_4K,
+        });
+        world.insert_resource(StepInput::default());
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(drive);
+
+        let assert_vis = |world: &mut World, expected_visible: u32, label: &str| {
+            let mut q = world.query::<(&TileMesh, &Visibility)>();
+            let mut visible = 0u32;
+            let mut total = 0u32;
+            for (tile, vis) in q.iter(world) {
+                total += 1;
+                let want = if tile.0 < expected_visible { Visibility::Inherited } else { Visibility::Hidden };
+                assert_eq!(*vis, want, "{label}: slot {} visibility mismatch", tile.0);
+                if *vis == Visibility::Inherited {
+                    visible += 1;
+                }
+            }
+            assert_eq!(visible, expected_visible, "{label}: visible tile count");
+            assert!(total >= expected_visible, "{label}: total pooled entities");
+        };
+
+        // Frame 1: globe view (below INITIAL_POOL).
+        *world.resource_mut::<StepInput>() = StepInput { count: 138, changed: true };
+        schedule.run(&mut world);
+        assert_vis(&mut world, 138, "globe");
+
+        // Frame 2: jump straight to land-lowest (exceeds INITIAL_POOL).
+        *world.resource_mut::<StepInput>() = StepInput { count: 553, changed: true };
+        schedule.run(&mut world);
+        assert_eq!(world.resource::<TileState>().pool_size, 553);
+        assert_vis(&mut world, 553, "land-lowest frame 1");
+
+        // Frame 3: still camera on land-lowest (changed == false).
+        *world.resource_mut::<StepInput>() = StepInput { count: 553, changed: false };
+        schedule.run(&mut world);
+        assert_vis(&mut world, 553, "land-lowest still frame 2");
+
+        // Frame 4: jump to sea-lowest (grows pool a second time).
+        *world.resource_mut::<StepInput>() = StepInput { count: 817, changed: true };
+        schedule.run(&mut world);
+        assert_eq!(world.resource::<TileState>().pool_size, 817);
+        assert_vis(&mut world, 817, "sea-lowest");
+
+        // Frame 5: back to globe (shrinks active count, hides surplus slots).
+        *world.resource_mut::<StepInput>() = StepInput { count: 138, changed: true };
+        schedule.run(&mut world);
+        assert_vis(&mut world, 138, "return to globe");
     }
 }
