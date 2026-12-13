@@ -41,6 +41,7 @@ use sim_space::Space;
 use sim_space::particles::Particles;
 
 mod crust;
+mod lifecycle;
 mod motion;
 mod particles;
 mod setup;
@@ -71,6 +72,17 @@ pub struct TectonicParams {
     pub mantle_heat_decay_gyr: f64,
     /// Speed lost by a fully continental plate (keel drag).
     pub keel_drag_cm_yr: f64,
+    /// Basal drag under continental keels relative to under ocean floor
+    /// (sets where a plate's Euler pole sits: a continent anchors its
+    /// plate, so the plate turns more about it).
+    pub keel_drag_ratio: f64,
+    /// Push away from a spreading ridge on the young ocean floor beside it,
+    /// as a speed in the same units as `slab_pull_cm_yr` (Earth: ridge push
+    /// ~2–3·10¹² N/m against slab pull ~10¹³, so about an eighth).
+    pub ridge_push_cm_yr: f64,
+    /// Pull of a trench on the overriding plate (trench suction, roll-back),
+    /// same units.
+    pub trench_suction_cm_yr: f64,
     /// Speed lost by a plate whose whole edge is in continental collision
     /// (collisions stall, as India did against Asia).
     pub collision_drag_cm_yr: f64,
@@ -78,8 +90,9 @@ pub struct TectonicParams {
     pub plate_relaxation_myr: f64,
     /// Random drift of each plate's Euler pole.
     pub pole_wander_deg_per_myr: f64,
-    /// Pull of Euler poles toward the spin axis, 0–1. Aligned poles make
-    /// plates move east–west, so convergent ranges run north–south.
+    /// Pull of Euler poles toward the spin axis, 0–1, on top of the poles
+    /// the plate forces give. 0 = poles from the forces alone (Earth's are
+    /// scattered). Kept as a knob for worlds that want east–west motion.
     pub pole_alignment: f64,
     /// When continental crust rifts, the gap gets stretched continental
     /// crust this fraction as thick, while that stays above
@@ -100,6 +113,22 @@ pub struct TectonicParams {
     /// edge with. Guards against plate soup until step 5c fuses plates
     /// properly. 0 = off.
     pub min_plate_fragment_fraction: f64,
+    /// Neighbouring plates whose relative speed along their shared edge
+    /// stays below this for `fuse_myr` fuse into one plate.
+    pub fuse_speed_cm_yr: f64,
+    pub fuse_myr: f64,
+    /// Plates welded by a continental collision (at least `weld_share` of
+    /// their shared edge is continent against continent) fuse once their
+    /// relative speed stays below `weld_speed_cm_yr` for `weld_myr`.
+    pub weld_share: f64,
+    pub weld_speed_cm_yr: f64,
+    pub weld_myr: f64,
+    /// A plate whose ocean floor is used up (less than `consumed_ocean_share`
+    /// of it oceanic) and that is no bigger than `terrane_max_fraction` of
+    /// the planet is gone: its continental remnant accretes to the plate it
+    /// converges on (complete subduction).
+    pub consumed_ocean_share: f64,
+    pub terrane_max_fraction: f64,
     /// Opening speed of a new rift (also the closing speed of ocean floor
     /// split off at an old margin).
     pub rift_speed_cm_yr: f64,
@@ -258,16 +287,26 @@ impl Default for TectonicParams {
             mantle_vigor: 1.0,
             mantle_heat_decay_gyr: 3.0,
             keel_drag_cm_yr: 3.0,
+            keel_drag_ratio: 3.0,
+            ridge_push_cm_yr: 3.0,
+            trench_suction_cm_yr: 3.0,
             collision_drag_cm_yr: 20.0,
             plate_relaxation_myr: 20.0,
             pole_wander_deg_per_myr: 1.0,
-            pole_alignment: 0.6,
+            pole_alignment: 0.0,
             rift_thinning: 0.6,
             min_continental_thickness_m: 22_000.0,
             rift_rate_per_myr: 0.01,
             rift_min_area_fraction: 0.12,
             min_plate_area_fraction: 0.001,
             min_plate_fragment_fraction: 0.01,
+            fuse_speed_cm_yr: 0.5,
+            fuse_myr: 20.0,
+            weld_share: 0.3,
+            weld_speed_cm_yr: 1.5,
+            weld_myr: 10.0,
+            consumed_ocean_share: 0.1,
+            terrane_max_fraction: 0.02,
             rift_speed_cm_yr: 3.0,
             subduction_start_age_myr: 180.0,
             subduction_start_rate_per_myr: 0.02,
@@ -332,6 +371,11 @@ pub struct Plume {
 pub struct Plate {
     /// Angular velocity vector, rad/yr (axis = Euler pole).
     pub omega: V3,
+    /// What the plate step wants `omega` to be by the next plate step; the
+    /// ticks in between ease toward it by `omega_step` each (port plan §4.5:
+    /// Δω as a tendency, so speeds change smoothly).
+    pub omega_next: V3,
+    pub omega_step: V3,
     /// Cumulative rotation from the plate's frame to now; a particle's
     /// world position is `rotation · rest`.
     pub rotation: [[f64; 3]; 3],
@@ -342,6 +386,11 @@ pub struct Plate {
 }
 
 impl Plate {
+    /// A plate turning at `omega` with no change pending.
+    pub fn new(omega: V3, rotation: [[f64; 3]; 3]) -> Self {
+        Plate { omega, omega_next: omega, omega_step: [0.0; 3], rotation, subducting: 0, colliding: 0 }
+    }
+
     /// Surface velocity at `x` (unit vector), m/yr.
     pub fn velocity(&self, x: V3, radius_m: f64) -> V3 {
         scale(cross(self.omega, x), radius_m)
@@ -450,6 +499,18 @@ pub struct Tectonics {
     pub merged: u64,
     /// Plate pieces joined to a neighbour by the plate soup guard, so far.
     pub fragments_merged: u64,
+    /// Plates fused with a neighbour (welded collisions, co-moving plates)
+    /// and plates consumed (complete subduction), so far.
+    pub plates_fused: u64,
+    pub plates_welded: u64,
+    pub plates_consumed: u64,
+    /// For each pair of touching plates (lower id first), how long they
+    /// have moved together (Myr), and whether that counts as welded.
+    pub pair_calm_myr: Vec<((u16, u16), f64)>,
+    /// Ticks left to ease `omega` toward `omega_next`, and the length of
+    /// the last tick (years), set by the plate step and the tick.
+    pub ease_left: u32,
+    pub tick_yr: f64,
     /// This tick's particle births (`true`) and deaths at leaves, with the
     /// plate: the change list's `crust_insert` / `crust_remove`. Not saved.
     #[serde(skip)]
@@ -566,6 +627,7 @@ impl Tectonics {
     ) {
         self.ensure_hood(space, radius_m);
         self.ticks += 1;
+        self.tick_yr = dt_yr;
         self.crust_events.clear();
         // Tectonic thickness gains the uplift since the last tick (the same
         // rule as `World::step_crust_airy`, without surface loads).
@@ -608,7 +670,15 @@ impl Tectonics {
         }
         self.dynamics(space, p, radius_m, dt_myr);
         self.merge_fragments(space, p);
+        self.lifecycle(space, p, radius_m, dt_myr);
         self.plumes_step(space, p, radius_m, dt_myr, elevation);
+        // Ease every plate toward its new motion over the ticks to the next
+        // plate step.
+        let ticks = if self.tick_yr > 0.0 { (dt_yr / self.tick_yr).round().max(1.0) } else { 1.0 };
+        for pl in &mut self.plates {
+            pl.omega_step = scale(crate::geom::sub(pl.omega_next, pl.omega), 1.0 / ticks);
+        }
+        self.ease_left = ticks as u32;
         self.spread_area_sr = std::mem::take(&mut self.spread_acc_sr);
         self.subducted_area_sr = std::mem::take(&mut self.subducted_acc_sr);
     }

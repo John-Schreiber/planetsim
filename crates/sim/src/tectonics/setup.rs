@@ -110,7 +110,7 @@ impl Tectonics {
         });
 
         let plates: Vec<Plate> =
-            omega.into_iter().map(|omega| Plate { omega, rotation: MAT3_IDENTITY, subducting: 0, colliding: 0 }).collect();
+            omega.into_iter().map(|omega| Plate::new(omega, MAT3_IDENTITY)).collect();
 
         let mut t = Tectonics {
             plates,
@@ -145,6 +145,12 @@ impl Tectonics {
             hidden_folded: 0,
             merged: 0,
             fragments_merged: 0,
+            plates_fused: 0,
+            plates_welded: 0,
+            plates_consumed: 0,
+            pair_calm_myr: Vec::new(),
+            ease_left: 0,
+            tick_yr: 0.0,
             crust_events: Vec::new(),
             gathered: Default::default(),
             weights: Default::default(),

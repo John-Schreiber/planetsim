@@ -335,3 +335,98 @@ fn plate_fragments_join_their_neighbour() {
 fn sub3(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
+
+#[test]
+fn co_moving_plates_fuse_without_moving_crust() {
+    let space = crate::grid::uniform(5, 4);
+    let mut elev = vec![-3000.0; space.len()];
+    let p = TectonicParams {
+        plate_count: 2,
+        rift_rate_per_myr: 0.0,
+        subduction_start_rate_per_myr: 0.0,
+        plume_initial_count: 0,
+        plume_rate_per_myr: 0.0,
+        pole_wander_deg_per_myr: 0.0,
+        fuse_myr: 4.0,
+        ..Default::default()
+    };
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
+    // The second plate turns exactly as the first.
+    t.plates[1].omega = t.plates[0].omega;
+    t.plates[1].omega_next = t.plates[0].omega;
+    let rot = t.plates.iter().map(|pl| pl.rotation).collect::<Vec<_>>();
+    let pos = t.particles.world_positions(&rot);
+    t.lifecycle(&space, &p, 6.371e6, 2.0);
+    assert_eq!(t.plates_fused, 0, "not yet: they must move together for fuse_myr");
+    t.lifecycle(&space, &p, 6.371e6, 2.0);
+    assert_eq!(t.plates_fused, 1);
+    assert_eq!(t.active_plates(), 1);
+    let pos2 = t.particles.world_positions(&t.plates.iter().map(|pl| pl.rotation).collect::<Vec<_>>());
+    for (a, b) in pos.iter().zip(&pos2) {
+        assert!(length(sub3(*a, *b)) < 1e-12, "fusing moves no crust");
+    }
+    // And the fused plate keeps going.
+    let (mut load, mut uplift) = (vec![0.0; space.len()], vec![0.0; space.len()]);
+    step(&mut t, &space, &p, 1e5, &mut elev, &mut load, &mut uplift);
+    assert_eq!(t.active_plates(), 1);
+}
+
+#[test]
+fn diverging_plates_do_not_fuse() {
+    let space = crate::grid::uniform(5, 4);
+    let elev = vec![-3000.0; space.len()];
+    let p = TectonicParams { plate_count: 2, fuse_myr: 2.0, weld_myr: 2.0, ..Default::default() };
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
+    t.plates[1].omega = scale3(t.plates[0].omega, -1.0);
+    for _ in 0..5 {
+        t.lifecycle(&space, &p, 6.371e6, 2.0);
+    }
+    assert_eq!(t.plates_fused, 0);
+    assert_eq!(t.active_plates(), 2);
+}
+
+#[test]
+fn a_consumed_plate_accretes_to_the_plate_it_meets() {
+    // Every plate counts as consumed (no ocean share needed, any size):
+    // each converging pair loses one plate per step, its crust kept.
+    let space = crate::grid::uniform(5, 4);
+    let elev: Vec<f64> = space.samples().iter().map(|q| if q[2] > 0.3 { 500.0 } else { -4000.0 }).collect();
+    let p = TectonicParams { plate_count: 6, consumed_ocean_share: 1.0, terrane_max_fraction: 1.0, ..Default::default() };
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
+    let area = |t: &Tectonics| t.particles.areas().iter().enumerate().filter(|&(q, _)| t.particles.is_alive(q)).map(|(_, a)| a).sum::<f64>();
+    let (a0, n0) = (area(&t), t.active_plates());
+    t.lifecycle(&space, &p, 6.371e6, 1.0);
+    assert!(t.plates_consumed > 0);
+    assert!(t.active_plates() < n0);
+    assert!((area(&t) - a0).abs() < 1e-12, "accretion keeps every particle");
+    // No particle is left on a plate without leaves.
+    let mut owns = vec![false; t.plates.len()];
+    for &k in &t.plate {
+        owns[k as usize] = true;
+    }
+    for q in 0..t.particles.len() {
+        if t.particles.state(q) == sim_space::particles::State::Surface {
+            assert!(owns[t.particles.plates()[q] as usize]);
+        }
+    }
+}
+
+#[test]
+fn euler_poles_come_from_the_forces_and_scatter() {
+    // With no pull toward the spin axis, the poles the plate forces give
+    // are spread over latitudes (isotropic: mean |lat| ~33°), not stacked
+    // at the spin axis as `pole_alignment` 0.6 made them.
+    let p = TectonicParams { plate_count: 10, rift_rate_per_myr: 0.0, ..Default::default() };
+    let (_, t, _, _, _, _) = run(&p, 30);
+    let lats: Vec<f64> = (0..t.plates.len())
+        .filter(|&k| t.plate.contains(&(k as u16)) && length(t.plates[k].omega) > 0.0)
+        .map(|k| normalize(t.plates[k].omega)[2].abs().clamp(0.0, 1.0).asin().to_degrees())
+        .collect();
+    let mean = lats.iter().sum::<f64>() / lats.len() as f64;
+    assert!(mean < 60.0, "poles stack at the spin axis: {lats:?}");
+    assert!(lats.iter().any(|&l| l < 45.0), "no pole away from the spin axis: {lats:?}");
+}
+
+fn scale3(a: V3, s: f64) -> V3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}

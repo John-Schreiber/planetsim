@@ -287,9 +287,9 @@ field = "tectonics.pole_alignment"
 units = ""
 min = 0.0
 max = 1.0
-default = 0.6
+default = 0.0
 category = "Interior"
-doc = "Pull of Euler poles toward the spin axis (N–S ranges)."
+doc = "Extra pull of Euler poles toward the spin axis, on top of the poles the plate forces give. 0 = poles from the forces alone (Earth's are scattered)."
 
 [[knob]]
 key = "interior.rift_thinning"
@@ -731,3 +731,102 @@ default = 500.0
 category = "Interior"
 doc = "Oceanic crust above this becomes continental."
 
+[[knob]]
+key = "interior.keel_drag_ratio"
+field = "tectonics.keel_drag_ratio"
+units = ""
+min = 0.0
+max = 20.0
+default = 3.0
+category = "Interior"
+doc = "Basal drag under continental keels relative to under ocean floor: a continent anchors its plate's Euler pole."
+
+[[knob]]
+key = "interior.ridge_push"
+field = "tectonics.ridge_push_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+default = 3.0
+category = "Interior"
+doc = "Push away from a spreading ridge, in the units of slab pull (Earth: about an eighth of it)."
+
+[[knob]]
+key = "interior.trench_suction"
+field = "tectonics.trench_suction_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 50.0
+default = 3.0
+category = "Interior"
+doc = "Pull of a trench on the overriding plate (roll-back), in the units of slab pull."
+
+[[knob]]
+key = "interior.fuse_speed"
+field = "tectonics.fuse_speed_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 10.0
+default = 0.5
+category = "Interior"
+doc = "Touching plates moving within this of each other along their shared edge for interior.fuse_time fuse into one. 0 = off."
+
+[[knob]]
+key = "interior.fuse_time"
+field = "tectonics.fuse_myr"
+units = "Myr"
+min = 0.0
+max = 1000.0
+default = 20.0
+category = "Interior"
+doc = "How long plates must move together before they fuse."
+
+[[knob]]
+key = "interior.weld_share"
+field = "tectonics.weld_share"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.3
+category = "Interior"
+doc = "Share of a shared edge that is continent against continent for two plates to count as welded by a collision."
+
+[[knob]]
+key = "interior.weld_speed"
+field = "tectonics.weld_speed_cm_yr"
+units = "cm/yr"
+min = 0.0
+max = 10.0
+default = 1.5
+category = "Interior"
+doc = "Welded plates whose relative speed stays below this for interior.weld_time fuse. 0 = off."
+
+[[knob]]
+key = "interior.weld_time"
+field = "tectonics.weld_myr"
+units = "Myr"
+min = 0.0
+max = 1000.0
+default = 10.0
+category = "Interior"
+doc = "How long a collision must stay nearly closed before the plates fuse."
+
+[[knob]]
+key = "interior.consumed_ocean_share"
+field = "tectonics.consumed_ocean_share"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.1
+category = "Interior"
+doc = "A small plate with less than this share of ocean floor left is consumed: its remnant accretes to the plate it converges on."
+
+[[knob]]
+key = "interior.terrane_max"
+field = "tectonics.terrane_max_fraction"
+units = ""
+min = 0.0
+max = 0.5
+default = 0.02
+category = "Interior"
+doc = "Largest plate, as a fraction of the planet, that is consumed when its ocean floor is used up. 0 = off."

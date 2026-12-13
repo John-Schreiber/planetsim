@@ -1,7 +1,7 @@
 //! Plate dynamics (slab pull, drag, pole wander) and rifting.
 
 use crate::dmath::DetMath;
-use crate::geom::{Mat3, V3, add, cross, dot, length, normalize, scale, sub};
+use crate::geom::{Mat3, V3, add, cross, dot, length, mat3_apply, normalize, scale, sub};
 use sim_space::Space;
 
 use super::{Plate, TectonicParams, Tectonics, purpose};
@@ -26,6 +26,34 @@ pub(super) fn align_pole(pole: V3, alignment: f64) -> V3 {
     if length(v) < 1e-9 { axis } else { normalize(v) }
 }
 
+/// Solve `m · x = b` for a symmetric 3×3 `m` (Cramer, with a small
+/// ridge so a plate's spin about its own centre stays bounded). Zero if
+/// singular.
+fn solve3(m: &Mat3, b: V3) -> V3 {
+    let tr = m[0][0] + m[1][1] + m[2][2];
+    let mut a = *m;
+    for (r, row) in a.iter_mut().enumerate() {
+        row[r] += 1e-3 * tr;
+    }
+    let det = |a: &Mat3| {
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    };
+    let d = det(&a);
+    if d.abs() < 1e-300 {
+        return [0.0; 3];
+    }
+    let mut x = [0.0; 3];
+    for (c, xc) in x.iter_mut().enumerate() {
+        let mut t = a;
+        for r in 0..3 {
+            t[r][c] = b[r];
+        }
+        *xc = det(&t) / d;
+    }
+    x
+}
+
 impl Tectonics {
     /// Plate forces (slab pull, keel drag), pole wander, and rifting.
     pub(super) fn dynamics(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, dt_myr: f64) {
@@ -48,32 +76,65 @@ impl Tectonics {
         // moved this step, which would make slow plates feel no pull and stall
         // further): a trench is an edge where this plate's ocean floor
         // converges on more buoyant crust; a collision is converging continent
-        // against continent.
+        // against continent. Each edge pair also pushes or pulls the plate
+        // (port plan §4.1; Forsyth & Uyeda 1975): slab pull toward the
+        // trench, trench suction on the overriding plate, ridge push away
+        // from a ridge, collision resistance away from the other continent.
+        // Their torque, against basal drag (heavier under continental
+        // keels), sets where the plate's Euler pole is.
         let (mut edge, mut trench, mut jammed) = (vec![0usize; np], vec![0usize; np], vec![0usize; np]);
+        let mut torque = vec![[0.0; 3]; np];
+        let mut drag = vec![[[0.0; 3]; 3]; np];
+        // Σ a·(I − x xᵀ) per plate: dirᵀ·moment·dir / area is the mean
+        // squared lever arm of the plate about an axis `dir`.
+        let mut moment = vec![[[0.0; 3]; 3]; np];
         for i in 0..n {
             let k = self.plate[i] as usize;
             let x = space.sample_pos(i);
+            let c = space.area(i) * if self.continental[i] { 1.0 + p.keel_drag_ratio } else { 1.0 };
+            // Drag of a rigid rotation ω at x is c·(I − x xᵀ)·ω.
+            let a = space.area(i);
+            for r in 0..3 {
+                for q in 0..3 {
+                    let e = (r == q) as u8 as f64 - x[r] * x[q];
+                    drag[k][r][q] += c * e;
+                    moment[k][r][q] += a * e;
+                }
+            }
             let vi = self.plates[k].velocity(x, radius_m);
             let (mut on_edge, mut subducts, mut collides) = (false, false, false);
+            let mut force = [0.0; 3];
             for j in space.adjacent(i) {
                 let kj = self.plate[j] as usize;
                 if kj == k {
                     continue;
                 }
                 on_edge = true;
-                let closing = dot(sub(vi, self.plates[kj].velocity(x, radius_m)), sub(space.sample_pos(j), x));
+                let y = space.sample_pos(j);
+                let d = sub(y, scale(x, dot(x, y)));
+                let toward = if length(d) > 1e-12 { normalize(d) } else { continue };
+                let closing = dot(sub(vi, self.plates[kj].velocity(x, radius_m)), sub(y, x));
                 if closing <= 0.0 {
+                    if !self.continental[i] {
+                        force = sub(force, scale(toward, p.ridge_push_cm_yr));
+                    }
                     continue;
                 }
                 if self.continental[i] && self.continental[j] {
                     collides = true;
+                    force = sub(force, scale(toward, p.collision_drag_cm_yr));
                 } else if !self.continental[i] && (self.continental[j] || self.age_myr[j] < self.age_myr[i]) {
                     subducts = true;
+                    force = add(force, scale(toward, p.slab_pull_cm_yr));
+                } else {
+                    // The neighbour dives under this plate.
+                    force = add(force, scale(toward, p.trench_suction_cm_yr));
                 }
             }
             edge[k] += on_edge as usize;
             trench[k] += subducts as usize;
             jammed[k] += collides as usize;
+            torque[k] = add(torque[k], cross(x, force));
         }
 
         let relax = 1.0 - (-dt_myr / p.plate_relaxation_myr.max(1e-6)).exp_d();
@@ -82,7 +143,8 @@ impl Tectonics {
             if cells[k] == 0 {
                 continue; // no leaf of its own (consumed, or all hidden)
             }
-            // Slab pull scales with the share of the plate's edge that is trench.
+            // Speed scales with the share of the plate's edge that is trench
+            // (Forsyth & Uyeda: plates with slabs move fast whatever their size).
             let pull = trench[k] as f64 / edge[k].max(1) as f64;
             let jam = jammed[k] as f64 / edge[k].max(1) as f64;
             let target_cm = (p.plate_speed_min_cm_yr + p.slab_pull_cm_yr * pull
@@ -90,13 +152,28 @@ impl Tectonics {
                 - p.collision_drag_cm_yr * jam)
                 .clamp(p.plate_speed_min_cm_yr, p.plate_speed_max_cm_yr.max(p.plate_speed_min_cm_yr));
             let target = target_cm * self.vigor / 100.0 / radius_m;
-            let w = length(self.plates[k].omega);
+            // The rotation whose drag balances the torque: its axis is the
+            // Euler pole the forces ask for.
+            let fit = solve3(&drag[k], torque[k]);
+            let now = self.plates[k].omega;
+            let w = length(now);
             let mut rng = self.keyed(purpose::WANDER, k as u64);
-            let dir = if w > 0.0 { scale(self.plates[k].omega, 1.0 / w) } else { rng.unit_vector() };
+            let dir = if length(fit) > 1e-12 {
+                normalize(fit)
+            } else if w > 0.0 {
+                scale(now, 1.0 / w)
+            } else {
+                rng.unit_vector()
+            };
             let dir = normalize(add(dir, scale(rng.unit_vector(), wander)));
-            // Alignment also acts continuously, so wander doesn't erase it.
-            let dir = align_pole(dir, p.pole_alignment * relax);
-            self.plates[k].omega = scale(dir, w + (target - w) * relax);
+            let dir = align_pole(dir, p.pole_alignment);
+            // `target` is the plate's mean surface speed: the angular speed
+            // that gives it about this pole.
+            let lever = (dot(dir, mat3_apply(&moment[k], dir)) / area[k]).max(0.0025).sqrt();
+            let want = scale(dir, target / lever);
+            // Relax the whole vector, so a pole that moves far slows the
+            // plate on the way instead of swinging it at full speed.
+            self.plates[k].omega_next = add(now, scale(sub(want, now), relax));
         }
 
         // Rifting: big plates occasionally split along a random great circle.
@@ -178,12 +255,10 @@ impl Tectonics {
         let axis = normalize(cross(co, normalize(toward)));
         let speed = p.rift_speed_cm_yr / 100.0 / radius_m;
         let new_id = self.plates.len() as u16;
-        let new_plate = Plate {
-            omega: add(self.plates[k].omega, scale(axis, speed)),
-            rotation: self.plates[k].rotation,
-            subducting: 0,
-            colliding: 0,
-        };
+        // The new plate starts with its parent's motion and eases into
+        // closing on the continent.
+        let mut new_plate = Plate::new(self.plates[k].omega, self.plates[k].rotation);
+        new_plate.omega_next = add(self.plates[k].omega_next, scale(axis, speed));
         self.split_oceanic(k, new_id);
         for i in 0..space.len() {
             if self.plate[i] as usize == k && !self.continental[i] {
@@ -209,13 +284,10 @@ impl Tectonics {
         let axis = normalize(cross(normal, centroid));
         let half = p.rift_speed_cm_yr / 100.0 / radius_m / 2.0;
         let new_id = self.plates.len() as u16;
-        let new_plate = Plate {
-            omega: sub(self.plates[k].omega, scale(axis, half)),
-            rotation: self.plates[k].rotation,
-            subducting: 0,
-            colliding: 0,
-        };
-        self.plates[k].omega = add(self.plates[k].omega, scale(axis, half));
+        // Both halves start as one and ease apart.
+        let mut new_plate = Plate::new(self.plates[k].omega, self.plates[k].rotation);
+        new_plate.omega_next = sub(self.plates[k].omega_next, scale(axis, half));
+        self.plates[k].omega_next = add(self.plates[k].omega_next, scale(axis, half));
         self.split_particles(k, new_id, normal);
         for i in 0..space.len() {
             if self.plate[i] as usize == k && dot(space.sample_pos(i), normal) > 0.0 {

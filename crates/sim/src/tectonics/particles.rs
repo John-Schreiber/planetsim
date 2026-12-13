@@ -307,6 +307,23 @@ impl NodeCache {
         (a != NO_PLATE).then(|| (a, Buoy { continental: self.win_cont[i], age: self.win_age[i] }))
     }
 
+    /// Plate `b` became part of plate `a`: every node that saw `b` sees
+    /// `a` now, and is gathered next tick.
+    pub(super) fn replace_plate(&mut self, b: u16, a: u16) {
+        for (r, m) in self.reach.iter_mut().zip(&mut self.multi) {
+            if let Some(pos) = r.iter().position(|&s| s == b) {
+                *m = true;
+                r[pos] = if r.contains(&a) { NO_PLATE } else { a };
+                r.sort_unstable();
+            }
+        }
+        for w in &mut self.win_plate {
+            if *w == b {
+                *w = a;
+            }
+        }
+    }
+
     /// Plate `k` split and `new_id` took part of it: every node that saw
     /// `k` may see `new_id` now, and is gathered next tick.
     pub(super) fn add_plate(&mut self, k: u16, new_id: u16) {
@@ -706,7 +723,12 @@ impl Tectonics {
     /// crust.
     pub(super) fn advance(&mut self, dt_yr: f64) {
         let renorm = self.ticks.is_multiple_of(ORTHONORMALISE_EVERY);
+        let ease = self.ease_left > 0;
+        self.ease_left = self.ease_left.saturating_sub(1);
         for pl in &mut self.plates {
+            if ease {
+                pl.omega = add(pl.omega, pl.omega_step);
+            }
             let w = length(pl.omega);
             if w > 0.0 {
                 pl.rotation = mat3_mul(&rotation(scale(pl.omega, 1.0 / w), w * dt_yr), &pl.rotation);
@@ -1608,6 +1630,43 @@ impl Tectonics {
                 return;
             }
         }
+    }
+
+    /// Plate `b` joins plate `a` (fusing, or accretion of a consumed
+    /// plate's remnant): every particle of `b`, slabs included, is
+    /// re-expressed in `a`'s frame (so nothing moves), `b`'s leaves become
+    /// `a`'s, and `a` takes the area-weighted mean of their motions
+    /// (nearly equal when they fuse, so the step is small). `b` is left
+    /// without crust.
+    pub(super) fn fuse_into(&mut self, space: &Space, b: usize, a: usize, area_a: f64, area_b: f64) {
+        self.ensure_cache(space.len());
+        let (ra, rb) = (self.plates[a].rotation, self.plates[b].rotation);
+        for q in 0..self.particles.len() {
+            if !self.particles.is_alive(q) || self.particles.plates()[q] as usize != b {
+                continue;
+            }
+            let x = mat3_apply(&rb, self.particles.rest()[q]);
+            let rest = to_rest(&ra, x);
+            self.particles.set_plate(q, a as u16);
+            self.particles.set_rest(q, rest);
+            if q < self.rest_leaf.len() {
+                self.rest_leaf[q] = space.locate(rest) as u32;
+            }
+        }
+        for k in &mut self.plate {
+            if *k as usize == b {
+                *k = a as u16;
+            }
+        }
+        self.cache.replace_plate(b as u16, a as u16);
+        let wa = area_a / (area_a + area_b).max(1e-300);
+        let mix = |x: V3, y: V3| add(scale(x, wa), scale(y, 1.0 - wa));
+        let (pa, pb) = (self.plates[a].clone(), self.plates[b].clone());
+        self.plates[a].omega = mix(pa.omega, pb.omega);
+        self.plates[a].omega_next = mix(pa.omega_next, pb.omega_next);
+        self.plates[b].omega = [0.0; 3];
+        self.plates[b].omega_next = [0.0; 3];
+        self.plates[b].omega_step = [0.0; 3];
     }
 
     /// Split plate `k` along the great circle with `normal`: its particles
