@@ -160,6 +160,7 @@ impl World {
             erosive_floor: vec![0.0; n],
             scratch: Vec::new(),
             timings: Timings::default(),
+            sea_distance: Default::default(),
             surface_change: vec![0.0; n],
             pre_incision: vec![0.0; n],
             erosion_rate: Vec::new(),

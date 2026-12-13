@@ -350,6 +350,10 @@ pub struct World {
     scratch: Vec<f64>,
     #[serde(skip)]
     pub timings: Timings,
+    /// Distances to the sea for the seasons, searched again only when the
+    /// coast moves (not saved: a function of the heights).
+    #[serde(skip)]
+    sea_distance: crate::climate::seasons::SeaDistance,
     pub(crate) surface_change: Vec<f64>,
     pre_incision: Vec<f64>,
     /// Lowering of the surface by surface processes in the last tick, m/yr
@@ -577,14 +581,8 @@ impl World {
             &glaciers,
         );
         let t_seasons = Instant::now();
-        let s = crate::climate::seasons::seasons(
-            &p.climate,
-            &self.space,
-            self.fields.values(H.elevation),
-            sea,
-            self.climate.itcz_deg,
-            p.radius_m,
-        );
+        let dist = self.sea_distance.get(&self.space, self.fields.values(H.elevation), sea);
+        let s = crate::climate::seasons::seasons_with(&p.climate, &self.space, dist, self.climate.itcz_deg, p.radius_m);
         self.climate.temperature_amplitude_k = s.amplitude_k;
         self.climate.precip_seasonality = s.precip_seasonality;
         self.climate.precip_phase = s.precip_phase;

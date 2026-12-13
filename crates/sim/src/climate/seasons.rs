@@ -101,9 +101,35 @@ pub fn sea_distance(space: &Space, h: &[f64], sea: f64) -> Vec<f64> {
     d
 }
 
+/// [`sea_distance`] kept between climate runs: it depends only on which
+/// leaves are sea, so it is searched again only when a coast moved.
+#[derive(Clone, Default, Debug)]
+pub struct SeaDistance {
+    sea_mask: Vec<bool>,
+    dist: Vec<f64>,
+}
+
+impl SeaDistance {
+    /// Distances to the sea for heights `h` against `sea`, the same as
+    /// [`sea_distance`] (bit for bit).
+    pub fn get(&mut self, space: &Space, h: &[f64], sea: f64) -> &[f64] {
+        let same = self.sea_mask.len() == h.len() && h.par_iter().zip(&self.sea_mask).all(|(&x, &m)| (x <= sea) == m);
+        if !same {
+            self.sea_mask = h.iter().map(|&x| x <= sea).collect();
+            self.dist = sea_distance(space, h, sea);
+        }
+        &self.dist
+    }
+}
+
 /// The seasons on `space`'s leaves, for surface heights `h` against sea
 /// level `sea` and the ITCZ at `itcz_deg`.
 pub fn seasons(p: &ClimateParams, space: &Space, h: &[f64], sea: f64, itcz_deg: f64, radius_m: f64) -> Seasons {
+    seasons_with(p, space, sea_distance(space, h, sea).as_slice(), itcz_deg, radius_m)
+}
+
+/// [`seasons`] with the distances to the sea given (a [`SeaDistance`]).
+pub fn seasons_with(p: &ClimateParams, space: &Space, dist: &[f64], itcz_deg: f64, radius_m: f64) -> Seasons {
     let n = space.len();
     let obliquity = p.obliquity_deg.to_radians();
     let omega = 2.0 * PI / SECONDS_PER_YEAR;
@@ -113,7 +139,6 @@ pub fn seasons(p: &ClimateParams, space: &Space, h: &[f64], sea: f64, itcz_deg: 
     };
     let (damp_land, damp_sea) = (damping(p.land_seasonal_depth_m), damping(p.ocean_mixed_layer_m));
     let reach_rad = (p.continentality_km * 1000.0 / radius_m).max(1e-12);
-    let dist = sea_distance(space, h, sea);
     let bounds = cell_boundaries(p);
     let shift = p.season_shift_per_obliquity * p.obliquity_deg;
     let mut out = Seasons { amplitude_k: vec![0.0; n], precip_seasonality: vec![0.0; n], precip_phase: vec![0.0; n] };
