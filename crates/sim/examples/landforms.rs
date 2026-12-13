@@ -30,7 +30,7 @@ fn main() {
     let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation()[c] > sea).collect();
     let defs: Vec<_> = (0..w.space.len()).map(|c| BoundaryProxy.deformation(&w, c)).collect();
     println!("level {level}, seed {seed}, {:.1} Myr; {} cells, {} land; cell {:.0} km", w.time_yr / 1e6, w.space.len(), land.len(), sim::grid::mean_spacing(&w.space) * w.params.radius_m / 1000.0);
-    let mut th: Vec<f64> = land.iter().filter(|&&c| w.plates.continental[c]).map(|&c| w.plates.tectonic_m[c] / 1000.0).collect();
+    let mut th: Vec<f64> = land.iter().filter(|&&c| w.crust.continental[c]).map(|&c| w.crust.tectonic_m[c] / 1000.0).collect();
     th.sort_by(f64::total_cmp);
     if !th.is_empty() {
         let q = |p: f64| th[((th.len() - 1) as f64 * p) as usize];
@@ -47,7 +47,7 @@ fn main() {
         .par_iter()
         .flat_map_iter(|&c| {
             // The rest cell whose crust is here now.
-            let k = w.plates.plate[c];
+            let k = w.crust.plate[c];
             let m = w.plates.plates[k as usize].rotation;
             let p = w.space.sample_pos(c);
             let rest = w.space.locate([0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2])) as u32;

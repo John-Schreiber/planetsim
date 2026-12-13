@@ -115,6 +115,7 @@ impl Tectonics {
         let mut t = Tectonics {
             plates,
             plate,
+            continental_share: continental.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect(),
             continental,
             age_myr,
             boundary: vec![Boundary::Interior; n],

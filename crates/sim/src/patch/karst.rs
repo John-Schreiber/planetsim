@@ -98,7 +98,7 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
     let mut fraction = |k: u16, rest: u32| -> f64 {
         *frac_cache.entry((k, rest)).or_insert_with(|| current_cell(world, k, rest).map_or(0.0, |c| karst_at(world, c, lith).fraction))
     };
-    let plate_at = |d: V3| world.plates.plate[space.locate(d)];
+    let plate_at = |d: V3| world.crust.plate[space.locate(d)];
     // A site counts only where its plate is the one there now.
     let keep = |k: u16, rest: u32, id: u64, p_rest: V3, out: &mut Vec<(u16, u32, u64, V3)>| {
         let now = normalize(world.plates.to_now(k as usize, p_rest));
@@ -129,7 +129,7 @@ pub fn doline_sites(world: &World, lith: &dyn Lithology, seed: u32, faults: &Fau
     let cell = crate::grid::mean_spacing(space);
     let mut plates: Vec<u16> = Vec::new();
     for &c in &space.disc(center, radius_m / r + cell) {
-        plates.push(world.plates.plate[c]);
+        plates.push(world.crust.plate[c]);
     }
     plates.sort_unstable();
     plates.dedup();

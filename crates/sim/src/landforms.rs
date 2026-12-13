@@ -121,7 +121,7 @@ pub struct BoundaryProxy;
 /// neighbour on another plate: (unit normal toward that plate, opening
 /// speed (+ apart), tangential speed, unit tangent along the boundary), m/yr.
 pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
-    let t = &world.plates;
+    let t = &world.crust;
     let space = &world.space;
     let p = space.sample_pos(c);
     let r = world.params.radius_m;
@@ -133,7 +133,7 @@ pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
         if t.plate[j] as usize == mine {
             continue;
         }
-        let v = sub(t.plates[t.plate[j] as usize].velocity(p, r), t.plates[mine].velocity(p, r));
+        let v = sub(world.plates.plates[t.plate[j] as usize].velocity(p, r), world.plates.plates[mine].velocity(p, r));
         let s = length(v);
         if best.is_none_or(|(b, bj)| s > b || (s == b && j < bj)) {
             best = Some((s, j));
@@ -142,7 +142,7 @@ pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
     let (_, j) = best?;
     let q = space.sample_pos(j);
     let n = tangent(p, sub(q, p))?;
-    let v = sub(t.plates[t.plate[j] as usize].velocity(p, r), t.plates[mine].velocity(p, r));
+    let v = sub(world.plates.plates[t.plate[j] as usize].velocity(p, r), world.plates.plates[mine].velocity(p, r));
     let vn = dot(v, n);
     let along = cross(p, n);
     let vt = dot(v, along).abs();
@@ -151,7 +151,7 @@ pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
 
 impl DeformationSource for BoundaryProxy {
     fn deformation(&self, world: &World, c: usize) -> Deformation {
-        let t = &world.plates;
+        let t = &world.crust;
         if !t.continental[c] {
             return Deformation::stable();
         }

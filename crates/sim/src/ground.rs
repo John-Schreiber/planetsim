@@ -144,7 +144,7 @@ pub fn slope(world: &World, c: usize) -> f64 {
 
 /// Bedrock at `c`: the `rocks.toml` entries by setting, with weights.
 pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(Rock, f64)> {
-    let t = &world.plates;
+    let t = &world.crust;
     match setting {
         Setting::Volcanic => vec![(Rock::TiltedBasalt, 1.0)],
         Setting::Orogen => {

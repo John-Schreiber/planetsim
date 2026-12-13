@@ -13,7 +13,7 @@
 //!    `slab_reach_km` or `slab_time_myr`; part of their crust rises as arc
 //!    magma in the crust above.
 //! 3. The plates turn; the surface particles are binned and gathered onto
-//!    the crust grid (the leaves; uniform and fixed in 0c) with a smooth
+//!    the crust grid (a fixed uniform space, `crate::crust`) with a smooth
 //!    kernel. Per node the most buoyant covering plate wins: continental
 //!    beats oceanic, young ocean floor beats old.
 //! 4. Boundaries resolve:
@@ -185,6 +185,17 @@ pub struct TectonicParams {
     /// areas, close together, merge into one (fewer, node-sized particles;
     /// crust volume conserved). 0 = never.
     pub merge_area: f64,
+    /// How far the leaves' isostasy follows the continental share of each
+    /// node (1) rather than its crust type alone (0).
+    pub continental_share_mix: f64,
+    /// Sub-grid relief in crustal thickness and surface load (a leaf's
+    /// departure from its node) fades by `min(1, v·dt / D)` per tick, `v`
+    /// the plate's speed there: the crust moves on under a planet-fixed
+    /// leaf. D in km; 0 = never fades.
+    pub detail_memory_km: f64,
+    /// Cube level of the crust grid the plates run on (`crate::crust`;
+    /// 6·4^L nodes). 0 = the world's start leaf level, fixed at creation.
+    pub crust_level: u32,
     /// Nodes away from plate boundaries are gathered every this many ticks
     /// (staggered by node); nodes near a boundary every tick.
     pub gather_every: u32,
@@ -247,6 +258,18 @@ impl TectonicParams {
         let h = self.max_ocean_depth_m;
         let t = self.oceanic_thickness_m;
         self.water_density_kg_m3 * (0.0 - h) + self.oceanic_density_kg_m3 * t + self.mantle_density_kg_m3 * (h - t)
+    }
+
+    /// [`Self::isostatic_elevation`] of a column `share` continental (the
+    /// two kinds' heights mixed; exact for a share of 0 or 1).
+    pub fn isostatic_elevation_mix(&self, thickness_m: f64, share: f64, sea: f64) -> f64 {
+        if share >= 1.0 {
+            self.isostatic_elevation(thickness_m, true, sea)
+        } else if share <= 0.0 {
+            self.isostatic_elevation(thickness_m, false, sea)
+        } else {
+            share * self.isostatic_elevation(thickness_m, true, sea) + (1.0 - share) * self.isostatic_elevation(thickness_m, false, sea)
+        }
     }
 
     /// Surface elevation of a cold column of crust floating on the mantle
@@ -329,6 +352,9 @@ impl Default for TectonicParams {
             orogen_width_km: 300.0,
             bin_radius: 1.5,
             cover_min: 0.5,
+            continental_share_mix: 1.0,
+            detail_memory_km: 100.0,
+            crust_level: 0,
             gather_every: 1,
             hidden_fold_myr: 1.0,
             merge_area: 0.6,
@@ -426,17 +452,23 @@ pub struct PlateFields {
     pub thickness_m: Option<Vec<f64>>,
 }
 
-/// Plates, their crust particles, and the crust per leaf gathered from
-/// them. The per-leaf arrays (`plate`, `continental`, `age_myr`,
-/// `thickness_m`, `tectonic_m`, `boundary`, `convergence_m_yr`,
-/// `dynamic_topo`) are what the rest of the sim reads; the world may change
-/// `thickness_m` (surface processes) and `continental`, and the next tick
-/// scatters those changes back onto the particles.
+/// Plates, their crust particles, and the crust per crust-grid node
+/// gathered from them. The per-node arrays (`plate`, `continental`,
+/// `age_myr`, `thickness_m`, `tectonic_m`, `boundary`, `convergence_m_yr`,
+/// `dynamic_topo`) reach the rest of the sim per leaf as
+/// [`crate::crust::Crust`]; the surface's changes of thickness and load come
+/// back through the transfer, and the next tick scatters them onto the
+/// particles.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Tectonics {
     pub plates: Vec<Plate>,
     pub plate: Vec<u16>,
     pub continental: Vec<bool>,
+    /// Share of the shown crust that is continental, 0–1 (`continental` is
+    /// share ≥ ½): a node on a passive margin holds both kinds. The leaves'
+    /// isostasy mixes the two by it (0c row 9), so refined coasts aren't
+    /// node-wide steps.
+    pub continental_share: Vec<f64>,
     /// Crust age in Myr (meaningful for oceanic crust).
     pub age_myr: Vec<f64>,
     pub boundary: Vec<Boundary>,

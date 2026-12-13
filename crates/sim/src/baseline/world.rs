@@ -14,7 +14,7 @@ use crate::{Params, World};
 pub fn plate_speeds(w: &World) -> Vec<f64> {
     let r = w.params.radius_m;
     (0..w.space.len())
-        .map(|i| match w.plates.plates.get(w.plates.plate[i] as usize) {
+        .map(|i| match w.plates.plates.get(w.crust.plate[i] as usize) {
             Some(p) => length(p.velocity(w.space.sample_pos(i), r)),
             None => 0.0,
         })
@@ -28,8 +28,8 @@ pub fn world_stats(w: &World, defs: &Defs) -> Stats {
         area_m2: &w.area_m2,
         elevation_m: w.elevation(),
         sea_level_m: w.params.sea_level_m,
-        continental: &w.plates.continental,
-        crust_age_myr: &w.plates.age_myr,
+        continental: &w.crust.continental,
+        crust_age_myr: &w.crust.age_myr,
         plate_speed_m_yr: &speed,
         plates_active: if w.params.tectonics.plate_count > 0 { w.plates.active_plates() } else { 0 },
         temperature_c: &w.climate.temperature_c,

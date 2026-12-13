@@ -1,10 +1,10 @@
 //! Tectonics on crust particles: scatter, slabs, motion, the gather onto
 //! the crust grid and the boundary solve (port plan §4.2–4.7).
 //!
-//! The crust grid is the world's leaf space. In 0c the tree is uniform and
-//! never refines, so plate decisions can't depend on surface state through
-//! the grid (§4.3); a separate fixed level (`interior.crust_level`) comes
-//! with 0d's refinement.
+//! The crust grid is a fixed uniform space of its own
+//! (`interior.crust_level`, `crate::crust`; 0d step D1), so refining the
+//! leaves can't make plate decisions depend on surface state through the
+//! grid (§4.3). Its nodes are what "leaf" means in this module.
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -1197,6 +1197,7 @@ impl Tectonics {
                 (Some(s), _) => {
                     self.plate[i] = s.plate;
                     self.continental[i] = s.cont >= 0.5 * s.wa;
+                    self.continental_share[i] = (s.cont / s.wa).clamp(0.0, 1.0);
                     self.age_myr[i] = s.mean(s.age);
                     self.thickness_m[i] = s.mean(s.thickness);
                     self.tectonic_m[i] = s.mean(s.tectonic);
@@ -1249,6 +1250,7 @@ impl Tectonics {
                     self.particles.attr_mut(h.load)[k] = load;
                     self.plate[i] = plate;
                     self.continental[i] = crust;
+                    self.continental_share[i] = if crust { 1.0 } else { 0.0 };
                     self.age_myr[i] = age;
                     self.thickness_m[i] = th;
                     self.tectonic_m[i] = tec;
@@ -1343,6 +1345,7 @@ impl Tectonics {
                         self.thickness_m[j] += moved;
                     }
                     self.continental[i] = false;
+                    self.continental_share[i] = 0.0;
                     self.age_myr[i] = v.across_age;
                     self.tectonic_m[i] = p.oceanic_thickness_m;
                     self.thickness_m[i] = p.oceanic_thickness_m;
@@ -1500,6 +1503,7 @@ impl Tectonics {
                 && self.tectonic_elevation(p, i) > self.datum_m + p.arc_emergence_m
             {
                 self.continental[i] = true;
+                self.continental_share[i] = 1.0;
                 self.crust_gained_arc += 1;
             }
         }

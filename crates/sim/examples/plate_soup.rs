@@ -40,7 +40,7 @@ fn report(w: &World, seed: u32, t: f64, dir: &std::path::Path) {
     let sea = w.params.sea_level_m;
     let area: f64 = (0..n).map(|i| w.space.area(i)).sum();
     let land: f64 = (0..n).filter(|&i| w.elevation()[i] > sea).map(|i| w.space.area(i)).sum::<f64>() / area;
-    let plate = &w.plates.plate;
+    let plate = &w.crust.plate;
     let mut piece = vec![u32::MAX; n];
     let mut sizes: Vec<f64> = Vec::new();
     let mut stack = Vec::new();
@@ -86,7 +86,7 @@ fn report(w: &World, seed: u32, t: f64, dir: &std::path::Path) {
     );
     let t2 = &w.plates;
     let th = w.field("core:crust_thickness").unwrap();
-    let cont: Vec<usize> = (0..n).filter(|&i| t2.continental[i]).collect();
+    let cont: Vec<usize> = (0..n).filter(|&i| w.crust.continental[i]).collect();
     let ca: f64 = cont.iter().map(|&i| w.space.area(i)).sum();
     let vol: f64 = cont.iter().map(|&i| w.space.area(i) * th[i]).sum::<f64>();
     let mut ths: Vec<f64> = cont.iter().map(|&i| th[i]).collect();
@@ -133,7 +133,7 @@ fn plate_stats(w: &World, area: f64) {
     let mut size = vec![0.0; np];
     let (mut vsum, mut asum) = (0.0, 0.0);
     for i in 0..n {
-        let k = t.plate[i] as usize;
+        let k = w.crust.plate[i] as usize;
         let a = w.space.area(i);
         size[k] += a / area;
         let v = t.plates[k].velocity(w.space.sample_pos(i), r);
@@ -205,10 +205,10 @@ fn plate_stats(w: &World, area: f64) {
         };
         let a = w.space.area(i);
         use sim::tectonics::Boundary;
-        if matches!(t.boundary[i], Boundary::Subduction | Boundary::Collision | Boundary::IslandArc) {
+        if matches!(w.crust.boundary[i], Boundary::Subduction | Boundary::Collision | Boundary::IslandArc) {
             let mut nrm = [0.0; 3];
             for j in w.space.adjacent(i) {
-                if t.plate[j] != t.plate[i] {
+                if w.crust.plate[j] != w.crust.plate[i] {
                     let y = w.space.sample_pos(j);
                     let d = tangent([y[0] - x[0], y[1] - x[1], y[2] - x[2]]);
                     nrm = [nrm[0] + d[0], nrm[1] + d[1], nrm[2] + d[2]];

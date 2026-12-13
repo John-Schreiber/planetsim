@@ -28,7 +28,7 @@ fn world() -> &'static World {
 
 /// The rest-frame cell whose crust is at current cell `c`.
 fn rest_of(w: &World, c: usize) -> (u16, u32) {
-    let k = w.plates.plate[c];
+    let k = w.crust.plate[c];
     let m = w.plates.plates[k as usize].rotation;
     let p = w.space.sample_pos(c);
     (k, w.space.locate([0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2])) as u32)
@@ -66,7 +66,7 @@ fn faults_only_where_the_regime_allows() {
         if now == Some(Regime::Stable) || now.is_none() {
             assert!(f.is_empty(), "cell {c}: stable ground has no faults");
         }
-        if !w.plates.continental[c] {
+        if !w.crust.continental[c] {
             assert_eq!(d.regime, Regime::Stable, "ocean floor is stable (no abyssal faulting yet)");
         }
         // A craton: continental, normal thickness, no boundary and no other
@@ -78,8 +78,8 @@ fn faults_only_where_the_regime_allows() {
             ring.sort_unstable();
             ring.dedup();
         }
-        let quiet = ring.iter().all(|&i| w.plates.plate[i] == w.plates.plate[c] && w.plates.boundary[i] == sim::tectonics::Boundary::Interior);
-        if w.plates.continental[c] && quiet && w.plates.tectonic_m[c] < sim::landforms::COLLAPSE_THICKNESS_M {
+        let quiet = ring.iter().all(|&i| w.crust.plate[i] == w.crust.plate[c] && w.crust.boundary[i] == sim::tectonics::Boundary::Interior);
+        if w.crust.continental[c] && quiet && w.crust.tectonic_m[c] < sim::landforms::COLLAPSE_THICKNESS_M {
             assert_eq!(d.regime, Regime::Stable, "cell {c}: a craton is stable");
             assert!(f.is_empty(), "cell {c}: cratons have no faults");
         }
@@ -133,7 +133,7 @@ fn offsets_are_plausible() {
 struct UniformRift(f64);
 impl DeformationSource for UniformRift {
     fn deformation(&self, w: &World, c: usize) -> Deformation {
-        if !w.plates.continental[c] {
+        if !w.crust.continental[c] {
             return Deformation::stable();
         }
         let rate = 5e-9;
@@ -147,13 +147,13 @@ fn heave_sums_to_the_recorded_strain() {
     let r = w.params.radius_m;
     // An interior continental cell well away from other plates.
     let c = (0..w.space.len())
-        .filter(|&c| w.plates.continental[c] && w.space.adjacent(c).all(|j| w.plates.continental[j] && w.plates.plate[j] == w.plates.plate[c]))
+        .filter(|&c| w.crust.continental[c] && w.space.adjacent(c).all(|j| w.crust.continental[j] && w.crust.plate[j] == w.crust.plate[c]))
         .max_by_key(|&c| (w.space.adjacent(c).len(), std::cmp::Reverse(c)))
         .expect("continental interior");
     let total = 0.03;
     let src = UniformRift(total);
     let set = FaultSet::gather(w, &src, 5, w.space.sample_pos(c), 30_000.0);
-    let k = w.plates.plate[c];
+    let k = w.crust.plate[c];
     let m = w.plates.plates[k as usize].rotation;
     let to_rest = |p: V3| [0, 1, 2].map(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2]);
     // Transects along the extension axis (east, in the current frame, as

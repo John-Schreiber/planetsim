@@ -69,7 +69,9 @@ fn line(t: &Tectonics, space: &sim_space::Space, myr: f64, seed: u32, ms: f64) -
 fn run(level: u32, myr: f64, seed: u32, params: Params) {
     let w = World::new(level, seed, params.clone());
     let tp = &params.tectonics;
-    let (space, mut t) = (w.space.clone(), w.plates.clone());
+    // A uniform world: the crust grid is the leaf space, so the leaf
+    // fields below are the grid's.
+    let (space, mut t) = (w.crust_grid.space.clone(), w.plates.clone());
     let (mut elevation, mut load, mut uplift) = (w.elevation().to_vec(), w.surface_load().to_vec(), w.uplift().to_vec());
     let sea = w.params.sea_level_m;
     let dt = sim::world::Params::default().step_yr;

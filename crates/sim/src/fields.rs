@@ -300,29 +300,29 @@ pub static DERIVED: LazyLock<Vec<Derived>> = LazyLock::new(|| {
         // Crust, gathered from the plates' particles every tick.
         r(
             FieldDecl::intensive::<One>("plate").about("plate", "Id of the plate whose crust wins the leaf.").present(Present::Discrete),
-            |w| o(w.plates.plate.iter().map(|&p| p as f64).collect()),
+            |w| o(w.crust.plate.iter().map(|&p| p as f64).collect()),
         ),
         r(
             FieldDecl::intensive::<One>("continental")
                 .about("continental crust", "1 where the winning crust is continental, else 0.")
                 .present(Present::Discrete),
-            |w| o(w.plates.continental.iter().map(|&c| c as u8 as f64).collect()),
+            |w| o(w.crust.continental.iter().map(|&c| c as u8 as f64).collect()),
         ),
         r(
             FieldDecl::intensive::<Myr>("crust_age").about("crust age", "Age of the crust at the leaf.").present(Present::Plate),
-            |w| b(&w.plates.age_myr),
+            |w| b(&w.crust.age_myr),
         ),
         r(
             FieldDecl::intensive::<M>("crust_thickness")
                 .about("crust thickness", "Thickness of the crust at the leaf.")
                 .present(Present::Plate),
-            |w| b(&w.plates.thickness_m),
+            |w| b(&w.crust.thickness_m),
         ),
         r(
             FieldDecl::intensive::<One>("boundary")
                 .about("plate boundary", "Boundary class at the leaf (tectonics::Boundary as a number).")
                 .present(Present::Discrete),
-            |w| o(w.plates.boundary.iter().map(|&x| x as u8 as f64).collect()),
+            |w| o(w.crust.boundary.iter().map(|&x| x as u8 as f64).collect()),
         ),
         // Coasts and life.
         r(

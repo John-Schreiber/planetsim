@@ -41,7 +41,9 @@ fn main() {
     let every = (steps / checkpoints).max(1);
     let print = |w: &World| {
         let bytes = w.snapshot_bytes().expect("snapshot");
-        println!("{:8.2} Myr  {:016x}  {} bytes", w.time_yr / 1e6, fnv1a(&bytes), bytes.len());
+        // `World::digest` too: it stays equal when only the saved shape
+        // changes (a new knob or field), which the byte hash can't.
+        println!("{:8.2} Myr  {:016x}  {} bytes  digest {:016x}", w.time_yr / 1e6, fnv1a(&bytes), bytes.len(), w.digest());
     };
     print(&world);
     for s in 1..=steps {

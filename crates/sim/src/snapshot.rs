@@ -16,7 +16,8 @@
 //! The space saves as its seed, configuration and level (a uniform tree)
 //! or leaf keys; its geometry, the climate's coarse view and stencils, the
 //! life regions' owners and the coast are rebuilt on load. Crust particles
-//! save in their plate frames with each plate's rotation. Everything else,
+//! save in their plate frames with each plate's rotation; the crust grid
+//! saves as its level, its transfer to the leaves is rebuilt. Everything else,
 //! including every RNG and solver warm start, is saved.
 //!
 //! Bump `FORMAT` whenever saved state changes shape (a field added, removed
@@ -36,7 +37,7 @@ use crate::world::World;
 use sim_core::data::{self, DataHash};
 
 pub const MAGIC: &[u8; 8] = b"PLANSNAP";
-pub const FORMAT: u32 = 34;
+pub const FORMAT: u32 = 35;
 /// Conventional file extension.
 pub const EXTENSION: &str = "psnap";
 

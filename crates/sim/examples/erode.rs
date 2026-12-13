@@ -35,8 +35,8 @@ fn report(world: &World) {
     );
     let (mut age_sum, mut ocean_n) = (0.0, 0usize);
     for i in 0..world.space.len() {
-        if !world.plates.continental[i] {
-            age_sum += world.plates.age_myr[i];
+        if !world.crust.continental[i] {
+            age_sum += world.crust.age_myr[i];
             ocean_n += 1;
         }
     }
@@ -46,7 +46,7 @@ fn report(world: &World) {
         .plates
         .iter()
         .enumerate()
-        .filter(|(k, _)| world.plates.plate.contains(&(*k as u16)))
+        .filter(|(k, _)| world.crust.plate.contains(&(*k as u16)))
         .map(|(_, p)| p)
         .map(|p| (p.omega[0].powi(2) + p.omega[1].powi(2) + p.omega[2].powi(2)).sqrt() * world.params.radius_m * 100.0)
         .collect();
@@ -82,6 +82,7 @@ fn report(world: &World) {
         "    crust cells: lost to collision {}, lost to gaps {}, gained by arcs {}, lost to erosion {}",
         t.crust_lost_collision, t.crust_lost_gap, t.crust_gained_arc, t.crust_lost_erosion
     );
+    let t = &world.crust;
     let sea = world.params.sea_level_m;
     let mut bins = [0usize; 6];
     let edges = [-6000.0, -2000.0, -1000.0, -300.0, 0.0, 1e9];
