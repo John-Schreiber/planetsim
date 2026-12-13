@@ -60,6 +60,18 @@ impl Tectonics {
     /// rides on and loses it as it rides off) and set their volcanism per
     /// leaf, which `tick` adds to the uplift.
     pub(super) fn plumes_step(&mut self, space: &Space, p: &TectonicParams, radius_m: f64, dt_myr: f64, elevation: &mut [f64]) {
+        self.plumes_step_eased(space, p, radius_m, dt_myr, 1, elevation);
+    }
+
+    pub(super) fn plumes_step_eased(
+        &mut self,
+        space: &Space,
+        p: &TectonicParams,
+        radius_m: f64,
+        dt_myr: f64,
+        ease_ticks: u32,
+        elevation: &mut [f64],
+    ) {
         let n = space.len();
         // Plumes age and drift slowly with mantle flow (Hawaii's moved south
         // while the Emperor chain formed).
@@ -119,9 +131,19 @@ impl Tectonics {
                 (s, v)
             })
             .unzip();
-        for i in 0..n {
-            elevation[i] += swell[i] - self.dynamic_topo[i];
-            self.dynamic_topo[i] = swell[i];
+        if ease_ticks <= 1 {
+            for ((e, d), &s) in elevation.iter_mut().zip(self.dynamic_topo.iter_mut()).zip(&swell) {
+                *e += s - *d;
+                *d = s;
+            }
+            self.topo_ease_left = 0;
+        } else {
+            let inv = 1.0 / ease_ticks as f64;
+            self.dynamic_topo_step.resize(n, 0.0);
+            for ((step, &s), &d) in self.dynamic_topo_step.iter_mut().zip(&swell).zip(&self.dynamic_topo) {
+                *step = (s - d) * inv;
+            }
+            self.topo_ease_left = ease_ticks;
         }
         self.volcanic_m_yr = volcanic;
     }

@@ -178,6 +178,16 @@ impl Scheduler {
         self.state[p.0 as usize].spec.cadence
     }
 
+    /// Phase offset of process `p` within its cadence cycle.
+    pub fn phase(&self, p: ProcessId) -> u32 {
+        self.state[p.0 as usize].spec.phase
+    }
+
+    /// Whether process `p` staggers across leaves.
+    pub fn stagger(&self, p: ProcessId) -> bool {
+        self.state[p.0 as usize].spec.stagger
+    }
+
     /// Change a process's cadence (forecast branches run climate and life
     /// coarser). The phase is kept modulo the new cadence; the rotation
     /// restarts on the next call.
@@ -234,7 +244,7 @@ mod tests {
     fn the_sims_schedule_parses() {
         let layers = data_layers_in(&Roots::embedded_only(), &ScheduleConfig::file()).unwrap();
         let c = ScheduleConfig::from_layers(&layers).unwrap();
-        assert_eq!(c.spec("climate").unwrap().cadence, 1);
+        assert_eq!(c.spec("climate").unwrap().cadence, 2);
         assert_eq!(c.spec("core:rules_era").unwrap().runs, Runs::Luau);
     }
 

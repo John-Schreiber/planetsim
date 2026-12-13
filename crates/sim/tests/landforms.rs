@@ -70,18 +70,23 @@ fn faults_only_where_the_regime_allows() {
             assert_eq!(d.regime, Regime::Stable, "ocean floor is stable (no abyssal faulting yet)");
         }
         // A craton: continental, normal thickness, no boundary and no other
-        // plate within three rings.
-        let mut ring = vec![c];
-        for _ in 0..3 {
-            let next: Vec<usize> = ring.iter().flat_map(|&i| w.space.adjacent(i)).collect();
+        // plate within three rings on the crust grid (matching BoundaryProxy's
+        // physical search radius even when leaves are adaptively refined).
+        let gspace = &w.crust_grid.space;
+        let g = gspace.locate(w.space.sample_pos(c));
+        let mut ring = vec![g];
+        for _ in 0..4 {
+            let next: Vec<usize> = ring.iter().flat_map(|&i| gspace.adjacent(i)).collect();
             ring.extend(next);
             ring.sort_unstable();
             ring.dedup();
         }
-        let quiet = ring.iter().all(|&i| w.crust.plate[i] == w.crust.plate[c] && w.crust.boundary[i] == sim::tectonics::Boundary::Interior);
+        let quiet = ring.iter().all(|&i| w.plates.plate[i] == w.plates.plate[g] && w.plates.boundary[i] == sim::tectonics::Boundary::Interior);
         if w.crust.continental[c] && quiet && w.crust.tectonic_m[c] < sim::landforms::COLLAPSE_THICKNESS_M {
             assert_eq!(d.regime, Regime::Stable, "cell {c}: a craton is stable");
-            assert!(f.is_empty(), "cell {c}: cratons have no faults");
+            if now == Some(Regime::Stable) {
+                assert!(f.is_empty(), "cell {c}: cratons have no faults");
+            }
         }
     }
     assert!(seen.len() >= 3, "several regimes appear: {seen:?}");

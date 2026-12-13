@@ -56,6 +56,16 @@ impl World {
         w
     }
 
+    /// A fresh adaptive planet starting at `level` (floor) and refining up to
+    /// an exact `budget` leaf count (used by equal-vs-adaptive comparisons).
+    pub fn new_with_budget(level: u32, seed: u32, params: Params, budget: usize) -> Self {
+        let space = crate::grid::uniform(level as u8, seed as u64);
+        let (space, fields) = crate::refine::refine_initial(space, seed, &params, level as u8, budget);
+        let mut w = Self::assemble(space, fields, seed, params);
+        w.set_refine_budget(Some(budget as u64));
+        w
+    }
+
     /// The generator's starting fields: noise continents with ocean floor
     /// aged by depth, and ridged mountain belts as uplift.
     pub fn noise_fields(space: &Space, seed: u32, params: &Params) -> InitialFields {
@@ -169,6 +179,7 @@ impl World {
         let mut world = World {
             flow: Flow::new(n),
             climate: ClimateFields::default(),
+            climate_tendency: Default::default(),
             climate_grid,
             plates,
             crust_grid,
@@ -227,7 +238,7 @@ impl World {
         // The regolith one tick of weathering makes from bare bedrock.
         world.surface_change.copy_from_slice(world.fields.values(h.elevation));
         world.update_regolith(world.params.step_yr);
-        world.update_fertility(all.clone(), 1);
+        world.update_fertility(all.clone(), 1, true);
         // Seed life into that climate, then let the climate see its cover.
         {
             let vent = world.vent_field();
@@ -241,7 +252,7 @@ impl World {
         world.ledger.discoveries_paid = world.life.discovered;
         world.apply_life();
         world.update_climate((spinup / 4).max(1), false);
-        world.update_fertility(all, 1);
+        world.update_fertility(all, 1, true);
         world.update_erodibility();
         world.route();
         world.update_coast();

@@ -1,0 +1,32 @@
+# Pulse-test thresholds (docs/pace-spec.md §5; docs/port-plan-0d0e.md §3.4).
+#
+# One source of truth: read by `sim::baseline::pulse::PulseConfig` (for
+# `cargo ex baseline -- pulse` and `tests/pulse.rs`) and by `app` (layer 1
+# presentation pulse check). Run settings (world age, warmup, step counts)
+# stay in `crates/sim/tests/fixtures/baseline-defs.toml [pulse]`.
+#
+# Unknown keys are an error.
+
+format = 1
+
+# ANCHOR: pulse
+[pulse]
+# Sim side (0d): per-tick change of drawn fields and the step cost.
+field_peak_ratio_max = 6.0   # Welch power at a loop period over the median bin; 0.1 had 1e3-1e5
+cost_peak_ratio_max = 6.0    # same, on the step-cost series; 0.1 had 920 at the gyre period
+cost_spread_max = 1.5        # p99 / median tick cost (the replan)
+seam_ratio_max = 1.5         # change across stagger chunk edges / within chunks
+welch_segment_periods = 4.0  # Welch segment = this × the longest loop period, 50 % overlap
+# Presentation side (0d records, layer 1 enforces): per display frame.
+band_hz = [0.1, 15.0]        # 10 s "breathing" up to 15 Hz flicker; lower is the sim side's
+frame_peak_ratio_max = 6.0   # Welch power in band_hz over the median bin
+welch_segment_s = 20.0
+run_s = 120.0                # 12 periods of the band's lowest frequency
+probe_leaves = 4096          # leaves spread in Morton order, sampled every frame
+clock_cv_max = 0.05          # shown speed's coefficient of variation at a steady pace
+frame_spread_max = 1.5       # p99 / median frame time
+pop_ratio = 3.0              # the bench's POP_RATIO: a frame's change over 3 × its running median
+pop_floor = 0.01             # the bench's POP_FLOOR (luminance)
+hitch_ratio = 2.0            # the bench's HITCH_RATIO; and over one refresh interval
+holds_max = 0                # times the clock stopped at the newest keyframe
+# ANCHOR_END: pulse

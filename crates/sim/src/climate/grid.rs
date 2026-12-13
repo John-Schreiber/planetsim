@@ -42,11 +42,234 @@ pub struct ClimateFields {
     pub itcz_deg: f64,
 }
 
+/// Per-tick tendency of [`ClimateFields`] published when climate solves on a
+/// multi-tick cadence (0d plan §3.4).
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ClimateTendency {
+    pub rate: ClimateFields,
+    pub ticks_left: u32,
+}
+
+impl ClimateTendency {
+    /// Set per-tick linear tendency `(solved - current) / cadence`.
+    pub fn set(&mut self, current: &ClimateFields, solved: &ClimateFields, cadence: u32) {
+        let inv = 1.0 / cadence.max(1) as f64;
+        let diff = |a: &[f64], b: &[f64]| -> Vec<f64> {
+            a.par_iter().zip(b.par_iter()).map(|(&s, &c)| (s - c) * inv).collect()
+        };
+        let diff2 = |a: &[[f64; 2]], b: &[[f64; 2]]| -> Vec<[f64; 2]> {
+            a.par_iter().zip(b.par_iter()).map(|(s, c)| [(s[0] - c[0]) * inv, (s[1] - c[1]) * inv]).collect()
+        };
+        self.rate = ClimateFields {
+            temperature_c: diff(&solved.temperature_c, &current.temperature_c),
+            precip_m_yr: diff(&solved.precip_m_yr, &current.precip_m_yr),
+            runoff_m_yr: diff(&solved.runoff_m_yr, &current.runoff_m_yr),
+            vegetation: diff(&solved.vegetation, &current.vegetation),
+            wind: diff2(&solved.wind, &current.wind),
+            current: diff2(&solved.current, &current.current),
+            gyre_current: diff2(&solved.gyre_current, &current.gyre_current),
+            sst_anomaly: diff(&solved.sst_anomaly, &current.sst_anomaly),
+            upwelling_k: diff(&solved.upwelling_k, &current.upwelling_k),
+            dust_source_m_yr: diff(&solved.dust_source_m_yr, &current.dust_source_m_yr),
+            dust_deposition_m_yr: diff(&solved.dust_deposition_m_yr, &current.dust_deposition_m_yr),
+            temperature_amplitude_k: diff(&solved.temperature_amplitude_k, &current.temperature_amplitude_k),
+            precip_seasonality: diff(&solved.precip_seasonality, &current.precip_seasonality),
+            precip_phase: diff(&solved.precip_phase, &current.precip_phase),
+            global_mean_c: (solved.global_mean_c - current.global_mean_c) * inv,
+            itcz_deg: (solved.itcz_deg - current.itcz_deg) * inv,
+        };
+        self.ticks_left = cadence;
+    }
+
+    /// Apply one tick of the tendency to `cur`. Returns `true` if applied.
+    pub fn apply(&mut self, cur: &mut ClimateFields) -> bool {
+        if self.ticks_left == 0 || self.rate.temperature_c.len() != cur.temperature_c.len() {
+            return false;
+        }
+        let r = &self.rate;
+        let add = |dst: &mut [f64], src: &[f64]| {
+            dst.par_iter_mut().zip(src.par_iter()).for_each(|(d, &s)| *d += s);
+        };
+        let add_nonneg = |dst: &mut [f64], src: &[f64]| {
+            dst.par_iter_mut().zip(src.par_iter()).for_each(|(d, &s)| *d = (*d + s).max(0.0));
+        };
+        let add_unit = |dst: &mut [f64], src: &[f64]| {
+            dst.par_iter_mut().zip(src.par_iter()).for_each(|(d, &s)| *d = (*d + s).clamp(0.0, 1.0));
+        };
+        let add2 = |dst: &mut [[f64; 2]], src: &[[f64; 2]]| {
+            dst.par_iter_mut().zip(src.par_iter()).for_each(|(d, s)| {
+                d[0] += s[0];
+                d[1] += s[1];
+            });
+        };
+        add(&mut cur.temperature_c, &r.temperature_c);
+        add_nonneg(&mut cur.precip_m_yr, &r.precip_m_yr);
+        add_nonneg(&mut cur.runoff_m_yr, &r.runoff_m_yr);
+        add_unit(&mut cur.vegetation, &r.vegetation);
+        add2(&mut cur.wind, &r.wind);
+        add2(&mut cur.current, &r.current);
+        add2(&mut cur.gyre_current, &r.gyre_current);
+        add(&mut cur.sst_anomaly, &r.sst_anomaly);
+        add_nonneg(&mut cur.upwelling_k, &r.upwelling_k);
+        add_nonneg(&mut cur.dust_source_m_yr, &r.dust_source_m_yr);
+        add_nonneg(&mut cur.dust_deposition_m_yr, &r.dust_deposition_m_yr);
+        if cur.temperature_amplitude_k.len() == r.temperature_amplitude_k.len() {
+            add_nonneg(&mut cur.temperature_amplitude_k, &r.temperature_amplitude_k);
+            add_unit(&mut cur.precip_seasonality, &r.precip_seasonality);
+            add_unit(&mut cur.precip_phase, &r.precip_phase);
+        }
+        cur.global_mean_c += r.global_mean_c;
+        cur.itcz_deg += r.itcz_deg;
+        self.ticks_left -= 1;
+        true
+    }
+
+    /// Remap stored tendency arrays across a refinement pass in one parallel pass.
+    pub fn remap(&mut self, remap: &sim_space::Remap, _space: &Space) {
+        if self.ticks_left == 0 || self.rate.temperature_c.is_empty() {
+            self.ticks_left = 0;
+            self.rate = ClimateFields::default();
+            return;
+        }
+        use sim_space::Origin;
+        let n = remap.origin.len();
+        let r = &self.rate;
+        let has_seasons = r.temperature_amplitude_k.len() == remap.old_keys.len();
+        let mut temperature_c = vec![0.0; n];
+        let mut precip_m_yr = vec![0.0; n];
+        let mut runoff_m_yr = vec![0.0; n];
+        let mut vegetation = vec![0.0; n];
+        let mut wind = vec![[0.0; 2]; n];
+        let mut current = vec![[0.0; 2]; n];
+        let mut gyre_current = vec![[0.0; 2]; n];
+        let mut sst_anomaly = vec![0.0; n];
+        let mut upwelling_k = vec![0.0; n];
+        let mut dust_source_m_yr = vec![0.0; n];
+        let mut dust_deposition_m_yr = vec![0.0; n];
+        let mut temperature_amplitude_k = if has_seasons { vec![0.0; n] } else { Vec::new() };
+        let mut precip_seasonality = if has_seasons { vec![0.0; n] } else { Vec::new() };
+        let mut precip_phase = if has_seasons { vec![0.0; n] } else { Vec::new() };
+        let origin = &remap.origin;
+        (
+            (
+                temperature_c.par_iter_mut(),
+                precip_m_yr.par_iter_mut(),
+                runoff_m_yr.par_iter_mut(),
+                vegetation.par_iter_mut(),
+            )
+                .into_par_iter(),
+            (wind.par_iter_mut(), current.par_iter_mut(), gyre_current.par_iter_mut()).into_par_iter(),
+            (
+                sst_anomaly.par_iter_mut(),
+                upwelling_k.par_iter_mut(),
+                dust_source_m_yr.par_iter_mut(),
+                dust_deposition_m_yr.par_iter_mut(),
+            )
+                .into_par_iter(),
+        )
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(i, ((temp, precip, runoff, veg), (w, cur, gy), (sst, upw, dsrc, ddep)))| match origin[i] {
+                Origin::Same { old: j } | Origin::Child { parent: j, .. } => {
+                    let ju = j as usize;
+                    *temp = r.temperature_c[ju];
+                    *precip = r.precip_m_yr[ju];
+                    *runoff = r.runoff_m_yr[ju];
+                    *veg = r.vegetation[ju];
+                    *w = r.wind[ju];
+                    *cur = r.current[ju];
+                    *gy = r.gyre_current[ju];
+                    *sst = r.sst_anomaly[ju];
+                    *upw = r.upwelling_k[ju];
+                    *dsrc = r.dust_source_m_yr[ju];
+                    *ddep = r.dust_deposition_m_yr[ju];
+                }
+                Origin::Merged { first } => {
+                    let f = first as usize;
+                    let avg = |v: &[f64]| 0.25 * (v[f] + v[f + 1] + v[f + 2] + v[f + 3]);
+                    let avg2 = |v: &[[f64; 2]]| {
+                        [
+                            0.25 * (v[f][0] + v[f + 1][0] + v[f + 2][0] + v[f + 3][0]),
+                            0.25 * (v[f][1] + v[f + 1][1] + v[f + 2][1] + v[f + 3][1]),
+                        ]
+                    };
+                    *temp = avg(&r.temperature_c);
+                    *precip = avg(&r.precip_m_yr);
+                    *runoff = avg(&r.runoff_m_yr);
+                    *veg = avg(&r.vegetation);
+                    *w = avg2(&r.wind);
+                    *cur = avg2(&r.current);
+                    *gy = avg2(&r.gyre_current);
+                    *sst = avg(&r.sst_anomaly);
+                    *upw = avg(&r.upwelling_k);
+                    *dsrc = avg(&r.dust_source_m_yr);
+                    *ddep = avg(&r.dust_deposition_m_yr);
+                }
+            });
+        if has_seasons {
+            (
+                temperature_amplitude_k.par_iter_mut(),
+                precip_seasonality.par_iter_mut(),
+                precip_phase.par_iter_mut(),
+            )
+                .into_par_iter()
+                .enumerate()
+                .for_each(|(i, (amp, seas, ph))| match origin[i] {
+                    Origin::Same { old: j } | Origin::Child { parent: j, .. } => {
+                        let ju = j as usize;
+                        *amp = r.temperature_amplitude_k[ju];
+                        *seas = r.precip_seasonality[ju];
+                        *ph = r.precip_phase[ju];
+                    }
+                    Origin::Merged { first } => {
+                        let f = first as usize;
+                        let avg = |v: &[f64]| 0.25 * (v[f] + v[f + 1] + v[f + 2] + v[f + 3]);
+                        *amp = avg(&r.temperature_amplitude_k);
+                        *seas = avg(&r.precip_seasonality);
+                        *ph = avg(&r.precip_phase);
+                    }
+                });
+        }
+        self.rate = ClimateFields {
+            temperature_c,
+            precip_m_yr,
+            runoff_m_yr,
+            vegetation,
+            wind,
+            current,
+            gyre_current,
+            sst_anomaly,
+            upwelling_k,
+            dust_source_m_yr,
+            dust_deposition_m_yr,
+            temperature_amplitude_k,
+            precip_seasonality,
+            precip_phase,
+            global_mean_c: r.global_mean_c,
+            itcz_deg: r.itcz_deg,
+        };
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ClimateGrid {
     /// The view's level (cube level; leaves coarser than it stay leaves).
     pub level: u8,
     pub climate: Climate,
+    /// Restricted terrain heights and basin depths cached for the duration of
+    /// a multi-tick spread climate cycle (saved for mid-cycle snapshot replay).
+    #[serde(default)]
+    cycle_h: Vec<f64>,
+    #[serde(default)]
+    cycle_basin: Vec<f64>,
+    /// Seasonal fields computed on tick 0 of a spread climate cycle (to balance
+    /// CPU cost with tick 1's prolongation) and attached on publish.
+    #[serde(default)]
+    pub(crate) cycle_amp: Vec<f64>,
+    #[serde(default)]
+    pub(crate) cycle_seas: Vec<f64>,
+    #[serde(default)]
+    pub(crate) cycle_phase: Vec<f64>,
     /// The view and the leaf ↔ node lookups: pure geometry, rebuilt on
     /// load (`restore_geometry`).
     #[serde(skip)]
@@ -126,7 +349,16 @@ impl ClimateGrid {
         let floor = fine.keys().iter().map(|k| k.level()).min().unwrap_or(0);
         let geo = GridGeometry::new(fine, level.min(floor));
         let climate = Climate::new(geo.view.space());
-        ClimateGrid { level: geo.view.level(), climate, geo: Some(Arc::new(geo)) }
+        ClimateGrid {
+            level: geo.view.level(),
+            climate,
+            cycle_h: Vec::new(),
+            cycle_basin: Vec::new(),
+            cycle_amp: Vec::new(),
+            cycle_seas: Vec::new(),
+            cycle_phase: Vec::new(),
+            geo: Some(Arc::new(geo)),
+        }
     }
 
     /// Rebuild the geometry a snapshot leaves out.
@@ -194,6 +426,67 @@ impl ClimateGrid {
         let basin_c = geo.view.restrict_max(basin_depth);
         self.climate.update(p, geo.view.space(), &h_c, sea, radius_m, iterations, gyres, Some(&basin_c));
         self.prolong_fields_with_hc(p, fine, h, &h_c, sea, glaciers)
+    }
+
+    /// Run one tick of spread gyre iterations and advance the gyre tendency on
+    /// the coarse climate space.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_gyres_spread(
+        &mut self,
+        p: &ClimateParams,
+        fine: &Space,
+        h: &[f64],
+        sea: f64,
+        radius_m: f64,
+        start_cycle: bool,
+        publish: bool,
+        cadence: u32,
+    ) {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        if self.cycle_h.len() != geo.view.len() {
+            self.cycle_h = geo.view.restrict_mean(fine, h);
+        }
+        let t0 = std::time::Instant::now();
+        self.climate.gyres_spread_tick(p, geo.view.space(), &self.cycle_h, sea, radius_m, start_cycle, publish, cadence);
+        self.climate.timings[3] += t0.elapsed();
+    }
+
+    /// First tick of a multi-tick spread climate cycle: restrict terrain, run
+    /// radiation, winds, and ocean SST/currents.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_phase_a(&mut self, p: &ClimateParams, fine: &Space, h: &[f64], basin_depth: &[f64], sea: f64, radius_m: f64) {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        self.cycle_h = geo.view.restrict_mean(fine, h);
+        self.cycle_basin = geo.view.restrict_max(basin_depth);
+        self.climate.update_phase_a(p, geo.view.space(), &self.cycle_h, sea, radius_m);
+    }
+
+    /// Moisture/vegetation/dust tick of a multi-tick spread climate cycle;
+    /// when `finish` is true, prolongs and returns the solved [`ClimateFields`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_phase_b(
+        &mut self,
+        p: &ClimateParams,
+        fine: &Space,
+        h: &[f64],
+        sea: f64,
+        radius_m: f64,
+        iterations: usize,
+        glaciers: &[f64],
+        finish: bool,
+    ) -> Option<ClimateFields> {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        if self.cycle_h.len() != geo.view.len() {
+            self.cycle_h = geo.view.restrict_mean(fine, h);
+        }
+        let basin_opt = if self.cycle_basin.len() == geo.view.len() { Some(self.cycle_basin.as_slice()) } else { None };
+        self.climate.update_phase_b(p, geo.view.space(), &self.cycle_h, sea, radius_m, iterations, basin_opt, finish);
+        if finish {
+            let h_c = self.cycle_h.clone();
+            Some(self.prolong_fields_with_hc(p, fine, h, &h_c, sea, glaciers))
+        } else {
+            None
+        }
     }
 
     /// Re-prolong the already-solved coarse climate onto `fine` (used after a

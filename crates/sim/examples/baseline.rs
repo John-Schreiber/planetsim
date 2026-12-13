@@ -61,11 +61,151 @@ fn main() {
         Some("stats") => stats(),
         Some("check") => check(&args[1..]),
         Some("perf") => perf(args.get(1).cloned().unwrap_or_else(|| "unknown".into())),
+        Some("pulse") => pulse_cmd(&args[1..]),
+        Some("compare") => compare_cmd(&args[1..]),
         Some("frame") => frame(
             args.get(1).expect("frame <label> [jsonl]"),
             args.get(2).map(PathBuf::from).unwrap_or_else(|| repo_out("out/bench.jsonl")),
         ),
-        _ => eprintln!("usage: baseline stats | perf [build-label] | frame <label> [jsonl]"),
+        _ => eprintln!("usage: baseline stats | check | perf [build-label] | pulse [level] [steps] [uniform|adaptive] | frame <label> [jsonl]"),
+    }
+}
+
+fn pulse_cmd(args: &[String]) {
+    let defs = defs();
+    let cfg = pulse::PulseConfig::load().expect("pulse.toml");
+    let level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(defs.run.level);
+    let steps: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(240);
+    let uniform = args.iter().any(|a| a == "uniform");
+    let seed: u32 = args
+        .iter()
+        .find_map(|a| a.strip_prefix("seed=").and_then(|s| s.parse().ok()))
+        .unwrap_or(1);
+    let mut w = if uniform {
+        World::new_uniform(level, seed, sim::Params::default())
+    } else {
+        World::new(level, seed, sim::Params::default())
+    };
+    let periods = pulse::loop_periods(sim::schedule::config(), (!uniform).then_some(sim::signals::config().step_every), 60);
+    eprintln!(
+        "pulse: level {level}, seed {seed}, {} ({} leaves), {} warmup + {} steps, periods {:?}",
+        if uniform { "uniform" } else { "adaptive" },
+        w.space.len(),
+        defs.pulse.warmup_steps,
+        steps,
+        periods
+    );
+    let run = world::pulse_run(&mut w, defs.run.dt_yr, defs.pulse.warmup_steps, steps);
+    let rep = pulse::evaluate(&run, &cfg, &periods);
+    println!(
+        "pulse result: {} (leaves={}, seg_len={}, periods={:?})",
+        if rep.passed() { "PASS" } else { "FAIL" },
+        w.space.len(),
+        rep.seg_len,
+        rep.periods
+    );
+    println!(
+        "  step_ms: median {:.2}  p99 {:.2}  p99/median {:.2} (max {:.2})  Welch peak {:.2} @ p{} (max {:.2})",
+        rep.step_median_ms,
+        rep.step_p99_ms,
+        rep.cost_spread,
+        cfg.cost_spread_max,
+        rep.cost_peak.1,
+        rep.cost_peak.0,
+        cfg.cost_peak_ratio_max
+    );
+    println!("  seam_ratio: {:.3} (max {:.2})", rep.mean_seam_ratio, cfg.seam_ratio_max);
+    for (name, p, r) in &rep.field_peaks {
+        println!("  field {:<16} Welch peak {:>6.2} @ p{:<2} (max {:.2})", name, r, p, cfg.field_peak_ratio_max);
+    }
+    if !rep.passed() {
+        for (c, &name) in pulse::CHANNELS.iter().enumerate() {
+            let series: Vec<f64> = run.changes.iter().map(|x| x[c]).collect();
+            let psd = pulse::welch_spectrum(&series, rep.seg_len);
+            let top = pulse::top_periods(&psd, rep.seg_len, 4);
+            eprintln!("  top {name}: {:?}", top.iter().map(|(p, r)| format!("p{p:.1}={r:.1}")).collect::<Vec<_>>());
+        }
+        for f in &rep.failures {
+            eprintln!("FAIL: {f}");
+        }
+        std::process::exit(1);
+    }
+}
+
+/// Roadmap's "equal or equally interesting cells" comparison (0d step D4):
+/// uniform level `u_level` (`6 * 4^u_level` leaves) vs adaptive starting at
+/// `u_level - 1` with the exact same leaf budget (`6 * 4^u_level` leaves).
+fn compare_cmd(args: &[String]) {
+    let defs = defs();
+    let cfg = pulse::PulseConfig::load().expect("pulse.toml");
+    let u_level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(7);
+    let steps: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(200);
+    let seed: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let target_leaves = 6usize << (2 * u_level as usize);
+
+    let run_one = |label: &str, mut w: World, adaptive: bool| {
+        let periods = pulse::loop_periods(sim::schedule::config(), adaptive.then_some(sim::signals::config().step_every), 60);
+        let init_leaves = w.space.len();
+        let run = world::pulse_run(&mut w, defs.run.dt_yr, defs.pulse.warmup_steps, steps);
+        let rep = pulse::evaluate(&run, &cfg, &periods);
+        let stats = world::world_stats(&w, &defs);
+        let mut lvls = [0usize; 14];
+        for k in w.space.keys() {
+            lvls[k.level() as usize] += 1;
+        }
+        println!("=== {label} (init={init_leaves}, end={} leaves, levels={lvls:?}) ===", w.space.len());
+        println!(
+            "  step_ms: median={:.2}  p99={:.2}  p99/median={:.2}  cost_peak={:.2}@p{}  seam={:.3}  pulse={}",
+            rep.step_median_ms,
+            rep.step_p99_ms,
+            rep.cost_spread,
+            rep.cost_peak.1,
+            rep.cost_peak.0,
+            rep.mean_seam_ratio,
+            if rep.passed() { "PASS" } else { "FAIL" }
+        );
+        for (name, p, r) in &rep.field_peaks {
+            println!("  field {:<16} peak={:.2}@p{}", name, r, p);
+        }
+        (stats, rep)
+    };
+
+    let (u_stats, _) = run_one(
+        &format!("uniform L{u_level}"),
+        World::new_uniform(u_level, seed, sim::Params::default()),
+        false,
+    );
+    let (a_stats, _) = run_one(
+        &format!("adaptive L{}-floor ({target_leaves} budget)", u_level - 1),
+        World::new_with_budget(u_level - 1, seed, sim::Params::default(), target_leaves),
+        true,
+    );
+    println!("\n=== Key statistics (uniform L{u_level} vs adaptive L{}-floor @ {target_leaves} leaves, seed {seed}, {} steps) ===", u_level - 1, defs.pulse.warmup_steps + steps);
+    for key in [
+        "hypsometry.land_fraction",
+        "hypsometry.land_p50_m",
+        "hypsometry.land_p90_m",
+        "hypsometry.high_land_share",
+        "hypsometry.ocean_depth_p50_m",
+        "climate.temp_mean_c",
+        "climate.precip_land_mean_m_yr",
+        "climate.ice_fraction",
+        "climate.glacier_fraction",
+        "rivers.count",
+        "rivers.long_count",
+        "rivers.max_length_km",
+        "basins.major_count",
+        "basins.inland_share",
+        "plates.active",
+        "plates.speed_mean_cm_yr",
+        "ocean.age_mean_myr",
+        "life.alive",
+        "life.biomass",
+        "life.land_biomass",
+    ] {
+        let uv = u_stats.get(key).copied().unwrap_or(f64::NAN);
+        let av = a_stats.get(key).copied().unwrap_or(f64::NAN);
+        println!("  {key:<32} uniform={uv:>10.4}   adaptive={av:>10.4}");
     }
 }
 
@@ -294,6 +434,7 @@ fn perf(build: String) {
 
     // Spectra: each change channel and the step time.
     let n = p.steps;
+    let periods = pulse::loop_periods(sim::schedule::config(), Some(sim::signals::config().step_every), 60);
     let mut channels: Vec<(String, Vec<f64>)> = pulse::CHANNELS
         .iter()
         .enumerate()
@@ -304,7 +445,7 @@ fn perf(build: String) {
         let power = pulse::power_spectrum(x);
         perf.insert(format!("pulse.{name}.mean"), perf_entry(&defs, fixture::mean(x), Kind::Record));
         perf.insert(format!("pulse.{name}.p99"), perf_entry(&defs, pulse::percentile(x, 0.99), Kind::Record));
-        for &period in &p.loop_periods {
+        for &period in &periods {
             perf.insert(
                 format!("pulse.{name}.peak_p{period}"),
                 perf_entry(&defs, pulse::peak_ratio(&power, n, period), Kind::Record),
@@ -318,7 +459,7 @@ fn perf(build: String) {
     }
     // The cheap/dear alternation: mean step time by step index modulo
     // each loop period.
-    for &period in &p.loop_periods {
+    for &period in &periods {
         cadence.insert(format!("step_ms_mod_{period}"), value(&by_phase(&aged.step_ms, period)));
     }
 

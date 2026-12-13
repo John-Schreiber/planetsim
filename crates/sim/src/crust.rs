@@ -21,6 +21,7 @@
 
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sim_space::{Space, Transfer};
 
@@ -90,35 +91,41 @@ impl Crust {
         let mut convergence_m_yr = vec![0.0; n];
         let mut tectonic_m = vec![0.0; n];
         let mut dynamic_topo = vec![0.0; n];
-        for (i, &o) in remap.origin.iter().enumerate() {
-            match o {
+        let origin = &remap.origin;
+        let old = &*self;
+        (
+            (plate.par_iter_mut(), continental.par_iter_mut(), continental_share.par_iter_mut(), age_myr.par_iter_mut()).into_par_iter(),
+            (boundary.par_iter_mut(), convergence_m_yr.par_iter_mut(), tectonic_m.par_iter_mut(), dynamic_topo.par_iter_mut()).into_par_iter(),
+        )
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(i, ((pl, cn, cs, ag), (bd, cv, tc, dt)))| match origin[i] {
                 Origin::Same { old: j } => {
                     let ju = j as usize;
-                    plate[i] = self.plate[ju];
-                    continental[i] = self.continental[ju];
-                    continental_share[i] = self.continental_share[ju];
-                    age_myr[i] = self.age_myr[ju];
-                    boundary[i] = self.boundary[ju];
-                    convergence_m_yr[i] = self.convergence_m_yr[ju];
-                    tectonic_m[i] = self.tectonic_m[ju];
-                    dynamic_topo[i] = self.dynamic_topo[ju];
+                    *pl = old.plate[ju];
+                    *cn = old.continental[ju];
+                    *cs = old.continental_share[ju];
+                    *ag = old.age_myr[ju];
+                    *bd = old.boundary[ju];
+                    *cv = old.convergence_m_yr[ju];
+                    *tc = old.tectonic_m[ju];
+                    *dt = old.dynamic_topo[ju];
                 }
                 Origin::Child { .. } | Origin::Merged { .. } => {
                     let node = tr.node_of(i);
                     let c = t.continental[node];
                     let b = if c { 1.0 } else { 0.0 };
                     let s = t.continental_share[node].clamp(0.0, 1.0);
-                    plate[i] = t.plate[node];
-                    continental[i] = c;
-                    continental_share[i] = if mix <= 0.0 { b } else if mix >= 1.0 { s } else { mix * s + (1.0 - mix) * b };
-                    age_myr[i] = t.age_myr[node];
-                    boundary[i] = t.boundary[node];
-                    convergence_m_yr[i] = t.convergence_m_yr[node];
-                    tectonic_m[i] = t.tectonic_m[node];
-                    dynamic_topo[i] = t.dynamic_topo[node];
+                    *pl = t.plate[node];
+                    *cn = c;
+                    *cs = if mix <= 0.0 { b } else if mix >= 1.0 { s } else { mix * s + (1.0 - mix) * b };
+                    *ag = t.age_myr[node];
+                    *bd = t.boundary[node];
+                    *cv = t.convergence_m_yr[node];
+                    *tc = t.tectonic_m[node];
+                    *dt = t.dynamic_topo[node];
                 }
-            }
-        }
+            });
         self.plate = plate;
         self.continental = continental;
         self.continental_share = continental_share;
@@ -273,13 +280,21 @@ impl World {
         }
         // Leaves to grid: what the surface changed since the last tick.
         let g = &mut self.crust_grid;
-        let d_th: Vec<f64> = self.crust.thickness_m.iter().zip(&g.synced_thickness).map(|(a, b)| a - b).collect();
         let load = self.fields.values(H.surface_load);
-        let d_load: Vec<f64> = load.iter().zip(&g.synced_load).map(|(a, b)| a - b).collect();
-        for (t, d) in self.plates.thickness_m.iter_mut().zip(tr.restrict(&d_th)) {
+        let (d_th_grid, d_load_grid) = rayon::join(
+            || {
+                let d_th: Vec<f64> = self.crust.thickness_m.par_iter().zip(g.synced_thickness.par_iter()).map(|(&a, &b)| a - b).collect();
+                tr.restrict(&d_th)
+            },
+            || {
+                let d_load: Vec<f64> = load.par_iter().zip(g.synced_load.par_iter()).map(|(&a, &b)| a - b).collect();
+                tr.restrict(&d_load)
+            },
+        );
+        for (t, d) in self.plates.thickness_m.iter_mut().zip(d_th_grid) {
             *t = (*t + d).max(0.0);
         }
-        for (l, d) in g.load_m.iter_mut().zip(tr.restrict(&d_load)) {
+        for (l, d) in g.load_m.iter_mut().zip(d_load_grid) {
             *l += d;
         }
         let (th0, load0) = (self.plates.thickness_m.clone(), g.load_m.clone());
@@ -288,20 +303,17 @@ impl World {
         // Grid to leaves.
         let d_th: Vec<f64> = self.plates.thickness_m.iter().zip(&th0).map(|(a, b)| a - b).collect();
         let d_load: Vec<f64> = g.load_m.iter().zip(&load0).map(|(a, b)| a - b).collect();
-        let (d_th, d_load, d_elev, uplift) = (tr.prolong(&d_th), tr.prolong(&d_load), tr.prolong(&elev_inc), tr.prolong(&g.uplift_m_yr));
+        let ((d_th, d_load), (d_elev, uplift)) = rayon::join(
+            || rayon::join(|| tr.prolong(&d_th), || tr.prolong(&d_load)),
+            || rayon::join(|| tr.prolong(&elev_inc), || tr.prolong(&g.uplift_m_yr)),
+        );
         let thickness = std::mem::take(&mut self.crust.thickness_m);
-        self.crust = leaves_of(&self.plates, &tr, self.params.tectonics.continental_share_mix);
+        self.crust = leaves_of_impl(&self.plates, &tr, self.params.tectonics.continental_share_mix, false);
         self.crust.thickness_m = thickness;
-        for (t, d) in self.crust.thickness_m.iter_mut().zip(&d_th) {
-            *t = (*t + d).max(0.0);
-        }
+        self.crust.thickness_m.par_iter_mut().zip(d_th.par_iter()).for_each(|(t, &d)| *t = (*t + d).max(0.0));
         let (elev, load, up) = self.fields.values_mut3(H.elevation, H.surface_load, H.uplift);
-        for (h, d) in elev.iter_mut().zip(&d_elev) {
-            *h += d;
-        }
-        for (l, d) in load.iter_mut().zip(&d_load) {
-            *l += d;
-        }
+        elev.par_iter_mut().zip(d_elev.par_iter()).for_each(|(h, &d)| *h += d);
+        load.par_iter_mut().zip(d_load.par_iter()).for_each(|(l, &d)| *l += d);
         up.copy_from_slice(&uplift);
         self.fade_detail(&tr, dt);
         let g = &mut self.crust_grid;
@@ -325,44 +337,53 @@ impl World {
         let keep: Vec<f64> = self
             .crust
             .plate
-            .iter()
+            .par_iter()
             .enumerate()
             .map(|(i, &k)| {
                 let v = plates.get(k as usize).map_or(0.0, |p| crate::geom::length(p.velocity(space.sample_pos(i), r)));
                 (v * dt / d_m).min(1.0)
             })
             .collect();
-        let fade = |leaf: &mut [f64], grid: &[f64]| {
-            let lost: Vec<f64> = tr.anomaly(leaf, grid).iter().zip(&keep).map(|(a, f)| a * f).collect();
-            for (x, l) in leaf.iter_mut().zip(tr.mean_free(&lost)) {
-                *x -= l;
-            }
-        };
-        fade(&mut self.crust.thickness_m, &self.plates.thickness_m);
-        fade(self.fields.values_mut(H.surface_load), &self.crust_grid.load_m);
+        tr.fade_anomaly(&mut self.crust.thickness_m, &self.plates.thickness_m, &keep);
+        tr.fade_anomaly(self.fields.values_mut(H.surface_load), &self.crust_grid.load_m, &keep);
         for t in &mut self.crust.thickness_m {
             *t = t.max(0.0);
         }
     }
 
-    /// The plate step (`Tectonics::dynamics_pass`) on the crust grid; the
-    /// plume swell's change of elevation goes to the leaves.
-    pub(crate) fn plate_dynamics(&mut self, dt: f64) {
+    /// Staggered plate dynamics tick on the crust grid (0d plan §3.4).
+    /// Returns `true` on the final tick of the plate cycle.
+    pub(crate) fn plate_dynamics_stagger_tick(&mut self, dt: f64, slot: u32, cadence: u32) -> bool {
         let tr = self.crust_grid.transfer(&self.space);
         let (tp, r) = (&self.params.tectonics, self.params.radius_m);
         if tr.is_identity() {
-            self.plates.dynamics_pass(&self.crust_grid.space, tp, r, dt, self.fields.values_mut(H.elevation));
+            let finished = self.plates.dynamics_stagger_tick(
+                &self.crust_grid.space,
+                tp,
+                r,
+                dt,
+                slot,
+                cadence,
+                self.fields.values_mut(H.elevation),
+            );
             self.crust.plate.clone_from(&self.plates.plate);
             self.crust.dynamic_topo.clone_from(&self.plates.dynamic_topo);
-            return;
+            return finished;
         }
         let mut elev_inc = vec![0.0; tr.nodes()];
-        self.plates.dynamics_pass(&self.crust_grid.space, tp, r, dt, &mut elev_inc);
-        for (h, d) in self.fields.values_mut(H.elevation).iter_mut().zip(tr.prolong(&elev_inc)) {
-            *h += d;
+        let finished = self.plates.dynamics_stagger_tick(&self.crust_grid.space, tp, r, dt, slot, cadence, &mut elev_inc);
+        if elev_inc.iter().any(|&d| d != 0.0) {
+            for (h, d) in self.fields.values_mut(H.elevation).iter_mut().zip(tr.prolong(&elev_inc)) {
+                *h += d;
+            }
         }
-        self.crust.plate = tr.inject(&self.plates.plate);
-        self.crust.dynamic_topo = tr.prolong(&self.plates.dynamic_topo);
+        if finished || slot == cadence / 2 || slot == cadence.saturating_sub(2) {
+            self.crust.plate = tr.inject(&self.plates.plate);
+        }
+        if finished {
+            self.crust.dynamic_topo = tr.prolong(&self.plates.dynamic_topo);
+        }
+        finished
     }
 
     /// The leaf holding crust-grid node `n`'s sample (for the change list).
@@ -388,18 +409,49 @@ fn share_of(continental: &[bool], share: &[f64], mix: f64) -> Vec<f64> {
 /// leaf's sample, smooth quantities prolonged; `thickness_m` prolonged too
 /// (callers that keep leaf relief replace it).
 pub(crate) fn leaves_of(t: &Tectonics, tr: &Transfer, mix: f64) -> Crust {
-    let continental = tr.inject(&t.continental);
-    let share = tr.prolong(&t.continental_share).into_iter().map(|s| s.clamp(0.0, 1.0)).collect::<Vec<_>>();
+    leaves_of_impl(t, tr, mix, true)
+}
+
+fn leaves_of_impl(t: &Tectonics, tr: &Transfer, mix: f64, include_thickness: bool) -> Crust {
+    let (((continental, share_raw), (plate, age_myr)), ((boundary, convergence_m_yr), (thickness_m, (tectonic_m, dynamic_topo)))) =
+        rayon::join(
+            || {
+                rayon::join(
+                    || rayon::join(|| tr.inject(&t.continental), || tr.prolong(&t.continental_share)),
+                    || rayon::join(|| tr.inject(&t.plate), || tr.inject(&t.age_myr)),
+                )
+            },
+            || {
+                rayon::join(
+                    || rayon::join(|| tr.inject(&t.boundary), || tr.inject(&t.convergence_m_yr)),
+                    || {
+                        rayon::join(
+                            || if include_thickness { tr.prolong(&t.thickness_m) } else { Vec::new() },
+                            || rayon::join(|| tr.prolong(&t.tectonic_m), || tr.prolong(&t.dynamic_topo)),
+                        )
+                    },
+                )
+            },
+        );
+    let continental_share: Vec<f64> = continental
+        .par_iter()
+        .zip(share_raw.par_iter())
+        .map(|(&c, &s)| {
+            let b = if c { 1.0 } else { 0.0 };
+            let s = s.clamp(0.0, 1.0);
+            if mix <= 0.0 { b } else if mix >= 1.0 { s } else { mix * s + (1.0 - mix) * b }
+        })
+        .collect();
     Crust {
-        plate: tr.inject(&t.plate),
-        continental_share: share_of(&continental, &share, mix),
+        plate,
+        continental_share,
         continental,
-        age_myr: tr.inject(&t.age_myr),
-        boundary: tr.inject(&t.boundary),
-        convergence_m_yr: tr.inject(&t.convergence_m_yr),
-        thickness_m: tr.prolong(&t.thickness_m),
-        tectonic_m: tr.prolong(&t.tectonic_m),
-        dynamic_topo: tr.prolong(&t.dynamic_topo),
+        age_myr,
+        boundary,
+        convergence_m_yr,
+        thickness_m,
+        tectonic_m,
+        dynamic_topo,
     }
 }
 

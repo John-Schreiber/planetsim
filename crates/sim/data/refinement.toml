@@ -33,7 +33,7 @@
 
 format = 1
 max_level = 13          # ~1.1 km on Earth: band0-spec's finest leaf (~1 km)
-budget = 130000         # D2 cost check starting budget (98,304 floor at L7; raise to 150k once prolong is parallelized)
+budget = 105000         # D4 tick-budget tuning (<= 110 ms median at L7 floor 98,304; +6.7k adaptive leaves)
 step_every = 8          # 1/8 of leaves evaluated each tick
 max_changes = 1024      # max splits + merges per tick (smooth pacing)
 

@@ -77,8 +77,16 @@ fn main() {
     let span_km: f64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(1200.0);
     let size: usize = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(512);
     let out_path = args.get(7).map_or("out/region.ppm", String::as_str);
+    let mode = args.get(8).map(String::as_str);
 
-    let mut w = World::new(level, seed, Params::default());
+    let mut w = match mode {
+        Some("uniform") => World::new_uniform(level, seed, Params::default()),
+        Some(s) if s.starts_with("budget=") => {
+            let b: usize = s.strip_prefix("budget=").unwrap().parse().expect("budget=<n>");
+            World::new_with_budget(level, seed, Params::default(), b)
+        }
+        _ => World::new(level, seed, Params::default()),
+    };
     for _ in 0..steps {
         w.tick();
     }

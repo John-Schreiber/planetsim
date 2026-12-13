@@ -287,6 +287,10 @@ pub struct Timings {
     /// Applying a planned refinement pass at the tick boundary (waiting on the
     /// background geometry builder if needed, plus remapping state).
     pub refine_apply: Duration,
+    /// Of `refine_apply`, the time spent waiting on the background builder.
+    pub refine_wait: Duration,
+    /// Planning the next refinement pass (signals and decisions).
+    pub refine_plan: Duration,
     /// Parts of `climate` (wall time, accumulated): the carbon cycle, sea
     /// level and impact dust; closed-basin depths for dust; the climate
     /// grid's update (regridding plus `Climate::update`, whose own phases
@@ -322,6 +326,8 @@ impl Timings {
             life: d(self.life, before.life),
             routing: d(self.routing, before.routing),
             refine_apply: d(self.refine_apply, before.refine_apply),
+            refine_wait: d(self.refine_wait, before.refine_wait),
+            refine_plan: d(self.refine_plan, before.refine_plan),
             climate_parts: ClimateParts {
                 carbon: d(self.climate_parts.carbon, before.climate_parts.carbon),
                 basin: d(self.climate_parts.basin, before.climate_parts.basin),
@@ -363,6 +369,9 @@ pub struct World {
     pub flow: Flow,
     /// Climate interpolated to the terrain space.
     pub climate: ClimateFields,
+    /// Per-tick tendency of `climate` when climate solves on a multi-tick cadence.
+    #[serde(default)]
+    pub(crate) climate_tendency: crate::climate::grid::ClimateTendency,
     /// The climate itself, on its own (coarser) space.
     pub climate_grid: ClimateGrid,
     /// The plates, on their own crust grid (`crate::crust`).
@@ -522,6 +531,15 @@ impl World {
 
     /// Reclassify the shoreline from the current climate, rivers and relief.
     pub fn update_coast(&mut self) {
+        let n = self.space.len();
+        self.update_coast_chunk(0..n, 1);
+    }
+
+    /// Staggered shoreline classification for `chunk` (1/`cadence` of leaves).
+    pub(crate) fn update_coast_chunk(&mut self, chunk: std::ops::Range<usize>, cadence: u32) {
+        if self.space.finest_level() > 7 && self.ice_view.is_none() {
+            self.ice_view = Some(self.space.level_view(7));
+        }
         let reef = self.life.reef_life(&self.params.evolution);
         let input = crate::coast::CoastInputs {
             space: &self.space,
@@ -536,7 +554,7 @@ impl World {
             vegetation: &self.climate.vegetation,
             reef_life: Some(&reef),
         };
-        self.coast = crate::coast::classify(&self.params.coast, &input);
+        self.coast.step_chunk(&self.params.coast, &input, chunk, cadence, self.ice_view.as_ref());
     }
 
     /// Hydrothermal activity per cell: spreading ridges and arcs.
@@ -652,13 +670,29 @@ impl World {
             &glaciers,
         );
         let t_seasons = Instant::now();
-        let dist = self.sea_distance.get(&self.space, self.fields.values(H.elevation), sea);
-        let s = crate::climate::seasons::seasons_with(&p.climate, &self.space, dist, self.climate.itcz_deg, p.radius_m);
+        let tr = self.crust_grid.transfer(&self.space);
+        let dist = if tr.is_identity() {
+            self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+        } else {
+            let h_grid = tr.restrict(self.fields.values(H.elevation));
+            let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
+            tr.inject(d_grid)
+        };
+        let s = crate::climate::seasons::seasons_with(&self.params.climate, &self.space, &dist, self.climate.itcz_deg, self.params.radius_m);
         self.climate.temperature_amplitude_k = s.amplitude_k;
         self.climate.precip_seasonality = s.precip_seasonality;
         self.climate.precip_phase = s.precip_phase;
         let t2 = Instant::now();
         let seasons = t2 - t_seasons;
+        self.refresh_water_fields();
+        (t1 - t0, t2 - t1, t2.elapsed(), seasons)
+    }
+
+    /// Recompute per-leaf `runoff`, `erosive_floor`, and `lake_evaporation`
+    /// from the current `self.climate` and `elevation`.
+    fn refresh_water_fields(&mut self) {
+        let p = &self.params;
+        let sea = p.sea_level_m;
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
         self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
         let elev = self.fields.values(H.elevation);
@@ -671,7 +705,6 @@ impl World {
             .par_iter_mut()
             .enumerate()
             .for_each(|(i, e)| *e = p.climate.lake_evaporation_m_yr(temp[i]) * area[i]);
-        (t1 - t0, t2 - t1, t2.elapsed(), seasons)
     }
 
     pub(super) fn route(&mut self) {
@@ -785,23 +818,24 @@ impl World {
     /// 6. Water is re-routed, so `flow` always matches the current surface.
     pub fn step_with(&mut self, dt: f64, opts: StepOptions) {
         self.changes.clear();
+        let t_end = self.time_yr + dt;
+        let tick = self.steps;
+
+        let mut timings = self.timings;
         // Apply any refinement pass planned at the start of the previous tick
         // (which built its geometry beside that tick), waiting if needed so
-        // timing never changes results.
-        let t_end = self.time_yr + dt;
-        self.apply_pending_refinement(t_end);
+        // timing never changes results. `Flow::remap` keeps drainage valid for
+        // erosion until `self.route()` rebuilds it at the end of the tick.
+        self.apply_pending_refinement(t_end, &mut timings);
         // Plan the next tick's refinement pass for 1/step_every of the leaves
         // and build its geometry on a dedicated thread beside *this* tick.
-        let tick = self.steps;
-        self.plan_next_refinement(tick);
-
+        self.plan_next_refinement(tick, &mut timings);
         let mut clock = Instant::now();
         let mut lap = |slot: &mut Duration| {
             let now = Instant::now();
             *slot += now - clock;
             clock = now;
         };
-        let mut timings = self.timings;
         let sea0 = self.params.sea_level_m;
         let land_before: Vec<bool> = self.elevation().iter().map(|&h| h > sea0).collect();
         let procs = crate::schedule::Procs::of(&self.schedule);
@@ -924,9 +958,12 @@ impl World {
                     self.changes.push(Change { t_yr: t_end, class: Ease::PlateRelabel, at: self.space.key(i), what: b as u32 });
                 }
             }
-            if !self.schedule.due(procs.tectonics, tick, &self.space).is_empty() {
-                let tdt = self.schedule.cadence(procs.tectonics) as f64 * dt;
-                self.plate_dynamics(tdt);
+            let tec_cadence = self.schedule.cadence(procs.tectonics);
+            let tec_phase = self.schedule.phase(procs.tectonics);
+            let tec_slot = cycle_slot(tick, tec_cadence, tec_phase);
+            let _ = self.schedule.due(procs.tectonics, tick, &self.space);
+            if self.plate_dynamics_stagger_tick(dt, tec_slot, tec_cadence) {
+                let tdt = tec_cadence as f64 * dt;
                 self.water_cycle(tdt);
             }
         }
@@ -942,40 +979,160 @@ impl World {
         lap(&mut timings.climate);
 
         self.steps += 1;
-        if !self.schedule.due(procs.climate, tick, &self.space).is_empty() {
-            let interval_yr = self.schedule.cadence(procs.climate) as f64 * dt;
+        // Global box models (carbon cycle, sea level, impact dust) run every
+        // tick so sea level and atmospheric forcing have no cadence beat.
+        {
             let t_carbon = Instant::now();
-            self.carbon_cycle(interval_yr);
+            self.carbon_cycle(dt);
             self.update_sea_level();
-            // Impact dust: a veil that hangs for its residence time, then
-            // settles. While aloft its brightening saturates (a thick veil
-            // reflects at most `DUST_VEIL_MAX_ALBEDO`, however much more dust
-            // is piled in); the interval sees that effect for the share of
-            // time the veil was up. Passed on as the steady column that
-            // would brighten the planet as much on average.
             let total_area: f64 = self.area_m2.iter().sum();
             let k = self.params.climate.dust_albedo_per_g_m2.max(1e-12);
             let impact_dust_kg_m2 = self.impact_dust_kg / total_area;
             let column_g_m2 = impact_dust_kg_m2 * 1000.0;
             let veil = DUST_VEIL_MAX_ALBEDO * (1.0 - (-k * column_g_m2 / DUST_VEIL_MAX_ALBEDO).exp_d());
-            let aloft = (self.params.impacts.dust_residence_yr / interval_yr).min(1.0);
+            let aloft = (self.params.impacts.dust_residence_yr / dt).min(1.0);
             self.climate_grid.climate.impact_dust_g_m2 = veil * aloft / k;
             self.impact_dust_kg = 0.0;
             self.life_dust_kg_m2 = self.life_dust_kg_m2.max(impact_dust_kg_m2);
-            let iterations = self.params.climate.iterations_per_step;
             timings.climate_parts.carbon += t_carbon.elapsed();
-            let gyres = !self.schedule.due(procs.gyres, tick, &self.space).is_empty();
-            let (basin, grid, water, seasons) = self.update_climate(iterations, gyres);
+        }
+
+        // Gyres: global iterative solve spread across ticks, published as a
+        // coarse-grid velocity tendency (0d plan §3.4).
+        let gyre_cadence = self.schedule.cadence(procs.gyres);
+        let gyre_phase = self.schedule.phase(procs.gyres);
+        let gyre_slot = cycle_slot(tick, gyre_cadence, gyre_phase);
+        let _ = self.schedule.due(procs.gyres, tick, &self.space);
+        {
+            let p = &self.params;
+            self.climate_grid.step_gyres_spread(
+                &p.climate,
+                &self.space,
+                self.fields.values(H.elevation),
+                p.sea_level_m,
+                p.radius_m,
+                gyre_slot == 0,
+                gyre_slot + 1 == gyre_cadence,
+                gyre_cadence,
+            );
+        }
+
+        // Climate: spread iterations over `clim_cadence` ticks and publish
+        // leaf fields as tendencies (0d plan §3.4, port plan §2.4).
+        let clim_cadence = self.schedule.cadence(procs.climate);
+        let clim_phase = self.schedule.phase(procs.climate);
+        let _ = self.schedule.due(procs.climate, tick, &self.space);
+        let climate_direct = clim_cadence <= 1;
+        if climate_direct {
+            let iterations = self.params.climate.iterations_per_step;
+            let (basin, grid, water, seasons) = self.update_climate(iterations, false);
             timings.climate_parts.basin += basin;
             timings.climate_parts.grid += grid;
             timings.climate_parts.water += water;
             timings.climate_parts.seasons += seasons;
+        } else {
+            let clim_slot = cycle_slot(tick, clim_cadence, clim_phase);
+            let t0 = Instant::now();
+            if clim_slot == 0 {
+                let sea = self.params.sea_level_m;
+                let basin: Vec<f64> = (0..self.space.len())
+                    .map(|i| if self.fields.values(H.elevation)[i] > sea { self.flow.basin_depth(i, self.fields.values(H.elevation)) } else { 0.0 })
+                    .collect();
+                let t1 = Instant::now();
+                let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
+                self.climate_grid.set_glaciers(&self.space, &glaciers);
+                let p = &self.params;
+                self.climate_grid.step_phase_a(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m);
+                let t_seasons = Instant::now();
+                // Compute seasons on tick 0 (right after energy_balance sets itcz_deg)
+                // so tick 0 and tick 1 have balanced CPU cost (no period-2 cost beat).
+                let tr = self.crust_grid.transfer(&self.space);
+                let dist = if tr.is_identity() {
+                    self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+                } else {
+                    let h_grid = tr.restrict(self.fields.values(H.elevation));
+                    let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
+                    tr.inject(d_grid)
+                };
+                let s = crate::climate::seasons::seasons_with(
+                    &self.params.climate,
+                    &self.space,
+                    &dist,
+                    self.climate_grid.climate.itcz_deg,
+                    self.params.radius_m,
+                );
+                self.climate_grid.cycle_amp = s.amplitude_k;
+                self.climate_grid.cycle_seas = s.precip_seasonality;
+                self.climate_grid.cycle_phase = s.precip_phase;
+                let t2 = Instant::now();
+                timings.climate_parts.basin += t1 - t0;
+                timings.climate_parts.seasons += t2 - t_seasons;
+                timings.climate_parts.grid += t2 - t1;
+            } else {
+                let b_ticks = (clim_cadence - 1).max(1) as usize;
+                let iters = self.params.climate.iterations_per_step.div_ceil(b_ticks).max(1);
+                let finish = clim_slot + 1 == clim_cadence;
+                let glaciers = if finish && !self.cryosphere.mass_balance_m_yr.is_empty() { self.glacier_cover() } else { Vec::new() };
+                let p = &self.params;
+                let sea = p.sea_level_m;
+                let solved = self.climate_grid.step_phase_b(
+                    &p.climate,
+                    &self.space,
+                    self.fields.values(H.elevation),
+                    sea,
+                    p.radius_m,
+                    iters,
+                    &glaciers,
+                    finish,
+                );
+                if let Some(mut solved) = solved {
+                    if self.climate_grid.cycle_amp.len() == self.space.len() {
+                        solved.temperature_amplitude_k = std::mem::take(&mut self.climate_grid.cycle_amp);
+                        solved.precip_seasonality = std::mem::take(&mut self.climate_grid.cycle_seas);
+                        solved.precip_phase = std::mem::take(&mut self.climate_grid.cycle_phase);
+                    } else {
+                        let t_seasons = Instant::now();
+                        let tr = self.crust_grid.transfer(&self.space);
+                        let dist = if tr.is_identity() {
+                            self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+                        } else {
+                            let h_grid = tr.restrict(self.fields.values(H.elevation));
+                            let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
+                            tr.inject(d_grid)
+                        };
+                        let s = crate::climate::seasons::seasons_with(
+                            &self.params.climate,
+                            &self.space,
+                            &dist,
+                            solved.itcz_deg,
+                            self.params.radius_m,
+                        );
+                        solved.temperature_amplitude_k = s.amplitude_k;
+                        solved.precip_seasonality = s.precip_seasonality;
+                        solved.precip_phase = s.precip_phase;
+                        timings.climate_parts.seasons += t_seasons.elapsed();
+                    }
+                    // Scale potential vegetation by soil fertility once before publishing tendency.
+                    let floor = self.params.geochem.vegetation_fertility_floor;
+                    let soil_now = self.fields.values(H.soil_fertility);
+                    solved.vegetation.par_iter_mut().zip(soil_now.par_iter()).for_each(|(v, &s)| {
+                        *v *= floor + (1.0 - floor) * s;
+                    });
+                    self.climate_tendency.set(&self.climate, &solved, clim_cadence);
+                }
+                timings.climate_parts.grid += t0.elapsed();
+            }
+            let t_w = Instant::now();
+            if self.climate_tendency.apply(&mut self.climate) {
+                self.refresh_water_fields();
+            }
+            timings.climate_parts.water += t_w.elapsed();
         }
         let chunk = self.schedule.due(procs.fertility, tick, &self.space);
         if !chunk.is_empty() {
             let t_fert = Instant::now();
             let cadence = self.schedule.cadence(procs.fertility);
-            self.update_fertility(chunk, cadence);
+            self.update_fertility(chunk, cadence, climate_direct);
             timings.climate_parts.fertility += t_fert.elapsed();
         }
         lap(&mut timings.climate);
@@ -987,11 +1144,15 @@ impl World {
             let after = self.life.order_presence();
             self.push_order_changes(&before, &after, t_end);
         }
-        // Coasts are only drawn, never fed back, so they are classified
-        // every few ticks (they change slowly), and never when `opts.coast`
-        // is false (forecast branches).
-        if !self.schedule.due(procs.coast, tick, &self.space).is_empty() && opts.coast {
-            self.update_coast();
+        // Coasts: staggered across leaves with score tendencies applied every
+        // tick and dominant type derived as their argmax (0d plan §3.4).
+        if opts.coast {
+            let coast_chunk = self.schedule.due(procs.coast, tick, &self.space);
+            if !coast_chunk.is_empty() {
+                let coast_cadence = self.schedule.cadence(procs.coast);
+                self.update_coast_chunk(coast_chunk, coast_cadence);
+            }
+            self.coast.apply_tendencies();
         }
         lap(&mut timings.life);
         // Data fields' built-in processes (fields.toml), then every
@@ -1088,26 +1249,33 @@ impl World {
         let c = &self.climate;
         let vspace = view.space();
         let r2 = p.radius_m * p.radius_m;
-        let v_area_m2: Vec<f64> = vspace.areas().iter().map(|a| a * r2).collect();
-        let v_bed = view.restrict_mean(&self.space, self.fields.values(H.elevation));
-        let v_temp = view.restrict_mean(&self.space, &c.temperature_c);
-        let v_amp = if c.temperature_amplitude_k.is_empty() {
-            Vec::new()
-        } else {
-            view.restrict_mean(&self.space, &c.temperature_amplitude_k)
-        };
-        let v_precip = view.restrict_mean(&self.space, &c.precip_m_yr);
-        let v_seas = if c.precip_seasonality.is_empty() {
-            Vec::new()
-        } else {
-            view.restrict_mean(&self.space, &c.precip_seasonality)
-        };
-        let v_phase = if c.precip_phase.is_empty() {
-            Vec::new()
-        } else {
-            view.restrict_mean(&self.space, &c.precip_phase)
-        };
-        let mut v_ice = view.restrict_mean(&self.space, self.fields.values(H.ice));
+        let v_area_m2: Vec<f64> = vspace.areas().par_iter().map(|a| a * r2).collect();
+        let elev = self.fields.values(H.elevation);
+        let ice_field = self.fields.values(H.ice);
+        let (((v_bed, v_temp), (v_amp, v_precip)), ((v_seas, v_phase), mut v_ice)) = rayon::join(
+            || {
+                rayon::join(
+                    || rayon::join(|| view.restrict_mean(&self.space, elev), || view.restrict_mean(&self.space, &c.temperature_c)),
+                    || {
+                        rayon::join(
+                            || if c.temperature_amplitude_k.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.temperature_amplitude_k) },
+                            || view.restrict_mean(&self.space, &c.precip_m_yr),
+                        )
+                    },
+                )
+            },
+            || {
+                rayon::join(
+                    || {
+                        rayon::join(
+                            || if c.precip_seasonality.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.precip_seasonality) },
+                            || if c.precip_phase.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.precip_phase) },
+                        )
+                    },
+                    || view.restrict_mean(&self.space, ice_field),
+                )
+            },
+        );
         let inp = crate::cryosphere::Inputs {
             space: vspace,
             bed: &v_bed,
@@ -1211,7 +1379,7 @@ impl World {
     /// directly; otherwise each solved leaf gets the tendency
     /// `(solved − current) / cadence`, applied every tick, so the field
     /// moves smoothly between solves.
-    pub(super) fn update_fertility(&mut self, chunk: std::ops::Range<usize>, cadence: u32) {
+    pub(super) fn update_fertility(&mut self, chunk: std::ops::Range<usize>, cadence: u32, scale_vegetation: bool) {
         let g = &self.params.geochem;
         let sea = self.params.sea_level_m;
         let c = &self.climate;
@@ -1255,11 +1423,22 @@ impl World {
                 }
             }
         }
-        let soil_now = self.fields.values(H.soil_fertility);
-        for (v, s) in self.climate.vegetation.iter_mut().zip(soil_now) {
-            *v *= floor + (1.0 - floor) * s;
+        if scale_vegetation {
+            let soil_now = self.fields.values(H.soil_fertility);
+            for (v, s) in self.climate.vegetation.iter_mut().zip(soil_now) {
+                *v *= floor + (1.0 - floor) * s;
+            }
         }
     }
+}
+
+/// Slot `0..cadence` within a process's cycle such that `slot == cadence - 1`
+/// falls on the exact tick where `(tick % cadence) == phase`.
+#[inline]
+fn cycle_slot(tick: u64, cadence: u32, phase: u32) -> u32 {
+    let c = cadence.max(1) as u64;
+    let p = (phase % cadence.max(1)) as u64;
+    ((tick + c - ((p + 1) % c)) % c) as u32
 }
 
 // ------------------------------------------------------------- digest

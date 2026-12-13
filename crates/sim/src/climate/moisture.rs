@@ -65,6 +65,69 @@ impl Climate {
         };
         let solver = self.gyres.as_mut().expect("built above");
         self.gyre_current = solver.solve(space, h, sea, &self.wind, &self.east, &self.north, &gp, iterations);
+        self.gyre_rate.clear();
+        self.gyre_ease_left = 0;
+    }
+
+    /// Spread gyre Gauss–Seidel iterations across ticks and publish velocity
+    /// as a per-tick tendency over `cadence` ticks (0d plan §3.4).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn gyres_spread_tick(
+        &mut self,
+        p: &ClimateParams,
+        space: &Space,
+        h: &[f64],
+        sea: f64,
+        radius_m: f64,
+        start_cycle: bool,
+        publish: bool,
+        cadence: u32,
+    ) {
+        let floor = space.keys().iter().map(|k| k.level()).min().unwrap_or(0);
+        let level = (p.gyre_level as u8).min(floor);
+        if self.gyres.as_ref().is_none_or(|g| g.level != level) {
+            self.gyres = Some(GyreSolver::new(level, space, radius_m));
+        }
+        let gp = GyreParams {
+            rotation_hours: p.rotation_hours,
+            radius_m,
+            boundary_width_km: p.gyre_boundary_width_km,
+            depth_m: p.gyre_depth_m,
+            air_density: self.air_density_kg_m3,
+            water_density: p.seawater_density_kg_m3,
+            drag_coefficient: p.wind_drag_coefficient,
+            relaxation: p.gyre_relaxation,
+        };
+        let solver = self.gyres.as_mut().expect("built above");
+        solver.ensure_geo(space, radius_m);
+        if start_cycle || !solver.has_operator() {
+            solver.prepare(space, h, sea, &self.wind, &self.east, &self.north, &gp);
+        }
+        let iters = p.gyre_iterations.div_ceil(cadence.max(1) as usize).max(1);
+        solver.iterate(gp.relaxation, iters);
+        if publish || self.gyre_current.len() != space.len() {
+            let solved = solver.velocity(space, h, sea, &self.east, &self.north);
+            if cadence <= 1 || self.gyre_current.len() != solved.len() {
+                self.gyre_current = solved;
+                self.gyre_rate.clear();
+                self.gyre_ease_left = 0;
+            } else {
+                let inv = 1.0 / cadence as f64;
+                self.gyre_rate = solved
+                    .iter()
+                    .zip(&self.gyre_current)
+                    .map(|(s, c)| [(s[0] - c[0]) * inv, (s[1] - c[1]) * inv])
+                    .collect();
+                self.gyre_ease_left = cadence;
+            }
+        }
+        if self.gyre_ease_left > 0 && self.gyre_rate.len() == self.gyre_current.len() {
+            for (c, r) in self.gyre_current.iter_mut().zip(&self.gyre_rate) {
+                c[0] += r[0];
+                c[1] += r[1];
+            }
+            self.gyre_ease_left -= 1;
+        }
     }
 
     /// Potential vegetation from water (precipitation) and warmth.

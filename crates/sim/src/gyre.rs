@@ -42,8 +42,23 @@ pub struct GyreSolver {
     /// rebuilt on first use after a load.
     #[serde(skip)]
     geo: Option<Box<GyreGeometry>>,
+    /// Cached sparse operator for spread iterations across ticks (saved so
+    /// mid-cycle snapshot loads replay bit-identically).
+    #[serde(default)]
+    op: Option<Box<GyreOperator>>,
     /// Streamfunction, m²/s (the warm start, saved).
     pub psi: Vec<f64>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct GyreOperator {
+    ocean: Vec<bool>,
+    forcing: Vec<f64>,
+    start: Vec<usize>,
+    cols: Vec<u32>,
+    coef: Vec<f64>,
+    inv_diag: Vec<f64>,
+    active: Vec<usize>,
 }
 
 #[derive(Clone)]
@@ -88,13 +103,23 @@ impl GyreSolver {
     pub fn new(level: u8, fine: &Space, radius_m: f64) -> Self {
         let geo = GyreGeometry::new(level, fine, radius_m);
         let n = geo.view.len();
-        GyreSolver { level, geo: Some(Box::new(geo)), psi: vec![0.0; n] }
+        GyreSolver { level, geo: Some(Box::new(geo)), op: None, psi: vec![0.0; n] }
     }
 
-    /// Solve for the gyres under `wind` (fine mesh, [east, north] m/s) and
-    /// return the geostrophic surface velocity on each fine cell (zero on land).
+    pub fn has_operator(&self) -> bool {
+        self.op.is_some()
+    }
+
+    pub fn ensure_geo(&mut self, fine: &Space, radius_m: f64) {
+        if self.geo.is_none() {
+            self.geo = Some(Box::new(GyreGeometry::new(self.level, fine, radius_m)));
+        }
+    }
+
+    /// Build the sparse Stommel operator and forcing for the current wind and
+    /// coastline, and zero `psi` on land.
     #[allow(clippy::too_many_arguments)]
-    pub fn solve(
+    pub fn prepare(
         &mut self,
         fine: &Space,
         fine_h: &[f64],
@@ -103,8 +128,7 @@ impl GyreSolver {
         fine_east: &[V3],
         fine_north: &[V3],
         p: &GyreParams,
-        iterations: usize,
-    ) -> Vec<[f64; 2]> {
+    ) {
         if self.geo.is_none() {
             self.geo = Some(Box::new(GyreGeometry::new(self.level, fine, p.radius_m)));
         }
@@ -121,8 +145,6 @@ impl GyreSolver {
         let friction = beta0 * p.boundary_width_km * 1000.0;
 
         let ocean: Vec<bool> = geo.coarse_to_fine.iter().map(|&f| fine_h[f as usize] <= sea).collect();
-        // Wind stress, rotated from the fine cell's frame to the coarse one.
-        // Every coarse cell's stress, forcing and β on its own (in parallel).
         let tau: Vec<[f64; 2]> = (0..n)
             .into_par_iter()
             .map(|i| {
@@ -154,9 +176,6 @@ impl GyreSolver {
                 self.psi[i] = 0.0;
             }
         }
-        // The operator is fixed for this solve: build it once as a sparse
-        // matrix (per ocean cell: neighbour coefficients and the diagonal).
-        // r ∇²ψ: Σ lap (ψ_j − ψ_i); β ∂ψ/∂x: Σ β w_x (ψ_j − ψ_i).
         let mut start = Vec::with_capacity(n + 1);
         let mut cols: Vec<u32> = Vec::with_capacity(n * 6);
         let mut coef: Vec<f64> = Vec::with_capacity(n * 6);
@@ -166,8 +185,6 @@ impl GyreSolver {
             if !ocean[i] {
                 continue;
             }
-            // r ∇²ψ by finite volumes: flux across each face ∝ its length
-            // over the sample distance, divided by the node's area.
             let lap = friction / (coarse.area(i) * r_m * r_m);
             let mut diag = 0.0;
             for (nb, w) in coarse.neighbours(i).iter().zip(&geo.grad_w[i]) {
@@ -179,29 +196,44 @@ impl GyreSolver {
             inv_diag[i] = if diag.abs() < 1e-30 { 0.0 } else { 1.0 / diag };
         }
         start.push(cols.len());
-        // Gauss–Seidel in place, under-relaxed: converges about twice as fast
-        // per sweep as Jacobi and needs no second buffer. Serial, in cell
-        // order (the order is part of the result); it visits only the cells
-        // it updates.
         let active: Vec<usize> = (0..n).filter(|&i| inv_diag[i] != 0.0).collect();
+        self.op = Some(Box::new(GyreOperator { ocean, forcing, start, cols, coef, inv_diag, active }));
+    }
+
+    /// Run `iterations` under-relaxed Gauss–Seidel sweeps on the cached operator.
+    pub fn iterate(&mut self, relaxation: f64, iterations: usize) {
+        let Some(op) = self.op.as_deref() else { return };
         let psi = &mut self.psi;
-        debug_assert_eq!(psi.len(), n);
+        debug_assert_eq!(psi.len(), op.ocean.len());
         for _ in 0..iterations {
-            for &i in &active {
+            for &i in &op.active {
                 let mut off = 0.0;
-                for k in start[i]..start[i + 1] {
-                    off += coef[k] * psi[cols[k] as usize];
+                for k in op.start[i]..op.start[i + 1] {
+                    off += op.coef[k] * psi[op.cols[k] as usize];
                 }
-                let target = (off - forcing[i]) * inv_diag[i];
-                psi[i] += p.relaxation * (target - psi[i]);
+                let target = (off - op.forcing[i]) * op.inv_diag[i];
+                psi[i] += relaxation * (target - psi[i]);
             }
         }
+    }
 
-        // Velocity on coarse cells: u = −∂ψ/∂y, v = ∂ψ/∂x.
+    /// Geostrophic surface velocity on each fine cell (zero on land) from the
+    /// current streamfunction `self.psi`.
+    pub fn velocity(
+        &self,
+        fine: &Space,
+        fine_h: &[f64],
+        sea: f64,
+        fine_east: &[V3],
+        fine_north: &[V3],
+    ) -> Vec<[f64; 2]> {
+        let geo = self.geo.as_deref().expect("prepare called before velocity");
+        let op = self.op.as_deref().expect("prepare called before velocity");
+        let n = geo.view.len();
         let vel: Vec<V3> = (0..n)
             .into_par_iter()
             .map(|i| {
-                if !ocean[i] {
+                if !op.ocean[i] {
                     return [0.0; 3];
                 }
                 let g = geo.gradient(i, &self.psi);
@@ -219,6 +251,25 @@ impl GyreSolver {
                 [dot(v3, fine_east[f]), dot(v3, fine_north[f])]
             })
             .collect()
+    }
+
+    /// Solve for the gyres under `wind` (fine mesh, [east, north] m/s) and
+    /// return the geostrophic surface velocity on each fine cell (zero on land).
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve(
+        &mut self,
+        fine: &Space,
+        fine_h: &[f64],
+        sea: f64,
+        wind: &[[f64; 2]],
+        fine_east: &[V3],
+        fine_north: &[V3],
+        p: &GyreParams,
+        iterations: usize,
+    ) -> Vec<[f64; 2]> {
+        self.prepare(fine, fine_h, sea, wind, fine_east, fine_north, p);
+        self.iterate(p.relaxation, iterations);
+        self.velocity(fine, fine_h, sea, fine_east, fine_north)
     }
 }
 

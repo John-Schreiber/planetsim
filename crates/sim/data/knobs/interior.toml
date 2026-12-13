@@ -577,7 +577,7 @@ field = "tectonics.gather_every"
 units = ""
 min = 1.0
 max = 50.0
-default = 1.0
+default = 4.0
 category = "Interior"
 doc = "Crust-grid nodes away from plate boundaries gather their crust from the particles every this many ticks, staggered by node (a plate interior moves less than a node per tick); nodes near a boundary gather every tick. 1 = every node every tick."
 

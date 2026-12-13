@@ -66,12 +66,12 @@ cadence = 1
 stagger = false
 
 [process.climate]
-cadence = 1
+cadence = 2
 stagger = false
 
 [process.gyres]
 cadence = 3
-stagger = false        # a global solve, inside the climate update
+stagger = false        # global iterative solve: iterations spread across ticks, published as tendencies
 phase = 1
 
 [process.fertility]    # soil and sea nutrients: local, staggered, tendencies
@@ -83,7 +83,7 @@ stagger = false
 
 [process.coast]
 cadence = 5
-stagger = false
+stagger = true
 phase = 4
 
 [process.data_fields]  # built-in decay, diffusion and relax of data fields (fields.toml)

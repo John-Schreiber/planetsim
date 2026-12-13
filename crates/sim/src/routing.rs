@@ -88,6 +88,48 @@ impl RouteScratch {
         self.touch_keys.clear();
         self.touch_keys.extend_from_slice(space.keys());
     }
+
+    /// Incrementally remap `touch` across a refinement pass so `touch_for`
+    /// stays O(changed) instead of rebuilding all leaves' D8 stencils.
+    fn remap_touch(&mut self, remap: &sim_space::Remap, space: &Space, old_to_new: &[u32]) {
+        if self.touch_keys.as_slice() != remap.old_keys.as_slice() {
+            return;
+        }
+        use sim_space::Origin;
+        let n = space.len();
+        let pos = space.samples();
+        let mut new_start = Vec::with_capacity(n + 1);
+        let mut new_touch = Vec::with_capacity(self.touch.len() + 256);
+        new_start.push(0u32);
+        for (i, &o) in remap.origin.iter().enumerate() {
+            let reused = match o {
+                Origin::Same { old } => {
+                    let ou = old as usize;
+                    let slice = &self.touch[self.touch_start[ou] as usize..self.touch_start[ou + 1] as usize];
+                    if slice.iter().all(|&(j, _)| old_to_new[j as usize] != u32::MAX) {
+                        for &(j, d) in slice {
+                            new_touch.push((old_to_new[j as usize], d));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Origin::Child { .. } | Origin::Merged { .. } => false,
+            };
+            if !reused {
+                for j in space.touching(i) {
+                    let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
+                    new_touch.push((j, 2.0 * (d * 0.5).min(1.0).asin_d()));
+                }
+            }
+            new_start.push(new_touch.len() as u32);
+        }
+        self.touch_start = new_start;
+        self.touch = new_touch;
+        self.touch_keys.clear();
+        self.touch_keys.extend_from_slice(space.keys());
+    }
 }
 
 impl Clone for RouteScratch {
@@ -113,6 +155,71 @@ impl Flow {
     /// Depth of the depression at a cell (0 outside depressions).
     pub fn basin_depth(&self, i: usize, h: &[f64]) -> f64 {
         (self.filled[i] - h[i]).max(0.0)
+    }
+
+    /// Incrementally remap `self` across a refinement pass so the current tick's
+    /// erosion has valid drainage before the end-of-tick `route()` runs.
+    pub fn remap(&mut self, remap: &sim_space::Remap, space: &Space, elev: &[f64]) {
+        use sim_space::Origin;
+        let n = remap.origin.len();
+        let mut old_to_new = vec![u32::MAX; remap.old_keys.len()];
+        for (i, &o) in remap.origin.iter().enumerate() {
+            if let Origin::Same { old } = o {
+                old_to_new[old as usize] = i as u32;
+            }
+        }
+        self.scratch.remap_touch(remap, space, &old_to_new);
+        let mut receiver = vec![0u32; n];
+        let mut receiver_dist_m = vec![1.0; n];
+        let mut discharge = vec![0.0; n];
+        let mut erosive_discharge = vec![0.0; n];
+        let mut lake_fraction = vec![0.0; n];
+        let mut filled = vec![0.0; n];
+        let origin = &remap.origin;
+        let old = &*self;
+        (
+            (receiver.par_iter_mut(), receiver_dist_m.par_iter_mut(), discharge.par_iter_mut()).into_par_iter(),
+            (erosive_discharge.par_iter_mut(), lake_fraction.par_iter_mut(), filled.par_iter_mut()).into_par_iter(),
+        )
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(i, ((rec, rdist, dis), (edis, lf, fl)))| match origin[i] {
+                Origin::Same { old: o } => {
+                    let ou = o as usize;
+                    let nr = old_to_new[old.receiver[ou] as usize];
+                    *rec = if nr != u32::MAX { nr } else { i as u32 };
+                    *rdist = old.receiver_dist_m[ou];
+                    *dis = old.discharge[ou];
+                    *edis = old.erosive_discharge[ou];
+                    *lf = old.lake_fraction[ou];
+                    *fl = old.filled[ou];
+                }
+                Origin::Child { parent, .. } => {
+                    let pu = parent as usize;
+                    *rec = i as u32;
+                    *dis = 0.25 * old.discharge[pu];
+                    *edis = 0.25 * old.erosive_discharge[pu];
+                    *lf = old.lake_fraction[pu];
+                    *fl = elev[i];
+                }
+                Origin::Merged { first } => {
+                    let f = first as usize;
+                    *rec = i as u32;
+                    *dis = old.discharge[f..f + 4].iter().sum();
+                    *edis = old.erosive_discharge[f..f + 4].iter().sum();
+                    *lf = 0.25 * old.lake_fraction[f..f + 4].iter().sum::<f64>();
+                    *fl = elev[i];
+                }
+            });
+        let mut stack: Vec<u32> = (0..n as u32).collect();
+        stack.par_sort_unstable_by(|&a, &b| filled[a as usize].total_cmp(&filled[b as usize]).then(a.cmp(&b)));
+        self.receiver = receiver;
+        self.receiver_dist_m = receiver_dist_m;
+        self.discharge = discharge;
+        self.erosive_discharge = erosive_discharge;
+        self.lake_fraction = lake_fraction;
+        self.filled = filled;
+        self.stack = stack;
     }
 }
 
