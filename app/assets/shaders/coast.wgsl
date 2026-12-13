@@ -51,43 +51,6 @@ fn unpack_lookup_weights(t: vec4<u32>) -> vec3<f32> {
     return vec3<f32>(w01.x, w01.y, max(1.0 - w01.x - w01.y, 0.0));
 }
 
-// Inverse of the tiles' `cube_to_sphere` (globe_vertex.wesl,
-// `tiles::sphere_to_cube`): a unit direction (Bevy axes) to its cube face
-// and (u, v) in 0 … 1.
-fn sphere_to_cube_uv(d: vec3<f32>) -> vec3<f32> {
-    let a = abs(d);
-    var face = 0u;
-    var s = 0.0;
-    var t = 0.0;
-    if (a.x >= a.y && a.x >= a.z) {
-        if (d.x >= 0.0) {
-            face = 0u;
-            s = -d.z / a.x;
-        } else {
-            face = 1u;
-            s = d.z / a.x;
-        }
-        t = d.y / a.x;
-    } else if (a.y >= a.z) {
-        s = d.x / a.y;
-        if (d.y >= 0.0) {
-            face = 2u;
-            t = -d.z / a.y;
-        } else {
-            face = 3u;
-            t = d.z / a.y;
-        }
-    } else {
-        t = d.y / a.z;
-        if (d.z >= 0.0) {
-            face = 4u;
-            s = d.x / a.z;
-        } else {
-            face = 5u;
-            s = -d.x / a.z;
-        }
-    }
-    let k = 1.0 / (2.0 * TILE_FRAC_PI_4);
-    let uv = clamp(vec2<f32>(atan(s), atan(t)) * k + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
-    return vec3<f32>(f32(face), uv);
-}
+// `sphere_to_cube_uv(d)`, a unit direction (Bevy axes) to its cube face and
+// (u, v) in 0 … 1, is generated from the one face table
+// (`tiles::wgsl_consts`, from `sim_space::cube::FACES`).

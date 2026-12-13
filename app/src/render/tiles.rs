@@ -91,12 +91,62 @@ const MEAN_QUAD_EDGE_0: f32 = 1.35 / TILE_QUADS as f32;
 /// Initial pooled tile entity count; grows on demand if a view ever needs more.
 const INITIAL_POOL: usize = 384;
 
-/// Single-source WGSL constants injected into `globe_vertex.wesl` by
-/// `shader_defs.rs`.
+/// Single-source WGSL constants injected into `globe_vertex.wesl` (by
+/// `shader_defs.rs`) and `globe.wgsl` (by `effects.rs`), with the cube
+/// projection both ways generated from [`FACES`], so the shaders never
+/// carry their own copy of the face table.
 pub(crate) fn wgsl_consts() -> String {
     format!(
-        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\nconst TILE_FRAC_PI_2: f32 = {:?};\n",
-        FRAC_PI_4, FRAC_PI_2
+        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\nconst TILE_FRAC_PI_2: f32 = {:?};\n{}",
+        FRAC_PI_4,
+        FRAC_PI_2,
+        cube_wgsl()
+    )
+}
+
+/// `cube_face_frame(face)` (columns normal, right, up), `cube_to_sphere`
+/// (as [`cube_to_sphere`]) and `sphere_to_cube_uv` (as [`sphere_to_cube`],
+/// returning face and (u, v) in 0 … 1), in WGSL, from [`FACES`].
+fn cube_wgsl() -> String {
+    let v = |a: Vec3| format!("vec3<f32>({:?}, {:?}, {:?})", a.x, a.y, a.z);
+    let mut frame = String::from("fn cube_face_frame(face: u32) -> mat3x3<f32> {\n");
+    for (f, &(n, r, u)) in FACES.iter().enumerate() {
+        let cond = if f + 1 < FACES.len() { format!("if (face == {f}u) ") } else { String::new() };
+        frame += &format!("    {cond}{{ return mat3x3<f32>({}, {}, {}); }}\n", v(n), v(r), v(u));
+    }
+    frame += "}\n";
+    // The face whose normal is the dominant axis `axis` with sign `pos`.
+    let face_of = |axis: usize, pos: bool| {
+        FACES.iter().position(|&(n, _, _)| (n[axis] > 0.5 && pos) || (n[axis] < -0.5 && !pos)).expect("a face per axis and sign")
+    };
+    let pick = |axis: usize, c: char| format!("select({}u, {}u, d.{c} >= 0.0)", face_of(axis, false), face_of(axis, true));
+    format!(
+        "{frame}\
+fn cube_to_sphere(face: u32, uv01: vec2<f32>) -> vec3<f32> {{
+    let s = tan((uv01.x * 2.0 - 1.0) * TILE_FRAC_PI_4);
+    let t = tan((uv01.y * 2.0 - 1.0) * TILE_FRAC_PI_4);
+    let m = cube_face_frame(face);
+    return normalize(m[0] + m[1] * s + m[2] * t);
+}}
+fn sphere_to_cube_uv(d: vec3<f32>) -> vec3<f32> {{
+    let a = abs(d);
+    var face = {z};
+    if (a.x >= a.y && a.x >= a.z) {{
+        face = {x};
+    }} else if (a.y >= a.z) {{
+        face = {y};
+    }}
+    let m = cube_face_frame(face);
+    let k = 1.0 / (2.0 * TILE_FRAC_PI_4);
+    let dn = max(dot(d, m[0]), 1e-7);
+    let st = clamp(vec2<f32>(dot(d, m[1]), dot(d, m[2])) / dn, vec2<f32>(-1.0), vec2<f32>(1.0));
+    let uv = clamp(vec2<f32>(atan(st.x), atan(st.y)) * k + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    return vec3<f32>(f32(face), uv);
+}}
+",
+        x = pick(0, 'x'),
+        y = pick(1, 'y'),
+        z = pick(2, 'z'),
     )
 }
 

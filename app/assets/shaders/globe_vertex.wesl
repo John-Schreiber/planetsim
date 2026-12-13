@@ -36,28 +36,9 @@ struct TileGpu {
 @if(GLOBE_TILES)
 @group(3) @binding(16) var<storage, read> tile_data: array<TileGpu>;
 
-// Tangent (equiangular) cube-face projection matching `tiles::cube_to_sphere`.
-// Right-handed bases (right × up == normal) in Bevy axes (Y up).
-@if(GLOBE_TILES)
-fn cube_to_sphere(face: u32, uv01: vec2<f32>) -> vec3<f32> {
-    let s = tan((uv01.x * 2.0 - 1.0) * TILE_FRAC_PI_4);
-    let t = tan((uv01.y * 2.0 - 1.0) * TILE_FRAC_PI_4);
-    var p: vec3<f32>;
-    if (face == 0u) {
-        p = vec3<f32>(1.0, t, -s);
-    } else if (face == 1u) {
-        p = vec3<f32>(-1.0, t, s);
-    } else if (face == 2u) {
-        p = vec3<f32>(s, 1.0, -t);
-    } else if (face == 3u) {
-        p = vec3<f32>(s, -1.0, t);
-    } else if (face == 4u) {
-        p = vec3<f32>(s, t, 1.0);
-    } else {
-        p = vec3<f32>(-s, t, -1.0);
-    }
-    return normalize(p);
-}
+// `cube_to_sphere(face, uv01)`, the tangent (equiangular) cube-face
+// projection, is generated from the one face table (`tiles::wgsl_consts`,
+// from `sim_space::cube::FACES`), as is its inverse `sphere_to_cube_uv`.
 
 // ------------------------------------------------------------ focus patch
 
