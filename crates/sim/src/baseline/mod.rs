@@ -1,12 +1,12 @@
 //! Baseline statistics: the numbers a rewritten world must match or beat
 //! (replan step 0a, `docs/replan-human-scale.md`).
 //!
-//! The definitions here know nothing about the icosphere. They read plain
+//! The definitions here know nothing about the grid. They read plain
 //! per-sample slices (value, area), a drainage description (each sample's
-//! receiver and the distance to it) and per-region lineage densities, so the
-//! same code can be pointed at `sim-space`'s samples after the port. Only
-//! [`world`] reads today's [`World`](crate::World); it is the one file to
-//! rewrite when the representation changes.
+//! receiver and the distance to it) and per-region lineage densities. They
+//! were written against the icosphere and now read `sim-space`'s leaves
+//! unchanged (0c). Only [`world`] reads the [`World`](crate::World); it is
+//! the one file to rewrite when the representation changes.
 //!
 //! The numbers and their tolerances are data: the fixture
 //! (`crates/sim/tests/fixtures/baseline-0.1.toml`) is written by

@@ -1,6 +1,7 @@
-//! Today's [`World`] as baseline samples: the one place the baseline reads
-//! the icosphere. After the port to `sim-space`, rewrite this file (and only
-//! this file) to hand the new samples to the same definitions.
+//! The [`World`] as baseline samples: the one place the baseline reads the
+//! world's representation. Since 0c the samples are `sim-space` leaves and
+//! the regions are the life regions' level view; the definitions in
+//! [`super`] did not change with the port.
 
 use std::time::Instant;
 

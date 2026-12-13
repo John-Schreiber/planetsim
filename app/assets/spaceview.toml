@@ -12,7 +12,7 @@
 #   format           schema version (1).
 #   rebuild_every_s  seconds between rebuilds while the view is on.
 #   max_level        deepest level the inspector refines to. Today's world
-#                    is an icosphere of ~55 km cells (level 7), so deeper
+#                    has uniform ~55 km leaves (level 7), so deeper
 #                    leaves read interpolated data.
 #   max_leaves       leaf cap for the view (refinement.toml's budget
 #                    applies too; the lower wins).

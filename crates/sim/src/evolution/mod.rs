@@ -1,7 +1,8 @@
 //! Life: lineages on ecoregions, a hidden innovation tree, and feedbacks.
 //!
 //! Fast because it works with lineages, not individuals:
-//! - **Ecoregions** are cells of a coarse icosphere. Each gets climate,
+//! - **Ecoregions** are the nodes of a coarse level view of the world's
+//!   space (`region_level`). Each gets climate,
 //!   light, nutrients, vents and land/sea shares from the physics.
 //! - **Lineages** carry a few traits (habitat, energy source, thermal niche,
 //!   water need, dispersal, pigment, a hidden body-plan vector) plus a set of

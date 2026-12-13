@@ -12,7 +12,8 @@ pub struct EvolutionParams {
     /// Starting biosphere: a key in `data/biospheres.toml`, chosen by the
     /// scenario (`[life] biosphere`). Used when a planet is created.
     pub biosphere: String,
-    /// Ecoregion icosphere level (level 4 = 2562 regions). Fixed at creation.
+    /// Ecoregion level: the level view of the world's space whose nodes are
+    /// the regions (level 4 = 1536). Fixed at creation.
     pub region_level: u32,
     pub max_lineages: u32,
     /// Population growth rate toward capacity, 1/Myr.

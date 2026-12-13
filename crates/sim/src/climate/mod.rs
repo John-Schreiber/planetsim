@@ -210,7 +210,8 @@ pub struct ClimateParams {
     pub seawater_density_kg_m3: f64,
     /// Wind-stress drag coefficient (~1.3e-3).
     pub wind_drag_coefficient: f64,
-    /// Icosphere level of the coarse gyre grid (gyres are basin-scale).
+    /// Level of the coarse gyre view of the world's space (gyres are
+    /// basin-scale; level 5 = 6144 nodes).
     pub gyre_level: u32,
     /// Gyre solver iterations per climate update (scaled up for spin-up).
     pub gyre_iterations: usize,
