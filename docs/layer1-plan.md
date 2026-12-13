@@ -5,7 +5,9 @@
 [0c port plan](port-plan-0c.md) as designed; `port-0c` is being built
 now, so names below are the port plan's. Nothing here is built.
 Decisions taken unattended are in §9 and in the worklog
-`worklogs/2026-12-12-layer1-plan.md`.*
+`worklogs/2026-12-12-layer1-plan.md`. Order changed 2026-12-13 (owner:
+"move human scale up"): see
+[the joint order](port-plan-0d0e.md#5-steps-and-checkpoints).*
 
 Layer 1 of [the replan](replan-human-scale.md#layer-1-human-scale-first)
 is human scale: band 0 (~1 m, seen to ~100 m) and band 1 (~10 m, seen to
@@ -163,8 +165,10 @@ against fewer changed lines than 0c's ~5,550.
 
 ## 2. Steps and checkpoints
 
-All steps start after 0c merges into `0.2`. Steps that need 0d or 0e say
-so. Each step is its own branch from `0.2` (one long branch per step,
+All steps start after 0c merges into `0.2`. Their order among 0d's and
+0e's steps is in [the joint order](port-plan-0d0e.md#5-steps-and-checkpoints):
+step 2b first, right after 0d; then steps 1 and 2; then 0e's rock, ice and
+wetlands; then steps 3 onward. Steps that need 0d or 0e say so. Each step is its own branch from `0.2` (one long branch per step,
 not one for the layer), merged when its checkpoint passes. Steps 2 and 3
 are independent and go in whichever order their prerequisites allow.
 
@@ -209,7 +213,9 @@ move; the baseline fixture is bit for bit (no stored state changed);
 - **2b. Depth.** `tiles.rs` `MAX_LEVEL` derived from `planet.radius`
   ([band 0 §3.7](band0-spec.md#37-outer-bands-l1-steps-2-l2)); tiles address
   leaves by key with `sample_many`, replacing the lookup texture (port
-  plan §3.18, risk 9).
+  plan §3.18, risk 9). **Built first, on its own, as step H1** of the
+  joint order: it is how the globe shows 0d's fine cells, and it removes
+  0d's uniform display grid.
 - **2c. The camera down to the eye.** `MIN_ALTITUDE` gives way to the
   eye height (1.7 m) and the crouch (0.4 m); walking on W A R S over the
   twin; mouselook near the ground as DESIGN 25 built it, now all the way
@@ -237,9 +243,10 @@ frame target and recorded against the patch-on numbers.
 
 ### Step 3. Presentation and pace
 
-Needs 0c's change list, presentation kinds and `numerics.step_yr`, and
-0d's recorded presentation-side reference on the old smoother (pace
-requests, §8). Builds [pace §8](pace-spec.md#8-requests)'s layer 1 list:
+Needs 0c's change list, presentation kinds and `numerics.step_yr`. It
+records its own presentation-side reference on the old smoother first, and
+builds the stall injector and presenter determinism check (requests #27
+and #29, moved here from 0d). Builds [pace §8](pace-spec.md#8-requests)'s layer 1 list:
 
 - **3a.** `present.rs`: the four clocks, the presentation clock with its
   servo, interpolation by kind, extrapolate mode, edits past the lag;
@@ -280,6 +287,11 @@ presenter on and headless give the same `world_hash`.
   fertility → colour) evaluated per context tile and bake texel from
   the leaf fields and, until 0e, the setting-based rock of today's
   `ground.rs` through the adapter.
+- **4g. Glacial landforms and wetlands.** Feature functions over
+  [0e's glacial record](port-plan-0d0e.md#44-glacial-erosion-and-the-record)
+  (U-valley walls, cirques, moraines, drumlins, eskers, kettle lakes,
+  erratics), fixed in the plate's rest frame, and the wetland cover and
+  look from its wetland and peat fields.
 
 **K4:** the twin test adds material ids (exact) and rock placement
 (exact) on every preset and band 1 hover pose; band 0 and band 1 agree on
@@ -507,13 +519,13 @@ as the port plan counts:
 | 1 Foundations | 1–2 |
 | 2 Viewed refinement | 3 |
 | 3 Presentation and pace | 2 |
-| 4 Band 0 and band 1 drawing | 3–4 |
+| 4 Band 0 and band 1 drawing | 4–5 |
 | 5 Microclimate | 2 |
 | 6 Placeholder life | 3 |
 | 7 Marks (M2–M6) | 2–3 |
 | 8 Bench and cap | 1 |
 | 9 Retire the patch | 1 |
-| **Total** | **18–21** |
+| **Total** | **19–22** |
 
 About twice 0c's 9–11. Build-free sessions run beside them (§3), about
 one for every two build sessions.
@@ -545,6 +557,10 @@ Collected from [band 0 §3](band0-spec.md#3-requirements-for-the-outer-bands-and
 (in the [0c port plan](port-plan-0c.md)), *folded* (the roadmap's 0c row
 says it is folded into `port-0c`), *asked* (in a spec only), and who
 picks it up if the step doesn't deliver it.
+
+#27 and #29 are now built by step 3; #37 and #40's ocean fields come with
+step F of [the joint order](port-plan-0d0e.md#5-steps-and-checkpoints),
+before step 5.
 
 | # | On | Request | From | Status | If missing |
 |---|---|---|---|---|---|
