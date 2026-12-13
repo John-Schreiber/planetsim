@@ -542,6 +542,16 @@ category = "Interior"
 doc = "In plate interiors, two nearby crust particles each smaller than this many node areas merge into one (crust volume conserved), so ridge patches grow into about one particle per node. 0 = never."
 
 [[knob]]
+key = "interior.continental_share_mix"
+field = "tectonics.continental_share_mix"
+units = ""
+min = 0.0
+max = 1.0
+default = 1.0
+category = "Interior"
+doc = "How far the ground's isostasy follows the continental share of each crust-grid node (1) instead of its crust type alone (0). A passive margin's node holds both kinds; with the share its height is their mix, so coasts on finer leaves aren't node-wide steps."
+
+[[knob]]
 key = "interior.crust_level"
 field = "tectonics.crust_level"
 units = ""

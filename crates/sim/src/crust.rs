@@ -35,6 +35,10 @@ use crate::world::World;
 pub struct Crust {
     pub plate: Vec<u16>,
     pub continental: Vec<bool>,
+    /// The continental share the isostasy uses, 0–1: the grid's share
+    /// (prolonged), blended with the crust type by
+    /// `interior.continental_share_mix`.
+    pub continental_share: Vec<f64>,
     /// Crust age, Myr (meaningful for oceanic crust).
     pub age_myr: Vec<f64>,
     pub boundary: Vec<Boundary>,
@@ -52,9 +56,10 @@ pub struct Crust {
 impl Crust {
     /// Take the grid's arrays as they are (the identity transfer), reusing
     /// the allocations.
-    fn copy_from(&mut self, t: &Tectonics) {
+    fn copy_from(&mut self, t: &Tectonics, mix: f64) {
         self.plate.clone_from(&t.plate);
         self.continental.clone_from(&t.continental);
+        self.continental_share = share_of(&t.continental, &t.continental_share, mix);
         self.age_myr.clone_from(&t.age_myr);
         self.boundary.clone_from(&t.boundary);
         self.convergence_m_yr.clone_from(&t.convergence_m_yr);
@@ -129,13 +134,13 @@ impl World {
     pub(crate) fn crust_from_grid_init(&mut self) {
         let tr = self.crust_grid.transfer(&self.space);
         if tr.is_identity() {
-            self.crust.copy_from(&self.plates);
+            self.crust.copy_from(&self.plates, self.params.tectonics.continental_share_mix);
             return;
         }
         let g = &mut self.crust_grid;
         g.load_m = tr.restrict(self.fields.values(H.surface_load));
         g.uplift_m_yr = tr.restrict(self.fields.values(H.uplift));
-        self.crust = leaves_of(&self.plates, &tr);
+        self.crust = leaves_of(&self.plates, &tr, self.params.tectonics.continental_share_mix);
         // Each leaf floats where it starts: its own thickness for its
         // elevation, with the mean over each node moved to the grid's, so
         // the leaves hold the grid's crust and their own relief.
@@ -165,7 +170,7 @@ impl World {
             self.plates.thickness_m.copy_from_slice(&self.crust.thickness_m);
             let (elev, load, uplift) = self.fields.values_mut3(H.elevation, H.surface_load, H.uplift);
             self.plates.tick(&self.crust_grid.space, tp, sea, r, dt, elev, load, uplift);
-            self.crust.copy_from(&self.plates);
+            self.crust.copy_from(&self.plates, self.params.tectonics.continental_share_mix);
             return;
         }
         // Leaves to grid: what the surface changed since the last tick.
@@ -187,7 +192,7 @@ impl World {
         let d_load: Vec<f64> = g.load_m.iter().zip(&load0).map(|(a, b)| a - b).collect();
         let (d_th, d_load, d_elev, uplift) = (tr.prolong(&d_th), tr.prolong(&d_load), tr.prolong(&elev_inc), tr.prolong(&g.uplift_m_yr));
         let thickness = std::mem::take(&mut self.crust.thickness_m);
-        self.crust = leaves_of(&self.plates, &tr);
+        self.crust = leaves_of(&self.plates, &tr, self.params.tectonics.continental_share_mix);
         self.crust.thickness_m = thickness;
         for (t, d) in self.crust.thickness_m.iter_mut().zip(&d_th) {
             *t = (*t + d).max(0.0);
@@ -231,13 +236,29 @@ impl World {
     }
 }
 
+/// The share the isostasy uses: `mix · share + (1 − mix) · crust type`
+/// (exactly the crust type at `mix` 0).
+fn share_of(continental: &[bool], share: &[f64], mix: f64) -> Vec<f64> {
+    continental
+        .iter()
+        .zip(share)
+        .map(|(&c, &s)| {
+            let b = if c { 1.0 } else { 0.0 };
+            if mix <= 0.0 { b } else if mix >= 1.0 { s } else { mix * s + (1.0 - mix) * b }
+        })
+        .collect()
+}
+
 /// The leaf arrays from the grid's: classes from the node holding each
 /// leaf's sample, smooth quantities prolonged; `thickness_m` prolonged too
 /// (callers that keep leaf relief replace it).
-fn leaves_of(t: &Tectonics, tr: &Transfer) -> Crust {
+fn leaves_of(t: &Tectonics, tr: &Transfer, mix: f64) -> Crust {
+    let continental = tr.inject(&t.continental);
+    let share = tr.prolong(&t.continental_share).into_iter().map(|s| s.clamp(0.0, 1.0)).collect::<Vec<_>>();
     Crust {
         plate: tr.inject(&t.plate),
-        continental: tr.inject(&t.continental),
+        continental_share: share_of(&continental, &share, mix),
+        continental,
         age_myr: tr.inject(&t.age_myr),
         boundary: tr.inject(&t.boundary),
         convergence_m_yr: tr.inject(&t.convergence_m_yr),

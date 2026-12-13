@@ -17,7 +17,7 @@ impl World {
         let tp = &self.params.tectonics;
         let sea = self.params.sea_level_m;
         {
-            let (thick, cont) = (&mut self.crust.thickness_m, &self.crust.continental);
+            let (thick, cont, share) = (&mut self.crust.thickness_m, &self.crust.continental, &self.crust.continental_share);
             let (elev, uplift) = self.fields.values_mut2(H.elevation, H.uplift);
             elev.par_iter_mut()
                 .zip(thick.par_iter_mut())
@@ -25,14 +25,14 @@ impl World {
                 .enumerate()
                 .for_each(|(i, ((h, t), &u))| {
                     let room = (1.0 - *t / tp.max_crust_thickness_m).clamp(0.0, 1.0);
-                    let before = tp.isostatic_elevation(*t, cont[i], sea);
+                    let before = tp.isostatic_elevation_mix(*t, share[i], sea);
                     *t += u * room * dt;
                     // Delamination: thick roots drip away.
                     if cont[i] && *t > tp.delamination_thickness_m {
                         let lose = 1.0 - (-tp.delamination_rate_per_myr * dt / 1e6).exp_d();
                         *t -= (*t - tp.delamination_thickness_m) * lose;
                     }
-                    *h += tp.isostatic_elevation(*t, cont[i], sea) - before;
+                    *h += tp.isostatic_elevation_mix(*t, share[i], sea) - before;
                 });
         }
         crate::tectonics::apply_crustal_flow(
@@ -41,7 +41,7 @@ impl World {
             sea,
             self.fields.values_mut(H.elevation),
             &mut self.crust.thickness_m,
-            &self.crust.continental,
+            &self.crust.continental_share,
             dt,
         );
         self.surface_change.copy_from_slice(self.fields.values(H.elevation));
@@ -87,7 +87,7 @@ impl World {
             let n = self.space.len();
             let tectonic: Vec<f64> = (0..n)
                 .into_par_iter()
-                .map(|i| tp.isostatic_elevation((t.thickness_m[i] - load[i]).max(0.0), t.continental[i], sea))
+                .map(|i| tp.isostatic_elevation_mix((t.thickness_m[i] - load[i]).max(0.0), t.continental_share[i], sea))
                 .collect();
             let (rc_c, rc_o, rm, rw) =
                 (tp.continental_density_kg_m3, tp.oceanic_density_kg_m3, tp.mantle_density_kg_m3, tp.water_density_kg_m3);
@@ -97,7 +97,8 @@ impl World {
             // crustal thickness.
             let ri = crate::cryosphere::ICE_DENSITY_KG_M3;
             comp.par_iter_mut().enumerate().for_each(|(i, c)| {
-                let rc = if t.continental[i] { rc_c } else { rc_o };
+                let s = t.continental_share[i];
+                let rc = if s >= 1.0 { rc_c } else if s <= 0.0 { rc_o } else { s * rc_c + (1.0 - s) * rc_o };
                 let ratio = if tectonic[i] + load[i] > sea { rc / rm } else { (rc - rw) / (rm - rw) };
                 *c = load[i] * ratio + ice[i] * ri / rm;
             });
@@ -105,7 +106,9 @@ impl World {
             let max_depth = sea + tp.max_ocean_depth_m;
             let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp_d();
             elev.par_iter_mut().enumerate().for_each(|(i, h)| {
-                let thermal = if t.continental[i] { 0.0 } else { Tectonics::ocean_floor(tp, sea, t.age_myr[i]) - max_depth };
+                // Thermal subsidence of the oceanic share.
+                let s = t.continental_share[i];
+                let thermal = if s >= 1.0 { 0.0 } else { (1.0 - s) * (Tectonics::ocean_floor(tp, sea, t.age_myr[i]) - max_depth) };
                 let target = tectonic[i] + load[i] - comp[i] + thermal + t.dynamic_topo[i];
                 *h += (target - *h) * frac;
             });
