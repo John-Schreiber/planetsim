@@ -29,8 +29,7 @@ use bevy::prelude::*;
 use rayon::prelude::*;
 use crate::render::topology::Topology;
 use sim::geom::V3;
-use sim_space::refine::RefineConfig;
-use sim_space::{Edge, Key, Space, SpaceConfig};
+use sim_space::{Edge, Key, SpaceConfig};
 
 use crate::input::keys::{Action, just, shift};
 use crate::input::mapview::MapView;
@@ -109,26 +108,23 @@ impl Look {
     }
 }
 
-/// What the background build reads: a copy of today's fields.
+/// What the background build reads: the real adaptive keys of `World::space`
+/// plus the display elevation for draping outlines onto the globe.
 struct Inputs {
     mesh_level: u32,
     seed: u64,
+    keys: Vec<Key>,
     elevation: Vec<f32>,
     sea_level: f32,
-    plate: Vec<u16>,
-    discharge_m3_yr: Vec<f32>,
     /// Shown height per metre above sea, planet radii.
     height_scale: f32,
 }
 
-/// The world's leaves (the app's copy of its space) and their samples
-/// sorted by key, per level and seed.
+/// Cached display topology for draping leaf outlines onto the globe surface.
 struct Cells {
     level: u32,
     seed: u64,
     topo: Topology,
-    /// `(level-28 key bits, cell)`, sorted.
-    keys: Vec<(u64, u32)>,
 }
 
 /// A finished build.
@@ -138,7 +134,6 @@ struct Built {
     count: usize,
     level_counts: Vec<usize>,
     build_ms: f64,
-    skipped: Vec<String>,
 }
 
 /// The inspector's state.
@@ -147,7 +142,6 @@ pub(crate) struct SpaceView {
     on: bool,
     tiles: bool,
     look: Option<Look>,
-    refine: Option<RefineConfig>,
     space_cfg: Option<SpaceConfig>,
     job: AsyncJob<u64, Result<Built, String>>,
     cells: Arc<Mutex<Option<Cells>>>,
@@ -164,7 +158,6 @@ impl Default for SpaceView {
             on: false,
             tiles: false,
             look: None,
-            refine: None,
             space_cfg: None,
             job: AsyncJob::new("spaceview"),
             cells: Arc::new(Mutex::new(None)),
@@ -250,14 +243,12 @@ pub(crate) fn update_space_view(
     }
     if sv.look.is_none() {
         let loaded = Look::load().and_then(|l| {
-            let r = RefineConfig::load().map_err(|e| e.to_string())?;
             let s = SpaceConfig::load().map_err(|e| e.to_string())?;
-            Ok((l, r, s))
+            Ok((l, s))
         });
         match loaded {
-            Ok((l, r, s)) => {
+            Ok((l, s)) => {
                 sv.look = Some(l);
-                sv.refine = Some(r);
                 sv.space_cfg = Some(s);
             }
             Err(e) => {
@@ -272,21 +263,20 @@ pub(crate) fn update_space_view(
 
     // Start a rebuild at the configured cadence, once the world is there.
     let due = sv.last_submit.is_none_or(|t| t.elapsed().as_secs_f32() >= look.cfg.rebuild_every_s);
-    if due && let Some(frame) = &latest.0 && globe.elevation.len() == globe.topology.len() && !globe.elevation.is_empty() {
+    if due && let Some(frame) = &latest.0 && !frame.space_keys.is_empty() && globe.elevation.len() == globe.topology.len() && !globe.elevation.is_empty() {
         let inputs = Inputs {
             mesh_level: frame.level,
             seed: frame.space_seed,
+            keys: frame.space_keys.clone(),
             elevation: globe.elevation.clone(),
             sea_level: globe.sea_level,
-            plate: if frame.plate_cells.len() == globe.elevation.len() { frame.plate_cells.clone() } else { Vec::new() },
-            discharge_m3_yr: if frame.discharge_cells.len() == globe.elevation.len() { frame.discharge_cells.clone() } else { Vec::new() },
             height_scale: globe.shown_exaggeration / globe.radius_m,
         };
         sv.generation += 1;
         let generation = sv.generation;
-        let (cells, refine, space_cfg) = (sv.cells.clone(), sv.refine.clone().expect("loaded"), sv.space_cfg.clone().expect("loaded"));
+        let (cells, space_cfg) = (sv.cells.clone(), sv.space_cfg.clone().expect("loaded"));
         let look2 = look.clone();
-        sv.job.submit(generation, move || build(&inputs, &cells, &refine, &space_cfg, &look2));
+        sv.job.submit(generation, move || build(&inputs, &cells, &space_cfg, &look2));
         sv.last_submit = Some(Instant::now());
     }
 
@@ -315,14 +305,13 @@ pub(crate) fn update_space_view(
                 }
                 let (sum, n, worst) = sv.main;
                 info!(
-                    "sim-space inspector: {} leaves, per level {:?}; build {:.0} ms on its thread; main thread {:.3} ms/frame mean, {:.3} ms worst over {} frames{}",
+                    "sim-space inspector: {} leaves, per level {:?}; build {:.0} ms on its thread; main thread {:.3} ms/frame mean, {:.3} ms worst over {} frames",
                     b.count,
                     b.level_counts,
                     b.build_ms,
                     if n > 0 { sum / n as f64 } else { 0.0 },
                     worst,
                     n,
-                    if b.skipped.is_empty() { String::new() } else { format!("; skipped (no signal yet): {}", b.skipped.join(", ")) }
                 );
                 sv.main = (0.0, 0, 0.0);
             }
@@ -378,163 +367,36 @@ fn elevation_at(topo: &Topology, elev: &[f32], p: V3) -> (f32, u32) {
     (e, tri[0])
 }
 
-/// Signals the inspector computes, by id.
-const RELIEF: &str = "core:relief";
-const COAST: &str = "core:coast_distance";
-const DISCHARGE: &str = "core:discharge";
-const BOUNDARY: &str = "core:boundary_distance";
-
-/// Per leaf: relief (m), coast leaf, boundary leaf, discharge (m³/s).
-fn leaf_facts(space: &Space, cells: &Cells, inp: &Inputs) -> Vec<(f64, bool, bool, f64)> {
-    (0..space.len())
-        .into_par_iter()
-        .map(|i| {
-            let k = space.key(i);
-            let (u0, v0, s) = k.uv_rect();
-            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-            let (mut land, mut sea) = (false, false);
-            let mut plates: [Option<u16>; 2] = [None, None];
-            let mut q: f32 = 0.0;
-            let mut see = |e: f32, cell: u32| {
-                lo = lo.min(e);
-                hi = hi.max(e);
-                if e > inp.sea_level {
-                    land = true;
-                } else {
-                    sea = true;
-                }
-                if let Some(&p) = inp.plate.get(cell as usize) {
-                    if plates[0].is_none() {
-                        plates[0] = Some(p);
-                    } else if plates[0] != Some(p) {
-                        plates[1] = Some(p);
-                    }
-                }
-                if let Some(&d) = inp.discharge_m3_yr.get(cell as usize) {
-                    q = q.max(d);
-                }
-            };
-            for a in 0..3 {
-                for b in 0..3 {
-                    let p = sim_space::cube::face_uv_to_dir(k.face(), u0 + s * (0.1 + 0.4 * a as f64), v0 + s * (0.1 + 0.4 * b as f64));
-                    let (e, near) = elevation_at(&cells.topo, &inp.elevation, p);
-                    see(e, near);
-                }
-            }
-            // Every cell centre inside the leaf, too.
-            let start = cells.keys.partition_point(|&(b, _)| b < k.bits());
-            let end = k.end();
-            for &(_, c) in cells.keys[start..].iter().take_while(|&&(b, _)| b < end) {
-                see(inp.elevation[c as usize], c);
-            }
-            let q_s = q as f64 / sim::units::SECONDS_PER_YEAR;
-            ((hi - lo) as f64, land && sea, plates[1].is_some(), q_s)
-        })
-        .collect()
-}
-
-/// Leaves from each leaf to the nearest flagged one (multi-source BFS over
-/// edge neighbours, in index order).
-fn distance(space: &Space, flag: &[bool]) -> Vec<f64> {
-    let mut d = vec![f64::INFINITY; space.len()];
-    let mut queue = std::collections::VecDeque::new();
-    for (i, &f) in flag.iter().enumerate() {
-        if f {
-            d[i] = 0.0;
-            queue.push_back(i);
-        }
-    }
-    while let Some(i) = queue.pop_front() {
-        for n in space.neighbours(i) {
-            let j = n.leaf as usize;
-            if d[j] > d[i] + 1.0 {
-                d[j] = d[i] + 1.0;
-                queue.push_back(j);
-            }
-        }
-    }
-    d
-}
-
-fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, refine: &RefineConfig, space_cfg: &SpaceConfig, look: &Look) -> Result<Built, String> {
+fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, space_cfg: &SpaceConfig, look: &Look) -> Result<Built, String> {
     let t0 = Instant::now();
     let mut guard = cells.lock().map_err(|_| "cells lock poisoned".to_string())?;
     if guard.as_ref().is_none_or(|c| c.level != inp.mesh_level || c.seed != inp.seed) {
         let topo = Topology::new(inp.mesh_level, inp.seed);
-        let mut keys: Vec<(u64, u32)> = topo.pos.iter().enumerate().map(|(i, &p)| (Key::at(p, sim_space::MAX_LEVEL).bits(), i as u32)).collect();
-        keys.sort_unstable();
-        *guard = Some(Cells { level: inp.mesh_level, seed: inp.seed, topo, keys });
+        *guard = Some(Cells { level: inp.mesh_level, seed: inp.seed, topo });
     }
     let cells = guard.as_ref().expect("filled above");
     if cells.topo.len() != inp.elevation.len() {
         return Err(format!("mesh level {} doesn't match {} cells", inp.mesh_level, inp.elevation.len()));
     }
 
-    // Bind the sim's criteria; signals this world lacks are NaN (never refine).
-    let mut signals: Vec<String> = Vec::new();
-    for (_, s, _) in &refine.criteria {
-        if !signals.contains(&s.to_string()) {
-            signals.push(s.to_string());
-        }
+    // Count real adaptive leaves per level (one source of truth: the sim's own tree).
+    let mut level_counts = vec![0usize; sim_space::MAX_LEVEL as usize + 1];
+    for &k in &inp.keys {
+        level_counts[k.level() as usize] += 1;
     }
-    let refs: Vec<&str> = signals.iter().map(|s| s.as_str()).collect();
-    let binding = refine.bind(&refs).map_err(|e| e.join("; "))?;
-    let mut have: Vec<&str> = vec![RELIEF, COAST];
-    if !inp.discharge_m3_yr.is_empty() {
-        have.push(DISCHARGE);
+    while level_counts.len() > 1 && level_counts.last() == Some(&0) {
+        level_counts.pop();
     }
-    if !inp.plate.is_empty() {
-        have.push(BOUNDARY);
-    }
-    let skipped: Vec<String> = signals.iter().filter(|s| !have.contains(&s.as_str())).cloned().collect();
 
-    let cap_level = refine.max_level.min(look.cfg.max_level);
-    let cap_leaves = (refine.budget as usize).min(look.cfg.max_leaves);
-    let mut space = Space::uniform(refine.min_level.min(cap_level), inp.seed, space_cfg);
-    loop {
-        let facts = leaf_facts(&space, cells, inp);
-        let coast = distance(&space, &facts.iter().map(|f| f.1).collect::<Vec<_>>());
-        let bound = distance(&space, &facts.iter().map(|f| f.2).collect::<Vec<_>>());
-        let values: Vec<Vec<f64>> = (0..space.len())
-            .map(|i| {
-                signals
-                    .iter()
-                    .map(|s| match s.as_str() {
-                        RELIEF => facts[i].0,
-                        COAST => coast[i],
-                        DISCHARGE if have.contains(&DISCHARGE) => facts[i].3,
-                        BOUNDARY if have.contains(&BOUNDARY) => bound[i],
-                        _ => f64::NAN,
-                    })
-                    .collect()
-            })
-            .collect();
-        // Relax criteria by priority until the marks fit the leaf cap.
-        let mut prios: Vec<i32> = refine.criteria.iter().map(|(_, _, c)| c.priority).collect();
-        prios.sort_unstable();
-        prios.dedup();
-        let mut marks = Vec::new();
-        for &floor in std::iter::once(&i32::MIN).chain(prios.iter().skip(1)) {
-            let only: Vec<bool> = refine.criteria.iter().map(|(_, _, c)| c.priority >= floor).collect();
-            marks = (0..space.len())
-                .map(|i| {
-                    let l = space.key(i).level();
-                    l < cap_level && refine.wants_refine(&binding, l, &values[i], Some(&only))
-                })
-                .collect::<Vec<bool>>();
-            if space.len() + 3 * marks.iter().filter(|&&m| m).count() <= cap_leaves {
-                break;
-            }
-            marks.clear();
-        }
-        if !marks.iter().any(|&m| m) {
-            break;
-        }
-        space.refine(|i, _| marks[i]);
-        if space.len() > cap_leaves {
-            break;
-        }
-    }
+    // Cap drawn lines if the view config limits max_leaves (keep finest leaves first).
+    let drawn_keys: Vec<Key> = if inp.keys.len() <= look.cfg.max_leaves {
+        inp.keys.iter().copied().filter(|k| k.level() <= look.cfg.max_level).collect()
+    } else {
+        let mut ks: Vec<Key> = inp.keys.iter().copied().filter(|k| k.level() <= look.cfg.max_level).collect();
+        ks.sort_by(|a, b| b.level().cmp(&a.level()).then_with(|| a.cmp(b)));
+        ks.truncate(look.cfg.max_leaves);
+        ks
+    };
 
     // Lines, built per leaf in parallel and gathered in order.
     let lift = look.cfg.lift as f64;
@@ -544,10 +406,9 @@ fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, refine: &RefineConfig, spac
         to_bevy(p) * (1.0 + h + lift) as f32
     };
     let jitter = space_cfg.jitter;
-    let per: Vec<Vec<(Vec3, Vec3, bool)>> = (0..space.len())
-        .into_par_iter()
-        .map(|i| {
-            let k = space.key(i);
+    let per: Vec<Vec<(Vec3, Vec3, bool)>> = drawn_keys
+        .par_iter()
+        .map(|&k| {
             let (face, level, _, _) = k.tile();
             let (u0, v0, s) = k.uv_rect();
             let segs = ((1.6 / (1u64 << level) as f64) / 0.03).ceil().clamp(1.0, 24.0) as usize;
@@ -566,7 +427,7 @@ fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, refine: &RefineConfig, spac
         .collect();
     let mut leaves = GizmoAsset::new();
     for (i, lines) in per.iter().enumerate() {
-        let colour = look.level_color(space.key(i).level());
+        let colour = look.level_color(drawn_keys[i].level());
         for &(a, b, sample) in lines {
             leaves.line(a, b, if sample { look.sample } else { colour });
         }
@@ -585,7 +446,7 @@ fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, refine: &RefineConfig, spac
             }
         }
     }
-    Ok(Built { leaves, seams, count: space.len(), level_counts: space.level_counts(), build_ms: t0.elapsed().as_secs_f64() * 1e3, skipped })
+    Ok(Built { leaves, seams, count: inp.keys.len(), level_counts, build_ms: t0.elapsed().as_secs_f64() * 1e3 })
 }
 
 #[cfg(test)]
@@ -599,19 +460,23 @@ mod tests {
         assert!(parse_color("#12345").is_err() && parse_color("#123456").is_ok() && parse_color("#12345678").is_ok());
     }
 
-    /// The inspector refines a synthetic world where the criteria say.
+    /// The inspector renders the real adaptive keys of a sim world.
     #[test]
     fn builds_from_a_world() {
         let look = Look::load().unwrap();
-        let topo = Topology::new(5, 1);
-        // A continent: land where x > 0.3, a ridge along it.
-        let elevation: Vec<f32> = topo.pos.iter().map(|p| if p[0] > 0.3 { 500.0 + 3000.0 * (p[1] * 9.0).sin().abs() as f32 } else { -3000.0 }).collect();
-        let plate: Vec<u16> = topo.pos.iter().map(|p| if p[2] > 0.0 { 1 } else { 2 }).collect();
-        let inputs = Inputs { mesh_level: 5, seed: 1, elevation, sea_level: 0.0, plate, discharge_m3_yr: Vec::new(), height_scale: 1e-6 };
-        let refine = RefineConfig::load().unwrap();
-        let b = build(&inputs, &Mutex::new(None), &refine, &SpaceConfig::load().unwrap(), &look).unwrap();
-        assert!(b.count > 6 * 4usize.pow(refine.min_level as u32), "refined somewhere: {:?}", b.level_counts);
-        assert!(b.count <= look.cfg.max_leaves.min(refine.budget as usize) + 4 * 6);
-        assert!(b.skipped.iter().any(|s| s.contains("discharge")));
+        let w = sim::World::new(5, 1, sim::Params::default());
+        let view = w.space.level_view(5);
+        let elev: Vec<f32> = view.restrict_mean(&w.space, w.elevation()).into_iter().map(|h| h as f32).collect();
+        let inputs = Inputs {
+            mesh_level: 5,
+            seed: w.space.seed(),
+            keys: w.space.keys().to_vec(),
+            elevation: elev,
+            sea_level: w.params.sea_level_m as f32,
+            height_scale: 1e-6,
+        };
+        let b = build(&inputs, &Mutex::new(None), &SpaceConfig::load().unwrap(), &look).unwrap();
+        assert_eq!(b.count, w.space.len());
+        assert!(b.count > 6 * 4usize.pow(5), "real adaptive tree refined: {:?}", b.level_counts);
     }
 }
