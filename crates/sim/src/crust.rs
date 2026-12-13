@@ -205,9 +205,46 @@ impl World {
             *l += d;
         }
         up.copy_from_slice(&uplift);
+        self.fade_detail(&tr, dt);
         let g = &mut self.crust_grid;
         g.synced_thickness.clone_from(&self.crust.thickness_m);
         g.synced_load.copy_from_slice(self.fields.values(H.surface_load));
+    }
+
+    /// Sub-grid relief fades as the crust moves on under the leaves (plan
+    /// §3.1): each leaf's departure from the grid in thickness and surface
+    /// load loses `min(1, v·dt / D)` of itself, `v` its plate's speed there,
+    /// `D` = `interior.detail_memory_km`. What is taken is made mean-free
+    /// per node, so the grid's crust (and its volume) is unchanged.
+    fn fade_detail(&mut self, tr: &Transfer, dt: f64) {
+        let d_m = self.params.tectonics.detail_memory_km * 1000.0;
+        if d_m <= 0.0 {
+            return;
+        }
+        let r = self.params.radius_m;
+        let plates = &self.plates.plates;
+        let space = &self.space;
+        let keep: Vec<f64> = self
+            .crust
+            .plate
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| {
+                let v = plates.get(k as usize).map_or(0.0, |p| crate::geom::length(p.velocity(space.sample_pos(i), r)));
+                (v * dt / d_m).min(1.0)
+            })
+            .collect();
+        let fade = |leaf: &mut [f64], grid: &[f64]| {
+            let lost: Vec<f64> = tr.anomaly(leaf, grid).iter().zip(&keep).map(|(a, f)| a * f).collect();
+            for (x, l) in leaf.iter_mut().zip(tr.mean_free(&lost)) {
+                *x -= l;
+            }
+        };
+        fade(&mut self.crust.thickness_m, &self.plates.thickness_m);
+        fade(self.fields.values_mut(H.surface_load), &self.crust_grid.load_m);
+        for t in &mut self.crust.thickness_m {
+            *t = t.max(0.0);
+        }
     }
 
     /// The plate step (`Tectonics::dynamics_pass`) on the crust grid; the

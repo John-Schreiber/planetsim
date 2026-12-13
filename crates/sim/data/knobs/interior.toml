@@ -552,6 +552,16 @@ category = "Interior"
 doc = "How far the ground's isostasy follows the continental share of each crust-grid node (1) instead of its crust type alone (0). A passive margin's node holds both kinds; with the share its height is their mix, so coasts on finer leaves aren't node-wide steps."
 
 [[knob]]
+key = "interior.detail_memory_km"
+field = "tectonics.detail_memory_km"
+units = "km"
+min = 0.0
+max = 100000.0
+default = 100.0
+category = "Interior"
+doc = "Relief finer than the crust grid (a valley in a refined leaf's crust and surface load) fades as the plate carries the crust on under it: by v·dt/D per tick, so 100 km lasts 2 Myr at 5 cm/yr. Mean-free per node, so crust volume is kept. 0 = never fades. No effect while the leaves are the crust grid."
+
+[[knob]]
 key = "interior.crust_level"
 field = "tectonics.crust_level"
 units = ""

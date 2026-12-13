@@ -188,6 +188,11 @@ pub struct TectonicParams {
     /// How far the leaves' isostasy follows the continental share of each
     /// node (1) rather than its crust type alone (0).
     pub continental_share_mix: f64,
+    /// Sub-grid relief in crustal thickness and surface load (a leaf's
+    /// departure from its node) fades by `min(1, v·dt / D)` per tick, `v`
+    /// the plate's speed there: the crust moves on under a planet-fixed
+    /// leaf. D in km; 0 = never fades.
+    pub detail_memory_km: f64,
     /// Cube level of the crust grid the plates run on (`crate::crust`;
     /// 6·4^L nodes). 0 = the world's start leaf level, fixed at creation.
     pub crust_level: u32,
@@ -348,6 +353,7 @@ impl Default for TectonicParams {
             bin_radius: 1.5,
             cover_min: 0.5,
             continental_share_mix: 1.0,
+            detail_memory_km: 100.0,
             crust_level: 0,
             gather_every: 1,
             hidden_fold_myr: 1.0,

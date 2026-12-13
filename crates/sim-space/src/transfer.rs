@@ -269,6 +269,36 @@ impl Transfer {
             .collect()
     }
 
+    /// Grid to leaves without reconstruction: each leaf inside a node takes
+    /// the node's value (a leaf holding nodes their area-weighted mean).
+    /// Conserves Σ value·area.
+    pub fn prolong_flat(&self, grid: &[f64]) -> Vec<f64> {
+        assert_eq!(grid.len(), self.nodes());
+        if self.identity {
+            return grid.to_vec();
+        }
+        (0..self.leaves())
+            .into_par_iter()
+            .map(|i| match self.link[i] {
+                Link::Same(n) | Link::Inside { n, .. } => grid[n as usize],
+                Link::Holds { first, end } => {
+                    let mut num = 0.0;
+                    for n in first as usize..end as usize {
+                        num += grid[n] * self.node_area[n];
+                    }
+                    num / self.leaf_area[i]
+                }
+            })
+            .collect()
+    }
+
+    /// `v` less its area-weighted mean over each grid node, so it adds
+    /// nothing to any node's total.
+    pub fn mean_free(&self, v: &[f64]) -> Vec<f64> {
+        let mean = self.prolong_flat(&self.restrict(v));
+        v.iter().zip(&mean).map(|(a, b)| a - b).collect()
+    }
+
     /// Grid to leaves for classes: each leaf takes the value of the node
     /// holding its sample.
     pub fn inject<T: Copy + Send + Sync>(&self, grid: &[T]) -> Vec<T> {
@@ -367,6 +397,10 @@ mod tests {
         }
         // Constants stay exact.
         assert!(t.prolong(&vec![35_000.0; grid.len()]).iter().all(|&x| x == 35_000.0));
+        // Flat prolongation conserves too, and a mean-free field restricts to zero.
+        assert!(rel(t.grid_total(&gth), t.leaf_total(&t.prolong_flat(&gth))) < 1e-12);
+        let free = t.mean_free(&th);
+        assert!(t.restrict(&free).iter().all(|&x| x.abs() < 1e-9), "mean-free");
         assert!(t.restrict(&vec![35_000.0; leaves.len()]).iter().all(|&x| x == 35_000.0));
     }
 
