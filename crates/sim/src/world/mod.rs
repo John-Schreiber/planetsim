@@ -350,8 +350,8 @@ pub struct World {
     scratch: Vec<f64>,
     #[serde(skip)]
     pub timings: Timings,
-    /// Distances to the sea for the seasons, searched again only when the
-    /// coast moves (not saved: a function of the heights).
+    /// Distances to the sea for the seasons, repaired where the coast
+    /// moves (not saved: a function of the heights).
     #[serde(skip)]
     sea_distance: crate::climate::seasons::SeaDistance,
     pub(crate) surface_change: Vec<f64>,

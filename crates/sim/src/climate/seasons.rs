@@ -64,61 +64,132 @@ fn daily_insolation(solar_constant: f64, lat: f64, dec: f64) -> f64 {
 }
 
 /// Great-circle distance from each leaf to the nearest sea leaf (radians;
-/// 0 at sea), over edge neighbours. Ties pop in index order, so the result
-/// is deterministic.
+/// 0 at sea), over edge neighbours.
 pub fn sea_distance(space: &Space, h: &[f64], sea: f64) -> Vec<f64> {
-    let n = space.len();
-    let mut d = vec![f64::INFINITY; n];
-    let mut heap = BinaryHeap::new();
-    for i in 0..n {
-        if h[i] <= sea {
-            d[i] = 0.0;
-            heap.push(Reverse((0u64, i as u32)));
-        }
-    }
-    while let Some(Reverse((bits, i))) = heap.pop() {
-        let di = f64::from_bits(bits);
-        let i = i as usize;
-        if di > d[i] {
-            continue;
-        }
-        for nb in space.neighbours(i) {
-            let j = nb.leaf as usize;
-            let dj = di + nb.dist;
-            if dj < d[j] {
-                d[j] = dj;
-                // Non-negative floats order like their bit patterns.
-                heap.push(Reverse((dj.to_bits(), j as u32)));
-            }
-        }
-    }
-    // A world without sea: every leaf is as far as it can be.
-    for x in &mut d {
-        if !x.is_finite() {
-            *x = PI;
-        }
-    }
-    d
+    let mut d = SeaDistance::default();
+    d.get(space, h, sea).to_vec()
 }
 
-/// [`sea_distance`] kept between climate runs: it depends only on which
-/// leaves are sea, so it is searched again only when a coast moved.
+/// A leaf with no parent: sea, or not reached.
+const NONE: u32 = u32::MAX;
+
+/// [`sea_distance`] kept between climate runs and repaired where coasts
+/// moved: only the leaves whose shortest path ran through a leaf that left
+/// the sea, and those a new sea leaf brings closer, are searched again. The
+/// shortest distances are unique, so the result equals a fresh search bit
+/// for bit, whatever was cached before.
 #[derive(Clone, Default, Debug)]
 pub struct SeaDistance {
     sea_mask: Vec<bool>,
-    dist: Vec<f64>,
+    /// Shortest distances (infinite: no sea).
+    best: Vec<f64>,
+    /// The neighbour each leaf's shortest path comes from.
+    parent: Vec<u32>,
+    /// `best`, with a world without sea as far as it can be.
+    out: Vec<f64>,
 }
 
 impl SeaDistance {
-    /// Distances to the sea for heights `h` against `sea`, the same as
-    /// [`sea_distance`] (bit for bit).
+    /// Distances to the sea for heights `h` against `sea`.
     pub fn get(&mut self, space: &Space, h: &[f64], sea: f64) -> &[f64] {
-        let same = self.sea_mask.len() == h.len() && h.par_iter().zip(&self.sea_mask).all(|(&x, &m)| (x <= sea) == m);
-        if !same {
-            self.sea_mask = h.iter().map(|&x| x <= sea).collect();
-            self.dist = sea_distance(space, h, sea);
+        let n = space.len();
+        let mut heap = BinaryHeap::new();
+        let (mut joined, mut left) = (Vec::new(), Vec::new());
+        if self.sea_mask.len() != n {
+            self.sea_mask = vec![false; n];
+            self.best = vec![f64::INFINITY; n];
+            self.parent = vec![NONE; n];
+            self.out = vec![PI; n];
         }
-        &self.dist
+        for (i, (&x, was)) in h.iter().zip(&mut self.sea_mask).enumerate() {
+            let is = x <= sea;
+            if is != *was {
+                *was = is;
+                if is { joined.push(i) } else { left.push(i) }
+            }
+        }
+        if joined.is_empty() && left.is_empty() {
+            return &self.out;
+        }
+        // New sea first, so it isn't taken for a child below.
+        for &i in &joined {
+            self.best[i] = 0.0;
+            self.parent[i] = NONE;
+            heap.push(Reverse((0u64, i as u32)));
+        }
+        // Forget every path through a leaf that left the sea.
+        let mut lost = left;
+        for &i in &lost {
+            self.best[i] = f64::INFINITY;
+        }
+        let mut at = 0;
+        while at < lost.len() {
+            let i = lost[at];
+            at += 1;
+            for nb in space.neighbours(i) {
+                let j = nb.leaf as usize;
+                if self.parent[j] == i as u32 {
+                    self.parent[j] = NONE;
+                    self.best[j] = f64::INFINITY;
+                    lost.push(j);
+                }
+            }
+        }
+        // Search into the forgotten area again from around it.
+        for &i in &lost {
+            self.parent[i] = NONE;
+            for nb in space.neighbours(i) {
+                let j = nb.leaf as usize;
+                if self.best[j].is_finite() {
+                    heap.push(Reverse((self.best[j].to_bits(), nb.leaf)));
+                }
+            }
+        }
+        // Non-negative floats order like their bit patterns.
+        while let Some(Reverse((bits, i))) = heap.pop() {
+            let di = f64::from_bits(bits);
+            if di > self.best[i as usize] {
+                continue;
+            }
+            for nb in space.neighbours(i as usize) {
+                let j = nb.leaf as usize;
+                let dj = di + nb.dist;
+                if dj < self.best[j] {
+                    self.best[j] = dj;
+                    self.parent[j] = i;
+                    heap.push(Reverse((dj.to_bits(), j as u32)));
+                }
+            }
+        }
+        for (o, &d) in self.out.iter_mut().zip(&self.best) {
+            *o = if d.is_finite() { d } else { PI };
+        }
+        &self.out
+    }
+}
+
+#[cfg(test)]
+mod sea_distance_tests {
+    use super::*;
+
+    #[test]
+    fn a_repaired_search_matches_a_fresh_one() {
+        let space = crate::grid::uniform(5, 4);
+        let mut h: Vec<f64> = space.samples().iter().map(|p| p[0] + 0.3 * p[1]).collect();
+        let mut kept = SeaDistance::default();
+        let mut x = 12345u64;
+        for step in 0..200 {
+            // Sea level wanders and single leaves flip; twice no sea at all.
+            let sea = if step % 90 == 89 { -10.0 } else { 0.1 * ((step % 13) as f64 / 13.0) };
+            for _ in 0..20 {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let i = (x >> 33) as usize % h.len();
+                h[i] = -h[i];
+            }
+            let fresh = sea_distance(&space, &h, sea);
+            let repaired = kept.get(&space, &h, sea);
+            assert!(fresh.iter().zip(repaired).all(|(a, b)| a.to_bits() == b.to_bits()), "differs at step {step}");
+        }
     }
 }
 
