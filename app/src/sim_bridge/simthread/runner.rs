@@ -136,7 +136,7 @@ impl SimLoopState {
                 if new_seed {
                     self.seed = self.seed.wrapping_add(1);
                 }
-                self.world = fresh_world(self.world.space.finest_level() as u32, self.seed, self.world.params.clone());
+                self.world = fresh_world(self.world.params.leaf_level, self.seed, self.world.params.clone());
                 for n in new_life(&mut self.world, &self.rules) {
                     self.notify(n);
                 }
@@ -490,7 +490,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let (mut world, note, fresh) = match open(&start) {
         Ok(w) => w,
         Err(e) => {
-            let (w, _, _) = open(&Start::Generate(6, 1)).expect("generated planet");
+            let (w, _, _) = open(&Start::Generate(sim::Params::default().leaf_level, 1)).expect("generated planet");
             (w, format!("{e} — started a generated planet instead"), true)
         }
     };

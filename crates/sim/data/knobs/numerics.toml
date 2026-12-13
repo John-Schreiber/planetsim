@@ -159,7 +159,7 @@ min = 3.0
 max = 10.0
 default = 7.0
 category = "Numerics"
-doc = "Cube level of a new world's leaves (6·4^L leaves; 7 = 98,304, ~72 km; 6 is cheaper at ~144 km). At creation; the app's start screen and World::with_params read it."
+doc = "Cube level of a new world's leaves (6·4^L leaves; 7 = 98,304, ~72 km; 6 is cheaper at ~144 km). At creation; the app's default level, its Restart and New seed (the app sets it to the opened world's level) and World::with_params read it."
 
 [[knob]]
 key = "numerics.climate_step"

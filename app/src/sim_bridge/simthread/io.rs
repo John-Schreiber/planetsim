@@ -36,7 +36,18 @@ pub(super) fn fresh_world(level: u32, seed: u32, mut params: Params) -> World {
 /// Build the starting planet, or explain why not. Also says whether the
 /// world is new (it then needs its own traits and bodies, `new_life`) or
 /// restored exactly (a save, or a scenario's snapshot).
+///
+/// The knob `numerics.leaf_level` is set to the opened world's level, so
+/// the knob panel shows the level in play and Restart and New seed build
+/// at the knob's level (the same one unless it was changed in the panel).
 pub(super) fn open(start: &Start) -> Result<(World, String, bool), String> {
+    open_world(start).map(|(mut world, note, fresh)| {
+        world.params.leaf_level = world.space.finest_level() as u32;
+        (world, note, fresh)
+    })
+}
+
+fn open_world(start: &Start) -> Result<(World, String, bool), String> {
     use sim::scenario::Opened;
     match start {
         Start::Generate(level, seed) => {
