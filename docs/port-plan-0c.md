@@ -931,7 +931,7 @@ the knob and coast changes are bit for bit:
 2026-12-13): steps 1–10 done. Step 2 kept the old plate algorithm on
 `locate` instead of the `plate_count = 0` stub, so C1 ran with plates on
 and off; where the build differs from this plan is in the worklog's
-decisions (1–64).
+decisions (1–65).
 
 **Order actually used:** 1–4 (C1), 8 early (sim-lore and companion with
 the sim), 5a, 5b (C2 partly), a speed pass on the particle tectonics, 9
