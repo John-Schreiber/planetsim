@@ -132,7 +132,8 @@ pub struct Params {
     /// Steepest slope rivers can build by deposition, at the reference spacing.
     pub alluvial_slope: f64,
     pub marine_fill_depth_m: f64,
-    pub marine_hops: u32,
+    /// How far seaward sediment can travel before it is lost to the deep ocean, km.
+    pub marine_reach_km: f64,
     /// Fraction of incoming sediment that lakes trap.
     pub lake_trap: f64,
     /// Standing water shallower than this counts as river flat, not lake.
@@ -190,6 +191,38 @@ impl Default for Params {
 }
 
 impl Params {
+    /// Enforce that the coarse-view levels (`numerics.climate_level`,
+    /// `numerics.gyre_level`, `life.regions_level`) are at most `start_level`
+    /// (and `gyre_level <= climate_level`), so those views stay uniform on an
+    /// adaptive tree (0d plan §3.2).
+    pub fn check_levels(&self, start_level: u32) -> Result<(), String> {
+        if self.climate_level > start_level {
+            return Err(format!(
+                "numerics.climate_level ({}) exceeds start leaf level ({start_level})",
+                self.climate_level
+            ));
+        }
+        if self.climate.gyre_level > start_level {
+            return Err(format!(
+                "numerics.gyre_level ({}) exceeds start leaf level ({start_level})",
+                self.climate.gyre_level
+            ));
+        }
+        if self.climate.gyre_level > self.climate_level {
+            return Err(format!(
+                "numerics.gyre_level ({}) exceeds numerics.climate_level ({})",
+                self.climate.gyre_level, self.climate_level
+            ));
+        }
+        if self.evolution.region_level > start_level {
+            return Err(format!(
+                "life.regions_level ({}) exceeds start leaf level ({start_level})",
+                self.evolution.region_level
+            ));
+        }
+        Ok(())
+    }
+
     /// The built-in values: the schema's fallback, and what the TOML
     /// defaults are checked against (`knobs::tests`). Fields that are not
     /// knobs (lists, names, flags) only have these.
@@ -214,7 +247,7 @@ impl Params {
             deposition_g: 1.0,
             alluvial_slope: 2e-3,
             marine_fill_depth_m: 30.0,
-            marine_hops: 8,
+            marine_reach_km: 500.0,
             // Effective trap at 60 km cells: each cell lake also stands for
             // sub-grid channels that carry part of the load straight through.
             lake_trap: 0.6,
@@ -335,6 +368,10 @@ pub struct World {
     /// The cryosphere's derived output and totals (the ice itself is the
     /// stored field `core:ice`).
     pub cryosphere: crate::cryosphere::Cryosphere,
+    /// Cached level-7 coarse view for the cryosphere on refined trees
+    /// (rebuilt on demand when the tree changes).
+    #[serde(skip)]
+    ice_view: Option<sim_space::CoarseView>,
     pub area_m2: Vec<f64>,
     pub spacing_km: f64,
     pub time_yr: f64,
@@ -620,13 +657,6 @@ impl World {
         routing::route(&self.space, self.fields.values(H.elevation), p.sea_level_m, &self.runoff, lakes, p.radius_m, p.fill_epsilon_m, &mut self.flow);
     }
 
-    /// Surface knobs rescaled to this space's spacing.
-    fn scaled_surface(&self) -> (f64, f64) {
-        let p = &self.params;
-        let r = (self.spacing_km / p.reference_spacing_km).max(1e-6);
-        (p.threshold_slope * r.powf_d(-p.threshold_slope_scale_exp), p.kappa_m2_per_yr * r.powf_d(p.kappa_scale_exp))
-    }
-
     /// A periodic hook's write (`schedule.toml` row `hook`, `runs =
     /// "luau"`) to a field, spread in equal parts over the hook's cadence
     /// so the field doesn't step (pace spec §8 request 5). Goes through
@@ -733,7 +763,6 @@ impl World {
             clock = now;
         };
         let mut timings = self.timings;
-        let (s_crit, kappa) = self.scaled_surface();
         // The base tick's index: what the scheduler's cadences count.
         let tick = self.steps;
         self.changes.clear();
@@ -763,23 +792,53 @@ impl World {
                 erosion::stream_power(elev, &self.flow, sea, p.k_fluvial, erod, p.m_exp, dt);
                 let dep = erosion::Deposition {
                     g: p.deposition_g,
-                    alluvial_slope: p.alluvial_slope
-                        * (self.spacing_km / p.reference_spacing_km).max(1e-6).powf_d(-p.threshold_slope_scale_exp),
+                    alluvial_slope: p.alluvial_slope,
+                    reference_spacing_km: p.reference_spacing_km,
+                    slope_scale_exp: p.threshold_slope_scale_exp,
                     marine_depth_m: p.marine_fill_depth_m,
-                    marine_hops: p.marine_hops,
+                    marine_reach_km: p.marine_reach_km,
                     lake_trap: p.lake_trap,
                     lake_min_depth_m: p.lake_min_depth_m,
                 };
-                self.sediment_to_deep_ocean_m3 +=
-                    erosion::deposit(&self.space, self.fields.values_mut(H.elevation), &self.pre_incision, &self.flow, &self.area_m2, sea, dt, &dep);
+                self.sediment_to_deep_ocean_m3 += erosion::deposit(
+                    &self.space,
+                    self.fields.values_mut(H.elevation),
+                    &self.pre_incision,
+                    &self.flow,
+                    &self.area_m2,
+                    p.radius_m,
+                    sea,
+                    dt,
+                    &dep,
+                );
                 // Wind: deflation of bare dry ground, dust fall downwind and in basins.
                 {
                     let (src, fall) = (&self.climate.dust_source_m_yr, &self.climate.dust_deposition_m_yr);
                     self.fields.values_mut(H.elevation).par_iter_mut().enumerate().for_each(|(i, h)| *h += (fall[i] - src[i]) * dt);
                 }
-                let kappa_marine = p.marine_kappa_m2_per_yr * kappa / p.kappa_m2_per_yr.max(1e-12);
-                erosion::diffuse(&self.space, self.fields.values_mut(H.elevation), &self.area_m2, sea, kappa, kappa_marine, dt, &mut self.scratch);
-                erosion::threshold_slopes(&self.space, self.fields.values_mut(H.elevation), &self.flow.stack, sea, p.radius_m, s_crit);
+                erosion::diffuse(
+                    &self.space,
+                    self.fields.values_mut(H.elevation),
+                    &self.area_m2,
+                    p.radius_m,
+                    sea,
+                    p.kappa_m2_per_yr,
+                    p.marine_kappa_m2_per_yr,
+                    p.reference_spacing_km,
+                    p.kappa_scale_exp,
+                    dt,
+                    &mut self.scratch,
+                );
+                erosion::threshold_slopes(
+                    &self.space,
+                    self.fields.values_mut(H.elevation),
+                    &self.flow.stack,
+                    sea,
+                    p.radius_m,
+                    p.threshold_slope,
+                    p.reference_spacing_km,
+                    p.threshold_slope_scale_exp,
+                );
             }
             if opts.impacts {
                 // Bombardment: craters are surface loads (big basins rebound
@@ -951,31 +1010,89 @@ impl World {
     }
 
     /// One run of the cryosphere over `dt` years on the current climate
-    /// (`crate::cryosphere::step`).
+    /// (`crate::cryosphere::step`). On trees finer than level 7, runs on a
+    /// fixed level 7 view until G1 replaces the explicit flow (0d plan §3.2).
     pub(super) fn step_ice(&mut self, dt: f64) {
+        const ICE_VIEW_LEVEL: u8 = 7;
         let p = &self.params;
         let c = &self.climate;
         if c.temperature_c.len() != self.space.len() {
             return;
         }
+        if self.space.finest_level() <= ICE_VIEW_LEVEL {
+            let inp = crate::cryosphere::Inputs {
+                space: &self.space,
+                bed: self.fields.values(H.elevation),
+                sea: p.sea_level_m,
+                area_m2: &self.area_m2,
+                radius_m: p.radius_m,
+                temperature_c: &c.temperature_c,
+                amplitude_k: &c.temperature_amplitude_k,
+                precip_m_yr: &c.precip_m_yr,
+                seasonality: &c.precip_seasonality,
+                phase: &c.precip_phase,
+                lapse_k_per_km: p.climate.lapse_k_per_km,
+                water_density_kg_m3: p.tectonics.water_density_kg_m3,
+                rain_snow: crate::cryosphere::rain_snow(),
+            };
+            let mut ice = self.fields.values(H.ice).to_vec();
+            crate::cryosphere::step(&p.ice, &inp, &mut ice, &mut self.cryosphere, dt);
+            self.fields.values_mut(H.ice).copy_from_slice(&ice);
+            return;
+        }
+        if self.ice_view.as_ref().is_none_or(|v| v.owners().len() != self.space.len()) {
+            self.ice_view = Some(self.space.level_view(ICE_VIEW_LEVEL));
+        }
+        let view = self.ice_view.as_ref().expect("built above");
+        let p = &self.params;
+        let c = &self.climate;
+        let vspace = view.space();
+        let r2 = p.radius_m * p.radius_m;
+        let v_area_m2: Vec<f64> = vspace.areas().iter().map(|a| a * r2).collect();
+        let v_bed = view.restrict_mean(&self.space, self.fields.values(H.elevation));
+        let v_temp = view.restrict_mean(&self.space, &c.temperature_c);
+        let v_amp = if c.temperature_amplitude_k.is_empty() {
+            Vec::new()
+        } else {
+            view.restrict_mean(&self.space, &c.temperature_amplitude_k)
+        };
+        let v_precip = view.restrict_mean(&self.space, &c.precip_m_yr);
+        let v_seas = if c.precip_seasonality.is_empty() {
+            Vec::new()
+        } else {
+            view.restrict_mean(&self.space, &c.precip_seasonality)
+        };
+        let v_phase = if c.precip_phase.is_empty() {
+            Vec::new()
+        } else {
+            view.restrict_mean(&self.space, &c.precip_phase)
+        };
+        let mut v_ice = view.restrict_mean(&self.space, self.fields.values(H.ice));
         let inp = crate::cryosphere::Inputs {
-            space: &self.space,
-            bed: self.fields.values(H.elevation),
+            space: vspace,
+            bed: &v_bed,
             sea: p.sea_level_m,
-            area_m2: &self.area_m2,
+            area_m2: &v_area_m2,
             radius_m: p.radius_m,
-            temperature_c: &c.temperature_c,
-            amplitude_k: &c.temperature_amplitude_k,
-            precip_m_yr: &c.precip_m_yr,
-            seasonality: &c.precip_seasonality,
-            phase: &c.precip_phase,
+            temperature_c: &v_temp,
+            amplitude_k: &v_amp,
+            precip_m_yr: &v_precip,
+            seasonality: &v_seas,
+            phase: &v_phase,
             lapse_k_per_km: p.climate.lapse_k_per_km,
             water_density_kg_m3: p.tectonics.water_density_kg_m3,
             rain_snow: crate::cryosphere::rain_snow(),
         };
-        let mut ice = self.fields.values(H.ice).to_vec();
-        crate::cryosphere::step(&p.ice, &inp, &mut ice, &mut self.cryosphere, dt);
-        self.fields.values_mut(H.ice).copy_from_slice(&ice);
+        let mut v_cryo = crate::cryosphere::Cryosphere { calved_m3: self.cryosphere.calved_m3, ..Default::default() };
+        crate::cryosphere::step(&p.ice, &inp, &mut v_ice, &mut v_cryo, dt);
+        let leaf_ice = view.prolong_inject(&v_ice);
+        self.fields.values_mut(H.ice).copy_from_slice(&leaf_ice);
+        self.cryosphere.mass_balance_m_yr = view.prolong_inject(&v_cryo.mass_balance_m_yr);
+        self.cryosphere.meltwater_m3_yr = view.prolong_split(&self.space, &v_cryo.meltwater_m3_yr);
+        self.cryosphere.velocity = view.owners().iter().map(|&u| v_cryo.velocity[u as usize]).collect();
+        self.cryosphere.calved_m3 = v_cryo.calved_m3;
+        self.cryosphere.substeps = v_cryo.substeps;
+        self.cryosphere.integrated_yr = v_cryo.integrated_yr;
     }
 
     /// Water held in the ice, m³ (taken from the ocean).

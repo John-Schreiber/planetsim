@@ -438,44 +438,57 @@ fn smooth(e0: f64, e1: f64, x: f64) -> f64 {
     crate::noise::smoothstep(e0, e1, x)
 }
 
-/// Classify the shoreline.
+/// Classify the shoreline. Fetch and shelf hops run on a fixed level 7 view
+/// (0d plan §3.2) so refining the coast doesn't shrink fetch or shelf width;
+/// coast types remain per leaf.
 pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
+    const FETCH_VIEW_LEVEL: u8 = 7;
     let space = input.space;
     let n = space.len();
     let sea = input.sea;
     let h = input.elevation;
     let is_sea = |i: usize| h[i] <= sea;
-    let spacing_km = crate::grid::mean_spacing(space) * input.radius_m / 1000.0;
+
+    // Coarse view at level 7 for fetch and shelf width (identity on uniform
+    // worlds at level <= 7).
+    let view = (space.finest_level() > FETCH_VIEW_LEVEL).then(|| space.level_view(FETCH_VIEW_LEVEL));
+    let v_space: &Space = view.as_ref().map_or(space, |v| v.space());
+    let v_h_owned: Option<Vec<f64>> = view.as_ref().map(|v| v.restrict_mean(space, h));
+    let v_h: &[f64] = v_h_owned.as_deref().unwrap_or(h);
+    let vn = v_space.len();
+    let v_is_sea = |u: usize| v_h[u] <= sea;
+    let v_spacing_km = crate::grid::mean_spacing(v_space) * input.radius_m / 1000.0;
+    let node_of = |i: usize| view.as_ref().map_or(i, |v| v.owner(i));
 
     // Shore cells: land or sea with a neighbour across the waterline.
     let shore: Vec<bool> =
         (0..n).into_par_iter().map(|i| space.adjacent(i).any(|j| is_sea(j) != is_sea(i))).collect();
 
     // Shelf width: distance from the shelf edge inward through shallow sea
-    // (multi-source BFS from deep cells bordering shallow ones). A shore
-    // cell's distance is the width of the shelf in front of it; deep water
-    // right at the shore is distance 0. Searched out to a few wide shelves.
-    let shallow = |i: usize| is_sea(i) && sea - h[i] < p.shelf_depth_m;
-    let mut to_edge = vec![u32::MAX; n];
+    // on the level-7 view (multi-source BFS from deep cells bordering shallow
+    // ones). A shore cell's distance is the width of the shelf in front of it;
+    // deep water right at the shore is distance 0.
+    let shallow = |u: usize| v_is_sea(u) && sea - v_h[u] < p.shelf_depth_m;
+    let mut to_edge = vec![u32::MAX; vn];
     let mut queue = std::collections::VecDeque::new();
-    for i in 0..n {
-        if is_sea(i) && !shallow(i) {
-            to_edge[i] = 0;
-            if space.adjacent(i).any(&shallow) {
-                queue.push_back(i);
+    for (u, slot) in to_edge.iter_mut().enumerate() {
+        if v_is_sea(u) && !shallow(u) {
+            *slot = 0;
+            if v_space.adjacent(u).any(&shallow) {
+                queue.push_back(u);
             }
         }
     }
-    let max_hops = ((p.wide_shelf_km * 3.0) / spacing_km).ceil() as u32 + 1;
-    while let Some(i) = queue.pop_front() {
-        let d = to_edge[i];
+    let max_hops = ((p.wide_shelf_km * 3.0) / v_spacing_km).ceil() as u32 + 1;
+    while let Some(u) = queue.pop_front() {
+        let d = to_edge[u];
         if d >= max_hops {
             continue;
         }
-        for j in space.adjacent(i) {
-            if shallow(j) && to_edge[j] == u32::MAX {
-                to_edge[j] = d + 1;
-                queue.push_back(j);
+        for w in v_space.adjacent(u) {
+            if shallow(w) && to_edge[w] == u32::MAX {
+                to_edge[w] = d + 1;
+                queue.push_back(w);
             }
         }
     }
@@ -520,10 +533,11 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
                 onshore = onshore.max(dot(w3, d));
             }
         }
-        // Fetch: share of open water within a few rings.
+        // Fetch: share of open water within a few rings on the level-7 view.
+        let u0 = node_of(i);
         let fetch = {
-            let near = space.rings(i, p.fetch_rings);
-            let water = near[1..].iter().filter(|&&(j, _)| is_sea(j)).count();
+            let near = v_space.rings(u0, p.fetch_rings);
+            let water = near[1..].iter().filter(|&&(j, _)| v_is_sea(j)).count();
             water as f64 / (near.len() - 1).max(1) as f64
         };
         let wave = smooth(0.0, 1.0, (onshore.max(0.0) / p.wave_wind_m_s).powi(2) * fetch);
@@ -533,20 +547,39 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
         let sediment = smooth(0.0, 1.0, supply / p.sediment_discharge_m3_yr);
         let big_sediment = smooth(1.0, 4.0, supply / p.sediment_discharge_m3_yr);
 
-        // Slope: highest land around the shore, per cell spacing.
-        let peak = std::iter::once(i).chain(nb.iter().copied()).map(|c| h[c] - sea).fold(0.0f64, f64::max);
-        let slope = peak / (spacing_km.max(1e-6) * 1000.0);
+        // Slope: steepest rise from sea level around the shore, per face distance.
+        let mut slope = if h[i] > sea {
+            (h[i] - sea) / (space.area(i).sqrt() * input.radius_m).max(1.0)
+        } else {
+            0.0
+        };
+        for face in space.neighbours(i) {
+            let rise = h[face.leaf as usize] - sea;
+            if rise > 0.0 {
+                slope = slope.max(rise / (face.dist * input.radius_m).max(1.0));
+            }
+        }
         let steep = smooth(0.3, 1.0, slope / p.cliff_slope);
 
         // Shelf width in front of this stretch of shore (an enclosed shallow
         // sea with no edge in reach counts as the widest searched).
-        let hops = std::iter::once(i)
-            .chain(nb.iter().copied())
-            .filter(|&c| is_sea(c))
-            .map(|c| to_edge[c].min(max_hops))
-            .max()
-            .unwrap_or(0);
-        let shelf_km = hops as f64 * spacing_km;
+        let hops = if view.is_none() {
+            std::iter::once(i)
+                .chain(nb.iter().copied())
+                .filter(|&c| is_sea(c))
+                .map(|c| to_edge[c].min(max_hops))
+                .max()
+                .unwrap_or(0)
+        } else {
+            std::iter::once(u0)
+                .chain(nb.iter().map(|&c| node_of(c)))
+                .chain(v_space.adjacent(u0))
+                .filter(|&u| v_is_sea(u))
+                .map(|u| to_edge[u].min(max_hops))
+                .max()
+                .unwrap_or(0)
+        };
+        let shelf_km = hops as f64 * v_spacing_km;
         let wide = smooth(0.3, 1.0, shelf_km / p.wide_shelf_km);
         let tide = p.tide_m * (1.0 + shelf_km / p.wide_shelf_km.max(1e-6));
         let big_tide = smooth(0.5, 1.0, tide / p.big_tide_m);

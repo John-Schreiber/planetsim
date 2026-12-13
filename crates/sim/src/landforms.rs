@@ -19,6 +19,7 @@
 //! by setting) by each rock's `solubility` in rocks.toml. Tier 1 layer
 //! stacks or a carbonate stock can implement it later.
 
+use crate::dmath::DetMath;
 use crate::geom::{V3, cross, dot, length, sub, tangent};
 use crate::noise::smoothstep;
 use crate::tectonics::Boundary;
@@ -117,32 +118,39 @@ pub const MAX_RATE_TRANSFORM: f64 = 2.0e-7;
 /// 6. Otherwise stable.
 pub struct BoundaryProxy;
 
-/// The relative motion across a plate edge at cell `c`, if it has a
-/// neighbour on another plate: (unit normal toward that plate, opening
+/// Physical reach of deformation regimes around a plate boundary, km
+/// (0d plan §3.2: expressed in km rather than leaf rings).
+const BOUNDARY_REACH_KM: f64 = 100.0;
+const COLLAPSE_CLEAR_KM: f64 = 180.0;
+const BACKARC_MAX_KM: f64 = 260.0;
+
+/// The relative motion across a plate edge at cell `c`, if the crust grid
+/// has a neighbour on another plate: (unit normal toward that plate, opening
 /// speed (+ apart), tangential speed, unit tangent along the boundary), m/yr.
 pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
-    let t = &world.crust;
-    let space = &world.space;
-    let p = space.sample_pos(c);
+    let gspace = &world.crust_grid.space;
+    let p = world.space.sample_pos(c);
+    let g = gspace.locate(p);
+    let t = &world.plates;
     let r = world.params.radius_m;
-    let mine = t.plate[c] as usize;
+    let mine = t.plate[g] as usize;
     // The foreign neighbour moving fastest relative to this plate (ties to
     // the lowest index), so the choice doesn't depend on neighbour order.
     let mut best: Option<(f64, usize)> = None;
-    for j in space.adjacent(c) {
+    for j in gspace.adjacent(g) {
         if t.plate[j] as usize == mine {
             continue;
         }
-        let v = sub(world.plates.plates[t.plate[j] as usize].velocity(p, r), world.plates.plates[mine].velocity(p, r));
+        let v = sub(t.plates[t.plate[j] as usize].velocity(p, r), t.plates[mine].velocity(p, r));
         let s = length(v);
         if best.is_none_or(|(b, bj)| s > b || (s == b && j < bj)) {
             best = Some((s, j));
         }
     }
     let (_, j) = best?;
-    let q = space.sample_pos(j);
+    let q = gspace.sample_pos(j);
     let n = tangent(p, sub(q, p))?;
-    let v = sub(world.plates.plates[t.plate[j] as usize].velocity(p, r), world.plates.plates[mine].velocity(p, r));
+    let v = sub(t.plates[t.plate[j] as usize].velocity(p, r), t.plates[mine].velocity(p, r));
     let vn = dot(v, n);
     let along = cross(p, n);
     let vt = dot(v, along).abs();
@@ -151,29 +159,48 @@ pub fn edge_motion(world: &World, c: usize) -> Option<(V3, f64, f64, V3)> {
 
 impl DeformationSource for BoundaryProxy {
     fn deformation(&self, world: &World, c: usize) -> Deformation {
-        let t = &world.crust;
-        if !t.continental[c] {
+        if !world.crust.continental[c] {
             return Deformation::stable();
         }
-        let space = &world.space;
-        let p = space.sample_pos(c);
-        let width_m = crate::grid::mean_spacing(space) * world.params.radius_m;
+        let gspace = &world.crust_grid.space;
+        let t = &world.plates;
+        let p = world.space.sample_pos(c);
+        let g = gspace.locate(p);
+        let r_km = world.params.radius_m / 1000.0;
+        let g_spacing_km = crate::grid::mean_spacing(gspace) * r_km;
+        let width_m = g_spacing_km * 1000.0;
         let make = |regime, axis: V3, rate: f64, cap: f64| {
             let rate = rate.clamp(0.0, cap);
             Deformation { regime, axis, rate, total: rate * PROXY_ACTIVE_YR, proxy: true }
         };
-        let near = space.rings(c, 3);
+        let r1_km = BOUNDARY_REACH_KM.max(g_spacing_km * 1.1);
+        let r2_km = COLLAPSE_CLEAR_KM.max(g_spacing_km * 2.1);
+        let r3_km = BACKARC_MAX_KM.max(g_spacing_km * 3.0);
+        let max_rings = (r3_km / g_spacing_km.max(1e-6)).ceil() as u32;
+        let near: Vec<(usize, f64)> = gspace
+            .rings(g, max_rings)
+            .into_iter()
+            .map(|(u, _)| {
+                let d_km = if u == g {
+                    0.0
+                } else {
+                    dot(p, gspace.sample_pos(u)).clamp(-1.0, 1.0).acos_d() * r_km
+                };
+                (u, d_km)
+            })
+            .filter(|&(_, d_km)| d_km <= r3_km)
+            .collect();
         let converging = |i: usize| matches!(t.boundary[i], Boundary::Collision | Boundary::Subduction | Boundary::IslandArc);
-        let toward = |i: usize| tangent(p, sub(space.sample_pos(i), p));
+        let toward = |i: usize| tangent(p, sub(gspace.sample_pos(i), p));
 
         // 2. Shortening at or beside a converging boundary.
-        if let Some(&(j, _)) = near.iter().find(|&&(i, d)| d <= 1 && converging(i)) {
+        if let Some(&(j, _)) = near.iter().find(|&&(i, d)| d <= r1_km && converging(i)) {
             let axis = edge_motion(world, c).map(|e| e.0).or_else(|| toward(j)).unwrap_or_else(|| fallback_axis(p));
-            let conv = t.convergence_m_yr[j].abs().max(t.convergence_m_yr[c].abs());
+            let conv = t.convergence_m_yr[j].abs().max(t.convergence_m_yr[g].abs());
             return make(Regime::FoldThrust, axis, conv / (2.0 * width_m), MAX_RATE_FOLD);
         }
         // 3. A continent rifting apart.
-        if let Some(&(j, _)) = near.iter().find(|&&(i, d)| d <= 1 && t.boundary[i] == Boundary::Spreading) {
+        if let Some(&(j, _)) = near.iter().find(|&&(i, d)| d <= r1_km && t.boundary[i] == Boundary::Spreading) {
             let (axis, open) = match edge_motion(world, c) {
                 Some((n, vn, _, _)) => (n, vn.abs()),
                 None => (toward(j).unwrap_or_else(|| fallback_axis(p)), 0.01),
@@ -188,29 +215,29 @@ impl DeformationSource for BoundaryProxy {
             return make(Regime::Transform, along, vt / width_m, MAX_RATE_TRANSFORM);
         }
         // 5a. Thick crust no longer held up by convergence.
-        let held = near.iter().any(|&(i, d)| d <= 2 && converging(i));
-        let thick = t.tectonic_m[c];
+        let held = near.iter().any(|&(i, d)| d <= r2_km && converging(i));
+        let thick = world.crust.tectonic_m[c];
         if !held && thick > COLLAPSE_THICKNESS_M {
             // Spreading flows from thick toward thin crust.
-            let mut g = [0.0; 3];
-            for j in space.adjacent(c) {
+            let mut gvec = [0.0; 3];
+            for j in gspace.adjacent(g) {
                 if let Some(d) = toward(j) {
                     let w = thick - t.tectonic_m[j];
-                    g = [g[0] + w * d[0], g[1] + w * d[1], g[2] + w * d[2]];
+                    gvec = [gvec[0] + w * d[0], gvec[1] + w * d[1], gvec[2] + w * d[2]];
                 }
             }
-            let axis = tangent(p, g).unwrap_or_else(|| fallback_axis(p));
+            let axis = tangent(p, gvec).unwrap_or_else(|| fallback_axis(p));
             let excess = (thick - COLLAPSE_THICKNESS_M) / 10_000.0;
             return make(Regime::WideRift, axis, 3.0e-9 + 3.0e-9 * excess, MAX_RATE_WIDE);
         }
         // 5b. Behind a trench consuming old ocean floor (slab rollback).
         let trench = near.iter().find(|&&(i, d)| {
-            d >= 2 && t.boundary[i] == Boundary::Subduction && t.plate[i] == t.plate[c] && {
-                space.adjacent(i).any(|k| !t.continental[k] && t.age_myr[k] > 60.0)
+            d > r1_km && t.boundary[i] == Boundary::Subduction && t.plate[i] == t.plate[g] && {
+                gspace.adjacent(i).any(|k| !t.continental[k] && t.age_myr[k] > 60.0)
             }
         });
         if let Some(&(i, _)) = trench
-            && !near.iter().any(|&(k, d)| d <= 1 && converging(k))
+            && !near.iter().any(|&(k, d)| d <= r1_km && converging(k))
         {
             let axis = toward(i).unwrap_or_else(|| fallback_axis(p));
             return make(Regime::WideRift, axis, 4.0e-9, MAX_RATE_WIDE);

@@ -345,4 +345,31 @@ mod tests {
         }
         assert_eq!(w.digest(), b.digest());
     }
+
+    /// Coarse views (climate, gyres, life regions) stay uniform on a refined
+    /// tree, and `Params::check_levels` rejects levels above the start level.
+    #[test]
+    fn coarse_views_stay_uniform_and_check_levels_enforces_bounds() {
+        let mut p = Params::default();
+        assert!(p.check_levels(7).is_ok());
+        assert!(p.check_levels(5).is_ok());
+        assert!(p.check_levels(4).is_err(), "climate_level=5 > start=4 must fail");
+        p.climate_level = 4;
+        assert!(p.check_levels(4).is_err(), "gyre_level=5 > climate_level=4 must fail");
+        p.climate.gyre_level = 4;
+        assert!(p.check_levels(4).is_ok());
+        p.evolution.region_level = 5;
+        assert!(p.check_levels(4).is_err(), "regions_level=5 > start=4 must fail");
+
+        // On a refined tree (floor 5, refined to 7), climate and life views
+        // are clamped to floor 5 (uniform), never finest 7.
+        let space = crate::grid::refined_around(5, 3, [0.3, -0.5, 0.6], 0.6, 2);
+        let mut p = Params::default();
+        p.climate_level = 6;
+        p.evolution.region_level = 6;
+        let fields = World::noise_fields(&space, 3, &p);
+        let w = World::assemble(space, fields, 3, p);
+        assert_eq!(w.climate_grid.level, 5);
+        assert_eq!(w.life.region_level(), 5);
+    }
 }

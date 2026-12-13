@@ -722,42 +722,99 @@ impl FieldSet {
     }
 }
 
-/// Conservative explicit diffusion across leaf faces, `k = D·dt` in
-/// steradians, sub-stepped for stability.
+/// Conservative implicit (Backward Euler) diffusion across leaf faces,
+/// `k = D·dt` in steradians. Solves `(A + k L) c = A c_0` with deterministic
+/// Jacobi-preconditioned conjugate gradient, so it is unconditionally stable
+/// on adaptive trees with fine leaves (0d plan §3.2) and conserves `Σ v`
+/// (stock) or `Σ v·area` (intensive) to machine precision.
 fn diffuse(v: &mut [f64], kind: Kind, space: &Space, k: f64) {
     let n = space.len();
-    let conc = |v: &[f64], i: usize| match kind {
-        Kind::Stock => v[i] / space.area(i),
-        Kind::Intensive => v[i],
-    };
-    // Largest Σ k·len/dist / area over leaves sets the sub-steps.
-    let mut worst: f64 = 0.0;
-    for i in 0..n {
-        let s: f64 = space.neighbours(i).iter().map(|nb| nb.length / nb.dist).sum();
-        worst = worst.max(k * s / space.area(i));
+    if n == 0 || k <= 0.0 {
+        return;
     }
-    let steps = (worst / 0.2).ceil().max(1.0) as usize;
-    let k = k / steps as f64;
-    let mut delta = vec![0.0; n];
-    for _ in 0..steps {
-        delta.iter_mut().for_each(|d| *d = 0.0);
+    let mut x: Vec<f64> = (0..n)
+        .map(|i| match kind {
+            Kind::Stock => v[i] / space.area(i),
+            Kind::Intensive => v[i],
+        })
+        .collect();
+    let b: Vec<f64> = (0..n)
+        .map(|i| match kind {
+            Kind::Stock => v[i],
+            Kind::Intensive => v[i] * space.area(i),
+        })
+        .collect();
+    let total_before: f64 = b.iter().sum();
+
+    // Diagonal of M = A + k L: diag[i] = area_i + k · Σ (len / dist).
+    let diag: Vec<f64> = (0..n)
+        .map(|i| {
+            let s: f64 = space.neighbours(i).iter().map(|nb| nb.length / nb.dist).sum();
+            space.area(i) + k * s
+        })
+        .collect();
+
+    // Matrix-vector product y = (A + k L) p.
+    let apply = |p: &[f64], y: &mut [f64]| {
         for i in 0..n {
+            let pi = p[i];
+            let mut lap = 0.0;
             for nb in space.neighbours(i) {
-                let j = nb.leaf as usize;
-                if j <= i {
-                    continue;
-                }
-                let flux = k * nb.length / nb.dist * (conc(v, i) - conc(v, j));
-                delta[i] -= flux;
-                delta[j] += flux;
+                lap += (nb.length / nb.dist) * (pi - p[nb.leaf as usize]);
             }
+            y[i] = space.area(i) * pi + k * lap;
         }
+    };
+
+    let mut ap = vec![0.0; n];
+    apply(&x, &mut ap);
+    let mut r: Vec<f64> = (0..n).map(|i| b[i] - ap[i]).collect();
+    let b_inf = b.iter().map(|&val| val.abs()).fold(0.0, f64::max);
+    let tol = 1e-12 * b_inf.max(1e-30);
+
+    let mut z: Vec<f64> = (0..n).map(|i| r[i] / diag[i]).collect();
+    let mut p = z.clone();
+    let mut rz: f64 = r.iter().zip(&z).map(|(&ri, &zi)| ri * zi).sum();
+    let rz_tol = 1e-24 * rz.max(1e-300);
+
+    let max_iters = n.clamp(64, 512);
+    for _ in 0..max_iters {
+        let r_inf = r.iter().map(|&val| val.abs()).fold(0.0, f64::max);
+        if r_inf <= tol || rz <= rz_tol {
+            break;
+        }
+        apply(&p, &mut ap);
+        let pap: f64 = p.iter().zip(&ap).map(|(&pi, &api)| pi * api).sum();
+        if pap <= 0.0 {
+            break;
+        }
+        let alpha = rz / pap;
         for i in 0..n {
-            v[i] += match kind {
-                Kind::Stock => delta[i],
-                Kind::Intensive => delta[i] / space.area(i),
-            };
+            x[i] += alpha * p[i];
+            r[i] -= alpha * ap[i];
         }
+        let mut rz_new = 0.0;
+        for i in 0..n {
+            z[i] = r[i] / diag[i];
+            rz_new += r[i] * z[i];
+        }
+        let beta = rz_new / rz;
+        for i in 0..n {
+            p[i] = z[i] + beta * p[i];
+        }
+        rz = rz_new;
+    }
+
+    // Remove any tiny CG stopping residual uniformly so conservation is exact.
+    let total_after: f64 = (0..n).map(|i| x[i] * space.area(i)).sum();
+    let total_area: f64 = space.areas().iter().sum();
+    let corr = (total_before - total_after) / total_area;
+    for i in 0..n {
+        let ci = x[i] + corr;
+        v[i] = match kind {
+            Kind::Stock => ci * space.area(i),
+            Kind::Intensive => ci,
+        };
     }
 }
 
@@ -1222,5 +1279,30 @@ writable = true
         assert!((fs.total_raw(h, &space) - before).abs() < 1e-12);
         assert!(fs.raw(h)[100] < 1.0 / space.area(100));
         assert!(fs.raw(h).iter().all(|&x| x >= -1e-12));
+    }
+
+    #[test]
+    fn diffusion_implicit_stable_on_refined_tree() {
+        let (mut space, mut fs, ..) = world();
+        let t = "format = 1\n[[field]]\nid = \"heat\"\nunit = \"1\"\nkind = \"intensive\"\ndefault = 0.0\nprocess = [{ diffuse = { length_m = 2.0e6, time_yr = 1.0 } }]\n[[field]]\nid = \"mass\"\nunit = \"kg\"\nkind = \"stock\"\ndefault = 0.0\nprocess = [{ diffuse = { length_m = 2.0e6, time_yr = 1.0 } }]\n";
+        fs.load_data("fields.toml", &[layer(None, t)]).unwrap();
+        // Refine three rounds around one point (8x finer leaves).
+        for _ in 0..3 {
+            let samples = space.samples().to_vec();
+            let r = space.refine(|i, _| samples[i][2] > 0.92);
+            fs.remap(&r, &space);
+        }
+        let h = fs.find("heat").unwrap();
+        let m = fs.find("mass").unwrap();
+        let finest = (0..space.len()).max_by_key(|&i| space.key(i).level()).unwrap();
+        fs.raw_mut(h)[finest] = 1.0 / space.area(finest);
+        fs.raw_mut(m)[finest] = 10.0;
+        let h_before = fs.total_raw(h, &space);
+        let m_before = fs.total_raw(m, &space);
+        fs.apply_builtins(&space, 1.0, 6.371e6);
+        assert!((fs.total_raw(h, &space) - h_before).abs() < 1e-12);
+        assert!((fs.total_raw(m, &space) - m_before).abs() < 1e-12);
+        assert!(fs.raw(h).iter().all(|&x| x >= -1e-12));
+        assert!(fs.raw(m).iter().all(|&x| x >= -1e-12));
     }
 }

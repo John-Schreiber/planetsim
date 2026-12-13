@@ -158,6 +158,29 @@ pub(crate) fn crustal_flow_delta(space: &Space, thick: &[f64], max_thickness_m: 
     delta
 }
 
+/// Apply a precomputed thickness `delta` (e.g. from [`crustal_flow_delta`]
+/// prolonged from the crust grid) to `thick` and `elevation` by local Airy
+/// buoyancy of each column's continental `share`.
+pub(crate) fn apply_crustal_flow_delta(
+    tp: &TectonicParams,
+    sea: f64,
+    elevation: &mut [f64],
+    thick: &mut [f64],
+    share: &[f64],
+    delta: &[f64],
+) {
+    for (i, &d) in delta.iter().enumerate() {
+        if d == 0.0 {
+            continue;
+        }
+        let t = thick[i];
+        let before = tp.isostatic_elevation_mix(t, share[i], sea);
+        let after_t = (t + d).max(0.0);
+        elevation[i] += tp.isostatic_elevation_mix(after_t, share[i], sea) - before;
+        thick[i] = after_t;
+    }
+}
+
 /// Lower-crustal flow on `thick`, adjusting `elevation` by local Airy buoyancy
 /// (of each column's continental `share`).
 /// Flattens orogenic plateaus while conserving crustal volume.
@@ -172,14 +195,5 @@ pub(crate) fn apply_crustal_flow(
 ) {
     let frac = (tp.crustal_flow_per_myr * dt / 1e6).clamp(0.0, 1.0);
     let delta = crustal_flow_delta(space, thick, tp.max_crust_thickness_m, frac);
-    for (i, &d) in delta.iter().enumerate() {
-        if d == 0.0 {
-            continue;
-        }
-        let t = thick[i];
-        let before = tp.isostatic_elevation_mix(t, share[i], sea);
-        let after_t = (t + d).max(0.0);
-        elevation[i] += tp.isostatic_elevation_mix(after_t, share[i], sea) - before;
-        thick[i] = after_t;
-    }
+    apply_crustal_flow_delta(tp, sea, elevation, thick, share, &delta);
 }

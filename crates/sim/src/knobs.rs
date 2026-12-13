@@ -162,6 +162,23 @@ pub fn load_defaults_in(roots: &sim_core::data::Roots) -> Result<Vec<(&'static s
         let f = &KNOB_DATA[0];
         return Err(DataError::new(f.name, sim_core::data::DataSource::Embedded, format!("knob {:?} has no default row", k.key)));
     }
+    let val = |k: &str| out.iter().find(|(key, _)| *key == k).map(|(_, v)| *v as u32);
+    if let (Some(leaf), Some(clim), Some(gyre), Some(reg)) = (
+        val("numerics.leaf_level"),
+        val("numerics.climate_level"),
+        val("numerics.gyre_level"),
+        val("life.regions_level"),
+    ) {
+        let mut p = Params::rust_defaults();
+        p.leaf_level = leaf;
+        p.climate_level = clim;
+        p.climate.gyre_level = gyre;
+        p.evolution.region_level = reg;
+        if let Err(msg) = p.check_levels(leaf) {
+            let f = &KNOB_DATA[0];
+            return Err(DataError::new(f.name, sim_core::data::DataSource::Embedded, msg));
+        }
+    }
     Ok(out)
 }
 

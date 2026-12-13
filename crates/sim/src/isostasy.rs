@@ -35,15 +35,32 @@ impl World {
                     *h += tp.isostatic_elevation_mix(*t, share[i], sea) - before;
                 });
         }
-        crate::tectonics::apply_crustal_flow(
-            &self.space,
-            tp,
-            sea,
-            self.fields.values_mut(H.elevation),
-            &mut self.crust.thickness_m,
-            &self.crust.continental_share,
-            dt,
-        );
+        let tr = self.crust_grid.transfer(&self.space);
+        if tr.is_identity() {
+            crate::tectonics::apply_crustal_flow(
+                &self.space,
+                tp,
+                sea,
+                self.fields.values_mut(H.elevation),
+                &mut self.crust.thickness_m,
+                &self.crust.continental_share,
+                dt,
+            );
+        } else {
+            let frac = (tp.crustal_flow_per_myr * dt / 1e6).clamp(0.0, 1.0);
+            let grid_thick = tr.restrict(&self.crust.thickness_m);
+            let grid_delta =
+                crate::tectonics::crustal_flow_delta(&self.crust_grid.space, &grid_thick, tp.max_crust_thickness_m, frac);
+            let leaf_delta = tr.prolong(&grid_delta);
+            crate::tectonics::apply_crustal_flow_delta(
+                tp,
+                sea,
+                self.fields.values_mut(H.elevation),
+                &mut self.crust.thickness_m,
+                &self.crust.continental_share,
+                &leaf_delta,
+            );
+        }
         self.surface_change.copy_from_slice(self.fields.values(H.elevation));
     }
 
@@ -52,7 +69,6 @@ impl World {
     /// Airy + thermal + dynamic target on the mantle's timescale.
     pub(crate) fn relax_isostasy(&mut self, dt: f64) {
         let p = &self.params;
-        let tp = &p.tectonics;
         let sea = p.sea_level_m;
 
         // Surface loads: material removed or added changes crustal thickness,
@@ -80,6 +96,9 @@ impl World {
         //   fill is carried by the plate's stiffness instead of sinking, while
         //   eroding a whole range rebounds the region.
         // - Plus thermal subsidence of ocean floor and plume swell.
+        let tr = if p.flexure_passes > 0 { Some(self.crust_grid.transfer(&self.space)) } else { None };
+        let p = &self.params;
+        let tp = &p.tectonics;
         {
             let t = &self.crust;
             let ice = self.fields.values(H.ice).to_vec();
@@ -102,7 +121,15 @@ impl World {
                 let ratio = if tectonic[i] + load[i] > sea { rc / rm } else { (rc - rw) / (rm - rw) };
                 *c = load[i] * ratio + ice[i] * ri / rm;
             });
-            erosion::flexural_filter(&self.space, comp, p.flexure_passes);
+            if let Some(tr) = tr {
+                if tr.is_identity() {
+                    erosion::flexural_filter(&self.space, comp, p.flexure_passes);
+                } else {
+                    let mut grid_comp = tr.restrict(comp);
+                    erosion::flexural_filter(&self.crust_grid.space, &mut grid_comp, p.flexure_passes);
+                    *comp = tr.prolong(&grid_comp);
+                }
+            }
             let max_depth = sea + tp.max_ocean_depth_m;
             let frac = 1.0 - (-dt / p.mantle_relaxation_yr.max(1.0)).exp_d();
             elev.par_iter_mut().enumerate().for_each(|(i, h)| {

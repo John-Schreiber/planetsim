@@ -26,8 +26,17 @@ fn main() {
         let (k, v) = kv.split_once('=').expect("key=value");
         p.set_knob_text(k, v).unwrap_or_else(|e| panic!("{e}"));
     }
+    let refine_spec = std::env::var("PROFILE_REFINE").ok();
     let age_myr: f64 = std::env::var("PROFILE_AGE_MYR").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-    let mut w = if age_myr > 0.0 {
+    let mut w = if let Some(spec) = refine_spec {
+        // Format: "<rad>:<rounds>" (e.g. "0.35:2" -> level + 2 rounds over a 0.35 rad cap).
+        let (rad_s, rounds_s) = spec.split_once(':').expect("PROFILE_REFINE=<rad>:<rounds>");
+        let rad: f64 = rad_s.parse().expect("cap radius rad");
+        let rounds: u32 = rounds_s.parse().expect("refinement rounds");
+        let space = sim::grid::refined_around(level as u8, 1, [0.3, -0.5, 0.6], rad, rounds);
+        let fields = World::noise_fields(&space, 1, &p);
+        World::assemble(space, fields, 1, p)
+    } else if age_myr > 0.0 {
         let path = std::path::PathBuf::from(format!("out/profile/world-L{level}-S1-{age_myr}.psnap"));
         match World::load(&path) {
             Ok(mut w) => {
