@@ -12,7 +12,7 @@
 //!       and spectra; writes the [perf], [pulse_top] and [cadence] parts of
 //!       tests/fixtures/baseline-0.1-perf.toml and the series as
 //!       baseline-0.1-pulse.csv. Run it under the queue hold, in release.
-//!   cargo ex baseline -- check [level] [myr] [plates|noplates]
+//!   cargo ex baseline -- check [level] [myr] [plates|noplates] [seeds=1,2]
 //!       Run every seed at `level` (default the defs') for `myr` (default
 //!       the defs') and compare with the fixture, without writing it: every
 //!       start statistic, and the end statistics when `myr` is the fixture's.
@@ -151,6 +151,11 @@ fn check(args: &[String]) {
     let mut params = sim::Params::default();
     if args.get(2).map(String::as_str) == Some("noplates") {
         params.tectonics.plate_count = 0;
+    }
+    // `seeds=1,2`: only these seeds (a quick check; the fixture's means are
+    // over all its seeds, so expect wider misses).
+    if let Some(list) = args.iter().find_map(|a| a.strip_prefix("seeds=")) {
+        defs.run.seeds = list.split(',').map(|x| x.parse().expect("seed")).collect();
     }
     let file = fixture::File::parse(&std::fs::read_to_string(fixtures().join("baseline-0.1.toml")).expect("fixture"))
         .expect("fixture");
