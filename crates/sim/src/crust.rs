@@ -246,3 +246,45 @@ fn leaves_of(t: &Tectonics, tr: &Transfer) -> Crust {
         dynamic_topo: tr.prolong(&t.dynamic_topo),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Params;
+
+    fn refined_world() -> World {
+        let space = crate::grid::refined_around(5, 3, [0.3, -0.5, 0.6], 0.8, 2);
+        let p = Params::default();
+        let fields = World::noise_fields(&space, 3, &p);
+        World::assemble(space, fields, 3, p)
+    }
+
+    /// Σ thickness·area on the leaves and on the grid, relative difference.
+    fn volume_gap(w: &mut World) -> f64 {
+        let tr = w.crust_grid.transfer(&w.space);
+        let (a, b) = (tr.leaf_total(&w.crust.thickness_m), tr.grid_total(&w.plates.thickness_m));
+        (a - b).abs() / b
+    }
+
+    /// On a refined tree the leaves hold the grid's crust volume, tick
+    /// after tick, and a saved world runs on as the unsaved one does.
+    #[test]
+    fn a_refined_world_keeps_the_grid_crust() {
+        let mut w = refined_world();
+        assert!(!w.crust_grid.transfer(&w.space).is_identity());
+        assert_eq!(w.crust_grid.level(), 5);
+        let gap = volume_gap(&mut w);
+        assert!(gap < 1e-12, "at creation: {gap}");
+        for _ in 0..15 {
+            w.step(1e5);
+            let gap = volume_gap(&mut w);
+            assert!(gap < 1e-12, "at {} yr: {gap}", w.time_yr);
+        }
+        let mut b = World::from_snapshot_bytes(&w.snapshot_bytes().unwrap()).unwrap();
+        for _ in 0..5 {
+            w.step(1e5);
+            b.step(1e5);
+        }
+        assert_eq!(w.digest(), b.digest());
+    }
+}

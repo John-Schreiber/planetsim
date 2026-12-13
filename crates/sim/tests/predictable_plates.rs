@@ -11,11 +11,23 @@ fn branch(hidden: u64) -> World {
     w
 }
 
+/// The same on a hand-refined tree (0d D1): leaves at levels 5–7 over a
+/// cap, the plates on their own level-5 crust grid.
+fn refined_branch(hidden: u64) -> World {
+    let space = sim::grid::refined_around(5, 5, [0.3, -0.5, 0.6], 0.7, 2);
+    let p = Params::default();
+    let fields = World::noise_fields(&space, 5, &p);
+    let mut w = World::assemble(space, fields, 5, p);
+    w.reseed(hidden);
+    w
+}
+
 /// Files whose changes can move the plates. The test is slow (about a
 /// minute), so outside release builds it runs only when one of these differs
 /// from HEAD.
 const PLATE_FILES: &[&str] = &[
     "src/tectonics",
+    "src/crust.rs",
     "src/world",
     "../sim-space/src",
     "../sim-core/src/dmath.rs",
@@ -62,9 +74,26 @@ fn plates_ignore_the_hidden_seed() {
         );
         return;
     }
-    let (mut a, mut b) = (branch(1), branch(2));
+    same_plates(branch(1), branch(2), 300.0);
+}
+
+#[test]
+fn plates_ignore_the_hidden_seed_on_a_refined_tree() {
+    if !should_run() {
+        eprintln!("skipped: see plates_ignore_the_hidden_seed");
+        return;
+    }
+    let (a, b) = (refined_branch(1), refined_branch(2));
+    let levels = a.space.level_counts();
+    assert!(levels.iter().filter(|&&c| c > 0).count() >= 3, "a refined tree: {levels:?}");
+    assert_eq!(a.crust_grid.level(), 5, "the crust grid stays at the start level");
+    assert_eq!(a.plates.plate.len(), 6 << 10);
+    same_plates(a, b, 150.0);
+}
+
+/// Step two branches `myr` and check they agree on the plates.
+fn same_plates(mut a: World, mut b: World, myr: f64) {
     let dt = 2e5;
-    let myr = 300.0;
     for _ in 0..(myr * 1e6 / dt) as usize {
         a.step(dt);
         b.step(dt);
