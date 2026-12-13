@@ -3,13 +3,16 @@
 *Status: plan, build-free (2026-12-13, branch `plan-0d0e`), revised the
 same day after [review](../worklogs/2026-12-13-plan-0d0e-review.md) and
 the owner's answer ("I want to build in a logical order, don't rush
-things"). Nothing here is built. Both steps come after the 0c port and
-before layer 1. Choices for the owner are in §9.*
+things"), then reordered on their "move human scale up": the first layer 1
+steps now follow 0d, ahead of 0e. Nothing here is built. Choices for the
+owner are in §9.*
 
 **0d** turns on stored refinement: the tree gets finer where the world is
-interesting, down to about 1 km in a few places. **0e** gives the ground
-its record: rock columns, ice that carves and leaves deposits, and
-wetlands. Ocean and air layers come later (step F).
+interesting, down to about 1 km in a few places. Then the globe draws
+those cells and the camera first reaches the ground ([layer 1](layer1-plan.md)
+steps 1 and 2). **0e** then gives the ground its record, seen as it is
+built: rock columns, ice that carves and leaves deposits, and wetlands.
+Ocean and air layers come later (step F).
 
 The owner's requirements:
 
@@ -230,10 +233,10 @@ on the new samples.
 
 **Other readers:** `World::level()` becomes the stored start level.
 Forecast clones freeze the tree. The app keeps a uniform display grid
-(`numerics.display_level`, default 7), so frames and picking don't change;
-the B inspector gets the real keys. Layer 1 step 2b removes the display
-grid. Until then fine ground is seen in the inspector and in `ex region`
-(new in D3: a hillshade map of a chosen area at leaf resolution).
+(`numerics.display_level`, default 7), so frames and picking don't change
+during D3–D4; the B inspector gets the real keys, and `ex region` (new in
+D3) writes a hillshade map of a chosen area at leaf resolution. Step H1,
+next after D4, removes the display grid and draws the tree.
 
 ### 3.4 Pacing and tick time
 
@@ -386,7 +389,7 @@ after the ice leaves is a fjord.
 | per particle | last glaciated, greatest thickness, flow direction, total ice erosion, till source mix |
 | rest-frame points at leaf spacing, capped | cold-phase margin and today's margin (age, flow direction), subglacial meltwater paths |
 
-Layer 1 draws from it: U-valleys from the trough leaves, cirques at thin
+Layer 1 draws from it (step 4): U-valleys from the trough leaves, cirques at thin
 ice on high headwalls, moraines along margin points (recessional ones
 between the two margins), drumlins on till along the flow, eskers along
 the meltwater points, kettles on outwash and till near margins, erratics
@@ -436,24 +439,40 @@ country on a real seed.
 ## 5. Steps and checkpoints
 
 Each step is its own branch from `0.2`, merged when its checkpoint passes,
-in this order, by dependency. `L1 #n` is row n of
-[layer 1's request table](layer1-plan.md#82-every-request-the-layer-1-specs-made);
-`row n` is the 0c worklog's "Left to do" table.
+in this order. This table is the joint order of 0d, 0e and
+[layer 1](layer1-plan.md#2-steps-and-checkpoints); `L1-n` is its step n,
+`L1 #n` row n of
+[its request table](layer1-plan.md#82-every-request-the-layer-1-specs-made),
+and `row n` the 0c worklog's "Left to do" table.
 
-| Step | What | Needs | Sessions |
-|---|---|---|---|
-| D1 | crust grid | 0c | 3 |
-| D2 | mesh-independent processes | D1 | 2 |
-| D3 | refinement live | D2 | 3–4 |
-| D4 | pacing, pulse test, cell comparison | D3 | 2 |
-| E1 | materials and columns | D1 | 2 |
-| E2 | columns move and matter | E1, D3 | 2 |
-| G1 | ice on fine cells | D4, E2 | 2–3 |
-| G2 | glacial erosion, deposits, record, fjords | G1 | 2–3 |
-| W | wetlands | E2, G2 | 2 |
-| T | tuning | all above | 3–4 |
-| V | verification and docs | T | 1 |
-| F | ocean and air layers | E; before layer 1 step 5 | 2–3 |
+| Step | What | Needs | Sessions | Seen |
+|---|---|---|---|---|
+| D1 | crust grid | 0c | 3 | |
+| D2 | mesh-independent processes | D1 | 2 | |
+| D3 | refinement live | D2 | 3–4 | B inspector, maps |
+| D4 | pacing, pulse test, cell comparison | D3 | 2 | |
+| H1 | the globe draws the tree (L1-2b) | D4 | 1–2 | **fine cells on the globe** |
+| L1-1 | layer 1 foundations | 0c | 1–2 | |
+| L1-2 | camera to the ground (rest of L1-2) | H1, L1-1 | 2 | **first zoom to the ground** |
+| E1 | materials and columns | D1, L1-1 | 2 | |
+| E2 | columns move and matter | E1, D3 | 2 | rock colour, layers in walls |
+| G1 | ice on fine cells | D4, E2 | 2–3 | mountain glaciers |
+| G2 | glacial erosion, deposits, record, fjords | G1 | 2–3 | U-valleys, fjords, lakes |
+| W | wetlands | E2, G2 | 2 | wetland ground |
+| T | tuning | the sim steps above | 3–4 | |
+| V | verification and docs | T | 1 | |
+| L1-3, L1-4 | pace; band 0 and 1 drawing with the glacial forms | E2, G2, W | 6–7 | moraines, drumlins, eskers, kettles |
+| F | ocean and air layers | E2; before L1-5 | 2–3 | |
+| L1-5 to L1-9 | microclimate, life, marks, bench, patch removal | layer 1's plan | 9–10 | |
+
+**Why the ground view comes before rock columns.** L1-1 and L1-2 need
+nothing from 0e ([layer 1 §8.1](layer1-plan.md#81-what-each-step-needs)):
+the ground's height is the leaf elevation plus stateless octaves, and its
+colour comes from today's setting-based rock. So the first view shows real
+fine cells on placeholder ground. Rock columns are needed for drawing that
+ground properly (L1-4), so E and G stay ahead of it, and each shows in the
+ground view as it lands. They do need L1-1 first only because it moves
+`rocks.toml` into `materials.toml`.
 
 **D1. Crust grid** (§3.1; rows 9, 12). `Transfer`; tectonics on its own
 space; then the share mixture and detail fade.
@@ -487,7 +506,27 @@ cells** comparison, before anything is tuned: uniform against adaptive at
 the same leaf count (statistics, step time, pulse, `ex region` maps).
 Report it to the owner; adaptive stands unless they say otherwise.
 
-**E1. Materials and columns** (§4.1; row 15; L1 #33–#35).
+**H1. The globe draws the tree** ([L1-2b](layer1-plan.md#step-2-viewed-refinement-to-1-m),
+taken first). Tiles address leaves by key with `sample_many`; frames carry
+the keys; the smoother carries its keyframes across a tree change (a split
+or merge shows as a cut until L1-3's eases); picking by key; the display
+grid and lookup texture go.
+*Checkpoint:* play build with refined coasts and ranges visible on the
+globe, matching the B inspector; a run with passes landing shows no
+flicker; drawn shape and colours don't change with the camera; frame time
+within today's budget.
+
+**L1-1 and L1-2.** As in [layer 1's plan](layer1-plan.md#2-steps-and-checkpoints)
+(checkpoints K1, K2), with two things the adaptive tree adds to L1-2:
+the octaves start at a wavelength that follows the local sample spacing
+smoothly, so 1 km and 72 km areas have neither a gap nor doubled relief;
+and a pass under a walker doesn't move the ground at eye height by more
+than it moves the leaf. The patch goes off by default here (L1-2f), so
+close-ups lose its gullies and rock colour until E2 and L1-4.
+
+**E1. Materials and columns** (§4.1; row 15; L1 #33–#35). The rows are
+already in `materials.toml` (L1-1); E1 adds permeability, replaces the
+`Rock` enum and builds the columns.
 *Checkpoint:* canyon and `tests/rocks.rs` unchanged; digest unchanged
 apart from new state; `ex column` (new) at 0 and 500 Myr; snapshot round
 trip, size (columns ~40 MB at 150k) and step time stated.
@@ -526,12 +565,16 @@ freeze-out, `K_g` and the cold phase, peat rates. The fixture run moves to
 level 7.
 *Checkpoint:* `ex baseline -- check 7 500 plates` with every miss inside
 tolerance or explained; new fixture; pulse test passes; a seed with New
-England-like country, shown in `ex region` maps; play build for the owner.
+England-like country, seen on the globe and from the ground; play build for
+the owner.
 
 **V. Verification.** Determinism set and `crossplatform.ps1` on an
 adaptive world (needs the Linux host; otherwise recorded open, roadmap
 B4), rustdoc, roadmap rows.
 *Checkpoint:* `ftest-all`, `cargo lint`, `cargo docs`.
+
+**L1-4's glacial forms** (new in layer 1's plan as 4g): the features of
+§4.4's record, and the wetland look.
 
 **F. Ocean and air layers** (later, not dropped). After layer 1 steps 1–4,
 which don't need them, and before step 5, which does (L1 #37, #40
@@ -557,28 +600,32 @@ exist.
 
 | While the slot builds | Build-free |
 |---|---|
-| D1–D2 | `materials.toml` rows and permeability; `strata.toml` rules |
-| D3–D4 | `refinement.toml` in km; the ice solver write-up and its test cases |
+| D1–D2 | layer 1's `scenes.toml` and material rows; `strata.toml` rules |
+| D3–D4 | `refinement.toml` in km; the frame and smoother changes H1 needs |
+| H1, L1-1, L1-2 | permeability; the ice solver write-up and its test cases |
 | E1–E2 | glacial and wetland constants with Earth sources; wetland plant rows |
-| G–W | tuning probes; the `ex landscape` measures |
+| G–W | tuning probes; the `ex landscape` measures; 4g's features |
 
 A new table is checked only once its Rust loader is published; until then
 parse it with Python's `tomllib`. Two agents at most, one building.
 
 ## 7. Estimates
 
-In build sessions (one usage window with the build slot):
+In build sessions (one usage window with the build slot), counted from the
+start of D1:
 
-| Part | Sessions |
-|---|---|
-| 0d (D1–D4) | 10–11 |
-| 0e rock (E1–E2) | 4 |
-| 0e ice and wetlands (G1, G2, W) | 6–8 |
-| tuning and verification (T, V) | 4–5 |
-| **before layer 1** | **24–28** |
-| F, during layer 1 | 2–3 |
+| Milestone | Part's sessions | Total by then |
+|---|---|---|
+| 0d done (D1–D4) | 10–11 | 10–11 |
+| **globe shows fine cells** (H1) | 1–2 | **11–13** |
+| **first zoom to the ground** (L1-1, L1-2) | 3–4 | **14–17** |
+| rock columns (E1–E2) | 4 | 18–21 |
+| ice, fjords, wetlands (G1, G2, W) | 6–8 | 24–29 |
+| tuned and verified (T, V) | 4–5 | 28–34 |
+| pace and ground drawing (L1-3, L1-4) | 6–7 | 34–41 |
+| ocean and air (F), rest of layer 1 | 11–13 | 45–54 |
 
-Build-free sessions beside them: about 5.
+Build-free sessions run beside them, about one for every two.
 
 ## 8. Risks
 
@@ -596,7 +643,8 @@ Build-free sessions beside them: about 5.
    D2 before refinement is on.
 6. **One tuning pass for four sources of drift.** Each has an off switch
    (budget at the floor, rock weights 0, `K_g` 0, no peat).
-7. **The globe doesn't show the fine ground** until layer 1 step 2.
+7. **The first ground view is on placeholders** (setting-based rock,
+   preset detail, no eases, patch off) until E2 and L1-4.
 8. **Parallel work in `cryosphere.rs`** (`ice-opt`) against G1.
 
 ## 9. Decisions
@@ -605,7 +653,8 @@ Build-free sessions beside them: about 5.
 
 Never coarser than ~72 km and ~1 km where warranted, with cost budgeted;
 fine cells where there is ice; ocean and air refinement deferred; glacial
-landforms and fjords, wetlands, New England as the reference.
+landforms and fjords, wetlands, New England as the reference; human scale
+moved up (the globe and the first ground view follow 0d).
 
 ### 9.2 For the owner
 
@@ -617,10 +666,11 @@ Each has a default, so nothing blocks.
    after E2.
 2. **The tick may reach ~145 ms** (1.75× today) for the finer world.
    *Default:* yes.
-3. **The globe stays at 72 km through 0d and 0e;** fine ground is seen in
-   the B inspector and `ex region` maps. *Default:* yes. The other way is
-   to pull layer 1 steps 2a–2b forward after D4 (precision and tiles by
-   key, about 1–2 sessions).
+3. **Human scale before rock.** "Move human scale up" is read as: globe
+   and first ground view right after 0d, with rock, ice and wetlands next
+   and the drawing of them after. *Default:* this order. The other reading,
+   all of layer 1 before 0e, would draw bands 0 and 1 on placeholder rock
+   and redo them.
 4. **A cold phase each tick** stands for glacial cycles (5 K, 80 % of the
    time). *Default:* on. Without it deglaciated country only appears over
    millions of years, and buried by little record.
@@ -653,3 +703,6 @@ Each has a default, so nothing blocks.
     sink, a flux to the carbon and CH4 stocks, then a climate regression.
 15. Adaptive cells are the default after the D4 comparison. *Reverse:*
     budget at a uniform count.
+16. Pace (L1-3) waits until after V, since no sim step needs it; a tree
+    change shows as a cut until then. *Reverse:* L1-3 right after L1-2 (2
+    sessions later for rock and ice).
