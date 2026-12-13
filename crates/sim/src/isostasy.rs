@@ -3,7 +3,7 @@
 use crate::fields::H;
 use rayon::prelude::*;
 
-use super::World;
+use crate::World;
 use crate::dmath::DetMath;
 use crate::erosion;
 use crate::tectonics::Tectonics;
@@ -13,7 +13,7 @@ impl World {
     /// roots delaminate, and crust past the maximum thickness flows sideways.
     /// Only surface loads go through flexure later; spreading tectonic
     /// thickening flexurally would sink every coast near a mountain belt.
-    pub(super) fn step_crust_airy(&mut self, dt: f64) {
+    pub(crate) fn step_crust_airy(&mut self, dt: f64) {
         let tp = &self.params.tectonics;
         let sea = self.params.sea_level_m;
         {
@@ -50,7 +50,7 @@ impl World {
     /// Phase 3: Surface loads change crustal thickness, relax viscoelastically
     /// into local compensation, and the elevation relaxes toward its flexural
     /// Airy + thermal + dynamic target on the mantle's timescale.
-    pub(super) fn relax_isostasy(&mut self, dt: f64) {
+    pub(crate) fn relax_isostasy(&mut self, dt: f64) {
         let p = &self.params;
         let tp = &p.tectonics;
         let sea = p.sea_level_m;
@@ -123,7 +123,7 @@ impl World {
     }
 
     /// Volume of water below level `s`, m³.
-    pub(super) fn ocean_volume_at(&self, s: f64) -> f64 {
+    pub(crate) fn ocean_volume_at(&self, s: f64) -> f64 {
         // Fixed-size chunks summed in order: parallel but deterministic (see
         // the weathering sum).
         const CHUNK: usize = 4096;
@@ -139,12 +139,12 @@ impl World {
     /// Solve sea level so the oceans hold the conserved water volume. Crust
     /// that rises (plumes, young ocean floor, sediment) pushes the sea up;
     /// basins that deepen let it fall.
-    pub(super) fn update_sea_level(&mut self) {
+    pub(crate) fn update_sea_level(&mut self) {
         self.params.sea_level_m = self.sea_level_for(self.ocean_water_m3());
     }
 
     /// The sea level at which the oceans hold `target` m³.
-    pub(super) fn sea_level_for(&self, target: f64) -> f64 {
+    pub(crate) fn sea_level_for(&self, target: f64) -> f64 {
         let (mut lo, mut hi) = self.fields.values(H.elevation).iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h), b.max(h)));
         if target <= 0.0 {
             return lo;
@@ -251,8 +251,8 @@ impl VolumeBounds {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Params;
     use super::*;
+    use crate::world::Params;
 
     /// The sea-level solve, which decides most bisection steps from bounds,
     /// lands on exactly the level that bisecting on the exact volume does.

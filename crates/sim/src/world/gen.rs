@@ -4,9 +4,9 @@
 use rayon::prelude::*;
 
 use super::{Params, Timings, World};
-use crate::climate_grid::{ClimateFields, ClimateGrid};
+use crate::climate::grid::{ClimateFields, ClimateGrid};
 use crate::dmath::DetMath;
-use crate::erosion::Flow;
+use crate::routing::Flow;
 use crate::evolution::Evolution;
 use crate::geochem::GeochemState;
 use crate::geom::scale;

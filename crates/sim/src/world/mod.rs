@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use rayon::prelude::*;
 
 use crate::climate::ClimateParams;
-use crate::climate_grid::{ClimateFields, ClimateGrid};
+use crate::climate::grid::{ClimateFields, ClimateGrid};
 use crate::dmath::DetMath;
-use crate::erosion::{self, Flow};
+use crate::erosion;
+use crate::routing::{self, Flow};
 use crate::evolution::{Evolution, EvolutionParams};
 use crate::geochem::{GeochemParams, GeochemState};
 use crate::impacts::{self, Impact, ImpactParams};
@@ -43,7 +44,6 @@ macro_rules! environment {
 }
 
 mod r#gen;
-mod isostasy;
 mod tools;
 mod view;
 
@@ -605,13 +605,13 @@ impl World {
 
     pub(super) fn route(&mut self) {
         let p = &self.params;
-        let lakes = erosion::LakeBalance {
+        let lakes = routing::LakeBalance {
             erosive_floor_m3_yr: &self.erosive_floor,
             evaporation_m3_yr: &self.lake_evaporation,
             flood_bucket_m: p.flood_bucket_m,
             min_depth_m: p.lake_min_depth_m,
         };
-        erosion::route(&self.space, self.fields.values(H.elevation), p.sea_level_m, &self.runoff, lakes, p.radius_m, p.fill_epsilon_m, &mut self.flow);
+        routing::route(&self.space, self.fields.values(H.elevation), p.sea_level_m, &self.runoff, lakes, p.radius_m, p.fill_epsilon_m, &mut self.flow);
     }
 
     /// Surface knobs rescaled to this space's spacing.

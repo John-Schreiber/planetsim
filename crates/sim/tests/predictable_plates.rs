@@ -21,6 +21,8 @@ const PLATE_FILES: &[&str] = &[
     "../sim-core/src/dmath.rs",
     "../sim-core/src/rng.rs",
     "src/erosion.rs",
+    "src/routing.rs",
+    "src/isostasy.rs",
     "src/knobs.rs",
     "data/knobs",
     "build.rs",

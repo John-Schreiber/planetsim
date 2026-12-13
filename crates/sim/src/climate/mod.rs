@@ -29,6 +29,7 @@ pub use crate::units::SECONDS_PER_YEAR;
 pub use radiation::annual_insolation;
 pub use wind::cell_boundaries;
 
+pub mod grid;
 mod moisture;
 mod radiation;
 pub mod seasons;
