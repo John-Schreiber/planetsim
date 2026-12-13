@@ -1,6 +1,8 @@
 # Port plan for 0c: the sim and the app onto sim-space
 
-*Status: plan, build-free (2026-12-12, branch `port-plan`). Written against
+*Status: built on branch `port-0c`, steps 1–10 done (2026-12-13); 5c,
+optimisation and tuning to come (§5). Plan written build-free (2026-12-12,
+branch `port-plan`). Written against
 [sim-space.md](sim-space.md) as designed: the crate is being built on
 `sim-space-impl`, so names below are the design's. Decisions taken
 unattended are listed in §9 and in the worklog
@@ -925,13 +927,44 @@ the knob and coast changes are bit for bit:
 - **P3.** `coasts.toml` with the bit-for-bit factor test (data-schemas
   §7 step 5), since it doesn't need the mesh.
 
-**Status on `port-0c`** (worklog `worklogs/2026-12-12-port-0c.md`):
-steps 1–4 done and C1 green for the sim side (2026-12-12); sim-lore and
-companion ported early (part of step 8). Step 2 kept the old plate
-algorithm on `locate` instead of the `plate_count = 0` stub, so C1 ran
-with plates on and off. Step 5a (tectonics on crust particles) done;
-5b (subduction start at old margins, tuning, C2) in progress; where the
-build differs from §4 is listed in the worklog's decisions 10–.
+**Status on `port-0c`** (worklog `worklogs/2026-12-12-port-0c.md`,
+2026-12-13): steps 1–10 done. Step 2 kept the old plate algorithm on
+`locate` instead of the `plate_count = 0` stub, so C1 ran with plates on
+and off; where the build differs from this plan is in the worklog's
+decisions (1–64).
+
+**Order actually used:** 1–4 (C1), 8 early (sim-lore and companion with
+the sim), 5a, 5b (C2 partly), a speed pass on the particle tectonics, 9
+(app readers, moved ahead of 6 and 7 so the owner could play the port),
+6 (stage 2), 7 (new fields), the owner's play fixes (plate soup guard,
+subduction erosion at Earth's rate, black holes), then 10 (cleanup and the
+owner's look fixes: relief curve, steep faces, overhead light, coasts).
+
+**Steps still to come** (after the table's ten):
+- **5c plate lifecycle.** Complete subduction (a plate consumed to the
+  end, its slab and arc); fusing of welded continental collisions and of
+  plates moving with near-equal motion; the plate count emerges from
+  rifting against these rules (no target count; the soup guard of
+  decision 58 goes). Physical plate poles from forces replace
+  `interior.pole_alignment` (which compounds toward the spin axis today).
+  North–south ranges from subduction orogeny follow from the poles.
+- **Optimisation.** Plates (21–26 ms a tick at level 7), cryosphere and
+  seasons (~34 ms), and the forecast (~55 s per level-7 forecast, decision
+  44): a coarser forecast clone, a larger forecast step or cheaper plates.
+- **Tuning** for physical, Earth-feeling results (cold climate at 500 Myr,
+  land fraction, plate speeds, ocean age, clouds, ice lag), with the
+  baseline check.
+
+**Owner's rules for these steps (2026-12-12/13):**
+- **Publish first.** When a step's build, `ftest-all` and a short
+  `PLANETSIM_DEMO=1` run pass, publish the play build
+  (`scripts/published.ps1 -Publish`) and report its id before the docs, so
+  the owner can play while the rest is written.
+- **The baseline check only in tuning steps.** Port and feature steps run
+  a short land and plate check (`cargo ex plate_soup`) instead of the
+  full `cargo ex baseline -- check`.
+- **Physical feel over an exact baseline match.** The fixture's bands are
+  hints; tuning aims at physical, Earth-feeling results.
 
 On branch `port-0c` from `0.2` (one long branch; `cargo fast -p sim`
 compiles from step 3 on, the app from step 8):
