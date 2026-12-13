@@ -47,6 +47,7 @@ use rayon::prelude::*;
 use crate::input::mapview::MapView;
 use crate::render::effects::{GLOBE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
 use crate::render::globe::{Globe, LegacyGlobeMesh};
+use crate::util::math::{to_bevy, to_bevy_f64};
 
 // ---------------------------------------------------------------- constants
 
@@ -103,25 +104,33 @@ pub(crate) fn wgsl_consts() -> String {
 
 /// Right-handed cube face frames `(normal, right, up)` in Bevy axes (`Y` up),
 /// satisfying `right × up == normal` so grid quads `(u, v)` wind CCW outward.
+/// Derived from `sim_space::cube::FACES` (the one table; docs/sim-space.md
+/// §1), so a sim leaf and a tile with the same `(face, level, ix, iy)` cover
+/// the same patch.
 ///
 /// Face order: 0 = `+X`, 1 = `-X`, 2 = `+Y`, 3 = `-Y`, 4 = `+Z`, 5 = `-Z`.
-pub(crate) const FACES: [(Vec3, Vec3, Vec3); 6] = [
-    (Vec3::X, Vec3::NEG_Z, Vec3::Y),     // 0: +X
-    (Vec3::NEG_X, Vec3::Z, Vec3::Y),     // 1: -X
-    (Vec3::Y, Vec3::X, Vec3::NEG_Z),     // 2: +Y
-    (Vec3::NEG_Y, Vec3::X, Vec3::Z),     // 3: -Y
-    (Vec3::Z, Vec3::X, Vec3::Y),         // 4: +Z
-    (Vec3::NEG_Z, Vec3::NEG_X, Vec3::Y), // 5: -Z
-];
+pub(crate) const FACES: [(Vec3, Vec3, Vec3); 6] = {
+    let mut out = [(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO); 6];
+    let mut f = 0;
+    while f < 6 {
+        let (n, r, u) = sim_space::cube::FACES[f];
+        out[f] = (to_bevy(n), to_bevy(r), to_bevy(u));
+        f += 1;
+    }
+    out
+};
 
-const FACES_F64: [([f64; 3], [f64; 3], [f64; 3]); 6] = [
-    ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
-    ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
-    ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
-    ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-    ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-    ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-];
+/// [`FACES`] in double precision, for the lookup bake.
+const FACES_F64: [([f64; 3], [f64; 3], [f64; 3]); 6] = {
+    let mut out = [([0.0; 3], [0.0; 3], [0.0; 3]); 6];
+    let mut f = 0;
+    while f < 6 {
+        let (n, r, u) = sim_space::cube::FACES[f];
+        out[f] = (to_bevy_f64(n), to_bevy_f64(r), to_bevy_f64(u));
+        f += 1;
+    }
+    out
+};
 
 /// Map `(face, u01, v01)` with `u01, v01 ∈ [0, 1]` to a unit direction on the
 /// sphere (Bevy axes) via the tangent (equiangular) cube projection.
@@ -940,12 +949,10 @@ mod tests {
         }
     }
 
-    /// `sim_space::cube` owns the face table (docs/sim-space.md §1); these
-    /// tiles must address the sphere the same way, so a sim leaf and a
-    /// tile with the same `(face, level, ix, iy)` cover the same patch.
-    /// Until the tiles derive their frames from it (0c), this checks the
-    /// two copies match after the axis change (Bevy `(x, y, z)` = sim
-    /// `(x, −z, y)`), point by point and seam by seam.
+    /// `sim_space::cube` owns the face table (docs/sim-space.md §1) and the
+    /// tiles derive theirs from it; this checks the axis change (Bevy
+    /// `(x, y, z)` = sim `(x, −z, y)`) and the projection agree, point by
+    /// point and seam by seam.
     #[test]
     fn faces_match_sim_space() {
         use crate::util::math::to_sim;

@@ -49,8 +49,13 @@ pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 }
 
 /// Simulation coordinates (z polar axis) to Bevy coordinates (y up).
-pub(crate) fn to_bevy(p: V3) -> Vec3 {
+pub(crate) const fn to_bevy(p: V3) -> Vec3 {
     Vec3::new(p[0] as f32, p[2] as f32, -p[1] as f32)
+}
+
+/// [`to_bevy`] in double precision.
+pub(crate) const fn to_bevy_f64(p: V3) -> V3 {
+    [p[0], p[2], -p[1]]
 }
 
 /// Bevy coordinates (y up) to simulation coordinates (z polar axis).
