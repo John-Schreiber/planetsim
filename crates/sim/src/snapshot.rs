@@ -7,13 +7,17 @@
 //! File layout:
 //! - 8 bytes magic `PLANSNAP`
 //! - u32 LE format version (`FORMAT`)
-//! - u32 LE header length, then the header (`SnapshotInfo`, postcard)
+//! - u32 LE header length, then the header (`SnapshotInfo`, postcard):
+//!   build, time, seed, level, and the hash of every data file the writing
+//!   process had read and its mods in load order (`docs/sim-space.md` §8),
+//!   so a load against other data can say so ([`SnapshotInfo::data_differences`])
 //! - the world: postcard, deflate-compressed
 //!
-//! Meshes serialize as their level and are rebuilt; so are the climate
-//! grid's fine-space lookups and the climate space's tangent frames. Plate
-//! rest frames are rebuilt at the start of every plate step and aren't
-//! saved. Everything else, including every RNG and solver warm start, is.
+//! The space saves as its seed, configuration and level (a uniform tree)
+//! or leaf keys; its geometry, the climate's coarse view and stencils, the
+//! life regions' owners and the coast are rebuilt on load. Crust particles
+//! save in their plate frames with each plate's rotation. Everything else,
+//! including every RNG and solver warm start, is saved.
 //!
 //! Bump `FORMAT` whenever saved state changes shape (a field added, removed
 //! or retyped in any serialized struct). Older formats are refused, not
@@ -29,9 +33,10 @@ use flate2::write::DeflateEncoder;
 use serde::{Deserialize, Serialize};
 
 use crate::world::World;
+use sim_core::data::{self, DataHash};
 
 pub const MAGIC: &[u8; 8] = b"PLANSNAP";
-pub const FORMAT: u32 = 33;
+pub const FORMAT: u32 = 34;
 /// Conventional file extension.
 pub const EXTENSION: &str = "psnap";
 
@@ -47,6 +52,31 @@ pub struct SnapshotInfo {
     pub cells: u64,
     /// Living lineages when saved (0: a lifeless planet), for menus.
     pub lineages: u32,
+    /// Every data layer the writing process had read, with its hash
+    /// (`sim_core::data::data_hashes`).
+    pub data: Vec<DataHash>,
+    /// The mods that loaded, in load order.
+    pub mods: Vec<String>,
+}
+
+impl SnapshotInfo {
+    /// How the data and mods this process runs on differ from the ones the
+    /// snapshot was written with, one line each; empty when they agree as
+    /// far as both read. The world still loads: it runs on, but needn't
+    /// replay as it would have.
+    pub fn data_differences(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mods = data::mod_ids();
+        if mods != self.mods {
+            let list = |m: &[String]| if m.is_empty() { "none".to_string() } else { m.join(", ") };
+            out.push(format!("saved with mods {}, running with {}", list(&self.mods), list(&mods)));
+        }
+        let files = data::data_differences(&self.data, &data::data_hashes());
+        if !files.is_empty() {
+            out.push(format!("data files differ from the save's: {}", files.join(", ")));
+        }
+        out
+    }
 }
 
 #[derive(Debug)]
@@ -94,6 +124,8 @@ fn info(world: &World) -> SnapshotInfo {
         level: world.level(),
         cells: world.space.len() as u64,
         lineages: world.life.lineages.len() as u32,
+        data: data::data_hashes(),
+        mods: data::mod_ids(),
     }
 }
 

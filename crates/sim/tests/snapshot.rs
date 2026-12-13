@@ -29,6 +29,8 @@ fn save_load_replays_exactly() {
     let size = std::fs::metadata(&path).unwrap().len();
     std::fs::remove_file(&path).ok();
     assert_eq!((info.seed, info.level, info.time_yr), (9, 4, a.time_yr));
+    assert!(!info.data.is_empty(), "the header lists the data files read");
+    assert!(info.data_differences().is_empty(), "same process, same data: {:?}", info.data_differences());
     eprintln!("level 4 snapshot: {size} bytes");
 
     assert!(a.snapshot_bytes().unwrap() == b.snapshot_bytes().unwrap(), "state differs right after load");

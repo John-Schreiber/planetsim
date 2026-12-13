@@ -67,7 +67,10 @@ fn open_world(start: &Start) -> Result<(World, String, bool), String> {
             let (world, how) = scenario.open().map_err(|e| format!("scenario {name}: {e}"))?;
             let mut note = format!("opened scenario \"{name}\" (level {})", world.space.finest_level() as u32);
             let report = match how {
-                Opened::Exact => return Ok((world, note + ", exactly as saved", false)),
+                Opened::Exact => {
+                    let snap = scenario.manifest.snapshot.as_ref().map(|f| dir.join(f));
+                    return Ok((world, note + ", exactly as saved" + &data_note(snap.as_deref()), false));
+                }
                 Opened::Built(r) => r,
                 Opened::Rebuilt(why, r) => {
                     note += &format!("\nits snapshot can't be read ({why}): built from its maps, with new life");
@@ -81,10 +84,20 @@ fn open_world(start: &Start) -> Result<(World, String, bool), String> {
         }
         Start::Load(path) => {
             let world = World::load(path).map_err(|e| format!("load {}: {e}", path.display()))?;
-            let note = format!("loaded {} ({:.1} Myr, level {})", path.display(), world.time_yr / 1e6, world.space.finest_level() as u32);
+            let note = format!("loaded {} ({:.1} Myr, level {})", path.display(), world.time_yr / 1e6, world.space.finest_level() as u32)
+                + &data_note(Some(path));
             Ok((world, note, false))
         }
     }
+}
+
+/// Where the data and mods differ from the ones a snapshot was saved with
+/// (its header), as lines to add to the open notice; empty if they agree.
+fn data_note(snapshot: Option<&Path>) -> String {
+    let Some(info) = snapshot.and_then(|p| sim::snapshot::peek(p).ok()) else {
+        return String::new();
+    };
+    info.data_differences().iter().map(|d| format!("\n{d}: it runs on, but won't replay as saved")).collect()
 }
 
 /// Save `world` to `saves/quick.psnap` (`named = false`) or a timestamped snapshot.
