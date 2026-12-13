@@ -161,6 +161,7 @@ impl World {
             crust_grid,
             crust: Default::default(),
             cryosphere: crate::cryosphere::Cryosphere::default(),
+            ice_view: None,
             space,
             params,
             seed,

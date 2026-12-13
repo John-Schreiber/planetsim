@@ -126,7 +126,8 @@ pub struct Evolution {
 
 impl Evolution {
     pub fn new(fine: &Space, p: &EvolutionParams, seed: u64) -> Self {
-        let view = fine.level_view((p.region_level as u8).min(fine.finest_level()));
+        let floor = fine.keys().iter().map(|k| k.level()).min().unwrap_or(0);
+        let view = fine.level_view((p.region_level as u8).min(floor));
         let owner = view.owners().to_vec();
         let space = view.space().clone();
         let mut rng = Rng::new(seed ^ 0x11fe_5eed);

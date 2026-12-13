@@ -263,6 +263,29 @@ impl Scenario {
             // Scenario elevations are relative to their own sea level.
             p.sea_level_m = 0.0;
         }
+        // Enforce coarse-view levels <= start leaf level whenever the manifest
+        // sets them explicitly (low-level test worlds at level 3–4 without
+        // overrides clamp inside ClimateGrid::new / Evolution::new).
+        let level = self.manifest.level;
+        let has = |k: &str| self.manifest.knobs.contains_key(k);
+        if has("numerics.climate_level") && p.climate_level > level {
+            return Err(ScenarioError::Invalid(format!(
+                "numerics.climate_level ({}) exceeds start leaf level ({level})",
+                p.climate_level
+            )));
+        }
+        if has("numerics.gyre_level") && (p.climate.gyre_level > level || p.climate.gyre_level > p.climate_level) {
+            return Err(ScenarioError::Invalid(format!(
+                "numerics.gyre_level ({}) exceeds start leaf level ({level}) or climate_level ({})",
+                p.climate.gyre_level, p.climate_level
+            )));
+        }
+        if has("life.regions_level") && p.evolution.region_level > level {
+            return Err(ScenarioError::Invalid(format!(
+                "life.regions_level ({}) exceeds start leaf level ({level})",
+                p.evolution.region_level
+            )));
+        }
         Ok(p)
     }
 

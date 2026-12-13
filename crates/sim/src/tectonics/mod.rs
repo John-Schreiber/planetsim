@@ -49,7 +49,7 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use crust::apply_crustal_flow;
+pub(crate) use crust::{apply_crustal_flow, apply_crustal_flow_delta, crustal_flow_delta};
 use particles::{Gathered, Hood, NodeCache, Weights};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -242,14 +242,14 @@ category = "Surface"
 doc = "Depth of delta tops and shelves."
 
 [[knob]]
-key = "surface.marine_hops"
-field = "marine_hops"
-units = "cells"
+key = "surface.marine_reach"
+field = "marine_reach_km"
+units = "km"
 min = 0.0
-max = 100.0
-default = 8.0
+max = 5000.0
+default = 500.0
 category = "Surface"
-doc = "How far sediment travels seaward before reaching the deep ocean."
+doc = "How far seaward sediment travels before reaching the deep ocean."
 
 [[knob]]
 key = "surface.lake_trap"

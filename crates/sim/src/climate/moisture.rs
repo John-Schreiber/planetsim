@@ -48,7 +48,8 @@ impl ClimateParams {
 impl Climate {
     /// Solve the wind-driven gyres on the coarse grid (built on first use).
     pub(super) fn gyres_step(&mut self, p: &ClimateParams, space: &Space, h: &[f64], sea: f64, radius_m: f64, iterations: usize) {
-        let level = (p.gyre_level as u8).min(space.finest_level());
+        let floor = space.keys().iter().map(|k| k.level()).min().unwrap_or(0);
+        let level = (p.gyre_level as u8).min(floor);
         if self.gyres.as_ref().is_none_or(|g| g.level != level) {
             self.gyres = Some(GyreSolver::new(level, space, radius_m));
         }

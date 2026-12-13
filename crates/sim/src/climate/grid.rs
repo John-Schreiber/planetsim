@@ -93,7 +93,8 @@ impl GridGeometry {
 
 impl ClimateGrid {
     pub fn new(fine: &Space, level: u8) -> Self {
-        let geo = GridGeometry::new(fine, level.min(fine.finest_level()));
+        let floor = fine.keys().iter().map(|k| k.level()).min().unwrap_or(0);
+        let geo = GridGeometry::new(fine, level.min(floor));
         let climate = Climate::new(geo.view.space());
         ClimateGrid { level: geo.view.level(), climate, geo: Some(Box::new(geo)) }
     }
