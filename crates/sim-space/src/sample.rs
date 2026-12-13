@@ -159,6 +159,48 @@ impl Stencils {
     pub fn new(space: &Space, points: &[V3]) -> Stencils {
         use rayon::prelude::*;
         let rows: Vec<Vec<(usize, f64)>> = points.par_iter().map(|&p| space.sample_weights(p)).collect();
+        Self::from_rows(rows)
+    }
+
+    /// Same as [`Stencils::new`], built serially on the calling thread
+    /// (bit-identical, leaving rayon cores free).
+    pub fn new_serial(space: &Space, points: &[V3]) -> Stencils {
+        let rows: Vec<Vec<(usize, f64)>> = points.iter().map(|&p| space.sample_weights(p)).collect();
+        Self::from_rows(rows)
+    }
+
+    /// Incrementally update `old` stencils across a refinement `origin` on the
+    /// same coarse `space`: unchanged leaves copy their existing stencil row,
+    /// and only newly split or merged leaves call `sample_weights`.
+    pub fn remap_serial(old: &Stencils, origin: &[crate::space::Origin], space: &Space, points: &[V3]) -> Stencils {
+        use crate::space::Origin;
+        assert_eq!(origin.len(), points.len());
+        let mut s = Stencils {
+            off: Vec::with_capacity(points.len() + 1),
+            leaf: Vec::with_capacity(old.leaf.len()),
+            w: Vec::with_capacity(old.w.len()),
+        };
+        s.off.push(0);
+        for (i, &o) in origin.iter().enumerate() {
+            match o {
+                Origin::Same { old: j } => {
+                    let r = old.off[j as usize] as usize..old.off[j as usize + 1] as usize;
+                    s.leaf.extend_from_slice(&old.leaf[r.clone()]);
+                    s.w.extend_from_slice(&old.w[r]);
+                }
+                Origin::Child { .. } | Origin::Merged { .. } => {
+                    for (j, w) in space.sample_weights(points[i]) {
+                        s.leaf.push(j as u32);
+                        s.w.push(w);
+                    }
+                }
+            }
+            s.off.push(s.leaf.len() as u32);
+        }
+        s
+    }
+
+    fn from_rows(rows: Vec<Vec<(usize, f64)>>) -> Stencils {
         let mut s = Stencils { off: Vec::with_capacity(rows.len() + 1), leaf: Vec::new(), w: Vec::new() };
         s.off.push(0);
         for r in rows {

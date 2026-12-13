@@ -1,6 +1,8 @@
 //! [`Space`]: the tree with its per-leaf geometry, and refine and coarsen
 //! with 2:1 edge balance (`docs/sim-space.md` §2).
 
+use std::sync::Arc;
+
 use rayon::prelude::*;
 use sim_core::dmath::DetMath;
 use sim_core::geom::{V3, length, sub};
@@ -45,7 +47,7 @@ impl Geometry {
 
 /// Where a leaf of the new tree came from after [`Space::refine`] or
 /// [`Space::coarsen`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Origin {
     /// Unchanged: old leaf `old`.
     Same { old: u32 },
@@ -53,6 +55,43 @@ pub enum Origin {
     Child { parent: u32, q: u8 },
     /// The merge of old leaves `first .. first + 4`.
     Merged { first: u32 },
+}
+
+/// A planned refine/coarsen pass: the new leaf keys and each leaf's origin
+/// in the old space, with no geometry built yet (0d plan §3.3).
+/// Serializable so a pending plan survives a snapshot round-trip.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Plan {
+    pub leaves: Vec<Key>,
+    pub origin: Vec<Origin>,
+}
+
+impl Plan {
+    /// Whether the plan makes no changes to a space of length `old_len`.
+    pub fn is_identity(&self, old_len: usize) -> bool {
+        self.origin.len() == old_len && self.origin.iter().all(|o| matches!(o, Origin::Same { .. }))
+    }
+
+    /// `(splits, merges)` counted as parent leaves split and sibling groups merged.
+    pub fn counts(&self) -> (usize, usize) {
+        let mut splits = 0;
+        let mut merges = 0;
+        let mut i = 0;
+        while i < self.origin.len() {
+            match self.origin[i] {
+                Origin::Same { .. } => i += 1,
+                Origin::Child { .. } => {
+                    splits += 1;
+                    i += 4;
+                }
+                Origin::Merged { .. } => {
+                    merges += 1;
+                    i += 1;
+                }
+            }
+        }
+        (splits, merges)
+    }
 }
 
 /// How the leaves changed, with the old geometry (moved out, not copied),
@@ -63,7 +102,7 @@ pub struct Remap {
     pub origin: Vec<Origin>,
     /// The old leaves.
     pub old_keys: Vec<Key>,
-    pub(crate) old: Geometry,
+    pub(crate) old: Arc<Geometry>,
 }
 
 impl Remap {
@@ -92,10 +131,10 @@ impl Remap {
 /// with one jittered sample per leaf.
 #[derive(Clone, Debug)]
 pub struct Space {
-    tree: Tree,
+    tree: Arc<Tree>,
     seed: u64,
     cfg: SpaceConfig,
-    geo: Geometry,
+    geo: Arc<Geometry>,
 }
 
 /// Great-circle arc between two unit vectors, precise for short arcs.
@@ -193,17 +232,27 @@ fn find_neighbours(tree: &Tree, i: usize) -> Vec<Neighbour> {
 
 impl Geometry {
     fn build(tree: &Tree, seed: u64, jitter: f64) -> Geometry {
+        Self::build_impl(tree, seed, jitter, false)
+    }
+
+    fn build_serial(tree: &Tree, seed: u64, jitter: f64) -> Geometry {
+        Self::build_impl(tree, seed, jitter, true)
+    }
+
+    fn build_impl(tree: &Tree, seed: u64, jitter: f64, serial: bool) -> Geometry {
         let keys = tree.keys();
-        let per: Vec<(V3, f64, V3, Vec<Neighbour>)> = (0..keys.len())
-            .into_par_iter()
-            .map(|i| {
-                let k = keys[i];
-                let (u0, v0, s) = k.uv_rect();
-                let centre = cube::face_uv_to_dir(k.face(), u0 + 0.5 * s, v0 + 0.5 * s);
-                let (su, sv) = sample_uv(seed, k, jitter);
-                (centre, node_area(k), cube::face_uv_to_dir(k.face(), su, sv), find_neighbours(tree, i))
-            })
-            .collect();
+        let make_leaf = |i: usize| {
+            let k = keys[i];
+            let (u0, v0, s) = k.uv_rect();
+            let centre = cube::face_uv_to_dir(k.face(), u0 + 0.5 * s, v0 + 0.5 * s);
+            let (su, sv) = sample_uv(seed, k, jitter);
+            (centre, node_area(k), cube::face_uv_to_dir(k.face(), su, sv), find_neighbours(tree, i))
+        };
+        let per: Vec<(V3, f64, V3, Vec<Neighbour>)> = if serial {
+            (0..keys.len()).map(make_leaf).collect()
+        } else {
+            (0..keys.len()).into_par_iter().map(make_leaf).collect()
+        };
         let mut g = Geometry {
             centre: Vec::with_capacity(per.len()),
             area: Vec::with_capacity(per.len()),
@@ -225,8 +274,11 @@ impl Geometry {
             from.extend(std::iter::repeat_n(i, (g.nbr_off[i + 1] - g.nbr_off[i]) as usize));
         }
         let sample = &g.sample;
-        let dists: Vec<f64> =
-            from.par_iter().zip(g.nbrs.par_iter()).map(|(&i, n)| arc(sample[i], sample[n.leaf as usize])).collect();
+        let dists: Vec<f64> = if serial {
+            from.iter().zip(g.nbrs.iter()).map(|(&i, n)| arc(sample[i], sample[n.leaf as usize])).collect()
+        } else {
+            from.par_iter().zip(g.nbrs.par_iter()).map(|(&i, n)| arc(sample[i], sample[n.leaf as usize])).collect()
+        };
         for (n, d) in g.nbrs.iter_mut().zip(dists) {
             n.dist = d;
         }
@@ -243,7 +295,85 @@ impl Space {
     /// A space over a given complete tree.
     pub fn from_tree(tree: Tree, seed: u64, cfg: &SpaceConfig) -> Space {
         let geo = Geometry::build(&tree, seed, cfg.jitter);
-        Space { tree, seed, cfg: cfg.clone(), geo }
+        Space { tree: Arc::new(tree), seed, cfg: cfg.clone(), geo: Arc::new(geo) }
+    }
+
+    /// Same as [`Space::from_tree`], built serially on the calling thread
+    /// (bit-identical, for background refinement so rayon cores stay free).
+    pub fn from_tree_serial(tree: Tree, seed: u64, cfg: &SpaceConfig) -> Space {
+        let geo = Geometry::build_serial(&tree, seed, cfg.jitter);
+        Space { tree: Arc::new(tree), seed, cfg: cfg.clone(), geo: Arc::new(geo) }
+    }
+
+    /// Build the new [`Space`] for a [`Plan`] incrementally from `old`,
+    /// serially on the calling thread. Leaves unchanged by `plan` reuse their
+    /// centre, area, sample, and (when all neighbours also stayed unchanged)
+    /// neighbour list bit-for-bit, so small passes build in a few milliseconds.
+    pub fn build_plan_incremental(old: &Space, plan: &Plan) -> Space {
+        let tree = Tree { leaves: plan.leaves.clone() };
+        let keys = tree.keys();
+        let n = keys.len();
+        let old_n = old.len();
+        let mut old_to_new = vec![u32::MAX; old_n];
+        for (i, &o) in plan.origin.iter().enumerate() {
+            if let Origin::Same { old: j } = o {
+                old_to_new[j as usize] = i as u32;
+            }
+        }
+        let mut g = Geometry {
+            centre: Vec::with_capacity(n),
+            area: Vec::with_capacity(n),
+            sample: Vec::with_capacity(n),
+            nbr_off: Vec::with_capacity(n + 1),
+            nbrs: Vec::with_capacity(n * 4),
+        };
+        let mut need_dist: Vec<(usize, usize)> = Vec::new();
+        g.nbr_off.push(0);
+        for (i, &o) in plan.origin.iter().enumerate() {
+            match o {
+                Origin::Same { old: j } => {
+                    let ju = j as usize;
+                    g.centre.push(old.geo.centre[ju]);
+                    g.area.push(old.geo.area[ju]);
+                    g.sample.push(old.geo.sample[ju]);
+                    let old_nbs = old.geo.neighbours(ju);
+                    if old_nbs.iter().all(|nb| old_to_new[nb.leaf as usize] != u32::MAX) {
+                        for nb in old_nbs {
+                            g.nbrs.push(Neighbour {
+                                leaf: old_to_new[nb.leaf as usize],
+                                edge: nb.edge,
+                                length: nb.length,
+                                dist: nb.dist,
+                            });
+                        }
+                    } else {
+                        let start = g.nbrs.len();
+                        g.nbrs.extend(find_neighbours(&tree, i));
+                        need_dist.push((i, start));
+                    }
+                }
+                Origin::Child { .. } | Origin::Merged { .. } => {
+                    let k = keys[i];
+                    let (u0, v0, s) = k.uv_rect();
+                    g.centre.push(cube::face_uv_to_dir(k.face(), u0 + 0.5 * s, v0 + 0.5 * s));
+                    g.area.push(node_area(k));
+                    let (su, sv) = sample_uv(old.seed, k, old.cfg.jitter);
+                    g.sample.push(cube::face_uv_to_dir(k.face(), su, sv));
+                    let start = g.nbrs.len();
+                    g.nbrs.extend(find_neighbours(&tree, i));
+                    need_dist.push((i, start));
+                }
+            }
+            g.nbr_off.push(g.nbrs.len() as u32);
+        }
+        for (i, start) in need_dist {
+            let end = g.nbr_off[i + 1] as usize;
+            let pi = g.sample[i];
+            for nb in &mut g.nbrs[start..end] {
+                nb.dist = arc(pi, g.sample[nb.leaf as usize]);
+            }
+        }
+        Space { tree: Arc::new(tree), seed: old.seed, cfg: old.cfg.clone(), geo: Arc::new(g) }
     }
 
     pub fn len(&self) -> usize {
@@ -450,12 +580,106 @@ impl Space {
         self.replace(leaves, origin)
     }
 
+    /// Plan a simultaneous refine and coarsen pass without building geometry
+    /// (0d plan §3.3). `split[i]` requests splitting leaf `i`; `merge[i]`
+    /// (on quadrant-0 siblings) requests merging `i..i+4`. 2:1 edge balance
+    /// is enforced: splits propagate minimal closure, and any merge whose
+    /// siblings contain or border a splitting leaf or a finer leaf is dropped.
+    pub fn plan_changes(&self, split: &[bool], merge: &[bool]) -> Plan {
+        let keys = self.tree.keys();
+        let n = keys.len();
+        assert_eq!(split.len(), n);
+        assert_eq!(merge.len(), n);
+
+        // 1. Propagate 2:1 closure on splits.
+        let mut mark: Vec<bool> = (0..n).map(|i| keys[i].level() < MAX_LEVEL && split[i]).collect();
+        let mut work: Vec<usize> = (0..n).filter(|&i| mark[i]).collect();
+        while let Some(i) = work.pop() {
+            let level = keys[i].level();
+            for nb in self.geo.neighbours(i) {
+                let j = nb.leaf as usize;
+                if !mark[j] && keys[j].level() < level {
+                    mark[j] = true;
+                    work.push(j);
+                }
+            }
+        }
+
+        // 2. Filter merges for sibling completeness and 2:1 balance (taking
+        //    splits into account: a splitting neighbour becomes level+1, so
+        //    a sibling group cannot merge if any neighbour splits or is finer).
+        let mut do_merge = vec![false; n];
+        let mut i = 0;
+        while i < n {
+            if merge[i] && i + 4 <= n {
+                let k = keys[i];
+                if k.level() > 0 && k.quadrant() == 0 {
+                    let parent = k.parent().expect("level > 0");
+                    let siblings_ok = (1..4).all(|q| keys[i + q as usize] == parent.child(q));
+                    let none_split = (i..i + 4).all(|c| !mark[c]);
+                    let level = k.level();
+                    let balanced = siblings_ok
+                        && none_split
+                        && (i..i + 4).all(|c| {
+                            self.geo.neighbours(c).iter().all(|nb| {
+                                let j = nb.leaf as usize;
+                                if (i..i + 4).contains(&j) {
+                                    return true;
+                                }
+                                let eff_level = keys[j].level() + u8::from(mark[j]);
+                                eff_level <= level
+                            })
+                        });
+                    if balanced {
+                        do_merge[i] = true;
+                        i += 4;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+        }
+
+        // 3. Emit new leaves and origins in Morton order.
+        let mut leaves = Vec::with_capacity(n);
+        let mut origin = Vec::with_capacity(n);
+        let mut idx = 0;
+        while idx < n {
+            if do_merge[idx] {
+                leaves.push(keys[idx].parent().expect("level > 0"));
+                origin.push(Origin::Merged { first: idx as u32 });
+                idx += 4;
+            } else if mark[idx] {
+                let k = keys[idx];
+                for q in 0..4 {
+                    leaves.push(k.child(q));
+                    origin.push(Origin::Child { parent: idx as u32, q });
+                }
+                idx += 1;
+            } else {
+                leaves.push(keys[idx]);
+                origin.push(Origin::Same { old: idx as u32 });
+                idx += 1;
+            }
+        }
+        Plan { leaves, origin }
+    }
+
+    /// Apply a pre-built [`Space`] and its `origin` vector in O(1), returning
+    /// the [`Remap`] carrying the old geometry for field/state remapping.
+    pub fn apply_built(&mut self, new_space: Space, origin: Vec<Origin>) -> Remap {
+        assert_eq!(new_space.len(), origin.len());
+        let old_tree = std::mem::replace(&mut self.tree, new_space.tree);
+        let old = std::mem::replace(&mut self.geo, new_space.geo);
+        Remap { origin, old_keys: old_tree.leaves.clone(), old }
+    }
+
     fn replace(&mut self, leaves: Vec<Key>, origin: Vec<Origin>) -> Remap {
         let tree = Tree { leaves };
         let geo = Geometry::build(&tree, self.seed, self.cfg.jitter);
-        let old_tree = std::mem::replace(&mut self.tree, tree);
-        let old = std::mem::replace(&mut self.geo, geo);
-        Remap { origin, old_keys: old_tree.leaves, old }
+        let old_tree = std::mem::replace(&mut self.tree, Arc::new(tree));
+        let old = std::mem::replace(&mut self.geo, Arc::new(geo));
+        Remap { origin, old_keys: old_tree.leaves.clone(), old }
     }
 
     /// Whether every edge neighbour pair differs by at most one level.

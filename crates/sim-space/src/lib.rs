@@ -54,6 +54,6 @@ pub use fields::{Field, FieldDecl, FieldId, FieldSet, Kind, Present, Storage};
 pub use refine::RefineConfig;
 pub use schedule::{ScheduleConfig, Scheduler};
 pub use sample::Stencils;
-pub use space::{Neighbour, Origin, Remap, Space};
+pub use space::{Neighbour, Origin, Plan, Remap, Space};
 pub use transfer::Transfer;
 pub use view::CoarseView;
