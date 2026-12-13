@@ -105,7 +105,7 @@ pub(crate) fn wgsl_consts() -> String {
 }
 
 /// `cube_face_frame(face)` (columns normal, right, up), `cube_to_sphere`
-/// (as [`cube_to_sphere`]) and `sphere_to_cube_uv` (as [`sphere_to_cube`],
+/// (as [`cube_to_sphere`]) and `sphere_to_cube_uv` (as the test-only `sphere_to_cube`,
 /// returning face and (u, v) in 0 … 1), in WGSL, from [`FACES`].
 fn cube_wgsl() -> String {
     let v = |a: Vec3| format!("vec3<f32>({:?}, {:?}, {:?})", a.x, a.y, a.z);

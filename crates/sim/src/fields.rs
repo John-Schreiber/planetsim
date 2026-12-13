@@ -115,7 +115,7 @@ pub fn new_set_with_data(leaves: usize) -> FieldSet {
 pub type Reader = for<'a> fn(&'a crate::World) -> Cow<'a, [f64]>;
 
 /// A derived field: its declaration and how to read it from a world. The
-/// one list of derived fields ([`derived_fields`]): declarations, the UI's
+/// one list of derived fields ([`DERIVED`]): declarations, the UI's
 /// and Luau's lists and `World::field` all come from it.
 pub struct Derived {
     pub decl: FieldDecl,
