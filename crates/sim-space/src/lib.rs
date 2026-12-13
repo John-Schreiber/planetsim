@@ -10,6 +10,8 @@
 //!   (`sample`, `sample_weights`, `sample_many`);
 //! - [`stencil`]: per-leaf gradients, smoothing, discs, rings and the face
 //!   iterator;
+//! - [`transfer`]: values between two trees on one cube (the leaves and
+//!   the crust grid), conserving restriction and limited prolongation;
 //! - [`view`]: coarse views (the tree at one level) with restriction and
 //!   prolongation;
 //! - [`fields`]: one declaration per field (Rust fields and TOML data
@@ -41,6 +43,7 @@ pub mod sample;
 pub mod schedule;
 pub mod space;
 pub mod stencil;
+pub mod transfer;
 pub mod tree;
 pub mod view;
 
@@ -52,4 +55,5 @@ pub use refine::RefineConfig;
 pub use schedule::{ScheduleConfig, Scheduler};
 pub use sample::Stencils;
 pub use space::{Neighbour, Origin, Remap, Space};
+pub use transfer::Transfer;
 pub use view::CoarseView;
