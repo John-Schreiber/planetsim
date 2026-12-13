@@ -1043,8 +1043,30 @@ impl World {
                 self.climate_grid.set_glaciers(&self.space, &glaciers);
                 let p = &self.params;
                 self.climate_grid.step_phase_a(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m);
+                let t_seasons = Instant::now();
+                // Compute seasons on tick 0 (right after energy_balance sets itcz_deg)
+                // so tick 0 and tick 1 have balanced CPU cost (no period-2 cost beat).
+                let tr = self.crust_grid.transfer(&self.space);
+                let dist = if tr.is_identity() {
+                    self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+                } else {
+                    let h_grid = tr.restrict(self.fields.values(H.elevation));
+                    let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
+                    tr.inject(d_grid)
+                };
+                let s = crate::climate::seasons::seasons_with(
+                    &self.params.climate,
+                    &self.space,
+                    &dist,
+                    self.climate_grid.climate.itcz_deg,
+                    self.params.radius_m,
+                );
+                self.climate_grid.cycle_amp = s.amplitude_k;
+                self.climate_grid.cycle_seas = s.precip_seasonality;
+                self.climate_grid.cycle_phase = s.precip_phase;
                 let t2 = Instant::now();
                 timings.climate_parts.basin += t1 - t0;
+                timings.climate_parts.seasons += t2 - t_seasons;
                 timings.climate_parts.grid += t2 - t1;
             } else {
                 let b_ticks = (clim_cadence - 1).max(1) as usize;
@@ -1063,20 +1085,33 @@ impl World {
                     &glaciers,
                     finish,
                 );
-                let t_seasons = Instant::now();
                 if let Some(mut solved) = solved {
-                    let tr = self.crust_grid.transfer(&self.space);
-                    let dist = if tr.is_identity() {
-                        self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+                    if self.climate_grid.cycle_amp.len() == self.space.len() {
+                        solved.temperature_amplitude_k = std::mem::take(&mut self.climate_grid.cycle_amp);
+                        solved.precip_seasonality = std::mem::take(&mut self.climate_grid.cycle_seas);
+                        solved.precip_phase = std::mem::take(&mut self.climate_grid.cycle_phase);
                     } else {
-                        let h_grid = tr.restrict(self.fields.values(H.elevation));
-                        let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
-                        tr.inject(d_grid)
-                    };
-                    let s = crate::climate::seasons::seasons_with(&self.params.climate, &self.space, &dist, solved.itcz_deg, self.params.radius_m);
-                    solved.temperature_amplitude_k = s.amplitude_k;
-                    solved.precip_seasonality = s.precip_seasonality;
-                    solved.precip_phase = s.precip_phase;
+                        let t_seasons = Instant::now();
+                        let tr = self.crust_grid.transfer(&self.space);
+                        let dist = if tr.is_identity() {
+                            self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+                        } else {
+                            let h_grid = tr.restrict(self.fields.values(H.elevation));
+                            let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
+                            tr.inject(d_grid)
+                        };
+                        let s = crate::climate::seasons::seasons_with(
+                            &self.params.climate,
+                            &self.space,
+                            &dist,
+                            solved.itcz_deg,
+                            self.params.radius_m,
+                        );
+                        solved.temperature_amplitude_k = s.amplitude_k;
+                        solved.precip_seasonality = s.precip_seasonality;
+                        solved.precip_phase = s.precip_phase;
+                        timings.climate_parts.seasons += t_seasons.elapsed();
+                    }
                     // Scale potential vegetation by soil fertility once before publishing tendency.
                     let floor = self.params.geochem.vegetation_fertility_floor;
                     let soil_now = self.fields.values(H.soil_fertility);
@@ -1084,7 +1119,6 @@ impl World {
                         *v *= floor + (1.0 - floor) * s;
                     });
                     self.climate_tendency.set(&self.climate, &solved, clim_cadence);
-                    timings.climate_parts.seasons += t_seasons.elapsed();
                 }
                 timings.climate_parts.grid += t0.elapsed();
             }

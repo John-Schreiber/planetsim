@@ -262,6 +262,14 @@ pub struct ClimateGrid {
     cycle_h: Vec<f64>,
     #[serde(default)]
     cycle_basin: Vec<f64>,
+    /// Seasonal fields computed on tick 0 of a spread climate cycle (to balance
+    /// CPU cost with tick 1's prolongation) and attached on publish.
+    #[serde(default)]
+    pub(crate) cycle_amp: Vec<f64>,
+    #[serde(default)]
+    pub(crate) cycle_seas: Vec<f64>,
+    #[serde(default)]
+    pub(crate) cycle_phase: Vec<f64>,
     /// The view and the leaf ↔ node lookups: pure geometry, rebuilt on
     /// load (`restore_geometry`).
     #[serde(skip)]
@@ -341,7 +349,16 @@ impl ClimateGrid {
         let floor = fine.keys().iter().map(|k| k.level()).min().unwrap_or(0);
         let geo = GridGeometry::new(fine, level.min(floor));
         let climate = Climate::new(geo.view.space());
-        ClimateGrid { level: geo.view.level(), climate, cycle_h: Vec::new(), cycle_basin: Vec::new(), geo: Some(Arc::new(geo)) }
+        ClimateGrid {
+            level: geo.view.level(),
+            climate,
+            cycle_h: Vec::new(),
+            cycle_basin: Vec::new(),
+            cycle_amp: Vec::new(),
+            cycle_seas: Vec::new(),
+            cycle_phase: Vec::new(),
+            geo: Some(Arc::new(geo)),
+        }
     }
 
     /// Rebuild the geometry a snapshot leaves out.

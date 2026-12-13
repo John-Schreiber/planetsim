@@ -44,3 +44,47 @@ fn assemble_matches_new() {
     let b = World::assemble(a.space.clone(), fields, 3, p);
     assert_eq!(digest(&a), digest(&b));
 }
+
+#[test]
+fn one_thread_vs_sixteen_threads_bit_identical_with_refinement() {
+    let run_on = |threads: usize| -> (Vec<sim_space::Key>, u64) {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("rayon pool");
+        pool.install(|| {
+            let mut w = World::new(LEVEL, 7, Params::default());
+            for _ in 0..24 {
+                w.step(DT);
+            }
+            (w.space.keys().to_vec(), digest(&w))
+        })
+    };
+    let (keys_1, dig_1) = run_on(1);
+    let (keys_16, dig_16) = run_on(16);
+    assert_eq!(keys_1, keys_16, "adaptive trees diverged between 1 and 16 threads");
+    assert_eq!(dig_1, dig_16, "world state diverged between 1 and 16 threads");
+}
+
+#[test]
+fn save_and_load_with_pending_refinement_plan_replays_identically() {
+    let mut w = World::new_uniform(LEVEL, 7, Params::default());
+    w.set_refine_budget(None);
+    // Step until a refinement pass is pending (planned on the previous tick).
+    let mut saved = None;
+    for _ in 0..12 {
+        w.step(DT);
+        let bytes = w.snapshot_bytes().expect("snapshot");
+        let loaded = World::from_snapshot_bytes(&bytes).expect("load");
+        // Verify pending plan survives by checking that at least one step refines
+        // right after reload (comparing against never saving).
+        saved = Some(loaded);
+        if w.space.len() > (6usize << (2 * LEVEL as usize)) {
+            break;
+        }
+    }
+    let mut loaded = saved.expect("saved world");
+    for _ in 0..12 {
+        w.step(DT);
+        loaded.step(DT);
+    }
+    assert_eq!(w.space.keys(), loaded.space.keys(), "trees diverged after save/load");
+    assert_eq!(digest(&w), digest(&loaded), "world state diverged after save/load");
+}

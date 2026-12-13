@@ -44,13 +44,10 @@ widespread_share = 0.25
 # seed 1, 400 Myr.
 world_myr = 400.0
 warmup_steps = 20
-# 600 is a multiple of every loop period below.
+# 600 is a multiple of every schedule cadence and pairwise LCM.
 steps = 600
 fresh_steps = 300
-# Steps: 2 (the replan's "climate every 2", though climate_every_steps is
-# 1 today), 3 (gyres every 3rd climate update), 5 (coasts every 5th), 6,
-# 10 (plates: step_yr 1 Myr / dt 0.1 Myr), 15, 30 (their products).
-loop_periods = [2, 3, 5, 6, 10, 15, 30]
+# Loop periods are derived from `crates/sim/data/schedule.toml` (0d step D4).
 top = 8
 
 # Tolerance rules: tol = max(k_range × seed range, rel × |mean|, abs).

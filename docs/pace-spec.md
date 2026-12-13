@@ -494,7 +494,7 @@ segments, noise exceeds 6 × the median in well under one bin in a
 thousand.
 
 ```toml
-{{#include ../app/assets/pace.toml:pulse}}
+{{#include ../crates/sim/data/pulse.toml:pulse}}
 ```
 
 ### 5.1 Sim side (0d runs and enforces)

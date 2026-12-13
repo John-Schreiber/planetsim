@@ -87,9 +87,6 @@ pub struct PulseDefs {
     pub steps: usize,
     /// Steps measured on a fresh world (step time only).
     pub fresh_steps: usize,
-    /// Loop periods in steps whose spectral peaks are recorded: gyres
-    /// (every 3rd climate update), coasts (every 5th), plates (step_yr / dt).
-    pub loop_periods: Vec<usize>,
     /// How many of the strongest periods to list.
     pub top: usize,
 }

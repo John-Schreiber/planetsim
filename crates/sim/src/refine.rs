@@ -35,13 +35,35 @@ pub fn effective_budget(start_level: u8, config_budget: u64) -> usize {
     }
 }
 
-/// The 1/`step_every` Morton chunk of leaves evaluated on `tick`.
+/// The 1/`step_every` Morton chunk of leaves evaluated on `tick` (single range).
 pub fn chunk_for_tick(n: usize, tick: u64, step_every: u32) -> Range<usize> {
     let steps = step_every.max(1) as usize;
     let slot = (tick as usize) % steps;
     let start = (slot * n) / steps;
     let end = ((slot + 1) * n) / steps;
     start..end
+}
+
+/// Six interleaved Morton ranges (1/`step_every` from each of 6 strips across
+/// the cube) so every tick samples oceans, coasts, and ranges evenly instead of
+/// creating a period-`step_every` cost beat between ocean-heavy and land-heavy
+/// faces.
+pub fn ranges_for_tick(n: usize, tick: u64, step_every: u32) -> Vec<Range<usize>> {
+    const STRIPS: usize = 6;
+    let steps = step_every.max(1) as usize;
+    let slot = (tick as usize) % steps;
+    let mut out = Vec::with_capacity(STRIPS);
+    for s in 0..STRIPS {
+        let s0 = (s * n) / STRIPS;
+        let s1 = ((s + 1) * n) / STRIPS;
+        let len = s1 - s0;
+        let a = s0 + (slot * len) / steps;
+        let b = s0 + ((slot + 1) * len) / steps;
+        if a < b {
+            out.push(a..b);
+        }
+    }
+    out
 }
 
 /// Decide splits and merges for leaves in `chunk`, ordered by
@@ -56,8 +78,22 @@ pub fn decide_plan(
     budget: usize,
     max_changes: Option<usize>,
 ) -> Option<Plan> {
+    decide_plan_ranges(space, signals, &[chunk], start_level, budget, max_changes)
+}
+
+/// Same as [`decide_plan`] over multiple disjoint Morton ranges whose
+/// concatenated leaves match `signals`.
+pub fn decide_plan_ranges(
+    space: &Space,
+    signals: &[[f64; SIGNALS.len()]],
+    ranges: &[Range<usize>],
+    start_level: u8,
+    budget: usize,
+    max_changes: Option<usize>,
+) -> Option<Plan> {
     let n = space.len();
-    assert_eq!(signals.len(), chunk.len());
+    let total_chunk: usize = ranges.iter().map(|r| r.len()).sum();
+    assert_eq!(signals.len(), total_chunk);
     let keys = space.keys();
     let cfg = signals::config();
     let binding = signals::binding();
@@ -67,42 +103,46 @@ pub fn decide_plan(
     let mut current_leaves = n;
     let mut changes_used = 0usize;
 
-    // 1. Eligible merges in `chunk` (frees budget for higher-priority splits).
-    let mut i = chunk.start;
-    while i + 4 <= chunk.end {
-        if max_changes.is_some_and(|m| changes_used >= m) {
-            break;
-        }
-        let k = keys[i];
-        if k.level() > start_level && k.quadrant() == 0 {
-            let parent = k.parent().expect("level > 0");
-            let siblings_ok = (1..4).all(|q| keys[i + q as usize] == parent.child(q));
-            if siblings_ok {
-                let level = k.level();
-                let balanced = (i..i + 4).all(|c| {
-                    space.neighbours(c).iter().all(|nb| {
-                        let j = nb.leaf as usize;
-                        (i..i + 4).contains(&j) || keys[j].level() <= level
-                    })
-                });
-                let all_allow = balanced
-                    && (i..i + 4).all(|c| cfg.allows_coarsen(binding, parent.level(), start_level, &signals[c - chunk.start]));
-                if all_allow {
-                    merge_mark[i] = true;
-                    for slot in &mut merged_owner[i..i + 4] {
-                        *slot = Some(i);
+    // 1. Eligible merges in `ranges` (frees budget for higher-priority splits).
+    let mut sig_base = 0usize;
+    for chunk in ranges {
+        let mut i = chunk.start;
+        while i + 4 <= chunk.end {
+            if max_changes.is_some_and(|m| changes_used >= m) {
+                break;
+            }
+            let k = keys[i];
+            if k.level() > start_level && k.quadrant() == 0 {
+                let parent = k.parent().expect("level > 0");
+                let siblings_ok = (1..4).all(|q| keys[i + q as usize] == parent.child(q));
+                if siblings_ok {
+                    let level = k.level();
+                    let balanced = (i..i + 4).all(|c| {
+                        space.neighbours(c).iter().all(|nb| {
+                            let j = nb.leaf as usize;
+                            (i..i + 4).contains(&j) || keys[j].level() <= level
+                        })
+                    });
+                    let all_allow = balanced
+                        && (i..i + 4).all(|c| cfg.allows_coarsen(binding, parent.level(), start_level, &signals[sig_base + (c - chunk.start)]));
+                    if all_allow {
+                        merge_mark[i] = true;
+                        for slot in &mut merged_owner[i..i + 4] {
+                            *slot = Some(i);
+                        }
+                        current_leaves -= 3;
+                        changes_used += 1;
+                        i += 4;
+                        continue;
                     }
-                    current_leaves -= 3;
-                    changes_used += 1;
-                    i += 4;
-                    continue;
                 }
             }
+            i += 1;
         }
-        i += 1;
+        sig_base += chunk.len();
     }
 
-    // 2. Eligible splits in `chunk`, ordered by (priority desc, excess desc, key asc).
+    // 2. Eligible splits in `ranges`, ordered by (priority desc, excess desc, key asc).
     struct SplitCand {
         i: usize,
         prio: i32,
@@ -110,13 +150,18 @@ pub fn decide_plan(
         key: Key,
     }
     let mut cands = Vec::new();
-    for idx in chunk.clone() {
-        if merged_owner[idx].is_some() {
-            continue;
-        }
-        let k = keys[idx];
-        if let Some((prio, excess)) = cfg.refine_score(binding, k.level(), &signals[idx - chunk.start]) {
-            cands.push(SplitCand { i: idx, prio, excess, key: k });
+    let mut sig_idx = 0usize;
+    for chunk in ranges {
+        for idx in chunk.clone() {
+            let sig = &signals[sig_idx];
+            sig_idx += 1;
+            if merged_owner[idx].is_some() {
+                continue;
+            }
+            let k = keys[idx];
+            if let Some((prio, excess)) = cfg.refine_score(binding, k.level(), sig) {
+                cands.push(SplitCand { i: idx, prio, excess, key: k });
+            }
         }
     }
     cands.sort_by(|a, b| b.prio.cmp(&a.prio).then_with(|| b.excess.total_cmp(&a.excess)).then_with(|| a.key.cmp(&b.key)));
@@ -311,10 +356,16 @@ impl World {
         self.refine_budget_override = budget;
     }
 
-    /// Active leaf budget for this world.
+    /// Active leaf budget for this world. `Some(b)` overrides with an exact
+    /// leaf budget (`Some(0)` disables refinement at the floor); `None` uses
+    /// `refinement.toml` scaled to `start_level`.
     pub fn active_refine_budget(&self) -> usize {
-        let raw = self.refine_budget_override.unwrap_or_else(|| signals::config().budget);
-        effective_budget(self.start_level, raw)
+        let base = 6usize << (2 * self.start_level as usize);
+        match self.refine_budget_override {
+            Some(0) => base,
+            Some(b) => (b as usize).max(base),
+            None => effective_budget(self.start_level, signals::config().budget),
+        }
     }
 
     /// Apply any pending refinement plan at the tick boundary (waiting on the
@@ -353,13 +404,14 @@ impl World {
         }
         let t0 = Instant::now();
         let cfg = signals::config();
-        let chunk = chunk_for_tick(self.space.len(), tick, cfg.step_every);
-        if chunk.is_empty() {
+        let ranges = ranges_for_tick(self.space.len(), tick, cfg.step_every);
+        if ranges.is_empty() {
             return;
         }
+        let leaves: Vec<usize> = ranges.iter().flat_map(|r| r.clone()).collect();
         let tr = self.crust_grid.transfer(&self.space);
-        let sigs = signals::evaluate(self, &tr, &(chunk.clone().collect::<Vec<_>>()));
-        let Some(plan) = decide_plan(&self.space, &sigs, chunk, self.start_level, budget, Some(cfg.max_changes as usize)) else {
+        let sigs = signals::evaluate(self, &tr, &leaves);
+        let Some(plan) = decide_plan_ranges(&self.space, &sigs, &ranges, self.start_level, budget, Some(cfg.max_changes as usize)) else {
             timings.refine_plan += t0.elapsed();
             return;
         };

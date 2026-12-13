@@ -39,10 +39,12 @@ pub const SIG_MARK_COUNT: usize = 6;
 
 /// Physical window radius for local relief, km.
 pub const RELIEF_WINDOW_KM: f64 = 40.0;
-/// Maximum Dijkstra reach for `coast_distance`, km (beyond this, returns `COAST_CAP_KM`).
-const COAST_CAP_KM: f64 = 300.0;
-/// Maximum Dijkstra reach for `boundary_distance`, km (beyond this, returns `BOUNDARY_CAP_KM`).
-const BOUNDARY_CAP_KM: f64 = 400.0;
+/// Maximum Dijkstra reach for `coast_distance`, km (beyond this, returns
+/// `COAST_CAP_KM`; must exceed `refinement.toml`'s `coast` `coarsen_above` = 75 km).
+const COAST_CAP_KM: f64 = 100.0;
+/// Maximum Dijkstra reach for `boundary_distance`, km (beyond this, returns
+/// `BOUNDARY_CAP_KM`; must exceed `refinement.toml`'s `plate_boundary` `coarsen_above` = 150 km).
+const BOUNDARY_CAP_KM: f64 = 180.0;
 
 static CONFIG: LazyLock<(RefineConfig, Vec<usize>)> = LazyLock::new(|| {
     let cfg = RefineConfig::load().unwrap_or_else(|e| panic!("refinement.toml: {e}"));

@@ -56,6 +56,16 @@ impl World {
         w
     }
 
+    /// A fresh adaptive planet starting at `level` (floor) and refining up to
+    /// an exact `budget` leaf count (used by equal-vs-adaptive comparisons).
+    pub fn new_with_budget(level: u32, seed: u32, params: Params, budget: usize) -> Self {
+        let space = crate::grid::uniform(level as u8, seed as u64);
+        let (space, fields) = crate::refine::refine_initial(space, seed, &params, level as u8, budget);
+        let mut w = Self::assemble(space, fields, seed, params);
+        w.set_refine_budget(Some(budget as u64));
+        w
+    }
+
     /// The generator's starting fields: noise continents with ocean floor
     /// aged by depth, and ridged mountain belts as uplift.
     pub fn noise_fields(space: &Space, seed: u32, params: &Params) -> InitialFields {

@@ -240,6 +240,15 @@ fn check_loader_tables(report: &mut Report, roots: &Roots) {
         Ok(t) => report.push(Severity::Info, "I-DATA-001", "coasts.toml", format!("{} coast types", t.types.len())),
         Err(e) => report.data_error(&e),
     }
+    match sim::baseline::pulse::PulseConfig::load_in(roots) {
+        Ok(p) => report.push(
+            Severity::Info,
+            "I-DATA-001",
+            "pulse.toml",
+            format!("field_peak <= {}, cost_spread <= {}", p.field_peak_ratio_max, p.cost_spread_max),
+        ),
+        Err(e) => report.data_error(&e),
+    }
 }
 
 /// A table still compiled in with `include_str!`: its worktree path, the
