@@ -180,9 +180,8 @@ pub(crate) struct Frame {
     /// River reaches: cell, downstream cell, strength (`sim::render::rivers`).
     pub(crate) rivers: Vec<(u32, u32, f32)>,
     /// For the sim-space inspector (`render::spaceview`), only while it is
-    /// on (else empty): plate id and river discharge (m³/yr) per cell.
-    pub(crate) plate_cells: Vec<u16>,
-    pub(crate) discharge_cells: Vec<f32>,
+    /// on (else empty): the world's real adaptive leaf keys.
+    pub(crate) space_keys: Vec<sim_space::Key>,
     /// Forecast fan and sparkline pixels, and the numbers beside each row.
     pub(crate) fan: Vec<u8>,
     pub(crate) spark: Vec<u8>,

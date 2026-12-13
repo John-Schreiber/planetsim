@@ -36,12 +36,24 @@ impl World {
     }
 
     /// A fresh planet: noise continents, ridged starting mountain belts, plates.
-    /// `level` is the leaf level of the uniform cube-sphere tree
-    /// (`6 · 4^level` leaves; 7 ≈ 72 km on Earth).
+    /// Starts at `level` (the coarsening floor, `6 · 4^level` base leaves) and
+    /// refines until converged before tick 0, evaluating generator noise on the
+    /// new samples (0d plan §3.3).
     pub fn new(level: u32, seed: u32, params: Params) -> Self {
         let space = crate::grid::uniform(level as u8, seed as u64);
-        let fields = Self::noise_fields(&space, seed, &params);
+        let budget = crate::refine::effective_budget(level as u8, crate::signals::config().budget);
+        let (space, fields) = crate::refine::refine_initial(space, seed, &params, level as u8, budget);
         Self::assemble(space, fields, seed, params)
+    }
+
+    /// A fresh uniform planet without initial refinement (for uniform vs
+    /// adaptive comparisons and tests that want an explicit starting tree).
+    pub fn new_uniform(level: u32, seed: u32, params: Params) -> Self {
+        let space = crate::grid::uniform(level as u8, seed as u64);
+        let fields = Self::noise_fields(&space, seed, &params);
+        let mut w = Self::assemble(space, fields, seed, params);
+        w.set_refine_budget(Some(0));
+        w
     }
 
     /// The generator's starting fields: noise continents with ocean floor
@@ -153,6 +165,7 @@ impl World {
         fields.values_mut(h.elevation).copy_from_slice(&elevation);
         fields.values_mut(h.uplift).copy_from_slice(&uplift);
 
+        let start_level = space.keys().iter().map(|k| k.level()).min().unwrap_or(0);
         let mut world = World {
             flow: Flow::new(n),
             climate: ClimateFields::default(),
@@ -162,6 +175,12 @@ impl World {
             crust: Default::default(),
             cryosphere: crate::cryosphere::Cryosphere::default(),
             ice_view: None,
+            start_level,
+            pending_plan: None,
+            refine_frozen: false,
+            refine_budget_override: None,
+            refine_worker: Default::default(),
+            space_gen: 0,
             space,
             params,
             seed,

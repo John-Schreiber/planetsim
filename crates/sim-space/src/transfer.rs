@@ -70,10 +70,28 @@ impl Transfer {
     /// The transfer between `leaves` and `grid` (two complete trees on the
     /// same cube; their seeds and samples may differ).
     pub fn new(leaves: &Space, grid: &Space) -> Transfer {
+        Self::new_impl(leaves, grid, false)
+    }
+
+    /// Same as [`Transfer::new`], built serially on the calling thread
+    /// (bit-identical, for background refinement so rayon cores stay free).
+    pub fn new_serial(leaves: &Space, grid: &Space) -> Transfer {
+        Self::new_impl(leaves, grid, true)
+    }
+
+    fn new_impl(leaves: &Space, grid: &Space, serial: bool) -> Transfer {
         let identity = leaves.keys() == grid.keys();
-        let sample_node: Vec<u32> = leaves.samples().par_iter().map(|&p| grid.locate(p) as u32).collect();
-        let node_leaf: Vec<u32> = grid.samples().par_iter().map(|&p| leaves.locate(p) as u32).collect();
         if identity {
+            let sample_node: Vec<u32> = if serial {
+                leaves.samples().iter().map(|&p| grid.locate(p) as u32).collect()
+            } else {
+                leaves.samples().par_iter().map(|&p| grid.locate(p) as u32).collect()
+            };
+            let node_leaf: Vec<u32> = if serial {
+                grid.samples().iter().map(|&p| leaves.locate(p) as u32).collect()
+            } else {
+                grid.samples().par_iter().map(|&p| leaves.locate(p) as u32).collect()
+            };
             return Transfer {
                 identity,
                 leaf_area: leaves.areas().to_vec(),
@@ -86,48 +104,139 @@ impl Transfer {
                 grad: Vec::new(),
             };
         }
-        let node: Vec<NodeLink> = (0..grid.len())
-            .into_par_iter()
-            .map(|n| match leaves.tree().cover(grid.key(n)) {
-                Cover::Leaf(i) => NodeLink::In(i as u32),
-                Cover::Inside(r) => NodeLink::Holds { first: r.start as u32, end: r.end as u32 },
-                Cover::Missing => unreachable!("a complete tree covers every node"),
-            })
-            .collect();
-        // Each holding node's centroid: the area-weighted mean of its
-        // leaves' samples, projected into the node's tangent frame.
-        let centroid: Vec<Option<(V3, V3, V3, [f64; 2])>> = (0..grid.len())
-            .into_par_iter()
-            .map(|n| match node[n] {
-                NodeLink::Holds { first, end } => {
+
+        // Fast O(N) path when `grid` is uniform at `gl` and every leaf is at
+        // level >= `gl` (the standard adaptive-leaves <-> uniform-crust-grid case):
+        // containment is a single Morton-order linear scan with zero binary searches.
+        let gl = grid.key(0).level();
+        let grid_uniform = grid.len() == (6usize << (2 * gl as usize)) && grid.keys().iter().all(|k| k.level() == gl);
+        let leaves_finer_or_eq = grid_uniform && leaves.keys().iter().all(|k| k.level() >= gl);
+        if leaves_finer_or_eq {
+            let lkeys = leaves.keys();
+            let gkeys = grid.keys();
+            let mut node = Vec::with_capacity(grid.len());
+            let mut sample_node = vec![0u32; leaves.len()];
+            let mut node_leaf = vec![0u32; grid.len()];
+            let mut link = Vec::with_capacity(leaves.len());
+            let mut i = 0usize;
+            for n in 0..grid.len() {
+                let gk = gkeys[n];
+                let start = i;
+                while i < lkeys.len() && gk.contains(lkeys[i]) {
+                    sample_node[i] = n as u32;
+                    i += 1;
+                }
+                let end = i;
+                if end - start == 1 && lkeys[start] == gk {
+                    node.push(NodeLink::In(start as u32));
+                    node_leaf[n] = start as u32;
+                    link.push(Link::Same(n as u32));
+                } else {
+                    node.push(NodeLink::Holds { first: start as u32, end: end as u32 });
                     let o = grid.sample_pos(n);
+                    // Locate `o` inside `start..end` (tiny contiguous run, typically 4–64 leaves).
+                    let target = crate::key::Key::at(o, crate::key::MAX_LEVEL);
+                    let run = &lkeys[start..end];
+                    let off_idx = run.partition_point(|k| k.end() <= target.bits());
+                    node_leaf[n] = (start + off_idx.min(run.len() - 1)) as u32;
                     let (e, nn) = tangent_frame(o);
                     let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0);
-                    for i in first as usize..end as usize {
-                        let d = sub(leaves.sample_pos(i), o);
-                        let w = leaves.area(i);
+                    for j in start..end {
+                        let d = sub(leaves.sample_pos(j), o);
+                        let w = leaves.area(j);
                         a += w;
                         cx += w * dot(d, e);
                         cy += w * dot(d, nn);
                     }
-                    Some((o, e, nn, [cx / a, cy / a]))
+                    let c = [cx / a, cy / a];
+                    for j in start..end {
+                        let d = sub(leaves.sample_pos(j), o);
+                        link.push(Link::Inside { n: n as u32, off: [dot(d, e) - c[0], dot(d, nn) - c[1]] });
+                    }
                 }
-                NodeLink::In(_) => None,
-            })
-            .collect();
-        let link: Vec<Link> = (0..leaves.len())
-            .into_par_iter()
-            .map(|i| match grid.tree().cover(leaves.key(i)) {
-                Cover::Leaf(n) if grid.key(n) == leaves.key(i) => Link::Same(n as u32),
-                Cover::Leaf(n) => {
-                    let (o, e, nn, c) = centroid[n].expect("a node with a leaf inside holds leaves");
+            }
+            let mut grad_off = Vec::with_capacity(grid.len() + 1);
+            let mut grad = Vec::new();
+            grad_off.push(0u32);
+            for (n, nl) in node.iter().enumerate() {
+                if matches!(nl, NodeLink::Holds { .. }) {
+                    for (w, nb) in grid.gradient_weights(n).into_iter().zip(grid.neighbours(n)) {
+                        grad.push((nb.leaf, w));
+                    }
+                }
+                grad_off.push(grad.len() as u32);
+            }
+            return Transfer {
+                identity: false,
+                leaf_area: leaves.areas().to_vec(),
+                node_area: grid.areas().to_vec(),
+                link,
+                node,
+                sample_node,
+                node_leaf,
+                grad_off,
+                grad,
+            };
+        }
+
+        let sample_node: Vec<u32> = if serial {
+            leaves.samples().iter().map(|&p| grid.locate(p) as u32).collect()
+        } else {
+            leaves.samples().par_iter().map(|&p| grid.locate(p) as u32).collect()
+        };
+        let node_leaf: Vec<u32> = if serial {
+            grid.samples().iter().map(|&p| leaves.locate(p) as u32).collect()
+        } else {
+            grid.samples().par_iter().map(|&p| leaves.locate(p) as u32).collect()
+        };
+        let make_node = |n: usize| match leaves.tree().cover(grid.key(n)) {
+            Cover::Leaf(i) => NodeLink::In(i as u32),
+            Cover::Inside(r) => NodeLink::Holds { first: r.start as u32, end: r.end as u32 },
+            Cover::Missing => unreachable!("a complete tree covers every node"),
+        };
+        let node: Vec<NodeLink> = if serial {
+            (0..grid.len()).map(make_node).collect()
+        } else {
+            (0..grid.len()).into_par_iter().map(make_node).collect()
+        };
+        // Each holding node's centroid: the area-weighted mean of its
+        // leaves' samples, projected into the node's tangent frame.
+        let make_centroid = |n: usize| match node[n] {
+            NodeLink::Holds { first, end } => {
+                let o = grid.sample_pos(n);
+                let (e, nn) = tangent_frame(o);
+                let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0);
+                for i in first as usize..end as usize {
                     let d = sub(leaves.sample_pos(i), o);
-                    Link::Inside { n: n as u32, off: [dot(d, e) - c[0], dot(d, nn) - c[1]] }
+                    let w = leaves.area(i);
+                    a += w;
+                    cx += w * dot(d, e);
+                    cy += w * dot(d, nn);
                 }
-                Cover::Inside(r) => Link::Holds { first: r.start as u32, end: r.end as u32 },
-                Cover::Missing => unreachable!("a complete tree covers every leaf"),
-            })
-            .collect();
+                Some((o, e, nn, [cx / a, cy / a]))
+            }
+            NodeLink::In(_) => None,
+        };
+        let centroid: Vec<Option<(V3, V3, V3, [f64; 2])>> = if serial {
+            (0..grid.len()).map(make_centroid).collect()
+        } else {
+            (0..grid.len()).into_par_iter().map(make_centroid).collect()
+        };
+        let make_link = |i: usize| match grid.tree().cover(leaves.key(i)) {
+            Cover::Leaf(n) if grid.key(n) == leaves.key(i) => Link::Same(n as u32),
+            Cover::Leaf(n) => {
+                let (o, e, nn, c) = centroid[n].expect("a node with a leaf inside holds leaves");
+                let d = sub(leaves.sample_pos(i), o);
+                Link::Inside { n: n as u32, off: [dot(d, e) - c[0], dot(d, nn) - c[1]] }
+            }
+            Cover::Inside(r) => Link::Holds { first: r.start as u32, end: r.end as u32 },
+            Cover::Missing => unreachable!("a complete tree covers every leaf"),
+        };
+        let link: Vec<Link> = if serial {
+            (0..leaves.len()).map(make_link).collect()
+        } else {
+            (0..leaves.len()).into_par_iter().map(make_link).collect()
+        };
         let mut grad_off = Vec::with_capacity(grid.len() + 1);
         let mut grad = Vec::new();
         grad_off.push(0u32);

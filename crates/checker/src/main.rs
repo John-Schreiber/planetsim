@@ -210,7 +210,14 @@ fn check_loader_tables(report: &mut Report, roots: &Roots) {
         Err(e) => report.data_error(&e),
     }
     match data_layers_in(roots, &RefineConfig::file()).and_then(|l| RefineConfig::from_layers(&l)) {
-        Ok(r) => report.push(Severity::Info, "I-DATA-001", "refinement.toml", format!("levels {}–{}", r.min_level, r.max_level)),
+        Ok(r) => {
+            if let Err(missing) = r.bind(&sim::signals::SIGNALS) {
+                for m in missing {
+                    report.push(Severity::Error, "E-DATA-002", "refinement.toml", m);
+                }
+            }
+            report.push(Severity::Info, "I-DATA-001", "refinement.toml", format!("max_level {}, budget {}", r.max_level, r.budget));
+        }
         Err(e) => report.data_error(&e),
     }
     let fields = sim_space::fields::fields_file();

@@ -36,6 +36,16 @@ impl Space {
     /// carry the same seed and config, so a node that is also a leaf keeps
     /// its sample exactly.
     pub fn level_view(&self, level: u8) -> CoarseView {
+        self.level_view_impl(level, false)
+    }
+
+    /// Same as [`Space::level_view`], built serially on the calling thread
+    /// (for background refinement builds so rayon cores stay free).
+    pub fn level_view_serial(&self, level: u8) -> CoarseView {
+        self.level_view_impl(level, true)
+    }
+
+    fn level_view_impl(&self, level: u8, serial: bool) -> CoarseView {
         let keys = self.keys();
         let mut nodes: Vec<Key> = Vec::new();
         let mut runs = vec![0u32];
@@ -52,7 +62,53 @@ impl Space {
         }
         runs.push(keys.len() as u32);
         let tree = Tree::from_leaves(nodes).expect("ancestors of a complete tree tile the sphere");
-        CoarseView { level, space: Space::from_tree(tree, self.seed(), self.config()), runs, owner }
+        let space = if serial {
+            Space::from_tree_serial(tree, self.seed(), self.config())
+        } else {
+            Space::from_tree(tree, self.seed(), self.config())
+        };
+        CoarseView { level, space, runs, owner }
+    }
+
+    /// Leaf → node index at `level` without building the coarse [`Space`].
+    pub fn level_view_owners(&self, level: u8) -> Vec<u32> {
+        let keys = self.keys();
+        let mut last: Option<Key> = None;
+        let mut count = 0u32;
+        let mut owner = Vec::with_capacity(keys.len());
+        for &k in keys {
+            let a = if k.level() > level { k.ancestor(level) } else { k };
+            if last != Some(a) {
+                last = Some(a);
+                count += 1;
+            }
+            owner.push(count - 1);
+        }
+        owner
+    }
+
+    /// Build a [`CoarseView`] at `level` reusing an already-built uniform
+    /// coarse `space` (O(N) key scan, zero geometry work).
+    pub fn level_view_with_space(&self, level: u8, coarse: Space) -> CoarseView {
+        let keys = self.keys();
+        let mut last: Option<Key> = None;
+        let mut count = 0u32;
+        let mut runs = vec![0u32];
+        let mut owner = Vec::with_capacity(keys.len());
+        for (i, &k) in keys.iter().enumerate() {
+            let a = if k.level() > level { k.ancestor(level) } else { k };
+            if last != Some(a) {
+                if last.is_some() {
+                    runs.push(i as u32);
+                }
+                last = Some(a);
+                count += 1;
+            }
+            owner.push(count - 1);
+        }
+        runs.push(keys.len() as u32);
+        assert_eq!(count as usize, coarse.len(), "coarse space node count mismatch");
+        CoarseView { level, space: coarse, runs, owner }
     }
 }
 

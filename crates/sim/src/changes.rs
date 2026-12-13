@@ -6,30 +6,47 @@
 //! that every class here has a row there (the table owns durations and
 //! curves, this list owns which changes the sim reports).
 
+use sim_space::Key;
+
 /// A class of discrete change (an `[[ease]]` row of `pace.toml`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ease {
-    /// A crust particle was born at a ridge or gap (`at` = leaf, `what` = plate).
+    /// A stored leaf split into four children (`at` = parent leaf key, `what` = new child level).
+    Refine,
+    /// Four sibling leaves merged into one parent (`at` = merged parent key, `what` = new parent level).
+    Coarsen,
+    /// A crust particle was born at a ridge or gap (`at` = leaf key, `what` = plate).
     CrustInsert,
-    /// A crust particle went under (subducted or consumed; `at` = leaf, `what` = plate).
+    /// A crust particle went under (subducted or consumed; `at` = leaf key, `what` = plate).
     CrustRemove,
-    /// A leaf's winning plate changed (`at` = leaf, `what` = new plate).
+    /// A leaf's winning plate changed (`at` = leaf key, `what` = new plate).
     PlateRelabel,
-    /// A leaf turned from sea to land or back (`at` = leaf, `what` = 1 land, 0 sea).
+    /// A leaf turned from sea to land or back (`at` = leaf key, `what` = 1 land, 0 sea).
     CoastFlip,
     /// The first lineage of an order gained population in a region
-    /// (`at` = region, `what` = order taxon id).
+    /// (`at` = region key, `what` = order taxon id).
     OrderAppear,
-    /// The last lineage of an order lost it there (`at` = region, `what` = order).
+    /// The last lineage of an order lost it there (`at` = region key, `what` = order).
     OrderVanish,
 }
 
 impl Ease {
-    pub const ALL: [Ease; 6] = [Ease::CrustInsert, Ease::CrustRemove, Ease::PlateRelabel, Ease::CoastFlip, Ease::OrderAppear, Ease::OrderVanish];
+    pub const ALL: [Ease; 8] = [
+        Ease::Refine,
+        Ease::Coarsen,
+        Ease::CrustInsert,
+        Ease::CrustRemove,
+        Ease::PlateRelabel,
+        Ease::CoastFlip,
+        Ease::OrderAppear,
+        Ease::OrderVanish,
+    ];
 
     /// The `[[ease]]` id in `pace.toml` (namespace `core`).
     pub fn id(self) -> &'static str {
         match self {
+            Ease::Refine => "refine",
+            Ease::Coarsen => "coarsen",
             Ease::CrustInsert => "crust_insert",
             Ease::CrustRemove => "crust_remove",
             Ease::PlateRelabel => "plate_relabel",
@@ -47,8 +64,8 @@ pub struct Change {
     /// sim doesn't resolve times inside a tick).
     pub t_yr: f64,
     pub class: Ease,
-    /// Leaf index, or region index for order changes (see [`Ease`]).
-    pub at: u32,
+    /// Leaf key (or region key for order changes; see [`Ease`]).
+    pub at: Key,
     pub what: u32,
 }
 
@@ -64,7 +81,7 @@ mod tests {
             w.tick();
             for c in &w.changes {
                 assert_eq!(c.t_yr, w.time_yr);
-                assert!((c.at as usize) < w.space.len().max(w.life.space.len()));
+                assert!(c.at.face() < 6);
                 seen.insert(c.class);
             }
         }

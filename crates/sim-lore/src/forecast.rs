@@ -192,6 +192,7 @@ pub fn run(world: &World, p: &ForecastParams, seed: u64) -> Forecast {
         .into_par_iter()
         .map(|b| {
             let mut w = world.clone();
+            w.freeze_tree();
             // Branches are only measured, never drawn.
             let opts = StepOptions { coast: false, ..StepOptions::default() };
             w.reseed(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(b as u64 + 1));

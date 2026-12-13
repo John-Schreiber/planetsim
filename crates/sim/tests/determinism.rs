@@ -40,8 +40,7 @@ fn different_seeds_differ() {
 fn assemble_matches_new() {
     let p = Params::default();
     let a = World::new(LEVEL, 3, p.clone());
-    let space = sim::grid::uniform(LEVEL as u8, 3);
-    let fields: InitialFields = World::noise_fields(&space, 3, &p);
-    let b = World::assemble(space, fields, 3, p);
+    let fields: InitialFields = World::noise_fields(&a.space, 3, &p);
+    let b = World::assemble(a.space.clone(), fields, 3, p);
     assert_eq!(digest(&a), digest(&b));
 }

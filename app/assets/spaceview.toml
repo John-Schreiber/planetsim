@@ -28,8 +28,8 @@
 
 format = 1
 rebuild_every_s = 2.0
-max_level = 10
-max_leaves = 80000
+max_level = 13
+max_leaves = 200000
 lift = 0.0015
 depth_bias = -0.02
 line_width = 1.5

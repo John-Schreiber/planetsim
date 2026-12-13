@@ -20,30 +20,33 @@ fn uplift_and_subsidence_persist() {
     for _ in 0..5 {
         w.step(1.0e5);
     }
-    let raised = w.elevation()[c] - before;
+    let raised = at(&w, dir).1 - before;
     assert!(raised > 1500.0, "isostasy keeps most of the uplift: {raised:.0} m");
 
     // Lowering needs crust to thin: try it on a continent (thin ocean crust
     // runs out first). The brush spans several cells: the plate step lifts
     // a lone sunken cell to its neighbours.
     let land = (0..w.space.len()).find(|&i| w.crust.continental[i] && w.space.sample_pos(i)[2] < 0.0).expect("a continent");
-    let (c2, before2) = at(&w, w.space.sample_pos(land));
-    w.reshape(w.space.sample_pos(land), 2000e3, -2000.0);
+    let dir2 = w.space.sample_pos(land);
+    let (_, before2) = at(&w, dir2);
+    w.reshape(dir2, 2000e3, -2000.0);
     for _ in 0..12 {
         w.step(1.0e5);
     }
-    let sunk = before2 - w.elevation()[c2];
+    let sunk = before2 - at(&w, dir2).1;
     assert!(sunk > 1000.0, "isostasy keeps most of the subsidence: {sunk:.0} m");
 }
 
 #[test]
 fn aimed_strike_digs_at_the_spot() {
     let mut w = World::new(5, 7, Params::default());
-    let dir = w.space.sample_pos(500);
-    let (c, before) = at(&w, dir);
+    let spot = (0..w.space.len()).find(|&i| w.elevation()[i] > w.params.sea_level_m + 200.0).expect("land");
+    let dir = w.space.sample_pos(spot);
+    let (_, before) = at(&w, dir);
     w.strike(Some(dir), 50.0, false);
     w.step(1.0e5);
-    assert!(w.elevation()[c] < before - 500.0, "crater at the aimed spot: {:.0} → {:.0}", before, w.elevation()[c]);
+    let after = at(&w, dir).1;
+    assert!(after < before - 500.0, "crater at the aimed spot: {:.0} → {:.0}", before, after);
 }
 
 /// A modern-start planet with life spread out.

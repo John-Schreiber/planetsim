@@ -90,6 +90,15 @@ pub struct SeaDistance {
 }
 
 impl SeaDistance {
+    /// Drop cached distances (e.g. after a refinement pass changes the tree),
+    /// so the next [`SeaDistance::get`] computes fresh distances on the new space.
+    pub fn invalidate(&mut self) {
+        self.sea_mask.clear();
+        self.best.clear();
+        self.parent.clear();
+        self.out.clear();
+    }
+
     /// Distances to the sea for heights `h` against `sea`.
     pub fn get(&mut self, space: &Space, h: &[f64], sea: f64) -> &[f64] {
         let n = space.len();

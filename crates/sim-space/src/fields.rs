@@ -469,24 +469,90 @@ impl FieldSet {
 
     /// Follow a refine or coarsen: stocks split by area and sum, intensive
     /// fields split by a limited linear reconstruction and merge by area,
-    /// derived fields become NaN. Tendencies follow as rates (no
-    /// reconstruction). `space` is the new space.
+    /// derived fields become NaN. Tendencies and pending spread writes follow
+    /// as rates (no reconstruction). `space` is the new space.
     pub fn remap(&mut self, r: &Remap, space: &Space) {
+        use rayon::prelude::*;
         assert_eq!(r.origin.len(), space.len());
-        for k in 0..self.decls.len() {
-            let kind = self.decls[k].kind;
-            let old = std::mem::take(&mut self.values[k]);
-            self.values[k] = match (self.decls[k].storage, kind) {
-                (Storage::Derived, _) => vec![f64::NAN; space.len()],
-                (_, Kind::Stock) => remap_stock(&old, r, space),
-                (_, Kind::Intensive) => remap_intensive(&old, r, space),
-            };
-            if let Some(t) = self.tend[k].take() {
-                self.tend[k] = Some(match kind {
+        let old_values = std::mem::take(&mut self.values);
+        let old_tend = std::mem::take(&mut self.tend);
+        let decls = &self.decls;
+        let (new_values, new_tend): (Vec<Vec<f64>>, Vec<Option<Vec<f64>>>) = old_values
+            .into_par_iter()
+            .zip(old_tend.into_par_iter())
+            .enumerate()
+            .map(|(k, (old, tend))| {
+                let kind = decls[k].kind;
+                let vals = match (decls[k].storage, kind) {
+                    (Storage::Derived, _) => vec![f64::NAN; space.len()],
+                    (_, Kind::Stock) => remap_stock(&old, r, space),
+                    (_, Kind::Intensive) => remap_intensive(&old, r, space),
+                };
+                let t = tend.map(|t| match kind {
                     Kind::Stock => remap_stock(&t, r, space),
                     Kind::Intensive => remap_mean(&t, r, space),
                 });
+                (vals, t)
+            })
+            .unzip();
+        self.values = new_values;
+        self.tend = new_tend;
+        if !self.spreads.is_empty() {
+            // Map each old leaf index to its new index (and how it changed).
+            enum OldDest {
+                Same(u32),
+                Split(u32),
+                Merged(u32, f64),
             }
+            let mut dest: Vec<OldDest> = Vec::with_capacity(r.old_keys.len());
+            dest.resize_with(r.old_keys.len(), || OldDest::Same(0));
+            for_each_origin(r, |n, o| match o {
+                Origin::Same { old } => dest[old as usize] = OldDest::Same(n as u32),
+                Origin::Child { parent, .. } => dest[parent as usize] = OldDest::Split(n as u32),
+                Origin::Merged { first } => {
+                    let f = first as usize;
+                    let total_a: f64 = (f..f + 4).map(|i| r.old_area(i)).sum();
+                    for (i, slot) in dest.iter_mut().enumerate().skip(f).take(4) {
+                        *slot = OldDest::Merged(n as u32, r.old_area(i) / total_a);
+                    }
+                }
+            });
+            let old_spreads = std::mem::take(&mut self.spreads);
+            let mut new_spreads = Vec::with_capacity(old_spreads.len());
+            for sp in old_spreads {
+                let kind = self.find(&sp.field).map_or(Kind::Intensive, |f| self.decls[f.0 as usize].kind);
+                match dest[sp.leaf as usize] {
+                    OldDest::Same(new_leaf) => new_spreads.push(Spread { leaf: new_leaf, ..sp }),
+                    OldDest::Split(first_child) => {
+                        let n = first_child as usize;
+                        match kind {
+                            Kind::Stock => {
+                                let total: f64 = (n..n + 4).map(|c| space.area(c)).sum();
+                                let mut given = 0.0;
+                                for c in n..n + 3 {
+                                    let part = sp.rate * space.area(c) / total;
+                                    given += part;
+                                    new_spreads.push(Spread { field: sp.field.clone(), leaf: c as u32, rate: part, left: sp.left });
+                                }
+                                new_spreads.push(Spread { field: sp.field, leaf: (n + 3) as u32, rate: sp.rate - given, left: sp.left });
+                            }
+                            Kind::Intensive => {
+                                for c in n..n + 4 {
+                                    new_spreads.push(Spread { field: sp.field.clone(), leaf: c as u32, rate: sp.rate, left: sp.left });
+                                }
+                            }
+                        }
+                    }
+                    OldDest::Merged(parent, weight) => {
+                        let rate = match kind {
+                            Kind::Stock => sp.rate,
+                            Kind::Intensive => sp.rate * weight,
+                        };
+                        new_spreads.push(Spread { leaf: parent, rate, ..sp });
+                    }
+                }
+            }
+            self.spreads = new_spreads;
         }
         self.len = space.len();
     }
@@ -828,7 +894,7 @@ fn for_each_origin(r: &Remap, mut f: impl FnMut(usize, Origin)) {
     }
 }
 
-fn remap_stock(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
+pub fn remap_stock(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
     let mut out = vec![0.0; space.len()];
     for_each_origin(r, |n, o| match o {
         Origin::Same { old: i } => out[n] = old[i as usize],
@@ -850,7 +916,7 @@ fn remap_stock(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
     out
 }
 
-fn remap_mean(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
+pub fn remap_mean(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
     let mut out = vec![0.0; space.len()];
     for_each_origin(r, |n, o| match o {
         Origin::Same { old: i } => out[n] = old[i as usize],
@@ -873,7 +939,7 @@ fn area_mean(old: &[f64], r: &Remap, first: usize) -> f64 {
     num / den
 }
 
-fn remap_intensive(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
+pub fn remap_intensive(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
     let mut out = vec![0.0; space.len()];
     for_each_origin(r, |n, o| match o {
         Origin::Same { old: i } => out[n] = old[i as usize],

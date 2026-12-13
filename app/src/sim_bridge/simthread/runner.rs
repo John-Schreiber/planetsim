@@ -45,8 +45,140 @@ pub(crate) fn run_sim(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<
     pool.install(move || run_sim_in_pool(start, rx, out, mailbox));
 }
 
+/// Uniform display grid cached on the sim thread for D3–D4 (removed in H1):
+/// restricts per-leaf fields onto a uniform `level_view(display_level)` so
+/// frames and picking stay stable while the sim refines adaptively.
+struct DisplayGrid {
+    level: u8,
+    seed: u64,
+    space_gen: u64,
+    view: Option<sim_space::CoarseView>,
+}
+
+impl DisplayGrid {
+    fn new() -> Self {
+        DisplayGrid { level: 0, seed: 0, space_gen: u64::MAX, view: None }
+    }
+
+    fn ensure(&mut self, world: &World) -> (u8, &sim_space::CoarseView) {
+        let disp_level = (world.params.display_level as u8).min(world.level() as u8);
+        let seed = world.space.seed();
+        let space_gen = world.space_generation();
+        if self.view.is_none()
+            || self.level != disp_level
+            || self.seed != seed
+            || self.space_gen != space_gen
+            || self.view.as_ref().is_some_and(|v| v.owners().len() != world.space.len())
+        {
+            self.view = Some(world.space.level_view(disp_level));
+            self.level = disp_level;
+            self.seed = seed;
+            self.space_gen = space_gen;
+        }
+        (disp_level, self.view.as_ref().expect("built above"))
+    }
+}
+
+fn restrict_f32(view: &sim_space::CoarseView, space: &sim_space::Space, src: &[f32]) -> Vec<f32> {
+    use rayon::prelude::*;
+    if view.len() == src.len() {
+        return src.to_vec();
+    }
+    (0..view.len())
+        .into_par_iter()
+        .map(|n| {
+            let r = view.leaves(n);
+            if r.len() == 1 {
+                return src[r.start];
+            }
+            let (mut num, mut den) = (0.0f64, 0.0f64);
+            for i in r {
+                let a = space.area(i);
+                num += src[i] as f64 * a;
+                den += a;
+            }
+            (num / den) as f32
+        })
+        .collect()
+}
+
+fn restrict_arr<const N: usize>(view: &sim_space::CoarseView, space: &sim_space::Space, src: &[[f32; N]]) -> Vec<[f32; N]> {
+    use rayon::prelude::*;
+    if view.len() == src.len() {
+        return src.to_vec();
+    }
+    (0..view.len())
+        .into_par_iter()
+        .map(|n| {
+            let r = view.leaves(n);
+            if r.len() == 1 {
+                return src[r.start];
+            }
+            let mut num = [0.0f64; N];
+            let mut den = 0.0f64;
+            for i in r {
+                let a = space.area(i);
+                for k in 0..N {
+                    num[k] += src[i][k] as f64 * a;
+                }
+                den += a;
+            }
+            let inv = 1.0 / den;
+            std::array::from_fn(|k| (num[k] * inv) as f32)
+        })
+        .collect()
+}
+
+fn restrict_ground(view: &sim_space::CoarseView, space: &sim_space::Space, src: &[[[f32; 4]; 4]]) -> Vec<[[f32; 4]; 4]> {
+    use rayon::prelude::*;
+    if view.len() == src.len() {
+        return src.to_vec();
+    }
+    (0..view.len())
+        .into_par_iter()
+        .map(|n| {
+            let r = view.leaves(n);
+            if r.len() == 1 {
+                return src[r.start];
+            }
+            let mut num = [[0.0f64; 4]; 4];
+            let mut den = 0.0f64;
+            for i in r {
+                let a = space.area(i);
+                for w in 0..4 {
+                    for c in 0..4 {
+                        num[w][c] += src[i][w][c] as f64 * a;
+                    }
+                }
+                den += a;
+            }
+            let inv = 1.0 / den;
+            std::array::from_fn(|w| std::array::from_fn(|c| (num[w][c] * inv) as f32))
+        })
+        .collect()
+}
+
+fn restrict_rivers(view: &sim_space::CoarseView, src: &[(u32, u32, f32)], leaf_count: usize) -> Vec<(u32, u32, f32)> {
+    if view.len() == leaf_count {
+        return src.to_vec();
+    }
+    let mut best: std::collections::HashMap<(u32, u32), f32> = std::collections::HashMap::new();
+    for &(a, b, s) in src {
+        let na = view.owner(a as usize) as u32;
+        let nb = view.owner(b as usize) as u32;
+        if na == nb {
+            continue;
+        }
+        best.entry((na, nb)).and_modify(|v| *v = v.max(s)).or_insert(s);
+    }
+    let mut out: Vec<(u32, u32, f32)> = best.into_iter().map(|((a, b), s)| (a, b, s)).collect();
+    out.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    out
+}
+
 struct SimLoopState {
     world: World,
+    display: DisplayGrid,
     /// Changes of the ticks since the last frame (`World::changes`).
     changes: Vec<sim::changes::Change>,
     rules: rules::Rules,
@@ -263,7 +395,8 @@ impl SimLoopState {
             }
             Command::Hover(pos) => {
                 self.hovering = pos;
-                mailbox.set_hovered(pos.map(|p| (self.world.space.locate(p) as u32, crate::ui::inspect::describe_brief(&self.world, p))));
+                let (_, view) = self.display.ensure(&self.world);
+                mailbox.set_hovered(pos.map(|p| (view.space().locate(p) as u32, crate::ui::inspect::describe_brief(&self.world, p))));
             }
             Command::Drop => {
                 if let Some((_, name)) = self.carrying.take() {
@@ -357,19 +490,39 @@ impl SimLoopState {
         mailbox: &SimMailbox,
     ) -> Frame {
         let changes = std::mem::take(&mut self.changes);
+        let (disp_level, view) = self.display.ensure(&self.world);
         let world = &self.world;
+        let space = &world.space;
         // The ground under every land cell, once: the Terrain colour
         // and the shader's ground words both read it.
         let ground = sim::ground::ground_cells(world);
+        let raw_elev: Vec<f32> = world.elevation().iter().map(|&h| h as f32).collect();
+        let disp_elev = restrict_f32(view, space, &raw_elev);
+        let raw_colors = sim::render::cell_colors_with(world, self.layer, &ground);
+        let raw_wind: Vec<[f32; 2]> = world.climate.wind.iter().map(|w| [w[0] as f32, w[1] as f32]).collect();
+        let raw_current: Vec<[f32; 2]> = world.climate.current.iter().map(|w| [w[0] as f32, w[1] as f32]).collect();
+        let raw_glow = sim::render::volcanic_glow(world);
+        let raw_coast = sim::render::coast_weights(world);
+        let raw_life = sim::render::life_fields(world);
+        let raw_fire = {
+            let fire = sim::render::wildfire(world);
+            crate::dev::demo::note_fire(world, &fire, mailbox);
+            fire
+        };
+        let raw_climate = sim::render::climate_cells(world);
+        let raw_ground: Vec<[[f32; 4]; 4]> = ground.iter().map(sim::ground::ground_words).collect();
+        let raw_rivers = sim::render::rivers(world);
+        let sea_f32 = world.params.sea_level_m as f32;
+        let disp_land: Vec<bool> = disp_elev.iter().map(|&h| h > sea_f32).collect();
         let mut frame = Frame {
             time_myr: world.time_yr / 1e6,
             credits: world.ledger.credits,
             income_myr: self.income_myr,
             burst_myr: world.longest_beat_yr().max(dt) / 1e6,
             seed: self.seed,
-            sea_level: world.params.sea_level_m as f32,
-            elevation: world.elevation().iter().map(|&h| h as f32).collect(),
-            colors: sim::render::cell_colors_with(world, self.layer, &ground),
+            sea_level: sea_f32,
+            elevation: disp_elev,
+            colors: restrict_arr(view, space, &raw_colors),
             stats: world.stats(),
             plates: world.plates.active_plates(),
             steps_per_sec,
@@ -392,29 +545,24 @@ impl SimLoopState {
             comet_water_m: world.delivered_water_m3 / world.area_m2.iter().sum::<f64>(),
             pressure_bar: world.params.climate.surface_pressure_bar(),
             dust_g_m2: world.climate_grid.climate.dust_column_g_m2,
-            wind: world.climate.wind.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
-            current: world.climate.current.iter().map(|w| [w[0] as f32, w[1] as f32]).collect(),
-            land: world.elevation().iter().map(|&h| h > world.params.sea_level_m).collect(),
+            wind: restrict_arr(view, space, &raw_wind),
+            current: restrict_arr(view, space, &raw_current),
+            land: disp_land,
             co2: world.params.climate.co2_ppm(),
             outgassing: world.geochem.outgassing_now,
             weathering: world.geochem.weathering_now,
             vigor: world.plates.vigor,
             life: life_data(world),
-            glow: sim::render::volcanic_glow(world),
-            coast: sim::render::coast_weights(world),
-            life_cells: sim::render::life_fields(world),
-            fire_cells: {
-                let fire = sim::render::wildfire(world);
-                crate::dev::demo::note_fire(world, &fire, mailbox);
-                fire
-            },
-            climate_cells: sim::render::climate_cells(world),
+            glow: restrict_f32(view, space, &raw_glow),
+            coast: restrict_arr(view, space, &raw_coast),
+            life_cells: restrict_arr(view, space, &raw_life),
+            fire_cells: restrict_f32(view, space, &raw_fire),
+            climate_cells: restrict_arr(view, space, &raw_climate),
             audio_cells: Vec::new(),
-            ground_cells: ground.iter().map(sim::ground::ground_words).collect(),
+            ground_cells: restrict_ground(view, space, &raw_ground),
             fauna: sim::render::fauna(world),
-            rivers: sim::render::rivers(world),
-            plate_cells: if crate::render::spaceview::wanted() { world.crust.plate.clone() } else { Vec::new() },
-            discharge_cells: if crate::render::spaceview::wanted() { world.flow.discharge.iter().map(|&q| q as f32).collect() } else { Vec::new() },
+            rivers: restrict_rivers(view, &raw_rivers, space.len()),
+            space_keys: if crate::render::spaceview::wanted() { space.keys().to_vec() } else { Vec::new() },
             fan: Vec::new(),
             spark: Vec::new(),
             fan_labels: Vec::new(),
@@ -422,7 +570,7 @@ impl SimLoopState {
             forecasting,
             forecast_secs,
             step_ms: per_step,
-            level: world.space.finest_level() as u32,
+            level: disp_level as u32,
             space_seed: world.space.seed(),
             notices: self.notices.clone(),
             plate_rotations: world.plate_rotations(),
@@ -434,7 +582,7 @@ impl SimLoopState {
             mailbox.set_inspected(Some(crate::ui::inspect::describe_place_with_rules(world, p, Some(&self.rules))));
         }
         if let Some(p) = self.hovering {
-            mailbox.set_hovered(Some((world.space.locate(p) as u32, crate::ui::inspect::describe_brief(world, p))));
+            mailbox.set_hovered(Some((view.space().locate(p) as u32, crate::ui::inspect::describe_brief(world, p))));
         }
         (frame.fan, frame.spark, frame.fan_labels) = fan::draw(&self.history, self.forecast.as_ref(), world.probe(), fparams.horizon_myr);
         if let Some(f) = self.forecast.as_ref() {
@@ -504,6 +652,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let mut s = SimLoopState {
         changes: Vec::new(),
         world,
+        display: DisplayGrid::new(),
         rules,
         notices: Vec::new(),
         notice_id: 0,

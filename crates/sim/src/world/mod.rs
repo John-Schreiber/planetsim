@@ -169,6 +169,8 @@ pub struct Params {
     /// [`World::with_params`] reads it; [`World::new`] takes the level
     /// as an argument. Fixed when the planet is created.
     pub leaf_level: u32,
+    /// Cube level of the app's uniform display grid during D3–D4 (removed in H1).
+    pub display_level: u32,
     /// The base tick, years: what [`World::tick`] advances. Cadences in
     /// `schedule.toml` count these ticks. Older saves predate it.
     #[serde(default = "default_step_yr")]
@@ -266,6 +268,7 @@ impl Params {
             regolith_erodibility: 1.0,
             climate_level: 5,
             leaf_level: 7,
+            display_level: 7,
             step_yr: 1e5,
         }
     }
@@ -281,6 +284,9 @@ pub struct Timings {
     pub climate: Duration,
     pub life: Duration,
     pub routing: Duration,
+    /// Applying a planned refinement pass at the tick boundary (waiting on the
+    /// background geometry builder if needed, plus remapping state).
+    pub refine_apply: Duration,
     /// Parts of `climate` (wall time, accumulated): the carbon cycle, sea
     /// level and impact dust; closed-basin depths for dust; the climate
     /// grid's update (regridding plus `Climate::update`, whose own phases
@@ -315,6 +321,7 @@ impl Timings {
             climate: d(self.climate, before.climate),
             life: d(self.life, before.life),
             routing: d(self.routing, before.routing),
+            refine_apply: d(self.refine_apply, before.refine_apply),
             climate_parts: ClimateParts {
                 carbon: d(self.climate_parts.carbon, before.climate_parts.carbon),
                 basin: d(self.climate_parts.basin, before.climate_parts.basin),
@@ -369,9 +376,24 @@ pub struct World {
     /// stored field `core:ice`).
     pub cryosphere: crate::cryosphere::Cryosphere,
     /// Cached level-7 coarse view for the cryosphere on refined trees
-    /// (rebuilt on demand when the tree changes).
+    /// (rebuilt on demand on load and updated on refinement apply).
     #[serde(skip)]
-    ice_view: Option<sim_space::CoarseView>,
+    pub(crate) ice_view: Option<sim_space::CoarseView>,
+    /// Stored start leaf level (coarsening floor; returned by [`World::level`]).
+    pub(crate) start_level: u8,
+    /// Pending refinement plan decided on the previous tick, applied at the
+    /// next tick boundary (saved in snapshots so reload replays identically).
+    pub(crate) pending_plan: Option<sim_space::Plan>,
+    /// True on forecast clones so they never refine or spawn builder threads.
+    pub(crate) refine_frozen: bool,
+    /// Optional leaf-budget override (`Some(0)` disables refinement).
+    pub(crate) refine_budget_override: Option<u64>,
+    /// Dedicated background thread building geometry for `pending_plan`.
+    #[serde(skip)]
+    pub(crate) refine_worker: crate::refine::RefinementWorker,
+    /// Incremented every time a refinement pass replaces `self.space`.
+    #[serde(skip)]
+    pub(crate) space_gen: u64,
     pub area_m2: Vec<f64>,
     pub spacing_km: f64,
     pub time_yr: f64,
@@ -385,20 +407,20 @@ pub struct World {
     /// tick, not saved. Readers that skip ticks collect them per tick.
     #[serde(skip)]
     pub changes: Vec<crate::changes::Change>,
-    runoff: Vec<f64>,
+    pub(crate) runoff: Vec<f64>,
     /// Open-water evaporation per cell if it held a lake, m³/yr.
-    lake_evaporation: Vec<f64>,
+    pub(crate) lake_evaporation: Vec<f64>,
     /// Minimum runoff for erosion only (flash floods), m³/yr per cell.
-    erosive_floor: Vec<f64>,
-    scratch: Vec<f64>,
+    pub(crate) erosive_floor: Vec<f64>,
+    pub(crate) scratch: Vec<f64>,
     #[serde(skip)]
     pub timings: Timings,
     /// Distances to the sea for the seasons, repaired where the coast
     /// moves (not saved: a function of the heights).
     #[serde(skip)]
-    sea_distance: crate::climate::seasons::SeaDistance,
+    pub(crate) sea_distance: crate::climate::seasons::SeaDistance,
     pub(crate) surface_change: Vec<f64>,
-    pre_incision: Vec<f64>,
+    pub(crate) pre_incision: Vec<f64>,
     /// Lowering of the surface by surface processes in the last tick, m/yr
     /// (erosion positive, deposition negative): `core:erosion_rate`.
     /// Derived each tick, not saved.
@@ -487,9 +509,15 @@ impl World {
         Ok(())
     }
 
-    /// The leaf level of the world's (uniform) space.
+    /// The stored start leaf level of the world (the coarsening floor, not
+    /// the finest adaptive leaf level).
     pub fn level(&self) -> u32 {
-        self.space.finest_level() as u32
+        self.start_level as u32
+    }
+
+    /// Monotonic counter incremented whenever a refinement pass changes the tree.
+    pub fn space_generation(&self) -> u64 {
+        self.space_gen
     }
 
     /// Reclassify the shoreline from the current climate, rivers and relief.
@@ -679,15 +707,15 @@ impl World {
                     j += 1;
                 }
                 (Some(x), Some(y)) if x < y => {
-                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: x.0, what: x.1 });
+                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: self.life.space.key(x.0 as usize), what: x.1 });
                     i += 1;
                 }
                 (Some(x), None) => {
-                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: x.0, what: x.1 });
+                    self.changes.push(Change { t_yr, class: Ease::OrderVanish, at: self.life.space.key(x.0 as usize), what: x.1 });
                     i += 1;
                 }
                 (_, Some(y)) => {
-                    self.changes.push(Change { t_yr, class: Ease::OrderAppear, at: y.0, what: y.1 });
+                    self.changes.push(Change { t_yr, class: Ease::OrderAppear, at: self.life.space.key(y.0 as usize), what: y.1 });
                     j += 1;
                 }
                 (None, None) => break,
@@ -756,6 +784,17 @@ impl World {
     /// 5. The climate, life and (when `opts.coast`) coasts update on schedule.
     /// 6. Water is re-routed, so `flow` always matches the current surface.
     pub fn step_with(&mut self, dt: f64, opts: StepOptions) {
+        self.changes.clear();
+        // Apply any refinement pass planned at the start of the previous tick
+        // (which built its geometry beside that tick), waiting if needed so
+        // timing never changes results.
+        let t_end = self.time_yr + dt;
+        self.apply_pending_refinement(t_end);
+        // Plan the next tick's refinement pass for 1/step_every of the leaves
+        // and build its geometry on a dedicated thread beside *this* tick.
+        let tick = self.steps;
+        self.plan_next_refinement(tick);
+
         let mut clock = Instant::now();
         let mut lap = |slot: &mut Duration| {
             let now = Instant::now();
@@ -763,10 +802,6 @@ impl World {
             clock = now;
         };
         let mut timings = self.timings;
-        // The base tick's index: what the scheduler's cadences count.
-        let tick = self.steps;
-        self.changes.clear();
-        let t_end = self.time_yr + dt;
         let sea0 = self.params.sea_level_m;
         let land_before: Vec<bool> = self.elevation().iter().map(|&h| h > sea0).collect();
         let procs = crate::schedule::Procs::of(&self.schedule);
@@ -879,13 +914,14 @@ impl World {
             let events = std::mem::take(&mut self.plates.crust_events);
             for &(born, node, plate) in &events {
                 let class = if born { Ease::CrustInsert } else { Ease::CrustRemove };
-                let at = self.leaf_of_node(node as usize) as u32;
+                let leaf = self.leaf_of_node(node as usize);
+                let at = self.space.key(leaf);
                 self.changes.push(Change { t_yr: t_end, class, at, what: plate as u32 });
             }
             self.plates.crust_events = events;
             for (i, (&a, &b)) in plate_before.iter().zip(&self.crust.plate).enumerate() {
                 if a != b {
-                    self.changes.push(Change { t_yr: t_end, class: Ease::PlateRelabel, at: i as u32, what: b as u32 });
+                    self.changes.push(Change { t_yr: t_end, class: Ease::PlateRelabel, at: self.space.key(i), what: b as u32 });
                 }
             }
             if !self.schedule.due(procs.tectonics, tick, &self.space).is_empty() {
@@ -974,7 +1010,12 @@ impl World {
         let elev = self.fields.values(H.elevation);
         for (i, (&was, &h)) in land_before.iter().zip(elev).enumerate() {
             if was != (h > sea1) {
-                self.changes.push(crate::changes::Change { t_yr: t_end, class: crate::changes::Ease::CoastFlip, at: i as u32, what: (h > sea1) as u32 });
+                self.changes.push(crate::changes::Change {
+                    t_yr: t_end,
+                    class: crate::changes::Ease::CoastFlip,
+                    at: self.space.key(i),
+                    what: (h > sea1) as u32,
+                });
             }
         }
         self.timings = timings;
@@ -995,11 +1036,12 @@ impl World {
         let c = &self.climate;
         let before = &self.surface_change;
         let (reg, elev) = self.fields.values_mut2(H.regolith, H.elevation);
+        assert_eq!(c.temperature_c.len(), elev.len(), "climate temperature length mismatch in update_regolith");
         let mut rate = vec![0.0; reg.len()];
         reg.par_iter_mut().zip(rate.par_iter_mut()).enumerate().for_each(|(i, (r, e))| {
             let change = elev[i] - before[i];
             *e = -change / dt.max(1e-12);
-            if elev[i] > sea && c.temperature_c.len() == elev.len() {
+            if elev[i] > sea {
                 let w = crate::ground::weathering_factor(c.temperature_c[i], c.precip_m_yr[i]);
                 // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h0 ln(e^(h/h0) + P0 w t / h0)
                 *r = h0 * ((*r / h0).exp_d() + p0 * w * dt / h0).ln_d();
@@ -1016,9 +1058,7 @@ impl World {
         const ICE_VIEW_LEVEL: u8 = 7;
         let p = &self.params;
         let c = &self.climate;
-        if c.temperature_c.len() != self.space.len() {
-            return;
-        }
+        assert_eq!(c.temperature_c.len(), self.space.len(), "climate temperature length mismatch in step_ice");
         if self.space.finest_level() <= ICE_VIEW_LEVEL {
             let inp = crate::cryosphere::Inputs {
                 space: &self.space,
@@ -1040,7 +1080,7 @@ impl World {
             self.fields.values_mut(H.ice).copy_from_slice(&ice);
             return;
         }
-        if self.ice_view.as_ref().is_none_or(|v| v.owners().len() != self.space.len()) {
+        if self.ice_view.is_none() {
             self.ice_view = Some(self.space.level_view(ICE_VIEW_LEVEL));
         }
         let view = self.ice_view.as_ref().expect("built above");
