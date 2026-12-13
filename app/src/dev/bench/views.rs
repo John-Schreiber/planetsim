@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use super::Ablate;
 use crate::input::camera::MIN_ALTITUDE;
 use crate::render::flow::FlowMode;
+use crate::util::config::AppConfig;
 
 /// Below this altitude the focus patch triggers (`patchview::FOCUS_ALTITUDE`).
 pub(super) const PATCH_ALTITUDE: f32 = 0.015;
@@ -125,11 +126,59 @@ const VIEWS: &[View] = &[
 ];
 // ANCHOR_END: views
 
-/// The views to run: all, or those named in `PLANETSIM_BENCH_VIEWS`
-/// (comma-separated, e.g. `globe,land-38km`).
+/// Views run only when named (`PLANETSIM_BENCH_VIEWS`, `bench-frame.ps1
+/// -Views`): the land views with the vertex coast, and more cuts of the
+/// ground shader, for pricing its parts (worklogs/2026-12-13-frame-time.md).
+const EXTRA_VIEWS: &[View] = &[
+    View { name: "globe-vertex", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, pixel_coast: false, ..STILL },
+    View { name: "land-38km-vertex", pixel_coast: false, ..STILL },
+    View { name: "land-lowest-vertex", altitude: MIN_ALTITUDE, pixel_coast: false, ..STILL },
+    View { name: "land-38km-no-wall", ablate: Ablate::NoWall, settle: 6.0, ..STILL },
+    View { name: "land-lowest-no-wall", altitude: MIN_ALTITUDE, ablate: Ablate::NoWall, ..STILL },
+    View { name: "land-38km-no-ground", ablate: Ablate::NoGround, settle: 6.0, ..STILL },
+    View { name: "land-lowest-no-ground", altitude: MIN_ALTITUDE, ablate: Ablate::NoGround, ..STILL },
+    View { name: "land-38km-no-looks", ablate: Ablate::NoLooks, settle: 6.0, ..STILL },
+    View { name: "land-lowest-no-looks", altitude: MIN_ALTITUDE, ablate: Ablate::NoLooks, ..STILL },
+    View { name: "land-38km-no-haze", ablate: Ablate::NoHaze, settle: 6.0, ..STILL },
+    View { name: "land-lowest-no-haze", altitude: MIN_ALTITUDE, ablate: Ablate::NoHaze, ..STILL },
+    View { name: "land-38km-ref", ..STILL },
+    View { name: "land-lowest-ref", altitude: MIN_ALTITUDE, ..STILL },
+    View { name: "land-38km-x-nonoise", ablate: Ablate::ExpNoCoastNoise, settle: 6.0, ..STILL },
+    View { name: "land-lowest-x-nonoise", altitude: MIN_ALTITUDE, ablate: Ablate::ExpNoCoastNoise, ..STILL },
+    View { name: "coast-38km-x-nonoise", site: Site::Coast, ablate: Ablate::ExpNoCoastNoise, ..STILL },
+    View { name: "land-38km-x-all2", ablate: Ablate::ExpAll2, settle: 6.0, ..STILL },
+    View { name: "land-lowest-x-all2", altitude: MIN_ALTITUDE, ablate: Ablate::ExpAll2, ..STILL },
+    View { name: "coast-38km-x-all2", site: Site::Coast, ablate: Ablate::ExpAll2, ..STILL },
+    View { name: "globe-x-all2", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, ablate: Ablate::ExpAll2, ..STILL },
+    View { name: "land-38km-x-wallbump", ablate: Ablate::ExpWallBump, settle: 6.0, ..STILL },
+    View { name: "land-lowest-x-wallbump", altitude: MIN_ALTITUDE, ablate: Ablate::ExpWallBump, ..STILL },
+    View { name: "land-38km-x-tight", ablate: Ablate::ExpTight, settle: 6.0, ..STILL },
+    View { name: "land-lowest-x-tight", altitude: MIN_ALTITUDE, ablate: Ablate::ExpTight, ..STILL },
+    View { name: "coast-38km-x-tight", site: Site::Coast, ablate: Ablate::ExpTight, ..STILL },
+    View { name: "land-38km-x-same", ablate: Ablate::ExpSame, settle: 6.0, ..STILL },
+    View { name: "land-lowest-x-same", altitude: MIN_ALTITUDE, ablate: Ablate::ExpSame, ..STILL },
+    View { name: "coast-38km-x-same", site: Site::Coast, ablate: Ablate::ExpSame, ..STILL },
+    View { name: "land-38km-x-early", ablate: Ablate::ExpEarly, settle: 6.0, ..STILL },
+    View { name: "land-lowest-x-early", altitude: MIN_ALTITUDE, ablate: Ablate::ExpEarly, ..STILL },
+    View { name: "coast-38km-x-early", site: Site::Coast, ablate: Ablate::ExpEarly, ..STILL },
+    View { name: "land-38km-x-wallskip", ablate: Ablate::ExpWallSkip, settle: 6.0, ..STILL },
+    View { name: "land-lowest-x-wallskip", altitude: MIN_ALTITUDE, ablate: Ablate::ExpWallSkip, ..STILL },
+    View { name: "globe-x-all", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, ablate: Ablate::ExpAll, settle: 6.0, ..STILL },
+    View { name: "land-38km-x-all", ablate: Ablate::ExpAll, ..STILL },
+    View { name: "land-lowest-x-all", altitude: MIN_ALTITUDE, ablate: Ablate::ExpAll, ..STILL },
+    View { name: "coast-38km-x-all", site: Site::Coast, ablate: Ablate::ExpAll, ..STILL },
+    View { name: "coast-lowest-x-all", site: Site::Coast, altitude: MIN_ALTITUDE, ablate: Ablate::ExpAll, ..STILL },
+    View { name: "sea-lowest-x-all", site: Site::Sea, altitude: MIN_ALTITUDE, ablate: Ablate::ExpAll, ..STILL },
+];
+
+/// The views to run: all of `VIEWS`, or those named in
+/// `PLANETSIM_BENCH_VIEWS` (comma-separated, e.g. `globe,land-38km`), which
+/// may also name `EXTRA_VIEWS`.
 pub(super) fn views() -> Vec<&'static View> {
-    let wanted = crate::util::config::AppConfig::get().bench_views.as_deref();
-    VIEWS.iter().filter(|v| wanted.is_none_or(|w| w.iter().any(|n| n == v.name))).collect()
+    match AppConfig::get().bench_views.as_deref() {
+        None => VIEWS.iter().collect(),
+        Some(w) => VIEWS.iter().chain(EXTRA_VIEWS).filter(|v| w.iter().any(|n| n == v.name)).collect(),
+    }
 }
 
 pub(super) fn site_index(s: Site) -> usize {

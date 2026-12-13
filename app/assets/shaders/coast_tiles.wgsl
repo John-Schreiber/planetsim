@@ -13,7 +13,11 @@ fn pixel_cells_add(t: vec4<u32>, w: f32, acc: ptr<function, vec2<f32>>) {
     if (w <= 0.0) {
         return;
     }
-    let wt = unpack_lookup_weights(t);
+    pixel_cells_tri(t.xyz, unpack_lookup_weights(t) * w, acc);
+}
+
+fn pixel_cells_tri(t: vec3<u32>, wt: vec3<f32>, acc: ptr<function, vec2<f32>>) {
+    let w = 1.0;
     let n = g.cells.x;
     for (var c = 0u; c < 3u; c = c + 1u) {
         let wc = wt[c] * w;
@@ -43,9 +47,23 @@ fn pixel_cells(up: vec3<f32>) -> vec2<f32> {
     let f = p - floor(p);
     let i1 = min(i0 + 1, dim - 1);
     var acc = vec2<f32>(0.0);
-    pixel_cells_add(textureLoad(cell_lookup, i0, layer, 0), (1.0 - f.x) * (1.0 - f.y), &acc);
-    pixel_cells_add(textureLoad(cell_lookup, vec2<i32>(i1.x, i0.y), layer, 0), f.x * (1.0 - f.y), &acc);
-    pixel_cells_add(textureLoad(cell_lookup, vec2<i32>(i0.x, i1.y), layer, 0), (1.0 - f.x) * f.y, &acc);
-    pixel_cells_add(textureLoad(cell_lookup, i1, layer, 0), f.x * f.y, &acc);
+    let t00 = textureLoad(cell_lookup, i0, layer, 0);
+    let t10 = textureLoad(cell_lookup, vec2<i32>(i1.x, i0.y), layer, 0);
+    let t01 = textureLoad(cell_lookup, vec2<i32>(i0.x, i1.y), layer, 0);
+    let t11 = textureLoad(cell_lookup, i1, layer, 0);
+    let w00 = (1.0 - f.x) * (1.0 - f.y);
+    let w10 = f.x * (1.0 - f.y);
+    let w01 = (1.0 - f.x) * f.y;
+    let w11 = f.x * f.y;
+    if (EXP_SAME && all(t00.xyz == t10.xyz) && all(t00.xyz == t01.xyz) && all(t00.xyz == t11.xyz)) {
+        let bw = unpack_lookup_weights(t00) * w00 + unpack_lookup_weights(t10) * w10
+            + unpack_lookup_weights(t01) * w01 + unpack_lookup_weights(t11) * w11;
+        pixel_cells_tri(t00.xyz, bw, &acc);
+    } else {
+        pixel_cells_add(t00, w00, &acc);
+        pixel_cells_add(t10, w10, &acc);
+        pixel_cells_add(t01, w01, &acc);
+        pixel_cells_add(t11, w11, &acc);
+    }
     return vec2<f32>(acc.x, max(acc.y, 0.0));
 }
