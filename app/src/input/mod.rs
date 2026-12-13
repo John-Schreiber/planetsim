@@ -151,15 +151,12 @@ fn controls(
     if just(A::HomeView, &keys) {
         orbit.flying = Some(orbit.home());
     }
-    // Relief: the close-up setting below the close-up height, else the
-    // globe one (`app/assets/relief.toml`).
+    // Relief exaggeration (`app/assets/relief.toml`).
     let (up, down) = (just(A::ReliefUp, &keys), just(A::ReliefDown, &keys));
     if up || down {
         let cfg = camera::relief_config();
-        let ex = &mut *exaggeration;
-        let (value, range) = if camera::is_close_up(&orbit) { (&mut ex.close, &cfg.close) } else { (&mut ex.globe, &cfg.globe) };
         let factor = if up { cfg.step } else { 1.0 / cfg.step };
-        *value = (*value * factor).clamp(range.min, range.max);
+        exaggeration.scale = (exaggeration.scale * factor).clamp(cfg.min, cfg.max);
     }
     // Tools and the brush: see interact.rs; moving the camera: camera.rs.
     for (action, layer) in [

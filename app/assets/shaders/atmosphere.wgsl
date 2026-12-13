@@ -37,19 +37,15 @@ struct Atmosphere {
 @group(3) @binding(0) var<uniform> atmo: Atmosphere;
 
 const STEPS: i32 = 16;
-// How far inside the unit sphere a ray must reach before the sky leaves it
-// to the ground, radii (~1.3 km): more than the meshes' chord sag and the
-// sea and relief offsets at the limb.
-const LIMB_SLACK: f32 = 2e-4;
-
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let cam = atmo.camera.xyz;
     let ray = normalize(in.world_position.xyz - cam);
     let shell = atmo.camera.w;
-    // Drawn double-sided (effects.rs): the near side from outside the
-    // shell, the far side from inside it.
-    if (front != (length(cam) > shell)) {
+    // Only the far side of the sky's mesh, which lies beyond all terrain
+    // (effects.rs): the depth test then hides the sky behind the ground, and
+    // exaggerated mountains are never painted over at the horizon.
+    if (front) {
         discard;
     }
     let air = air_make(normalize(atmo.sun.xyz), atmo.sun.w, shell, atmo.color.rgb, atmo.params.x, atmo.params.y);
@@ -58,20 +54,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let span = air_sphere(cam, ray, shell);
     if (span.x > span.y || span.y < 0.0) {
         discard;
-    }
-    // From outside the shell (front faces), rays that clearly hit the planet
-    // are the ground's (so haze isn't counted twice), while grazing rays
-    // within LIMB_SLACK still draw to fill faceted chord-sag slivers
-    // (DESIGN 24). From inside the shell (back faces behind the planet), the
-    // hardware depth test already hides this behind all opaque ground, so
-    // skipping the core discard lets horizon haze fill any grazing terrain
-    // gap (DESIGN 24's dark wedge in dusk-land-lowest) instead of leaving
-    // black space.
-    if (front) {
-        let core = air_sphere(cam, ray, 1.0 - LIMB_SLACK);
-        if (core.x <= core.y && core.y > 0.0) {
-            discard;
-        }
     }
     let ground = air_sphere(cam, ray, 1.0);
     let t0 = max(span.x, 0.0);
@@ -92,10 +74,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     // stars are gone.
     let sky = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     a = max(a, smoothstep(0.02, 0.25, sky));
-    // Below the horizon from inside the shell (a grazing terrain gap), keep
+    // Below the horizon (a gap in the ground's mesh at the limb), keep
     // alpha opaque so background stars never poke through the planet.
-    if (!front && hits_ground) {
+    if (hits_ground) {
         a = 1.0;
     }
-    return vec4<f32>(rgb, clamp(a, 0.0, 1.0));
+    // Fade out to space: the air is still dense enough at the shell's top to
+    // end in a visible edge. By the lowest point the ray reaches, so it is
+    // whole over the ground and gone at the top, from inside or outside.
+    let along = max(-dot(cam, ray), 0.0);
+    let low = length(cam + ray * along);
+    let fade = 1.0 - smoothstep(1.0, shell, low);
+    let soft = fade * fade * (3.0 - 2.0 * fade);
+    return vec4<f32>(rgb, clamp(a, 0.0, 1.0)) * soft;
 }

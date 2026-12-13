@@ -552,6 +552,10 @@ pub struct AtmosphereUniform {
 /// Radius of the atmosphere shell, planet radii. The haze fades out well
 /// inside it.
 const SHELL_RADIUS: f32 = 1.06;
+/// The sphere the sky is drawn on, radii: only its far side is kept, so it
+/// lies behind all terrain however tall the relief. The air itself is
+/// worked out to `SHELL_RADIUS`.
+const SKY_MESH_RADIUS: f32 = 1.5;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct AtmosphereMaterial {
@@ -572,10 +576,7 @@ impl Material for AtmosphereMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Premultiplied
     }
-    // Both faces: from inside the shell (below ~380 km) only its back faces
-    // face the camera, and with them culled the sky was black space even at
-    // ground level by day. The shader keeps the front faces from outside
-    // and the back faces from inside, so each pixel gets its air once.
+    // Both faces reach the shader, which keeps the far side only.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
@@ -615,7 +616,7 @@ pub fn spawn_atmosphere(
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(5).expect("icosphere"))),
         MeshMaterial3d(material.clone()),
-        Transform::from_scale(Vec3::splat(SHELL_RADIUS)),
+        Transform::from_scale(Vec3::splat(SKY_MESH_RADIUS)),
         crate::input::mapview::HideOnMap,
     ));
     commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true, dust_g_m2: 0.0 });
@@ -671,7 +672,6 @@ pub struct GlobeUniform {
     pub params: Vec4,
     /// x simulation cell spacing (planet radii), y glow brightness, z 1 with
     /// a real sun (glow shows on the night side), w sub-cell detail's share
-    /// of the relief scale (`camera::detail_share`).
     pub detail: Vec4,
     /// Keyframe slots j − 2 … j + 1 in the cell buffer, and their weights
     /// (see `smooth.rs`).
@@ -835,14 +835,11 @@ pub fn update_globe_material(
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
     let ambient = if day.on { 0.025 } else { crate::input::camera::lit_ambient(&orbit) };
-    let share = globe.as_ref().map_or(1.0, |g| crate::input::camera::detail_share(g.shown_exaggeration, &orbit));
     let spacing = globe.as_ref().map(|g| g.topology.mean_spacing() as f32);
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer.is_terrain_like());
     for (_, m) in materials.iter_mut() {
         m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
         m.data.camera = cam.translation.extend(ambient);
-        // w: sub-cell detail's share of the relief scale (camera.rs).
-        m.data.detail.w = share;
         m.data.params.x = if terrain { 1.0 } else { 0.0 };
         // Volcanic glow: brightness (above 1 so the hottest spots bloom),
         // and whether there is a real night side to show it on.

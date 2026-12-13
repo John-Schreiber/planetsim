@@ -130,11 +130,6 @@ fn tnoise(p: vec3<f32>) -> vec4<f32> {
 // yzw: its gradient with respect to p (analytic, for bump normals).
 // Gradient noise with each octave rotated, so nothing lines up on the
 // lattice axes (docs/deprecated/globe-surface-texture.md, phase 1).
-// How much steep faces' patterns are stretched up the face: the cells'
-// height times this, a texture coordinate only (about the close-up relief).
-const WALL_TEXTURE_LIFT: f32 = 55.0;
-const EARTH_RADIUS_M: f32 = 6.371e6;
-
 fn fbm_d(p: vec3<f32>, base: f32, footprint: f32, ridged: f32) -> vec4<f32> {
     var sum = 0.0;
     var grad = vec3<f32>(0.0);
@@ -795,7 +790,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         var q = up;
         if (wall > 0.01 && PIXEL_COAST && g.cells.z == 1u) {
             let code_m = max(pixel_cells(up).x - 0.5, 0.0) * 2.0 * 6000.0;
-            q = up * (1.0 + code_m * WALL_TEXTURE_LIFT / EARTH_RADIUS_M);
+            q = up * (1.0 + code_m * g.relief.x);
         }
         if (wall > 0.01 && !BENCH_NO_BUMP) {
             let hw = fbm_recipe_split(q, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);

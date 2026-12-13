@@ -1,20 +1,11 @@
-# Relief exaggeration: how much taller than true scale the ground is drawn.
-# Read by app/src/input/camera.rs (`relief_config`, `shown_exaggeration`);
-# the - and = keys step the setting that applies at the camera's height.
+# Relief exaggeration: how much taller than true scale the ground is drawn,
+# the same at every camera height. Read by app/src/input/camera.rs
+# (`relief_config`); the - and = keys step it and the altimeter shows it.
 #
-#   format         schema version (1).
+#   format         schema version (2).
+#   default        the scale at start.
+#   min, max       the keys' range.
 #   step           factor one key press multiplies or divides by.
-#   hold_altitude  camera height (planet radii) from which `close` holds
-#                  down to the ground: 0.0157 = 100 km on an Earth-sized
-#                  planet.
-#   globe          the scale at globe view (camera at 2 radii and above), so
-#                  the planet stays round.
-#   close          the scale from `hold_altitude` down to the camera floor.
-#                  Between the globe and the hold it eases in log scale
-#                  (a smoothstep in log altitude), with no peak in between.
-#                  Below 0.01 radii only fine detail eases toward true scale
-#                  (DETAIL_EXPONENT in camera.rs), so it doesn't turn spiky.
-#   min, max       the key's range for each.
 #   overhead_slope_contrast
 #                  under a high sun slopes barely shade, so relief seen
 #                  from above at midday reads flat. The sun's light on a
@@ -23,24 +14,12 @@
 #                  sun's height to none at the horizon. 0 = physical
 #                  (Burley diffuse only). Owner, 2026-12-13 (part D).
 #
-# Owner, 2026-12-13: at the regional maximum (200) the old curve showed
-# 120x at 130 km (spiky needles) and 9.9x at the 25 km floor (flat); "it
-# seems best around 100 km", where it showed 55x. So `close` is 55, held
-# from 100 km down. `globe` 2.25 is what the old default (regional 15)
-# showed from orbit. The keys change `close` below 0.3 radii (~1900 km),
-# `globe` above.
+# Owner, 2026-12-13: a scale that changes with height made everything feel
+# wiggly and fake, so it is one number.
 
-format = 1
+format = 2
+default = 15.0
+min = 1.0
+max = 100.0
 step = 1.5
-hold_altitude = 0.0157
 overhead_slope_contrast = 1.5
-
-[globe]
-default = 2.25
-min = 1.0
-max = 30.0
-
-[close]
-default = 55.0
-min = 1.0
-max = 300.0

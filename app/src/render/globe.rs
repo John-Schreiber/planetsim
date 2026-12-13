@@ -11,7 +11,7 @@ use bevy::mesh::{MeshVertexAttribute, VertexFormat};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 
-use crate::input::camera::{DayNight, Orbit, shown_exaggeration};
+use crate::input::camera::DayNight;
 use crate::render::effects::{AtmosphereShell, GlobeMaterial};
 use crate::render::flow::FlowField;
 use crate::render::refine;
@@ -36,8 +36,6 @@ pub(crate) struct Globe {
     pub(crate) terrain_colors: Vec<[f32; 3]>,
     /// Relief exaggeration currently shown.
     pub(crate) shown_exaggeration: f32,
-    /// Sub-cell detail's share of `shown_exaggeration` (`camera::detail_share`).
-    pub(crate) detail_share: f32,
     pub(crate) topology: crate::render::topology::Topology,
     /// The finer render mesh over `topology`.
     pub(crate) refined: Arc<refine::Refined>,
@@ -107,7 +105,6 @@ impl Globe {
         };
         let s = crate::render::shore::coast_height(code, amp, c_noise);
         let on = crate::render::shore::gate(s);
-        let fine = if self.detail_share > 0.0 { self.detail_share as f64 } else { 1.0 };
         let disp_m = if on > 0.0 && rough > 0.0 && v_spacing > 0.0 {
             let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
             let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
@@ -117,7 +114,7 @@ impl Globe {
             0.0
         };
         let patch_delta = crate::render::patchview::delta_m_at(up, self.radius_m as f64);
-        let f_h = crate::render::shore::base(floored, s) + (disp_m * on + patch_delta) * fine;
+        let f_h = crate::render::shore::base(floored, s) + (disp_m * on + patch_delta);
         crate::render::shore::draw_height(f_h, s).max(0.0) as f32
     }
 
@@ -239,13 +236,11 @@ pub(crate) const RENDER_VERTEX_BUDGET: usize = 1_500_000;
 pub(crate) fn reshape_globe(
     mut globe: ResMut<Globe>,
     exaggeration: Res<Exaggeration>,
-    orbit: Res<Orbit>,
     prep: Res<PrepLinkRes>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut telemetry: ResMut<crate::dev::telemetry::Telemetry>,
 ) {
-    globe.shown_exaggeration = shown_exaggeration(&exaggeration, &orbit);
-    globe.detail_share = crate::input::camera::detail_share(globe.shown_exaggeration, &orbit);
+    globe.shown_exaggeration = exaggeration.scale;
     let Ok(mut slot) = prep.0.shown.try_lock() else { return };
     let Some(up) = slot.take() else { return };
     drop(slot);
@@ -377,7 +372,6 @@ pub(crate) fn setup(
         recipe: Vec::new(),
         terrain_colors: Vec::new(),
         shown_exaggeration: 0.0,
-        detail_share: 1.0,
         refined,
         cells,
         blend: Blend::default(),
@@ -433,7 +427,6 @@ mod tests {
             recipe,
             terrain_colors: Vec::new(),
             shown_exaggeration: 4.0,
-            detail_share: 0.7,
             topology,
             refined,
             cells: Handle::default(),

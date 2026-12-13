@@ -59,36 +59,17 @@ pub(crate) const GLOBE_ALTITUDE: f32 = 2.0;
 
 pub(crate) const CLOSE_ALTITUDE: f32 = 0.03;
 
-/// Below this altitude fine detail eases toward true scale
-/// (`detail_share`); the relief scale itself holds from `relief.toml`'s
-/// `hold_altitude` down.
-const RELIEF_HOLD_ALTITUDE: f32 = 0.01;
-
-/// Below this altitude the relief keys change the close-up setting.
-const RELIEF_KEYS_CLOSE_ALTITUDE: f32 = 0.3;
-
-/// One relief setting's default and key range (`relief.toml`).
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReliefRange {
-    pub(crate) default: f32,
-    pub(crate) min: f32,
-    pub(crate) max: f32,
-}
-
-/// `app/assets/relief.toml`: the relief exaggeration settings.
+/// `app/assets/relief.toml`: the relief exaggeration.
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReliefConfig {
     format: u32,
+    /// The scale at start and the keys' range.
+    pub(crate) default: f32,
+    pub(crate) min: f32,
+    pub(crate) max: f32,
     /// Factor per key press.
     pub(crate) step: f32,
-    /// Camera height (planet radii) from which `close` holds.
-    pub(crate) hold_altitude: f32,
-    /// At globe view (`GLOBE_ALTITUDE` and above).
-    pub(crate) globe: ReliefRange,
-    /// From `hold_altitude` down.
-    pub(crate) close: ReliefRange,
     /// How much more slopes shade under an overhead sun (globe.wgsl), the
     /// default of `Exaggeration::overhead_contrast`.
     pub(crate) overhead_slope_contrast: f32,
@@ -100,27 +81,14 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
     CONFIG.get_or_init(|| {
         let file = sim_core::data_file!("assets", "relief.toml");
         let cfg: ReliefConfig = sim_core::data::load_core_table(&file).unwrap_or_else(|e| panic!("relief.toml: {e}"));
-        let ok = |r: &ReliefRange| r.min >= 1.0 && r.min <= r.default && r.default <= r.max;
-        let hold = cfg.hold_altitude > MIN_ALTITUDE && cfg.hold_altitude < GLOBE_ALTITUDE && cfg.overhead_slope_contrast >= 0.0;
+        let range = cfg.min >= 1.0 && cfg.min <= cfg.default && cfg.default <= cfg.max;
         assert!(
-            cfg.format == 1 && cfg.step > 1.0 && hold && ok(&cfg.globe) && ok(&cfg.close),
-            "relief.toml: format 1, step > 1, hold_altitude between the camera floor and globe view, 1 <= min <= default <= max"
+            cfg.format == 2 && cfg.step > 1.0 && range && cfg.overhead_slope_contrast >= 0.0,
+            "relief.toml: format 2, step > 1, 1 <= min <= default <= max"
         );
         cfg
     })
 }
-
-/// Whether the camera is low enough that the relief keys change the
-/// close-up setting.
-pub(crate) fn is_close_up(orbit: &Orbit) -> bool {
-    orbit.altitude < RELIEF_KEYS_CLOSE_ALTITUDE
-}
-
-/// Fine detail's share of the relief scale at the lowest camera height:
-/// detail is exaggerated by the cell-scale relief to this power there
-/// (~2.6× against ~3.3×), so big shapes stay readable and small ones don't
-/// turn spiky. 0.5 left the ground at 25 km soft (docs/deprecated/close-up-look.md).
-const DETAIL_EXPONENT: f32 = 0.8;
 
 /// Sun height above the local horizon close up, without day and night:
 /// low, for long shadows that read the relief.
@@ -275,42 +243,6 @@ pub(crate) fn camera_keys(
             notice(format!("No view {} yet: Shift+{} stores one", i + 1, key_label(a)));
         }
     }
-}
-
-/// Relief exaggeration shown at this zoom: the globe setting at globe view
-/// (a round planet), the close-up setting from `hold_altitude` down to the
-/// ground, and between them a smoothstep in log altitude in log scale, so
-/// the curve has no peak. Before 2026-12-13 it peaked at regional zoom
-/// (120× at 130 km at the old maximum) and decayed toward the ground (9.9×
-/// at the floor); the owner found the peak spiky and the floor flat, and
-/// the look at ~100 km best (worklog decision 61).
-pub(crate) fn shown_exaggeration(ex: &crate::Exaggeration, orbit: &Orbit) -> f32 {
-    shown_at(ex, relief_config().hold_altitude, orbit.altitude)
-}
-
-/// [`shown_exaggeration`] at a camera altitude, with the hold at `hold`
-/// (both planet radii).
-fn shown_at(ex: &crate::Exaggeration, hold: f32, altitude: f32) -> f32 {
-    let g = ((GLOBE_ALTITUDE / altitude.max(hold)).ln() / (GLOBE_ALTITUDE / hold).ln()).clamp(0.0, 1.0);
-    let u = crate::util::math::smoothstep01(g);
-    (ex.globe.max(1.0).ln() * (1.0 - u) + ex.close.max(1.0).ln() * u).exp()
-}
-
-/// 0 at `RELIEF_HOLD_ALTITUDE` and above, 1 at the lowest camera height
-/// (log scale, eased).
-fn below_hold(orbit: &Orbit) -> f32 {
-    let g = ((RELIEF_HOLD_ALTITUDE / orbit.altitude).ln() / (RELIEF_HOLD_ALTITUDE / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
-    crate::util::math::smoothstep01(g)
-}
-
-/// The share of the shown relief scale that sub-cell detail (near-field
-/// fractal, focus patch) gets: all of it from `RELIEF_HOLD_ALTITUDE` up;
-/// below, easing so that at the floor detail is exaggerated by
-/// `shown ^ DETAIL_EXPONENT`. As the camera descends, finer octaves appear,
-/// and at the full scale they turned spiky.
-pub(crate) fn detail_share(shown: f32, orbit: &Orbit) -> f32 {
-    let floor = shown.max(1.0).powf(DETAIL_EXPONENT - 1.0);
-    1.0 + (floor - 1.0) * below_hold(orbit)
 }
 
 /// Ambient light at this zoom (day and night off): lower toward the
@@ -572,41 +504,6 @@ mod tests {
         let b = eye.dot(look);
         let t = -b - (b * b - eye.length_squared() + 1.0).sqrt();
         (eye + look * t).normalize()
-    }
-
-    /// The owner's pick (2026-12-13): the look at ~100 km with the old
-    /// single setting at its maximum (200), held from there down. The old
-    /// curve: regional `base · (0.15 + 0.85 t²)` decaying by a smoothstep
-    /// in log altitude from 0.03 to the floor, held below 0.01.
-    #[test]
-    fn relief_defaults_are_the_owners_pick() {
-        let cfg = relief_config();
-        let old = |base: f32, a: f32| {
-            let t = closeness_at(a);
-            let regional = base * (0.15 + 0.85 * t * t);
-            let g = ((0.03f32 / a.max(0.01)).ln() / (0.03f32 / MIN_ALTITUDE).ln()).clamp(0.0, 1.0);
-            (regional.max(1.0).ln() * (1.0 - crate::util::math::smoothstep01(g))).exp()
-        };
-        let km = 6371.0;
-        assert!((cfg.hold_altitude * km - 100.0).abs() < 1.0, "hold at {} km", cfg.hold_altitude * km);
-        let at_100 = old(200.0, 100.0 / km);
-        assert!((at_100 - cfg.close.default).abs() < 1.0, "old maximum at 100 km {at_100}, relief.toml close {}", cfg.close.default);
-        assert!((old(15.0, HOME_ALTITUDE) - cfg.globe.default).abs() < 0.01);
-        let ex = crate::Exaggeration::default();
-        let h = cfg.hold_altitude;
-        // Held from the hold down; the globe setting from globe view up.
-        for a in [MIN_ALTITUDE, 0.01, h] {
-            assert!((shown_at(&ex, h, a) - ex.close).abs() < 1e-3);
-        }
-        assert!((shown_at(&ex, h, HOME_ALTITUDE) - ex.globe).abs() < 1e-3);
-        // No peak: falls monotonically going up.
-        let mut last = f32::INFINITY;
-        for i in 0..=100 {
-            let a = MIN_ALTITUDE * (MAX_ALTITUDE / MIN_ALTITUDE).powf(i as f32 / 100.0);
-            let s = shown_at(&ex, h, a);
-            assert!(s <= last + 1e-4, "rises at {a}: {s} after {last}");
-            last = s;
-        }
     }
 
     #[test]

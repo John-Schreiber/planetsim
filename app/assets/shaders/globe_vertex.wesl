@@ -368,10 +368,6 @@ fn vertex(v: Vertex) -> VertexOutput {
     var ground_c = acc.ground_c;
     var ground_d = acc.ground_d;
 
-    // Sub-cell detail (CDLOD tiles, patch) at its share of the relief scale
-    // (detail.w; camera.rs `detail_share`): the cells' heights carry the
-    // full scale, finer shapes less of it close to the ground.
-    let fine = select(1.0, g.detail.w, g.detail.w > 0.0);
     // LoD handoff to `globe.wgsl`: x = vertex spacing (rad), y = displaced
     // height signal (for cavity/snow), z = erosion damping acc², w = 1 when
     // vertices carry coast shaping & coarse relief.
@@ -399,12 +395,12 @@ fn vertex(v: Vertex) -> VertexOutput {
             let ds = disp_recipe(up, DISP_BASE, v_spacing, r_ridge, ground_d.y, ground_d.z, ground_d.w, g.params.w);
             let amp_m = acc.rough * DISP_SCALE * g.params.y;
             disp_m = ds.h * amp_m;
-            grad += ds.grad * (amp_m * on * fine);
+            grad += ds.grad * (amp_m * on);
             lod_info = vec4<f32>(v_spacing, ds.h * on, ds.acc2, 1.0);
         } else {
             lod_info = vec4<f32>(v_spacing, 0.0, 0.0, 1.0);
         }
-        var f_h = coast_base(floored, s) + disp_m * on * fine;
+        var f_h = coast_base(floored, s) + disp_m * on;
         // Focus patch sampled directly on the CDLOD tile surface (DESIGN 31
         // Phase 6): adds the patch's carved height delta, normal gradient, and
         // ground composition/colour/cover variation smoothly inside `g.focus`,
@@ -426,8 +422,8 @@ fn vertex(v: Vertex) -> VertexOutput {
                     let lod = log2(max(v_spacing / node, 1.0));
                     let patch_w = (1.0 - smoothstep(PATCH_RIM_INNER, 1.0, rim)) * g.patch_lod.y;
                     let r = relief_at(uv, lod);
-                    f_h += r.x * patch_w * fine;
-                    grad += (pe * r.y + pn * r.z) * (on * fine * patch_w);
+                    f_h += r.x * patch_w;
+                    grad += (pe * r.y + pn * r.z) * (on * patch_w);
                     let pg = ground_at(uv, lod);
                     let ground_w = (1.0 - smoothstep(0.6, PATCH_RIM_INNER, rim)) * g.patch_lod.y * on;
                     ground_a = clamp(ground_a + (pg.a - 0.5) * ground_w, vec4<f32>(0.0), vec4<f32>(1.0));

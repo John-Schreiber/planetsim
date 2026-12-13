@@ -497,7 +497,7 @@ pub fn update_ui(
     fps.1 = std::time::Instant::now();
     telemetry.ui_rebuilds += 1;
     let Some(f) = &latest.0 else { return };
-    let shown = crate::input::camera::shown_exaggeration(&exaggeration, &orbit);
+    let shown = exaggeration.scale;
     let planet = planet_table(f, orbit.altitude * globe.radius_m / 1000.0, shown);
     for (entity, &b) in &bodies {
         let mut sp: Spans = Vec::new();
@@ -530,6 +530,7 @@ pub fn update_ui(
                 sp.push((format!("   {:?}", f.layer), bright()));
                 sp.push((format!("   seed {}", f.seed), dim()));
                 sp.push((if day.on { "   day/night".into() } else { "   lit".into() }, dim()));
+                sp.push((format!("   relief {shown:.*}×", usize::from(shown < 10.0)), fg()));
             }
             Body::PlanetGroup(g) => {
                 for (label, value) in &planet[g as usize] {
