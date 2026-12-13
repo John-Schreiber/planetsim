@@ -44,18 +44,54 @@ pub(crate) enum Ablate {
     Flat,
     /// The bump noise (`fbm_recipe`) off.
     NoBump,
+    /// The steep-face (triplanar) second read of bump and patterns off.
+    NoWall,
+    /// The mineral patterns (`ground_detail`) off.
+    NoGround,
+    /// The colour noises (`fbm_looks`) and vegetation patches off.
+    NoLooks,
+    /// The aerial perspective (haze march) off.
+    NoHaze,
+    ExpTight,
+    ExpSame,
+    ExpEarly,
+    ExpWallSkip,
+    ExpAll,
+    ExpNoCoastNoise,
+    ExpAll2,
+    ExpWallBump,
 }
 
 impl Ablate {
-    pub(crate) const ALL: [Ablate; 3] = [Ablate::Nothing, Ablate::Flat, Ablate::NoBump];
+    pub(crate) const ALL: [Ablate; 15] = [
+        Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoGround, Ablate::NoLooks, Ablate::NoHaze,
+        Ablate::ExpTight, Ablate::ExpSame, Ablate::ExpEarly, Ablate::ExpWallSkip, Ablate::ExpAll,
+        Ablate::ExpNoCoastNoise, Ablate::ExpAll2, Ablate::ExpWallBump,
+    ];
 
     /// The switches as WGSL constants, prepended to globe.wgsl
     /// (`effects::globe_wgsl`): the one definition the shader reads.
     pub(crate) fn wgsl_consts(self) -> String {
         format!(
-            "const BENCH_FLAT: bool = {};\nconst BENCH_NO_BUMP: bool = {};\n",
+            "const BENCH_FLAT: bool = {};\nconst BENCH_NO_BUMP: bool = {};\nconst BENCH_NO_WALL: bool = {};\n\
+             const BENCH_NO_GROUND: bool = {};\nconst BENCH_NO_LOOKS: bool = {};\nconst BENCH_NO_HAZE: bool = {};\n",
             self == Ablate::Flat,
-            self == Ablate::NoBump
+            self == Ablate::NoBump,
+            self == Ablate::NoWall,
+            self == Ablate::NoGround,
+            self == Ablate::NoLooks,
+            self == Ablate::NoHaze
+        ) + &format!(
+            "const EXP_TIGHT: bool = {};\nconst EXP_SAME: bool = {};\nconst EXP_EARLY: bool = {};\nconst EXP_WALLSKIP: bool = {};\n",
+            matches!(self, Ablate::ExpTight | Ablate::ExpAll | Ablate::ExpAll2),
+            matches!(self, Ablate::ExpSame | Ablate::ExpAll),
+            matches!(self, Ablate::ExpEarly | Ablate::ExpAll | Ablate::ExpAll2),
+            matches!(self, Ablate::ExpWallSkip | Ablate::ExpAll)
+        ) + &format!(
+            "const EXP_NO_COAST_NOISE: bool = {};\nconst EXP_BAKED_WARP: bool = {};\nconst EXP_WALL_BUMP: bool = {};\n",
+            self == Ablate::ExpNoCoastNoise,
+            self == Ablate::ExpAll2,
+            self == Ablate::ExpWallBump
         )
     }
 
