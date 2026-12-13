@@ -292,3 +292,46 @@ fn merging_conserves_crust_volume_and_area() {
     let got = t.particles.attr(h.tectonic)[a] * t.particles.areas()[a];
     assert!((got - v).abs() < 1e-9 * v && (t.particles.areas()[a] - area).abs() < 1e-15);
 }
+
+#[test]
+fn plate_fragments_join_their_neighbour() {
+    let space = crate::grid::uniform(5, 4);
+    let elev = vec![-3000.0; space.len()];
+    let p = TectonicParams::default();
+    let mut t = Tectonics::new(&space, &elev, 0.0, &p, 6.371e6, 3);
+    // Carve a small piece of plate 0 out of the middle of another plate's
+    // leaves: a leaf and its edge neighbours, relabelled with their
+    // particles.
+    let inner = (0..space.len()).find(|&i| t.plate[i] != 0 && space.adjacent(i).all(|j| t.plate[j] == t.plate[i])).unwrap();
+    let host = t.plate[inner];
+    let piece: Vec<usize> = std::iter::once(inner).chain(space.adjacent(inner)).collect();
+    let rot = t.plates.iter().map(|pl| pl.rotation).collect::<Vec<_>>();
+    let pos = t.particles.world_positions(&rot);
+    for (q, &x) in pos.iter().enumerate() {
+        if piece.contains(&space.locate(x)) {
+            t.particles.set_plate(q, 0);
+            t.particles.set_rest(q, sim_space::particles::to_rest(&rot[0], x));
+        }
+    }
+    for &i in &piece {
+        t.plate[i] = 0;
+    }
+    let (_, before) = t.plate_pieces(&space);
+    t.merge_fragments(&space, &p);
+    let (_, after) = t.plate_pieces(&space);
+    assert_eq!(after.len(), before.len() - 1, "the fragment is gone");
+    for &i in &piece {
+        assert_eq!(t.plate[i], host);
+    }
+    let pos2 = t.particles.world_positions(&t.plates.iter().map(|pl| pl.rotation).collect::<Vec<_>>());
+    for (q, &x) in pos.iter().enumerate() {
+        if piece.contains(&space.locate(x)) {
+            assert_eq!(t.particles.plates()[q], host);
+            assert!(length(sub3(pos2[q], x)) < 1e-12, "particles don't move");
+        }
+    }
+}
+
+fn sub3(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}

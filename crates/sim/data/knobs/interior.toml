@@ -332,6 +332,26 @@ category = "Interior"
 doc = "Plates smaller than this fraction never rift."
 
 [[knob]]
+key = "interior.min_plate_area"
+field = "tectonics.min_plate_area_fraction"
+units = ""
+min = 0.0
+max = 0.1
+default = 0.001
+category = "Interior"
+doc = "A plate smaller than this fraction of the planet joins the neighbour it shares the longest edge with (about Juan de Fuca's size). 0 = off."
+
+[[knob]]
+key = "interior.min_plate_fragment"
+field = "tectonics.min_plate_fragment_fraction"
+units = ""
+min = 0.0
+max = 0.2
+default = 0.01
+category = "Interior"
+doc = "A detached piece of a plate smaller than this fraction of the planet joins the neighbour it shares the longest edge with (guard against plate soup until plates fuse). 0 = off."
+
+[[knob]]
 key = "interior.rift_speed"
 field = "tectonics.rift_speed_cm_yr"
 units = "cm/yr"
@@ -437,9 +457,9 @@ field = "tectonics.subduction_erosion"
 units = ""
 min = 0.0
 max = 2.0
-default = 0.13
+default = 0.0065
 category = "Interior"
-doc = "Margin crust scraped off per unit convergence where ocean floor dives under a continent."
+doc = "Margin crust scraped off per unit convergence where ocean floor dives under a continent. 0.0065 ≈ 36 km³ per km of trench per Myr at 5 cm/yr (Earth's eroding margins: 31–40)."
 
 [[knob]]
 key = "interior.island_arc_uplift"

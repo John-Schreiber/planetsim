@@ -90,6 +90,16 @@ pub struct TectonicParams {
     pub rift_rate_per_myr: f64,
     /// Plates smaller than this fraction of the planet never rift.
     pub rift_min_area_fraction: f64,
+    /// A plate whose leaves add up to less than this fraction of the
+    /// planet joins the neighbour it shares the longest edge with (on the
+    /// plate clock). Earth's smallest plates in a coarse model (Juan de
+    /// Fuca, ~0.05 %) are about this size. 0 = off.
+    pub min_plate_area_fraction: f64,
+    /// A detached piece of a plate (not its largest) smaller than this
+    /// fraction of the planet joins the neighbour it shares the longest
+    /// edge with. Guards against plate soup until step 5c fuses plates
+    /// properly. 0 = off.
+    pub min_plate_fragment_fraction: f64,
     /// Opening speed of a new rift (also the closing speed of ocean floor
     /// split off at an old margin).
     pub rift_speed_cm_yr: f64,
@@ -168,7 +178,10 @@ pub struct TectonicParams {
     /// convergence (the forearc is scraped into the trench). Margin crust
     /// thinned below `min_continental_thickness_m` turns into ocean floor.
     /// The sink that balances arc growth, so the continental share can
-    /// settle instead of growing forever.
+    /// settle instead of growing forever. Removed volume per km of trench
+    /// is `subduction_erosion × convergence × REFERENCE_NODE_KM`: the
+    /// default 0.0065 gives ~36 km³/km/Myr at 5 cm/yr, Earth's mean
+    /// (Clift & Vannucchi 2004: 31–40 km³/km/Myr at eroding margins).
     pub subduction_erosion: f64,
 
     // --- Mantle plumes (fixed in the mantle; plates slide over them) ---
@@ -253,6 +266,8 @@ impl Default for TectonicParams {
             min_continental_thickness_m: 22_000.0,
             rift_rate_per_myr: 0.01,
             rift_min_area_fraction: 0.12,
+            min_plate_area_fraction: 0.001,
+            min_plate_fragment_fraction: 0.01,
             rift_speed_cm_yr: 3.0,
             subduction_start_age_myr: 180.0,
             subduction_start_rate_per_myr: 0.02,
@@ -284,7 +299,7 @@ impl Default for TectonicParams {
             accretion_myr: 1.0,
             collision_thickening: 1.0,
             arc_emergence_m: 500.0,
-            subduction_erosion: 0.13,
+            subduction_erosion: 0.0065,
             plume_initial_count: 6,
             plume_rate_per_myr: 0.05,
             plume_lifetime_myr: 100.0,
@@ -433,6 +448,8 @@ pub struct Tectonics {
     /// particles merged, so far (diagnostics).
     pub hidden_folded: u64,
     pub merged: u64,
+    /// Plate pieces joined to a neighbour by the plate soup guard, so far.
+    pub fragments_merged: u64,
     /// This tick's particle births (`true`) and deaths at leaves, with the
     /// plate: the change list's `crust_insert` / `crust_remove`. Not saved.
     #[serde(skip)]
@@ -590,6 +607,7 @@ impl Tectonics {
             pl.colliding = 0;
         }
         self.dynamics(space, p, radius_m, dt_myr);
+        self.merge_fragments(space, p);
         self.plumes_step(space, p, radius_m, dt_myr, elevation);
         self.spread_area_sr = std::mem::take(&mut self.spread_acc_sr);
         self.subducted_area_sr = std::mem::take(&mut self.subducted_acc_sr);

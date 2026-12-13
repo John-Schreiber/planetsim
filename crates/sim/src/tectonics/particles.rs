@@ -1307,7 +1307,19 @@ impl Tectonics {
                 self.tectonic_m[i] = (self.tectonic_m[i] - cut).max(0.0);
                 self.thickness_m[i] = (self.thickness_m[i] - cut).max(0.0);
                 if self.tectonic_m[i] < p.min_continental_thickness_m {
-                    // The margin is gone: the slab's own floor is here.
+                    // The margin is gone: the slab's own floor is here. The
+                    // crust the scraping didn't take moves inland onto the
+                    // thickest continental neighbour of the same plate (the
+                    // margin retreats; only `cut` goes down the trench).
+                    let inland = space
+                        .adjacent(i)
+                        .filter(|&j| self.continental[j] && self.plate[j] == self.plate[i])
+                        .max_by(|&a, &b| self.tectonic_m[a].total_cmp(&self.tectonic_m[b]).then(b.cmp(&a)));
+                    if let Some(j) = inland {
+                        let moved = (self.tectonic_m[i] - p.oceanic_thickness_m).max(0.0) * space.area(i) / space.area(j);
+                        self.tectonic_m[j] += moved;
+                        self.thickness_m[j] += moved;
+                    }
                     self.continental[i] = false;
                     self.age_myr[i] = v.across_age;
                     self.tectonic_m[i] = p.oceanic_thickness_m;
@@ -1467,6 +1479,133 @@ impl Tectonics {
             {
                 self.continental[i] = true;
                 self.crust_gained_arc += 1;
+            }
+        }
+    }
+
+    /// Connected pieces of the leaves' plates (edge neighbours, same
+    /// plate): each leaf's piece, and each piece's plate and area fraction.
+    pub(super) fn plate_pieces(&self, space: &Space) -> (Vec<u32>, Vec<(u16, f64)>) {
+        let n = space.len();
+        let total: f64 = space.areas().iter().sum();
+        let mut piece = vec![u32::MAX; n];
+        let mut pieces = Vec::new();
+        let mut stack = Vec::new();
+        for s in 0..n {
+            if piece[s] != u32::MAX {
+                continue;
+            }
+            let id = pieces.len() as u32;
+            let mut a = 0.0;
+            piece[s] = id;
+            stack.push(s);
+            while let Some(i) = stack.pop() {
+                a += space.area(i);
+                for j in space.adjacent(i) {
+                    if piece[j] == u32::MAX && self.plate[j] == self.plate[i] {
+                        piece[j] = id;
+                        stack.push(j);
+                    }
+                }
+            }
+            pieces.push((self.plate[s], a / total));
+        }
+        (piece, pieces)
+    }
+
+    /// Plate soup guard: pieces of plates that are too small
+    /// (`min_plate_area_fraction` for a whole plate,
+    /// `min_plate_fragment_fraction` for a detached piece) join the
+    /// neighbouring plate they share the most edges with. Their leaves and
+    /// the surface particles in them change plate (frame positions
+    /// re-expressed in the new plate's frame, so nothing moves), and the
+    /// nodes around them are gathered again next tick.
+    pub(super) fn merge_fragments(&mut self, space: &Space, p: &TectonicParams) {
+        if p.min_plate_area_fraction <= 0.0 && p.min_plate_fragment_fraction <= 0.0 {
+            return;
+        }
+        self.ensure_cache(space.len());
+        for _ in 0..4 {
+            let (piece, pieces) = self.plate_pieces(space);
+            let mut largest = vec![u32::MAX; self.plates.len()];
+            for (k, &(a, f)) in pieces.iter().enumerate() {
+                let l = &mut largest[a as usize];
+                if *l == u32::MAX || f > pieces[*l as usize].1 {
+                    *l = k as u32;
+                }
+            }
+            let small = |k: usize| {
+                let (a, f) = pieces[k];
+                if largest[a as usize] == k as u32 { f < p.min_plate_area_fraction } else { f < p.min_plate_fragment_fraction }
+            };
+            // Edge contacts of each small piece with other plates.
+            let mut contacts: Vec<Vec<(u16, u32)>> = vec![Vec::new(); pieces.len()];
+            for (i, &k) in piece.iter().enumerate() {
+                let k = k as usize;
+                if !small(k) {
+                    continue;
+                }
+                for j in space.adjacent(i) {
+                    let b = self.plate[j];
+                    if b != self.plate[i] {
+                        match contacts[k].iter_mut().find(|c| c.0 == b) {
+                            Some(c) => c.1 += 1,
+                            None => contacts[k].push((b, 1)),
+                        }
+                    }
+                }
+            }
+            let target: Vec<Option<u16>> = contacts
+                .iter()
+                .map(|c| c.iter().max_by(|x, y| x.1.cmp(&y.1).then(y.0.cmp(&x.0))).map(|c| c.0))
+                .collect();
+            if target.iter().all(Option::is_none) {
+                return;
+            }
+            let rot = self.rotations();
+            let pos = self.particles.world_positions(&rot);
+            let mut moved = 0usize;
+            for (q, &x) in pos.iter().enumerate() {
+                if self.particles.state(q) != State::Surface {
+                    continue;
+                }
+                let i = space.locate(x);
+                let a = self.particles.plates()[q];
+                let Some(b) = target[piece[i] as usize] else { continue };
+                if a != self.plate[i] {
+                    continue; // hidden crust of a third plate stays its own
+                }
+                self.particles.set_plate(q, b);
+                let rest = to_rest(&rot[b as usize], x);
+                self.particles.set_rest(q, rest);
+                if q < self.rest_leaf.len() {
+                    self.rest_leaf[q] = space.locate(self.particles.rest()[q]) as u32;
+                }
+                moved += 1;
+            }
+            for (i, &k) in piece.iter().enumerate() {
+                if let Some(b) = target[k as usize] {
+                    self.plate[i] = b;
+                    let hood: &[u32] = if self.hood.off.len() == space.len() + 1 { self.hood.of(i) } else { &[] };
+                    for &j in std::iter::once(&(i as u32)).chain(hood) {
+                        let j = j as usize;
+                        self.cache.multi[j] = true;
+                        let r = &mut self.cache.reach[j];
+                        if !r.contains(&b)
+                            && let Some(slot) = r.iter_mut().find(|s| **s == NO_PLATE)
+                        {
+                            *slot = b;
+                            r.sort_unstable();
+                        }
+                    }
+                    if self.cache.win_plate[i] != NO_PLATE {
+                        self.cache.win_plate[i] = b;
+                    }
+                }
+            }
+            self.fragments_merged += target.iter().filter(|t| t.is_some()).count() as u64;
+            if moved == 0 {
+                return;
             }
         }
     }
