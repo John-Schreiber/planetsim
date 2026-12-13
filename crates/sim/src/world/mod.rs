@@ -263,6 +263,10 @@ pub struct ClimateParts {
     pub grid: Duration,
     pub water: Duration,
     pub fertility: Duration,
+    /// The cryosphere's run (`World::step_ice`).
+    pub cryosphere: Duration,
+    /// The seasons (`climate::seasons`), inside `grid`.
+    pub seasons: Duration,
 }
 
 impl Timings {
@@ -284,6 +288,8 @@ impl Timings {
                 grid: d(self.climate_parts.grid, before.climate_parts.grid),
                 water: d(self.climate_parts.water, before.climate_parts.water),
                 fertility: d(self.climate_parts.fertility, before.climate_parts.fertility),
+                cryosphere: d(self.climate_parts.cryosphere, before.climate_parts.cryosphere),
+                seasons: d(self.climate_parts.seasons, before.climate_parts.seasons),
             },
         }
     }
@@ -544,8 +550,9 @@ impl World {
     }
 
     /// Returns the wall time of its parts (basin depths, the grid's update,
-    /// the fine-space water fields) for `Timings::climate_parts`.
-    pub(super) fn update_climate(&mut self, iterations: usize, gyres: bool) -> (Duration, Duration, Duration) {
+    /// the fine-space water fields, and the seasons inside the grid's
+    /// part) for `Timings::climate_parts`.
+    pub(super) fn update_climate(&mut self, iterations: usize, gyres: bool) -> (Duration, Duration, Duration, Duration) {
         let t0 = Instant::now();
         let p = &self.params;
         let sea = p.sea_level_m;
@@ -569,6 +576,7 @@ impl World {
             gyres,
             &glaciers,
         );
+        let t_seasons = Instant::now();
         let s = crate::climate::seasons::seasons(
             &p.climate,
             &self.space,
@@ -581,6 +589,7 @@ impl World {
         self.climate.precip_seasonality = s.precip_seasonality;
         self.climate.precip_phase = s.precip_phase;
         let t2 = Instant::now();
+        let seasons = t2 - t_seasons;
         let (runoff, area, floor) = (&self.climate.runoff_m_yr, &self.area_m2, p.min_erosive_runoff_m_yr);
         self.runoff.par_iter_mut().enumerate().for_each(|(i, r)| *r = runoff[i] * area[i]);
         let elev = self.fields.values(H.elevation);
@@ -593,7 +602,7 @@ impl World {
             .par_iter_mut()
             .enumerate()
             .for_each(|(i, e)| *e = p.climate.lake_evaporation_m_yr(temp[i]) * area[i]);
-        (t1 - t0, t2 - t1, t2.elapsed())
+        (t1 - t0, t2 - t1, t2.elapsed(), seasons)
     }
 
     pub(super) fn route(&mut self) {
@@ -832,7 +841,9 @@ impl World {
 
         if !self.schedule.due(procs.cryosphere, tick, &self.space).is_empty() {
             let idt = self.schedule.cadence(procs.cryosphere) as f64 * dt;
+            let t_ice = Instant::now();
             self.step_ice(idt);
+            timings.climate_parts.cryosphere += t_ice.elapsed();
         }
         lap(&mut timings.climate);
 
@@ -860,10 +871,11 @@ impl World {
             let iterations = self.params.climate.iterations_per_step;
             timings.climate_parts.carbon += t_carbon.elapsed();
             let gyres = !self.schedule.due(procs.gyres, tick, &self.space).is_empty();
-            let (basin, grid, water) = self.update_climate(iterations, gyres);
+            let (basin, grid, water, seasons) = self.update_climate(iterations, gyres);
             timings.climate_parts.basin += basin;
             timings.climate_parts.grid += grid;
             timings.climate_parts.water += water;
+            timings.climate_parts.seasons += seasons;
         }
         let chunk = self.schedule.due(procs.fertility, tick, &self.space);
         if !chunk.is_empty() {

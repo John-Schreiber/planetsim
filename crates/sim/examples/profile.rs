@@ -126,11 +126,14 @@ fn main() {
     let cp = t.climate_parts;
     let phases: std::time::Duration = c.iter().sum();
     println!(
-        "  climate parts: carbon+sea {:.2}  basins {:.2}  regrid {:.2}  water fields {:.2}  fertility {:.2}",
+        "  climate parts: carbon+sea {:.2}  basins {:.2}  regrid {:.2} (seasons {:.2})  water fields {:.2}  fertility {:.2}  cryosphere {:.2} ({} substeps last run)",
         ms(cp.carbon),
         ms(cp.basin),
         ms(cp.grid.saturating_sub(phases)),
+        ms(cp.seasons),
         ms(cp.water),
-        ms(cp.fertility)
+        ms(cp.fertility),
+        ms(cp.cryosphere),
+        w.cryosphere.substeps
     );
 }
