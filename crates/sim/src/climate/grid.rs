@@ -10,6 +10,8 @@
 //! correction for each leaf's own elevation, so a peak stays colder than
 //! the valley beside it.
 
+use std::sync::Arc;
+
 use rayon::prelude::*;
 
 use crate::climate::{Climate, ClimateParams};
@@ -48,11 +50,11 @@ pub struct ClimateGrid {
     /// The view and the leaf ↔ node lookups: pure geometry, rebuilt on
     /// load (`restore_geometry`).
     #[serde(skip)]
-    geo: Option<Box<GridGeometry>>,
+    geo: Option<Arc<GridGeometry>>,
 }
 
 #[derive(Clone)]
-struct GridGeometry {
+pub(crate) struct GridGeometry {
     view: CoarseView,
     /// Leaf → node interpolation stencil.
     stencil: Stencils,
@@ -61,12 +63,40 @@ struct GridGeometry {
 }
 
 impl GridGeometry {
-    fn new(fine: &Space, level: u8) -> Self {
+    pub(crate) fn new(fine: &Space, level: u8) -> Self {
         let view = fine.level_view(level);
         let stencil = Stencils::new(view.space(), fine.samples());
         let fine_frame = fine.samples().iter().map(|&p| tangent_frame(p)).collect();
         let coarse_frame = view.space().samples().iter().map(|&p| tangent_frame(p)).collect();
         GridGeometry { view, stencil, fine_frame, coarse_frame }
+    }
+
+    /// Same as [`GridGeometry::new`], built serially on the calling thread
+    /// (for background refinement so rayon cores stay free).
+    pub(crate) fn new_serial(fine: &Space, level: u8) -> Self {
+        let view = fine.level_view_serial(level);
+        let stencil = Stencils::new_serial(view.space(), fine.samples());
+        let fine_frame = fine.samples().iter().map(|&p| tangent_frame(p)).collect();
+        let coarse_frame = view.space().samples().iter().map(|&p| tangent_frame(p)).collect();
+        GridGeometry { view, stencil, fine_frame, coarse_frame }
+    }
+
+    /// Incrementally update `old` geometry across a refinement `origin`:
+    /// reuses the coarse climate space, `coarse_frame`, and unchanged leaf
+    /// stencils and tangent frames bit-for-bit.
+    pub(crate) fn remap_serial(old: &GridGeometry, fine: &Space, origin: &[sim_space::Origin]) -> Self {
+        use sim_space::Origin;
+        let view = fine.level_view_with_space(old.view.level(), old.view.space().clone());
+        let stencil = Stencils::remap_serial(&old.stencil, origin, view.space(), fine.samples());
+        let fine_frame: Vec<(V3, V3)> = origin
+            .iter()
+            .enumerate()
+            .map(|(i, &o)| match o {
+                Origin::Same { old: j } => old.fine_frame[j as usize],
+                Origin::Child { .. } | Origin::Merged { .. } => tangent_frame(fine.sample_pos(i)),
+            })
+            .collect();
+        GridGeometry { view, stencil, fine_frame, coarse_frame: old.coarse_frame.clone() }
     }
 
     /// A climate field at leaf `i`.
@@ -96,14 +126,26 @@ impl ClimateGrid {
         let floor = fine.keys().iter().map(|k| k.level()).min().unwrap_or(0);
         let geo = GridGeometry::new(fine, level.min(floor));
         let climate = Climate::new(geo.view.space());
-        ClimateGrid { level: geo.view.level(), climate, geo: Some(Box::new(geo)) }
+        ClimateGrid { level: geo.view.level(), climate, geo: Some(Arc::new(geo)) }
     }
 
     /// Rebuild the geometry a snapshot leaves out.
     pub(crate) fn restore_geometry(&mut self, fine: &Space) {
         let geo = GridGeometry::new(fine, self.level);
         self.climate.restore_geometry(geo.view.space());
-        self.geo = Some(Box::new(geo));
+        self.geo = Some(Arc::new(geo));
+    }
+
+    /// Shared handle to the current geometry for O(1) hand-off to the
+    /// background refinement builder.
+    pub(crate) fn geo_arc(&self) -> Option<Arc<GridGeometry>> {
+        self.geo.clone()
+    }
+
+    /// Install pre-built geometry after a refinement pass (the coarse climate
+    /// space itself is unchanged because `level <= start_level`).
+    pub(crate) fn set_geometry(&mut self, geo: GridGeometry) {
+        self.geo = Some(Arc::new(geo));
     }
 
     /// The climate's own space (the view's nodes).
@@ -151,6 +193,138 @@ impl ClimateGrid {
         let h_c = geo.view.restrict_mean(fine, h);
         let basin_c = geo.view.restrict_max(basin_depth);
         self.climate.update(p, geo.view.space(), &h_c, sea, radius_m, iterations, gyres, Some(&basin_c));
+        self.prolong_fields_with_hc(p, fine, h, &h_c, sea, glaciers)
+    }
+
+    /// Re-prolong the already-solved coarse climate onto `fine` (used after a
+    /// refinement pass so leaf climate arrays match the new tree immediately).
+    pub fn prolong_fields(&self, p: &ClimateParams, fine: &Space, h: &[f64], sea: f64, glaciers: &[f64]) -> ClimateFields {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        let h_c = geo.view.restrict_mean(fine, h);
+        self.prolong_fields_with_hc(p, fine, h, &h_c, sea, glaciers)
+    }
+
+    /// Incrementally remap `old` leaf climate fields across `remap`: unchanged
+    /// leaves copy their existing values, and newly split/merged leaves are
+    /// prolonged fresh from the coarse climate grid (exact, ~10× faster).
+    #[allow(clippy::too_many_arguments)]
+    pub fn remap_fields(
+        &self,
+        old: &ClimateFields,
+        remap: &sim_space::Remap,
+        p: &ClimateParams,
+        fine: &Space,
+        h: &[f64],
+        sea: f64,
+        glaciers: &[f64],
+    ) -> ClimateFields {
+        use sim_space::Origin;
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        let c = &self.climate;
+        let h_c = geo.view.restrict_mean(fine, h);
+        let surf_c: Vec<f64> = h_c.iter().map(|&x| x.max(sea)).collect();
+        let n = fine.len();
+        let mut temperature_c = vec![0.0; n];
+        let mut precip_m_yr = vec![0.0; n];
+        let mut runoff_m_yr = vec![0.0; n];
+        let mut vegetation = vec![0.0; n];
+        let mut wind = vec![[0.0; 2]; n];
+        let mut current = vec![[0.0; 2]; n];
+        let mut gyre_current = vec![[0.0; 2]; n];
+        let mut sst_anomaly = vec![0.0; n];
+        let mut upwelling_k = vec![0.0; n];
+        let mut dust_source_m_yr = vec![0.0; n];
+        let mut dust_deposition_m_yr = vec![0.0; n];
+        let origin = &remap.origin;
+        (
+            (
+                temperature_c.par_iter_mut(),
+                precip_m_yr.par_iter_mut(),
+                runoff_m_yr.par_iter_mut(),
+                vegetation.par_iter_mut(),
+            )
+                .into_par_iter(),
+            (wind.par_iter_mut(), current.par_iter_mut(), gyre_current.par_iter_mut()).into_par_iter(),
+            (
+                sst_anomaly.par_iter_mut(),
+                upwelling_k.par_iter_mut(),
+                dust_source_m_yr.par_iter_mut(),
+                dust_deposition_m_yr.par_iter_mut(),
+            )
+                .into_par_iter(),
+        )
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(i, ((temp, precip, runoff, veg), (wind, cur, gyre), (sst, upw, dsrc, ddep)))| match origin[i] {
+                Origin::Same { old: j } => {
+                    let ju = j as usize;
+                    *temp = old.temperature_c[ju];
+                    *precip = old.precip_m_yr[ju];
+                    *runoff = old.runoff_m_yr[ju];
+                    *veg = old.vegetation[ju];
+                    *wind = old.wind[ju];
+                    *cur = old.current[ju];
+                    *gyre = old.gyre_current[ju];
+                    *sst = old.sst_anomaly[ju];
+                    *upw = old.upwelling_k[ju];
+                    *dsrc = old.dust_source_m_yr[ju];
+                    *ddep = old.dust_deposition_m_yr[ju];
+                }
+                Origin::Child { .. } | Origin::Merged { .. } => {
+                    let land = h[i] > sea;
+                    *temp = geo.up_at(i, &c.temperature_c);
+                    *temp -= p.lapse_k_per_km * (h[i].max(sea) - geo.up_at(i, &surf_c)) / 1000.0;
+                    *precip = geo.up_at(i, &c.precip_m_yr);
+                    let v = geo.up_at(i, &c.vegetation);
+                    *runoff = if land { *precip * (1.0 - p.et_fraction(*precip, *temp, v)) } else { 0.0 };
+                    let iced = match glaciers.get(i) {
+                        Some(&g) => g >= 1.0,
+                        None => *temp < p.ice_temp_c,
+                    };
+                    *veg = if h[i] <= sea || iced { 0.0 } else { v };
+                    *wind = geo.up_vec_at(i, &c.wind);
+                    *cur = if land { [0.0; 2] } else { geo.up_vec_at(i, &c.current) };
+                    *gyre = if land { [0.0; 2] } else { geo.up_vec_at(i, &c.gyre_current) };
+                    *sst = if land { 0.0 } else { geo.up_at(i, &c.sst_anomaly) };
+                    *upw = if land { 0.0 } else { geo.up_at(i, &c.upwelling_k) };
+                    *dsrc = if h[i] <= sea { 0.0 } else { geo.up_at(i, &c.dust_source_m_yr) };
+                    *ddep = geo.up_at(i, &c.dust_deposition_m_yr);
+                }
+            });
+        ClimateFields {
+            temperature_c,
+            precip_m_yr,
+            runoff_m_yr,
+            vegetation,
+            wind,
+            current,
+            gyre_current,
+            sst_anomaly,
+            upwelling_k,
+            dust_source_m_yr,
+            dust_deposition_m_yr,
+            temperature_amplitude_k: if old.temperature_amplitude_k.is_empty() {
+                Vec::new()
+            } else {
+                sim_space::fields::remap_mean(&old.temperature_amplitude_k, remap, fine)
+            },
+            precip_seasonality: if old.precip_seasonality.is_empty() {
+                Vec::new()
+            } else {
+                sim_space::fields::remap_mean(&old.precip_seasonality, remap, fine)
+            },
+            precip_phase: if old.precip_phase.is_empty() {
+                Vec::new()
+            } else {
+                sim_space::fields::remap_mean(&old.precip_phase, remap, fine)
+            },
+            global_mean_c: c.global_mean_c,
+            itcz_deg: c.itcz_deg,
+        }
+    }
+
+    fn prolong_fields_with_hc(&self, p: &ClimateParams, fine: &Space, h: &[f64], h_c: &[f64], sea: f64, glaciers: &[f64]) -> ClimateFields {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
         let c = &self.climate;
         let this = geo;
 

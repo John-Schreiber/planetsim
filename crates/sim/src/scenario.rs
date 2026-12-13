@@ -483,9 +483,12 @@ pub fn relax(world: &mut World, spec: &RelaxSpec) -> RelaxReport {
     let s0 = world.stats();
     let dt = world.params.mantle_relaxation_yr * spec.step_relaxation_times;
     let opts = StepOptions { erosion: false, impacts: false, tectonics: false, coast: true };
+    let was_frozen = world.refine_frozen;
+    world.refine_frozen = true;
     for _ in 0..spec.steps {
         world.step_with(dt, opts);
     }
+    world.refine_frozen = was_frozen;
     let s1 = world.stats();
     let (mut sq, mut max) = (0.0f64, 0.0f64);
     for (a, b) in before.iter().zip(world.elevation()) {
@@ -630,7 +633,7 @@ mod tests {
         let mut params = Params::default();
         params.set_knob("planet.obliquity", 31.0).unwrap();
         params.evolution.biosphere = "lifeless".into();
-        let mut w = World::new(level, 11, params);
+        let mut w = World::new_uniform(level, 11, params);
         // Past a plate step, so plates have moved and rest frames rebuilt.
         for _ in 0..15 {
             w.step(1e5);

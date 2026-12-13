@@ -413,6 +413,59 @@ impl Coast {
             s(CoastType::Ice),
         ]
     }
+
+    /// Follow a refine/coarsen remap so coast types stay valid until the next
+    /// scheduled coast classification.
+    pub fn remap(&mut self, r: &sim_space::Remap) {
+        if self.kind.is_empty() {
+            return;
+        }
+        use sim_space::Origin;
+        let n = r.origin.len();
+        let mut kind = vec![0u8; n];
+        let mut scores = vec![[0.0f32; COAST_TYPES]; n];
+        let mut wave = vec![0.0f32; n];
+        let mut sediment = vec![0.0f32; n];
+        let mut shelf_km = vec![0.0f32; n];
+        let mut tide_m = vec![0.0f32; n];
+        for (i, &o) in r.origin.iter().enumerate() {
+            match o {
+                Origin::Same { old } | Origin::Child { parent: old, .. } => {
+                    let k = old as usize;
+                    kind[i] = self.kind[k];
+                    scores[i] = self.scores[k];
+                    wave[i] = self.wave[k];
+                    sediment[i] = self.sediment[k];
+                    shelf_km[i] = self.shelf_km[k];
+                    tide_m[i] = self.tide_m[k];
+                }
+                Origin::Merged { first } => {
+                    let f = first as usize;
+                    let mut best = f;
+                    for c in f..f + 4 {
+                        if self.kind[c] != 0 {
+                            best = c;
+                            break;
+                        }
+                    }
+                    kind[i] = self.kind[best];
+                    for (k, slot) in scores[i].iter_mut().enumerate() {
+                        *slot = 0.25 * (self.scores[f][k] + self.scores[f + 1][k] + self.scores[f + 2][k] + self.scores[f + 3][k]);
+                    }
+                    wave[i] = 0.25 * (self.wave[f] + self.wave[f + 1] + self.wave[f + 2] + self.wave[f + 3]);
+                    sediment[i] = 0.25 * (self.sediment[f] + self.sediment[f + 1] + self.sediment[f + 2] + self.sediment[f + 3]);
+                    shelf_km[i] = 0.25 * (self.shelf_km[f] + self.shelf_km[f + 1] + self.shelf_km[f + 2] + self.shelf_km[f + 3]);
+                    tide_m[i] = 0.25 * (self.tide_m[f] + self.tide_m[f + 1] + self.tide_m[f + 2] + self.tide_m[f + 3]);
+                }
+            }
+        }
+        self.kind = kind;
+        self.scores = scores;
+        self.wave = wave;
+        self.sediment = sediment;
+        self.shelf_km = shelf_km;
+        self.tide_m = tide_m;
+    }
 }
 
 /// Inputs from the rest of the simulation, on the terrain space.

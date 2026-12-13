@@ -73,6 +73,62 @@ impl Crust {
         let total: f64 = space.areas().iter().sum();
         (0..space.len()).filter(|&i| self.continental[i]).map(|i| space.area(i)).sum::<f64>() / total
     }
+
+    /// Incrementally remap `self` across a refinement pass: `thickness_m` uses
+    /// conserving limited linear reconstruction, unchanged leaves copy their
+    /// existing crust arrays, and newly split/merged leaves take values from
+    /// the crust grid via `tr`.
+    pub(crate) fn remap(&mut self, remap: &sim_space::Remap, space: &Space, t: &Tectonics, tr: &Transfer, mix: f64) {
+        use sim_space::Origin;
+        let n = space.len();
+        let thickness_m = sim_space::fields::remap_intensive(&self.thickness_m, remap, space);
+        let mut plate = vec![0u16; n];
+        let mut continental = vec![false; n];
+        let mut continental_share = vec![0.0; n];
+        let mut age_myr = vec![0.0; n];
+        let mut boundary = vec![Boundary::Interior; n];
+        let mut convergence_m_yr = vec![0.0; n];
+        let mut tectonic_m = vec![0.0; n];
+        let mut dynamic_topo = vec![0.0; n];
+        for (i, &o) in remap.origin.iter().enumerate() {
+            match o {
+                Origin::Same { old: j } => {
+                    let ju = j as usize;
+                    plate[i] = self.plate[ju];
+                    continental[i] = self.continental[ju];
+                    continental_share[i] = self.continental_share[ju];
+                    age_myr[i] = self.age_myr[ju];
+                    boundary[i] = self.boundary[ju];
+                    convergence_m_yr[i] = self.convergence_m_yr[ju];
+                    tectonic_m[i] = self.tectonic_m[ju];
+                    dynamic_topo[i] = self.dynamic_topo[ju];
+                }
+                Origin::Child { .. } | Origin::Merged { .. } => {
+                    let node = tr.node_of(i);
+                    let c = t.continental[node];
+                    let b = if c { 1.0 } else { 0.0 };
+                    let s = t.continental_share[node].clamp(0.0, 1.0);
+                    plate[i] = t.plate[node];
+                    continental[i] = c;
+                    continental_share[i] = if mix <= 0.0 { b } else if mix >= 1.0 { s } else { mix * s + (1.0 - mix) * b };
+                    age_myr[i] = t.age_myr[node];
+                    boundary[i] = t.boundary[node];
+                    convergence_m_yr[i] = t.convergence_m_yr[node];
+                    tectonic_m[i] = t.tectonic_m[node];
+                    dynamic_topo[i] = t.dynamic_topo[node];
+                }
+            }
+        }
+        self.plate = plate;
+        self.continental = continental;
+        self.continental_share = continental_share;
+        self.age_myr = age_myr;
+        self.boundary = boundary;
+        self.convergence_m_yr = convergence_m_yr;
+        self.thickness_m = thickness_m;
+        self.tectonic_m = tectonic_m;
+        self.dynamic_topo = dynamic_topo;
+    }
 }
 
 /// The crust grid: its space, the transfer to the leaves, and what the
@@ -81,6 +137,9 @@ impl Crust {
 pub struct CrustGrid {
     /// Uniform at the crust level; saved as its level.
     pub space: Space,
+    /// Shared handle to `space` for zero-copy background refinement builds.
+    #[serde(skip)]
+    space_arc: Option<Arc<Space>>,
     /// Rebuilt after a load (a function of the two trees).
     #[serde(skip)]
     transfer: Option<Arc<Transfer>>,
@@ -106,11 +165,50 @@ impl CrustGrid {
         let transfer = Arc::new(Transfer::new(leaves, &space));
         CrustGrid {
             space,
+            space_arc: None,
             transfer: Some(transfer),
             load_m: Vec::new(),
             uplift_m_yr: Vec::new(),
             synced_thickness: Vec::new(),
             synced_load: Vec::new(),
+        }
+    }
+
+    /// Cached `Arc<Space>` of the crust grid for background refinement threads.
+    pub(crate) fn space_arc(&mut self) -> Arc<Space> {
+        self.space_arc.get_or_insert_with(|| Arc::new(self.space.clone())).clone()
+    }
+
+    /// Install a pre-built transfer after a refinement pass.
+    pub(crate) fn set_transfer(&mut self, transfer: Arc<Transfer>) {
+        self.transfer = Some(transfer);
+    }
+
+    /// Remap or initialize the synced leaf buffers after a refinement pass.
+    pub(crate) fn remap_after_refine(
+        &mut self,
+        remap: &sim_space::Remap,
+        space: &Space,
+        new_tr: &Transfer,
+        thickness_m: &[f64],
+        surface_load: &[f64],
+        uplift: &[f64],
+    ) {
+        if new_tr.is_identity() {
+            self.load_m.clear();
+            self.uplift_m_yr.clear();
+            self.synced_thickness.clear();
+            self.synced_load.clear();
+            return;
+        }
+        if self.synced_thickness.is_empty() {
+            self.load_m = new_tr.restrict(surface_load);
+            self.uplift_m_yr = new_tr.restrict(uplift);
+            self.synced_thickness = thickness_m.to_vec();
+            self.synced_load = surface_load.to_vec();
+        } else {
+            self.synced_thickness = sim_space::fields::remap_intensive(&self.synced_thickness, remap, space);
+            self.synced_load = sim_space::fields::remap_intensive(&self.synced_load, remap, space);
         }
     }
 
@@ -289,7 +387,7 @@ fn share_of(continental: &[bool], share: &[f64], mix: f64) -> Vec<f64> {
 /// The leaf arrays from the grid's: classes from the node holding each
 /// leaf's sample, smooth quantities prolonged; `thickness_m` prolonged too
 /// (callers that keep leaf relief replace it).
-fn leaves_of(t: &Tectonics, tr: &Transfer, mix: f64) -> Crust {
+pub(crate) fn leaves_of(t: &Tectonics, tr: &Transfer, mix: f64) -> Crust {
     let continental = tr.inject(&t.continental);
     let share = tr.prolong(&t.continental_share).into_iter().map(|s| s.clamp(0.0, 1.0)).collect::<Vec<_>>();
     Crust {
