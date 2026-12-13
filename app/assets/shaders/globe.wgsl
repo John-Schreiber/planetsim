@@ -739,12 +739,28 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let h0 = in.lod_info.y + hd.x;
         let grad = vec2<f32>(dot(hd.yzw, t1), dot(hd.yzw, t2));
         // Gradient in units of the planet radius; scale to a visible bump.
-        let slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
-        n = normalize(n0 - slope_vec);
-        // Steep by the bump, and close up also by the ground's own slope
-        // (near-field and patch relief carry it there): rock shows on the
-        // faces the low sun picks out. Sine of the slope; ~30° is bare.
+        var slope_vec = (t1 * grad.x + t2 * grad.y) * rough * 0.004;
+        // Sine of the ground's own slope (near-field and patch relief carry
+        // it close up).
         let geo = length(n0 - up * dot(n0, up));
+        // Steep faces (from ~30°, all of it by ~58°) also read the patterns
+        // at the displaced point, blended by slope like a triplanar
+        // projection, with the bump's gradient in the face's own plane:
+        // read at the sphere direction alone, every pixel down a cliff saw
+        // the same point and the face smeared into vertical streaks (owner,
+        // 2026-12-13). Gentle ground keeps the sphere direction, so its
+        // texture doesn't drift when heights or the relief scale change.
+        // Globe only.
+        let wall = smoothstep(0.5, 0.85, geo) * (1.0 - map);
+        let q = up * length(p);
+        if (wall > 0.01 && !BENCH_NO_BUMP) {
+            let hw = fbm_recipe_split(q, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
+            let gw = hw.yzw - n0 * dot(hw.yzw, n0);
+            slope_vec = mix(slope_vec, gw * rough * 0.004, wall);
+        }
+        n = normalize(n0 - slope_vec);
+        // Steep by the bump, and close up also by the ground's own slope:
+        // rock shows on the faces the low sun picks out. ~30° is bare.
         let steep = clamp(max(length(slope_vec) * 2.5, geo * 1.5 * close_up(footprint)), 0.0, 1.0);
         // Hollows of the relief catch less sky.
         cavity = clamp(0.85 + 0.35 * h0, 0.6, 1.0);
@@ -769,11 +785,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // the colour where they cover it).
             let wind_s = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
             let bare = 1.0 - 0.8 * clamp(in.life.x, 0.0, 1.0);
-            let ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
-            base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
+            var ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
-            let looks = fbm_looks(up, footprint);
+            var looks = fbm_looks(up, footprint);
+            // Steep faces: the colour patterns too (`wall` above).
+            if (wall > 0.01) {
+                ground = mix(ground, ground_detail(q, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s), wall);
+                looks = mix(looks, fbm_looks(q, footprint), wall);
+            }
+            base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
             let mottle = looks.y;
             base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * (1.0 + 0.5 * close_up(footprint)) * mottle;
             let canopy = in.life.y * in.life.x;
@@ -929,6 +950,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let burley = mix(1.0, brdf_burley(ndl, ndv, ldh, rough_l), 0.6);
         let rough_diffuse = burley * brdf_opposition(v, s, surge);
         diffuse = ndl * mix(rough_diffuse, 1.0, map);
+        // Under a high sun slopes barely shade: the light on a slope falls
+        // as 1 − cos(slope), second order, so noon seen from above reads
+        // flat (owner, 2026-12-13). Overhead, darken by the slope's sine
+        // (first order) and by the relief's hollows (`cavity`, the sky's
+        // occlusion, here also on the sun), by the overhead slope contrast
+        // (relief.toml, `g.cells.y` as f32 bits) times sin² of the sun's
+        // height: none at a low sun, where shadows carry the relief.
+        let level = max(su, 0.0);
+        let o = bitcast<f32>(g.cells.y) * level * level * (1.0 - map);
+        let nup = clamp(dot(n, up), 0.0, 1.0);
+        let slope_sin = sqrt(max(1.0 - nup * nup, 0.0));
+        diffuse *= max(1.0 - o * 0.5 * slope_sin, 0.2) * mix(1.0, cavity * cavity, min(o, 1.0));
         // A faint dielectric sheen (F0 0.04).
         spec = brdf_specular(n, v, s, rough_l, 0.04, extra_a2);
         // Glints: rare, faint, fixed per ~100 m cell (never per frame, so
