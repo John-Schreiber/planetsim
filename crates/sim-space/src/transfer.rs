@@ -444,6 +444,78 @@ impl Transfer {
         let smooth = self.prolong(grid);
         leaf.iter().zip(&smooth).map(|(a, b)| a - b).collect()
     }
+
+    /// Fade each leaf's sub-grid anomaly `(leaf - prolong(grid))` by `keep[i]`
+    /// in place, subtracting the per-node area-weighted mean of the fade so
+    /// every node's total `Σ leaf·area` is unchanged. Skips unrefined
+    /// `Link::Same` leaves (where anomaly is zero) with zero large allocations.
+    pub fn fade_anomaly(&self, leaf: &mut [f64], grid: &[f64], keep: &[f64]) {
+        assert_eq!(leaf.len(), self.leaves());
+        assert_eq!(grid.len(), self.nodes());
+        assert_eq!(keep.len(), self.leaves());
+        if self.identity {
+            return;
+        }
+        // Only holding nodes have sub-grid leaves; compute each holding node's
+        // limited gradient and apply the mean-free fade directly to its leaves.
+        // Note: holding nodes' leaf ranges `first..end` are disjoint in Morton
+        // order, so we collect per-node updates in parallel and scatter or
+        // apply per holding node.
+        let updates: Vec<(u32, u32, Vec<f64>)> = (0..self.nodes())
+            .into_par_iter()
+            .filter_map(|n| {
+                let NodeLink::Holds { first, end } = self.node[n] else { return None };
+                let g0 = grid[n];
+                let stencil = &self.grad[self.grad_off[n] as usize..self.grad_off[n + 1] as usize];
+                let (mut gx, mut gy, mut lo, mut hi) = (0.0, 0.0, g0, g0);
+                for &(j, w) in stencil {
+                    let dv = grid[j as usize] - g0;
+                    gx += w[0] * dv;
+                    gy += w[1] * dv;
+                    lo = lo.min(grid[j as usize]);
+                    hi = hi.max(grid[j as usize]);
+                }
+                let slope = if hi == lo || !(gx.is_finite() && gy.is_finite()) {
+                    [0.0; 2]
+                } else {
+                    let mut phi: f64 = 1.0;
+                    for i in first as usize..end as usize {
+                        let Link::Inside { off, .. } = self.link[i] else { continue };
+                        let d = gx * off[0] + gy * off[1];
+                        if d > 0.0 {
+                            phi = phi.min((hi - g0) / d);
+                        } else if d < 0.0 {
+                            phi = phi.min((lo - g0) / d);
+                        }
+                    }
+                    let phi = phi.clamp(0.0, 1.0);
+                    [gx * phi, gy * phi]
+                };
+                let count = (end - first) as usize;
+                let mut lost = Vec::with_capacity(count);
+                let mut num = 0.0;
+                for i in first as usize..end as usize {
+                    let smooth = match self.link[i] {
+                        Link::Inside { off, .. } if slope != [0.0; 2] => g0 + slope[0] * off[0] + slope[1] * off[1],
+                        _ => g0,
+                    };
+                    let l = (leaf[i] - smooth) * keep[i];
+                    lost.push(l);
+                    num += l * self.leaf_area[i];
+                }
+                let mean = num / self.node_area[n];
+                for l in &mut lost {
+                    *l -= mean;
+                }
+                Some((first, end, lost))
+            })
+            .collect();
+        for (first, end, lost) in updates {
+            for (dst, l) in leaf[first as usize..end as usize].iter_mut().zip(lost) {
+                *dst -= l;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

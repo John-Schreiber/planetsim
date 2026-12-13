@@ -136,16 +136,34 @@ pub fn relief_at(space: &Space, elev: &[f64], i: usize, radius_km: f64) -> f64 {
 }
 
 /// Bounded multi-source Dijkstra in km from `sources` on `space`, capped at `cap_km`.
-fn bounded_distance_km(space: &Space, sources: &[usize], radius_km: f64, cap_km: f64) -> Vec<f64> {
+/// When `cap_filter` is `Some((center, cos_r))`, skips nodes outside that
+/// spherical cap (bit-identical for any target leaf whose distance to the cap
+/// boundary is at least `cap_km`).
+fn bounded_distance_km(
+    space: &Space,
+    sources: &[usize],
+    radius_km: f64,
+    cap_km: f64,
+    cap_filter: Option<([f64; 3], f64)>,
+) -> Vec<f64> {
     let n = space.len();
     let mut dist = vec![cap_km; n];
     if sources.is_empty() {
         return dist;
     }
+    let in_cap = |u: usize| match cap_filter {
+        None => true,
+        Some((c, cos_r)) => {
+            let p = space.sample_pos(u);
+            p[0] * c[0] + p[1] * c[1] + p[2] * c[2] >= cos_r
+        }
+    };
     let mut heap = BinaryHeap::new();
     for &s in sources {
-        dist[s] = 0.0;
-        heap.push(Reverse((0u64, s as u32)));
+        if in_cap(s) {
+            dist[s] = 0.0;
+            heap.push(Reverse((0u64, s as u32)));
+        }
     }
     while let Some(Reverse((bits, u))) = heap.pop() {
         let du = f64::from_bits(bits);
@@ -155,7 +173,7 @@ fn bounded_distance_km(space: &Space, sources: &[usize], radius_km: f64, cap_km:
         for nb in space.neighbours(u as usize) {
             let v = nb.leaf as usize;
             let dv = du + nb.dist * radius_km;
-            if dv < dist[v] {
+            if dv < dist[v] && in_cap(v) {
                 dist[v] = dv;
                 heap.push(Reverse((dv.to_bits(), v as u32)));
             }
@@ -164,28 +182,90 @@ fn bounded_distance_km(space: &Space, sources: &[usize], radius_km: f64, cap_km:
     dist
 }
 
+/// Spherical bounding cap `(unit_center, max_angle_rad)` enclosing `leaves`.
+fn bounding_cap(space: &Space, leaves: &[usize]) -> Option<([f64; 3], f64)> {
+    if leaves.is_empty() {
+        return None;
+    }
+    let mut sum = [0.0; 3];
+    for &i in leaves {
+        let p = space.sample_pos(i);
+        sum[0] += p[0];
+        sum[1] += p[1];
+        sum[2] += p[2];
+    }
+    let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+    if len < 1e-6 {
+        return None;
+    }
+    let c = [sum[0] / len, sum[1] / len, sum[2] / len];
+    let mut min_dot = 1.0f64;
+    for &i in leaves {
+        let p = space.sample_pos(i);
+        let d = (p[0] * c[0] + p[1] * c[1] + p[2] * c[2]).clamp(-1.0, 1.0);
+        min_dot = min_dot.min(d);
+    }
+    Some((c, min_dot.acos_d()))
+}
+
 /// Distance in km from every leaf to the nearest shoreline leaf (land adjacent
 /// to sea or sea adjacent to land), capped at [`COAST_CAP_KM`].
 pub fn coast_distance_km(space: &Space, elev: &[f64], sea: f64, radius_km: f64) -> Vec<f64> {
-    let mut sources = Vec::new();
-    for i in 0..space.len() {
-        let land = elev[i] > sea;
-        if space.neighbours(i).iter().any(|nb| (elev[nb.leaf as usize] > sea) != land) {
-            sources.push(i);
-        }
-    }
-    bounded_distance_km(space, &sources, radius_km, COAST_CAP_KM)
+    coast_distance_km_in_cap(space, elev, sea, radius_km, None)
+}
+
+fn coast_distance_km_in_cap(
+    space: &Space,
+    elev: &[f64],
+    sea: f64,
+    radius_km: f64,
+    cap: Option<([f64; 3], f64)>,
+) -> Vec<f64> {
+    let sources: Vec<usize> = (0..space.len())
+        .into_par_iter()
+        .filter(|&i| {
+            if let Some((c, cos_r)) = cap {
+                let p = space.sample_pos(i);
+                if p[0] * c[0] + p[1] * c[1] + p[2] * c[2] < cos_r {
+                    return false;
+                }
+            }
+            let land = elev[i] > sea;
+            space.neighbours(i).iter().any(|nb| (elev[nb.leaf as usize] > sea) != land)
+        })
+        .collect();
+    bounded_distance_km(space, &sources, radius_km, COAST_CAP_KM, cap)
 }
 
 /// Distance in km on the crust grid to the nearest active plate boundary,
 /// capped at [`BOUNDARY_CAP_KM`].
 pub fn boundary_distance_grid_km(crust_space: &Space, boundary: &[Boundary], radius_km: f64) -> Vec<f64> {
+    boundary_distance_grid_km_in_cap(crust_space, boundary, radius_km, None)
+}
+
+fn boundary_distance_grid_km_in_cap(
+    crust_space: &Space,
+    boundary: &[Boundary],
+    radius_km: f64,
+    cap: Option<([f64; 3], f64)>,
+) -> Vec<f64> {
     let sources: Vec<usize> = boundary
         .iter()
         .enumerate()
-        .filter_map(|(n, b)| (*b != Boundary::Interior).then_some(n))
+        .filter_map(|(n, b)| {
+            if *b == Boundary::Interior {
+                return None;
+            }
+            if let Some((c, cos_r)) = cap {
+                let p = crust_space.sample_pos(n);
+                if p[0] * c[0] + p[1] * c[1] + p[2] * c[2] < cos_r {
+                    return None;
+                }
+            }
+            Some(n)
+        })
         .collect();
-    bounded_distance_km(crust_space, &sources, radius_km, BOUNDARY_CAP_KM)
+    bounded_distance_km(crust_space, &sources, radius_km, BOUNDARY_CAP_KM, cap)
 }
 
 /// Evaluate all registered signals for each leaf index in `leaves`.
@@ -193,8 +273,20 @@ pub fn evaluate(world: &World, transfer: &Transfer, leaves: &[usize]) -> Vec<[f6
     let radius_km = world.params.radius_m / 1000.0;
     let elev = world.elevation();
     let sea = world.params.sea_level_m;
-    let coast_km = coast_distance_km(&world.space, elev, sea, radius_km);
-    let bound_grid_km = boundary_distance_grid_km(&world.crust_grid.space, &world.plates.boundary, radius_km);
+    // Expand the chunk's bounding cap by each Dijkstra reach + a small node-size
+    // safety margin so every leaf in `leaves` gets the exact full-planet distance.
+    let cap = bounding_cap(&world.space, leaves);
+    let expand = |reach_km: f64| -> Option<([f64; 3], f64)> {
+        let (c, ang) = cap?;
+        let r = ang + (reach_km + 200.0) / radius_km;
+        if r >= std::f64::consts::PI { None } else { Some((c, r.cos_d())) }
+    };
+    let coast_cap = expand(COAST_CAP_KM);
+    let bound_cap = expand(BOUNDARY_CAP_KM);
+    let (coast_km, bound_grid_km) = rayon::join(
+        || coast_distance_km_in_cap(&world.space, elev, sea, radius_km, coast_cap),
+        || boundary_distance_grid_km_in_cap(&world.crust_grid.space, &world.plates.boundary, radius_km, bound_cap),
+    );
     let discharge = &world.flow.discharge;
     let ice = world.ice();
     let vel = &world.cryosphere.velocity;

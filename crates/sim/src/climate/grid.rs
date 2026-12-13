@@ -124,59 +124,127 @@ impl ClimateTendency {
         true
     }
 
-    /// Remap stored tendency arrays across a refinement pass.
-    pub fn remap(&mut self, remap: &sim_space::Remap, space: &Space) {
+    /// Remap stored tendency arrays across a refinement pass in one parallel pass.
+    pub fn remap(&mut self, remap: &sim_space::Remap, _space: &Space) {
         if self.ticks_left == 0 || self.rate.temperature_c.is_empty() {
             self.ticks_left = 0;
             self.rate = ClimateFields::default();
             return;
         }
-        let rm = |v: &[f64]| {
-            if v.is_empty() { Vec::new() } else { sim_space::fields::remap_mean(v, remap, space) }
-        };
-        let rm2 = |v: &[[f64; 2]]| -> Vec<[f64; 2]> {
-            use sim_space::Origin;
-            let n = remap.origin.len();
-            let mut out = vec![[0.0; 2]; n];
-            let mut i = 0;
-            while i < n {
-                match remap.origin[i] {
-                    Origin::Same { old } => {
-                        out[i] = v[old as usize];
-                        i += 1;
-                    }
-                    Origin::Child { parent, .. } => {
-                        out[i..i + 4].fill(v[parent as usize]);
-                        i += 4;
+        use sim_space::Origin;
+        let n = remap.origin.len();
+        let r = &self.rate;
+        let has_seasons = r.temperature_amplitude_k.len() == remap.old_keys.len();
+        let mut temperature_c = vec![0.0; n];
+        let mut precip_m_yr = vec![0.0; n];
+        let mut runoff_m_yr = vec![0.0; n];
+        let mut vegetation = vec![0.0; n];
+        let mut wind = vec![[0.0; 2]; n];
+        let mut current = vec![[0.0; 2]; n];
+        let mut gyre_current = vec![[0.0; 2]; n];
+        let mut sst_anomaly = vec![0.0; n];
+        let mut upwelling_k = vec![0.0; n];
+        let mut dust_source_m_yr = vec![0.0; n];
+        let mut dust_deposition_m_yr = vec![0.0; n];
+        let mut temperature_amplitude_k = if has_seasons { vec![0.0; n] } else { Vec::new() };
+        let mut precip_seasonality = if has_seasons { vec![0.0; n] } else { Vec::new() };
+        let mut precip_phase = if has_seasons { vec![0.0; n] } else { Vec::new() };
+        let origin = &remap.origin;
+        (
+            (
+                temperature_c.par_iter_mut(),
+                precip_m_yr.par_iter_mut(),
+                runoff_m_yr.par_iter_mut(),
+                vegetation.par_iter_mut(),
+            )
+                .into_par_iter(),
+            (wind.par_iter_mut(), current.par_iter_mut(), gyre_current.par_iter_mut()).into_par_iter(),
+            (
+                sst_anomaly.par_iter_mut(),
+                upwelling_k.par_iter_mut(),
+                dust_source_m_yr.par_iter_mut(),
+                dust_deposition_m_yr.par_iter_mut(),
+            )
+                .into_par_iter(),
+        )
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(i, ((temp, precip, runoff, veg), (w, cur, gy), (sst, upw, dsrc, ddep)))| match origin[i] {
+                Origin::Same { old: j } | Origin::Child { parent: j, .. } => {
+                    let ju = j as usize;
+                    *temp = r.temperature_c[ju];
+                    *precip = r.precip_m_yr[ju];
+                    *runoff = r.runoff_m_yr[ju];
+                    *veg = r.vegetation[ju];
+                    *w = r.wind[ju];
+                    *cur = r.current[ju];
+                    *gy = r.gyre_current[ju];
+                    *sst = r.sst_anomaly[ju];
+                    *upw = r.upwelling_k[ju];
+                    *dsrc = r.dust_source_m_yr[ju];
+                    *ddep = r.dust_deposition_m_yr[ju];
+                }
+                Origin::Merged { first } => {
+                    let f = first as usize;
+                    let avg = |v: &[f64]| 0.25 * (v[f] + v[f + 1] + v[f + 2] + v[f + 3]);
+                    let avg2 = |v: &[[f64; 2]]| {
+                        [
+                            0.25 * (v[f][0] + v[f + 1][0] + v[f + 2][0] + v[f + 3][0]),
+                            0.25 * (v[f][1] + v[f + 1][1] + v[f + 2][1] + v[f + 3][1]),
+                        ]
+                    };
+                    *temp = avg(&r.temperature_c);
+                    *precip = avg(&r.precip_m_yr);
+                    *runoff = avg(&r.runoff_m_yr);
+                    *veg = avg(&r.vegetation);
+                    *w = avg2(&r.wind);
+                    *cur = avg2(&r.current);
+                    *gy = avg2(&r.gyre_current);
+                    *sst = avg(&r.sst_anomaly);
+                    *upw = avg(&r.upwelling_k);
+                    *dsrc = avg(&r.dust_source_m_yr);
+                    *ddep = avg(&r.dust_deposition_m_yr);
+                }
+            });
+        if has_seasons {
+            (
+                temperature_amplitude_k.par_iter_mut(),
+                precip_seasonality.par_iter_mut(),
+                precip_phase.par_iter_mut(),
+            )
+                .into_par_iter()
+                .enumerate()
+                .for_each(|(i, (amp, seas, ph))| match origin[i] {
+                    Origin::Same { old: j } | Origin::Child { parent: j, .. } => {
+                        let ju = j as usize;
+                        *amp = r.temperature_amplitude_k[ju];
+                        *seas = r.precip_seasonality[ju];
+                        *ph = r.precip_phase[ju];
                     }
                     Origin::Merged { first } => {
                         let f = first as usize;
-                        out[i] = [
-                            0.25 * (v[f][0] + v[f + 1][0] + v[f + 2][0] + v[f + 3][0]),
-                            0.25 * (v[f][1] + v[f + 1][1] + v[f + 2][1] + v[f + 3][1]),
-                        ];
-                        i += 1;
+                        let avg = |v: &[f64]| 0.25 * (v[f] + v[f + 1] + v[f + 2] + v[f + 3]);
+                        *amp = avg(&r.temperature_amplitude_k);
+                        *seas = avg(&r.precip_seasonality);
+                        *ph = avg(&r.precip_phase);
                     }
-                }
-            }
-            out
-        };
-        let r = &self.rate;
+                });
+        }
         self.rate = ClimateFields {
-            temperature_c: rm(&r.temperature_c),
-            precip_m_yr: rm(&r.precip_m_yr),
-            runoff_m_yr: rm(&r.runoff_m_yr),
-            vegetation: rm(&r.vegetation),
-            wind: rm2(&r.wind),
-            current: rm2(&r.current),
-            gyre_current: rm2(&r.gyre_current),
-            sst_anomaly: rm(&r.sst_anomaly),
-            upwelling_k: rm(&r.upwelling_k),
-            dust_source_m_yr: rm(&r.dust_source_m_yr),
-            dust_deposition_m_yr: rm(&r.dust_deposition_m_yr),
-            temperature_amplitude_k: rm(&r.temperature_amplitude_k),
-            precip_seasonality: rm(&r.precip_seasonality),
-            precip_phase: rm(&r.precip_phase),
+            temperature_c,
+            precip_m_yr,
+            runoff_m_yr,
+            vegetation,
+            wind,
+            current,
+            gyre_current,
+            sst_anomaly,
+            upwelling_k,
+            dust_source_m_yr,
+            dust_deposition_m_yr,
+            temperature_amplitude_k,
+            precip_seasonality,
+            precip_phase,
             global_mean_c: r.global_mean_c,
             itcz_deg: r.itcz_deg,
         };

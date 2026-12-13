@@ -916,14 +916,16 @@ pub fn remap_stock(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
     out
 }
 
-pub fn remap_mean(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
-    let mut out = vec![0.0; space.len()];
-    for_each_origin(r, |n, o| match o {
-        Origin::Same { old: i } => out[n] = old[i as usize],
-        Origin::Merged { first } => out[n] = area_mean(old, r, first as usize),
-        Origin::Child { parent, .. } => (n..n + 4).for_each(|c| out[c] = old[parent as usize]),
-    });
-    out
+pub fn remap_mean(old: &[f64], r: &Remap, _space: &Space) -> Vec<f64> {
+    use rayon::prelude::*;
+    r.origin
+        .par_iter()
+        .map(|&o| match o {
+            Origin::Same { old: i } => old[i as usize],
+            Origin::Merged { first } => area_mean(old, r, first as usize),
+            Origin::Child { parent, .. } => old[parent as usize],
+        })
+        .collect()
 }
 
 fn area_mean(old: &[f64], r: &Remap, first: usize) -> f64 {
@@ -940,17 +942,20 @@ fn area_mean(old: &[f64], r: &Remap, first: usize) -> f64 {
 }
 
 pub fn remap_intensive(old: &[f64], r: &Remap, space: &Space) -> Vec<f64> {
-    let mut out = vec![0.0; space.len()];
-    for_each_origin(r, |n, o| match o {
-        Origin::Same { old: i } => out[n] = old[i as usize],
-        Origin::Merged { first } => out[n] = area_mean(old, r, first as usize),
-        Origin::Child { parent, .. } => {
-            let p = parent as usize;
-            let kids = split_intensive(old, r, p, space, n);
-            out[n..n + 4].copy_from_slice(&kids);
-        }
-    });
-    out
+    use rayon::prelude::*;
+    r.origin
+        .par_iter()
+        .enumerate()
+        .map(|(n, &o)| match o {
+            Origin::Same { old: i } => old[i as usize],
+            Origin::Merged { first } => area_mean(old, r, first as usize),
+            Origin::Child { parent, q } => {
+                let p = parent as usize;
+                let base = n - q as usize;
+                split_intensive(old, r, p, space, base)[q as usize]
+            }
+        })
+        .collect()
 }
 
 /// A limited linear reconstruction of old leaf `p`'s value onto its four

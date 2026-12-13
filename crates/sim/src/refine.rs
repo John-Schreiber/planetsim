@@ -13,7 +13,6 @@ use sim_space::{CoarseView, Key, Origin, Plan, Space, Transfer};
 use crate::changes::{Change, Ease};
 use crate::climate::grid::GridGeometry;
 use crate::fields::H;
-use crate::routing::Flow;
 use crate::signals::{self, SIGNALS};
 use crate::world::{InitialFields, Params, World};
 
@@ -321,7 +320,7 @@ impl World {
     /// Apply any pending refinement plan at the tick boundary (waiting on the
     /// background builder if needed, or building synchronously after a snapshot
     /// load), so timing never changes results.
-    pub(crate) fn apply_pending_refinement(&mut self, t_yr: f64) {
+    pub(crate) fn apply_pending_refinement(&mut self, t_yr: f64, timings: &mut crate::world::Timings) {
         let Some(plan) = self.pending_plan.take() else {
             return;
         };
@@ -335,14 +334,15 @@ impl World {
                 build_pass_serial(plan, self.space.clone(), self.climate_grid.geo_arc(), crust_space, climate_level, life_level)
             }
         };
+        timings.refine_wait += t0.elapsed();
         self.apply_built_pass(built, t_yr);
-        self.timings.refine_apply += t0.elapsed();
+        timings.refine_apply += t0.elapsed();
     }
 
     /// Plan the next tick's refinement pass for 1/`step_every` of the leaves
     /// and spawn the single dedicated builder thread to prepare its geometry
     /// beside the next tick.
-    pub(crate) fn plan_next_refinement(&mut self, tick: u64) {
+    pub(crate) fn plan_next_refinement(&mut self, tick: u64, timings: &mut crate::world::Timings) {
         if self.refine_frozen {
             return;
         }
@@ -351,6 +351,7 @@ impl World {
         if budget <= floor_leaves && self.space.len() <= floor_leaves {
             return;
         }
+        let t0 = Instant::now();
         let cfg = signals::config();
         let chunk = chunk_for_tick(self.space.len(), tick, cfg.step_every);
         if chunk.is_empty() {
@@ -359,6 +360,7 @@ impl World {
         let tr = self.crust_grid.transfer(&self.space);
         let sigs = signals::evaluate(self, &tr, &(chunk.clone().collect::<Vec<_>>()));
         let Some(plan) = decide_plan(&self.space, &sigs, chunk, self.start_level, budget, Some(cfg.max_changes as usize)) else {
+            timings.refine_plan += t0.elapsed();
             return;
         };
         let crust_space = self.crust_grid.space_arc();
@@ -366,6 +368,7 @@ impl World {
         let life_level = self.life.space.key(0).level();
         self.pending_plan = Some(plan.clone());
         self.refine_worker.spawn(plan, self.space.clone(), self.climate_grid.geo_arc(), crust_space, climate_level, life_level);
+        timings.refine_plan += t0.elapsed();
     }
 
     /// Deterministically apply a built refinement pass, remapping every
@@ -401,7 +404,7 @@ impl World {
 
         // 2. Leaf areas.
         let r2 = self.params.radius_m * self.params.radius_m;
-        self.area_m2 = self.space.areas().iter().map(|a| a * r2).collect();
+        self.area_m2 = self.space.areas().par_iter().map(|a| a * r2).collect();
 
         // 3. Crust and crust_grid transfer (conserving crustal volume).
         let new_tr = Arc::new(built.transfer);
@@ -463,15 +466,28 @@ impl World {
         }
 
         // 6. Climate geometry + incremental remap/prolong of climate fields +
-        //    seasonal arrays + invalidate sea-distance cache for next climate update.
+        //    tendencies + sea-distance + coast + flow in parallel.
         self.climate_grid.set_geometry(built.climate_geo);
         let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
         let p = &self.params;
         let sea = p.sea_level_m;
         let old_climate = std::mem::take(&mut self.climate);
-        self.climate = self.climate_grid.remap_fields(&old_climate, &remap, &p.climate, &self.space, self.fields.values(H.elevation), sea, &glaciers);
-        self.climate_tendency.remap(&remap, &self.space);
-        self.sea_distance.invalidate();
+        let elev = self.fields.values(H.elevation);
+        let space = &self.space;
+        let clim_grid = &self.climate_grid;
+        let clim_tend = &mut self.climate_tendency;
+        let coast = &mut self.coast;
+        let flow = &mut self.flow;
+        let (new_climate, _) = rayon::join(
+            || clim_grid.remap_fields(&old_climate, &remap, &p.climate, space, elev, sea, &glaciers),
+            || {
+                rayon::join(
+                    || clim_tend.remap(&remap, space),
+                    || rayon::join(|| coast.remap(&remap), || flow.remap(&remap, space, elev)),
+                );
+            },
+        );
+        self.climate = new_climate;
 
         let floor = p.geochem.vegetation_fertility_floor;
         let soil_now = self.fields.values(H.soil_fertility);
@@ -490,14 +506,11 @@ impl World {
         let temp = &self.climate.temperature_c;
         self.lake_evaporation.par_iter_mut().enumerate().for_each(|(i, e)| *e = p.climate.lake_evaporation_m_yr(temp[i]) * area[i]);
 
-        // 7. Coast, scratch buffers, and flow routing.
-        self.coast.remap(&remap);
+        // 7. Scratch buffers.
         self.surface_change.resize(n, 0.0);
         self.pre_incision.resize(n, 0.0);
         self.scratch.clear();
         self.erosion_rate.resize(n, 0.0);
-        self.flow = Flow::new(n);
-        self.route();
     }
 }
 

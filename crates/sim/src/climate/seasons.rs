@@ -90,15 +90,6 @@ pub struct SeaDistance {
 }
 
 impl SeaDistance {
-    /// Drop cached distances (e.g. after a refinement pass changes the tree),
-    /// so the next [`SeaDistance::get`] computes fresh distances on the new space.
-    pub fn invalidate(&mut self) {
-        self.sea_mask.clear();
-        self.best.clear();
-        self.parent.clear();
-        self.out.clear();
-    }
-
     /// Distances to the sea for heights `h` against `sea`.
     pub fn get(&mut self, space: &Space, h: &[f64], sea: f64) -> &[f64] {
         let n = space.len();
@@ -221,26 +212,43 @@ pub fn seasons_with(p: &ClimateParams, space: &Space, dist: &[f64], itcz_deg: f6
     let reach_rad = (p.continentality_km * 1000.0 / radius_m).max(1e-12);
     let bounds = cell_boundaries(p);
     let shift = p.season_shift_per_obliquity * p.obliquity_deg;
+    // Tabulate the latitude-only forcing and rain-belt terms at 0.25° spacing
+    // (721 entries) so per-leaf evaluation avoids 15+ transcendental calls per
+    // leaf while keeping exact per-leaf sea distance.
+    const LAT_BINS: usize = 720;
+    let mut lut_sea = [0.0f64; LAT_BINS + 1];
+    let mut lut_land = [0.0f64; LAT_BINS + 1];
+    let mut lut_seas = [0.0f64; LAT_BINS + 1];
+    let mut lut_phase = [0.0f64; LAT_BINS + 1];
+    for b in 0..=LAT_BINS {
+        let lat_deg = -90.0 + 180.0 * (b as f64 / LAT_BINS as f64);
+        let lat = lat_deg.to_radians();
+        let forcing = 0.5
+            * (daily_insolation(p.solar_constant, lat, obliquity) - daily_insolation(p.solar_constant, lat, -obliquity)).abs();
+        lut_sea[b] = forcing * (1.0 - p.albedo_ocean) / damp_sea;
+        lut_land[b] = forcing * (1.0 - p.albedo_land) / damp_land;
+        let hemi = if lat_deg >= 0.0 { 1.0 } else { -1.0 };
+        let summer = rain_belts(p, &bounds, (lat_deg - (itcz_deg + hemi * shift)).abs().min(90.0));
+        let winter = rain_belts(p, &bounds, (lat_deg - (itcz_deg - hemi * shift)).abs().min(90.0));
+        let x = (summer - winter) / (summer + winter).max(1e-12);
+        lut_seas[b] = x.abs().min(1.0);
+        lut_phase[b] = if x >= 0.0 { 0.0 } else { 0.5 };
+    }
     let mut out = Seasons { amplitude_k: vec![0.0; n], precip_seasonality: vec![0.0; n], precip_phase: vec![0.0; n] };
     (out.amplitude_k.par_iter_mut(), out.precip_seasonality.par_iter_mut(), out.precip_phase.par_iter_mut())
         .into_par_iter()
         .enumerate()
         .for_each(|(i, (amp, seas, phase))| {
-            let lat = space.sample_pos(i)[2].clamp(-1.0, 1.0).asin_d();
-            let forcing = 0.5
-                * (daily_insolation(p.solar_constant, lat, obliquity) - daily_insolation(p.solar_constant, lat, -obliquity)).abs();
-            let a_sea = forcing * (1.0 - p.albedo_ocean) / damp_sea;
-            let a_land = forcing * (1.0 - p.albedo_land) / damp_land;
+            let lat_deg = space.sample_pos(i)[2].clamp(-1.0, 1.0).asin_d().to_degrees();
+            let pos = ((lat_deg + 90.0) * (LAT_BINS as f64 / 180.0)).clamp(0.0, LAT_BINS as f64);
+            let b0 = (pos as usize).min(LAT_BINS - 1);
+            let f = pos - b0 as f64;
+            let a_sea = lut_sea[b0] + f * (lut_sea[b0 + 1] - lut_sea[b0]);
+            let a_land = lut_land[b0] + f * (lut_land[b0 + 1] - lut_land[b0]);
             let maritime = (-dist[i] / reach_rad).exp_d();
             *amp = maritime * a_sea + (1.0 - maritime) * a_land;
-
-            let lat_deg = lat.to_degrees();
-            let hemi = if lat_deg >= 0.0 { 1.0 } else { -1.0 };
-            let summer = rain_belts(p, &bounds, (lat_deg - (itcz_deg + hemi * shift)).abs().min(90.0));
-            let winter = rain_belts(p, &bounds, (lat_deg - (itcz_deg - hemi * shift)).abs().min(90.0));
-            let x = (summer - winter) / (summer + winter).max(1e-12);
-            *seas = x.abs().min(1.0);
-            *phase = if x >= 0.0 { 0.0 } else { 0.5 };
+            *seas = lut_seas[b0] + f * (lut_seas[b0 + 1] - lut_seas[b0]);
+            *phase = if f < 0.5 { lut_phase[b0] } else { lut_phase[b0 + 1] };
         });
     out
 }

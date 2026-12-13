@@ -82,7 +82,7 @@ fn main() {
     let t = w.timings;
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / steps as f64;
     println!(
-        "level {level}, {} cells, {} lineages: {total:.1} ms/step\n  crust {:.2}  surface {:.2}  isostasy {:.2}  tectonics {:.2}  climate {:.2}  life {:.2}  routing {:.2}",
+        "level {level}, {} cells, {} lineages: {total:.1} ms/step\n  crust {:.2}  surface {:.2}  isostasy {:.2}  tectonics {:.2}  climate {:.2}  life {:.2}  routing {:.2}  refine_apply {:.2}",
         w.space.len(),
         w.life.lineages.len(),
         ms(t.crust),
@@ -91,8 +91,10 @@ fn main() {
         ms(t.tectonics),
         ms(t.climate),
         ms(t.life),
-        ms(t.routing)
+        ms(t.routing),
+        ms(t.refine_apply)
     );
+    println!("  refine: wait {:.2}  plan {:.2}", ms(t.refine_wait), ms(t.refine_plan));
     println!(
         "  step ms: min {:.1}  p50 {:.1}  p90 {:.1}  max {:.1}",
         each[0],

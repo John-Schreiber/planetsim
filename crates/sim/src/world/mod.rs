@@ -287,6 +287,10 @@ pub struct Timings {
     /// Applying a planned refinement pass at the tick boundary (waiting on the
     /// background geometry builder if needed, plus remapping state).
     pub refine_apply: Duration,
+    /// Of `refine_apply`, the time spent waiting on the background builder.
+    pub refine_wait: Duration,
+    /// Planning the next refinement pass (signals and decisions).
+    pub refine_plan: Duration,
     /// Parts of `climate` (wall time, accumulated): the carbon cycle, sea
     /// level and impact dust; closed-basin depths for dust; the climate
     /// grid's update (regridding plus `Climate::update`, whose own phases
@@ -322,6 +326,8 @@ impl Timings {
             life: d(self.life, before.life),
             routing: d(self.routing, before.routing),
             refine_apply: d(self.refine_apply, before.refine_apply),
+            refine_wait: d(self.refine_wait, before.refine_wait),
+            refine_plan: d(self.refine_plan, before.refine_plan),
             climate_parts: ClimateParts {
                 carbon: d(self.climate_parts.carbon, before.climate_parts.carbon),
                 basin: d(self.climate_parts.basin, before.climate_parts.basin),
@@ -664,8 +670,15 @@ impl World {
             &glaciers,
         );
         let t_seasons = Instant::now();
-        let dist = self.sea_distance.get(&self.space, self.fields.values(H.elevation), sea);
-        let s = crate::climate::seasons::seasons_with(&p.climate, &self.space, dist, self.climate.itcz_deg, p.radius_m);
+        let tr = self.crust_grid.transfer(&self.space);
+        let dist = if tr.is_identity() {
+            self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+        } else {
+            let h_grid = tr.restrict(self.fields.values(H.elevation));
+            let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
+            tr.inject(d_grid)
+        };
+        let s = crate::climate::seasons::seasons_with(&self.params.climate, &self.space, &dist, self.climate.itcz_deg, self.params.radius_m);
         self.climate.temperature_amplitude_k = s.amplitude_k;
         self.climate.precip_seasonality = s.precip_seasonality;
         self.climate.precip_phase = s.precip_phase;
@@ -805,23 +818,24 @@ impl World {
     /// 6. Water is re-routed, so `flow` always matches the current surface.
     pub fn step_with(&mut self, dt: f64, opts: StepOptions) {
         self.changes.clear();
+        let t_end = self.time_yr + dt;
+        let tick = self.steps;
+
+        let mut timings = self.timings;
         // Apply any refinement pass planned at the start of the previous tick
         // (which built its geometry beside that tick), waiting if needed so
-        // timing never changes results.
-        let t_end = self.time_yr + dt;
-        self.apply_pending_refinement(t_end);
+        // timing never changes results. `Flow::remap` keeps drainage valid for
+        // erosion until `self.route()` rebuilds it at the end of the tick.
+        self.apply_pending_refinement(t_end, &mut timings);
         // Plan the next tick's refinement pass for 1/step_every of the leaves
         // and build its geometry on a dedicated thread beside *this* tick.
-        let tick = self.steps;
-        self.plan_next_refinement(tick);
-
+        self.plan_next_refinement(tick, &mut timings);
         let mut clock = Instant::now();
         let mut lap = |slot: &mut Duration| {
             let now = Instant::now();
             *slot += now - clock;
             clock = now;
         };
-        let mut timings = self.timings;
         let sea0 = self.params.sea_level_m;
         let land_before: Vec<bool> = self.elevation().iter().map(|&h| h > sea0).collect();
         let procs = crate::schedule::Procs::of(&self.schedule);
@@ -1051,8 +1065,15 @@ impl World {
                 );
                 let t_seasons = Instant::now();
                 if let Some(mut solved) = solved {
-                    let dist = self.sea_distance.get(&self.space, self.fields.values(H.elevation), sea);
-                    let s = crate::climate::seasons::seasons_with(&p.climate, &self.space, dist, solved.itcz_deg, p.radius_m);
+                    let tr = self.crust_grid.transfer(&self.space);
+                    let dist = if tr.is_identity() {
+                        self.sea_distance.get(&self.crust_grid.space, self.fields.values(H.elevation), sea).to_vec()
+                    } else {
+                        let h_grid = tr.restrict(self.fields.values(H.elevation));
+                        let d_grid = self.sea_distance.get(&self.crust_grid.space, &h_grid, sea);
+                        tr.inject(d_grid)
+                    };
+                    let s = crate::climate::seasons::seasons_with(&self.params.climate, &self.space, &dist, solved.itcz_deg, self.params.radius_m);
                     solved.temperature_amplitude_k = s.amplitude_k;
                     solved.precip_seasonality = s.precip_seasonality;
                     solved.precip_phase = s.precip_phase;
@@ -1194,26 +1215,33 @@ impl World {
         let c = &self.climate;
         let vspace = view.space();
         let r2 = p.radius_m * p.radius_m;
-        let v_area_m2: Vec<f64> = vspace.areas().iter().map(|a| a * r2).collect();
-        let v_bed = view.restrict_mean(&self.space, self.fields.values(H.elevation));
-        let v_temp = view.restrict_mean(&self.space, &c.temperature_c);
-        let v_amp = if c.temperature_amplitude_k.is_empty() {
-            Vec::new()
-        } else {
-            view.restrict_mean(&self.space, &c.temperature_amplitude_k)
-        };
-        let v_precip = view.restrict_mean(&self.space, &c.precip_m_yr);
-        let v_seas = if c.precip_seasonality.is_empty() {
-            Vec::new()
-        } else {
-            view.restrict_mean(&self.space, &c.precip_seasonality)
-        };
-        let v_phase = if c.precip_phase.is_empty() {
-            Vec::new()
-        } else {
-            view.restrict_mean(&self.space, &c.precip_phase)
-        };
-        let mut v_ice = view.restrict_mean(&self.space, self.fields.values(H.ice));
+        let v_area_m2: Vec<f64> = vspace.areas().par_iter().map(|a| a * r2).collect();
+        let elev = self.fields.values(H.elevation);
+        let ice_field = self.fields.values(H.ice);
+        let (((v_bed, v_temp), (v_amp, v_precip)), ((v_seas, v_phase), mut v_ice)) = rayon::join(
+            || {
+                rayon::join(
+                    || rayon::join(|| view.restrict_mean(&self.space, elev), || view.restrict_mean(&self.space, &c.temperature_c)),
+                    || {
+                        rayon::join(
+                            || if c.temperature_amplitude_k.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.temperature_amplitude_k) },
+                            || view.restrict_mean(&self.space, &c.precip_m_yr),
+                        )
+                    },
+                )
+            },
+            || {
+                rayon::join(
+                    || {
+                        rayon::join(
+                            || if c.precip_seasonality.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.precip_seasonality) },
+                            || if c.precip_phase.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.precip_phase) },
+                        )
+                    },
+                    || view.restrict_mean(&self.space, ice_field),
+                )
+            },
+        );
         let inp = crate::cryosphere::Inputs {
             space: vspace,
             bed: &v_bed,

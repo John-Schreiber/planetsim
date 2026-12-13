@@ -355,7 +355,7 @@ impl Default for TectonicParams {
             continental_share_mix: 1.0,
             detail_memory_km: 100.0,
             crust_level: 0,
-            gather_every: 1,
+            gather_every: 4,
             hidden_fold_myr: 1.0,
             merge_area: 0.6,
             slab_reach_km: 150.0,
