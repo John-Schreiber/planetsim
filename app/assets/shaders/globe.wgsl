@@ -691,7 +691,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (abs(hc0 - 0.5) < coast_amp * COAST_MAX + 0.002) {
         coast_noise = coast_fbm(up, footprint);
     }
-    let hc = hc0 + select(0.0, coast_shift * coast_noise, terrain);
+    var hc = hc0 + select(0.0, coast_shift * coast_noise, terrain);
+    // CDLOD tiles near the shore: land or sea per pixel (coast_tiles.wgsl).
+    // The vertex coast is the cells' code plus noise down to the vertex
+    // spacing, interpolated linearly across triangles, so the shore followed
+    // triangle edges and moved as the tiles' sizes changed with the camera
+    // (owner, 2026-12-13). Here the code comes from the cell lookup at this
+    // pixel, the coast noise runs down to the pixel, and the vertex's coast
+    // surface is rebuilt around them (its floor height and detail,
+    // `coast_fd`, interpolated): the line is a smooth curve that stays put
+    // at every level of detail. Blended into the vertex code across the
+    // band's outer half, so colours by height have no seam.
+    if (PIXEL_COAST && g.cells.z == 1u && has_vert_lod && terrain) {
+        let band = COAST_NOISE_AMP_MAX * COAST_MAX + 0.06;
+        let dist = abs(hc0 - 0.5);
+        if (dist < band) {
+            let ca = pixel_cells(up);
+            let s_px = coast_height(ca.x, ca.y, coast_fbm(up, footprint));
+            let f_px = coast_base(in.coast_fd.x, s_px) + in.coast_fd.y;
+            hc = mix(coast_code(f_px, s_px), hc, smoothstep(0.5 * band, band, dist));
+        }
+    }
     let land = hc > 0.5;
     let height = clamp((hc - 0.5) * 2.0, 0.0, 1.0); // 0 coast … 1 at 6 km
 

@@ -26,11 +26,11 @@ pub(crate) struct AppConfig {
     pub(crate) start_map: bool,
     /// `PLANETSIM_MENU`: window/menu to open at startup.
     pub(crate) menu: Option<String>,
-    /// `PLANETSIM_DEMO`: demo script selector (`1`, `focus`, `fire`, `descend`, `coast`, `holes`, `relief`, `ui`, `spaceview`).
+    /// `PLANETSIM_DEMO`: demo script selector (`1`, `focus`, `fire`, `descend`, `coast`, `holes`, `relief`, `overhead`, `coastab`, `ui`, `spaceview`).
     pub(crate) demo: Option<String>,
     /// `PLANETSIM_DEMO_ROWS`: show rows instead of clades in the tree demo.
     pub(crate) demo_rows: bool,
-    /// `PLANETSIM_DEMO_SITE`: optional demo target site (`tropics`, `coast`).
+    /// `PLANETSIM_DEMO_SITE`: optional demo target site (`tropics`, `coast`, or both: `tropics-coast`).
     pub(crate) demo_site: Option<String>,
     /// `PLANETSIM_BENCH`: benchmark run label (presence enables bench mode).
     pub(crate) bench: Option<String>,

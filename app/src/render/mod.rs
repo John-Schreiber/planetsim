@@ -31,6 +31,7 @@ impl Plugin for RenderPlugin {
         patchview::spawn_thread();
 
         app.init_resource::<crate::Exaggeration>()
+            .init_resource::<effects::PixelCoast>()
             .init_resource::<fauna::Fauna>()
             .init_resource::<flow::FlowField>()
             .init_resource::<skylut::SkyTableState>()

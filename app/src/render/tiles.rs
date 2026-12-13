@@ -45,7 +45,7 @@ use bevy::window::PrimaryWindow;
 use rayon::prelude::*;
 
 use crate::input::mapview::MapView;
-use crate::render::effects::{GLOBE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
+use crate::render::effects::{GLOBE_TILE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
 use crate::render::globe::{Globe, LegacyGlobeMesh};
 use crate::util::math::{to_bevy, to_bevy_f64};
 
@@ -603,8 +603,9 @@ pub(crate) struct TileMaterial {
     #[texture(13)]
     #[sampler(14)]
     pub(crate) life: Handle<Image>,
-    /// 6-layer `Rgba32Uint` cube-map lookup (`CellLookup`).
-    #[texture(15, dimension = "2d_array", sample_type = "u_int", visibility(vertex))]
+    /// 6-layer `Rgba32Uint` cube-map lookup (`CellLookup`); the fragment
+    /// shader reads it for the per-pixel coast (`coast_tiles.wgsl`).
+    #[texture(15, dimension = "2d_array", sample_type = "u_int", visibility(vertex, fragment))]
     pub(crate) cell_lookup: Handle<Image>,
     /// Per-tile descriptors indexed by `mesh_functions::get_tag(instance_index)`.
     #[storage(16, read_only, visibility(vertex))]
@@ -616,7 +617,7 @@ impl Material for TileMaterial {
         bevy::shader::ShaderRef::Handle(GLOBE_VERTEX_SHADER)
     }
     fn fragment_shader() -> bevy::shader::ShaderRef {
-        bevy::shader::ShaderRef::Handle(GLOBE_SHADER)
+        bevy::shader::ShaderRef::Handle(GLOBE_TILE_SHADER)
     }
     fn enable_prepass() -> bool {
         false

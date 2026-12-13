@@ -225,6 +225,39 @@ const OVERHEAD_DEMO: &[(f32, &str)] = &[
     (24.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=coastab`: a shore (`PLANETSIM_DEMO_SITE=coast` or
+/// `tropics-coast`) looking straight down from 500, 130 and 60 km, each
+/// shot with the vertex coast and then the per-pixel coast, the sim paused;
+/// then orbiting at 60 km with the sim running (owner feedback 2026-12-13, part A).
+const COASTAB_DEMO: &[(f32, &str)] = &[
+    (5.0, "rugged"),
+    (5.1, "uninspect"),
+    (5.2, "bare"),
+    (5.25, "zoom"),
+    (5.3, "alt=0.0785"),
+    (5.4, "look=-1.5"),
+    (5.5, "pause"),
+    (10.0, "pixelcoast=0"),
+    (10.5, "shot"),
+    (10.6, "pixelcoast=1"),
+    (11.0, "shot"),
+    (11.1, "alt=0.0204"),
+    (16.0, "pixelcoast=0"),
+    (16.5, "shot"),
+    (16.6, "pixelcoast=1"),
+    (17.0, "shot"),
+    (17.1, "alt=0.00942"),
+    (22.0, "pixelcoast=0"),
+    (22.5, "shot"),
+    (22.6, "pixelcoast=1"),
+    (23.0, "shot"),
+    (23.1, "pause"),
+    (23.2, "spin"),
+    (24.0, "shot"),
+    (25.0, "shot"),
+    (26.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=fire`: the most fire-prone land at midnight, from afar
 /// and closer.
 const FIRE_DEMO: &[(f32, &str)] = &[
@@ -282,6 +315,7 @@ pub(crate) fn demo(
         Some("holes") => HOLES_DEMO,
         Some("relief") => RELIEF_DEMO,
         Some("overhead") => OVERHEAD_DEMO,
+        Some("coastab") => COASTAB_DEMO,
         Some("ui") => UI_DEMO,
         Some("spaceview") => SPACEVIEW_DEMO,
         _ => DEMO,
@@ -335,11 +369,12 @@ pub(crate) fn demo(
                 let sea = globe.sea_level;
                 // PLANETSIM_DEMO_SITE=tropics: the highest land within 25°
                 // of the equator, mostly below the snow, to see rock colours.
-                let tropics = cfg.demo_site.as_deref() == Some("tropics");
+                let tropics = cfg.demo_site.as_deref().is_some_and(|x| x.contains("tropics"));
                 let warm = |i: usize| !tropics || crate::to_bevy(t.pos[i]).normalize().y.abs() < 0.42;
                 // PLANETSIM_DEMO_SITE=coast: a low shore cell (land with sea
                 // beside it) under the highest land, to see the coast.
-                let coast = cfg.demo_site.as_deref() == Some("coast") || cfg.demo_name() == Some("coast");
+                // Both combine: `tropics-coast`.
+                let coast = cfg.demo_site.as_deref().is_some_and(|x| x.contains("coast")) || cfg.demo_name() == Some("coast");
                 let e = &globe.elevation;
                 let n = t.len().min(e.len());
                 let score = |i: usize| -> f32 {
@@ -401,6 +436,10 @@ pub(crate) fn demo(
             }
             "uninspect" => {
                 let _ = link.tx.send(Command::Inspect(None));
+            }
+            _ if what.starts_with("pixelcoast=") => {
+                let on = what.ends_with('1');
+                commands.queue(move |w: &mut World| w.resource_mut::<crate::render::effects::PixelCoast>().0 = on);
             }
             _ if what.starts_with("contrast") => {
                 // `contrast=x` sets the overhead slope contrast, `contrast`

@@ -55,7 +55,7 @@ fn count_triangles(meshes: Res<bevy::render::render_asset::RenderAssets<bevy::re
 fn ablate_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>, mut shown: Local<Ablate>) {
     let want = Ablate::ALL[ABLATE.load(Ordering::Relaxed) as usize % Ablate::ALL.len()];
     if want != *shown {
-        let _ = shaders.insert(&crate::render::effects::GLOBE_SHADER, crate::render::effects::globe_shader(want));
+        crate::render::effects::register_globe_shaders(&mut shaders, want);
         eprintln!("bench: ground shader rebuilt with {want:?}");
         *shown = want;
     }

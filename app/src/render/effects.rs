@@ -14,6 +14,9 @@ use crate::render::globe::Globe;
 /// processing in Bevy 0.20, so the noise source is prepended here and the
 /// result registered under a fixed handle. (Built in: edit, then rebuild.)
 pub const GLOBE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("5b0c4f4e-6c3e-4a8e-9a57-2f1e0d6c9b11");
+/// The same fragment shader for CDLOD tiles, which also decide the coast
+/// per pixel from the cell lookup (`coast_tiles.wgsl`).
+pub const GLOBE_TILE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8a1f3c52-7d4e-4b19-a6c0-3e5f2d9b8c71");
 /// The globe's vertex shader (WESL, so it can import Bevy's mesh and view
 /// functions).
 pub const GLOBE_VERTEX_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("2e7d4b61-93a0-4c55-8f1d-6b0a9e3c7f42");
@@ -25,22 +28,32 @@ const NOISE_WGSL: &str = include_str!("../../assets/shaders/noise.wgsl");
 const AIR_WGSL: &str = include_str!("../../assets/shaders/air.wgsl");
 /// The shared lighting model (docs/deprecated/globe-surface-texture.md §4).
 pub(crate) const BRDF_WGSL: &str = include_str!("../../assets/shaders/brdf.wgsl");
+/// The coast surface, shared by the vertex and fragment shaders.
+const COAST_WGSL: &str = include_str!("../../assets/shaders/coast.wgsl");
+/// The per-pixel coast's cell lookup (tiles' fragment shader only).
+const COAST_TILES_WGSL: &str = include_str!("../../assets/shaders/coast_tiles.wgsl");
+/// What the legacy globe's fragment shader has instead (no cell lookup).
+const COAST_LEGACY_WGSL: &str = "const PIXEL_COAST: bool = false;\nfn pixel_cells(up: vec3<f32>) -> vec2<f32> {\n    return vec2<f32>(0.5, 0.0);\n}\n";
 
 /// globe.wgsl with the shared sources it uses prepended, as registered.
 /// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
 /// outside the bench, where the branches they guard fold away).
-fn globe_wgsl(ablate: crate::dev::bench::Ablate) -> String {
+/// `tiles`: the CDLOD tiles' variant, with the per-pixel coast.
+fn globe_wgsl(ablate: crate::dev::bench::Ablate, tiles: bool) -> String {
     // Sky table layout and air constants (`skylut.rs`) must precede `air.wgsl`;
     // shared structs/bindings/mineral/wave/rim constants come from `shader_defs.rs`
     // and noise tables from `sim::detail`.
     format!(
-        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}",
         sim::detail::wgsl_consts(),
         crate::render::skylut::wgsl_consts(),
         crate::render::noisetex::life_wgsl_consts(),
         crate::render::shore::wgsl_consts(),
+        crate::render::tiles::wgsl_consts(),
+        crate::render::shader_defs::cell_words_wgsl(),
         crate::render::shader_defs::globe_fragment_header(),
         ablate.wgsl_consts(),
+        if tiles { COAST_TILES_WGSL } else { COAST_LEGACY_WGSL },
         include_str!("../../assets/shaders/globe.wgsl"),
     )
 }
@@ -51,7 +64,7 @@ fn globe_vertex_wesl() -> String {
     let src = include_str!("../../assets/shaders/globe_vertex.wesl");
     assert!(src.contains("// @globe-vertex-header"), "globe_vertex.wesl lost its header marker");
     let header = format!(
-        "{}\n{NOISE_WGSL}\n{}",
+        "{}\n{NOISE_WGSL}\n{}\n{COAST_WGSL}",
         sim::detail::wgsl_consts(),
         crate::render::shader_defs::globe_vertex_header(),
     );
@@ -60,8 +73,14 @@ fn globe_vertex_wesl() -> String {
 
 /// The globe's fragment shader (globe, near field and patch overlay), with
 /// the bench's switches as given; `bench.rs` re-registers it per view.
-pub(crate) fn globe_shader(ablate: crate::dev::bench::Ablate) -> bevy::shader::Shader {
-    bevy::shader::Shader::from_wgsl(globe_wgsl(ablate), "shaders/globe.wgsl")
+pub(crate) fn globe_shader(ablate: crate::dev::bench::Ablate, tiles: bool) -> bevy::shader::Shader {
+    bevy::shader::Shader::from_wgsl(globe_wgsl(ablate, tiles), if tiles { "shaders/globe_tiles.wgsl" } else { "shaders/globe.wgsl" })
+}
+
+/// Register both fragment shader variants with the bench's switches.
+pub(crate) fn register_globe_shaders(shaders: &mut Assets<bevy::shader::Shader>, ablate: crate::dev::bench::Ablate) {
+    let _ = shaders.insert(&GLOBE_SHADER, globe_shader(ablate, false));
+    let _ = shaders.insert(&GLOBE_TILE_SHADER, globe_shader(ablate, true));
 }
 
 /// atmosphere.wgsl with sky/air constants (`skylut.rs`) and `air.wgsl` prepended, as registered.
@@ -74,7 +93,7 @@ fn atmosphere_wgsl() -> String {
 }
 
 pub fn register_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
-    let _ = shaders.insert(&GLOBE_SHADER, globe_shader(crate::dev::bench::Ablate::Nothing));
+    register_globe_shaders(&mut shaders, crate::dev::bench::Ablate::Nothing);
     let _ = shaders.insert(
         &GLOBE_VERTEX_SHADER,
         bevy::shader::Shader::from_wesl(globe_vertex_wesl(), "shaders/globe_vertex.wesl"),
@@ -254,7 +273,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         // Every bench ablation too (bench.rs), so a bench run can't meet a
         // shader that fails to build.
         for a in crate::dev::bench::Ablate::ALL {
-            validate(&format!("globe.wgsl ({a:?})"), &super::globe_wgsl(a));
+            validate(&format!("globe.wgsl ({a:?})"), &super::globe_wgsl(a, false));
+            validate(&format!("globe.wgsl tiles ({a:?})"), &super::globe_wgsl(a, true));
         }
     }
 
@@ -311,7 +331,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     fn globe_uniform_matches_wgsl_layout() {
         use bevy::render::render_resource::encase::UniformBuffer;
 
-        let module = validate("globe.wgsl", &super::globe_wgsl(crate::dev::bench::Ablate::Nothing));
+        let module = validate("globe.wgsl", &super::globe_wgsl(crate::dev::bench::Ablate::Nothing, true));
         let (members, span) = module
             .types
             .iter()
@@ -396,7 +416,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     /// in the assembled shaders, with no hand-synced copies left in `.wgsl`.
     #[test]
     fn globe_has_the_detail_constants_once() {
-        let src = super::globe_wgsl(crate::dev::bench::Ablate::Nothing);
+        let src = super::globe_wgsl(crate::dev::bench::Ablate::Nothing, true);
         let generated = sim::detail::wgsl_consts();
         let names: Vec<&str> = generated
             .lines()
@@ -508,7 +528,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             .map(|l| l.split(':').next().unwrap())
             .collect();
         assert!(names.len() >= 10, "{names:?}");
-        for (label, src) in [("globe.wgsl", super::globe_wgsl(crate::dev::bench::Ablate::Nothing)), ("atmosphere.wgsl", super::atmosphere_wgsl())] {
+        for (label, src) in [("globe.wgsl", super::globe_wgsl(crate::dev::bench::Ablate::Nothing, true)), ("atmosphere.wgsl", super::atmosphere_wgsl())] {
             for name in &names {
                 assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{label}: {name}");
             }
@@ -663,7 +683,8 @@ pub struct GlobeUniform {
     /// the map scroll endlessly; see `mapview.rs`).
     pub relief: Vec4,
     /// x cells per keyframe slot; y the overhead slope contrast
-    /// (`relief.toml`), as f32 bits.
+    /// (`relief.toml`), as f32 bits; z 1 when CDLOD tiles decide the coast
+    /// per pixel ([`PixelCoast`]).
     pub cells: UVec4,
     /// Player effects (see `interact.rs`): xyz direction (Bevy), w seconds
     /// since it landed (negative while the bolide falls; far negative =
@@ -692,6 +713,17 @@ pub struct GlobeUniform {
 }
 
 pub use crate::render::shader_defs::IMPACT_SLOTS;
+
+/// Whether CDLOD tiles decide land and sea per pixel (`coast_tiles.wgsl`);
+/// off draws the vertex coast, for comparison (`PLANETSIM_DEMO=coastab`).
+#[derive(Resource, Clone, Copy, Debug)]
+pub(crate) struct PixelCoast(pub(crate) bool);
+
+impl Default for PixelCoast {
+    fn default() -> Self {
+        PixelCoast(true)
+    }
+}
 
 /// The planet surface: simulation colours plus per-pixel fractal detail.
 /// Vertices come from per-cell keyframe data in `cells` (see
@@ -799,6 +831,7 @@ pub fn update_globe_material(
     map: Res<crate::input::mapview::MapView>,
     orbit: Res<crate::input::camera::Orbit>,
     relief: Res<crate::Exaggeration>,
+    pixel_coast: Res<PixelCoast>,
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
     let ambient = if day.on { 0.025 } else { crate::input::camera::lit_ambient(&orbit) };
@@ -822,7 +855,7 @@ pub fn update_globe_material(
             let b = &g.blend;
             m.data.slots = UVec4::from_array(b.slots);
             m.data.weights = Vec4::from_array(b.weights);
-            m.data.cells = UVec4::new(b.n_cells, relief.overhead_contrast.to_bits(), 0, 0);
+            m.data.cells = UVec4::new(b.n_cells, relief.overhead_contrast.to_bits(), pixel_coast.0 as u32, 0);
             // w is the map copy's offset, fixed per material (see main.rs).
             m.data.relief = Vec4::new(g.shown_exaggeration / g.radius_m, map.t, map.relief_t, m.data.relief.w);
         }
