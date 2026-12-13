@@ -42,7 +42,7 @@ fn main() {
     println!("-- inputs (land) --");
     quantiles("height m", of(&|i| world.elevation()[i] - sea));
     quantiles("uplift m/yr", of(&|i| world.uplift()[i]));
-    quantiles("tectonic_m", of(&|i| world.plates.tectonic_m[i]));
+    quantiles("tectonic_m", of(&|i| world.crust.tectonic_m[i]));
     quantiles("surf_load m", of(&|i| world.surface_load()[i]));
     quantiles("precip m/yr", of(&|i| world.climate.precip_m_yr[i]));
     quantiles("temp C", of(&|i| world.climate.temperature_c[i]));

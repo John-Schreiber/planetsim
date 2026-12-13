@@ -296,7 +296,7 @@ pub fn volcanic_glow(world: &World) -> Vec<f32> {
     let sea = world.params.sea_level_m;
     let tp = &world.params.tectonics;
     let r = world.params.radius_m;
-    let t = &world.plates;
+    let t = &world.crust;
     // A fixed per-cell hash, so volcano chains are stable from frame to frame.
     let hash = |i: usize, k: u32| ((i as u32).wrapping_mul(2_654_435_761).wrapping_add(k.wrapping_mul(40_503)) >> 8) as f32 / (1u32 << 24) as f32;
     let mut g: Vec<f32> = (0..n)
@@ -317,7 +317,7 @@ pub fn volcanic_glow(world: &World) -> Vec<f32> {
             }
         }
     };
-    for pl in &t.plumes {
+    for pl in &world.plates.plumes {
         let head = pl.age_myr < tp.plume_head_myr;
         let (radius, s) = if head {
             (tp.plume_head_radius_km, 1.0)

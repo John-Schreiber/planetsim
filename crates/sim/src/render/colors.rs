@@ -241,7 +241,7 @@ pub(super) fn layer_color_and_shade(
             if land { (on_land[r], land_shade) } else { (at_sea[r], 1.0) }
         }
         Layer::Plates => {
-            let t = &world.plates;
+            let t = &world.crust;
             let c = s.cell;
             match t.boundary[c] {
                 Boundary::Spreading => (pal().boundary.spreading, 1.0),

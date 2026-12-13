@@ -183,7 +183,7 @@ pub fn current_cell(world: &World, plate: u16, rest: u32) -> Option<usize> {
     }
     let now = world.plates.to_now(plate as usize, world.space.sample_pos(rest as usize));
     let c = world.space.locate(now);
-    (world.plates.plate[c] == plate).then_some(c)
+    (world.crust.plate[c] == plate).then_some(c)
 }
 
 /// The faults owned by plate `plate`'s rest-frame cell `rest` (B1): a pure
@@ -339,7 +339,7 @@ impl FaultSet {
         // Plates present: any cell within the region (plus a cell).
         let plates = {
             let reach = radius_m / r + cell;
-            let mut ps: Vec<u16> = space.disc(center, reach).into_iter().map(|c| world.plates.plate[c]).collect();
+            let mut ps: Vec<u16> = space.disc(center, reach).into_iter().map(|c| world.crust.plate[c]).collect();
             ps.sort_unstable();
             ps.dedup();
             ps
@@ -378,7 +378,7 @@ impl FaultSet {
     /// there now.
     pub fn sample(&self, world: &World, d: V3) -> FaultSample {
         let d = normalize(d);
-        let k = world.plates.plate[world.space.locate(d) as usize];
+        let k = world.crust.plate[world.space.locate(d) as usize];
         let p = world.plates.to_rest(k as usize, d);
         let mut s = FaultSample::default();
         for f in self.of_plate(k) {

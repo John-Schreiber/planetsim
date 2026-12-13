@@ -185,6 +185,9 @@ pub struct TectonicParams {
     /// areas, close together, merge into one (fewer, node-sized particles;
     /// crust volume conserved). 0 = never.
     pub merge_area: f64,
+    /// Cube level of the crust grid the plates run on (`crate::crust`;
+    /// 6·4^L nodes). 0 = the world's start leaf level, fixed at creation.
+    pub crust_level: u32,
     /// Nodes away from plate boundaries are gathered every this many ticks
     /// (staggered by node); nodes near a boundary every tick.
     pub gather_every: u32,
@@ -329,6 +332,7 @@ impl Default for TectonicParams {
             orogen_width_km: 300.0,
             bin_radius: 1.5,
             cover_min: 0.5,
+            crust_level: 0,
             gather_every: 1,
             hidden_fold_myr: 1.0,
             merge_area: 0.6,

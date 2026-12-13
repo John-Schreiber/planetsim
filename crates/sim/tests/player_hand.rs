@@ -26,7 +26,7 @@ fn uplift_and_subsidence_persist() {
     // Lowering needs crust to thin: try it on a continent (thin ocean crust
     // runs out first). The brush spans several cells: the plate step lifts
     // a lone sunken cell to its neighbours.
-    let land = (0..w.space.len()).find(|&i| w.plates.continental[i] && w.space.sample_pos(i)[2] < 0.0).expect("a continent");
+    let land = (0..w.space.len()).find(|&i| w.crust.continental[i] && w.space.sample_pos(i)[2] < 0.0).expect("a continent");
     let (c2, before2) = at(&w, w.space.sample_pos(land));
     w.reshape(w.space.sample_pos(land), 2000e3, -2000.0);
     for _ in 0..12 {

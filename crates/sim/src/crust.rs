@@ -1,0 +1,248 @@
+//! The plates' own crust grid, and the crust per leaf (0d plan §3.1, step D1).
+//!
+//! Tectonics runs on a fixed uniform [`Space`] of its own at
+//! `interior.crust_level` (default: the world's start leaf level, stored at
+//! creation), so refining the leaves can't change where plates go. The
+//! rest of the sim reads [`Crust`], the same arrays per leaf. A
+//! [`Transfer`] links the two every tick:
+//!
+//! - **leaves to grid:** the area-weighted mean of what the surface changed
+//!   since the last tick (crustal thickness, surface load), added to the
+//!   grid's values; the scatter then carries it onto the particles;
+//! - **grid to leaves:** plate ids, crust type, boundary kind, crust age
+//!   and convergence copy from the node holding the leaf's sample; tectonic
+//!   thickness and dynamic topography are prolonged; the amounts the world
+//!   also changes (thickness, surface load, elevation) take the grid's
+//!   change as an increment, so a leaf keeps its own sub-grid relief.
+//!
+//! With leaves at the crust level the transfer is the identity: tectonics
+//! then works on the leaf fields directly and the leaf arrays are copies,
+//! so a uniform world gives the same numbers as before the split.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use sim_space::{Space, Transfer};
+
+use crate::fields::H;
+use crate::tectonics::{Boundary, Tectonics};
+use crate::world::World;
+
+/// The crust per leaf, as the plates left it after the last tick (and as
+/// the surface changed it since). Readers outside `tectonics` use these,
+/// never the grid's arrays in [`Tectonics`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Crust {
+    pub plate: Vec<u16>,
+    pub continental: Vec<bool>,
+    /// Crust age, Myr (meaningful for oceanic crust).
+    pub age_myr: Vec<f64>,
+    pub boundary: Vec<Boundary>,
+    /// Convergence speed at the boundary, m/yr.
+    pub convergence_m_yr: Vec<f64>,
+    /// Crustal thickness, m. Surface processes change it; the next tick
+    /// carries the change to the grid and the particles.
+    pub thickness_m: Vec<f64>,
+    /// Crustal thickness from tectonic processes alone, m.
+    pub tectonic_m: Vec<f64>,
+    /// Dynamic topography (plume swell) applied, m.
+    pub dynamic_topo: Vec<f64>,
+}
+
+impl Crust {
+    /// Take the grid's arrays as they are (the identity transfer), reusing
+    /// the allocations.
+    fn copy_from(&mut self, t: &Tectonics) {
+        self.plate.clone_from(&t.plate);
+        self.continental.clone_from(&t.continental);
+        self.age_myr.clone_from(&t.age_myr);
+        self.boundary.clone_from(&t.boundary);
+        self.convergence_m_yr.clone_from(&t.convergence_m_yr);
+        self.thickness_m.clone_from(&t.thickness_m);
+        self.tectonic_m.clone_from(&t.tectonic_m);
+        self.dynamic_topo.clone_from(&t.dynamic_topo);
+    }
+
+    /// Fraction of the surface covered by continental crust.
+    pub fn continental_fraction(&self, space: &Space) -> f64 {
+        let total: f64 = space.areas().iter().sum();
+        (0..space.len()).filter(|&i| self.continental[i]).map(|i| space.area(i)).sum::<f64>() / total
+    }
+}
+
+/// The crust grid: its space, the transfer to the leaves, and what the
+/// grid keeps of the leaf fields when the two differ.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CrustGrid {
+    /// Uniform at the crust level; saved as its level.
+    pub space: Space,
+    /// Rebuilt after a load (a function of the two trees).
+    #[serde(skip)]
+    transfer: Option<Arc<Transfer>>,
+    /// Surface load and uplift on the grid, m and m/yr (empty when the
+    /// transfer is the identity: tectonics then uses the leaf fields).
+    load_m: Vec<f64>,
+    uplift_m_yr: Vec<f64>,
+    /// Leaf thickness and surface load as the last tick left them: what the
+    /// surface changed since is the difference (empty for the identity).
+    synced_thickness: Vec<f64>,
+    synced_load: Vec<f64>,
+}
+
+impl CrustGrid {
+    /// The crust grid for `leaves` at `level` (0: the leaves' coarsest
+    /// level, the start level of a new world). With leaves uniform at that
+    /// level the grid is the leaf space itself.
+    pub fn new(leaves: &Space, level: u32) -> CrustGrid {
+        let floor = leaves.keys().iter().map(|k| k.level()).min().unwrap_or(0);
+        let level = if level == 0 { floor } else { level as u8 };
+        let uniform = leaves.len() == 6usize << (2 * level as usize) && leaves.keys().iter().all(|k| k.level() == level);
+        let space = if uniform { leaves.clone() } else { Space::uniform(level, leaves.seed(), leaves.config()) };
+        let transfer = Arc::new(Transfer::new(leaves, &space));
+        CrustGrid {
+            space,
+            transfer: Some(transfer),
+            load_m: Vec::new(),
+            uplift_m_yr: Vec::new(),
+            synced_thickness: Vec::new(),
+            synced_load: Vec::new(),
+        }
+    }
+
+    /// The transfer to `leaves`, built if missing (after a load).
+    pub fn transfer(&mut self, leaves: &Space) -> Arc<Transfer> {
+        if self.transfer.as_ref().is_none_or(|t| t.leaves() != leaves.len()) {
+            self.transfer = Some(Arc::new(Transfer::new(leaves, &self.space)));
+        }
+        self.transfer.clone().expect("built above")
+    }
+
+    /// The cube level of the grid.
+    pub fn level(&self) -> u32 {
+        self.space.key(0).level() as u32
+    }
+}
+
+impl World {
+    /// Starting crust on the grid: elevation restricted to it (and plate
+    /// fields picked or restricted), then the leaf arrays from the grid.
+    pub(crate) fn crust_from_grid_init(&mut self) {
+        let tr = self.crust_grid.transfer(&self.space);
+        if tr.is_identity() {
+            self.crust.copy_from(&self.plates);
+            return;
+        }
+        let g = &mut self.crust_grid;
+        g.load_m = tr.restrict(self.fields.values(H.surface_load));
+        g.uplift_m_yr = tr.restrict(self.fields.values(H.uplift));
+        self.crust = leaves_of(&self.plates, &tr);
+        // Each leaf floats where it starts: its own thickness for its
+        // elevation, with the mean over each node moved to the grid's, so
+        // the leaves hold the grid's crust and their own relief.
+        let tp = &self.params.tectonics;
+        let sea = self.params.sea_level_m;
+        let elev = self.fields.values(H.elevation);
+        let own: Vec<f64> = (0..self.space.len())
+            .map(|i| {
+                if self.crust.continental[i] { tp.thickness_for(elev[i], true, sea) } else { self.crust.thickness_m[i] }
+            })
+            .collect();
+        let anomaly = tr.anomaly(&own, &tr.restrict(&own));
+        for (t, a) in self.crust.thickness_m.iter_mut().zip(&anomaly) {
+            *t = (*t + a).max(0.0);
+        }
+        let g = &mut self.crust_grid;
+        g.synced_thickness = self.crust.thickness_m.clone();
+        g.synced_load = self.fields.values(H.surface_load).to_vec();
+    }
+
+    /// One tick of the plates on the crust grid, with the surface's changes
+    /// carried to it first and the plates' changes back to the leaves after.
+    pub(crate) fn tick_plates(&mut self, dt: f64) {
+        let tr = self.crust_grid.transfer(&self.space);
+        let (tp, sea, r) = (&self.params.tectonics, self.params.sea_level_m, self.params.radius_m);
+        if tr.is_identity() {
+            self.plates.thickness_m.copy_from_slice(&self.crust.thickness_m);
+            let (elev, load, uplift) = self.fields.values_mut3(H.elevation, H.surface_load, H.uplift);
+            self.plates.tick(&self.crust_grid.space, tp, sea, r, dt, elev, load, uplift);
+            self.crust.copy_from(&self.plates);
+            return;
+        }
+        // Leaves to grid: what the surface changed since the last tick.
+        let g = &mut self.crust_grid;
+        let d_th: Vec<f64> = self.crust.thickness_m.iter().zip(&g.synced_thickness).map(|(a, b)| a - b).collect();
+        let load = self.fields.values(H.surface_load);
+        let d_load: Vec<f64> = load.iter().zip(&g.synced_load).map(|(a, b)| a - b).collect();
+        for (t, d) in self.plates.thickness_m.iter_mut().zip(tr.restrict(&d_th)) {
+            *t = (*t + d).max(0.0);
+        }
+        for (l, d) in g.load_m.iter_mut().zip(tr.restrict(&d_load)) {
+            *l += d;
+        }
+        let (th0, load0) = (self.plates.thickness_m.clone(), g.load_m.clone());
+        let mut elev_inc = vec![0.0; tr.nodes()];
+        self.plates.tick(&g.space, tp, sea, r, dt, &mut elev_inc, &mut g.load_m, &mut g.uplift_m_yr);
+        // Grid to leaves.
+        let d_th: Vec<f64> = self.plates.thickness_m.iter().zip(&th0).map(|(a, b)| a - b).collect();
+        let d_load: Vec<f64> = g.load_m.iter().zip(&load0).map(|(a, b)| a - b).collect();
+        let (d_th, d_load, d_elev, uplift) = (tr.prolong(&d_th), tr.prolong(&d_load), tr.prolong(&elev_inc), tr.prolong(&g.uplift_m_yr));
+        let thickness = std::mem::take(&mut self.crust.thickness_m);
+        self.crust = leaves_of(&self.plates, &tr);
+        self.crust.thickness_m = thickness;
+        for (t, d) in self.crust.thickness_m.iter_mut().zip(&d_th) {
+            *t = (*t + d).max(0.0);
+        }
+        let (elev, load, up) = self.fields.values_mut3(H.elevation, H.surface_load, H.uplift);
+        for (h, d) in elev.iter_mut().zip(&d_elev) {
+            *h += d;
+        }
+        for (l, d) in load.iter_mut().zip(&d_load) {
+            *l += d;
+        }
+        up.copy_from_slice(&uplift);
+        let g = &mut self.crust_grid;
+        g.synced_thickness.clone_from(&self.crust.thickness_m);
+        g.synced_load.copy_from_slice(self.fields.values(H.surface_load));
+    }
+
+    /// The plate step (`Tectonics::dynamics_pass`) on the crust grid; the
+    /// plume swell's change of elevation goes to the leaves.
+    pub(crate) fn plate_dynamics(&mut self, dt: f64) {
+        let tr = self.crust_grid.transfer(&self.space);
+        let (tp, r) = (&self.params.tectonics, self.params.radius_m);
+        if tr.is_identity() {
+            self.plates.dynamics_pass(&self.crust_grid.space, tp, r, dt, self.fields.values_mut(H.elevation));
+            self.crust.plate.clone_from(&self.plates.plate);
+            self.crust.dynamic_topo.clone_from(&self.plates.dynamic_topo);
+            return;
+        }
+        let mut elev_inc = vec![0.0; tr.nodes()];
+        self.plates.dynamics_pass(&self.crust_grid.space, tp, r, dt, &mut elev_inc);
+        for (h, d) in self.fields.values_mut(H.elevation).iter_mut().zip(tr.prolong(&elev_inc)) {
+            *h += d;
+        }
+        self.crust.plate = tr.inject(&self.plates.plate);
+        self.crust.dynamic_topo = tr.prolong(&self.plates.dynamic_topo);
+    }
+
+    /// The leaf holding crust-grid node `n`'s sample (for the change list).
+    pub(crate) fn leaf_of_node(&mut self, n: usize) -> usize {
+        self.crust_grid.transfer(&self.space).leaf_of(n)
+    }
+}
+
+/// The leaf arrays from the grid's: classes from the node holding each
+/// leaf's sample, smooth quantities prolonged; `thickness_m` prolonged too
+/// (callers that keep leaf relief replace it).
+fn leaves_of(t: &Tectonics, tr: &Transfer) -> Crust {
+    Crust {
+        plate: tr.inject(&t.plate),
+        continental: tr.inject(&t.continental),
+        age_myr: tr.inject(&t.age_myr),
+        boundary: tr.inject(&t.boundary),
+        convergence_m_yr: tr.inject(&t.convergence_m_yr),
+        thickness_m: tr.prolong(&t.thickness_m),
+        tectonic_m: tr.prolong(&t.tectonic_m),
+        dynamic_topo: tr.prolong(&t.dynamic_topo),
+    }
+}

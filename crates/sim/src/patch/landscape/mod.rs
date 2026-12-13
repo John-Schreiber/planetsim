@@ -229,9 +229,9 @@ impl PatchTimings {
 pub fn setting_at(world: &crate::world::World, c: usize) -> super::geology::Setting {
     use super::geology::Setting;
     use crate::tectonics::Boundary;
-    let t = &world.plates;
+    let t = &world.crust;
     let p = world.space.sample_pos(c);
-    let near_plume = t.plumes.iter().any(|pl| crate::geom::dot(pl.pos, p) > (600e3 / world.params.radius_m).cos_d());
+    let near_plume = world.plates.plumes.iter().any(|pl| crate::geom::dot(pl.pos, p) > (600e3 / world.params.radius_m).cos_d());
     if !t.continental[c] || near_plume {
         return Setting::Volcanic;
     }

@@ -33,7 +33,7 @@ macro_rules! environment {
             sea_fertility: &$w.fields.values($crate::fields::H.sea_fertility),
             vent: $vent,
             plumes: $plumes,
-            plate: &$w.plates.plate,
+            plate: &$w.crust.plate,
             plate_omega: $omega,
             ice_cover: $ice,
             o2_bar: $w.params.climate.o2_bar.get(),
@@ -325,7 +325,13 @@ pub struct World {
     pub climate: ClimateFields,
     /// The climate itself, on its own (coarser) space.
     pub climate_grid: ClimateGrid,
+    /// The plates, on their own crust grid (`crate::crust`).
     pub plates: Tectonics,
+    /// The crust grid: its space and the transfer to the leaves.
+    pub crust_grid: crate::crust::CrustGrid,
+    /// The crust per leaf, as the plates left it (what everything outside
+    /// `tectonics` reads).
+    pub crust: crate::crust::Crust,
     /// The cryosphere's derived output and totals (the ice itself is the
     /// stored field `core:ice`).
     pub cryosphere: crate::cryosphere::Cryosphere,
@@ -471,7 +477,7 @@ impl World {
     /// Hydrothermal activity per cell: spreading ridges and arcs.
     pub(super) fn vent_field(&self) -> Vec<f64> {
         use crate::tectonics::Boundary;
-        self.plates
+        self.crust
             .boundary
             .iter()
             .map(|b| match b {
@@ -806,31 +812,26 @@ impl World {
         if opts.tectonics && self.params.tectonics.plate_count > 0 {
             // Plates move every tick; forces, rifts, plumes and the deep
             // water cycle run on the plate clock.
-            let plate_before = self.plates.plate.clone();
-            let (elev, load, uplift) = self.fields.values_mut3(H.elevation, H.surface_load, H.uplift);
-            self.plates.tick(
-                &self.space,
-                &self.params.tectonics,
-                self.params.sea_level_m,
-                self.params.radius_m,
-                dt,
-                elev,
-                load,
-                uplift,
-            );
+            // On the crust grid (`crate::crust`): the surface's changes go to
+            // the grid first, the plates' come back to the leaves after.
+            let plate_before = self.crust.plate.clone();
+            self.tick_plates(dt);
             use crate::changes::{Change, Ease};
-            for &(born, leaf, plate) in &self.plates.crust_events {
+            let events = std::mem::take(&mut self.plates.crust_events);
+            for &(born, node, plate) in &events {
                 let class = if born { Ease::CrustInsert } else { Ease::CrustRemove };
-                self.changes.push(Change { t_yr: t_end, class, at: leaf, what: plate as u32 });
+                let at = self.leaf_of_node(node as usize) as u32;
+                self.changes.push(Change { t_yr: t_end, class, at, what: plate as u32 });
             }
-            for (i, (&a, &b)) in plate_before.iter().zip(&self.plates.plate).enumerate() {
+            self.plates.crust_events = events;
+            for (i, (&a, &b)) in plate_before.iter().zip(&self.crust.plate).enumerate() {
                 if a != b {
                     self.changes.push(Change { t_yr: t_end, class: Ease::PlateRelabel, at: i as u32, what: b as u32 });
                 }
             }
             if !self.schedule.due(procs.tectonics, tick, &self.space).is_empty() {
                 let tdt = self.schedule.cadence(procs.tectonics) as f64 * dt;
-                self.plates.dynamics_pass(&self.space, &self.params.tectonics, self.params.radius_m, tdt, self.fields.values_mut(H.elevation));
+                self.plate_dynamics(tdt);
                 self.water_cycle(tdt);
             }
         }
@@ -1142,14 +1143,14 @@ impl World {
         h.fs(w.erodibility());
         h.fs(w.soil_fertility());
         h.fs(w.sea_fertility());
-        let t = &w.plates;
+        let t = &w.crust;
         t.plate.iter().for_each(|&k| h.u64(k as u64));
         t.continental.iter().for_each(|&c| h.u64(c as u64));
         h.fs(&t.age_myr);
         h.fs(&t.thickness_m);
         h.fs(&t.dynamic_topo);
-        h.u64(t.plates.len() as u64);
-        h.u64(t.plumes.len() as u64);
+        h.u64(w.plates.plates.len() as u64);
+        h.u64(w.plates.plumes.len() as u64);
         h.fs(&w.climate.temperature_c);
         h.fs(&w.climate.precip_m_yr);
         h.fs(&w.climate.runoff_m_yr);

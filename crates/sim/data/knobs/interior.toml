@@ -542,6 +542,16 @@ category = "Interior"
 doc = "In plate interiors, two nearby crust particles each smaller than this many node areas merge into one (crust volume conserved), so ridge patches grow into about one particle per node. 0 = never."
 
 [[knob]]
+key = "interior.crust_level"
+field = "tectonics.crust_level"
+units = ""
+min = 0.0
+max = 10.0
+default = 0.0
+category = "Interior"
+doc = "Cube level of the crust grid the plates run on (6·4^L nodes; 7 = 98,304, ~72 km). 0 = the world's start leaf level. Refined leaves don't change it, so they can't change where plates go. At creation."
+
+[[knob]]
 key = "interior.gather_every"
 field = "tectonics.gather_every"
 units = ""

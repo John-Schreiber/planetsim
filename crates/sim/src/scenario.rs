@@ -511,7 +511,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, description: &st
     };
     write("elevation.tif", &rel)?;
     write("uplift.tif", world.uplift())?;
-    let t = &world.plates;
+    let t = &world.crust;
     // Only plates that own cells, renumbered densely in id order.
     let mut used: Vec<u16> = t.plate.clone();
     used.sort_unstable();
@@ -522,7 +522,7 @@ pub fn export(world: &World, dir: impl AsRef<Path>, name: &str, description: &st
     write("continental.tif", &t.continental.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect::<Vec<_>>())?;
     write("thickness.tif", &t.thickness_m)?;
     let plates =
-        used.iter().enumerate().map(|(i, &k)| (i.to_string(), PlatePole::from_omega(t.plates[k as usize].omega, ""))).collect();
+        used.iter().enumerate().map(|(i, &k)| (i.to_string(), PlatePole::from_omega(world.plates.plates[k as usize].omega, ""))).collect();
 
     let defaults = Params::default();
     let knobs = all_knobs()
@@ -636,7 +636,7 @@ mod tests {
         close(w.uplift(), &f.uplift, "uplift");
 
         // Plates come back renumbered densely, with the same poles and crust.
-        let t = &w.plates;
+        let t = &w.crust;
         let mut used = t.plate.clone();
         used.sort_unstable();
         used.dedup();
@@ -645,7 +645,7 @@ mod tests {
             assert_eq!(used[d as usize], k, "plate at cell {i}");
         }
         for (d, &k) in used.iter().enumerate() {
-            let (a, b) = (t.plates[k as usize].omega, omega[d]);
+            let (a, b) = (w.plates.plates[k as usize].omega, omega[d]);
             let tol = 1e-12 * crate::geom::length(a).max(1e-30);
             assert!((0..3).all(|c| (a[c] - b[c]).abs() <= tol), "Euler vector of plate {k}: {a:?} vs {b:?}");
         }
@@ -656,7 +656,7 @@ mod tests {
         // And the loaded fields build a planet with those plates.
         let built = World::assemble(space, f, s.manifest.seed, p);
         assert_eq!(built.plates.plates.len(), used.len());
-        assert!(built.plates.plate.iter().zip(&ids).all(|(a, b)| a == b));
+        assert!(built.crust.plate.iter().zip(&ids).all(|(a, b)| a == b));
         let (a, b) = (w.stats().land_fraction, built.stats().land_fraction);
         assert!((a - b).abs() < 0.05, "land fraction {a:.3} vs {b:.3}");
     }
@@ -698,10 +698,10 @@ mod tests {
         let mut params = Params::default();
         params.evolution.biosphere = "lifeless".into();
         let mut w = World::new(5, 5, params);
-        let plates = w.plates.plate.clone();
+        let plates = w.crust.plate.clone();
         let before = w.params.clone();
         let r = relax(&mut w, &RelaxSpec { steps: 5, step_relaxation_times: 1.0 });
-        assert_eq!(w.plates.plate, plates);
+        assert_eq!(w.crust.plate, plates);
         assert_eq!(w.params.step_yr, before.step_yr);
         assert_eq!(w.params.k_fluvial, before.k_fluvial);
         assert_eq!(w.params.threshold_slope, before.threshold_slope);

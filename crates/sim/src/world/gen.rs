@@ -129,7 +129,22 @@ impl World {
         let r2 = params.radius_m * params.radius_m;
         let area_m2: Vec<f64> = space.areas().iter().map(|a| a * r2).collect();
         let spacing_km = crate::grid::mean_spacing(&space) * params.radius_m / 1000.0;
-        let plates = Tectonics::from_fields(&space, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates);
+        // The plates on their own grid (`crate::crust`): the starting
+        // fields restricted to it (the identity on a uniform world).
+        let mut crust_grid = crate::crust::CrustGrid::new(&space, params.tectonics.crust_level);
+        let tr = crust_grid.transfer(&space);
+        let plates = if tr.is_identity() {
+            Tectonics::from_fields(&crust_grid.space, &elevation, sea, &params.tectonics, params.radius_m, seed as u64, plates)
+        } else {
+            let fields = PlateFields {
+                plates: plates.plates.map(|(ids, omega)| (tr.pick(&ids), omega)),
+                age_myr: plates.age_myr.map(|v| tr.restrict(&v)),
+                continental: plates.continental.map(|v| tr.pick(&v)),
+                thickness_m: plates.thickness_m.map(|v| tr.restrict(&v)),
+            };
+            let grid_elev = tr.restrict(&elevation);
+            Tectonics::from_fields(&crust_grid.space, &grid_elev, sea, &params.tectonics, params.radius_m, seed as u64, fields)
+        };
         let life = Evolution::new(&space, &params.evolution, seed as u64);
         let climate_grid = ClimateGrid::new(&space, params.climate_level as u8);
         let climate_region = super::climate_regions(&climate_grid, &life);
@@ -143,6 +158,8 @@ impl World {
             climate: ClimateFields::default(),
             climate_grid,
             plates,
+            crust_grid,
+            crust: Default::default(),
             cryosphere: crate::cryosphere::Cryosphere::default(),
             space,
             params,
@@ -177,6 +194,7 @@ impl World {
             ledger: crate::game::Ledger::default(),
             coast: crate::coast::Coast::default(),
         };
+        world.crust_from_grid_init();
         world.initial_ocean_volume_m3 = world.ocean_volume_at(world.params.sea_level_m);
         let spinup = world.params.climate.spinup_iterations;
         let all = 0..world.space.len();

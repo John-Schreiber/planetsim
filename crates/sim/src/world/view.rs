@@ -253,7 +253,7 @@ impl World {
         let per_land = |x: f64| if land_area > 0.0 { x / land_area } else { 0.0 };
         Stats {
             land_fraction: land_area / total,
-            continental_fraction: self.plates.continental_fraction(&self.space),
+            continental_fraction: self.crust.continental_fraction(&self.space),
             max_elevation_m: max_h,
             mean_land_elevation_m: per_land(sum_h),
             lake_fraction_of_land: per_land(lake_area),

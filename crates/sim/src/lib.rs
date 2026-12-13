@@ -10,6 +10,7 @@ pub mod bodies;
 pub mod changes;
 pub mod climate;
 pub mod coast;
+pub mod crust;
 pub mod cryosphere;
 pub mod detail;
 pub mod erosion;

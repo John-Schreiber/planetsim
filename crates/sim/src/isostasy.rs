@@ -17,7 +17,7 @@ impl World {
         let tp = &self.params.tectonics;
         let sea = self.params.sea_level_m;
         {
-            let (thick, cont) = (&mut self.plates.thickness_m, &self.plates.continental);
+            let (thick, cont) = (&mut self.crust.thickness_m, &self.crust.continental);
             let (elev, uplift) = self.fields.values_mut2(H.elevation, H.uplift);
             elev.par_iter_mut()
                 .zip(thick.par_iter_mut())
@@ -40,8 +40,8 @@ impl World {
             tp,
             sea,
             self.fields.values_mut(H.elevation),
-            &mut self.plates.thickness_m,
-            &self.plates.continental,
+            &mut self.crust.thickness_m,
+            &self.crust.continental,
             dt,
         );
         self.surface_change.copy_from_slice(self.fields.values(H.elevation));
@@ -60,7 +60,7 @@ impl World {
         {
             let forget = (-dt / (p.flexural_memory_myr * 1e6).max(1.0)).exp_d();
             let (load, elev) = self.fields.values_mut2(H.surface_load, H.elevation);
-            let thick = &mut self.plates.thickness_m;
+            let thick = &mut self.crust.thickness_m;
             thick.par_iter_mut().zip(load.par_iter_mut()).zip(&self.surface_change).enumerate().for_each(
                 |(i, ((t, s), &before))| {
                     let delta = elev[i] - before;
@@ -81,7 +81,7 @@ impl World {
         //   eroding a whole range rebounds the region.
         // - Plus thermal subsidence of ocean floor and plume swell.
         {
-            let t = &self.plates;
+            let t = &self.crust;
             let ice = self.fields.values(H.ice).to_vec();
             let (elev, load) = self.fields.values_mut2(H.elevation, H.surface_load);
             let n = self.space.len();
