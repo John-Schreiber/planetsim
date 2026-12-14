@@ -243,24 +243,44 @@ doc = "Moisture iterations at planet creation."
 
 
 [[knob]]
-key = "numerics.ice_substeps"
-field = "ice.max_substeps"
+key = "numerics.ice_iterations"
+field = "ice.iterations"
 units = "steps"
 min = 1.0
-max = 100000.0
-default = 200.0
+max = 200.0
+default = 16.0
 category = "Numerics"
-doc = "Most ice-flow substeps per cryosphere run. Each substep is at most half the flow's stability limit, so when this binds the ice integrates less time than the tick: it lags the climate (mass is kept)."
+doc = "Warm-started balance-flux iterations per cryosphere run (0e G1 steady-state ice solver)."
 
 [[knob]]
-key = "numerics.ice_max_growth"
-field = "ice.max_growth_m"
-units = "m"
-min = 1.0
-max = 100000.0
-default = 100.0
+key = "numerics.ice_relax"
+field = "ice.relax"
+units = ""
+min = 0.05
+max = 1.0
+default = 0.4
 category = "Numerics"
-doc = "Most ice the mass balance may add or melt in one flow substep."
+doc = "Under-relaxation factor per balance-flux iteration."
+
+[[knob]]
+key = "numerics.ice_slope_floor"
+field = "ice.slope_floor"
+units = ""
+min = 1e-6
+max = 0.1
+default = 5e-4
+category = "Numerics"
+doc = "Minimum surface slope (m/m) in the shallow-ice flux-to-thickness inversion."
+
+[[knob]]
+key = "numerics.ice_smooth_thicknesses"
+field = "ice.smooth_thicknesses"
+units = "×"
+min = 0.0
+max = 20.0
+default = 4.0
+category = "Numerics"
+doc = "Surface smoothing length scale in multiples of local ice thickness (Budd & Warner 1996)."
 
 [[knob]]
 key = "numerics.ice_spinup_runs"
