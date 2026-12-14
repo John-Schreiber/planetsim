@@ -248,7 +248,7 @@ field = "ice.iterations"
 units = "steps"
 min = 1.0
 max = 200.0
-default = 16.0
+default = 8.0
 category = "Numerics"
 doc = "Warm-started balance-flux iterations per cryosphere run (0e G1 steady-state ice solver)."
 
@@ -258,7 +258,7 @@ field = "ice.relax"
 units = ""
 min = 0.05
 max = 1.0
-default = 0.4
+default = 0.5
 category = "Numerics"
 doc = "Under-relaxation factor per balance-flux iteration."
 

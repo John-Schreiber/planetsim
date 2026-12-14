@@ -101,8 +101,8 @@ impl Default for IceParams {
             cover_m: 1.0,
             flow_factor: 1.0,
             response_yr: 30_000.0,
-            iterations: 16,
-            relax: 0.4,
+            iterations: 8,
+            relax: 0.5,
             slope_floor: 5e-4,
             smooth_thicknesses: 4.0,
             spinup_runs: 4,
@@ -685,10 +685,10 @@ fn solve_thickness_uphill(
     }
 
     let mut x = if h_hint > lo && h_hint < hi { h_hint } else { 0.5 * (lo + hi) };
-    for _ in 0..16 {
+    for _ in 0..8 {
         let (f, df) = eval(x);
         let err = f - q_out;
-        if err.abs() <= 1e-6 * q_out || (hi - lo) <= 1e-4 {
+        if err.abs() <= 1e-3 * q_out || (hi - lo) <= 1e-2 {
             return x;
         }
         if err < 0.0 {
@@ -765,10 +765,11 @@ fn balance_flux_solve(
     let mut visited = vec![false; n];
     let mut flood_heap: BinaryHeap<(std::cmp::Reverse<OrdF64>, usize)> = BinaryHeap::new();
     let mut s_flood = vec![0.0; n];
+    let mut need_flood = true;
 
     for _iter in 0..iters {
         // 1. Optional surface smoothing over `smooth_thicknesses` local ice thicknesses
-        //    on leaves that currently have ice (2 conservative Jacobi passes).
+        //    on leaves that currently have ice (1 conservative Jacobi pass per iter).
         if smooth_thicknesses > 0.0 {
             for &i in &touched {
                 s_smooth[i] = surf[i];
@@ -776,28 +777,26 @@ fn balance_flux_solve(
             for &i in &seed_leaves {
                 s_smooth[i] = surf[i];
             }
-            for _pass in 0..2 {
-                for &i in &touched {
-                    let hi = h[i];
-                    if hi <= 0.0 {
-                        s_tmp[i] = s_smooth[i];
-                        continue;
-                    }
-                    let lam = smooth_thicknesses * hi;
-                    let lam2 = lam * lam;
-                    let si = s_smooth[i];
-                    let mut delta = 0.0;
-                    for nb in space.neighbours(i) {
-                        let j = nb.leaf as usize;
-                        let d = nb.dist * r;
-                        let w = (lam2 / (d * d)).min(0.12);
-                        delta += w * (s_smooth[j] - si);
-                    }
-                    s_tmp[i] = si + delta;
+            for &i in &touched {
+                let hi = h[i];
+                if hi <= 0.0 {
+                    s_tmp[i] = s_smooth[i];
+                    continue;
                 }
-                for &i in &touched {
-                    s_smooth[i] = s_tmp[i];
+                let lam = smooth_thicknesses * hi;
+                let lam2 = lam * lam;
+                let si = s_smooth[i];
+                let mut delta = 0.0;
+                for nb in space.neighbours(i) {
+                    let j = nb.leaf as usize;
+                    let d = nb.dist * r;
+                    let w = (lam2 / (d * d)).min(0.12);
+                    delta += w * (s_smooth[j] - si);
                 }
+                s_tmp[i] = si + delta;
+            }
+            for &i in &touched {
+                s_smooth[i] = s_tmp[i];
             }
         } else {
             for &i in &touched {
@@ -806,80 +805,77 @@ fn balance_flux_solve(
         }
 
         // 1b. Priority-flood (Barnes et al. 2014) over the active domain + its 1-ring
-        //     boundary so there are zero pits, cold starts on flat beds route radially
-        //     from iteration 0, and enclosed cirques spill over their lowest rim.
-        let mut domain: Vec<usize> = Vec::with_capacity(seed_leaves.len() + touched.len());
-        for &i in &seed_leaves {
-            if !visited[i] {
-                visited[i] = true;
-                domain.push(i);
+        //     boundary on iteration 0 or whenever the previous iteration hit a pit,
+        //     so flat beds route radially and enclosed cirques spill cleanly without
+        //     paying for a full min-heap pass on already-monotone warm-started steps.
+        if need_flood {
+            let mut domain: Vec<usize> = Vec::with_capacity(seed_leaves.len() + touched.len());
+            for &i in &seed_leaves {
+                if !visited[i] {
+                    visited[i] = true;
+                    domain.push(i);
+                }
             }
-        }
-        for &i in &touched {
-            if !visited[i] {
-                visited[i] = true;
-                domain.push(i);
+            for &i in &touched {
+                if !visited[i] {
+                    visited[i] = true;
+                    domain.push(i);
+                }
             }
-        }
-        // Mark interior of active domain (`in_heap` temporarily reused as `in_domain`).
-        for &i in &domain {
-            in_heap[i] = true;
-            s_flood[i] = f64::INFINITY;
-        }
-        flood_heap.clear();
-        // Seed min-heap with boundary leaves: ocean calving sinks or bare neighbours outside domain.
-        for &i in &domain {
-            let is_sink = bed[i] <= sea && !grounded(bed[i], h[i].max(1.0), sea, rho_w);
-            if is_sink {
-                s_flood[i] = s_smooth[i];
-                flood_heap.push((std::cmp::Reverse(OrdF64(s_flood[i])), i));
-                continue;
+            for &i in &domain {
+                in_heap[i] = true;
+                s_flood[i] = f64::INFINITY;
             }
-            for nb in space.neighbours(i) {
-                let j = nb.leaf as usize;
-                if !in_heap[j] {
-                    if !visited[j] {
+            flood_heap.clear();
+            for &i in &domain {
+                let is_sink = bed[i] <= sea && !grounded(bed[i], h[i].max(1.0), sea, rho_w);
+                if is_sink {
+                    s_flood[i] = s_smooth[i];
+                    flood_heap.push((std::cmp::Reverse(OrdF64(s_flood[i])), i));
+                    continue;
+                }
+                for nb in space.neighbours(i) {
+                    let j = nb.leaf as usize;
+                    if !in_heap[j] && !visited[j] {
                         visited[j] = true;
                         s_flood[j] = s_smooth[j];
                         flood_heap.push((std::cmp::Reverse(OrdF64(s_flood[j])), j));
                     }
                 }
             }
-        }
-        // Also seed any leaf whose neighbours are ALL in_domain (e.g. snowball Earth with no ocean/bare land)
-        // using the global minimum surface leaf.
-        if flood_heap.is_empty()
-            && let Some(&lo) = domain.iter().min_by(|&&a, &&b| s_smooth[a].total_cmp(&s_smooth[b]).then_with(|| a.cmp(&b)))
-        {
-            s_flood[lo] = s_smooth[lo];
-            flood_heap.push((std::cmp::Reverse(OrdF64(s_flood[lo])), lo));
-        }
-        let mut flood_touched: Vec<usize> = Vec::with_capacity(domain.len() + 64);
-        while let Some((std::cmp::Reverse(OrdF64(su)), u)) = flood_heap.pop() {
-            if su > s_flood[u] {
-                continue;
+            if flood_heap.is_empty()
+                && let Some(&lo) = domain.iter().min_by(|&&a, &&b| s_smooth[a].total_cmp(&s_smooth[b]).then_with(|| a.cmp(&b)))
+            {
+                s_flood[lo] = s_smooth[lo];
+                flood_heap.push((std::cmp::Reverse(OrdF64(s_flood[lo])), lo));
             }
-            flood_touched.push(u);
-            for nb in space.neighbours(u) {
-                let v = nb.leaf as usize;
-                if !in_heap[v] {
+            let mut flood_touched: Vec<usize> = Vec::with_capacity(domain.len() + 64);
+            while let Some((std::cmp::Reverse(OrdF64(su)), u)) = flood_heap.pop() {
+                if su > s_flood[u] {
                     continue;
                 }
-                // Raise pits by a tiny positive epsilon (1e-3 m) so flow is strictly downhill.
-                let cand = s_smooth[v].max(su + 1e-3);
-                if cand < s_flood[v] {
-                    s_flood[v] = cand;
-                    flood_heap.push((std::cmp::Reverse(OrdF64(cand)), v));
+                flood_touched.push(u);
+                for nb in space.neighbours(u) {
+                    let v = nb.leaf as usize;
+                    if !in_heap[v] {
+                        continue;
+                    }
+                    let cand = s_smooth[v].max(su + 1e-3);
+                    if cand < s_flood[v] {
+                        s_flood[v] = cand;
+                        flood_heap.push((std::cmp::Reverse(OrdF64(cand)), v));
+                    }
                 }
             }
-        }
-        for &i in &domain {
-            s_smooth[i] = s_flood[i];
-            in_heap[i] = false;
-            visited[i] = false;
-        }
-        for &i in &flood_touched {
-            visited[i] = false;
+            for &i in &domain {
+                s_smooth[i] = s_flood[i];
+                in_heap[i] = false;
+                visited[i] = false;
+            }
+            for &i in &flood_touched {
+                visited[i] = false;
+            }
+            need_flood = false;
         }
 
         // Reset per-iteration routing state on previously touched leaves.
@@ -943,8 +939,9 @@ fn balance_flux_solve(
                 }
             } else {
                 // Local minimum (flat bed on cold start or enclosed cirque/basin):
-                // retain flux so thickness builds above the lowest rim neighbour.
+                // retain flux and schedule a priority-flood on the next iteration.
                 q_out[i] = q_avail;
+                need_flood = true;
             }
         }
 
