@@ -2,7 +2,7 @@
 //!
 //! When the camera stays low over one place (`FOCUS_ALTITUDE`, for `DWELL_S`),
 //! the sim thread cuts a patch there (`Patch::from_world`), seeds it from the
-//! exact Rust twin (`sim::detail::disp_recipe` + `shore`), and hands it to the
+//! exact Rust twin (`sim_detail::detail::disp_recipe` + `shore`), and hands it to the
 //! patch thread. Default size is 102.4 km (`512² × 200 m`, configurable via
 //! `PLANETSIM_PATCH_KM`): it spins up coarse (`256² × 400 m`) to establish
 //! drainage rapidly, refines in place (`Patch::refine`) to `512² × 200 m` for
@@ -168,7 +168,7 @@ pub(crate) fn request(world: Option<&sim::World>, focus: Option<Focus>) {
     }
 }
 
-/// Give a freshly cut patch the CDLOD tiles' twin surface (`sim::detail::disp_recipe`
+/// Give a freshly cut patch the CDLOD tiles' twin surface (`sim_detail::detail::disp_recipe`
 /// and `shore`): cell heights as shown, unified coastal shaping, and fractal
 /// relief down to the patch's spacing, so `delta == 0` at `t == 0` and
 /// erosion carves seamlessly from what was already on screen.
@@ -182,7 +182,7 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
         (w.elevation().iter().map(|&e| e as f32).collect(), w.params.sea_level_m)
     };
     let above_cells: Vec<f32> = elevation.iter().map(|&e| e - sea as f32).collect();
-    let rough = sim::detail::cell_roughness(topology, &above_cells);
+    let rough = sim_detail::detail::cell_roughness(topology, &above_cells);
     let amps = crate::render::shore::cell_noise_amp(topology, &above_cells);
     let recipes: Vec<[f32; 4]> = sim::ground::ground_cells(w).iter().map(|g| sim::ground::ground_words(g)[3]).collect();
     let cell = sim::grid::mean_spacing(topology);
@@ -216,8 +216,8 @@ fn add_near_detail(w: &sim::World, focus: &Focus, p: &mut Patch) -> Vec<f64> {
             let a = if r > 0.0 {
                 let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
                 let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
-                let ds = sim::detail::disp_recipe(up.to_array(), sim::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
-                ds.h as f64 * r as f64 * sim::detail::DISP_SCALE as f64
+                let ds = sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
+                ds.h as f64 * r as f64 * sim_detail::detail::DISP_SCALE as f64
             } else {
                 0.0
             };

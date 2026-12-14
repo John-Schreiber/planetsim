@@ -2,7 +2,7 @@
 //! by rivers, cliffs and slopes through layered rock (phase 1 of "bringing
 //! the canyon into the game", docs/rendering-and-lod.md).
 //!
-//! - [`geology`]: rocks (`data/rocks.toml`): what they are made of, how they
+//! - [`geology`]: rocks (`data/materials.toml`, re-exported from `sim_detail`): what they are made of, how they
 //!   erode and weather, their colour, and the rock at any point.
 //! - [`grid`]: the regular grid, its neighbours, and drainage routing.
 //! - [`landscape`]: the patch and its time step, with a regolith stock (soil,
@@ -20,7 +20,7 @@
 //! float reductions.
 
 pub mod faults;
-pub mod geology;
+pub use sim_detail::geology;
 pub mod grid;
 pub mod karst;
 pub mod landscape;

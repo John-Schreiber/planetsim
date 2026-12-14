@@ -155,7 +155,7 @@ pub(crate) fn is_land(f: f64, s: f64) -> bool {
 /// (`sim::detail`, same f32 arithmetic), at the globe's noise seed
 /// (`params.w`), which is 0.
 pub(crate) fn vertex_noise(up: Vec3, spacing: f64) -> f32 {
-    sim::detail::coast_fbm(up.to_array(), (2.0 * spacing) as f32, 0.0)
+    sim_detail::detail::coast_fbm(up.to_array(), (2.0 * spacing) as f32, 0.0)
 }
 
 /// The close-up surface at one place from the cells' state: their heights

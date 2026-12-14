@@ -1,0 +1,16 @@
+[package]
+name = "sim-detail"
+version = "0.1.0"
+edition.workspace = true
+
+# The stateless detail stack below the app (docs/band0-spec.md decision 6,
+# docs/layer1-plan.md §1): no Bevy, no sim::World. Depends on sim-core and
+# sim-space only, so the checker and headless examples run the Rust twin
+# without compiling the app.
+
+[dependencies]
+sim-core = { path = "../sim-core" }
+sim-space = { path = "../sim-space" }
+rayon = "1.10"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"

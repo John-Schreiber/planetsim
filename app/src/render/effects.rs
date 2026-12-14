@@ -45,7 +45,7 @@ fn globe_wgsl(ablate: crate::dev::bench::Ablate, tiles: bool) -> String {
     // and noise tables from `sim::detail`.
     format!(
         "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}",
-        sim::detail::wgsl_consts(),
+        sim_detail::wgsl_consts(),
         crate::render::skylut::wgsl_consts(),
         crate::render::noisetex::life_wgsl_consts(),
         crate::render::shore::wgsl_consts(),
@@ -65,7 +65,7 @@ fn globe_vertex_wesl() -> String {
     assert!(src.contains("// @globe-vertex-header"), "globe_vertex.wesl lost its header marker");
     let header = format!(
         "{}\n{NOISE_WGSL}\n{}\n{COAST_WGSL}",
-        sim::detail::wgsl_consts(),
+        sim_detail::wgsl_consts(),
         crate::render::shader_defs::globe_vertex_header(),
     );
     src.replace("// @globe-vertex-header", &header)
@@ -417,7 +417,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     #[test]
     fn globe_has_the_detail_constants_once() {
         let src = super::globe_wgsl(crate::dev::bench::Ablate::Nothing, true);
-        let generated = sim::detail::wgsl_consts();
+        let generated = sim_detail::wgsl_consts();
         let names: Vec<&str> = generated
             .lines()
             .filter_map(|l| l.strip_prefix("const "))

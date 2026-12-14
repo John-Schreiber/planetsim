@@ -9,6 +9,7 @@ sim = { path = "../crates/sim" }
 sim-core = { path = "../crates/sim-core" }
 # The adaptive cube-sphere (shared tile keys; the sim-space inspector).
 sim-space = { path = "../crates/sim-space" }
+sim-detail = { path = "../crates/sim-detail" }
 sim-lore = { path = "../crates/sim-lore" }
 rules = { path = "../crates/rules" }
 companion = { path = "../crates/companion" }

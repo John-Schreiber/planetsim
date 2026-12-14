@@ -216,7 +216,7 @@ fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp:
         }
         let top = (1u32 << crate::render::shore::NOISE_AMP_BITS) - 1;
         let a = ((amp.get(i).copied().unwrap_or(0.0) as f64 / crate::render::shore::NOISE_AMP_MAX).clamp(0.0, 1.0) * top as f64).round() as u32;
-        let rn = (rough.get(i).copied().unwrap_or(0.0) / sim::detail::ROUGH_MAX_M).clamp(0.0, 1.0).sqrt();
+        let rn = (rough.get(i).copied().unwrap_or(0.0) / sim_detail::detail::ROUGH_MAX_M).clamp(0.0, 1.0).sqrt();
         w[13] = unorm8x4([fire.get(i).copied().unwrap_or(0.0), rn, 0.0, 0.0]) | (a << (32 - crate::render::shore::NOISE_AMP_BITS));
     }
     out
@@ -282,7 +282,7 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
     // zero extra work on the main thread.
     frame.audio_cells = pack_audio_cells(above.len(), glow_env, &extras);
     let amp = crate::render::shore::cell_noise_amp(&topo.space, &above);
-    let rough = sim::detail::cell_roughness(&topo.space, &above);
+    let rough = sim_detail::detail::cell_roughness(&topo.space, &above);
     let recipe: Vec<[f32; 4]> = extras.ground.iter().map(|g| g[3]).collect();
     let cells = pack_cells(&above, &grad, &linear, glow_env, &amp, &rough, &extras);
     Prepared {

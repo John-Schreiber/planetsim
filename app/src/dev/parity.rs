@@ -156,7 +156,7 @@ impl Sample {
 /// parameters, so the set is fixed.
 fn samples() -> Vec<Sample> {
     let unit = |i: usize, n: usize| -> f32 {
-        let h = sim::detail::pcg3([i as u32, n as u32, 0x5eed])[0];
+        let h = sim_detail::detail::pcg3([i as u32, n as u32, 0x5eed])[0];
         (h & 0xffff) as f32 / 65535.0
     };
     let mut out = Vec::new();
@@ -245,7 +245,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
     results[i] = r;
 }}
 ",
-        sim::detail::wgsl_consts(),
+        sim_detail::wgsl_consts(),
         include_str!("../../assets/shaders/noise.wgsl"),
     )
 }

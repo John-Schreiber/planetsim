@@ -74,12 +74,16 @@ impl DataFile {
     pub fn worktree_dir(&self) -> PathBuf {
         let full = normalise(&Path::new(self.manifest_dir).join(self.sub));
         let parts: Vec<_> = full.components().collect();
-        let start = parts.iter().rposition(|c| c.as_os_str() == "crates").or_else(|| {
-            // Not under crates/: keep the crate folder (`app`) and below.
-            let manifest = normalise(Path::new(self.manifest_dir));
-            let depth = manifest.components().count();
-            depth.checked_sub(1)
-        });
+        let start = parts
+            .iter()
+            .rposition(|c| c.as_os_str() == "crates")
+            .or_else(|| parts.iter().rposition(|c| c.as_os_str() == "app"))
+            .or_else(|| {
+                // Not under crates/ or app/: keep the crate folder and below.
+                let manifest = normalise(Path::new(self.manifest_dir));
+                let depth = manifest.components().count();
+                depth.checked_sub(1)
+            });
         parts[start.unwrap_or(0)..].iter().collect()
     }
 

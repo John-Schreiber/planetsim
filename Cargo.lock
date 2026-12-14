@@ -264,6 +264,7 @@ dependencies = [
  "serde",
  "sim",
  "sim-core",
+ "sim-detail",
  "sim-lore",
  "sim-space",
  "thread-priority",
@@ -2286,6 +2287,7 @@ dependencies = [
  "serde_json",
  "sim",
  "sim-core",
+ "sim-detail",
  "sim-space",
  "toml",
 ]
@@ -5476,6 +5478,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sim-core",
+ "sim-detail",
  "sim-space",
  "tiff",
  "toml",
@@ -5492,6 +5495,17 @@ dependencies = [
  "serde",
  "toml",
  "uom",
+]
+
+[[package]]
+name = "sim-detail"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "sim-core",
+ "sim-space",
+ "toml",
 ]
 
 [[package]]

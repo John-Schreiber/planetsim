@@ -11,8 +11,10 @@ fn root() -> PathBuf {
 #[test]
 fn clippy_config_matches_sim_core() {
     let a = std::fs::read_to_string(root().join("crates/sim-core/clippy.toml")).unwrap();
-    let b = std::fs::read_to_string(root().join("crates/sim-space/clippy.toml")).unwrap();
-    assert_eq!(a.replace("\r\n", "\n"), b.replace("\r\n", "\n"), "crates/sim-space/clippy.toml differs from sim-core's");
+    for other in ["crates/sim-space/clippy.toml", "crates/sim-detail/clippy.toml"] {
+        let b = std::fs::read_to_string(root().join(other)).unwrap();
+        assert_eq!(a.replace("\r\n", "\n"), b.replace("\r\n", "\n"), "{other} differs from sim-core's");
+    }
 }
 
 /// The tables still read with `include_str!` + their own parser. The data
@@ -32,7 +34,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("crates/sim/src/names/lexicon.rs", "roots.toml"),
     ("crates/sim/src/names/lexicon.rs", "adjectives.toml"),
     ("crates/sim/src/names/lexicon.rs", "epithets.toml"),
-    ("crates/sim/src/patch/geology.rs", "rocks.toml"),
     ("crates/sim/src/traits/schema.rs", "capabilities.toml"),
     ("crates/sim/src/traits/schema.rs", "traits.toml"),
     ("crates/sim/tests/adjectives.rs", "adjectives.toml"),
