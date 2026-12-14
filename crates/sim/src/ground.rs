@@ -325,22 +325,24 @@ mod tests {
 
     #[test]
     fn regolith_fractions_sum_to_one() {
-        for r in Rock::ALL {
+        for id in sim_detail::tables::materials::REQUIRED_CORE_MATERIALS {
+            let r = MaterialId::of(id);
             let p = Composition::of_rock(r);
             for w in [0.0, 0.5, 1.0] {
                 let c = Composition::of_regolith(&p, [0.3, 0.3, 0.3, 0.1], w);
                 let s = c.quartz + c.feldspar + c.clay + c.carbonate + c.mafic + c.evaporite;
-                assert!((s - 1.0).abs() < 0.05, "{r:?} w {w}: minerals sum to {s}");
+                assert!((s - 1.0).abs() < 0.05, "{id} w {w}: minerals sum to {s}");
             }
         }
     }
 
     #[test]
     fn mix_is_a_weighted_mean() {
-        let a = Composition::of_rock(Rock::TiltedBasalt);
-        let b = Composition::of_rock(Rock::CrossSandstone);
-        let m = Composition::mix(&[(a, 1.0), (b, 3.0)]);
-        assert!((m.mafic - (0.25 * a.mafic + 0.75 * b.mafic)).abs() < 1e-12);
-        assert!((m.quartz - (0.25 * a.quartz + 0.75 * b.quartz)).abs() < 1e-12);
+        let m = core_materials();
+        let a = Composition::of_rock(m.tilted_basalt);
+        let b = Composition::of_rock(m.cross_sandstone);
+        let mix = Composition::mix(&[(a, 1.0), (b, 3.0)]);
+        assert!((mix.mafic - (0.25 * a.mafic + 0.75 * b.mafic)).abs() < 1e-12);
+        assert!((mix.quartz - (0.25 * a.quartz + 0.75 * b.quartz)).abs() < 1e-12);
     }
 }
