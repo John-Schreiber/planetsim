@@ -31,6 +31,16 @@ pub struct CoreMaterials {
     pub granite: MaterialId,
     pub alluvium: MaterialId,
     pub evaporite: MaterialId,
+    pub fresh_basalt: MaterialId,
+    pub tephra: MaterialId,
+    pub till: MaterialId,
+    pub outwash: MaterialId,
+    pub peat: MaterialId,
+    pub impact_melt: MaterialId,
+    pub breccia: MaterialId,
+    pub tillite: MaterialId,
+    pub coal: MaterialId,
+    pub quartzite: MaterialId,
 }
 
 /// Process-wide core material handles, looked up once from `materials.toml`.
@@ -51,6 +61,16 @@ pub fn core_materials() -> &'static CoreMaterials {
         granite: MaterialId::of("core:granite"),
         alluvium: MaterialId::of("core:alluvium"),
         evaporite: MaterialId::of("core:evaporite"),
+        fresh_basalt: MaterialId::of("core:fresh_basalt"),
+        tephra: MaterialId::of("core:tephra"),
+        till: MaterialId::of("core:till"),
+        outwash: MaterialId::of("core:outwash"),
+        peat: MaterialId::of("core:peat"),
+        impact_melt: MaterialId::of("core:impact_melt"),
+        breccia: MaterialId::of("core:breccia"),
+        tillite: MaterialId::of("core:tillite"),
+        coal: MaterialId::of("core:coal"),
+        quartzite: MaterialId::of("core:quartzite"),
     })
 }
 
@@ -91,6 +111,13 @@ pub fn to_srgb(c: [f64; 3]) -> [f64; 3] {
 }
 
 impl Composition {
+    /// Broadband bare-surface albedo (0.03–0.85), derived as linear RGB
+    /// luminance of [`Composition::colour`] (L1 #38).
+    pub fn albedo(&self) -> f64 {
+        let lin = to_linear(self.colour());
+        (0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]).clamp(0.03, 0.85)
+    }
+
     /// Colour of fresh rock (sRGB, 0–255), from its minerals: each mineral's
     /// own colour mixed by fraction (in linear light), then tinted by iron
     /// (red hematite when oxidised, yellow-brown goethite in between,
@@ -238,6 +265,8 @@ pub struct Props {
     pub d: f64,
     /// Fresh colour, sRGB 0–255, derived from `comp`.
     pub col: [f64; 3],
+    /// Broadband bare-surface albedo (0.03–0.90), derived from `albedo` or `comp`.
+    pub albedo: f64,
     /// Soil production rate relative to the base rate.
     pub weathering: f64,
     /// Metres of regolith per metre of rock weathered.

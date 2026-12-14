@@ -119,7 +119,7 @@ pub fn materials_file() -> DataFile {
 }
 
 /// Core rock and sediment material ids that Rust code references by name.
-pub const REQUIRED_CORE_MATERIALS: [&str; 14] = [
+pub const REQUIRED_CORE_MATERIALS: [&str; 24] = [
     "core:cap_limestone",
     "core:cross_sandstone",
     "core:red_shale",
@@ -134,6 +134,16 @@ pub const REQUIRED_CORE_MATERIALS: [&str; 14] = [
     "core:granite",
     "core:alluvium",
     "core:evaporite",
+    "core:fresh_basalt",
+    "core:tephra",
+    "core:till",
+    "core:outwash",
+    "core:peat",
+    "core:impact_melt",
+    "core:breccia",
+    "core:tillite",
+    "core:coal",
+    "core:quartzite",
 ];
 
 /// Interned material handle (index into [`MaterialsTable::rows`], sorted by
@@ -164,6 +174,12 @@ impl MaterialId {
         &self.props().label
     }
 
+    /// Broadband bare-surface albedo (0.03–0.85), from `materials.toml`'s
+    /// `albedo` if specified, else linear luminance of `comp` (L1 #38).
+    pub fn albedo(self) -> f64 {
+        self.props().albedo
+    }
+
     /// Erosion, weathering, drainage and visual properties for this material,
     /// derived once from `data/materials.toml`.
     pub fn props(self) -> &'static Props {
@@ -180,6 +196,7 @@ impl MaterialId {
                         let v = m.albedo.unwrap_or(0.5) * 255.0;
                         [v, v, v]
                     };
+                    let albedo = m.albedo.unwrap_or_else(|| comp.albedo()).clamp(0.03, 0.90);
                     Props {
                         label: m.label.clone(),
                         k: m.k.unwrap_or(1.0),
@@ -187,6 +204,7 @@ impl MaterialId {
                         retreat: m.retreat.unwrap_or(0.0),
                         d: m.d.unwrap_or(0.0),
                         col,
+                        albedo,
                         weathering: m.weathering.unwrap_or(1.0),
                         yield_: m.yield_.unwrap_or(1.0),
                         grain: m.grain.unwrap_or(Grain::Grit),

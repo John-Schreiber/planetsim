@@ -159,6 +159,12 @@ pub struct Params {
     pub regolith_depth_m: f64,
     /// Erodibility of ground under thick regolith relative to bedrock.
     pub regolith_erodibility: f64,
+    /// Burial depth at which loose regolith/sediment lithifies into rock, m.
+    #[serde(default = "default_lithify_depth_m")]
+    pub lithify_depth_m: f64,
+    /// Weight of exposed rock erodibility `k` on fluvial incision (0 = off).
+    #[serde(default = "default_rock_erodibility_weight")]
+    pub rock_erodibility_weight: f64,
     /// Ocean water volume relative to the planet's starting ocean. Sea level
     /// is solved so the oceans hold exactly this much water.
     pub ocean_volume_factor: f64,
@@ -177,6 +183,14 @@ pub struct Params {
 
 fn default_step_yr() -> f64 {
     Params::rust_defaults().step_yr
+}
+
+fn default_lithify_depth_m() -> f64 {
+    Params::rust_defaults().lithify_depth_m
+}
+
+fn default_rock_erodibility_weight() -> f64 {
+    Params::rust_defaults().rock_erodibility_weight
 }
 
 impl Default for Params {
@@ -264,6 +278,8 @@ impl Params {
             regolith_production_m_yr: 7.7e-5,
             regolith_depth_m: 0.5,
             regolith_erodibility: 1.0,
+            lithify_depth_m: 200.0,
+            rock_erodibility_weight: 0.5,
             climate_level: 5,
             leaf_level: 7,
             step_yr: 1e5,

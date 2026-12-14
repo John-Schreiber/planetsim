@@ -631,3 +631,23 @@ max = 100.0
 default = 1.0
 category = "Surface"
 doc = "Stream-power erodibility of ground under thick regolith relative to bedrock. 1 = no difference (port plan decision 16: tracked, not yet felt, until 0e tunes it)."
+
+[[knob]]
+key = "surface.lithify_depth_m"
+field = "lithify_depth_m"
+units = "m"
+min = 10.0
+max = 5000.0
+default = 200.0
+category = "Surface"
+doc = "Burial depth at which loose regolith/sediment lithifies into a rock layer on the underlying particle column (0e E2)."
+
+[[knob]]
+key = "surface.rock_erodibility_weight"
+field = "rock_erodibility_weight"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.5
+category = "Surface"
+doc = "Weight of the exposed rock's erodibility k from materials.toml on fluvial incision (k^weight; 0 = uniform bedrock, off-switch)."
