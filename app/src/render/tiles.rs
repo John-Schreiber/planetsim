@@ -715,6 +715,10 @@ pub(crate) struct TileState {
     pub(crate) scratch: Vec<SelectedTile>,
     pub(crate) last_gpu: Vec<TileGpu>,
     pub(crate) target_px_at_4k: f32,
+    /// Shared band 0/1 context-tile cache built on a worker thread (<= 2 ms/frame, L1-2e).
+    pub(crate) ctx_cache: sim_detail::ctx::TileCtxCache,
+    /// Cached world snapshot handed to the context-tile worker, refreshed on space/elevation update.
+    pub(crate) ctx_snap: Option<(u64, std::sync::Arc<sim_detail::ctx::CtxWorldSnapshot>)>,
 }
 
 fn dummy_patch_relief() -> Image {
@@ -794,6 +798,11 @@ pub(crate) fn setup(
         scratch: Vec::with_capacity(INITIAL_POOL),
         last_gpu: Vec::with_capacity(INITIAL_POOL),
         target_px_at_4k: TARGET_PX_AT_4K,
+        ctx_cache: sim_detail::ctx::TileCtxCache::new(
+            sim_detail::ctx::DEFAULT_CACHE_CAPACITY,
+            sim_detail::ctx::CTX_BUDGET_MS,
+        ),
+        ctx_snap: None,
     });
 }
 
@@ -975,6 +984,47 @@ pub(crate) fn update_tiles(
         let _ = buffers.insert(&state.tile_buffer, ShaderBuffer::new(packed, RenderAssetUsages::RENDER_WORLD));
     }
     state.scratch = scratch;
+
+    // L1-2e: poll & dispatch context tiles (`TileCtx`) for visible band 0/1
+    // tiles on the worker thread, capped at <= 2 ms of new tiles per frame.
+    state.ctx_cache.set_generation(globe.space_gen);
+    state.ctx_cache.poll_ready();
+    if globe.elevation.len() == globe.topology.len() && !globe.elevation.is_empty() {
+        let finest_leaf_m = (globe.topology.mean_spacing() * globe.radius_m as f64).max(1000.0);
+        let ctx_level = sim_detail::ctx::context_tile_level(
+            globe.radius_m as f64,
+            finest_leaf_m,
+            sim_detail::ctx::default_context_tile_m(),
+        );
+        let mut wanted = Vec::new();
+        for t in &state.last_gpu {
+            let lvl = t.grid_info.w.round() as u8;
+            if lvl + 2 < ctx_level {
+                continue;
+            }
+            let dir_sim = crate::util::math::to_sim(t.p0_span.truncate());
+            let key = sim_detail::ctx::context_key_for_dir(dir_sim, ctx_level);
+            if !wanted.contains(&key) {
+                wanted.push(key);
+            }
+        }
+        if !wanted.is_empty() {
+            let need_snap = state.ctx_snap.as_ref().is_none_or(|(g, _)| *g != globe.space_gen);
+            if need_snap {
+                let snap = std::sync::Arc::new(sim_detail::ctx::CtxWorldSnapshot {
+                    space: globe.topology.space.clone(),
+                    radius_m: globe.radius_m as f64,
+                    sea_level_m: globe.sea_level,
+                    elevation_m: std::sync::Arc::new(globe.elevation.clone()),
+                    roughness_m: std::sync::Arc::new(globe.roughness.clone()),
+                });
+                state.ctx_snap = Some((globe.space_gen, snap));
+            }
+            if let Some((_, snap)) = &state.ctx_snap {
+                state.ctx_cache.request_batch(&wanted, snap);
+            }
+        }
+    }
 
     sync_tile_pool(&mut commands, &mut state, count, changed, &mut tile_entities);
 }
@@ -1470,6 +1520,8 @@ mod tests {
             scratch: Vec::new(),
             last_gpu: Vec::new(),
             target_px_at_4k: TARGET_PX_AT_4K,
+            ctx_cache: sim_detail::ctx::TileCtxCache::new(32, sim_detail::ctx::CTX_BUDGET_MS),
+            ctx_snap: None,
         });
         world.insert_resource(StepInput::default());
 
