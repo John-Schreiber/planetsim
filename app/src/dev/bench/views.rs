@@ -3,12 +3,17 @@
 use bevy::prelude::*;
 
 use super::Ablate;
-use crate::input::camera::MIN_ALTITUDE;
+use crate::input::camera::{EYE_HEIGHT_M, LEGACY_LOW_ALTITUDE as MIN_ALTITUDE};
 use crate::render::flow::FlowMode;
 use crate::util::config::AppConfig;
 
+/// Band 0 eye-height altitude on an Earth-radius planet (1.7 m, L1-2g).
+pub(super) const EYE_ALTITUDE: f64 = EYE_HEIGHT_M / 6_371_000.0;
+/// Band 1 hover altitude on an Earth-radius planet (100 m, L1-2g).
+pub(super) const HOVER_ALTITUDE: f64 = 100.0 / 6_371_000.0;
+
 /// Below this altitude the focus patch triggers (`patchview::FOCUS_ALTITUDE`).
-pub(super) const PATCH_ALTITUDE: f32 = 0.015;
+pub(super) const PATCH_ALTITUDE: f64 = 0.015;
 
 /// Where a view looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +35,7 @@ pub(super) struct View {
     pub(super) name: &'static str,
     pub(super) site: Site,
     /// Globe radii above the ground (38 km ≈ 0.006).
-    pub(super) altitude: f32,
+    pub(super) altitude: f64,
     /// Camera yaw rate, radians per second: a steady pan (0 = still).
     pub(super) pan: f32,
     /// Least settle time, seconds; views low enough for a focus patch also
@@ -47,9 +52,11 @@ pub(super) struct View {
     /// Radians added to the automatic horizon tilt (`Orbit::look_pitch`):
     /// the limb view looks up to the horizon.
     pub(super) look_up: f32,
-    /// A zoom sweep (`SWEEP_*`) from `altitude` to the lowest camera and
+    /// A zoom sweep (`SWEEP_*`) from `altitude` to `sweep_lo` and
     /// back, every frame logged, instead of a still view.
     pub(super) sweep: bool,
+    /// Lowest altitude reached by a zoom sweep (planet radii).
+    pub(super) sweep_lo: f64,
     /// Land and sea decided per pixel on the tiles (`PixelCoast`, the
     /// default); off draws the vertex coast, to price it.
     pub(super) pixel_coast: bool,
@@ -68,6 +75,7 @@ const STILL: View = View {
     ablate: Ablate::Nothing,
     look_up: 0.0,
     sweep: false,
+    sweep_lo: MIN_ALTITUDE,
     pixel_coast: true,
 };
 
@@ -107,6 +115,10 @@ const VIEWS: &[View] = &[
     // From the globe to the lowest camera and back (`SWEEP_*`), logging every
     // frame to out/bench-sweep.jsonl.
     View { name: "zoom-sweep", altitude: crate::input::camera::HOME_ALTITUDE, sweep: true, settle: 6.0, ..STILL },
+    // L1-2g / K2: fly-in from home view down to 1.7 m eye height, plus band 0 eye & band 1 hover views.
+    View { name: "fly-in-eye", altitude: crate::input::camera::HOME_ALTITUDE, sweep: true, sweep_lo: EYE_ALTITUDE, settle: 6.0, ..STILL },
+    View { name: "land-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "land-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
     // The per-pixel coast (`PixelCoast`), priced against the vertex coast
     // on the same views (a uniform switch: no shader rebuild).
     View { name: "coast-globe", site: Site::Coast, altitude: crate::input::camera::HOME_ALTITUDE, ..STILL },
@@ -169,6 +181,31 @@ const EXTRA_VIEWS: &[View] = &[
     View { name: "coast-38km-x-all", site: Site::Coast, ablate: Ablate::ExpAll, ..STILL },
     View { name: "coast-lowest-x-all", site: Site::Coast, altitude: MIN_ALTITUDE, ablate: Ablate::ExpAll, ..STILL },
     View { name: "sea-lowest-x-all", site: Site::Sea, altitude: MIN_ALTITUDE, ablate: Ablate::ExpAll, ..STILL },
+    // L1-2g: band 0 eye view (1.7 m) and band 1 hover view (100 m) per scenes.toml preset (ground only for now).
+    View { name: "lava_field-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "lava_field-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "mat_shore-eye", site: Site::Coast, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "mat_shore-hover", site: Site::Coast, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "burned_slope-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "burned_slope-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "weird_forest-eye", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "weird_forest-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "karst_upland-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "karst_upland-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "glacier_front-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "glacier_front-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "river_reach-eye", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "river_reach-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "surf_coast-eye", site: Site::Coast, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "surf_coast-hover", site: Site::Coast, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "fault_fans-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "fault_fans-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "alpine_slope-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "alpine_slope-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "stand_mosaic-eye", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "stand_mosaic-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "grazed_plain-eye", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "grazed_plain-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
 ];
 
 /// The views to run: all of `VIEWS`, or those named in
@@ -254,5 +291,5 @@ pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f
         .filter(|&i| is_land(i) && t.neighbors(i).iter().any(|&j| !is_land(j as usize)))
         .min_by_key(|&i| balance(i))
         .unwrap_or(high);
-    Some([(crate::input::camera::HOME_PITCH, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush)), aim(dir(shore))])
+    Some([(crate::input::camera::HOME_PITCH as f32, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush)), aim(dir(shore))])
 }

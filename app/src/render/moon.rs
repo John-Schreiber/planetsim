@@ -926,6 +926,7 @@ pub fn update_moon(
     time: Res<Time>,
     day: Res<crate::input::camera::DayNight>,
     orbit: Res<crate::input::camera::Orbit>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     camera: Query<&Transform, (With<Camera3d>, Without<Moon>)>,
     sun: Query<&Transform, (With<Sun>, Without<Moon>)>,
     globe: Option<Res<Globe>>,
@@ -941,9 +942,10 @@ pub fn update_moon(
     // tilted by the inclination.
     let tilt = Quat::from_rotation_x(INCLINATION_DEG.to_radians());
     let pos = tilt * Vec3::new(m.phase.cos(), 0.0, -m.phase.sin()) * ORBIT_RADIUS;
-    t.translation = pos;
-    // Tidally locked: local -Z always faces the planet at the origin.
-    t.look_at(Vec3::ZERO, tilt * Vec3::Y);
+    let shift = floating_origin.origin.as_vec3();
+    t.translation = pos - shift;
+    // Tidally locked: local -Z always faces the planet centre (`-shift`).
+    t.look_at(-shift, tilt * Vec3::Y);
 
     let sun_dir = sun
         .single()
@@ -988,7 +990,7 @@ pub fn update_moon(
         mat.data = MoonUniform {
             sun: sun_dir.extend(SUN_INTENSITY),
             camera: cam_pos.extend(ambient),
-            center: pos.extend(MOON_RADIUS),
+            center: t.translation.extend(MOON_RADIUS),
             basis_x: bx.extend(eclipse_atmo),
             basis_y: by.extend(0.0),
             basis_z: bz.extend(0.0),

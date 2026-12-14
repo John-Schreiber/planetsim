@@ -224,6 +224,7 @@ pub(crate) fn update_fauna(
     mut fauna: ResMut<Fauna>,
     globe: Res<Globe>,
     orbit: Res<Orbit>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     map: Res<crate::input::mapview::MapView>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -237,7 +238,7 @@ pub(crate) fn update_fauna(
         fauna.on = !fauna.on;
     }
     // Fade in from 1,000 km up; full below about 300 km.
-    let shown = 1.0 - crate::util::math::smoothstep(0.05, 0.16, orbit.altitude);
+    let shown = 1.0 - crate::util::math::smoothstep(0.05, 0.16, orbit.altitude as f32);
     if !fauna.on || map.t > 0.0 || shown <= 0.0 || globe.elevation.len() != globe.topology.len() || fauna.spots.is_empty() {
         fauna.specks.clear();
         if *vis != Visibility::Hidden {
@@ -250,8 +251,9 @@ pub(crate) fn update_fauna(
     }
     let spacing = (4.0 * std::f64::consts::PI / fauna.spots.len() as f64).sqrt();
     // What the camera can see: out to the horizon, and a region beyond.
-    let below = crate::input::pick::to_sim(cam.translation.normalize_or_zero());
-    let horizon = (1.0 / (1.0 + orbit.altitude.max(0.0) as f64)).acos();
+    let eye_planet = floating_origin.cam_pos.as_vec3();
+    let below = crate::input::pick::to_sim(eye_planet.normalize_or_zero());
+    let horizon = (1.0 / (1.0 + orbit.altitude.max(0.0))).acos();
     let reach = horizon + spacing;
     let mean = fauna.look_near(below, reach);
     let target = ((mean.min(1.0) * SPECKS_IN_VIEW) as usize).min(MAX_SPECKS);
@@ -299,11 +301,11 @@ pub(crate) fn update_fauna(
     // One camera-facing quad per speck, turned to its heading on screen.
     let n = specks.len();
     let (mut pos, mut uv, mut col, mut idx) = (Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(4 * n), Vec::with_capacity(6 * n));
-    let (eye, right, upward) = (cam.translation, cam.right().as_vec3(), cam.up().as_vec3());
+    let (eye, right, upward) = (eye_planet, cam.right().as_vec3(), cam.up().as_vec3());
     // The mesh sits at the camera, its vertices relative to it, so it draws
     // after the blended patch and rim (at the globe's centre; blended meshes
     // draw far to near by their origin). Depth still hides it behind hills.
-    anchor.translation = eye;
+    anchor.translation = (floating_origin.cam_pos - floating_origin.origin).as_vec3();
     for s in &specks {
         let (lift, g, wide) = match s.kind {
             Kind::Herd => (0.0002, 0.0, 1.0),

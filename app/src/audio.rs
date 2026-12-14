@@ -90,7 +90,7 @@ fn sync_audio(
     mut tracker: Local<ImpactTracker>,
 ) {
     let now = time.elapsed_secs();
-    let rot = Quat::from_rotation_y(orbit.yaw) * Quat::from_rotation_x(-orbit.pitch);
+    let rot = Quat::from_rotation_y(orbit.yaw as f32) * Quat::from_rotation_x(-(orbit.pitch as f32));
     let cam_out = (rot * Vec3::Z).normalize_or_zero();
     let cell = globe.topology.nearest_fast(crate::util::math::to_sim(cam_out)) as usize;
 
@@ -104,8 +104,8 @@ fn sync_audio(
         .map_or(0.0, |w| (w[0] * w[0] + w[1] * w[1]).sqrt());
 
     let mut state = audio::AudioState {
-        altitude_radii: orbit.altitude,
-        surface_closeness: audio::closeness_from_altitude(orbit.altitude),
+        altitude_radii: orbit.altitude as f32,
+        surface_closeness: audio::closeness_from_altitude(orbit.altitude as f32),
         land_fraction,
         wind_speed_m_s,
         ..audio::AudioState::default()

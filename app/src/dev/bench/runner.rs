@@ -81,14 +81,14 @@ const HITCH_FLOOR_MS: f32 = 1000.0 / 60.0;
 const TREND_FRAMES: usize = 15;
 
 /// Altitude (radii) and leg of the sweep `t` seconds in.
-fn sweep_altitude(t: f32, top: f32) -> (f32, &'static str) {
-    let (hi, lo) = (top.ln(), MIN_ALTITUDE.ln());
+fn sweep_altitude(t: f32, top: f64, lo_alt: f64) -> (f64, &'static str) {
+    let (hi, lo) = (top.ln(), lo_alt.ln());
     if t < SWEEP_LEG_S {
-        ((hi + (lo - hi) * t / SWEEP_LEG_S).exp(), "down")
+        ((hi + (lo - hi) * (t / SWEEP_LEG_S) as f64).exp(), "down")
     } else if t < SWEEP_LEG_S + SWEEP_HOLD_S {
-        (MIN_ALTITUDE, "hold")
+        (lo_alt, "hold")
     } else {
-        let u = ((t - SWEEP_LEG_S - SWEEP_HOLD_S) / SWEEP_LEG_S).min(1.0);
+        let u = ((t - SWEEP_LEG_S - SWEEP_HOLD_S) / SWEEP_LEG_S).min(1.0) as f64;
         ((lo + (hi - lo) * u).exp(), "up")
     }
 }
@@ -176,6 +176,7 @@ pub(crate) fn run(
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
     mut orbit: ResMut<Orbit>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     mut day: ResMut<DayNight>,
     mut ui_state: ResMut<crate::ui::UiState>,
     camera: Query<&Transform, With<Camera3d>>,
@@ -220,7 +221,7 @@ pub(crate) fn run(
     // the camera (set every frame, since the camera settles).
     match (view.sun, camera.single()) {
         (Some((el, az)), Ok(cam)) => {
-            let up = cam.translation.normalize_or_zero();
+            let up = floating_origin.cam_pos.as_vec3().normalize_or_zero();
             let fwd = cam.forward().as_vec3();
             // Looking straight down (the globe view), forward has no
             // horizontal part to speak of: use the camera's up instead.
@@ -246,7 +247,7 @@ pub(crate) fn run(
     // Hold the camera on the view (a pan turns it steadily; the sweep sets
     // the altitude from its clock, so a slow frame moves it further).
     let (altitude, leg) = match state.phase {
-        Phase::Measure(t) if view.sweep => sweep_altitude((t - SKIP_S).max(0.0), view.altitude),
+        Phase::Measure(t) if view.sweep => sweep_altitude((t - SKIP_S).max(0.0), view.altitude, view.sweep_lo),
         _ => (view.altitude, ""),
     };
     orbit.spin = false;
@@ -255,7 +256,7 @@ pub(crate) fn run(
     orbit.altitude = altitude;
     orbit.look_pitch = view.look_up;
     if view.pan != 0.0 {
-        orbit.yaw += view.pan * dt;
+        orbit.yaw += (view.pan * dt) as f64;
     }
     ABLATE.store(view.ablate.index(), Ordering::Relaxed);
     let patch_shown = crate::render::patchview::on_screen().is_some();
@@ -267,7 +268,9 @@ pub(crate) fn run(
         Phase::Start => {}
         Phase::Settle(t) => {
             let t = t + dt;
-            let wants_patch = view.altitude < PATCH_ALTITUDE && view.pan == 0.0;
+            let wants_patch = crate::util::config::AppConfig::get().patch_enabled
+                && view.altitude < PATCH_ALTITUDE
+                && view.pan == 0.0;
             let ready = t >= view.settle && (!wants_patch || patch_shown || t >= PATCH_WAIT_S);
             state.phase = if ready { Phase::Measure(0.0) } else { Phase::Settle(t) };
             if ready {
@@ -323,7 +326,7 @@ pub(crate) fn run(
                 state.sweep.push(SweepFrame {
                     t: t - SKIP_S,
                     leg,
-                    altitude,
+                    altitude: altitude as f32,
                     frame_ms: dt * 1000.0,
                     opaque_ms: opaque,
                     transparent_ms: transparent,
@@ -402,8 +405,8 @@ fn next(state: &mut State, sites: &[(f32, f32); 5], orbit: &mut Orbit) {
 /// the trigger follows the camera).
 fn enter(view: &View, sites: &[(f32, f32); 5], orbit: &mut Orbit, state: &mut State) {
     let (pitch, yaw) = sites[site_index(view.site)];
-    orbit.pitch = pitch;
-    orbit.yaw = yaw;
+    orbit.pitch = pitch as f64;
+    orbit.yaw = yaw as f64;
     orbit.altitude = view.altitude;
     orbit.target_altitude = view.altitude;
     // The sweep's image change starts with its settle, so the readbacks

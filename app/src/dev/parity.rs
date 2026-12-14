@@ -406,3 +406,332 @@ fn harness_shader_validates() {
         .unwrap_or_else(|e| panic!("validation error\n{}", e.emit_to_string(&src)));
 }
 
+/// K2 twin parity test on heights (`docs/layer1-plan.md` §2 Checkpoint K2):
+/// Runs the exact `height.wgsl` `eval_height_split` on the GPU in a wgpu
+/// compute pass across all 12 `scenes.toml` presets (at band 0 limit, band 1,
+/// and band 2 vertex spacings on a max-radius planet) and verifies GPU vs Rust
+/// `sim_detail::height::eval_height` agrees within 1 mm on every preset.
+#[test]
+fn height_twin_parity_across_presets() {
+    let table = sim_detail::scene::ScenesTable::load().expect("scenes.toml");
+    assert_eq!(table.scenes.len(), 12);
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct HeightCase {
+        int_m: [i32; 3],
+        seed: u32,
+        frac_m: [f32; 3],
+        leaf_spacing_m: f32,
+        roughness_m: f32,
+        ridge: f32,
+        rock: f32,
+        age: f32,
+        erode: f32,
+        v_spacing_m: f32,
+        _pad: [f32; 2],
+    }
+
+    let mut cases = Vec::new();
+    let mut labels = Vec::new();
+    let radius_m = 12_742_000.0_f64; // 2× Earth radius
+    let spacings = [0.0_f32, 0.3, 4.8, 75.0];
+    let points_per_preset = 64usize;
+
+    for (pi, scene) in table.scenes.iter().enumerate() {
+        let hp = sim_detail::height::HeightParams::from_scene(&scene.inputs, 1200.0, scene.seed as u32);
+        for &vs in &spacings {
+            for k in 0..points_per_preset {
+                let idx = pi * 1000 + k;
+                let z = 1.0 - (2.0 * idx as f64 + 1.0) / 16000.0;
+                let rr = (1.0 - z * z).max(0.0).sqrt();
+                let a = idx as f64 * 2.399_963_229_728_653;
+                let dir = [rr * a.cos(), z, rr * a.sin()];
+                let sp = sim_detail::height::SplitPos::from_dir_radius(dir, radius_m);
+                cases.push(HeightCase {
+                    int_m: sp.int_m,
+                    seed: hp.seed,
+                    frac_m: sp.frac_m,
+                    leaf_spacing_m: hp.leaf_spacing_m,
+                    roughness_m: hp.roughness_m,
+                    ridge: hp.ridge,
+                    rock: hp.rock,
+                    age: hp.age,
+                    erode: hp.erode,
+                    v_spacing_m: vs,
+                    _pad: [0.0; 2],
+                });
+                labels.push((scene.id.clone(), vs, sp, hp));
+            }
+        }
+    }
+
+    let noise_src = include_str!("../../assets/shaders/noise.wgsl").replace("\r\n", "\n");
+    let pcg3_src = function(&noise_src, "pcg3");
+    let height_src = crate::render::effects::HEIGHT_WGSL;
+    let wgsl = format!(
+        "{}\n{pcg3_src}\n{height_src}\n\
+struct HeightCase {{
+    int_m: vec3<i32>,
+    seed: u32,
+    frac_m: vec3<f32>,
+    leaf_spacing_m: f32,
+    roughness_m: f32,
+    ridge: f32,
+    rock: f32,
+    age: f32,
+    erode: f32,
+    v_spacing_m: f32,
+    _pad0: f32,
+    _pad1: f32,
+}};
+@group(0) @binding(0) var<storage, read> cases: array<HeightCase>;
+@group(0) @binding(1) var<storage, read_write> results: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let i = id.x;
+    if (i >= arrayLength(&cases)) {{ return; }}
+    let c = cases[i];
+    results[i] = eval_height_split(
+        c.int_m,
+        c.frac_m,
+        c.leaf_spacing_m,
+        c.roughness_m,
+        c.ridge,
+        c.rock,
+        c.age,
+        c.erode,
+        c.seed,
+        c.v_spacing_m,
+    );
+}}
+",
+        sim_detail::wgsl_consts()
+    );
+
+    // Validate the parity compute shader with naga even if no GPU adapter is present.
+    let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("height parity parse error\n{}", e.emit_to_string(&wgsl)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("height parity validation error\n{}", e.emit_to_string(&wgsl)));
+
+    let instance = wgpu::Instance::default();
+    let Some(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok() else {
+        eprintln!("height_twin_parity_across_presets: skipped GPU run (no adapter; naga validated)");
+        return;
+    };
+    let adapter_name = adapter.get_info().name;
+    let (device, queue) = bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let shader_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("height_parity"),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &shader_mod,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+
+    let mut in_bytes = Vec::with_capacity(cases.len() * 64);
+    for c in &cases {
+        for v in c.int_m {
+            in_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        in_bytes.extend_from_slice(&c.seed.to_le_bytes());
+        for v in c.frac_m {
+            in_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [c.leaf_spacing_m, c.roughness_m, c.ridge, c.rock, c.age, c.erode, c.v_spacing_m, c._pad[0], c._pad[1]] {
+            in_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: &in_bytes,
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let out_size = (cases.len() * 16) as u64;
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: out_size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: out_size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: input.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: output.as_entire_binding() },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(cases.len().div_ceil(64) as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, out_size);
+    queue.submit([encoder.finish()]);
+    readback.map_async(wgpu::MapMode::Read, .., |r| r.expect("map"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let data = readback.get_mapped_range(..).expect("mapped");
+    let gpu: Vec<[f32; 4]> = data
+        .chunks_exact(16)
+        .map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[4 * k..4 * k + 4].try_into().unwrap())))
+        .collect();
+
+    let mut worst_mm = 0.0f32;
+    let mut worst_preset = String::new();
+    for ((id, vs, sp, hp), g) in labels.iter().zip(&gpu) {
+        let rust = sim_detail::height::eval_height(*sp, *hp, *vs);
+        let diff_mm = (rust.h_m - g[0]).abs() * 1000.0;
+        if diff_mm > worst_mm {
+            worst_mm = diff_mm;
+            worst_preset = format!("{id} (vs={vs} m)");
+        }
+        assert!(
+            diff_mm < 1.0,
+            "K2 height twin mismatch on {id} (vs={vs} m): rust={} m, gpu={} m, diff={diff_mm:.4} mm >= 1 mm",
+            rust.h_m,
+            g[0]
+        );
+    }
+    eprintln!(
+        "K2 height_twin_parity on {adapter_name}: {} samples across 12 presets, worst diff = {worst_mm:.4} mm ({worst_preset}) < 1.0 mm",
+        cases.len()
+    );
+}
+
+#[test]
+fn gpu_tile_seam_parity() {
+    let instance = wgpu::Instance::default();
+    let Some(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok() else {
+        eprintln!("gpu_tile_seam_parity: skipped (no GPU adapter)");
+        return;
+    };
+    let adapter_name = adapter.get_info().name;
+    let (device, queue) = bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let wgsl = format!(
+        "{}\n\
+struct InTile {{
+    origin_rel: vec4<f32>,
+    p0_span: vec4<f32>,
+    uv_st: vec4<f32>,
+    grid_info: vec4<f32>,
+}};
+@group(0) @binding(0) var<storage, read> tiles: array<InTile>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec4<f32>>;
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let i = id.x;
+    let t = tiles[i];
+    let step = t.p0_span.w / f32(TILE_QUADS);
+    let gx = select(0.0, f32(TILE_QUADS), i == 0u);
+    let gy = 16.0;
+    let duv = (vec2<f32>(gx, gy) - vec2<f32>(f32(TILE_QUADS) * 0.5)) * step;
+    let face = u32(t.origin_rel.w + 0.5);
+    let delta = cube_to_sphere_delta(face, t.p0_span.xyz, t.uv_st.zw, t.grid_info.x, duv);
+    let h_r = 0.00401289;
+    let local = t.origin_rel.xyz + delta * (1.0 + h_r);
+    out[i] = vec4<f32>(local, length(delta));
+}}",
+        crate::render::tiles::wgsl_consts()
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("tile_seam"),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("tile_seam"),
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let face = 2usize;
+    let lvl = 17u32;
+    let sz = 1.0 / (1u64 << lvl) as f64;
+    let r_ref = 1.00401289_f64;
+    let mk = |ix: u32, iy: u32, cam: bevy::math::DVec3| -> [f32; 16] {
+        let uc = (ix as f64 + 0.5) * sz;
+        let vc = (iy as f64 + 0.5) * sz;
+        let (n, r, u) = sim_space::cube::FACES[face];
+        let (n, r, u) = (
+            bevy::math::DVec3::from_array(crate::util::math::to_bevy_f64(n)),
+            bevy::math::DVec3::from_array(crate::util::math::to_bevy_f64(r)),
+            bevy::math::DVec3::from_array(crate::util::math::to_bevy_f64(u)),
+        );
+        let s0 = ((uc * 2.0 - 1.0) * std::f64::consts::FRAC_PI_4).tan();
+        let t0 = ((vc * 2.0 - 1.0) * std::f64::consts::FRAC_PI_4).tan();
+        let q = n + r * s0 + u * t0;
+        let inv_l0 = 1.0 / q.length();
+        let pc = q * inv_l0;
+        let orel = (pc * r_ref - cam).as_vec3();
+        [
+            orel.x, orel.y, orel.z, face as f32,
+            pc.x as f32, pc.y as f32, pc.z as f32, sz as f32,
+            uc as f32, vc as f32, s0 as f32, t0 as f32,
+            inv_l0 as f32, ix as f32, iy as f32, lvl as f32,
+        ]
+    };
+    let cam = bevy::math::DVec3::from_array(crate::render::tiles::cube_to_sphere_f64(face, 89598.5 * sz, 33680.5 * sz)) * (r_ref + 100.0 / 6.371e6);
+    let data = [mk(89598, 33680, cam), mk(89599, 33680, cam)];
+    let bytes: Vec<u8> = data.iter().flat_map(|a| a.iter().flat_map(|f| f.to_le_bytes())).collect();
+    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: &bytes,
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 32,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 32,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: input.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: output.as_entire_binding() },
+        ],
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(2, 1, 1);
+    }
+    enc.copy_buffer_to_buffer(&output, 0, &readback, 0, 32);
+    queue.submit([enc.finish()]);
+    readback.map_async(wgpu::MapMode::Read, .., |r| r.expect("map"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let mapped = readback.get_mapped_range(..).expect("mapped");
+    let out: Vec<[f32; 4]> = mapped.chunks_exact(16).map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[4 * k..4 * k + 4].try_into().unwrap()))).collect();
+    let p0 = bevy::math::Vec3::new(out[0][0], out[0][1], out[0][2]);
+    let p1 = bevy::math::Vec3::new(out[1][0], out[1][1], out[1][2]);
+    let gap_m = (p0 - p1).length() as f64 * 6.371e6;
+    eprintln!("GPU tile seam on {adapter_name}: p0={p0:?} (|d|={:.3e}), p1={p1:?} (|d|={:.3e}), gap={:.4} mm", out[0][3], out[1][3], gap_m * 1000.0);
+    assert!(gap_m < 1e-3, "GPU tile seam gap {:.4} mm >= 1 mm", gap_m * 1000.0);
+}
+
+

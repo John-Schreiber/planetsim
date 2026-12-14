@@ -47,8 +47,11 @@ pub(crate) struct Globe {
     pub(crate) legacy_space_gen: u64,
     /// The finer render mesh over `topology` (flat map / blend / legacy mode).
     pub(crate) refined: Arc<refine::Refined>,
-    /// Per-cell keyframes on the GPU, and how to blend them this frame.
+    /// Per-cell keyframes on the GPU, CPU mirror of the exact shown keyframe
+    /// buffer (so `surface_height_m_at_f64` matches the GPU's `smooth.rs`
+    /// keyframe blend bit-for-bit with zero lag), and how to blend them this frame.
     pub(crate) cells: Handle<ShaderBuffer>,
+    pub(crate) shown_cells: Vec<u32>,
     pub(crate) blend: Blend,
 }
 
@@ -69,38 +72,96 @@ impl Globe {
     }
 
     /// Shown ground height above sea level at Bevy unit direction `bevy_dir`
-    /// (metres, matching the CDLOD tile vertex shader's `shore` + `disp_recipe`
-    /// twin at vertex spacing `v_spacing` radians). Returns 0 over sea or
-    /// before elevation data has arrived.
+    /// (metres, matching the CDLOD tile vertex shader's `shore`, `disp_recipe`,
+    /// and `eval_height_split` twin at vertex spacing `v_spacing` radians).
+    /// Returns 0 over sea or before elevation data has arrived.
     pub(crate) fn surface_height_m_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
+        self.surface_height_m_at_f64(bevy_dir.as_dvec3(), v_spacing)
+    }
+
+    /// Double-precision variant of [`Self::surface_height_m_at`], preserving
+    /// sub-millimetre split-domain precision at eye height (L1-2c/2d).
+    pub(crate) fn surface_height_m_at_f64(&self, bevy_dir: bevy::math::DVec3, v_spacing: f32) -> f32 {
         let n = self.topology.len();
         if self.elevation.len() != n {
             return 0.0;
         }
-        let up = bevy_dir.normalize_or(Vec3::Y);
+        let up64 = bevy_dir.normalize_or(bevy::math::DVec3::Y);
+        let up = up64.as_vec3();
         let sim_d = crate::util::math::to_sim(up);
-        let (tri, w) = self.topology.locate3(sim_d);
-        let above = tri.map(|c| (self.elevation[c as usize] - self.sea_level) as f64);
-        let floored: f64 = (0..3).map(|k| w[k] as f64 * above[k].max(0.0)).sum();
-        let code: f64 = (0..3).map(|k| w[k] as f64 * crate::render::shore::code_of(above[k])).sum();
-        let amp: f64 = if self.coast_amp.len() == n {
-            (0..3).map(|k| w[k] as f64 * self.coast_amp[tri[k] as usize] as f64).sum()
-        } else {
-            0.0
+        // Exact 2-hop Wendland C2 gather matching `globe_vertex.wesl::accum_space`.
+        // When `shown_cells` is populated (live rendering), read the exact
+        // keyframe-blended `cell_data` that the GPU vertex shader reads so
+        // `smooth.rs` playback lag and unorm8 quantization match bit-for-bit.
+        let weights = self.topology.accum_weights(sim_d);
+        let q8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0;
+        let unpack4x8 = |w: u32| -> [f32; 4] {
+            [
+                (w & 0xff) as f32 / 255.0,
+                ((w >> 8) & 0xff) as f32 / 255.0,
+                ((w >> 16) & 0xff) as f32 / 255.0,
+                ((w >> 24) & 0xff) as f32 / 255.0,
+            ]
         };
-        let rough: f32 = if self.roughness.len() == n {
-            (0..3).map(|k| w[k] * self.roughness[tri[k] as usize]).sum()
-        } else {
-            0.0
-        };
+        let n_blend = self.blend.n_cells as usize;
+        let cw = crate::sim_bridge::prep::CELL_WORDS;
+        let use_shown = n_blend == n
+            && !self.shown_cells.is_empty()
+            && self.blend.slots.iter().all(|&s| ((s as usize + 1) * n_blend * cw) <= self.shown_cells.len());
+        let mut floored = 0.0f64;
+        let mut code = 0.0f64;
+        let mut amp = 0.0f64;
+        let mut rough = 0.0f32;
         let mut rec = [0.0f32; 4];
-        if self.recipe.len() == n {
-            for k in 0..3 {
-                let r = self.recipe[tri[k] as usize];
-                for j in 0..4 {
-                    rec[j] += w[k] * r[j];
+        let mut leaf_spacing_rad = 0.0f64;
+        for &(c, w64) in &weights {
+            let wf = w64 as f32;
+            if use_shown {
+                for s in 0..4 {
+                    let sw = self.blend.weights[s];
+                    if sw == 0.0 {
+                        continue;
+                    }
+                    let w = wf * sw;
+                    let w_f64 = w64 * sw as f64;
+                    let base = (self.blend.slots[s] as usize * n_blend + c) * cw;
+                    let e = f32::from_bits(self.shown_cells[base]);
+                    floored += w_f64 * (e.max(0.0) as f64);
+                    code += w_f64 * (0.5 + 0.5 * (e / 6000.0).clamp(-1.0, 1.0) as f64);
+                    let gd = unpack4x8(self.shown_cells[base + 12]);
+                    for j in 0..4 {
+                        rec[j] += w * gd[j];
+                    }
+                    let w13 = self.shown_cells[base + 13];
+                    let w13_f = unpack4x8(w13);
+                    let rn = w13_f[1];
+                    rough += w * (rn * rn * sim_detail::detail::ROUGH_MAX_M);
+                    amp += w_f64 * ((w13 >> 16) as f64 * (crate::render::shore::NOISE_AMP_MAX / ((1u32 << crate::render::shore::NOISE_AMP_BITS) - 1) as f64));
+                }
+            } else {
+                let above = (self.elevation[c] - self.sea_level) as f64;
+                floored += w64 * above.max(0.0);
+                code += w64 * crate::render::shore::code_of(above);
+                if self.coast_amp.len() == n {
+                    amp += w64 * self.coast_amp[c] as f64;
+                }
+                if self.roughness.len() == n {
+                    let rn = q8((self.roughness[c] / sim_detail::detail::ROUGH_MAX_M).clamp(0.0, 1.0).sqrt());
+                    rough += wf * (rn * rn * sim_detail::detail::ROUGH_MAX_M);
+                }
+                if self.recipe.len() == n {
+                    let r = self.recipe[c];
+                    for j in 0..4 {
+                        rec[j] += wf * q8(r[j]);
+                    }
                 }
             }
+            leaf_spacing_rad += w64 * self.topology.space.area(c).sqrt();
+        }
+        rough = rough.max(0.0);
+        amp = amp.max(0.0);
+        for v in &mut rec {
+            *v = v.clamp(0.0, 1.0);
         }
         let coast_margin = amp * sim_detail::detail::coast_max() as f64 + 0.055;
         let coast_dist = (code - 0.5).abs();
@@ -113,11 +174,27 @@ impl Globe {
         };
         let s = crate::render::shore::coast_height(code, amp, c_noise);
         let on = crate::render::shore::gate(s);
-        let disp_m = if on > 0.0 && rough > 0.0 && v_spacing > 0.0 {
+        let disp_m = if on > 0.0 && rough > 0.0 {
             let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
             let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
-            let ds = sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
-            ds.h as f64 * rough as f64 * sim_detail::detail::DISP_SCALE as f64
+            let ds = if v_spacing > 0.0 {
+                sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, v_spacing.max(1e-3), r_ridge, rec[1], rec[2], rec[3], 0.0)
+            } else {
+                sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, 1e-3, r_ridge, rec[1], rec[2], rec[3], 0.0)
+            };
+            let leaf_spacing_m = (leaf_spacing_rad * self.radius_m as f64) as f32;
+            let split_pos = sim_detail::height::SplitPos::from_dir_radius(up64.to_array(), self.radius_m as f64);
+            let hp = sim_detail::height::HeightParams {
+                leaf_spacing_m,
+                roughness_m: rough,
+                ridge: r_ridge,
+                rock: rec[1],
+                age: rec[2],
+                erode: rec[3],
+                seed: 0,
+            };
+            let hs = sim_detail::height::eval_height(split_pos, hp, (v_spacing * self.radius_m).max(0.0));
+            ds.h as f64 * rough as f64 * sim_detail::detail::DISP_SCALE as f64 + hs.h_m as f64
         } else {
             0.0
         };
@@ -126,12 +203,21 @@ impl Globe {
         crate::render::shore::draw_height(f_h, s).max(0.0) as f32
     }
 
+    /// Camera-independent limit-surface ground height above sea level at
+    /// `bevy_dir` (f64 unit direction), in planet radii (`v_spacing = 0.0`).
+    pub(crate) fn limit_height_radii_at(&self, bevy_dir: bevy::math::DVec3) -> f64 {
+        let up = bevy_dir.normalize_or(bevy::math::DVec3::Y);
+        let h_m = self.surface_height_m_at_f64(up, 0.0) as f64;
+        (self.shown_exaggeration as f64 / self.radius_m as f64) * h_m
+    }
+
     /// Shown ground height above sea level at `bevy_dir` in planet radii.
     pub(crate) fn ground_height_radii_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
         self.shown_exaggeration / self.radius_m * self.surface_height_m_at(bevy_dir, v_spacing)
     }
 
     /// Shown surface radius from planet centre at `bevy_dir`, in planet radii.
+    #[allow(dead_code)]
     pub(crate) fn surface_radius_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
         1.0 + self.ground_height_radii_at(bevy_dir, v_spacing)
     }
@@ -262,6 +348,7 @@ pub(crate) fn reshape_globe(
     }
     if let Some(cells) = up.cells {
         use bevy::asset::RenderAssetUsages;
+        globe.shown_cells = cells.clone();
         // Render-world only, so the data moves to the GPU side uncopied.
         let _ = buffers.insert(&globe.cells, ShaderBuffer::new(cells, RenderAssetUsages::RENDER_WORLD));
         telemetry.reshapes += 1;
@@ -381,6 +468,7 @@ pub(crate) fn setup(
         shown_exaggeration: 0.0,
         refined,
         cells,
+        shown_cells: Vec::new(),
         blend: Blend::default(),
     });
 
@@ -442,6 +530,7 @@ mod tests {
             legacy_space_gen: 0,
             refined,
             cells: Handle::default(),
+            shown_cells: Vec::new(),
             blend: Blend::default(),
         };
 

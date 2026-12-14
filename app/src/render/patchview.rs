@@ -545,6 +545,7 @@ pub(crate) struct Dwell {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn focus_trigger(
     orbit: Res<crate::input::camera::Orbit>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     map: Res<crate::input::mapview::MapView>,
     link: Res<crate::sim_bridge::simthread::Link>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -552,9 +553,13 @@ pub(crate) fn focus_trigger(
     globe: Res<crate::render::globe::Globe>,
     mut dwell: Local<Dwell>,
 ) {
-    let low = orbit.altitude < FOCUS_ALTITUDE && map.t < 0.1;
+    // L1-2f: focus patch is off by default; set PLANETSIM_PATCH=1 for A/B comparison.
+    if !crate::util::config::AppConfig::get().patch_enabled {
+        return;
+    }
+    let low = (orbit.altitude as f32) < FOCUS_ALTITUDE && map.t < 0.1;
     if !low {
-        if dwell.active.is_some() && (orbit.altitude > 2.0 * FOCUS_ALTITUDE || map.t > 0.1) {
+        if dwell.active.is_some() && ((orbit.altitude as f32) > 2.0 * FOCUS_ALTITUDE || map.t > 0.1) {
             dwell.active = None;
             let _ = link.tx.send(crate::sim_bridge::simthread::Command::FocusPatch(None));
         }
@@ -562,7 +567,7 @@ pub(crate) fn focus_trigger(
         return;
     }
     let (Ok(window), Ok((cam, tf))) = (window.single(), camera.single()) else { return };
-    let Some(hit) = crate::input::pick::screen_center(window, cam, tf, &globe, &map) else { return };
+    let Some(hit) = crate::input::pick::screen_center(window, cam, tf, &floating_origin, &globe, &map) else { return };
     let here = hit.bevy_dir;
     let reach = (0.5 * target_patch_width_m() / globe.radius_m as f64) as f32;
     if dwell.active.is_some_and(|a| a.angle_between(here) < 0.6 * reach) {

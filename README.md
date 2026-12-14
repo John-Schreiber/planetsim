@@ -107,6 +107,8 @@ The tables below are generated from that file (a test checks them).
 | Ctrl+4 | fly to view 4 (Shift: store this view) |
 | Ctrl+Q | roll left |
 | Ctrl+F | roll right |
+| V | walk at eye height (1.7 m) |
+| N | crouch (0.4 m) |
 <!-- end keys -->
 
 **View**

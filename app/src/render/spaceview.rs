@@ -188,10 +188,11 @@ pub(crate) fn update_space_view(
     latest: Res<crate::ui::Latest>,
     globe: Res<Globe>,
     map: Res<MapView>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     tiles: Option<Res<TileState>>,
     mut assets: ResMut<Assets<GizmoAsset>>,
     mut commands: Commands,
-    mut lines: Query<(&mut Gizmo, &mut Visibility), With<SpaceViewLines>>,
+    mut lines: Query<(&mut Gizmo, &mut Visibility, &mut Transform), With<SpaceViewLines>>,
     mut tile_gizmos: Gizmos<TileOutlineGizmos>,
 ) {
     let t0 = Instant::now();
@@ -263,7 +264,7 @@ pub(crate) fn update_space_view(
                 match sv.entities {
                     Some((le, se)) => {
                         for (e, h) in [(le, leaves), (se, seams)] {
-                            if let Ok((mut g, _)) = lines.get_mut(e) {
+                            if let Ok((mut g, _, _)) = lines.get_mut(e) {
                                 g.handle = h;
                             }
                         }
@@ -295,18 +296,27 @@ pub(crate) fn update_space_view(
         }
     }
 
+    // Shift retained gizmo entities by `-floating_origin`.
+    let shift = (-floating_origin.origin).as_vec3();
+    for (_, _, mut tf) in &mut lines {
+        tf.translation = shift;
+    }
+
     // The LoD tiles selected this frame, as outlines.
     if shown && sv.tiles && let Some(state) = tiles {
         let r = 1.0 + look.cfg.lift;
         for t in &state.last_gpu {
-            let (u0, v0, s, face) = (t.rect.x as f64, t.rect.y as f64, t.rect.z as f64, t.rect.w as u8);
+            let s = t.p0_span.w as f64;
             if s <= 0.0 {
                 continue;
             }
+            let face = t.origin_rel.w.round() as u8;
+            let u0 = t.grid_info.y as f64 * s;
+            let v0 = t.grid_info.z as f64 * s;
             for e in Edge::ALL {
                 let pts = edge_points(face, u0, v0, s, e, 0.0, 6);
                 for w in pts.windows(2) {
-                    tile_gizmos.line(to_bevy(w[0]) * r, to_bevy(w[1]) * r, look.tile);
+                    tile_gizmos.line(to_bevy(w[0]) * r + shift, to_bevy(w[1]) * r + shift, look.tile);
                 }
             }
         }

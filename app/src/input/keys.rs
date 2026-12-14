@@ -35,6 +35,7 @@ actions! {
     MoveForward = "move_forward", MoveLeft = "move_left", MoveBack = "move_back", MoveRight = "move_right",
     AltitudeUp = "altitude_up", AltitudeDown = "altitude_down", HomeView = "home_view", Spin = "spin",
     Focus = "focus", RollLeft = "roll_left", RollRight = "roll_right",
+    WalkEye = "walk_eye", Crouch = "crouch",
     View1 = "view_1", View2 = "view_2", View3 = "view_3", View4 = "view_4",
     LayerTerrain = "layer_terrain", LayerPrecipitation = "layer_precipitation", LayerTemperature = "layer_temperature",
     LayerPlates = "layer_plates", LayerFertility = "layer_fertility", LayerLife = "layer_life", LayerCoast = "layer_coast",
@@ -63,6 +64,22 @@ pub(crate) struct CameraFeel {
     pub(crate) mouselook_from: f32,
     pub(crate) roll_rate: f32,
     pub(crate) focus_altitude: f32,
+    #[serde(default = "default_eye_height_m")]
+    pub(crate) eye_height_m: f32,
+    #[serde(default = "default_crouch_height_m")]
+    pub(crate) crouch_height_m: f32,
+    #[serde(default = "default_walk_speed_m_s")]
+    pub(crate) walk_speed_m_s: f32,
+}
+
+fn default_eye_height_m() -> f32 {
+    1.7
+}
+fn default_crouch_height_m() -> f32 {
+    0.4
+}
+fn default_walk_speed_m_s() -> f32 {
+    1.6
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]

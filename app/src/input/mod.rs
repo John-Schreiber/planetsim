@@ -30,7 +30,9 @@ impl Plugin for InputPlugin {
             roll: 0.0,
             heading: 0.0,
             look_pitch: 0.0,
+            crouch: false,
         })
+        .init_resource::<camera::FloatingOrigin>()
         .init_resource::<camera::DayNight>()
         .init_resource::<mapview::MapView>()
         .init_resource::<pick::CursorHit>()

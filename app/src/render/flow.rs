@@ -228,6 +228,7 @@ pub(crate) fn update_flow(
     globe: Res<Globe>,
     time: Res<Time>,
     map: Res<crate::input::mapview::MapView>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     camera: Query<(&Transform, &Projection), With<Camera3d>>,
     mut streaks: Query<(&FlowStreaks, &mut Visibility, &mut Transform), Without<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -238,10 +239,11 @@ pub(crate) fn update_flow(
         FlowMode::Wind => flow.wind.len(),
         _ => flow.current.len(),
     };
+    let eye_planet = floating_origin.cam_pos.as_vec3();
     let lens = camera.single().ok().and_then(|(t, p)| match p {
         Projection::Perspective(p) => {
             let ty = (0.5 * p.fov).tan();
-            Some(Lens { eye: t.translation, fwd: t.forward().as_vec3(), right: t.right().as_vec3(), up: t.up().as_vec3(), ty, tx: ty * p.aspect_ratio })
+            Some(Lens { eye: eye_planet, fwd: t.forward().as_vec3(), right: t.right().as_vec3(), up: t.up().as_vec3(), ty, tx: ty * p.aspect_ratio })
         }
         _ => None,
     });
@@ -332,7 +334,7 @@ pub(crate) fn update_flow(
     // (blended, at the globe's centre) would otherwise paint over the
     // streaks. Depth still hides them behind the ground.
     let origin = lens.eye;
-    anchor.translation = origin;
+    anchor.translation = (floating_origin.cam_pos - floating_origin.origin).as_vec3();
     let mut pts = [Vec3::ZERO; TRAIL + 1];
     for t in &tracers {
         if t.filled == 0 {

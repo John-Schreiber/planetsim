@@ -498,7 +498,7 @@ pub fn update_ui(
     telemetry.ui_rebuilds += 1;
     let Some(f) = &latest.0 else { return };
     let shown = exaggeration.scale;
-    let planet = planet_table(f, orbit.altitude * globe.radius_m / 1000.0, shown);
+    let planet = planet_table(f, orbit.altitude as f32 * globe.radius_m / 1000.0, shown);
     for (entity, &b) in &bodies {
         let mut sp: Spans = Vec::new();
         match b {

@@ -74,6 +74,9 @@ altitude_rate = 1.5
 mouselook_from = 0.6
 roll_rate = 0.8
 focus_altitude = 0.15
+eye_height_m = 1.7
+crouch_height_m = 0.4
+walk_speed_m_s = 1.6
 
 [[pointer]]
 input = "left drag"
@@ -191,6 +194,16 @@ action = "roll_right"
 keys = ["Ctrl+KeyF"]
 label = "roll right"
 help = "roll"
+[[key]]
+action = "walk_eye"
+keys = ["KeyV"]
+label = "walk at eye height (1.7 m)"
+help = "walk"
+[[key]]
+action = "crouch"
+keys = ["KeyN"]
+label = "crouch (0.4 m)"
+help = "crouch"
 
 # ------------------------------------------------------------------- view
 [[key]]
