@@ -113,17 +113,42 @@ impl Globe {
         };
         let s = crate::render::shore::coast_height(code, amp, c_noise);
         let on = crate::render::shore::gate(s);
-        let disp_m = if on > 0.0 && rough > 0.0 && v_spacing > 0.0 {
+        let disp_m = if on > 0.0 && rough > 0.0 {
             let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
             let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
-            let ds = sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
-            ds.h as f64 * rough as f64 * sim_detail::detail::DISP_SCALE as f64
+            let ds = if v_spacing > 0.0 {
+                sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, v_spacing.max(1e-3), r_ridge, rec[1], rec[2], rec[3], 0.0)
+            } else {
+                sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, 1e-3, r_ridge, rec[1], rec[2], rec[3], 0.0)
+            };
+            let leaf_spacing_rad: f64 = (0..3).map(|k| w[k] as f64 * self.topology.space.area(tri[k] as usize).sqrt()).sum();
+            let leaf_spacing_m = (leaf_spacing_rad * self.radius_m as f64) as f32;
+            let split_pos = sim_detail::height::SplitPos::from_dir_radius(up.as_dvec3().to_array(), self.radius_m as f64);
+            let hp = sim_detail::height::HeightParams {
+                leaf_spacing_m,
+                roughness_m: rough,
+                ridge: r_ridge,
+                rock: rec[1],
+                age: rec[2],
+                erode: rec[3],
+                seed: 0,
+            };
+            let hs = sim_detail::height::eval_height(split_pos, hp, (v_spacing * self.radius_m).max(0.0));
+            ds.h as f64 * rough as f64 * sim_detail::detail::DISP_SCALE as f64 + hs.h_m as f64
         } else {
             0.0
         };
         let patch_delta = crate::render::patchview::delta_m_at(up, self.radius_m as f64);
         let f_h = crate::render::shore::base(floored, s) + (disp_m * on + patch_delta);
         crate::render::shore::draw_height(f_h, s).max(0.0) as f32
+    }
+
+    /// Camera-independent limit-surface ground height above sea level at
+    /// `bevy_dir` (f64 unit direction), in planet radii (`v_spacing = 0.0`).
+    pub(crate) fn limit_height_radii_at(&self, bevy_dir: bevy::math::DVec3) -> f64 {
+        let up = bevy_dir.normalize_or(bevy::math::DVec3::Y);
+        let h_m = self.surface_height_m_at(up.as_vec3(), 0.0) as f64;
+        (self.shown_exaggeration as f64 / self.radius_m as f64) * h_m
     }
 
     /// Shown ground height above sea level at `bevy_dir` in planet radii.

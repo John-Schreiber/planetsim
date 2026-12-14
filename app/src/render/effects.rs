@@ -30,6 +30,8 @@ const AIR_WGSL: &str = include_str!("../../assets/shaders/air.wgsl");
 pub(crate) const BRDF_WGSL: &str = include_str!("../../assets/shaders/brdf.wgsl");
 /// The coast surface, shared by the vertex and fragment shaders.
 const COAST_WGSL: &str = include_str!("../../assets/shaders/coast.wgsl");
+/// The band 3->0 limit surface, shared by the vertex shader and parity tests.
+pub(crate) const HEIGHT_WGSL: &str = include_str!("../../assets/shaders/height.wgsl");
 /// The per-pixel coast's cell lookup (tiles' fragment shader only).
 const COAST_TILES_WGSL: &str = include_str!("../../assets/shaders/coast_tiles.wgsl");
 /// What the legacy globe's fragment shader has instead (no cell lookup).
@@ -64,7 +66,7 @@ fn globe_vertex_wesl() -> String {
     let src = include_str!("../../assets/shaders/globe_vertex.wesl");
     assert!(src.contains("// @globe-vertex-header"), "globe_vertex.wesl lost its header marker");
     let header = format!(
-        "{}\n{NOISE_WGSL}\n{}\n{COAST_WGSL}",
+        "{}\n{NOISE_WGSL}\n{HEIGHT_WGSL}\n{}\n{COAST_WGSL}",
         sim_detail::wgsl_consts(),
         crate::render::shader_defs::globe_vertex_header(),
     );
@@ -313,6 +315,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             uv_st: Vec4::splat(3.5),
             morph: Vec4::splat(4.5),
             grid_info: Vec4::splat(5.5),
+            tile_m_int: bevy::math::IVec4::splat(7),
+            tile_m_frac: Vec4::splat(6.5),
         };
         let mut buf = StorageBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode TileGpu");
@@ -324,6 +328,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("uv_st", 3.5f32.to_le_bytes()),
             ("morph", 4.5f32.to_le_bytes()),
             ("grid_info", 5.5f32.to_le_bytes()),
+            ("tile_m_int", 7i32.to_le_bytes()),
+            ("tile_m_frac", 6.5f32.to_le_bytes()),
         ];
         assert_eq!(members.len(), expected.len());
         for (m, &(name, tag)) in members.iter().zip(expected) {

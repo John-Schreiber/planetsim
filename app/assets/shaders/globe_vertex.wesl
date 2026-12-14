@@ -35,6 +35,10 @@ struct TileGpu {
     morph: vec4<f32>,
     // x: inv_l0 (1 / |Q0|), y: tile ix, z: tile iy, w: level.
     grid_info: vec4<f32>,
+    // xyz: integer tile centre in world metres floor(P0_f64 * radius_m), w: 0.
+    tile_m_int: vec4<i32>,
+    // xyz: sub-metre fractional tile centre, w: planet radius_m.
+    tile_m_frac: vec4<f32>,
 };
 
 @if(GLOBE_TILES)
@@ -201,6 +205,7 @@ struct CellSample {
     fire: f32,
     amp: f32,
     rough: f32,
+    leaf_spacing: f32,
 };
 
 fn accum_leaf(cell: u32, wc: f32, acc: ptr<function, CellSample>) {
@@ -272,6 +277,7 @@ fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellS
         }
         let w = wendland_c2(sqrt(q2));
         total += w;
+        (*acc).leaf_spacing += w * (1.0 / (max(s.w, 1e-6) * 2.2));
         accum_leaf(j, w, acc);
     }
     if (total > 0.0) {
@@ -291,7 +297,9 @@ fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellS
         (*acc).fire *= inv;
         (*acc).rough *= inv;
         (*acc).amp *= inv;
+        (*acc).leaf_spacing *= inv;
     } else {
+        (*acc).leaf_spacing = 1.0 / (max(space_samples[leaf].w, 1e-6) * 2.2);
         accum_leaf(leaf, 1.0, acc);
     }
 }
@@ -328,6 +336,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         0.0,
         0.0,
         0.0,
+        0.0,
     );
     var up = vec3<f32>(0.0, 1.0, 0.0);
     var v_spacing = 0.0;
@@ -337,6 +346,10 @@ fn vertex(v: Vertex) -> VertexOutput {
     var tile_p0 = vec3<f32>(0.0, 1.0, 0.0);
     @if(GLOBE_TILES)
     var tile_delta_up = vec3<f32>(0.0);
+    @if(GLOBE_TILES)
+    var tile_m_int = vec3<i32>(0);
+    @if(GLOBE_TILES)
+    var tile_m_frac = vec4<f32>(0.0, 0.0, 0.0, 6371000.0);
 
     @if(GLOBE_TILES) {
         let tile_idx = mesh_functions::get_tag(v.instance_index);
@@ -380,6 +393,8 @@ fn vertex(v: Vertex) -> VertexOutput {
         tile_delta_up = cube_to_sphere_delta(face, p0, tile.uv_st.zw, tile.grid_info.x, duv);
         tile_origin_rel = tile.origin_rel.xyz;
         tile_p0 = p0;
+        tile_m_int = tile.tile_m_int.xyz;
+        tile_m_frac = tile.tile_m_frac;
         up = normalize(p0 + tile_delta_up);
         // Continuous vertex angular spacing (radians): smoothly doubles from
         // fine tile spacing to parent spacing across morph ∈ [0, 1], matching
@@ -459,10 +474,28 @@ fn vertex(v: Vertex) -> VertexOutput {
         if (on > 0.0 && acc.rough > 0.0 && g.params.y > 0.0) {
             let h_norm = clamp((acc.code - 0.5) * 2.0, 0.0, 1.0);
             let r_ridge = clamp(max(ground_d.x, mix(0.35, 0.85, h_norm)), 0.0, 1.0);
-            let ds = disp_recipe(up, DISP_BASE, v_spacing, r_ridge, ground_d.y, ground_d.z, ground_d.w, g.params.w);
+            // Coarse planetary relief (`disp_recipe`, band 4+) plus band 3->0
+            // split-domain limit surface (`eval_height_split`, L1-2d).
+            let ds = disp_recipe(up, DISP_BASE, max(v_spacing, 1e-3), r_ridge, ground_d.y, ground_d.z, ground_d.w, g.params.w);
             let amp_m = acc.rough * DISP_SCALE * g.params.y;
-            disp_m = ds.h * amp_m;
-            grad += ds.grad * (amp_m * on);
+            let radius_m = tile_m_frac.w;
+            let local_m = tile_m_frac.xyz + tile_delta_up * radius_m;
+            let leaf_spacing_m = acc.leaf_spacing * radius_m;
+            let v_spacing_m = v_spacing * radius_m;
+            let hs = eval_height_split(
+                tile_m_int,
+                local_m,
+                leaf_spacing_m,
+                acc.rough * g.params.y,
+                r_ridge,
+                ground_d.y,
+                ground_d.z,
+                ground_d.w,
+                u32(max(g.params.w, 0.0)),
+                v_spacing_m,
+            );
+            disp_m = ds.h * amp_m + hs.x;
+            grad += (ds.grad * amp_m + hs.yzw * radius_m) * on;
             lod_info = vec4<f32>(v_spacing, ds.h * on, ds.acc2, 1.0);
         } else {
             lod_info = vec4<f32>(v_spacing, 0.0, 0.0, 1.0);

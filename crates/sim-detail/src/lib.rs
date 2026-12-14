@@ -7,6 +7,7 @@
 
 pub mod detail;
 pub mod geology;
+pub mod height;
 pub mod scene;
 pub mod tables;
 
@@ -14,5 +15,5 @@ pub mod tables;
 /// (G0 pattern: one source of truth in Rust, prepended by the app before
 /// `noise.wgsl` and the globe shaders).
 pub fn wgsl_consts() -> String {
-    detail::wgsl_consts()
+    format!("{}\n{}", detail::wgsl_consts(), height::wgsl_consts())
 }

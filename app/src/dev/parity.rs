@@ -406,3 +406,211 @@ fn harness_shader_validates() {
         .unwrap_or_else(|e| panic!("validation error\n{}", e.emit_to_string(&src)));
 }
 
+/// K2 twin parity test on heights (`docs/layer1-plan.md` §2 Checkpoint K2):
+/// Runs the exact `height.wgsl` `eval_height_split` on the GPU in a wgpu
+/// compute pass across all 12 `scenes.toml` presets (at band 0 limit, band 1,
+/// and band 2 vertex spacings on a max-radius planet) and verifies GPU vs Rust
+/// `sim_detail::height::eval_height` agrees within 1 mm on every preset.
+#[test]
+fn height_twin_parity_across_presets() {
+    let table = sim_detail::scene::ScenesTable::load().expect("scenes.toml");
+    assert_eq!(table.scenes.len(), 12);
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct HeightCase {
+        int_m: [i32; 3],
+        seed: u32,
+        frac_m: [f32; 3],
+        leaf_spacing_m: f32,
+        roughness_m: f32,
+        ridge: f32,
+        rock: f32,
+        age: f32,
+        erode: f32,
+        v_spacing_m: f32,
+        _pad: [f32; 2],
+    }
+
+    let mut cases = Vec::new();
+    let mut labels = Vec::new();
+    let radius_m = 12_742_000.0_f64; // 2× Earth radius
+    let spacings = [0.0_f32, 0.3, 4.8, 75.0];
+    let points_per_preset = 64usize;
+
+    for (pi, scene) in table.scenes.iter().enumerate() {
+        let hp = sim_detail::height::HeightParams::from_scene(&scene.inputs, 1200.0, scene.seed as u32);
+        for &vs in &spacings {
+            for k in 0..points_per_preset {
+                let idx = pi * 1000 + k;
+                let z = 1.0 - (2.0 * idx as f64 + 1.0) / 16000.0;
+                let rr = (1.0 - z * z).max(0.0).sqrt();
+                let a = idx as f64 * 2.399_963_229_728_653;
+                let dir = [rr * a.cos(), z, rr * a.sin()];
+                let sp = sim_detail::height::SplitPos::from_dir_radius(dir, radius_m);
+                cases.push(HeightCase {
+                    int_m: sp.int_m,
+                    seed: hp.seed,
+                    frac_m: sp.frac_m,
+                    leaf_spacing_m: hp.leaf_spacing_m,
+                    roughness_m: hp.roughness_m,
+                    ridge: hp.ridge,
+                    rock: hp.rock,
+                    age: hp.age,
+                    erode: hp.erode,
+                    v_spacing_m: vs,
+                    _pad: [0.0; 2],
+                });
+                labels.push((scene.id.clone(), vs, sp, hp));
+            }
+        }
+    }
+
+    let noise_src = include_str!("../../assets/shaders/noise.wgsl").replace("\r\n", "\n");
+    let pcg3_src = function(&noise_src, "pcg3");
+    let height_src = crate::render::effects::HEIGHT_WGSL;
+    let wgsl = format!(
+        "{}\n{pcg3_src}\n{height_src}\n\
+struct HeightCase {{
+    int_m: vec3<i32>,
+    seed: u32,
+    frac_m: vec3<f32>,
+    leaf_spacing_m: f32,
+    roughness_m: f32,
+    ridge: f32,
+    rock: f32,
+    age: f32,
+    erode: f32,
+    v_spacing_m: f32,
+    _pad0: f32,
+    _pad1: f32,
+}};
+@group(0) @binding(0) var<storage, read> cases: array<HeightCase>;
+@group(0) @binding(1) var<storage, read_write> results: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let i = id.x;
+    if (i >= arrayLength(&cases)) {{ return; }}
+    let c = cases[i];
+    results[i] = eval_height_split(
+        c.int_m,
+        c.frac_m,
+        c.leaf_spacing_m,
+        c.roughness_m,
+        c.ridge,
+        c.rock,
+        c.age,
+        c.erode,
+        c.seed,
+        c.v_spacing_m,
+    );
+}}
+",
+        sim_detail::wgsl_consts()
+    );
+
+    // Validate the parity compute shader with naga even if no GPU adapter is present.
+    let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("height parity parse error\n{}", e.emit_to_string(&wgsl)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("height parity validation error\n{}", e.emit_to_string(&wgsl)));
+
+    let instance = wgpu::Instance::default();
+    let Some(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok() else {
+        eprintln!("height_twin_parity_across_presets: skipped GPU run (no adapter; naga validated)");
+        return;
+    };
+    let adapter_name = adapter.get_info().name;
+    let (device, queue) = bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let shader_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("height_parity"),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &shader_mod,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+
+    let mut in_bytes = Vec::with_capacity(cases.len() * 64);
+    for c in &cases {
+        for v in c.int_m {
+            in_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        in_bytes.extend_from_slice(&c.seed.to_le_bytes());
+        for v in c.frac_m {
+            in_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [c.leaf_spacing_m, c.roughness_m, c.ridge, c.rock, c.age, c.erode, c.v_spacing_m, c._pad[0], c._pad[1]] {
+            in_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: &in_bytes,
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let out_size = (cases.len() * 16) as u64;
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: out_size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: out_size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: input.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: output.as_entire_binding() },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(cases.len().div_ceil(64) as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, out_size);
+    queue.submit([encoder.finish()]);
+    readback.map_async(wgpu::MapMode::Read, .., |r| r.expect("map"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let data = readback.get_mapped_range(..).expect("mapped");
+    let gpu: Vec<[f32; 4]> = data
+        .chunks_exact(16)
+        .map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[4 * k..4 * k + 4].try_into().unwrap())))
+        .collect();
+
+    let mut worst_mm = 0.0f32;
+    let mut worst_preset = String::new();
+    for ((id, vs, sp, hp), g) in labels.iter().zip(&gpu) {
+        let rust = sim_detail::height::eval_height(*sp, *hp, *vs);
+        let diff_mm = (rust.h_m - g[0]).abs() * 1000.0;
+        if diff_mm > worst_mm {
+            worst_mm = diff_mm;
+            worst_preset = format!("{id} (vs={vs} m)");
+        }
+        assert!(
+            diff_mm < 1.0,
+            "K2 height twin mismatch on {id} (vs={vs} m): rust={} m, gpu={} m, diff={diff_mm:.4} mm >= 1 mm",
+            rust.h_m,
+            g[0]
+        );
+    }
+    eprintln!(
+        "K2 height_twin_parity on {adapter_name}: {} samples across 12 presets, worst diff = {worst_mm:.4} mm ({worst_preset}) < 1.0 mm",
+        cases.len()
+    );
+}
+
+

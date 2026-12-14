@@ -301,6 +301,10 @@ pub(crate) struct TileGpu {
     pub(crate) morph: Vec4,
     /// `x`: `1.0 / |Q0|` (`inv_l0`); `y`: integer tile `ix`; `z`: integer tile `iy`; `w`: `level`.
     pub(crate) grid_info: Vec4,
+    /// `xyz`: integer tile centre in world metres `floor(P0_f64 * radius_m)` for split-domain noise; `w`: 0.
+    pub(crate) tile_m_int: IVec4,
+    /// `xyz`: sub-metre fractional tile centre `(P0_f64 * radius_m - floor)` in `[0, 1)`; `w`: `radius_m`.
+    pub(crate) tile_m_frac: Vec4,
 }
 
 /// Shared 33×33 tile grid mesh: `POSITION` holds `(gx, gy, 0.0)` for
@@ -398,6 +402,8 @@ pub(crate) struct SelectInput {
     pub(crate) target_px_at_4k: f32,
     /// Conservative upper bound on terrain relief height above unit sphere (planet radii).
     pub(crate) max_relief_radii: f32,
+    /// Planet radius in metres (for split-domain world-metre noise origins).
+    pub(crate) radius_m: f64,
     /// Maximum quadtree subdivision depth for this planet radius.
     pub(crate) max_level: u32,
 }
@@ -582,12 +588,15 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         let morph_end = (ctx.splits[level as usize] * MORPH_END_RATIO as f64) as f32;
         let morph_start = morph_end * MORPH_START_RATIO;
         let origin_rel = (pc * ctx.r_ref - ctx.input.floating_origin).as_vec3();
+        let split_m = sim_detail::height::SplitPos::from_dir_radius(pc.to_array(), ctx.input.radius_m);
         let gpu = TileGpu {
             origin_rel: origin_rel.extend(face as f32),
             p0_span: pc.as_vec3().extend(size as f32),
             uv_st: Vec4::new(uc as f32, vc as f32, s0 as f32, t0 as f32),
             morph: Vec4::new(morph_start, morph_end, LIMB_MIN_FACTOR, LIMB_NDOTV_WIDTH),
             grid_info: Vec4::new(inv_l0 as f32, ix as f32, iy as f32, level as f32),
+            tile_m_int: IVec4::new(split_m.int_m[0], split_m.int_m[1], split_m.int_m[2], 0),
+            tile_m_frac: Vec4::new(split_m.frac_m[0], split_m.frac_m[1], split_m.frac_m[2], ctx.input.radius_m as f32),
         };
         out.push(SelectedTile {
             #[cfg(test)]
@@ -748,7 +757,7 @@ pub(crate) fn setup(
     let dummy_ground = images.add(dummy_patch_ground());
     let grid_mesh = meshes.add(shared_grid_mesh());
     let tile_buffer = buffers.add(ShaderBuffer::new(
-        vec![Vec4::ZERO; INITIAL_POOL * 5],
+        vec![UVec4::ZERO; INITIAL_POOL * 7],
         RenderAssetUsages::RENDER_WORLD,
     ));
     let material = materials.add(TileMaterial {
@@ -930,6 +939,7 @@ pub(crate) fn update_tiles(
         viewport_height_px: viewport_h,
         target_px_at_4k: state.target_px_at_4k,
         max_relief_radii,
+        radius_m: globe.radius_m as f64,
         max_level: max_level_for_radius(globe.radius_m),
     };
     let mut scratch = std::mem::take(&mut state.scratch);
@@ -951,13 +961,16 @@ pub(crate) fn update_tiles(
         if state.last_gpu.is_empty() {
             state.last_gpu.push(TileGpu::default());
         }
-        let mut packed: Vec<Vec4> = Vec::with_capacity(state.last_gpu.len() * 5);
+        let mut packed: Vec<UVec4> = Vec::with_capacity(state.last_gpu.len() * 7);
+        let f4 = |v: Vec4| UVec4::new(v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), v.w.to_bits());
         for t in &state.last_gpu {
-            packed.push(t.origin_rel);
-            packed.push(t.p0_span);
-            packed.push(t.uv_st);
-            packed.push(t.morph);
-            packed.push(t.grid_info);
+            packed.push(f4(t.origin_rel));
+            packed.push(f4(t.p0_span));
+            packed.push(f4(t.uv_st));
+            packed.push(f4(t.morph));
+            packed.push(f4(t.grid_info));
+            packed.push(UVec4::new(t.tile_m_int.x as u32, t.tile_m_int.y as u32, t.tile_m_int.z as u32, t.tile_m_int.w as u32));
+            packed.push(f4(t.tile_m_frac));
         }
         let _ = buffers.insert(&state.tile_buffer, ShaderBuffer::new(packed, RenderAssetUsages::RENDER_WORLD));
     }
@@ -1004,6 +1017,7 @@ mod tests {
             viewport_height_px: viewport_h,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii,
+            radius_m: 6.371e6,
             max_level: max_level_for_radius(6.371e6),
         }
     }
@@ -1291,6 +1305,7 @@ mod tests {
             viewport_height_px: 2160.0,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii: 0.02,
+            radius_m: 6.371e6,
             max_level: MAX_LEVEL,
         };
         select_tiles(&away, &mut out);
