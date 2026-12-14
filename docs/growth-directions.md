@@ -393,8 +393,19 @@ Drive subdivision from "detail density".
   [fractal LOD](deprecated/fractal-lod-and-landforms.md) already has landforms as a
   *pure function* of rest-frame position, record and seed, fixed to the
   plate's rest frame. Its gates make arc cones, calderas, shields at
-  plumes and flood-basalt steps. Arc versus plume decides strato versus
-  shield. These are LoD phases 3–5, waiting on S6.
+  plumes and flood-basalt steps. These are LoD phases 3–5 (band 3, Layer 2).
+  *Refinement (owner, 2026-12-14):* drive volcano style from **magma
+  felsic fraction / silica and volatiles** rather than a binary
+  arc-versus-plume gate. Derive melt felsic fraction from overriding
+  `continental_share`, crustal thickness (assimilation), and subduction
+  water supply (flux melting), so oceanic plumes make mafic shields and
+  flood basalts (`fresh_basalt`), continental plumes can assimilate
+  crust into rhyolitic calderas, and oceanic vs. continental arcs span
+  basaltic-andesite to felsic stratovolcanoes and explosive `tephra`.
+  Add `andesite` and `rhyolite` rows to `materials.toml` (with
+  `komatiite` / `ttg` when Early Earth lands), and pair with full
+  per-layer P–T metamorphic grades ([rendering-and-lod](rendering-and-lod.md))
+  during the post-Layer-1 review.
 - **Camera-relative precision:** in the LoD plan, below ~1 km.
 - **Detail density:** today's CDLOD picks tiles by distance and screen
   error. The notes add terrain importance: coasts and shelves, high
