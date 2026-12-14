@@ -1,9 +1,9 @@
 //! Tests for Layer 1 table loaders, materials handle interning, and the
 //! placeholder scene adapter (`docs/layer1-plan.md` §2 Steps 1a–1c).
 
-use sim_detail::geology::Rock;
 use sim_detail::scene::{CORE_SCENE_IDS, InputSource, PartialSimInputs, PlaceholderAdapter, ScenesTable};
-use sim_detail::tables::{Layer1Tables, ValidationContext, marks_vocab_markdown};
+use sim_detail::tables::materials::REQUIRED_CORE_MATERIALS;
+use sim_detail::tables::{Layer1Tables, MaterialId, ValidationContext, marks_vocab_markdown};
 
 #[test]
 fn all_layer1_tables_load_and_validate() {
@@ -11,12 +11,13 @@ fn all_layer1_tables_load_and_validate() {
     let issues = tables.validate(&ValidationContext::default());
     assert!(issues.is_empty(), "unexpected validation issues: {issues:#?}");
 
-    // Every legacy Rock variant resolves to an interned handle in materials.toml.
-    for rock in Rock::ALL {
-        let h = rock.handle();
+    // Every required core rock material resolves to an interned handle in materials.toml.
+    for id in REQUIRED_CORE_MATERIALS {
+        let h = MaterialId::of(id);
         let row = tables.materials.get(h);
-        assert_eq!(row.id, rock.material_id());
-        assert_eq!(rock.label(), row.label);
+        assert_eq!(row.id, id);
+        assert_eq!(h.label(), row.label);
+        assert!(row.permeability.is_some_and(|p| (0.0..=1.0).contains(&p)));
     }
 
     // Materials are sorted deterministically by ns:id.

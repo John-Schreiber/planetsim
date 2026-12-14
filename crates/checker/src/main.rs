@@ -276,7 +276,7 @@ fn check_loader_tables(report: &mut Report, roots: &Roots) {
 fn check_layer1_tables(report: &mut Report, roots: &Roots, ctx: &sim_detail::tables::ValidationContext) {
     use sim_detail::scene::ScenesTable;
     use sim_detail::tables::{
-        BandsTable, DetailTable, LooksTable, MarksTable, MaterialsTable, MicroclimateTable, PaceTable, PatternsTable, RolesTable, WeatherTable,
+        BandsTable, DetailTable, LooksTable, MarksTable, MaterialsTable, MicroclimateTable, PaceTable, PatternsTable, RolesTable, StrataTable, WeatherTable,
     };
 
     let bands = match BandsTable::load_in(roots) {
@@ -300,6 +300,18 @@ fn check_layer1_tables(report: &mut Report, roots: &Roots, ctx: &sim_detail::tab
     let materials = match MaterialsTable::load_in(roots) {
         Ok(t) => {
             report.push(Severity::Info, "I-DATA-001", "materials.toml", format!("{} materials", t.rows.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let strata = match StrataTable::load_in(roots) {
+        Ok(t) => {
+            report.push(
+                Severity::Info,
+                "I-DATA-001",
+                "strata.toml",
+                format!("{} named columns, {} stratum rules", t.columns.len(), t.rules.len()),
+            );
             Some(t)
         }
         Err(e) => { report.data_error(&e); None }
@@ -367,6 +379,9 @@ fn check_layer1_tables(report: &mut Report, roots: &Roots, ctx: &sim_detail::tab
     let mut issues = Vec::new();
     if let (Some(m), Some(p)) = (&materials, &patterns) {
         m.validate_against(p, &mut issues);
+    }
+    if let (Some(st), Some(m)) = (&strata, &materials) {
+        st.validate_against(m, &mut issues);
     }
     if let (Some(l), Some(m)) = (&looks, &materials) {
         l.validate_against(m, ctx, &mut issues);

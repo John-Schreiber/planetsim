@@ -1,0 +1,322 @@
+# ANCHOR: schema
+# Initial rock columns and named stratigraphic columns (data table H;
+# docs/port-plan-0d0e.md §4.1; docs/data-schemas.md, "strata.toml").
+#
+# Evaluated in Rust at world creation for each crust particle, keyed by plate
+# and a geological province fixed in the plate's rest frame. The basement
+# (granite/schist for continental crust, basalt for oceanic crust) is implicit
+# (`thickness_m - sum(layers)`), so columns store only the cover strata above it.
+#
+# [regions]
+#   scale_km        characteristic province size in the plate's rest frame (km).
+#   max_cover_frac  cap on initial cover thickness as a share of particle
+#                   thickness_m (0–1), keeping the implicit basement dominant.
+#
+# [[column]]        fixed named column (e.g. `core:canyon` for the canyon plateau).
+#   id              bare id (resolved to the layer's namespace).
+#   layers          top-down list of `{ material, thickness_m }`.
+#
+# [[stratum]]       initial column rule, evaluated bottom-to-top by `order`.
+#   id              bare id.
+#   material        material id in `materials.toml` (class "rock" or "sediment").
+#   order           stack order (0 = deepest above basement, higher = nearer top).
+#   crust           optional: "continental" or "oceanic".
+#   setting         optional: "platform", "orogen", "volcanic", "rift",
+#                   "basin_range", "fold_thrust", or "transform".
+#   age_min_myr, age_max_myr      optional crust age range (Myr).
+#   lat_min_deg, lat_max_deg      optional |latitude| range (0–90°).
+#   temp_min_c, temp_max_c        optional mean surface temperature range (°C).
+#   precip_min_m_yr, precip_max_m_yr  optional precipitation range (m/yr).
+#   elev_min_m, elev_max_m        optional elevation relative to sea level (m).
+#   thickness_m     [min, max] thickness range (m).
+#   age_frac        [min, max] deposition age as a share of crust age (0–1).
+#   chance          probability (0–1) a matching province carries this stratum.
+#   dip_deg         optional [min, max] bedding dip angle (0–90°).
+# ANCHOR_END: schema
+
+format = 1
+
+[regions]
+scale_km = 900.0
+max_cover_frac = 0.25
+
+# --- Named columns ----------------------------------------------------------
+
+# The canyon test plateau's fixed flat-lying strata (top down, 970 m total).
+[[column]]
+id = "canyon"
+layers = [
+    { material = "cap_limestone", thickness_m = 110.0 },
+    { material = "cross_sandstone", thickness_m = 100.0 },
+    { material = "red_shale", thickness_m = 90.0 },
+    { material = "interbeds", thickness_m = 220.0 },
+    { material = "massive_limestone", thickness_m = 170.0 },
+    { material = "mudstone", thickness_m = 90.0 },
+    { material = "green_shale", thickness_m = 130.0 },
+    { material = "basal_sandstone", thickness_m = 60.0 },
+]
+
+# --- Oceanic cover strata (implicit basalt basement) ------------------------
+
+[[stratum]]
+id = "ocean_pelagic_mud"
+material = "mudstone"
+order = 10
+crust = "oceanic"
+age_min_myr = 15.0
+elev_max_m = 0.0
+thickness_m = [40.0, 260.0]
+age_frac = [0.1, 0.7]
+chance = 0.85
+dip_deg = [0.0, 3.0]
+
+[[stratum]]
+id = "ocean_warm_carbonate"
+material = "massive_limestone"
+order = 20
+crust = "oceanic"
+age_min_myr = 35.0
+lat_max_deg = 35.0
+temp_min_c = 14.0
+elev_min_m = -3200.0
+elev_max_m = 0.0
+thickness_m = [60.0, 220.0]
+age_frac = [0.05, 0.5]
+chance = 0.55
+dip_deg = [0.0, 3.0]
+
+# --- Continental platform strata (implicit crystalline basement) ------------
+
+[[stratum]]
+id = "platform_basal_sandstone"
+material = "basal_sandstone"
+order = 10
+crust = "continental"
+setting = "platform"
+age_min_myr = 60.0
+thickness_m = [60.0, 240.0]
+age_frac = [0.7, 0.95]
+chance = 0.85
+dip_deg = [0.0, 6.0]
+
+[[stratum]]
+id = "platform_green_shale"
+material = "green_shale"
+order = 20
+crust = "continental"
+setting = "platform"
+age_min_myr = 50.0
+thickness_m = [80.0, 260.0]
+age_frac = [0.55, 0.85]
+chance = 0.75
+dip_deg = [0.0, 6.0]
+
+[[stratum]]
+id = "platform_massive_limestone"
+material = "massive_limestone"
+order = 30
+crust = "continental"
+setting = "platform"
+lat_max_deg = 45.0
+temp_min_c = 10.0
+thickness_m = [120.0, 420.0]
+age_frac = [0.4, 0.75]
+chance = 0.80
+dip_deg = [0.0, 5.0]
+
+[[stratum]]
+id = "platform_mudstone"
+material = "mudstone"
+order = 40
+crust = "continental"
+setting = "platform"
+thickness_m = [80.0, 240.0]
+age_frac = [0.3, 0.65]
+chance = 0.70
+dip_deg = [0.0, 5.0]
+
+[[stratum]]
+id = "platform_interbeds"
+material = "interbeds"
+order = 50
+crust = "continental"
+setting = "platform"
+thickness_m = [120.0, 320.0]
+age_frac = [0.25, 0.55]
+chance = 0.75
+dip_deg = [0.0, 5.0]
+
+[[stratum]]
+id = "platform_red_shale"
+material = "red_shale"
+order = 60
+crust = "continental"
+setting = "platform"
+precip_max_m_yr = 1.2
+thickness_m = [70.0, 220.0]
+age_frac = [0.2, 0.5]
+chance = 0.75
+dip_deg = [0.0, 5.0]
+
+[[stratum]]
+id = "platform_evaporite"
+material = "evaporite"
+order = 65
+crust = "continental"
+setting = "platform"
+lat_min_deg = 10.0
+lat_max_deg = 42.0
+precip_max_m_yr = 0.5
+thickness_m = [30.0, 140.0]
+age_frac = [0.15, 0.45]
+chance = 0.45
+dip_deg = [0.0, 4.0]
+
+[[stratum]]
+id = "platform_cross_sandstone"
+material = "cross_sandstone"
+order = 70
+crust = "continental"
+setting = "platform"
+thickness_m = [80.0, 260.0]
+age_frac = [0.1, 0.4]
+chance = 0.80
+dip_deg = [0.0, 6.0]
+
+[[stratum]]
+id = "platform_cap_limestone"
+material = "cap_limestone"
+order = 80
+crust = "continental"
+setting = "platform"
+temp_min_c = 6.0
+elev_max_m = 1400.0
+thickness_m = [70.0, 200.0]
+age_frac = [0.05, 0.25]
+chance = 0.65
+dip_deg = [0.0, 5.0]
+
+# --- Orogenic belts (folded metamorphic & intrusive bodies) -----------------
+
+[[stratum]]
+id = "orogen_schist"
+material = "schist"
+order = 15
+crust = "continental"
+setting = "orogen"
+thickness_m = [400.0, 1200.0]
+age_frac = [0.5, 0.9]
+chance = 0.90
+dip_deg = [30.0, 72.0]
+
+[[stratum]]
+id = "orogen_tilted_sandstone"
+material = "tilted_sandstone"
+order = 25
+crust = "continental"
+setting = "orogen"
+thickness_m = [150.0, 450.0]
+age_frac = [0.35, 0.75]
+chance = 0.75
+dip_deg = [25.0, 65.0]
+
+[[stratum]]
+id = "orogen_granite"
+material = "granite"
+order = 35
+crust = "continental"
+setting = "orogen"
+thickness_m = [300.0, 900.0]
+age_frac = [0.2, 0.6]
+chance = 0.55
+dip_deg = [15.0, 50.0]
+
+# --- Volcanic provinces (arcs, hotspots, flood basalts) ---------------------
+
+[[stratum]]
+id = "volcanic_basalt"
+material = "tilted_basalt"
+order = 55
+setting = "volcanic"
+thickness_m = [200.0, 700.0]
+age_frac = [0.1, 0.6]
+chance = 0.90
+dip_deg = [0.0, 12.0]
+
+[[stratum]]
+id = "volcanic_interflow_mud"
+material = "mudstone"
+order = 60
+setting = "volcanic"
+thickness_m = [20.0, 60.0]
+age_frac = [0.05, 0.4]
+chance = 0.50
+dip_deg = [0.0, 10.0]
+
+[[stratum]]
+id = "volcanic_fresh_basalt"
+material = "fresh_basalt"
+order = 90
+setting = "volcanic"
+age_max_myr = 60.0
+thickness_m = [40.0, 150.0]
+age_frac = [0.0, 0.15]
+chance = 0.60
+dip_deg = [0.0, 8.0]
+
+# --- Rift, Basin & Range, Fold-Thrust, Transform ----------------------------
+
+[[stratum]]
+id = "rift_basalt"
+material = "tilted_basalt"
+order = 55
+crust = "continental"
+setting = "rift"
+thickness_m = [120.0, 400.0]
+age_frac = [0.05, 0.4]
+chance = 0.85
+dip_deg = [5.0, 22.0]
+
+[[stratum]]
+id = "rift_evaporite"
+material = "evaporite"
+order = 65
+crust = "continental"
+setting = "rift"
+thickness_m = [40.0, 140.0]
+age_frac = [0.05, 0.3]
+chance = 0.55
+dip_deg = [2.0, 15.0]
+
+[[stratum]]
+id = "basin_range_alluvium"
+material = "alluvium"
+order = 85
+crust = "continental"
+setting = "basin_range"
+thickness_m = [80.0, 320.0]
+age_frac = [0.0, 0.2]
+chance = 0.90
+dip_deg = [0.0, 8.0]
+
+[[stratum]]
+id = "fold_thrust_sandstone"
+material = "tilted_sandstone"
+order = 45
+crust = "continental"
+setting = "fold_thrust"
+thickness_m = [150.0, 450.0]
+age_frac = [0.25, 0.7]
+chance = 0.85
+dip_deg = [18.0, 50.0]
+
+[[stratum]]
+id = "transform_interbeds"
+material = "interbeds"
+order = 45
+crust = "continental"
+setting = "transform"
+thickness_m = [120.0, 360.0]
+age_frac = [0.2, 0.6]
+chance = 0.85
+dip_deg = [35.0, 75.0]

@@ -255,21 +255,14 @@ pub struct Props {
     pub comp: Composition,
 }
 
-/// Flat-lying canyon strata, top down, with thicknesses (m).
+/// Flat-lying canyon strata, top down, with thicknesses (m), from the named
+/// `core:canyon` column in `data/strata.toml`.
 pub fn canyon_strata() -> &'static [(MaterialId, f64)] {
     static STRATA: OnceLock<Vec<(MaterialId, f64)>> = OnceLock::new();
     STRATA.get_or_init(|| {
-        let m = core_materials();
-        vec![
-            (m.cap_limestone, 110.0),
-            (m.cross_sandstone, 100.0),
-            (m.red_shale, 90.0),
-            (m.interbeds, 220.0),
-            (m.massive_limestone, 170.0),
-            (m.mudstone, 90.0),
-            (m.green_shale, 130.0),
-            (m.basal_sandstone, 60.0),
-        ]
+        crate::tables::strata()
+            .resolve_column("core:canyon", crate::tables::materials())
+            .expect("strata.toml has core:canyon with valid material ids")
     })
 }
 
