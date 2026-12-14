@@ -52,8 +52,8 @@ pub(crate) fn map_center(orbit: &Orbit) -> (f32, f32) {
     use std::f32::consts::{FRAC_PI_2, PI, TAU};
     // The globe camera looks from `rot * Z`; in simulation axes that point
     // is at longitude yaw − 90° and latitude pitch.
-    let lon = (orbit.yaw - FRAC_PI_2 + PI).rem_euclid(TAU) - PI;
-    (lon, orbit.pitch.clamp(-1.4, 1.4))
+    let lon = ((orbit.yaw as f32) - FRAC_PI_2 + PI).rem_euclid(TAU) - PI;
+    (lon, (orbit.pitch as f32).clamp(-1.4, 1.4))
 }
 
 /// Map camera distance above the plane for a globe altitude: about the same
@@ -74,7 +74,7 @@ pub(crate) fn visible_width(altitude: f32, aspect: f32) -> f32 {
 pub(crate) fn map_view_center(orbit: &Orbit, aspect: f32) -> (f32, f32) {
     use std::f32::consts::{PI, TAU};
     let (lon, lat) = map_center(orbit);
-    let w = visible_width(orbit.altitude, aspect);
+    let w = visible_width(orbit.altitude as f32, aspect);
     let h = w / aspect.max(1e-3);
     let fx = ((TAU - w) / (0.3 * TAU)).clamp(0.0, 1.0);
     let fy = ((PI - h) / (0.3 * PI)).clamp(0.0, 1.0);
@@ -120,7 +120,7 @@ pub(crate) fn update_map(
         Ok(Projection::Perspective(p)) => p.aspect_ratio,
         _ => 16.0 / 9.0,
     };
-    let narrow = visible_width(orbit.altitude, aspect) < 0.7 * std::f32::consts::TAU;
+    let narrow = visible_width(orbit.altitude as f32, aspect) < 0.7 * std::f32::consts::TAU;
     let copies_shown = if map.t > 0.97 && narrow { Visibility::Inherited } else { Visibility::Hidden };
     for mut v in &mut copies {
         if *v != copies_shown {

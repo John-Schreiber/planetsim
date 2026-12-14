@@ -100,6 +100,7 @@ fn pointer_place(
     grab: &UiGrab,
     window: &Window,
     camera: &Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    floating_origin: &crate::input::camera::FloatingOrigin,
     globe: &crate::render::globe::Globe,
     map: &crate::input::mapview::MapView,
 ) -> Option<Hit> {
@@ -107,7 +108,7 @@ fn pointer_place(
         return if grab.hovering { None } else { hit.0 };
     }
     let (cam, tf) = camera.single().ok()?;
-    crate::input::pick::screen_center(window, cam, tf, globe, map)
+    crate::input::pick::screen_center(window, cam, tf, floating_origin, globe, map)
 }
 
 /// Ask the sim thread about the cell under the pointer when it changes.
@@ -117,6 +118,7 @@ fn ask_place(
     grab: Res<UiGrab>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     globe: Res<crate::render::globe::Globe>,
     map: Res<crate::input::mapview::MapView>,
     link: Res<Link>,
@@ -124,7 +126,7 @@ fn ask_place(
     mut asked: Local<(Option<sim_space::Key>, f32)>,
 ) {
     let Ok(window) = window.single() else { return };
-    let place = pointer_place(&hit, &grab, window, &camera, &globe, &map);
+    let place = pointer_place(&hit, &grab, window, &camera, &floating_origin, &globe, &map);
     let key = place.map(|h| h.key);
     let now = time.elapsed_secs();
     if key == asked.0 || now - asked.1 < ASK_EVERY_S {
@@ -161,6 +163,7 @@ fn show(
     grab: Res<UiGrab>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     globe: Res<crate::render::globe::Globe>,
     map: Res<crate::input::mapview::MapView>,
     tools: Res<crate::input::interact::Interact>,
@@ -169,7 +172,7 @@ fn show(
     mut parts: Query<(&Part, &mut Text, &mut TextColor)>,
 ) {
     let Ok(window) = window.single() else { return };
-    let place = pointer_place(&hit, &grab, window, &camera, &globe, &map);
+    let place = pointer_place(&hit, &grab, window, &camera, &floating_origin, &globe, &map);
     // The sim thread answers between steps, so on a turning globe its
     // facts may be for a cell the pointer has just left: those show dim
     // until the answer for this one comes.

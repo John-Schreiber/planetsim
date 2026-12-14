@@ -231,7 +231,7 @@ pub(crate) static VIEW_TIME: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 /// ground, and it shouldn't heave under the camera. Full pace at the home
 /// view or further out, about ¼ at 1,300 km up, 1/30 near the ground.
 pub(crate) fn view_time(altitude: f32) -> f32 {
-    (altitude / crate::input::camera::HOME_ALTITUDE).powf(0.6).clamp(0.03, 1.0)
+    (altitude / crate::input::camera::HOME_ALTITUDE as f32).powf(0.6).clamp(0.03, 1.0)
 }
 
 pub(crate) fn read_view_time() -> f64 {

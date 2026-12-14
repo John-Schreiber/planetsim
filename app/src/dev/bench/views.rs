@@ -8,7 +8,7 @@ use crate::render::flow::FlowMode;
 use crate::util::config::AppConfig;
 
 /// Below this altitude the focus patch triggers (`patchview::FOCUS_ALTITUDE`).
-pub(super) const PATCH_ALTITUDE: f32 = 0.015;
+pub(super) const PATCH_ALTITUDE: f64 = 0.015;
 
 /// Where a view looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +30,7 @@ pub(super) struct View {
     pub(super) name: &'static str,
     pub(super) site: Site,
     /// Globe radii above the ground (38 km ≈ 0.006).
-    pub(super) altitude: f32,
+    pub(super) altitude: f64,
     /// Camera yaw rate, radians per second: a steady pan (0 = still).
     pub(super) pan: f32,
     /// Least settle time, seconds; views low enough for a focus patch also
@@ -254,5 +254,5 @@ pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f
         .filter(|&i| is_land(i) && t.neighbors(i).iter().any(|&j| !is_land(j as usize)))
         .min_by_key(|&i| balance(i))
         .unwrap_or(high);
-    Some([(crate::input::camera::HOME_PITCH, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush)), aim(dir(shore))])
+    Some([(crate::input::camera::HOME_PITCH as f32, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush)), aim(dir(shore))])
 }

@@ -289,6 +289,7 @@ pub(crate) fn demo(
     mailbox: Res<SimMailbox>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     globe: Res<crate::render::globe::Globe>,
     map: Res<crate::input::mapview::MapView>,
     mut orbit: ResMut<crate::input::camera::Orbit>,
@@ -305,7 +306,7 @@ pub(crate) fn demo(
     }
     let now = time.elapsed_secs();
     let (Ok(window), Ok((cam, tf))) = (window.single(), camera.single()) else { return };
-    let Some(h) = crate::input::pick::screen_center(window, cam, tf, &globe, &map) else { return };
+    let Some(h) = crate::input::pick::screen_center(window, cam, tf, &floating_origin, &globe, &map) else { return };
     // Keep the brush ring up through the raise step.
     let script = match cfg.demo_name() {
         Some("focus") => FOCUS_DEMO,
@@ -355,8 +356,8 @@ pub(crate) fn demo(
                 orbit.target_altitude = 0.006;
                 // Over the place inspected earlier (land, with life).
                 if let Some(d) = *inspected {
-                    orbit.pitch = d.y.clamp(-1.0, 1.0).asin();
-                    orbit.yaw = d.x.atan2(d.z);
+                    orbit.pitch = (d.y as f64).clamp(-1.0, 1.0).asin();
+                    orbit.yaw = (d.x as f64).atan2(d.z as f64);
                 }
                 // Lit from over the shoulder, whatever the hour there.
                 day.on = false;
@@ -409,8 +410,8 @@ pub(crate) fn demo(
                 if let Some(p) = mailbox.fire_peak() {
                     let d = crate::to_bevy(p).normalize();
                     orbit.spin = false;
-                    orbit.pitch = d.y.clamp(-1.0, 1.0).asin();
-                    orbit.yaw = d.x.atan2(d.z);
+                    orbit.pitch = (d.y as f64).clamp(-1.0, 1.0).asin();
+                    orbit.yaw = (d.x as f64).atan2(d.z as f64);
                     orbit.target_altitude = 0.8;
                     day.on = true;
                     day.season = 0.0;

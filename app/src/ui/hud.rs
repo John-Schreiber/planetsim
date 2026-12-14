@@ -60,7 +60,9 @@ pub(crate) struct AltTarget;
 /// at the top, the lowest at the bottom, in log steps like the zoom itself.
 fn ladder_y(altitude: f32) -> f32 {
     use crate::input::camera::{MAX_ALTITUDE, MIN_ALTITUDE};
-    let t = (MAX_ALTITUDE / altitude.clamp(MIN_ALTITUDE, MAX_ALTITUDE)).ln() / (MAX_ALTITUDE / MIN_ALTITUDE).ln();
+    let lo = MIN_ALTITUDE as f32;
+    let hi = MAX_ALTITUDE as f32;
+    let t = (hi / altitude.clamp(lo, hi)).ln() / (hi / lo).ln();
     t * LADDER_PX
 }
 
@@ -176,19 +178,19 @@ pub(crate) fn update_altimeter(
     use crate::input::camera::{MAX_ALTITUDE, MIN_ALTITUDE};
     let radius_km = globe.radius_m / 1000.0;
     if let Ok(mut n) = now.single_mut() {
-        let top = Val::Px(ladder_y(orbit.altitude) - 1.0);
+        let top = Val::Px(ladder_y(orbit.altitude as f32) - 1.0);
         if n.top != top {
             n.top = top;
         }
     }
     if let Ok(mut n) = target.single_mut() {
-        let top = Val::Px(ladder_y(orbit.target_altitude));
+        let top = Val::Px(ladder_y(orbit.target_altitude as f32));
         if n.top != top {
             n.top = top;
         }
     }
     if let Ok(mut t) = label.single_mut() {
-        let s = km_text(orbit.altitude * radius_km);
+        let s = km_text(orbit.altitude as f32 * radius_km);
         if t.0 != s {
             t.0 = s;
         }
@@ -209,8 +211,8 @@ pub(crate) fn update_altimeter(
     commands.entity(marks).despawn_related::<Children>();
     commands.entity(marks).with_children(|m| {
         // Ticks at whole powers of ten km, labelled to the left.
-        let lo = (MIN_ALTITUDE * radius_km).log10().ceil() as i32;
-        let hi = (MAX_ALTITUDE * radius_km).log10().floor() as i32;
+        let lo = (MIN_ALTITUDE as f32 * radius_km).log10().ceil() as i32;
+        let hi = (MAX_ALTITUDE as f32 * radius_km).log10().floor() as i32;
         for e in lo..=hi {
             let km = 10f32.powi(e);
             let y = ladder_y(km / radius_km);
@@ -314,6 +316,7 @@ fn round_length(target: f32) -> f32 {
 pub(crate) fn update_scale(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform, &Projection), With<Camera3d>>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     globe: Res<crate::render::globe::Globe>,
     map: Res<MapView>,
     mut bar: Query<&mut Node, With<ScaleBar>>,
@@ -324,14 +327,14 @@ pub(crate) fn update_scale(
         Projection::Perspective(p) => p.fov,
         _ => std::f32::consts::FRAC_PI_4,
     };
-    let eye = tf.translation();
+    let eye = if map.t > 0.5 { tf.translation() } else { floating_origin.cam_pos.as_vec3() };
     // Distance to the ground under the middle of the screen.
     let distance = if map.t > 0.5 {
         eye.z.max(1e-6)
     } else {
-        match crate::input::pick::screen_center(window, cam, tf, &globe, &map) {
-            Some(h) => (eye - h.bevy_dir).length(),
-            None => (eye.length() - 1.0).max(1e-6),
+        match crate::input::pick::screen_center(window, cam, tf, &floating_origin, &globe, &map) {
+            Some(h) => (floating_origin.cam_pos - h.bevy_dir.as_dvec3() * floating_origin.surface_r).length().max(1e-8) as f32,
+            None => (floating_origin.cam_pos.length() - floating_origin.surface_r).max(1e-8) as f32,
         }
     };
     let km_per_px = 2.0 * distance * (fov * 0.5).tan() / window.height().max(1.0) * globe.radius_m / 1000.0;

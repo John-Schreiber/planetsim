@@ -30,7 +30,7 @@
 //!   existing refined mesh (`refine.rs`) renders during the globe↔map blend,
 //!   on the flat map, or when `PLANETSIM_LEGACY_GLOBE=1` is set.
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 use std::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
@@ -53,15 +53,13 @@ use crate::util::math::to_bevy;
 /// Quads per tile side (33×33 vertices, 2048 triangles per tile).
 pub(crate) const TILE_QUADS: u32 = 32;
 
-/// Maximum quadtree subdivision depth while tile coordinates use f32 (level 0
-/// = whole face, level 12 = 4096² tiles per face, ~76 m quad edges at Earth
-/// radius). L1-2a lifts this cap to ~20 with f64 tile origins and floating
-/// origin (`band0-spec.md` §3.7).
-pub(crate) const MAX_LEVEL: u32 = 12;
+/// Maximum quadtree subdivision depth with f64 tile origins and floating origin
+/// (`docs/layer1-plan.md` §2 Step 2a, `band0-spec.md` §3.7). Level 20 gives
+/// ~0.3 m quad edges on Earth; level 24 covers worlds up to 16× Earth radius.
+pub(crate) const MAX_LEVEL: u32 = 24;
 
 /// Derive maximum tile subdivision depth from `planet.radius` (m), following
-/// `band0-spec.md` §3.7 (`ceil(log2(π/2 · R / (TILE_QUADS · 0.3 m)))`), capped
-/// at [`MAX_LEVEL`] until L1-2a introduces f64 tile origins.
+/// `band0-spec.md` §3.7 (`ceil(log2(π/2 · R / (TILE_QUADS · 0.3 m)))`).
 pub(crate) fn max_level_for_radius(radius_m: f32) -> u32 {
     let target = (FRAC_PI_2 * radius_m.max(1e5) / (TILE_QUADS as f32 * 0.3)).log2().ceil() as u32;
     target.clamp(6, MAX_LEVEL)
@@ -137,6 +135,18 @@ fn cube_to_sphere(face: u32, uv01: vec2<f32>) -> vec3<f32> {{
     let m = cube_face_frame(face);
     return normalize(m[0] + m[1] * s + m[2] * t);
 }}
+fn cube_to_sphere_delta(face: u32, p0: vec3<f32>, st0: vec2<f32>, inv_l0: f32, duv: vec2<f32>) -> vec3<f32> {{
+    let m = cube_face_frame(face);
+    let ta = tan(duv * (2.0 * TILE_FRAC_PI_4));
+    let ds = ta.x * (1.0 + st0.x * st0.x) / (1.0 - st0.x * ta.x);
+    let dt = ta.y * (1.0 + st0.y * st0.y) / (1.0 - st0.y * ta.y);
+    let q_rel = (m[1] * ds + m[2] * dt) * inv_l0;
+    let e = 2.0 * dot(p0, q_rel) + dot(q_rel, q_rel);
+    let s1 = sqrt(max(1.0 + e, 1e-12));
+    let inv_len = 1.0 / s1;
+    let inv_minus_1 = -e / (s1 * (1.0 + s1));
+    return q_rel * inv_len + p0 * inv_minus_1;
+}}
 fn sphere_to_cube_uv(d: vec3<f32>) -> vec3<f32> {{
     let a = abs(d);
     var face = {z};
@@ -179,8 +189,7 @@ pub(crate) const FACES: [(Vec3, Vec3, Vec3); 6] = {
     out
 };
 
-/// [`FACES`] in double precision, for unit tests.
-#[cfg(test)]
+/// [`FACES`] in double precision for f64 tile selection and floating origin.
 const FACES_F64: [([f64; 3], [f64; 3], [f64; 3]); 6] = {
     let mut out = [([0.0; 3], [0.0; 3], [0.0; 3]); 6];
     let mut f = 0;
@@ -202,8 +211,7 @@ pub(crate) fn cube_to_sphere(face: usize, u01: f32, v01: f32) -> Vec3 {
     (n + r * s + u * t).normalize()
 }
 
-/// Double-precision cube-to-sphere mapping (Bevy axes) for unit tests.
-#[cfg(test)]
+/// Double-precision cube-to-sphere mapping (Bevy axes) for f64 tile origins.
 #[inline]
 pub(crate) fn cube_to_sphere_f64(face: usize, u01: f64, v01: f64) -> [f64; 3] {
     let (n, r, u) = FACES_F64[face];
@@ -212,6 +220,22 @@ pub(crate) fn cube_to_sphere_f64(face: usize, u01: f64, v01: f64) -> [f64; 3] {
     let p = [n[0] + r[0] * s + u[0] * t, n[1] + r[1] * s + u[1] * t, n[2] + r[2] * s + u[2] * t];
     let inv = 1.0 / (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
     [p[0] * inv, p[1] * inv, p[2] * inv]
+}
+
+/// Double-precision cube-to-sphere with `(p0, s0, t0, inv_l0)` for exact
+/// tile-relative GPU descriptors.
+#[inline]
+fn cube_tile_center_f64(face: usize, uc: f64, vc: f64) -> (bevy::math::DVec3, f64, f64, f64) {
+    let (n, r, u) = FACES_F64[face];
+    let s0 = ((uc * 2.0 - 1.0) * std::f64::consts::FRAC_PI_4).tan();
+    let t0 = ((vc * 2.0 - 1.0) * std::f64::consts::FRAC_PI_4).tan();
+    let q = bevy::math::DVec3::new(
+        n[0] + r[0] * s0 + u[0] * t0,
+        n[1] + r[1] * s0 + u[1] * t0,
+        n[2] + r[2] * s0 + u[2] * t0,
+    );
+    let inv_l0 = 1.0 / q.length();
+    (q * inv_l0, s0, t0, inv_l0)
 }
 
 /// Inverse of [`cube_to_sphere`]: unit direction (Bevy axes) to
@@ -232,7 +256,7 @@ pub(crate) fn sphere_to_cube(dir: Vec3) -> (usize, f32, f32) {
     let denom = dir.dot(n).max(1e-7);
     let s = (dir.dot(r) / denom).clamp(-1.0, 1.0);
     let t = (dir.dot(u) / denom).clamp(-1.0, 1.0);
-    let inv_quarter_pi = 4.0 / PI;
+    let inv_quarter_pi = 4.0 / std::f32::consts::PI;
     let u01 = (s.atan() * inv_quarter_pi + 1.0) * 0.5;
     let v01 = (t.atan() * inv_quarter_pi + 1.0) * 0.5;
     (face, u01.clamp(0.0, 1.0), v01.clamp(0.0, 1.0))
@@ -260,13 +284,23 @@ pub(crate) fn morph_uv(face: usize, u0: f32, v0: f32, size: f32, gx: u32, gy: u3
 // ------------------------------------------------------------ GPU structs
 
 /// Per-tile descriptor uploaded in a storage buffer (`@group(3) @binding(16)`).
+///
+/// Tile origins are computed in f64 relative to the frame's floating origin so
+/// vertex positions keep sub-millimetre precision even at 1.7 m eye height on
+/// max-radius planets (`docs/layer1-plan.md` §2 Step 2a).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub(crate) struct TileGpu {
-    /// `xy`: tile origin `(u0, v0)` in `[0, 1]²`; `z`: tile span `size`; `w`: face index `0..=5`.
-    pub(crate) rect: Vec4,
+    /// `xyz`: `(P0_f64 * surface_r - floating_origin_f64) as Vec3`; `w`: face index `0..=5`.
+    pub(crate) origin_rel: Vec4,
+    /// `xyz`: unit-sphere tile centre `P0_f64 as Vec3`; `w`: tile span `size` (`2^-level`).
+    pub(crate) p0_span: Vec4,
+    /// `x`: tile centre `uc`; `y`: tile centre `vc`; `z`: `s0 = tan((2*uc - 1)*π/4)`; `w`: `t0 = tan((2*vc - 1)*π/4)`.
+    pub(crate) uv_st: Vec4,
     /// `x`: `morph_start`, `y`: `morph_end`, `z`: `limb_min`, `w`: `limb_ndotv_width`.
     pub(crate) morph: Vec4,
+    /// `x`: `1.0 / |Q0|` (`inv_l0`); `y`: integer tile `ix`; `z`: integer tile `iy`; `w`: `level`.
+    pub(crate) grid_info: Vec4,
 }
 
 /// Shared 33×33 tile grid mesh: `POSITION` holds `(gx, gy, 0.0)` for
@@ -347,10 +381,15 @@ impl FrustumPlanes {
     }
 }
 
-/// Inputs for one frame of CDLOD tile selection.
+/// Inputs for one frame of CDLOD tile selection (f64 camera & floating origin).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SelectInput {
-    pub(crate) cam_pos: Vec3,
+    /// Camera position in planet-centred coordinates (planet radii, Bevy axes, f64).
+    pub(crate) cam_pos: bevy::math::DVec3,
+    /// Floating origin subtracted from world-space positions (planet radii, Bevy axes, f64).
+    pub(crate) floating_origin: bevy::math::DVec3,
+    /// Reference surface radius `1.0 + cam_ground_radii` under the camera (planet radii, f64).
+    pub(crate) surface_r: f64,
     pub(crate) frustum: FrustumPlanes,
     pub(crate) fov_y: f32,
     /// Actual physical viewport height in pixels (detected at runtime).
@@ -371,11 +410,11 @@ pub(crate) struct SelectedTile {
     #[cfg(test)]
     pub(crate) level: u8,
     #[cfg(test)]
-    pub(crate) u0: f32,
+    pub(crate) u0: f64,
     #[cfg(test)]
-    pub(crate) v0: f32,
+    pub(crate) v0: f64,
     #[cfg(test)]
-    pub(crate) size: f32,
+    pub(crate) size: f64,
     pub(crate) gpu: TileGpu,
 }
 
@@ -383,18 +422,20 @@ pub(crate) struct SelectedTile {
 /// Uses `|ndotv|` so the boost peaks strictly on the silhouette (`ndotv = 0`)
 /// and fades away both toward the camera and behind the horizon.
 #[inline]
-pub(crate) fn limb_factor(abs_ndotv: f32) -> f32 {
-    let t = crate::util::math::smoothstep(0.0, LIMB_NDOTV_WIDTH, abs_ndotv.abs().clamp(0.0, 1.0));
-    LIMB_MIN_FACTOR + (1.0 - LIMB_MIN_FACTOR) * t
+pub(crate) fn limb_factor(abs_ndotv: f64) -> f64 {
+    let t = (abs_ndotv.abs().clamp(0.0, 1.0) / LIMB_NDOTV_WIDTH as f64).clamp(0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+    LIMB_MIN_FACTOR as f64 + (1.0 - LIMB_MIN_FACTOR as f64) * s
 }
 
-/// Effective distance at a unit-sphere point `up`, matching `globe_vertex.wesl`.
+/// Effective distance at a unit-sphere point `up` on reference sphere `surface_r`,
+/// matching `globe_vertex.wesl`.
 #[cfg(test)]
 #[inline]
-pub(crate) fn effective_distance(cam_pos: Vec3, up: Vec3) -> f32 {
-    let to_cam = cam_pos - up;
+pub(crate) fn effective_distance_f64(cam_pos: bevy::math::DVec3, up: bevy::math::DVec3, surface_r: f64) -> f64 {
+    let to_cam = cam_pos - up * surface_r;
     let dist = to_cam.length();
-    let abs_ndotv = if dist > 1e-6 { up.dot(to_cam / dist).abs() } else { 1.0 };
+    let abs_ndotv = if dist > 1e-12 { up.dot(to_cam / dist).abs() } else { 1.0 };
     dist * limb_factor(abs_ndotv)
 }
 
@@ -406,44 +447,48 @@ pub(crate) fn effective_distance(cam_pos: Vec3, up: Vec3) -> f32 {
 /// cap (keeping on-screen edges centered around `target_px`: 8 px at 4K,
 /// 6 px at 1440p — identical angular resolution across screen heights).
 #[inline]
-pub(crate) fn split_distance(level: u32, fov_y: f32, viewport_height_px: f32, target_px_at_4k: f32) -> f32 {
-    let h = viewport_height_px.max(64.0);
-    let target_px = (target_px_at_4k * (h / REFERENCE_HEIGHT_PX)).max(1.0);
-    let proj_k = h / (2.0 * (fov_y * 0.5).tan().max(1e-4));
-    let edge_l = MEAN_QUAD_EDGE_0 / (1u32 << level) as f32;
+pub(crate) fn split_distance(level: u32, fov_y: f32, viewport_height_px: f32, target_px_at_4k: f32) -> f64 {
+    let h = (viewport_height_px as f64).max(64.0);
+    let target_px = (target_px_at_4k as f64 * (h / REFERENCE_HEIGHT_PX as f64)).max(1.0);
+    let proj_k = h / (2.0 * ((fov_y as f64) * 0.5).tan().max(1e-4));
+    let edge_l = MEAN_QUAD_EDGE_0 as f64 / (1u64 << level) as f64;
     edge_l * (proj_k / target_px)
 }
 
 /// Select visible CDLOD leaf tiles across all 6 cube faces for `input`.
 pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
     out.clear();
-    let cam_r = input.cam_pos.length().max(1e-4);
+    let cam_r = input.cam_pos.length().max(1e-6);
     let cam_dir = input.cam_pos / cam_r;
-    let r_max = 1.0 + input.max_relief_radii.max(0.002);
-    let horizon_angle = if cam_r > 1.0 { (1.0 / cam_r).clamp(-1.0, 1.0).acos() } else { 0.0 };
+    let r_ref = input.surface_r.max(1.0);
+    let r_max = (1.0 + input.max_relief_radii.max(0.002) as f64).max(r_ref + 0.001);
+    let horizon_angle = if cam_r > r_ref { (r_ref / cam_r).clamp(-1.0, 1.0).acos() } else { 0.0 };
+    let horizon_unit = if cam_r > 1.0 { (1.0 / cam_r).clamp(-1.0, 1.0).acos() } else { 0.0 };
     let peak_dip = (1.0 / r_max).clamp(-1.0, 1.0).acos();
-    let max_vis_angle = horizon_angle + peak_dip + 0.015;
+    let max_vis_angle = horizon_unit.max(horizon_angle) + peak_dip + 0.015;
 
-    let mut splits = [0.0f32; (MAX_LEVEL as usize) + 2];
+    let mut splits = [0.0f64; (MAX_LEVEL as usize) + 2];
     for (l, slot) in splits.iter_mut().enumerate() {
         *slot = split_distance(l as u32, input.fov_y, input.viewport_height_px, input.target_px_at_4k);
     }
 
     struct Ctx<'a> {
         input: &'a SelectInput,
-        cam_r: f32,
-        cam_dir: Vec3,
-        horizon_angle: f32,
-        r_max: f32,
-        r_mid: f32,
-        max_vis_angle: f32,
-        splits: [f32; (MAX_LEVEL as usize) + 2],
+        cam_r: f64,
+        cam_dir: bevy::math::DVec3,
+        r_ref: f64,
+        horizon_angle: f64,
+        r_max: f64,
+        r_mid: f64,
+        max_vis_angle: f64,
+        splits: [f64; (MAX_LEVEL as usize) + 2],
     }
 
     let ctx = Ctx {
         input,
         cam_r,
         cam_dir,
+        r_ref,
         horizon_angle,
         r_max,
         r_mid: 0.5 * (1.0 + r_max),
@@ -451,54 +496,71 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         splits,
     };
 
-    fn visit(ctx: &Ctx<'_>, face: usize, level: u32, u0: f32, v0: f32, size: f32, out: &mut Vec<SelectedTile>) {
+    fn visit(ctx: &Ctx<'_>, face: usize, level: u32, ix: u32, iy: u32, out: &mut Vec<SelectedTile>) {
+        let size = 1.0 / (1u64 << level) as f64;
+        let u0 = ix as f64 * size;
+        let v0 = iy as f64 * size;
         let half = 0.5 * size;
-        let pc = cube_to_sphere(face, u0 + half, v0 + half);
-        let c00 = cube_to_sphere(face, u0, v0);
-        let c10 = cube_to_sphere(face, u0 + size, v0);
-        let c01 = cube_to_sphere(face, u0, v0 + size);
-        let c11 = cube_to_sphere(face, u0 + size, v0 + size);
+        let uc = u0 + half;
+        let vc = v0 + half;
+        let (pc, s0, t0, inv_l0) = cube_tile_center_f64(face, uc, vc);
+        let c00 = bevy::math::DVec3::from_array(cube_to_sphere_f64(face, u0, v0));
+        let c10 = bevy::math::DVec3::from_array(cube_to_sphere_f64(face, u0 + size, v0));
+        let c01 = bevy::math::DVec3::from_array(cube_to_sphere_f64(face, u0, v0 + size));
+        let c11 = bevy::math::DVec3::from_array(cube_to_sphere_f64(face, u0 + size, v0 + size));
 
-        // Spherical cap enclosing the tile (exact at the 4 corners).
-        let min_dot = pc.dot(c00).min(pc.dot(c10)).min(pc.dot(c01)).min(pc.dot(c11)).clamp(-1.0, 1.0);
-        let alpha = min_dot.acos();
-        let pc_angle = pc.dot(ctx.cam_dir).clamp(-1.0, 1.0).acos();
+        // Spherical cap enclosing the tile (exact at the 4 corners, f64 so small
+        // tiles at level 20+ don't lose acos precision via 1 - cos).
+        let chord_sq = |a: bevy::math::DVec3, b: bevy::math::DVec3| (a - b).length_squared();
+        let max_c2 = chord_sq(pc, c00)
+            .max(chord_sq(pc, c10))
+            .max(chord_sq(pc, c01))
+            .max(chord_sq(pc, c11));
+        let alpha = 2.0 * (0.5 * max_c2.sqrt()).clamp(0.0, 1.0).asin();
+        let min_dot = (1.0 - 0.5 * max_c2).clamp(-1.0, 1.0);
+        let pc_angle = 2.0 * (0.5 * (pc - ctx.cam_dir).length()).clamp(0.0, 1.0).asin();
 
         // Horizon / backface culling.
         if pc_angle - alpha > ctx.max_vis_angle {
             return;
         }
 
-        // Exact bounding sphere of the displaced spherical cap `r ∈ [1, r_max]`.
-        let sphere_center = pc * ctx.r_mid;
+        // Exact bounding sphere of the displaced spherical cap `r ∈ [1, r_max]`,
+        // expressed in floating-origin world space matching `input.frustum`.
+        let sphere_center = (pc * ctx.r_mid - ctx.input.floating_origin).as_vec3();
         let rc = ctx.r_mid;
         let d1_sq = (1.0 + rc * rc - 2.0 * rc * min_dot).max(0.0);
         let d2_sq = (ctx.r_max * ctx.r_max + rc * rc - 2.0 * ctx.r_max * rc * min_dot).max(0.0);
-        let sphere_radius = d1_sq.max(d2_sq).sqrt();
+        let sphere_radius = d1_sq.max(d2_sq).sqrt() as f32;
 
         // Frustum culling.
         if ctx.input.frustum.culls_sphere(sphere_center, sphere_radius) {
             return;
         }
 
-        // Exact conservative lower bound on `d_eff(p)` over the spherical cap.
-        // `ndotv(theta)` crosses zero at `theta == horizon_angle`, so the
-        // minimum of `|ndotv|` over `[theta_min, theta_max]` is 0 when the cap
-        // straddles the horizon and `min(|ndotv(theta_min)|, |ndotv(theta_max)|)`
-        // otherwise.
+        // Exact conservative lower bound on `d_eff(p)` over the spherical cap on
+        // the reference surface sphere `r = r_ref`, using the half-angle form
+        // `dr^2 + 4 * cam_r * r_ref * sin^2(theta / 2)` so distance stays exact
+        // down to sub-millimetre eye heights.
         let theta_min = (pc_angle - alpha).max(0.0);
-        let theta_max = (pc_angle + alpha).min(PI);
-        let cos_min = theta_min.cos();
-        let min_d = (ctx.cam_r * ctx.cam_r + 1.0 - 2.0 * ctx.cam_r * cos_min).max(0.0).sqrt();
+        let theta_max = (pc_angle + alpha).min(std::f64::consts::PI);
+        let dr = ctx.cam_r - ctx.r_ref;
+        let s_min = (0.5 * theta_min).sin();
+        let min_d = (dr * dr + 4.0 * ctx.cam_r * ctx.r_ref * s_min * s_min).max(0.0).sqrt();
         let min_abs_ndotv = if theta_min <= ctx.horizon_angle && theta_max >= ctx.horizon_angle {
             0.0
         } else {
-            let ndotv_at = |cos_t: f32, d: f32| {
-                if d > 1e-6 { ((ctx.cam_r * cos_t - 1.0) / d).abs() } else { 1.0 }
+            let ndotv_at = |theta: f64, d: f64| {
+                if d > 1e-12 {
+                    let s = (0.5 * theta).sin();
+                    ((dr - 2.0 * ctx.cam_r * s * s) / d).abs()
+                } else {
+                    1.0
+                }
             };
-            let cos_max = theta_max.cos();
-            let max_d = (ctx.cam_r * ctx.cam_r + 1.0 - 2.0 * ctx.cam_r * cos_max).max(1e-12).sqrt();
-            ndotv_at(cos_min, min_d).min(ndotv_at(cos_max, max_d))
+            let s_max = (0.5 * theta_max).sin();
+            let max_d = (dr * dr + 4.0 * ctx.cam_r * ctx.r_ref * s_max * s_max).max(1e-24).sqrt();
+            ndotv_at(theta_min, min_d).min(ndotv_at(theta_max, max_d))
         };
         let min_d_eff = min_d * limb_factor(min_abs_ndotv);
 
@@ -508,18 +570,24 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         // level's effective distance range.
         if level < max_level && (level == 0 || min_d_eff < ctx.splits[(level + 1) as usize]) {
             let next = level + 1;
-            visit(ctx, face, next, u0, v0, half, out);
-            visit(ctx, face, next, u0 + half, v0, half, out);
-            visit(ctx, face, next, u0, v0 + half, half, out);
-            visit(ctx, face, next, u0 + half, v0 + half, half, out);
+            let cx = ix << 1;
+            let cy = iy << 1;
+            visit(ctx, face, next, cx, cy, out);
+            visit(ctx, face, next, cx + 1, cy, out);
+            visit(ctx, face, next, cx, cy + 1, out);
+            visit(ctx, face, next, cx + 1, cy + 1, out);
             return;
         }
 
-        let morph_end = ctx.splits[level as usize] * MORPH_END_RATIO;
+        let morph_end = (ctx.splits[level as usize] * MORPH_END_RATIO as f64) as f32;
         let morph_start = morph_end * MORPH_START_RATIO;
+        let origin_rel = (pc * ctx.r_ref - ctx.input.floating_origin).as_vec3();
         let gpu = TileGpu {
-            rect: Vec4::new(u0, v0, size, face as f32),
+            origin_rel: origin_rel.extend(face as f32),
+            p0_span: pc.as_vec3().extend(size as f32),
+            uv_st: Vec4::new(uc as f32, vc as f32, s0 as f32, t0 as f32),
             morph: Vec4::new(morph_start, morph_end, LIMB_MIN_FACTOR, LIMB_NDOTV_WIDTH),
+            grid_info: Vec4::new(inv_l0 as f32, ix as f32, iy as f32, level as f32),
         };
         out.push(SelectedTile {
             #[cfg(test)]
@@ -537,7 +605,7 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
     }
 
     for face in 0..6 {
-        visit(&ctx, face, 0, 0.0, 0.0, 1.0, out);
+        visit(&ctx, face, 0, 0, 0, out);
     }
 }
 
@@ -680,7 +748,7 @@ pub(crate) fn setup(
     let dummy_ground = images.add(dummy_patch_ground());
     let grid_mesh = meshes.add(shared_grid_mesh());
     let tile_buffer = buffers.add(ShaderBuffer::new(
-        vec![Vec4::ZERO; INITIAL_POOL * 2],
+        vec![Vec4::ZERO; INITIAL_POOL * 5],
         RenderAssetUsages::RENDER_WORLD,
     ));
     let material = materials.add(TileMaterial {
@@ -778,6 +846,7 @@ pub(crate) fn update_tiles(
     mut commands: Commands,
     mut globe: ResMut<Globe>,
     map: Res<MapView>,
+    origin: Res<crate::input::camera::FloatingOrigin>,
     mut state: ResMut<TileState>,
     globe_materials: Res<Assets<GlobeMaterial>>,
     mut tile_materials: ResMut<Assets<TileMaterial>>,
@@ -785,17 +854,19 @@ pub(crate) fn update_tiles(
     mut meshes: ResMut<Assets<Mesh>>,
     camera: Query<(&Camera, &Transform, &Projection), With<Camera3d>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut legacy_mesh: Query<&mut Visibility, (With<LegacyGlobeMesh>, Without<TileMesh>)>,
+    mut legacy_mesh: Query<(&mut Visibility, &mut Transform), (With<LegacyGlobeMesh>, Without<TileMesh>, Without<Camera3d>)>,
     mut tile_entities: Query<(&TileMesh, &mut Visibility), Without<LegacyGlobeMesh>>,
 ) {
     let cfg = crate::util::config::AppConfig::get();
     let use_tiles = !cfg.legacy_globe && map.t == 0.0;
 
     let legacy_vis = if use_tiles { Visibility::Hidden } else { Visibility::Inherited };
-    for mut v in &mut legacy_mesh {
+    let legacy_shift = (-origin.origin).as_vec3();
+    for (mut v, mut tf) in &mut legacy_mesh {
         if *v != legacy_vis {
             *v = legacy_vis;
         }
+        tf.translation = legacy_shift;
     }
 
     if !use_tiles {
@@ -851,7 +922,9 @@ pub(crate) fn update_tiles(
     // Add generous margin for Phase 2 vertex displacement + Phase 6 focus patch relief.
     let max_relief_radii = ((max_elev_m + 3_500.0) * globe.shown_exaggeration.max(1.0) / globe.radius_m).clamp(0.002, 0.14);
     let input = SelectInput {
-        cam_pos: cam_tf.translation,
+        cam_pos: origin.cam_pos,
+        floating_origin: origin.origin,
+        surface_r: origin.surface_r,
         frustum: FrustumPlanes::from_clip_from_world(clip_from_world),
         fov_y,
         viewport_height_px: viewport_h,
@@ -878,10 +951,13 @@ pub(crate) fn update_tiles(
         if state.last_gpu.is_empty() {
             state.last_gpu.push(TileGpu::default());
         }
-        let mut packed: Vec<Vec4> = Vec::with_capacity(state.last_gpu.len() * 2);
+        let mut packed: Vec<Vec4> = Vec::with_capacity(state.last_gpu.len() * 5);
         for t in &state.last_gpu {
-            packed.push(t.rect);
+            packed.push(t.origin_rel);
+            packed.push(t.p0_span);
+            packed.push(t.uv_st);
             packed.push(t.morph);
+            packed.push(t.grid_info);
         }
         let _ = buffers.insert(&state.tile_buffer, ShaderBuffer::new(packed, RenderAssetUsages::RENDER_WORLD));
     }
@@ -895,24 +971,25 @@ mod tests {
     use super::*;
 
     fn test_camera_input(
-        altitude: f32,
+        altitude: f64,
         tilt_rad: f32,
         fov_y: f32,
         viewport_h: f32,
         aspect: f32,
     ) -> SelectInput {
-        let cam_pos = Vec3::new(0.0, 0.0, 1.0 + altitude);
+        let cam_pos = bevy::math::DVec3::new(0.0, 0.0, 1.0 + altitude);
         // Look straight down at planet center when tilt_rad == 0; pitch up
         // toward +Y horizon by `tilt_rad`.
         let forward = (Vec3::NEG_Z * tilt_rad.cos() + Vec3::Y * tilt_rad.sin()).normalize();
         let up = (Vec3::Y * tilt_rad.cos() + Vec3::Z * tilt_rad.sin()).normalize();
-        let cam_tf = Transform::from_translation(cam_pos).looking_to(forward, up);
+        // Floating origin sits at the camera (`Transform::IDENTITY` translation).
+        let cam_tf = Transform::IDENTITY.looking_to(forward, up);
         let proj = Projection::Perspective(PerspectiveProjection {
             fov: fov_y,
             aspect_ratio: aspect,
-            near: 1e-4,
+            near: (altitude * 0.02).clamp(1e-8, 0.1) as f32,
             far: 100.0,
-            near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -1e-4),
+            near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -((altitude * 0.02).clamp(1e-8, 0.1) as f32)),
         });
         let clip_from_world = proj.get_clip_from_view() * cam_tf.to_matrix().inverse();
         // Realistic relief scale at this altitude (shown_exaggeration ~15 far, ~3.3 close).
@@ -920,12 +997,14 @@ mod tests {
         let max_relief_radii = (8_000.0f32 * exag / 6.371e6).clamp(0.002, 0.05);
         SelectInput {
             cam_pos,
+            floating_origin: cam_pos,
+            surface_r: 1.0,
             frustum: FrustumPlanes::from_clip_from_world(clip_from_world),
             fov_y,
             viewport_height_px: viewport_h,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii,
-            max_level: MAX_LEVEL,
+            max_level: max_level_for_radius(6.371e6),
         }
     }
 
@@ -1057,10 +1136,106 @@ mod tests {
     }
 
     #[test]
-    fn max_level_scales_with_radius_and_respects_f32_cap() {
-        assert_eq!(max_level_for_radius(6.371e6), MAX_LEVEL);
-        assert!(max_level_for_radius(2.0e5) <= MAX_LEVEL);
+    fn max_level_scales_with_radius_to_1m_scale() {
+        // Earth (6,371 km): ~0.3 m quad edges -> level 20.
+        assert_eq!(max_level_for_radius(6.371e6), 20);
+        // Super-Earth (2× Earth): one deeper level (21).
+        assert_eq!(max_level_for_radius(2.0 * 6.371e6), 21);
+        // Small moon (200 km): coarser cap, still >= 6.
+        assert!(max_level_for_radius(2.0e5) < 20);
         assert!(max_level_for_radius(2.0e5) >= 6);
+    }
+
+    /// K2 precision test (`docs/layer1-plan.md` §2 Checkpoint K2):
+    /// Camera at 1.7 m eye height on a world at today's radius maximum
+    /// (max `planet.radius` = 2.0× Earth = 12,742 km, tested up to 20,000 km)
+    /// over a 5,000 m mountain: tile-relative f32 vertex reconstruction matches
+    /// exact f64 world positions with < 1 mm error and < 1 mm jitter as the
+    /// camera moves in sub-centimetre steps.
+    #[test]
+    fn precision_at_eye_height_max_radius_under_1mm() {
+        let radius_m = 20_000_000.0_f64; // 3.14× Earth, above planet.radius max
+        let mountain_m = 5_000.0_f64;
+        let eye_m = 1.7_f64;
+        let surface_r = 1.0 + mountain_m / radius_m;
+        let alt_r = eye_m / radius_m;
+        let max_level = max_level_for_radius(radius_m as f32);
+        assert!(max_level >= 21, "expected level >= 21 for 20 Mm planet, got {max_level}");
+
+        // Mirror of WGSL `cube_to_sphere_delta` in f32.
+        let wgsl_delta = |face: usize, p0: Vec3, st0: Vec2, inv_l0: f32, duv: Vec2| -> Vec3 {
+            let (_, r, u) = FACES[face];
+            let ta = Vec2::new((duv.x * (2.0 * FRAC_PI_4)).tan(), (duv.y * (2.0 * FRAC_PI_4)).tan());
+            let ds = ta.x * (1.0 + st0.x * st0.x) / (1.0 - st0.x * ta.x);
+            let dt = ta.y * (1.0 + st0.y * st0.y) / (1.0 - st0.y * ta.y);
+            let q_rel = (r * ds + u * dt) * inv_l0;
+            let e = 2.0 * p0.dot(q_rel) + q_rel.dot(q_rel);
+            let s1 = (1.0 + e).max(1e-12).sqrt();
+            let inv_len = 1.0 / s1;
+            let inv_minus_1 = -e / (s1 * (1.0 + s1));
+            q_rel * inv_len + p0 * inv_minus_1
+        };
+
+        let mut max_err_m = 0.0_f64;
+        let mut max_jitter_m = 0.0_f64;
+        // Walk camera in 3 mm steps near a non-trivial face interior point (u=0.37, v=0.61).
+        let face = 4usize; // +Z
+        let base_u = 0.37_f64;
+        let base_v = 0.61_f64;
+        let size = 1.0 / (1u64 << max_level) as f64;
+        let ix = (base_u / size).floor() as u32;
+        let iy = (base_v / size).floor() as u32;
+        let uc = (ix as f64 + 0.5) * size;
+        let vc = (iy as f64 + 0.5) * size;
+        let (pc, s0, t0, inv_l0) = cube_tile_center_f64(face, uc, vc);
+
+        let mut prev_vertex_planet: Option<Vec<bevy::math::DVec3>> = None;
+        for step_i in 0..8 {
+            let walk_m = step_i as f64 * 0.003;
+            let cam_dir = bevy::math::DVec3::from_array(cube_to_sphere_f64(face, uc + walk_m / (radius_m * 1.5), vc));
+            let cam_pos = cam_dir * (surface_r + alt_r);
+            let origin_rel = (pc * surface_r - cam_pos).as_vec3();
+            let ref_h = (surface_r - 1.0) as f32;
+
+            let mut cur_verts = Vec::new();
+            for gy in [0u32, 8, 16, 24, TILE_QUADS] {
+                for gx in [0u32, 8, 16, 24, TILE_QUADS] {
+                    let step_f32 = size as f32 / TILE_QUADS as f32;
+                    let duv = Vec2::new(
+                        (gx as f32 - TILE_QUADS as f32 * 0.5) * step_f32,
+                        (gy as f32 - TILE_QUADS as f32 * 0.5) * step_f32,
+                    );
+                    let delta_up = wgsl_delta(face, pc.as_vec3(), Vec2::new(s0 as f32, t0 as f32), inv_l0 as f32, duv);
+                    // Simulate local relief variation of ±0.8 m around mountain_m.
+                    let h_m = mountain_m + 0.8 * ((gx as f64 * 0.3).sin());
+                    let h_r = (h_m / radius_m) as f32;
+                    let local_rel = origin_rel + delta_up * (1.0 + h_r) + pc.as_vec3() * (h_r - ref_h);
+                    let reconstructed_planet = cam_pos + local_rel.as_dvec3();
+
+                    let u_exact = (ix as f64 + gx as f64 / TILE_QUADS as f64) * size;
+                    let v_exact = (iy as f64 + gy as f64 / TILE_QUADS as f64) * size;
+                    let exact_planet = bevy::math::DVec3::from_array(cube_to_sphere_f64(face, u_exact, v_exact)) * (1.0 + h_m / radius_m);
+
+                    let err_m = (reconstructed_planet - exact_planet).length() * radius_m;
+                    max_err_m = max_err_m.max(err_m);
+                    cur_verts.push(reconstructed_planet);
+                }
+            }
+            if let Some(prev) = &prev_vertex_planet {
+                for (a, b) in prev.iter().zip(&cur_verts) {
+                    max_jitter_m = max_jitter_m.max((*a - *b).length() * radius_m);
+                }
+            }
+            prev_vertex_planet = Some(cur_verts);
+        }
+        eprintln!(
+            "K2 precision (R={:.0} km, eye={eye_m} m, level={max_level}): max_err={:.4} mm, max_jitter={:.4} mm",
+            radius_m / 1000.0,
+            max_err_m * 1000.0,
+            max_jitter_m * 1000.0
+        );
+        assert!(max_err_m < 1e-3, "vertex error {:.4} mm >= 1 mm", max_err_m * 1000.0);
+        assert!(max_jitter_m < 1e-3, "vertex jitter {:.4} mm >= 1 mm", max_jitter_m * 1000.0);
     }
 
     #[test]
@@ -1098,8 +1273,8 @@ mod tests {
         }
 
         // Camera looking directly away from the planet selects 0 tiles.
-        let cam_pos = Vec3::new(0.0, 0.0, 3.9);
-        let cam_tf = Transform::from_translation(cam_pos).looking_to(Vec3::Z, Vec3::Y);
+        let cam_pos = bevy::math::DVec3::new(0.0, 0.0, 3.9);
+        let cam_tf = Transform::IDENTITY.looking_to(Vec3::Z, Vec3::Y);
         let proj = Projection::Perspective(PerspectiveProjection {
             fov: 0.70,
             aspect_ratio: 16.0 / 9.0,
@@ -1109,6 +1284,8 @@ mod tests {
         });
         let away = SelectInput {
             cam_pos,
+            floating_origin: cam_pos,
+            surface_r: 1.0,
             frustum: FrustumPlanes::from_clip_from_world(proj.get_clip_from_view() * cam_tf.to_matrix().inverse()),
             fov_y: 0.70,
             viewport_height_px: 2160.0,
@@ -1124,13 +1301,14 @@ mod tests {
     fn quadtree_2to1_balance_morph_continuity_and_limb_refinement() {
         let mut out = Vec::new();
         for &(alt, tilt, fov) in &[
-            (2.9f32, 0.0f32, 0.70f32),
+            (2.9f64, 0.0f32, 0.70f32),
             (1.0, 0.2, 0.76),
             (0.3, 0.55, 0.84),
             (0.06, 0.85, 0.92),
             (0.0235, 0.95, 0.96),
             (0.006, 1.15, 1.00),
             (0.004, 1.20, 1.00),
+            (1.7 / 6.371e6, 1.45, 1.00),
         ] {
             let input = test_camera_input(alt, tilt, fov, 2160.0, 16.0 / 9.0);
             select_tiles(&input, &mut out);
@@ -1138,7 +1316,7 @@ mod tests {
 
             // Check every pair of same-face edge-adjacent tiles for 2:1 balance
             // and morph == 1.0 along the shared edge of the finer tile.
-            let eps = 1e-6;
+            let eps = 1e-12;
             for i in 0..out.len() {
                 for j in (i + 1)..out.len() {
                     let (a, b) = (out[i], out[j]);
@@ -1162,15 +1340,15 @@ mod tests {
                     if diff == 1 {
                         let fine = if a.level > b.level { a } else { b };
                         for k in 0..=8 {
-                            let f = k as f32 / 8.0;
+                            let f = k as f64 / 8.0;
                             let (u, v) = if share_h {
                                 (u_overlap.0 + (u_overlap.1 - u_overlap.0) * f, v_overlap.0)
                             } else {
                                 (u_overlap.0, v_overlap.0 + (v_overlap.1 - v_overlap.0) * f)
                             };
-                            let up = cube_to_sphere(fine.face as usize, u, v);
-                            let d_eff = effective_distance(input.cam_pos, up);
-                            let morph = ((d_eff - fine.gpu.morph.x) / (fine.gpu.morph.y - fine.gpu.morph.x)).clamp(0.0, 1.0);
+                            let up = bevy::math::DVec3::from_array(cube_to_sphere_f64(fine.face as usize, u, v));
+                            let d_eff = effective_distance_f64(input.cam_pos, up, input.surface_r);
+                            let morph = ((d_eff - fine.gpu.morph.x as f64) / (fine.gpu.morph.y as f64 - fine.gpu.morph.x as f64)).clamp(0.0, 1.0);
                             assert!(
                                 morph >= 0.999,
                                 "T-junction crack at alt={alt}: fine level {} edge has morph={morph} < 1.0 (d_eff={d_eff}, end={})",
@@ -1184,7 +1362,7 @@ mod tests {
 
             // Worst-case chord sag across all selected tiles stays well below LIMB_SLACK (2e-4).
             for t in &out {
-                let max_edge = (std::f32::consts::FRAC_PI_2 / TILE_QUADS as f32) * t.size;
+                let max_edge = (std::f64::consts::FRAC_PI_2 / TILE_QUADS as f64) * t.size;
                 let sag = max_edge * max_edge / 8.0;
                 assert!(sag < 2e-4, "chord sag {sag} exceeds LIMB_SLACK at level {}", t.level);
             }
@@ -1196,8 +1374,8 @@ mod tests {
         let nadir_lvl = out
             .iter()
             .filter(|t| {
-                let pc = cube_to_sphere(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size);
-                pc.dot(Vec3::Z) > 0.95
+                let pc = bevy::math::DVec3::from_array(cube_to_sphere_f64(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size));
+                pc.dot(bevy::math::DVec3::Z) > 0.95
             })
             .map(|t| t.level)
             .min()
@@ -1205,8 +1383,8 @@ mod tests {
         let limb_lvl = out
             .iter()
             .filter(|t| {
-                let pc = cube_to_sphere(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size);
-                pc.dot(Vec3::Z) < 0.45
+                let pc = bevy::math::DVec3::from_array(cube_to_sphere_f64(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size));
+                pc.dot(bevy::math::DVec3::Z) < 0.45
             })
             .map(|t| t.level)
             .max()

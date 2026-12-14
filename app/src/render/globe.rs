@@ -132,6 +132,7 @@ impl Globe {
     }
 
     /// Shown surface radius from planet centre at `bevy_dir`, in planet radii.
+    #[allow(dead_code)]
     pub(crate) fn surface_radius_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
         1.0 + self.ground_height_radii_at(bevy_dir, v_spacing)
     }

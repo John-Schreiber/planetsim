@@ -81,14 +81,14 @@ const HITCH_FLOOR_MS: f32 = 1000.0 / 60.0;
 const TREND_FRAMES: usize = 15;
 
 /// Altitude (radii) and leg of the sweep `t` seconds in.
-fn sweep_altitude(t: f32, top: f32) -> (f32, &'static str) {
+fn sweep_altitude(t: f32, top: f64) -> (f64, &'static str) {
     let (hi, lo) = (top.ln(), MIN_ALTITUDE.ln());
     if t < SWEEP_LEG_S {
-        ((hi + (lo - hi) * t / SWEEP_LEG_S).exp(), "down")
+        ((hi + (lo - hi) * (t / SWEEP_LEG_S) as f64).exp(), "down")
     } else if t < SWEEP_LEG_S + SWEEP_HOLD_S {
         (MIN_ALTITUDE, "hold")
     } else {
-        let u = ((t - SWEEP_LEG_S - SWEEP_HOLD_S) / SWEEP_LEG_S).min(1.0);
+        let u = ((t - SWEEP_LEG_S - SWEEP_HOLD_S) / SWEEP_LEG_S).min(1.0) as f64;
         ((lo + (hi - lo) * u).exp(), "up")
     }
 }
@@ -255,7 +255,7 @@ pub(crate) fn run(
     orbit.altitude = altitude;
     orbit.look_pitch = view.look_up;
     if view.pan != 0.0 {
-        orbit.yaw += view.pan * dt;
+        orbit.yaw += (view.pan * dt) as f64;
     }
     ABLATE.store(view.ablate.index(), Ordering::Relaxed);
     let patch_shown = crate::render::patchview::on_screen().is_some();
@@ -323,7 +323,7 @@ pub(crate) fn run(
                 state.sweep.push(SweepFrame {
                     t: t - SKIP_S,
                     leg,
-                    altitude,
+                    altitude: altitude as f32,
                     frame_ms: dt * 1000.0,
                     opaque_ms: opaque,
                     transparent_ms: transparent,
@@ -402,8 +402,8 @@ fn next(state: &mut State, sites: &[(f32, f32); 5], orbit: &mut Orbit) {
 /// the trigger follows the camera).
 fn enter(view: &View, sites: &[(f32, f32); 5], orbit: &mut Orbit, state: &mut State) {
     let (pitch, yaw) = sites[site_index(view.site)];
-    orbit.pitch = pitch;
-    orbit.yaw = yaw;
+    orbit.pitch = pitch as f64;
+    orbit.yaw = yaw as f64;
     orbit.altitude = view.altitude;
     orbit.target_altitude = view.altitude;
     // The sweep's image change starts with its settle, so the readbacks

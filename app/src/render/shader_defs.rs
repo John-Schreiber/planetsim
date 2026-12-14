@@ -92,6 +92,7 @@ struct Globe {{
     patch_lod: vec4<f32>,
     air: vec4<f32>,
     air_color: vec4<f32>,
+    origin: vec4<f32>,
 }};
 "
     )

@@ -54,7 +54,6 @@ pub(crate) const fn to_bevy(p: V3) -> Vec3 {
 }
 
 /// [`to_bevy`] in double precision.
-#[cfg(test)]
 pub(crate) const fn to_bevy_f64(p: V3) -> V3 {
     [p[0], p[2], -p[1]]
 }

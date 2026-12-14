@@ -32,6 +32,8 @@ struct Atmosphere {
     params: vec4<f32>,
     // Direction toward the sun (world space); w = scale height (radii).
     sun: vec4<f32>,
+    // Floating origin offset (planet radii, Bevy axes); w unused.
+    origin: vec4<f32>,
 };
 
 @group(3) @binding(0) var<uniform> atmo: Atmosphere;
@@ -40,7 +42,8 @@ const STEPS: i32 = 16;
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let cam = atmo.camera.xyz;
-    let ray = normalize(in.world_position.xyz - cam);
+    let cam_world = cam - atmo.origin.xyz;
+    let ray = normalize(in.world_position.xyz - cam_world);
     let shell = atmo.camera.w;
     // Only the far side of the sky's mesh, which lies beyond all terrain
     // (effects.rs): the depth test then hides the sky behind the ground, and

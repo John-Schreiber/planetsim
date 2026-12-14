@@ -308,16 +308,22 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         assert_eq!(span as usize, std::mem::size_of::<crate::render::tiles::TileGpu>());
         assert_eq!(span as u64, crate::render::tiles::TileGpu::SHADER_SIZE.get());
         let sentinel = crate::render::tiles::TileGpu {
-            rect: Vec4::splat(1.25),
-            morph: Vec4::splat(2.5),
+            origin_rel: Vec4::splat(1.25),
+            p0_span: Vec4::splat(2.5),
+            uv_st: Vec4::splat(3.5),
+            morph: Vec4::splat(4.5),
+            grid_info: Vec4::splat(5.5),
         };
         let mut buf = StorageBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode TileGpu");
         let bytes = buf.into_inner();
         assert_eq!(bytes.len(), span as usize);
         let expected: &[(&str, [u8; 4])] = &[
-            ("rect", 1.25f32.to_le_bytes()),
-            ("morph", 2.5f32.to_le_bytes()),
+            ("origin_rel", 1.25f32.to_le_bytes()),
+            ("p0_span", 2.5f32.to_le_bytes()),
+            ("uv_st", 3.5f32.to_le_bytes()),
+            ("morph", 4.5f32.to_le_bytes()),
+            ("grid_info", 5.5f32.to_le_bytes()),
         ];
         assert_eq!(members.len(), expected.len());
         for (m, &(name, tag)) in members.iter().zip(expected) {
@@ -372,6 +378,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             patch_lod: Vec4::splat(14.0),
             air: Vec4::splat(16.0),
             air_color: Vec4::splat(17.0),
+            origin: Vec4::splat(18.0),
         };
         let mut buf = UniformBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode GlobeUniform");
@@ -395,6 +402,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("patch_lod", 14.0f32.to_le_bytes()),
             ("air", 16.0f32.to_le_bytes()),
             ("air_color", 17.0f32.to_le_bytes()),
+            ("origin", 18.0f32.to_le_bytes()),
         ];
         assert_eq!(members.len(), expected.len(), "field count mismatch");
         for (m, &(name, tag)) in members.iter().zip(expected) {
@@ -541,13 +549,19 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
 #[derive(Clone, Debug, ShaderType)]
 pub struct AtmosphereUniform {
     pub color: Vec4,
-    /// Camera position; w = shell radius.
+    /// Camera position (planet-centred); w = shell radius.
     pub camera: Vec4,
     /// x strength, y limb sharpness, z sun-side bias, w twilight strength.
     pub params: Vec4,
     /// Toward the sun; w = haze scale height (planet radii).
     pub sun: Vec4,
+    /// Floating origin offset (planet radii, Bevy axes); w unused.
+    pub origin: Vec4,
 }
+
+/// Marker on the sky atmosphere shell entity so its transform follows the floating origin.
+#[derive(Component)]
+pub struct AtmosphereMesh;
 
 /// Radius of the atmosphere shell, planet radii. The haze fades out well
 /// inside it.
@@ -610,10 +624,12 @@ pub fn spawn_atmosphere(
             camera: Vec4::ZERO,
             params: Vec4::new(1.0, 5.0, 0.7, 0.0),
             sun: Vec4::new(1.0, 1.0, 1.0, 0.0),
+            origin: Vec4::ZERO,
         },
         sky: crate::render::skylut::SKY_TABLE,
     });
     commands.spawn((
+        AtmosphereMesh,
         Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(5).expect("icosphere"))),
         MeshMaterial3d(material.clone()),
         Transform::from_scale(Vec3::splat(SKY_MESH_RADIUS)),
@@ -628,14 +644,20 @@ const DUST_DEPTH_PER_G_M2: f32 = 0.6;
 
 pub fn update_atmosphere(
     shell: Res<AtmosphereShell>,
+    origin: Res<crate::input::camera::FloatingOrigin>,
     mut materials: ResMut<Assets<AtmosphereMaterial>>,
     mut globes: ResMut<Assets<GlobeMaterial>>,
-    camera: Query<&Transform, With<Camera3d>>,
-    sun: Query<&Transform, With<Sun>>,
+    mut atmo_mesh: Query<&mut Transform, (With<AtmosphereMesh>, Without<Sun>)>,
+    sun: Query<&Transform, (With<Sun>, Without<AtmosphereMesh>)>,
 ) {
-    let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
+    let Ok(sun) = sun.single() else { return };
+    let origin_f32 = origin.origin.as_vec3();
+    for mut tf in &mut atmo_mesh {
+        tf.translation = -origin_f32;
+    }
     if let Some(mut m) = materials.get_mut(&shell.material) {
-        m.data.camera = cam.translation.extend(SHELL_RADIUS);
+        m.data.camera = origin.cam_pos.as_vec3().extend(SHELL_RADIUS);
+        m.data.origin = origin_f32.extend(0.0);
         // Glow scales with the column of air: thin air barely shows, thick
         // air shows a taller haze (exaggerated so it reads at globe scale).
         let thickness = shell.pressure_bar.max(0.0).sqrt().min(4.0);
@@ -710,6 +732,8 @@ pub struct GlobeUniform {
     pub air: Vec4,
     /// Rayleigh colour (rgb), w twilight strength.
     pub air_color: Vec4,
+    /// Floating origin offset (planet radii, Bevy axes); w = reference surface height `(surface_r - 1.0)`.
+    pub origin: Vec4,
 }
 
 pub use crate::render::shader_defs::IMPACT_SLOTS;
@@ -778,6 +802,7 @@ impl GlobeMaterial {
                 patch_lod: Vec4::ZERO,
                 air: Vec4::ZERO,
                 air_color: Vec4::ZERO,
+                origin: Vec4::ZERO,
             },
             noise: crate::render::noisetex::NOISE_TEXTURE,
             noise4: crate::render::noisetex::NOISE4_TEXTURE,
@@ -823,8 +848,9 @@ impl Material for GlobeMaterial {
 
 pub fn update_globe_material(
     mut materials: ResMut<Assets<GlobeMaterial>>,
-    camera: Query<&Transform, With<Camera3d>>,
-    sun: Query<&Transform, With<Sun>>,
+    origin: Res<crate::input::camera::FloatingOrigin>,
+    camera: Query<&Transform, (With<Camera3d>, Without<Sun>)>,
+    sun: Query<&Transform, (With<Sun>, Without<Camera3d>)>,
     day: Res<crate::input::camera::DayNight>,
     latest: Res<crate::ui::Latest>,
     globe: Option<Res<Globe>>,
@@ -837,9 +863,12 @@ pub fn update_globe_material(
     let ambient = if day.on { 0.025 } else { crate::input::camera::lit_ambient(&orbit) };
     let spacing = globe.as_ref().map(|g| g.topology.mean_spacing() as f32);
     let terrain = latest.0.as_ref().is_none_or(|f| f.layer.is_terrain_like());
+    let cam_planet = if map.t > 0.0 { cam.translation } else { origin.cam_pos.as_vec3() };
+    let origin_vec = origin.origin.as_vec3().extend((origin.surface_r - 1.0) as f32);
     for (_, m) in materials.iter_mut() {
         m.data.sun = sun.translation.normalize_or_zero().extend(3.2);
-        m.data.camera = cam.translation.extend(ambient);
+        m.data.camera = cam_planet.extend(ambient);
+        m.data.origin = origin_vec;
         m.data.params.x = if terrain { 1.0 } else { 0.0 };
         // Volcanic glow: brightness (above 1 so the hottest spots bloom),
         // and whether there is a real night side to show it on.

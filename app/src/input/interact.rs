@@ -515,11 +515,18 @@ pub(crate) fn interact_controls(
 
 /// The bolides falling in: a bright head and a fading trail along the
 /// entry path, which comes in at a slant.
-pub(crate) fn draw_bolides(state: Res<Interact>, time: Res<Time>, map: Res<crate::input::mapview::MapView>, mut gizmos: Gizmos) {
+pub(crate) fn draw_bolides(
+    state: Res<Interact>,
+    time: Res<Time>,
+    map: Res<crate::input::mapview::MapView>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
+    mut gizmos: Gizmos,
+) {
     // On the flat map the ground glow under the bolide stands in for it.
     if map.t > 0.1 {
         return;
     }
+    let shift = floating_origin.origin.as_vec3();
     let now = time.elapsed_secs();
     for e in &state.effects {
         if e.kind != Kind::Impact {
@@ -532,7 +539,7 @@ pub(crate) fn draw_bolides(state: Res<Interact>, time: Res<Time>, map: Res<crate
         let t = left / FALL_S; // 1 → 0 as it falls
         let side = e.dir.cross(if e.dir.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
         // Entry at ~45°: along a slant line ending at the spot.
-        let path = |s: f32| e.dir * (1.0 + 0.5 * s) + side * 0.5 * s;
+        let path = |s: f32| e.dir * (1.0 + 0.5 * s) + side * 0.5 * s - shift;
         let head = path(t);
         let tail = path((t + 0.35).min(1.6));
         let color = if e.comet { Color::linear_rgb(1.2, 1.8, 3.0) } else { Color::linear_rgb(4.0, 2.4, 1.0) };

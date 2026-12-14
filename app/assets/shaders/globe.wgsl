@@ -715,7 +715,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(in.color.rgb, 1.0);
     }
     let n0 = normalize(in.world_normal);
-    let v = normalize(g.camera.xyz - p);
+    let cam_world = g.camera.xyz - g.origin.xyz;
+    let v = normalize(cam_world - p);
     let footprint = length(fwidth(p));
     let map = g.relief.y;
     // The sun, except on the flat map without day and night: there, light
@@ -1183,7 +1184,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // shell) leaves the ground to this, so haze isn't counted twice.
     if (g.air.w > 0.0 && map < 0.5 && !BENCH_NO_HAZE) {
         let cam = g.camera.xyz;
-        let to = p - cam;
+        let to = p - cam_world;
         let dist = length(to);
         let ray = to / max(dist, 1e-9);
         let span = air_sphere(cam, ray, g.air.w);

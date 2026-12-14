@@ -25,10 +25,16 @@ import bevy_pbr::render::view_transformations::position_world_to_clip;
 
 @if(GLOBE_TILES)
 struct TileGpu {
-    // xy: tile origin (u0, v0) in [0, 1]², z: span size, w: face index 0..5.
-    rect: vec4<f32>,
+    // xyz: (P0_f64 * surface_r - floating_origin_f64) as f32, w: face index 0..5.
+    origin_rel: vec4<f32>,
+    // xyz: unit-sphere tile centre P0_f64 as f32, w: tile span size (2^-level).
+    p0_span: vec4<f32>,
+    // xy: tile centre (uc, vc), zw: (s0, t0) = tan((2 * uc/vc - 1) * pi/4).
+    uv_st: vec4<f32>,
     // x: morph_start, y: morph_end, z: limb_min, w: limb_ndotv_width.
     morph: vec4<f32>,
+    // x: inv_l0 (1 / |Q0|), y: tile ix, z: tile iy, w: level.
+    grid_info: vec4<f32>,
 };
 
 @if(GLOBE_TILES)
@@ -325,43 +331,60 @@ fn vertex(v: Vertex) -> VertexOutput {
     );
     var up = vec3<f32>(0.0, 1.0, 0.0);
     var v_spacing = 0.0;
+    @if(GLOBE_TILES)
+    var tile_origin_rel = vec3<f32>(0.0);
+    @if(GLOBE_TILES)
+    var tile_p0 = vec3<f32>(0.0, 1.0, 0.0);
+    @if(GLOBE_TILES)
+    var tile_delta_up = vec3<f32>(0.0);
 
     @if(GLOBE_TILES) {
         let tile_idx = mesh_functions::get_tag(v.instance_index);
         let tile = tile_data[tile_idx];
         let grid = v.dir.xy;
-        let step = tile.rect.z / f32(TILE_QUADS);
-        let uv0 = tile.rect.xy + grid * step;
-        let face = u32(tile.rect.w + 0.5);
-        let up0 = cube_to_sphere(face, uv0);
+        let step = tile.p0_span.w / f32(TILE_QUADS);
+        let duv0 = (grid - vec2<f32>(f32(TILE_QUADS) * 0.5)) * step;
+        let face = u32(tile.origin_rel.w + 0.5);
+        let p0 = tile.p0_span.xyz;
+        let delta_up0 = cube_to_sphere_delta(face, p0, tile.uv_st.zw, tile.grid_info.x, duv0);
+        let up0 = normalize(p0 + delta_up0);
 
-        // Continuous distance+limb morph over the outer 30% of each LOD range.
-        let to_cam = g.camera.xyz - up0;
+        // Continuous distance+limb morph over the outer 30% of each LOD range,
+        // measured in floating-origin world space against the reference surface sphere.
+        let cam_world = g.camera.xyz - g.origin.xyz;
+        let surf_r = 1.0 + g.origin.w;
+        let to_cam = cam_world - (tile.origin_rel.xyz + delta_up0 * surf_r);
         let dist = length(to_cam);
-        let abs_ndotv = abs(dot(up0, to_cam / max(dist, 1e-6)));
+        let abs_ndotv = abs(dot(up0, to_cam / max(dist, 1e-12)));
         let limb_t = smoothstep(0.0, tile.morph.w, abs_ndotv);
         let d_eff = dist * mix(tile.morph.z, 1.0, limb_t);
-        let morph = clamp((d_eff - tile.morph.x) / max(tile.morph.y - tile.morph.x, 1e-6), 0.0, 1.0);
+        let morph = clamp((d_eff - tile.morph.x) / max(tile.morph.y - tile.morph.x, 1e-12), 0.0, 1.0);
 
         let gx = u32(grid.x + 0.5);
         let gy = u32(grid.y + 0.5);
+        let tile_iy = u32(tile.grid_info.z + 0.5);
+        let tile_lvl = u32(tile.grid_info.w + 0.5);
         var dx = -f32(gx & 1u);
         let dy = -f32(gy & 1u);
         // On the 4 reversed cube-face seams, flip u collapse so adjacent faces
         // morph boundary odd vertices to the exact same 3D point for all morph.
         if ((gx & 1u) == 1u && (gy & 1u) == 0u) {
-            let at_bottom = uv0.y <= 1e-6 && (face == 0u || face == 5u);
-            let at_top = uv0.y >= 1.0 - 1e-6 && (face == 1u || face == 5u);
+            let at_bottom = gy == 0u && tile_iy == 0u && (face == 0u || face == 5u);
+            let at_top = gy == TILE_QUADS && (tile_iy + 1u) == (1u << tile_lvl) && (face == 1u || face == 5u);
             if (at_bottom || at_top) {
                 dx = 1.0;
             }
         }
-        let uv = clamp(uv0 + vec2<f32>(dx, dy) * (morph * step), vec2<f32>(0.0), vec2<f32>(1.0));
-        up = cube_to_sphere(face, uv);
+        let duv = duv0 + vec2<f32>(dx, dy) * (morph * step);
+        let uv = clamp(tile.uv_st.xy + duv, vec2<f32>(0.0), vec2<f32>(1.0));
+        tile_delta_up = cube_to_sphere_delta(face, p0, tile.uv_st.zw, tile.grid_info.x, duv);
+        tile_origin_rel = tile.origin_rel.xyz;
+        tile_p0 = p0;
+        up = normalize(p0 + tile_delta_up);
         // Continuous vertex angular spacing (radians): smoothly doubles from
         // fine tile spacing to parent spacing across morph ∈ [0, 1], matching
         // across all 12 cube seams and 2:1 LOD transitions.
-        let s_fine = tile.rect.z * TILE_FRAC_PI_2 / f32(TILE_QUADS);
+        let s_fine = tile.p0_span.w * TILE_FRAC_PI_2 / f32(TILE_QUADS);
         v_spacing = s_fine * (1.0 + morph);
 
         // Direct adaptive leaf lookup and Wendland C2 gather (H1 / L1-2b).
@@ -490,6 +513,12 @@ fn vertex(v: Vertex) -> VertexOutput {
     var out: VertexOutput;
     var local = up * (1.0 + k * land);
     var k_n = k;
+    @if(GLOBE_TILES) {
+        // Exact tile-relative floating-origin position:
+        // P * (1 + k*land) - O == (P0*(1+ref_h) - O) + delta_up*(1+k*land) + P0*(k*land - ref_h).
+        let h_r = k * land;
+        local = tile_origin_rel + tile_delta_up * (1.0 + h_r) + tile_p0 * (h_r - g.origin.w);
+    }
     @if(!GLOBE_TILES) {
         // On the map, relief can be switched off (relief.z: 1 raised … 0 flat).
         let k_map = k * g.relief.z;
