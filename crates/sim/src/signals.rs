@@ -19,12 +19,13 @@ use crate::world::World;
 
 /// Registered signal ids, in index order. Every criterion in `refinement.toml`
 /// binds to an index in this table.
-pub const SIGNALS: [&str; 7] = [
+pub const SIGNALS: [&str; 8] = [
     "core:relief",
     "core:discharge",
     "core:coast_distance",
     "core:boundary_distance",
     "core:ice",
+    "core:ice_margin",
     "core:glaciated",
     "core:mark_count",
 ];
@@ -34,8 +35,9 @@ pub const SIG_DISCHARGE: usize = 1;
 pub const SIG_COAST_DISTANCE: usize = 2;
 pub const SIG_BOUNDARY_DISTANCE: usize = 3;
 pub const SIG_ICE: usize = 4;
-pub const SIG_GLACIATED: usize = 5;
-pub const SIG_MARK_COUNT: usize = 6;
+pub const SIG_ICE_MARGIN: usize = 5;
+pub const SIG_GLACIATED: usize = 6;
+pub const SIG_MARK_COUNT: usize = 7;
 
 /// Physical window radius for local relief, km.
 pub const RELIEF_WINDOW_KM: f64 = 40.0;
@@ -291,6 +293,7 @@ pub fn evaluate(world: &World, transfer: &Transfer, leaves: &[usize]) -> Vec<[f6
     );
     let discharge = &world.flow.discharge;
     let ice = world.ice();
+    let cover_m = world.params.ice.cover_m;
     let vel = &world.cryosphere.velocity;
 
     leaves
@@ -303,7 +306,8 @@ pub fn evaluate(world: &World, transfer: &Transfer, leaves: &[usize]) -> Vec<[f6
             let ice_m = ice[i];
             let speed_m_yr = vel.get(i).map_or(0.0, |v| (v[0] * v[0] + v[1] * v[1]).sqrt());
             let ice_sig = ice_m + 10.0 * speed_m_yr;
-            [relief, q_m3_s, c_km, b_km, ice_sig, 0.0, 0.0]
+            let ice_margin_sig = if ice_m > cover_m { relief + 5.0 * speed_m_yr } else { 0.0 };
+            [relief, q_m3_s, c_km, b_km, ice_sig, ice_margin_sig, 0.0, 0.0]
         })
         .collect()
 }
@@ -318,7 +322,7 @@ pub fn evaluate_initial(space: &Space, elev: &[f64], sea: f64, radius_m: f64) ->
         .into_par_iter()
         .map(|i| {
             let relief = relief_at(space, elev, i, radius_km);
-            [relief, 0.0, coast_km[i], BOUNDARY_CAP_KM, 0.0, 0.0, 0.0]
+            [relief, 0.0, coast_km[i], BOUNDARY_CAP_KM, 0.0, 0.0, 0.0, 0.0]
         })
         .collect()
 }
@@ -351,5 +355,25 @@ mod tests {
         let r_after = relief_at(&s, &h1, idx_after, r_km);
         let ratio = r_after / r_before.max(1e-9);
         assert!((0.6..1.6).contains(&ratio), "relief jumped on split: {r_before:.1} -> {r_after:.1}");
+    }
+
+    #[test]
+    fn ice_criteria_separate_flat_interiors_from_mountain_glaciers() {
+        let cfg = config();
+        let ice_crit = &cfg.criteria.iter().find(|c| c.2.id == "ice").expect("ice criterion").2;
+        let margin_crit = &cfg.criteria.iter().find(|c| c.2.id == "ice_margin").expect("ice_margin criterion").2;
+        assert!(ice_crit.max_level >= 8 && ice_crit.max_level <= 9, "flat interior level {}", ice_crit.max_level);
+        assert!(margin_crit.max_level >= 11 && margin_crit.max_level <= 13, "glaciated high relief level {}", margin_crit.max_level);
+        assert!(margin_crit.priority > ice_crit.priority, "mountain glaciers/margins outrank flat interiors");
+
+        // Flat ice-sheet interior: 2000 m ice, 10 m/yr speed, 80 m relief -> triggers `ice` only.
+        let flat_ice = 2000.0 + 10.0 * 10.0;
+        let flat_margin = 80.0 + 5.0 * 10.0;
+        assert!(flat_ice > ice_crit.refine_above.unwrap());
+        assert!(flat_margin < margin_crit.refine_above.unwrap());
+
+        // Mountain glacier: 150 m ice, 40 m/yr speed, 900 m relief -> triggers `ice_margin` (level 13).
+        let mtn_margin = 900.0 + 5.0 * 40.0;
+        assert!(mtn_margin > margin_crit.refine_above.unwrap());
     }
 }
