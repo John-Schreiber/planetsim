@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::render::refine::Refined;
+use crate::render::topology::{GpuSpaceData, Topology};
 use crate::sim_bridge::simthread::Frame;
 
 /// A simulation frame made ready for the render thread.
@@ -23,9 +23,11 @@ pub(crate) struct Prepared {
     pub(crate) frame: Frame,
     /// Per cell, [`CELL_WORDS`] packed words (see [`pack_cells`]).
     pub(crate) cells: Vec<u32>,
-    /// A new simulation mesh, render refinement, and CDLOD cell lookup, when
-    /// the planet's mesh level changed (a save or scenario at another level).
-    pub(crate) new_mesh: Option<(crate::render::topology::Topology, Arc<Refined>, Arc<crate::render::tiles::CellLookup>)>,
+    /// Updated CPU topology when the adaptive tree changed (`frame.space_gen`).
+    pub(crate) new_topology: Option<(Topology, u64)>,
+    /// Updated GPU tree + Wendland sample buffers when the adaptive tree changed,
+    /// forwarded atomically with `cells` by the smoother.
+    pub(crate) gpu_space: Option<GpuSpaceData>,
     /// Per cell, for the camera, picking, and flow particles.
     pub(crate) elevation: Vec<f32>,
     pub(crate) sea_level: f32,
@@ -66,6 +68,7 @@ pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<
         lower_priority(Background::Simulation);
         let pool = background_pool(2, Background::Simulation);
         let mut glow_env: Vec<f32> = Vec::new();
+        let mut last_gen: u64 = u64::MAX;
         let mut last = Instant::now();
         loop {
             let Some(frame) = input.lock().expect("frame slot").take() else {
@@ -74,24 +77,35 @@ pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<
             };
             let gap = last.elapsed().as_secs_f32().clamp(0.02, 1.0);
             last = Instant::now();
-            let mut new_mesh = None;
-            if frame.elevation.len() != topology.len() || frame.space_seed != topology.seed() {
-                let (refined, lookup);
-                let t0 = Instant::now();
-                (topology, refined, lookup) = crate::render::globe::render_mesh_for(frame.level, frame.space_seed);
-                eprintln!("prep: space copy rebuilt (level {}, seed {}) in {:.0} ms", frame.level, frame.space_seed, t0.elapsed().as_secs_f64() * 1e3);
+            let mut new_topology = None;
+            let mut gpu_space = None;
+            if frame.space_gen != last_gen {
+                let sgen = frame.space_gen;
+                let space_clone = frame.space.clone();
+                let (topo, gpu) = pool.install(|| {
+                    let t = Topology::from_space(space_clone);
+                    let g = t.gpu_space_data(sgen);
+                    (t, g)
+                });
+                topology = topo;
+                last_gen = sgen;
                 glow_env.clear();
-                new_mesh = Some((topology.clone(), refined, lookup));
+                new_topology = Some((topology.clone(), sgen));
+                gpu_space = Some(gpu);
             }
             let mut p = pool.install(|| prepare(frame, &topology, &mut glow_env, gap));
-            p.new_mesh = new_mesh;
+            p.new_topology = new_topology;
+            p.gpu_space = gpu_space;
             let mut slot = prepared.lock().expect("prepared slot");
-            // Replacing a frame the renderer never took: keep its mesh swap,
-            // or the renderer would get new-level data on the old mesh.
-            if let Some(unclaimed) = slot.take()
-                && p.new_mesh.is_none()
-            {
-                p.new_mesh = unclaimed.new_mesh;
+            // Replacing a frame the smoother never took: keep its topology /
+            // GPU-space swap if this frame didn't carry a newer one.
+            if let Some(unclaimed) = slot.take() {
+                if p.new_topology.is_none() {
+                    p.new_topology = unclaimed.new_topology;
+                }
+                if p.gpu_space.is_none() {
+                    p.gpu_space = unclaimed.gpu_space;
+                }
             }
             *slot = Some(p);
         }
@@ -271,7 +285,18 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
     let rough = sim::detail::cell_roughness(&topo.space, &above);
     let recipe: Vec<[f32; 4]> = extras.ground.iter().map(|g| g[3]).collect();
     let cells = pack_cells(&above, &grad, &linear, glow_env, &amp, &rough, &extras);
-    Prepared { frame, cells, new_mesh: None, elevation: elev, sea_level: sea, roughness: rough, coast_amp: amp, recipe, terrain_colors }
+    Prepared {
+        frame,
+        cells,
+        new_topology: None,
+        gpu_space: None,
+        elevation: elev,
+        sea_level: sea,
+        roughness: rough,
+        coast_amp: amp,
+        recipe,
+        terrain_colors,
+    }
 }
 
 /// Quantize per-cell surface cues for the procedural audio engine:

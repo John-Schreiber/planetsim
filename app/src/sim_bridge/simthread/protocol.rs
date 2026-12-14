@@ -179,9 +179,12 @@ pub(crate) struct Frame {
     pub(crate) fauna: Vec<sim::render::FaunaSpot>,
     /// River reaches: cell, downstream cell, strength (`sim::render::rivers`).
     pub(crate) rivers: Vec<(u32, u32, f32)>,
-    /// For the sim-space inspector (`render::spaceview`), only while it is
-    /// on (else empty): the world's real adaptive leaf keys.
-    pub(crate) space_keys: Vec<sim_space::Key>,
+    /// The world's real adaptive space (O(1) `Arc` clone of `World::space`),
+    /// carrying the sorted leaf keys, sample positions, and neighbours.
+    pub(crate) space: sim_space::Space,
+    /// Monotonic identifier for `space` across refinement passes and world
+    /// swaps (combines sim-thread world generation and `World::space_generation`).
+    pub(crate) space_gen: u64,
     /// Forecast fan and sparkline pixels, and the numbers beside each row.
     pub(crate) fan: Vec<u8>,
     pub(crate) spark: Vec<u8>,
@@ -194,9 +197,7 @@ pub(crate) struct Frame {
     pub(crate) forecast_secs: Option<f64>,
     /// Simulation cost per step since the previous frame, by phase.
     pub(crate) step_ms: sim::world::Timings,
-    /// Leaf level of the planet's uniform space (saves and scenarios carry their own).
-    pub(crate) level: u32,
-    /// Sample seed of the planet's space (with `level`, rebuilds the app's copy).
+    /// Sample seed of the planet's space.
     pub(crate) space_seed: u64,
     /// Messages for the player (saves, loads, errors), newest last, with ids.
     pub(crate) notices: Vec<(u64, String)>,

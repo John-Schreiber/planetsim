@@ -37,7 +37,15 @@ pub(crate) struct Globe {
     /// Relief exaggeration currently shown.
     pub(crate) shown_exaggeration: f32,
     pub(crate) topology: crate::render::topology::Topology,
-    /// The finer render mesh over `topology`.
+    /// Generation of `topology` (CPU readers: picking, flow, fauna, rivers).
+    pub(crate) space_gen: u64,
+    /// Generation and `Space` currently uploaded to the GPU (`space_tree` /
+    /// `space_samples` / `cells`).
+    pub(crate) gpu_space_gen: u64,
+    pub(crate) gpu_space: Arc<sim_space::Space>,
+    /// Generation that `mesh` (`LegacyGlobeMesh`) was last built for.
+    pub(crate) legacy_space_gen: u64,
+    /// The finer render mesh over `topology` (flat map / blend / legacy mode).
     pub(crate) refined: Arc<refine::Refined>,
     /// Per-cell keyframes on the GPU, and how to blend them this frame.
     pub(crate) cells: Handle<ShaderBuffer>,
@@ -153,16 +161,12 @@ pub(crate) const ATTRIBUTE_LON_SHIFT: MeshVertexAttribute =
 #[derive(Component)]
 pub(crate) struct LegacyGlobeMesh;
 
-/// The world's space at `level` with sample seed `seed`, its render
-/// refinement, and its cube-map cell lookup for CDLOD globe tiles.
-pub(crate) fn render_mesh_for(
-    level: u32,
-    seed: u64,
-) -> (Topology, Arc<refine::Refined>, Arc<crate::render::tiles::CellLookup>) {
+/// The world's initial uniform space at `level` with sample seed `seed` and its
+/// legacy render refinement (replaced by the real adaptive space on frame 0).
+pub(crate) fn render_mesh_for(level: u32, seed: u64) -> (Topology, Arc<refine::Refined>) {
     let topology = Topology::new(level, seed);
     let refined = Arc::new(refine::refine(&topology, RENDER_VERTEX_BUDGET));
-    let lookup = Arc::new(crate::render::tiles::bake_lookup(&topology));
-    (topology, refined, lookup)
+    (topology, refined)
 }
 
 /// The static render mesh over `refined`: each vertex's direction on the
@@ -231,12 +235,14 @@ pub(crate) fn static_mesh(refined: &refine::Refined) -> Mesh {
 /// uploads.
 pub(crate) const RENDER_VERTEX_BUDGET: usize = 1_500_000;
 
-/// Take the smoother's latest blend, and its keyframe buffer when the
-/// keyframes changed; set the relief scale. The vertex shader does the rest.
+/// Take the smoother's latest blend, its keyframe buffer when the keyframes
+/// changed, and any adaptive GPU tree update atomically with it; set the
+/// relief scale. The vertex shader does the rest.
 pub(crate) fn reshape_globe(
     mut globe: ResMut<Globe>,
     exaggeration: Res<Exaggeration>,
     prep: Res<PrepLinkRes>,
+    tile_state: Option<Res<crate::render::tiles::TileState>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut telemetry: ResMut<crate::dev::telemetry::Telemetry>,
 ) {
@@ -244,11 +250,16 @@ pub(crate) fn reshape_globe(
     let Ok(mut slot) = prep.0.shown.try_lock() else { return };
     let Some(up) = slot.take() else { return };
     drop(slot);
-    // Made for another mesh (a level change in flight): skip it.
-    if up.n_cells as usize != globe.topology.len() {
-        return;
-    }
     let started = Instant::now();
+    if let Some(gs) = up.gpu_space {
+        use bevy::asset::RenderAssetUsages;
+        if let Some(ts) = tile_state.as_deref() {
+            let _ = buffers.insert(&ts.space_tree, ShaderBuffer::new(gs.tree, RenderAssetUsages::RENDER_WORLD));
+            let _ = buffers.insert(&ts.space_samples, ShaderBuffer::new(gs.samples, RenderAssetUsages::RENDER_WORLD));
+        }
+        globe.gpu_space = gs.space;
+        globe.gpu_space_gen = gs.space_gen;
+    }
     if let Some(cells) = up.cells {
         use bevy::asset::RenderAssetUsages;
         // Render-world only, so the data moves to the GPU side uncopied.
@@ -274,23 +285,14 @@ pub(crate) fn apply_frame(
     mut latest: ResMut<ui::Latest>,
     ui_state: Res<ui::UiState>,
     mut images: ResMut<Assets<Image>>,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut fauna: ResMut<crate::render::fauna::Fauna>,
-    tile_state: Option<Res<crate::render::tiles::TileState>>,
 ) {
     let Ok(mut slot) = prep.0.prepared.try_lock() else { return };
     let Some(mut p) = slot.take() else { return };
     drop(slot);
-    // A save or scenario at another mesh level: swap in its render mesh and
-    // re-baked CDLOD cube-map cell lookup.
-    if let Some((topology, refined, lookup)) = p.new_mesh.take() {
-        let _ = meshes.insert(&globe.mesh, static_mesh(&refined));
-        if let Some(ts) = tile_state.as_deref() {
-            let _ = images.insert(&ts.cell_lookup, lookup.to_image());
-        }
+    if let Some((topology, space_gen)) = p.new_topology.take() {
         globe.topology = topology;
-        globe.refined = refined;
-        globe.shown_exaggeration = 0.0;
+        globe.space_gen = space_gen;
     }
     let frame = &mut p.frame;
     for &(k, v) in &frame.knobs {
@@ -361,9 +363,14 @@ pub(crate) fn setup(
             crate::input::mapview::MapCopy,
         ));
     }
+    let gpu_space = topology.space.clone();
     commands.insert_resource(Globe {
         mesh: handle,
         topology,
+        space_gen: 0,
+        gpu_space_gen: 0,
+        gpu_space,
+        legacy_space_gen: 0,
         radius_m: 6.371e6,
         elevation: Vec::new(),
         sea_level: 0.0,
@@ -417,6 +424,7 @@ mod tests {
         let coast_amp = crate::render::shore::cell_noise_amp(&topology.space, &above);
         let recipe = vec![[0.6, 0.4, 0.2, 0.5]; n];
         let refined = Arc::new(refine::refine(&topology, 1000));
+        let gpu_space = topology.space.clone();
         let globe = Globe {
             mesh: Handle::default(),
             radius_m: 6.371e6,
@@ -428,6 +436,10 @@ mod tests {
             terrain_colors: Vec::new(),
             shown_exaggeration: 4.0,
             topology,
+            space_gen: 0,
+            gpu_space_gen: 0,
+            gpu_space,
+            legacy_space_gen: 0,
             refined,
             cells: Handle::default(),
             blend: Blend::default(),

@@ -112,6 +112,7 @@ pub struct FlowField {
     /// Mean speed of the tracers on screen, eased (m/s; 0 = not yet seen).
     seen: f32,
     frames: Vec<([f64; 3], [f64; 3])>,
+    space_gen: u64,
     rng: sim::rng::Rng,
 }
 
@@ -125,6 +126,7 @@ impl Default for FlowField {
             tracers: Vec::new(),
             seen: 0.0,
             frames: Vec::new(),
+            space_gen: u64::MAX,
             rng: sim::rng::Rng::new(0x9e37_79b9_7f4a_7c15),
         }
     }
@@ -252,8 +254,9 @@ pub(crate) fn update_flow(
         }
         return;
     };
-    if flow.frames.len() != topo.len() {
+    if flow.frames.len() != topo.len() || flow.space_gen != globe.space_gen {
         flow.frames = topo.pos.iter().map(|&p| sim::geom::tangent_frame(p)).collect();
+        flow.space_gen = globe.space_gen;
         flow.rng = sim::rng::Rng::new(0x9e37_79b9_7f4a_7c15);
     }
     for _ in 0..SPAWN_PER_FRAME {

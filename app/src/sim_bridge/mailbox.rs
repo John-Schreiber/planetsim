@@ -33,7 +33,7 @@ struct Inner {
     guide: Mutex<Option<Guide>>,
     range: Mutex<Option<RangeData>>,
     inspected: Mutex<Option<Place>>,
-    hovered: Mutex<Option<(u32, String)>>,
+    hovered: Mutex<Option<(sim_space::Key, String)>>,
     tree: Mutex<Option<TreeShown>>,
     found: Mutex<Option<Found>>,
     fire_peak: Mutex<Option<[f64; 3]>>,
@@ -126,20 +126,20 @@ impl SimMailbox {
         self.0.inspected.lock().ok().and_then(|p| p.clone())
     }
 
-    pub(crate) fn set_hovered(&self, hovered: Option<(u32, String)>) {
+    pub(crate) fn set_hovered(&self, hovered: Option<(sim_space::Key, String)>) {
         if let Ok(mut slot) = self.0.hovered.lock() {
             *slot = hovered;
         }
     }
 
-    /// Latest brief facts for `cell`, and whether they match `cell` (fresh)
-    /// or are still from the previous hovered cell.
-    pub(crate) fn hovered_for(&self, cell: u32) -> (String, bool) {
+    /// Latest brief facts for `key`, and whether they match `key` (fresh)
+    /// or are still from the previous hovered leaf.
+    pub(crate) fn hovered_for(&self, key: sim_space::Key) -> (String, bool) {
         self.0
             .hovered
             .lock()
             .ok()
-            .and_then(|t| t.as_ref().map(|(c, s)| (s.clone(), *c == cell)))
+            .and_then(|t| t.as_ref().map(|(k, s)| (s.clone(), *k == key)))
             .unwrap_or_default()
     }
 
@@ -263,9 +263,11 @@ mod tests {
         mb.set_carrying(Some("Aurelia".into()));
         assert_eq!(mb.carrying().as_deref(), Some("Aurelia"));
 
-        mb.set_hovered(Some((42, "15 °C".into())));
-        assert_eq!(mb.hovered_for(42), ("15 °C".into(), true));
-        assert_eq!(mb.hovered_for(7), ("15 °C".into(), false));
+        let k1 = sim_space::Key::from_tile(0, 4, 3, 5);
+        let k2 = sim_space::Key::from_tile(1, 4, 2, 1);
+        mb.set_hovered(Some((k1, "15 °C".into())));
+        assert_eq!(mb.hovered_for(k1), ("15 °C".into(), true));
+        assert_eq!(mb.hovered_for(k2), ("15 °C".into(), false));
 
         mb.set_fire_peak([1.0, 0.0, 0.0]);
         assert_eq!(mb.fire_peak(), Some([1.0, 0.0, 0.0]));

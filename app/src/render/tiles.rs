@@ -8,11 +8,13 @@
 //!   cube faces, reducing corner edge-ratio distortion from 2× to √2 and area
 //!   distortion from 5.2× to ~1.5× while keeping exact edge continuity across
 //!   all 12 cube seams.
-//! - **Lookup texture:** one 6-layer `Rgba32Uint` `Texture2DArray` baked once
-//!   per planet mesh level (`CellLookup`), storing the domain-warped cell
-//!   indices and packed 16-bit barycentric weights (`refine::warp_dir`). The
-//!   vertex shader bilinearly interpolates across the 4 surrounding texels so
-//!   coasts and cell boundaries stay smooth at every zoom.
+//! - **Adaptive tree lookup (H1 / L1-2b):** two compact storage buffers
+//!   (`space_tree` at binding 15 and `space_samples` at binding 17) carry the
+//!   sim's real adaptive quadtree (level-6 coarse buckets + sorted 32-bit
+//!   Morton keys + 2-hop candidate lists) and per-leaf Wendland C2 sample
+//!   positions/radii, updated atomically with `cell_data` on refinement. Both
+//!   the vertex shader and per-pixel coast shader evaluate `locate_leaf` and
+//!   Wendland weights directly on the GPU with zero lookup texture.
 //! - **Selection & culling:** CPU top-down quadtree per frame with exact
 //!   spherical-cap distance bounds, frustum + horizon/backface culling,
 //!   near-field/patch cutout skipping, screen-space pixel error scaled by
@@ -29,7 +31,6 @@
 //!   on the flat map, or when `PLANETSIM_LEGACY_GLOBE=1` is set.
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
-use std::sync::Arc;
 use std::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
@@ -37,26 +38,34 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
-    TextureViewDimension,
+    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
 };
 use bevy::render::storage::ShaderBuffer;
 use bevy::window::PrimaryWindow;
-use rayon::prelude::*;
 
 use crate::input::mapview::MapView;
 use crate::render::effects::{GLOBE_TILE_SHADER, GLOBE_VERTEX_SHADER, GlobeMaterial, GlobeUniform};
 use crate::render::globe::{Globe, LegacyGlobeMesh};
-use crate::util::math::{to_bevy, to_bevy_f64};
+use crate::util::math::to_bevy;
 
 // ---------------------------------------------------------------- constants
 
 /// Quads per tile side (33×33 vertices, 2048 triangles per tile).
 pub(crate) const TILE_QUADS: u32 = 32;
 
-/// Maximum quadtree subdivision depth (level 0 = whole face, level 12 = 4096²
-/// tiles per face, ~76 m quad edges at Earth radius).
+/// Maximum quadtree subdivision depth while tile coordinates use f32 (level 0
+/// = whole face, level 12 = 4096² tiles per face, ~76 m quad edges at Earth
+/// radius). L1-2a lifts this cap to ~20 with f64 tile origins and floating
+/// origin (`band0-spec.md` §3.7).
 pub(crate) const MAX_LEVEL: u32 = 12;
+
+/// Derive maximum tile subdivision depth from `planet.radius` (m), following
+/// `band0-spec.md` §3.7 (`ceil(log2(π/2 · R / (TILE_QUADS · 0.3 m)))`), capped
+/// at [`MAX_LEVEL`] until L1-2a introduces f64 tile origins.
+pub(crate) fn max_level_for_radius(radius_m: f32) -> u32 {
+    let target = (FRAC_PI_2 * radius_m.max(1e5) / (TILE_QUADS as f32 * 0.3)).log2().ceil() as u32;
+    target.clamp(6, MAX_LEVEL)
+}
 
 /// Default target triangle edge in physical pixels at 4K (2160 px height),
 /// scaled by actual runtime viewport height so 1440p and 4K keep the same
@@ -170,13 +179,14 @@ pub(crate) const FACES: [(Vec3, Vec3, Vec3); 6] = {
     out
 };
 
-/// [`FACES`] in double precision, for the lookup bake.
+/// [`FACES`] in double precision, for unit tests.
+#[cfg(test)]
 const FACES_F64: [([f64; 3], [f64; 3], [f64; 3]); 6] = {
     let mut out = [([0.0; 3], [0.0; 3], [0.0; 3]); 6];
     let mut f = 0;
     while f < 6 {
         let (n, r, u) = sim_space::cube::FACES[f];
-        out[f] = (to_bevy_f64(n), to_bevy_f64(r), to_bevy_f64(u));
+        out[f] = (crate::util::math::to_bevy_f64(n), crate::util::math::to_bevy_f64(r), crate::util::math::to_bevy_f64(u));
         f += 1;
     }
     out
@@ -192,7 +202,8 @@ pub(crate) fn cube_to_sphere(face: usize, u01: f32, v01: f32) -> Vec3 {
     (n + r * s + u * t).normalize()
 }
 
-/// Double-precision cube-to-sphere mapping (Bevy axes) for the lookup bake.
+/// Double-precision cube-to-sphere mapping (Bevy axes) for unit tests.
+#[cfg(test)]
 #[inline]
 pub(crate) fn cube_to_sphere_f64(face: usize, u01: f64, v01: f64) -> [f64; 3] {
     let (n, r, u) = FACES_F64[face];
@@ -244,94 +255,6 @@ pub(crate) fn morph_uv(face: usize, u0: f32, v0: f32, size: f32, gx: u32, gy: u3
     }
     let m = morph.clamp(0.0, 1.0);
     ((uv0_x + dx * m * step).clamp(0.0, 1.0), (uv0_y + dy * m * step).clamp(0.0, 1.0))
-}
-
-// ------------------------------------------------------------ lookup bake
-
-/// Cube-map lookup texture data baked once per simulation mesh level.
-///
-/// Layout: 6 face layers × `res × res` texels (`Rgba32Uint`), node-centered so
-/// texel `0` sits on face coordinate `0.0` (`-1`) and texel `res - 1` sits on
-/// `1.0` (`+1`), guaranteeing identical 3D positions along shared cube edges.
-/// Each texel stores `[cell0, cell1, cell2, pack_unorm16x2(w0, w1)]`.
-pub(crate) struct CellLookup {
-    pub(crate) res: u32,
-    pub(crate) texels: Vec<[u32; 4]>,
-}
-
-/// Lookup resolution per cube face for a simulation mesh subdivision level.
-/// Sized so a texel is under a pixel at 4K globe view (`1024²` at L6+) while
-/// keeping low-level test meshes fast to bake.
-pub(crate) fn lookup_res_for(level: u32) -> u32 {
-    match level {
-        0..=3 => 128,
-        4 => 256,
-        5 => 512,
-        _ => 1024,
-    }
-}
-
-#[inline]
-fn pack_weights(w: [f64; 3]) -> u32 {
-    let w0 = (w[0].clamp(0.0, 1.0) * 65535.0).round() as u32;
-    let w1 = ((w[1].clamp(0.0, 1.0) * 65535.0).round() as u32).min(65535u32.saturating_sub(w0));
-    w0 | (w1 << 16)
-}
-
-/// Bake the 6-face domain-warped cell lookup for `topology`.
-///
-/// Uses the exact same warp (`refine::warp_dir` + `refine::warp_noises`) as
-/// `refine.rs`; each texel holds the space's three heaviest kernel leaves
-/// at the warped direction (`Topology::locate3`), renormalised (decision 32
-/// in the 0c worklog: the plan's four leaves wait for layer 1's lookup by
-/// key). Parallel over `(face, row)`, deterministic.
-pub(crate) fn bake_lookup(topology: &crate::render::topology::Topology) -> CellLookup {
-    let res = lookup_res_for(topology.level);
-    let r = res as usize;
-    let spacing = topology.mean_spacing();
-    let noises = crate::render::refine::warp_noises();
-    let inv_span = 1.0 / (r - 1) as f64;
-    let mut texels = vec![[0u32; 4]; 6 * r * r];
-
-    texels.par_chunks_mut(r).enumerate().for_each(|(row_idx, row)| {
-        let face = row_idx / r;
-        let y = row_idx % r;
-        let v01 = y as f64 * inv_span;
-        for (x, out) in row.iter_mut().enumerate() {
-            let u01 = x as f64 * inv_span;
-            let bevy_d = cube_to_sphere_f64(face, u01, v01);
-            // Bevy (x, y, z) → simulation (x, -z, y) (`util::math::to_sim`).
-            let sim_d = [bevy_d[0], -bevy_d[2], bevy_d[1]];
-            let warped = crate::render::refine::warp_dir(sim_d, spacing, &noises);
-            let (tri, w) = topology.locate3(warped);
-            *out = [tri[0], tri[1], tri[2], pack_weights(w.map(|x| x as f64))];
-        }
-    });
-
-    CellLookup { res, texels }
-}
-
-impl CellLookup {
-    /// Convert baked lookup texels into a 6-layer `Rgba32Uint` `Texture2DArray`.
-    pub(crate) fn to_image(&self) -> Image {
-        let bytes: Vec<u8> = self
-            .texels
-            .iter()
-            .flat_map(|t| t.iter().flat_map(|w| w.to_le_bytes()))
-            .collect();
-        let mut image = Image::new(
-            Extent3d { width: self.res, height: self.res, depth_or_array_layers: 6 },
-            TextureDimension::D2,
-            bytes,
-            TextureFormat::Rgba32Uint,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        image.texture_view_descriptor = Some(TextureViewDescriptor {
-            dimension: Some(TextureViewDimension::D2Array),
-            ..default()
-        });
-        image
-    }
 }
 
 // ------------------------------------------------------------ GPU structs
@@ -436,6 +359,8 @@ pub(crate) struct SelectInput {
     pub(crate) target_px_at_4k: f32,
     /// Conservative upper bound on terrain relief height above unit sphere (planet radii).
     pub(crate) max_relief_radii: f32,
+    /// Maximum quadtree subdivision depth for this planet radius.
+    pub(crate) max_level: u32,
 }
 
 /// Selected leaf tile metadata.
@@ -577,10 +502,11 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         };
         let min_d_eff = min_d * limb_factor(min_abs_ndotv);
 
+        let max_level = ctx.input.max_level.min(MAX_LEVEL);
         // Always split level 0 so chord sag stays well under LIMB_SLACK even
         // at MAX_ALTITUDE; split finer levels whenever the cap enters the next
         // level's effective distance range.
-        if level < MAX_LEVEL && (level == 0 || min_d_eff < ctx.splits[(level + 1) as usize]) {
+        if level < max_level && (level == 0 || min_d_eff < ctx.splits[(level + 1) as usize]) {
             let next = level + 1;
             visit(ctx, face, next, u0, v0, half, out);
             visit(ctx, face, next, u0 + half, v0, half, out);
@@ -619,8 +545,9 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
 
 /// Material for CDLOD globe tiles: shares `GlobeUniform`, cell data, noise,
 /// waves, sky LUT, and life tiles with `GlobeMaterial`, plus focus-patch
-/// delta/ground textures (bindings 2, 7, 8, 9), the 6-layer cell-lookup
-/// texture (15), and per-tile storage buffer (16) (`@if(GLOBE_TILES)`).
+/// delta/ground textures (bindings 2, 7, 8, 9), the adaptive quadtree index
+/// (15), per-tile descriptors (16), and per-leaf Wendland samples (17)
+/// (`@if(GLOBE_TILES)`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub(crate) struct TileMaterial {
     #[uniform(0)]
@@ -653,13 +580,16 @@ pub(crate) struct TileMaterial {
     #[texture(13)]
     #[sampler(14)]
     pub(crate) life: Handle<Image>,
-    /// 6-layer `Rgba32Uint` cube-map lookup (`CellLookup`); the fragment
-    /// shader reads it for the per-pixel coast (`coast_tiles.wgsl`).
-    #[texture(15, dimension = "2d_array", sample_type = "u_int", visibility(vertex, fragment))]
-    pub(crate) cell_lookup: Handle<Image>,
+    /// Adaptive quadtree index + 2-hop candidate lists (`GpuSpaceData::tree`).
+    #[storage(15, read_only, visibility(vertex, fragment))]
+    pub(crate) space_tree: Handle<ShaderBuffer>,
     /// Per-tile descriptors indexed by `mesh_functions::get_tag(instance_index)`.
     #[storage(16, read_only, visibility(vertex))]
     pub(crate) tiles: Handle<ShaderBuffer>,
+    /// Per-leaf jittered sample positions (Bevy axes) and inverted Wendland
+    /// radii (`GpuSpaceData::samples`).
+    #[storage(17, read_only, visibility(vertex, fragment))]
+    pub(crate) space_samples: Handle<ShaderBuffer>,
 }
 
 impl Material for TileMaterial {
@@ -697,7 +627,8 @@ pub(crate) struct TileMesh(pub(crate) u32);
 pub(crate) struct TileState {
     pub(crate) grid_mesh: Handle<Mesh>,
     pub(crate) material: Handle<TileMaterial>,
-    pub(crate) cell_lookup: Handle<Image>,
+    pub(crate) space_tree: Handle<ShaderBuffer>,
+    pub(crate) space_samples: Handle<ShaderBuffer>,
     pub(crate) tile_buffer: Handle<ShaderBuffer>,
     /// Safe 1×1 dummy focus-patch textures bound when no focus patch is active.
     pub(crate) dummy_relief: Handle<Image>,
@@ -734,24 +665,17 @@ fn dummy_patch_ground() -> Image {
     )
 }
 
-/// Initial baked lookup created in `SimBridgePlugin` and consumed by [`setup`].
-#[derive(Resource)]
-pub(crate) struct InitialLookup(pub(crate) Option<Arc<CellLookup>>);
-
 pub(crate) fn setup(
     mut commands: Commands,
     globe: Res<Globe>,
-    mut initial: ResMut<InitialLookup>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<TileMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    let lookup = initial
-        .0
-        .take()
-        .unwrap_or_else(|| Arc::new(bake_lookup(&globe.topology)));
-    let cell_lookup = images.add(lookup.to_image());
+    let initial_gpu = globe.topology.gpu_space_data(0);
+    let space_tree = buffers.add(ShaderBuffer::new(initial_gpu.tree, RenderAssetUsages::RENDER_WORLD));
+    let space_samples = buffers.add(ShaderBuffer::new(initial_gpu.samples, RenderAssetUsages::RENDER_WORLD));
     let dummy_relief = images.add(dummy_patch_relief());
     let dummy_ground = images.add(dummy_patch_ground());
     let grid_mesh = meshes.add(shared_grid_mesh());
@@ -771,8 +695,9 @@ pub(crate) fn setup(
         waves: crate::render::noisetex::WAVE_TEXTURE,
         sky: crate::render::skylut::SKY_TABLE,
         life: crate::render::noisetex::LIFE_TEXTURE,
-        cell_lookup: cell_lookup.clone(),
+        space_tree: space_tree.clone(),
         tiles: tile_buffer.clone(),
+        space_samples: space_samples.clone(),
     });
 
     for slot in 0..INITIAL_POOL as u32 {
@@ -782,7 +707,8 @@ pub(crate) fn setup(
     commands.insert_resource(TileState {
         grid_mesh,
         material,
-        cell_lookup,
+        space_tree,
+        space_samples,
         tile_buffer,
         dummy_relief,
         dummy_ground,
@@ -850,12 +776,13 @@ fn sync_tile_pool(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_tiles(
     mut commands: Commands,
-    globe: Res<Globe>,
+    mut globe: ResMut<Globe>,
     map: Res<MapView>,
     mut state: ResMut<TileState>,
     globe_materials: Res<Assets<GlobeMaterial>>,
     mut tile_materials: ResMut<Assets<TileMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     camera: Query<(&Camera, &Transform, &Projection), With<Camera3d>>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut legacy_mesh: Query<&mut Visibility, (With<LegacyGlobeMesh>, Without<TileMesh>)>,
@@ -872,6 +799,15 @@ pub(crate) fn update_tiles(
     }
 
     if !use_tiles {
+        // Lazily sync the legacy refined mesh to the GPU's current adaptive
+        // tree when switching to flat map / blend / PLANETSIM_LEGACY_GLOBE=1.
+        if globe.legacy_space_gen != globe.gpu_space_gen {
+            let topo = crate::render::topology::Topology::from_space((*globe.gpu_space).clone());
+            let refined = std::sync::Arc::new(crate::render::refine::refine(&topo, crate::render::globe::RENDER_VERTEX_BUDGET));
+            let _ = meshes.insert(&globe.mesh, crate::render::globe::static_mesh(&refined));
+            globe.refined = refined;
+            globe.legacy_space_gen = globe.gpu_space_gen;
+        }
         if state.last_active > 0 {
             for (_, mut v) in &mut tile_entities {
                 if *v != Visibility::Hidden {
@@ -921,6 +857,7 @@ pub(crate) fn update_tiles(
         viewport_height_px: viewport_h,
         target_px_at_4k: state.target_px_at_4k,
         max_relief_radii,
+        max_level: max_level_for_radius(globe.radius_m),
     };
     let mut scratch = std::mem::take(&mut state.scratch);
     select_tiles(&input, &mut scratch);
@@ -988,6 +925,7 @@ mod tests {
             viewport_height_px: viewport_h,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii,
+            max_level: MAX_LEVEL,
         }
     }
 
@@ -1119,39 +1057,10 @@ mod tests {
     }
 
     #[test]
-    fn lookup_bake_determinism_and_seam_validity() {
-        let topo = crate::render::topology::Topology::new(3, 1);
-        let a = bake_lookup(&topo);
-        let b = bake_lookup(&topo);
-        assert_eq!(a.res, 128);
-        assert_eq!(a.texels, b.texels, "lookup bake must be bit-deterministic");
-
-        let n_cells = topo.len() as u32;
-        for (idx, t) in a.texels.iter().enumerate() {
-            assert!(t[0] < n_cells && t[1] < n_cells && t[2] < n_cells, "invalid cell at texel {idx}");
-            let w0 = (t[3] & 0xffff) as f32 / 65535.0;
-            let w1 = (t[3] >> 16) as f32 / 65535.0;
-            let w2 = (1.0 - w0 - w1).max(0.0);
-            assert!((w0 + w1 + w2 - 1.0).abs() < 1e-4, "weights at {idx} do not sum to 1");
-        }
-
-        // Check seam texels across +X left (face 0, x=0) and +Z right (face 4, x=res-1).
-        let r = a.res as usize;
-        let at = |face: usize, x: usize, y: usize| a.texels[face * r * r + y * r + x];
-        for y in 0..r {
-            let ta = at(0, 0, y);
-            let tb = at(4, r - 1, y);
-            assert_eq!(ta, tb, "seam texel mismatch between +X left and +Z right at y={y}");
-        }
-
-        // Verify Image format & 2DArray view descriptor.
-        let img = a.to_image();
-        assert_eq!(img.texture_descriptor.size, Extent3d { width: 128, height: 128, depth_or_array_layers: 6 });
-        assert_eq!(img.texture_descriptor.format, TextureFormat::Rgba32Uint);
-        assert_eq!(
-            img.texture_view_descriptor.as_ref().and_then(|d| d.dimension),
-            Some(TextureViewDimension::D2Array)
-        );
+    fn max_level_scales_with_radius_and_respects_f32_cap() {
+        assert_eq!(max_level_for_radius(6.371e6), MAX_LEVEL);
+        assert!(max_level_for_radius(2.0e5) <= MAX_LEVEL);
+        assert!(max_level_for_radius(2.0e5) >= 6);
     }
 
     #[test]
@@ -1205,6 +1114,7 @@ mod tests {
             viewport_height_px: 2160.0,
             target_px_at_4k: TARGET_PX_AT_4K,
             max_relief_radii: 0.02,
+            max_level: MAX_LEVEL,
         };
         select_tiles(&away, &mut out);
         assert_eq!(out.len(), 0, "camera looking away from planet must cull all tiles");
@@ -1357,7 +1267,8 @@ mod tests {
         world.insert_resource(TileState {
             grid_mesh,
             material,
-            cell_lookup: Handle::default(),
+            space_tree: Handle::default(),
+            space_samples: Handle::default(),
             tile_buffer: Handle::default(),
             dummy_relief: Handle::default(),
             dummy_ground: Handle::default(),

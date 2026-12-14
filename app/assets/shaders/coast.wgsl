@@ -44,11 +44,21 @@ fn coast_code(f: f32, s: f32) -> f32 {
     return 0.5 + 0.5 * clamp(fl / 6000.0, -1.0, 1.0);
 }
 
-// A lookup texel's three weights (`tiles::CellLookup`): two stored, the
-// third their complement.
-fn unpack_lookup_weights(t: vec4<u32>) -> vec3<f32> {
-    let w01 = unpack2x16unorm(t.w);
-    return vec3<f32>(w01.x, w01.y, max(1.0 - w01.x - w01.y, 0.0));
+// Spread the low 16 bits of `x_in` to the even bits of a u32 (for Morton keys).
+fn spread16(x_in: u32) -> u32 {
+    var x = x_in & 0xffffu;
+    x = (x | (x << 8u)) & 0x00ff00ffu;
+    x = (x | (x << 4u)) & 0x0f0f0f0fu;
+    x = (x | (x << 2u)) & 0x33333333u;
+    x = (x | (x << 1u)) & 0x55555555u;
+    return x;
+}
+
+// Wendland C2 kernel: (1 - q)^4 * (4q + 1) for q in [0, 1).
+fn wendland_c2(q: f32) -> f32 {
+    let a = 1.0 - q;
+    let a2 = a * a;
+    return a2 * a2 * (4.0 * q + 1.0);
 }
 
 // `sphere_to_cube_uv(d)`, a unit direction (Bevy axes) to its cube face and

@@ -285,6 +285,7 @@ pub(crate) fn update_fauna(
         // Herds keep to land and shoals to the sea: turn back at the shore.
         if (s.kind == Kind::Herd && !land) || (s.kind == Kind::Shoal && land) {
             s.heading = s.heading.map(|c| -c);
+            s.cell = topo.nearest_fast(s.pos);
         } else {
             s.pos = next;
             s.cell = cell;
