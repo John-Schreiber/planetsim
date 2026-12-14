@@ -37,7 +37,7 @@ use crate::world::World;
 use sim_core::data::{self, DataHash};
 
 pub const MAGIC: &[u8; 8] = b"PLANSNAP";
-pub const FORMAT: u32 = 39;
+pub const FORMAT: u32 = 40;
 /// Conventional file extension.
 pub const EXTENSION: &str = "psnap";
 
@@ -194,6 +194,7 @@ impl World {
     pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<World, SnapshotError> {
         let mut world: World = postcard::from_bytes(bytes).map_err(SnapshotError::Decode)?;
         world.restore_fields().map_err(SnapshotError::Fields)?;
+        world.restore_materials().map_err(SnapshotError::Fields)?;
         world.climate_grid.restore_geometry(&world.space);
         world.life.restore_geometry(&world.space);
         world.climate_region = crate::world::climate_regions(&world.climate_grid, &world.life);

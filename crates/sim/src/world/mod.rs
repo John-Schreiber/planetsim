@@ -373,6 +373,10 @@ pub struct World {
     pub climate_grid: ClimateGrid,
     /// The plates, on their own crust grid (`crate::crust`).
     pub plates: Tectonics,
+    /// Qualified material ids (`ns:id`) in handle order at the time this world
+    /// was created/saved, so snapshot loads remap `RockLayer::material` by name
+    /// when `materials.toml` rows or mods change (0e step E1).
+    pub material_names: Vec<String>,
     /// The crust grid: its space and the transfer to the leaves.
     pub crust_grid: crate::crust::CrustGrid,
     /// The crust per leaf, as the plates left it (what everything outside
@@ -512,6 +516,42 @@ impl World {
             eprintln!("snapshot fields not declared here, kept as named blobs: {missing:?}");
         }
         self.fields = fs;
+        Ok(())
+    }
+
+    /// Remap particle rock-column `MaterialId` handles from the snapshot's saved
+    /// `material_names` table to the current `materials.toml` table.
+    pub(crate) fn restore_materials(&mut self) -> Result<(), String> {
+        let mats = sim_detail::tables::materials();
+        let current: Vec<String> = mats.rows.iter().map(|r| r.id.clone()).collect();
+        if self.material_names == current {
+            return Ok(());
+        }
+        if self.material_names.is_empty() {
+            self.material_names = current;
+            return Ok(());
+        }
+        let mut map = vec![u16::MAX; self.material_names.len()];
+        for (old, name) in self.material_names.iter().enumerate() {
+            if let Some(new_id) = mats.id_of(name) {
+                map[old] = new_id.0;
+            }
+        }
+        // Verify every material actually referenced in any stored column exists.
+        let cols = self.plates.particles.columns();
+        for i in 0..cols.len() {
+            for l in cols.get(i) {
+                let idx = l.material as usize;
+                if idx >= map.len() {
+                    return Err(format!("column {i} references out-of-range material handle {}", l.material));
+                }
+                if map[idx] == u16::MAX {
+                    return Err(format!("snapshot references unknown material {}", self.material_names[idx]));
+                }
+            }
+        }
+        self.plates.particles.columns_mut().remap_materials(&map);
+        self.material_names = current;
         Ok(())
     }
 
