@@ -1837,7 +1837,7 @@ impl Tectonics {
     }
 
     /// Set pluton share (0–1) and roof depth (m) on particle `k`.
-    pub(crate) fn set_particle_pluton(&mut self, k: usize, share: f64, depth_m: f64) {
+    pub fn set_particle_pluton(&mut self, k: usize, share: f64, depth_m: f64) {
         let h = self.handles();
         self.particles.attr_mut(h.pluton_share)[k] = share.clamp(0.0, 1.0);
         self.particles.attr_mut(h.pluton_depth)[k] = depth_m.max(0.0);

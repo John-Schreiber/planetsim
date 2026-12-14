@@ -1333,8 +1333,9 @@ impl World {
             let mut dw = 0.0;
             if elev[i] > sea {
                 let w = crate::ground::weathering_factor(temp[i], rain[i]);
-                // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h0 ln(e^(h/h0) + P0 w t / h0)
-                let r_grown = h0 * ((r / h0).exp_d() + p0 * w * dt / h0).ln_d();
+                // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h + h0 ln(1 + (P0 w t / h0) e^(−h/h0))
+                // (overflow-free even under thick ejecta or sediment piles).
+                let r_grown = r + h0 * (1.0 + (p0 * w * dt / h0) * (-r / h0).exp_d()).ln_d();
                 dw = (r_grown - r).max(0.0);
                 r = r_grown;
             }
