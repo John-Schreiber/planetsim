@@ -426,7 +426,7 @@ impl LunarModel {
             }
             let s = s2.sqrt();
             // Irregular scalloped shoreline via low-frequency 3D gradient noise.
-            let n = sim::detail::gnoise_periodic([p.x * 5.2, p.y * 5.2, p.z * 5.2], m.salt);
+            let n = sim_detail::detail::gnoise_periodic([p.x * 5.2, p.y * 5.2, p.z * 5.2], m.salt);
             let eff_r = m.radius * (1.0 + 0.24 * n[0]);
             let d = s / eff_r;
             if d >= 1.15 {
@@ -452,7 +452,7 @@ impl LunarModel {
 
                 // Subtle wrinkle ridges (dorsa) inside flooded mare plains.
                 if fill > 0.25 {
-                    let wn = sim::detail::gnoise_periodic([p.x * 22.0, p.y * 22.0, p.z * 22.0], m.salt + 5);
+                    let wn = sim_detail::detail::gnoise_periodic([p.x * 22.0, p.y * 22.0, p.z * 22.0], m.salt + 5);
                     let ridge = 1.0 - wn[0].abs();
                     let ridge_h = 0.0012 * fill * ridge * ridge;
                     let sign = if wn[0] >= 0.0 { -1.0 } else { 1.0 };
@@ -506,7 +506,7 @@ impl LunarModel {
             let streak = ((0.5 + 0.55 * hsum).clamp(0.0, 1.0)).powf(3.2) * asym;
 
             // Gentle radial clumping so rays aren't ruler-straight.
-            let clump_n = sim::detail::gnoise_periodic([p.x * 18.0, p.y * 18.0, p.z * 18.0], rc.salt)[0];
+            let clump_n = sim_detail::detail::gnoise_periodic([p.x * 18.0, p.y * 18.0, p.z * 18.0], rc.salt)[0];
             let clump = (0.78 + 0.35 * clump_n).clamp(0.25, 1.25);
 
             // Smooth distance fade over `max_reach`.
@@ -571,9 +571,9 @@ impl LunarModel {
         let (mare, mare_tint, mare_h, mare_grad) = self.eval_maria(p);
 
         // Multi-scale highland & regolith relief (exact analytic gradients).
-        let n_broad = sim::detail::gnoise_periodic([p.x * 3.8, p.y * 3.8, p.z * 3.8], 11);
-        let n_mid = sim::detail::gnoise_periodic([p.x * 13.5, p.y * 13.5, p.z * 13.5], 23);
-        let n_fine = sim::detail::gnoise_periodic([p.x * 42.0, p.y * 42.0, p.z * 42.0], 37);
+        let n_broad = sim_detail::detail::gnoise_periodic([p.x * 3.8, p.y * 3.8, p.z * 3.8], 11);
+        let n_mid = sim_detail::detail::gnoise_periodic([p.x * 13.5, p.y * 13.5, p.z * 13.5], 23);
+        let n_fine = sim_detail::detail::gnoise_periodic([p.x * 42.0, p.y * 42.0, p.z * 42.0], 37);
 
         let highland_scale = 1.0 - 0.78 * mare;
         let mut h = mare_h
@@ -650,7 +650,7 @@ impl LunarModel {
     /// mesh silhouette displacement).
     pub(crate) fn macro_height(&self, p: Vec3) -> f32 {
         let (mare, _, mut h, _) = self.eval_maria(p);
-        let n_broad = sim::detail::gnoise_periodic([p.x * 3.8, p.y * 3.8, p.z * 3.8], 11)[0];
+        let n_broad = sim_detail::detail::gnoise_periodic([p.x * 3.8, p.y * 3.8, p.z * 3.8], 11)[0];
         h += 0.011 * n_broad * (1.0 - 0.78 * mare);
         for cr in &self.craters {
             if cr.radius < 0.035 {

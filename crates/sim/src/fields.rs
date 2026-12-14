@@ -358,6 +358,63 @@ pub static DERIVED: LazyLock<Vec<Derived>> = LazyLock::new(|| {
             FieldDecl::intensive::<Deg>("latitude").about("latitude", "Latitude of the leaf's sample."),
             |w| o(w.space.samples().iter().map(|p| p[2].clamp(-1.0, 1.0).asin_d().to_degrees()).collect()),
         ),
+        // Band 0 & Band 1 derived fields (docs/band0-spec.md §3.1, docs/band1-spec.md §3.3).
+        r(
+            FieldDecl::intensive::<One>("aridity").about(
+                "aridity index",
+                "Annual precipitation over potential evapotranspiration (P / PET), capped at 10; 0 in dry deserts, > 1 in humid climates.",
+            ),
+            |w| o(aridity(w)),
+        ),
+        r(
+            FieldDecl::intensive::<MPerS>("wind_gust").about(
+                "wind gust",
+                "Peak gust speed at wind_height_m derived from mean wind, precipitation seasonality and cloudiness.",
+            ),
+            |w| o(wind_gust(w)),
+        ),
+        r(
+            FieldDecl::intensive::<MPerYr>("rain_erosivity").about(
+                "rain erosivity",
+                "Effective erosive rainfall intensity index from annual liquid precipitation and seasonality.",
+            ),
+            |w| o(rain_erosivity(w)),
+        ),
+        r(
+            FieldDecl::intensive::<One>("discharge_variability").about(
+                "discharge variability",
+                "Ratio of bankfull to mean river discharge, from precipitation seasonality and snowmelt share.",
+            ),
+            |w| o(discharge_variability(w)),
+        ),
+        r(
+            FieldDecl::intensive::<crate::units::WPerM>("wave_energy").about(
+                "wave energy",
+                "Fetch-limited deep-water wave energy flux at the coast and sea surface, W/m; zero inland.",
+            ),
+            |w| o(wave_fields(w).0),
+        ),
+        r(
+            FieldDecl::intensive::<crate::units::Sec>("wave_period").about(
+                "wave period",
+                "Fetch-limited peak wave period at the coast and sea surface, s; zero inland.",
+            ),
+            |w| o(wave_fields(w).1),
+        ),
+        r(
+            FieldDecl::intensive::<Deg>("wave_direction").about(
+                "wave direction",
+                "Azimuth (degrees clockwise from north) from which waves approach; zero inland or calm.",
+            ),
+            |w| o(wave_fields(w).2),
+        ),
+        r(
+            FieldDecl::intensive::<M>("relief").about(
+                "local relief",
+                "Elevation range within RELIEF_WINDOW_KM around the leaf (same physical definition as the refinement signal core:relief).",
+            ),
+            |w| o(relief(w)),
+        ),
     ];
     // Coast scores per type (one source of truth from `coast::TYPES`, 0d plan §3.4).
     fn read_coast_score<const K: usize>(w: &crate::World) -> Cow<'_, [f64]> {
@@ -468,6 +525,137 @@ fn suspended_sediment(w: &crate::World) -> Vec<f64> {
             let q = f.erosive_discharge[i];
             if elev[i] <= sea || q <= 1.0 { 0.0 } else { load[i] * SEDIMENT_DENSITY_KG_M3 / q }
         })
+        .collect()
+}
+
+fn aridity(w: &crate::World) -> Vec<f64> {
+    let n = w.space.len();
+    let (c, cp) = (&w.climate, &w.params.climate);
+    if c.temperature_c.len() != n {
+        return vec![0.0; n];
+    }
+    (0..n)
+        .map(|i| {
+            let p = c.precip_m_yr[i].max(0.0);
+            let pet = cp.pet_m_yr(c.temperature_c[i]);
+            if pet > 1e-6 {
+                (p / pet).min(10.0)
+            } else if p > 0.0 {
+                10.0
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+fn wind_gust(w: &crate::World) -> Vec<f64> {
+    let n = w.space.len();
+    let c = &w.climate;
+    if c.wind.len() != n {
+        return vec![0.0; n];
+    }
+    let cloud = cloud_fraction(w);
+    (0..n)
+        .map(|i| {
+            let u = c.wind[i][0].hypot_d(c.wind[i][1]);
+            let seas = c.precip_seasonality.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            let cl = cloud[i].clamp(0.0, 1.0);
+            u * (1.4 + 0.4 * seas + 0.3 * cl)
+        })
+        .collect()
+}
+
+fn rain_erosivity(w: &crate::World) -> Vec<f64> {
+    let n = w.space.len();
+    let (c, sea) = (&w.climate, w.params.sea_level_m);
+    let elev = w.elevation();
+    if c.precip_m_yr.len() != n {
+        return vec![0.0; n];
+    }
+    let rs = crate::cryosphere::rain_snow();
+    (0..n)
+        .map(|i| {
+            if elev[i] <= sea {
+                return 0.0;
+            }
+            let rain_frac = 1.0 - rs.snow_fraction(c.temperature_c[i]);
+            let seas = c.precip_seasonality.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+            (c.precip_m_yr[i].max(0.0) * rain_frac * (1.0 + 1.5 * seas)).max(0.0)
+        })
+        .collect()
+}
+
+fn discharge_variability(w: &crate::World) -> Vec<f64> {
+    let n = w.space.len();
+    let c = &w.climate;
+    if c.precip_seasonality.len() != n {
+        return vec![2.0; n];
+    }
+    let rs = crate::cryosphere::rain_snow();
+    (0..n)
+        .map(|i| {
+            let seas = c.precip_seasonality[i].clamp(0.0, 1.0);
+            let t_winter = c.temperature_c[i] - c.temperature_amplitude_k.get(i).copied().unwrap_or(0.0);
+            let snow_share = rs.snow_fraction(t_winter);
+            (2.0 + 3.5 * seas + 1.5 * snow_share).clamp(1.5, 10.0)
+        })
+        .collect()
+}
+
+/// Fetch-limited deep-water wave energy (W/m), peak period (s), and incoming
+/// azimuth (degrees clockwise from north) for sea and shoreline leaves.
+fn wave_fields(w: &crate::World) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let n = w.space.len();
+    let (mut energy, mut period, mut dir) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    let c = &w.climate;
+    if c.wind.len() != n {
+        return (energy, period, dir);
+    }
+    let elev = w.elevation();
+    let sea = w.params.sea_level_m;
+    let g = (9.81 * (w.params.radius_m / 6.371e6)).max(0.1);
+    let radius_m = w.params.radius_m;
+    let rho_w = 1025.0;
+
+    for i in 0..n {
+        let is_sea = elev[i] <= sea;
+        let is_shore = !is_sea && w.space.neighbours(i).iter().any(|nb| elev[nb.leaf as usize] <= sea);
+        if !is_sea && !is_shore {
+            continue;
+        }
+        let (ue, un) = (c.wind[i][0], c.wind[i][1]);
+        let u = ue.hypot_d(un);
+        if u < 0.2 {
+            continue;
+        }
+        // Estimate open-water fetch from neighbouring sea leaves (up to 500 km).
+        let sea_nbs = w.space.neighbours(i).iter().filter(|nb| elev[nb.leaf as usize] <= sea).count();
+        let total_nbs = w.space.neighbours(i).len().max(1);
+        let open_frac = sea_nbs as f64 / total_nbs as f64;
+        let cell_m = (w.space.area(i) * radius_m * radius_m).sqrt();
+        let fetch_m = (open_frac * 5.0 * cell_m).clamp(5_000.0, 500_000.0);
+
+        // JONSWAP / SMB fetch-limited scaling capped at Pierson-Moskowitz full development.
+        let x_dim = (g * fetch_m) / (u * u);
+        let hs = (0.0016 * (u * u / g) * x_dim.sqrt()).min(0.22 * u * u / g);
+        let tp = (0.2857 * (u / g) * x_dim.cbrt_d()).min(std::f64::consts::TAU * u / (0.877 * g));
+        let p_w_m = (rho_w * g * g / (64.0 * std::f64::consts::PI)) * hs * hs * tp;
+        // Incoming wave azimuth: degrees clockwise from north (0..360).
+        let az = (-ue).atan2_d(-un).to_degrees().rem_euclid(360.0);
+
+        energy[i] = p_w_m.max(0.0);
+        period[i] = tp.max(0.0);
+        dir[i] = az;
+    }
+    (energy, period, dir)
+}
+
+fn relief(w: &crate::World) -> Vec<f64> {
+    let elev = w.elevation();
+    let radius_km = w.params.radius_m * 1e-3;
+    (0..w.space.len())
+        .map(|i| crate::signals::relief_at(&w.space, elev, i, radius_km))
         .collect()
 }
 

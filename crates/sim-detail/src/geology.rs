@@ -7,8 +7,8 @@
 
 use std::f64::consts::PI;
 
-use crate::dmath::DetMath;
-use crate::noise::Noise;
+use sim_core::dmath::DetMath;
+use sim_core::noise::Noise;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rock {
@@ -30,7 +30,7 @@ pub enum Rock {
     Evaporite,
 }
 
-/// What a rock is made of (`data/rocks.toml`): mineral fractions that sum
+/// What a rock is made of (`data/materials.toml`): mineral fractions that sum
 /// to about 1, plus iron, its oxidation, organic carbon and phosphorus.
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -106,6 +106,75 @@ impl Composition {
         let dark = 1.0 - 0.85 * self.corg.clamp(0.0, 1.0);
         to_srgb([0, 1, 2].map(|k| lin[k] * (1.0 + (tint[k] - 1.0) * fe) * dark))
     }
+
+    /// Fresh rock, from `data/materials.toml`.
+    pub fn of_rock(rock: Rock) -> Composition {
+        rock.props().comp
+    }
+
+    /// Weighted blend, weights normalised (fractions and tints alike).
+    pub fn mix(parts: &[(Composition, f64)]) -> Composition {
+        let total: f64 = parts.iter().map(|p| p.1.max(0.0)).sum::<f64>().max(1e-12);
+        let mut out = Composition::default();
+        for &(c, w) in parts {
+            let w = w.max(0.0) / total;
+            out.quartz += w * c.quartz;
+            out.feldspar += w * c.feldspar;
+            out.clay += w * c.clay;
+            out.carbonate += w * c.carbonate;
+            out.mafic += w * c.mafic;
+            out.evaporite += w * c.evaporite;
+            out.fe += w * c.fe;
+            out.ox += w * c.ox;
+            out.corg += w * c.corg;
+            out.p += w * c.p;
+        }
+        for t in [&mut out.fe, &mut out.ox, &mut out.corg, &mut out.p] {
+            *t = t.clamp(0.0, 1.0);
+        }
+        out
+    }
+
+    /// Regolith weathered from `parent`, sorted into fractions of clay,
+    /// sand, coarse and salt (as `RegMix` keeps them; they sum to 1), after
+    /// `weathering` 0 (fresh, cold or dry) … 1 (humid tropics).
+    pub fn of_regolith(parent: &Composition, fractions: [f64; 4], weathering: f64) -> Composition {
+        let w = weathering.clamp(0.0, 1.0);
+        let [clay, sand, coarse, salt] = fractions.map(|f| f.max(0.0));
+        let fines = Composition {
+            clay: 1.0,
+            fe: (parent.fe + 0.3 * w).min(1.0),
+            ox: parent.ox + (1.0 - parent.ox) * w,
+            corg: parent.corg * 0.5,
+            p: parent.p * (1.0 - 0.5 * w),
+            ..Composition::default()
+        };
+        let keep = 1.0 - w;
+        let grains = Composition {
+            quartz: parent.quartz + 0.05,
+            feldspar: parent.feldspar * keep,
+            mafic: parent.mafic * keep * keep,
+            carbonate: parent.carbonate * keep,
+            fe: parent.fe * (0.5 + 0.5 * w),
+            ox: parent.ox + (1.0 - parent.ox) * 0.7 * w,
+            p: parent.p * 0.5,
+            ..Composition::default()
+        };
+        let grains = Composition::mix(&[(grains, 1.0)]).normalised();
+        let evaporite = Composition { evaporite: 1.0, ..Composition::default() };
+        Composition::mix(&[(fines, clay), (grains, sand), (*parent, coarse), (evaporite, salt)])
+    }
+
+    /// The same composition with its mineral fractions scaled to sum to 1.
+    pub fn normalised(mut self) -> Composition {
+        let s = self.quartz + self.feldspar + self.clay + self.carbonate + self.mafic + self.evaporite;
+        if s > 1e-12 {
+            for f in [&mut self.quartz, &mut self.feldspar, &mut self.clay, &mut self.carbonate, &mut self.mafic, &mut self.evaporite] {
+                *f /= s;
+            }
+        }
+        self
+    }
 }
 
 /// What weathering breaks a rock into.
@@ -133,7 +202,7 @@ impl Grain {
 /// How a rock erodes and weathers, and how it looks.
 #[derive(Clone, Debug)]
 pub struct Props {
-    /// Plain geological name, from `data/rocks.toml`.
+    /// Plain geological name, from `data/materials.toml`.
     pub label: String,
     /// Erodibility relative to the base K.
     pub k: f64,
@@ -158,30 +227,6 @@ pub struct Props {
     pub comp: Composition,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RockEntry {
-    name: String,
-    label: String,
-    k: f64,
-    sc: f64,
-    retreat: f64,
-    d: f64,
-    weathering: f64,
-    #[serde(rename = "yield")]
-    yield_: f64,
-    grain: Grain,
-    roughness: f64,
-    solubility: f64,
-    comp: Composition,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RockFile {
-    rock: Vec<RockEntry>,
-}
-
 impl Rock {
     pub const ALL: [Rock; 14] = [
         Rock::CapLimestone,
@@ -200,29 +245,57 @@ impl Rock {
         Rock::Evaporite,
     ];
 
-    /// The rock's properties, from `data/rocks.toml`.
+    /// The rock's namespaced material id in `data/materials.toml`.
+    pub const fn material_id(self) -> &'static str {
+        match self {
+            Rock::CapLimestone => "core:cap_limestone",
+            Rock::CrossSandstone => "core:cross_sandstone",
+            Rock::RedShale => "core:red_shale",
+            Rock::Interbeds => "core:interbeds",
+            Rock::MassiveLimestone => "core:massive_limestone",
+            Rock::Mudstone => "core:mudstone",
+            Rock::GreenShale => "core:green_shale",
+            Rock::BasalSandstone => "core:basal_sandstone",
+            Rock::TiltedSandstone => "core:tilted_sandstone",
+            Rock::TiltedBasalt => "core:tilted_basalt",
+            Rock::Schist => "core:schist",
+            Rock::Granite => "core:granite",
+            Rock::Alluvium => "core:alluvium",
+            Rock::Evaporite => "core:evaporite",
+        }
+    }
+
+    /// Interned handle in [`crate::tables::MaterialsTable`].
+    pub fn handle(self) -> crate::tables::MaterialId {
+        crate::tables::materials()
+            .id_of(self.material_id())
+            .unwrap_or_else(|| panic!("materials.toml has no {}", self.material_id()))
+    }
+
+    /// The rock's properties, from `data/materials.toml`.
     pub fn props(self) -> &'static Props {
         static TABLE: std::sync::OnceLock<Vec<Props>> = std::sync::OnceLock::new();
         let t = TABLE.get_or_init(|| {
-            let file: RockFile = toml::from_str(include_str!("../../data/rocks.toml")).expect("data/rocks.toml parses");
+            let mats = crate::tables::materials();
             Rock::ALL
                 .iter()
                 .map(|r| {
-                    let name = format!("{r:?}");
-                    let e = file.rock.iter().find(|e| e.name == name).unwrap_or_else(|| panic!("data/rocks.toml has no {name}"));
+                    let id = r.material_id();
+                    let m = mats.get_by_name(id).unwrap_or_else(|| panic!("materials.toml has no {id}"));
+                    let comp = m.comp.unwrap_or_default();
                     Props {
-                        label: e.label.clone(),
-                        k: e.k,
-                        sc: e.sc,
-                        retreat: e.retreat,
-                        d: e.d,
-                        col: e.comp.colour(),
-                        weathering: e.weathering,
-                        yield_: e.yield_,
-                        grain: e.grain,
-                        roughness: e.roughness.max(0.5),
-                        solubility: e.solubility.clamp(0.0, 1.0),
-                        comp: e.comp,
+                        label: m.label.clone(),
+                        k: m.k.unwrap_or(1.0),
+                        sc: m.sc.unwrap_or(1.0),
+                        retreat: m.retreat.unwrap_or(0.0),
+                        d: m.d.unwrap_or(0.0),
+                        col: comp.colour(),
+                        weathering: m.weathering.unwrap_or(1.0),
+                        yield_: m.yield_.unwrap_or(1.0),
+                        grain: m.grain.unwrap_or(Grain::Grit),
+                        roughness: m.roughness.max(0.5),
+                        solubility: m.solubility.unwrap_or(0.0).clamp(0.0, 1.0),
+                        comp,
                     }
                 })
                 .collect()
@@ -230,7 +303,7 @@ impl Rock {
         &t[self as usize]
     }
 
-    /// Plain geological name, from `data/rocks.toml`.
+    /// Plain geological name, from `data/materials.toml`.
     pub fn label(self) -> &'static str {
         &self.props().label
     }

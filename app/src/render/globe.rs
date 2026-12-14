@@ -102,12 +102,12 @@ impl Globe {
                 }
             }
         }
-        let coast_margin = amp * sim::detail::coast_max() as f64 + 0.055;
+        let coast_margin = amp * sim_detail::detail::coast_max() as f64 + 0.055;
         let coast_dist = (code - 0.5).abs();
         let c_noise = if v_spacing > 0.0 && coast_dist < coast_margin + 0.02 {
             let t = ((coast_dist - coast_margin) / 0.02).clamp(0.0, 1.0);
             let cf = 1.0 - t * t * (3.0 - 2.0 * t);
-            sim::detail::coast_fbm(up.to_array(), 2.0 * v_spacing, 0.0) as f64 * cf
+            sim_detail::detail::coast_fbm(up.to_array(), 2.0 * v_spacing, 0.0) as f64 * cf
         } else {
             0.0
         };
@@ -116,8 +116,8 @@ impl Globe {
         let disp_m = if on > 0.0 && rough > 0.0 && v_spacing > 0.0 {
             let h_norm = ((code - 0.5) * 2.0).clamp(0.0, 1.0) as f32;
             let r_ridge = rec[0].max(0.35 + (0.85 - 0.35) * h_norm).clamp(0.0, 1.0);
-            let ds = sim::detail::disp_recipe(up.to_array(), sim::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
-            ds.h as f64 * rough as f64 * sim::detail::DISP_SCALE as f64
+            let ds = sim_detail::detail::disp_recipe(up.to_array(), sim_detail::detail::DISP_BASE, v_spacing, r_ridge, rec[1], rec[2], rec[3], 0.0);
+            ds.h as f64 * rough as f64 * sim_detail::detail::DISP_SCALE as f64
         } else {
             0.0
         };
@@ -420,7 +420,7 @@ mod tests {
         let elevation: Vec<f32> = topology.pos.iter().map(|p| (p[2] as f32) * 3000.0).collect();
         let sea_level = 0.0;
         let above: Vec<f32> = elevation.iter().map(|&e| e - sea_level).collect();
-        let roughness = sim::detail::cell_roughness(&topology.space, &above);
+        let roughness = sim_detail::detail::cell_roughness(&topology.space, &above);
         let coast_amp = crate::render::shore::cell_noise_amp(&topology.space, &above);
         let recipe = vec![[0.6, 0.4, 0.2, 0.5]; n];
         let refined = Arc::new(refine::refine(&topology, 1000));

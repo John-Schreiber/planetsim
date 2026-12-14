@@ -111,7 +111,7 @@ struct Opts {
     json: bool,
 }
 
-const USAGE: &str = "usage: planetsim-check [--data <worktree>] [--rules <dir>] [--mods <dir> | --no-mods] [--run <steps>] [--level <n>] [--seed <n>] [--json]";
+const USAGE: &str = "usage: planetsim-check [--data <worktree>] [--rules <dir>] [--mods <dir> | --no-mods] [--run <steps>] [--level <n>] [--seed <n>] [--json] | planetsim-check vocab marks [--markdown]";
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts { level: 4, seed: 1, ..Opts::default() };
@@ -205,8 +205,21 @@ fn check_loader_tables(report: &mut Report, roots: &Roots) {
         let p: sim_core::data::ModPolicy = toml::from_str(t).map_err(|e| e.to_string())?;
         if p.format != 1 { Err(format!("format {} is not 1", p.format)) } else { Ok(p) }
     });
+    let mut ctx = sim_detail::tables::ValidationContext::default();
+    for d in sim::fields::all() {
+        ctx.fields.insert(d.id.to_string());
+    }
+    for k in sim::knobs::KNOBS {
+        ctx.knobs.insert(k.key.to_string());
+        ctx.knobs.insert(format!("core:{}", k.key));
+    }
     match data_layers_in(roots, &ScheduleConfig::file()).and_then(|l| ScheduleConfig::from_layers(&l)) {
-        Ok(s) => report.push(Severity::Info, "I-DATA-001", "schedule.toml", format!("{} processes", s.processes().count())),
+        Ok(s) => {
+            for p in s.processes() {
+                ctx.processes.insert(p.to_string());
+            }
+            report.push(Severity::Info, "I-DATA-001", "schedule.toml", format!("{} processes", s.processes().count()));
+        }
         Err(e) => report.data_error(&e),
     }
     match data_layers_in(roots, &RefineConfig::file()).and_then(|l| RefineConfig::from_layers(&l)) {
@@ -225,7 +238,12 @@ fn check_loader_tables(report: &mut Report, roots: &Roots) {
         let mut set = sim_space::FieldSet::new(0);
         set.load_data(fields.name, &l).map(|_| set)
     }) {
-        Ok(set) => report.push(Severity::Info, "I-DATA-001", "fields.toml", format!("{} data fields", set.decls().count())),
+        Ok(set) => {
+            for (_, d) in set.decls() {
+                ctx.fields.insert(d.id.to_string());
+            }
+            report.push(Severity::Info, "I-DATA-001", "fields.toml", format!("{} data fields", set.decls().count()));
+        }
         Err(e) => report.data_error(&e),
     }
     match sim::knobs::load_defaults_in(roots) {
@@ -248,6 +266,132 @@ fn check_loader_tables(report: &mut Report, roots: &Roots) {
             format!("field_peak <= {}, cost_spread <= {}", p.field_peak_ratio_max, p.cost_spread_max),
         ),
         Err(e) => report.data_error(&e),
+    }
+    check_layer1_tables(report, roots, &ctx);
+}
+
+/// Check every Layer 1 table (`bands`, `detail`, `patterns`, `materials`,
+/// `looks`, `weather`, `microclimate`, `roles`, `marks`, `pace`, `scenes`)
+/// and run cross-table validation.
+fn check_layer1_tables(report: &mut Report, roots: &Roots, ctx: &sim_detail::tables::ValidationContext) {
+    use sim_detail::scene::ScenesTable;
+    use sim_detail::tables::{
+        BandsTable, DetailTable, LooksTable, MarksTable, MaterialsTable, MicroclimateTable, PaceTable, PatternsTable, RolesTable, WeatherTable,
+    };
+
+    let bands = match BandsTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "bands.toml", format!("{} bands, {} mosaic processes", t.bands.len(), t.mosaic.process.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    match DetailTable::load_in(roots) {
+        Ok(_) => report.push(Severity::Info, "I-DATA-001", "detail.toml", "7 detail sections"),
+        Err(e) => report.data_error(&e),
+    }
+    let patterns = match PatternsTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "patterns.toml", format!("{} patterns", t.rows.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let materials = match MaterialsTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "materials.toml", format!("{} materials", t.rows.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let looks = match LooksTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "looks.toml", format!("{} bindings", t.bindings.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let weather = match WeatherTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "weather.toml", format!("{} weather types", t.rows.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let micro = match MicroclimateTable::load_in(roots) {
+        Ok(t) => {
+            report.push(
+                Severity::Info,
+                "I-DATA-001",
+                "microclimate.toml",
+                format!("{} life responses, {} modifiers", t.life_responses.len(), t.modifiers.len()),
+            );
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let roles = match RolesTable::load_in(roots) {
+        Ok(t) => {
+            report.push(
+                Severity::Info,
+                "I-DATA-001",
+                "roles.toml",
+                format!("{} roles, {} figures, {} budgets", t.roles.len(), t.figures.len(), t.budgets.len()),
+            );
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let marks = match MarksTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "marks.toml", format!("{} mark kinds", t.kinds.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let pace = match PaceTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "pace.toml", format!("{} eras, {} eases", t.eras.len(), t.eases.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+    let scenes = match ScenesTable::load_in(roots) {
+        Ok(t) => {
+            report.push(Severity::Info, "I-DATA-001", "scenes.toml", format!("{} scene presets", t.scenes.len()));
+            Some(t)
+        }
+        Err(e) => { report.data_error(&e); None }
+    };
+
+    let mut issues = Vec::new();
+    if let (Some(m), Some(p)) = (&materials, &patterns) {
+        m.validate_against(p, &mut issues);
+    }
+    if let (Some(l), Some(m)) = (&looks, &materials) {
+        l.validate_against(m, ctx, &mut issues);
+    }
+    if let Some(mu) = &micro {
+        mu.validate_against(ctx, &mut issues);
+    }
+    if let (Some(r), Some(b)) = (&roles, &bands) {
+        r.validate_against(b, &mut issues);
+    }
+    if let (Some(mk), Some(b), Some(m)) = (&marks, &bands, &materials) {
+        mk.validate_against(b, m, ctx, &mut issues);
+    }
+    if let Some(pc) = &pace {
+        pc.validate_against(ctx, &mut issues);
+    }
+    if let (Some(sc), Some(b), Some(m), Some(r), Some(mk), Some(w)) = (&scenes, &bands, &materials, &roles, &marks, &weather) {
+        sc.validate_against(b, m, r, mk, w, &mut issues);
+    }
+    for issue in issues {
+        if issue.needs_rust {
+            report.push(Severity::NeedsRust, "N-RUST-003", issue.file, issue.message);
+        } else {
+            report.push(Severity::Error, "E-DATA-003", issue.file, issue.message);
+        }
     }
 }
 
@@ -374,18 +518,17 @@ fn check(o: &Opts) -> Report {
         ..Report::default()
     };
     let roots = resolve_roots(o, &mut report);
+    if o.run.is_some()
+        && let Err(e) = sim_core::data::set_roots(roots.clone())
+    {
+        report.push(Severity::Error, "E-RUN-001", "", e);
+    }
     report.mods = roots.mods.iter().map(|m| m.id.clone()).collect();
     check_loader_tables(&mut report, &roots);
     check_compiled_tables(&mut report, o.data.as_deref());
     check_rules(&mut report, o.rules.as_deref());
     if let Some(steps) = o.run {
-        // The world reads data through the process-wide roots: point them
-        // at the checked worktree and mods first.
-        if let Err(e) = sim_core::data::set_roots(roots) {
-            report.push(Severity::Error, "E-RUN-001", "", e);
-        } else {
-            report.run = Some(run_world(o, steps));
-        }
+        report.run = Some(run_world(o, steps));
     }
     report
 }
@@ -414,6 +557,18 @@ fn print_text(r: &Report) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("vocab") {
+        match args.get(1).map(String::as_str) {
+            Some("marks") => {
+                print!("{}", sim_detail::tables::marks_vocab_markdown());
+                std::process::exit(0);
+            }
+            other => {
+                eprintln!("unknown vocab target {other:?} (supported: marks)\n{USAGE}");
+                std::process::exit(64);
+            }
+        }
+    }
     let o = match parse_args(&args) {
         Ok(o) => o,
         Err(e) => {
@@ -463,7 +618,7 @@ mod tests {
     fn edited(name: &str, rel: &str, edit: impl Fn(&str) -> String) -> PathBuf {
         let root = std::env::temp_dir().join(format!("planetsim-check-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for dir in ["crates/sim/data", "crates/sim/data/knobs", "crates/sim-space/data"] {
+        for dir in ["crates/sim/data", "crates/sim/data/knobs", "crates/sim-space/data", "app/assets"] {
             std::fs::create_dir_all(root.join(dir)).expect("temp dir");
             for e in std::fs::read_dir(worktree().join(dir)).expect("data dir").flatten() {
                 if e.path().is_file() {
@@ -509,5 +664,36 @@ mod tests {
         let o = parse_args(&a).expect("parses");
         assert_eq!((o.run, o.level, o.json, o.no_mods), (Some(5), 3, true, true));
         assert!(parse_args(&["--bogus".to_string()]).is_err());
+    }
+
+    #[test]
+    fn example_mod_validates_cleanly() {
+        let root = std::env::temp_dir().join(format!("planetsim-check-exmod-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ex_dst = root.join("example");
+        fn copy_dir(src: &Path, dst: &Path) {
+            std::fs::create_dir_all(dst).expect("mkdir");
+            for e in std::fs::read_dir(src).expect("readdir").flatten() {
+                let p = e.path();
+                let d = dst.join(e.file_name());
+                if p.is_dir() {
+                    copy_dir(&p, &d);
+                } else {
+                    std::fs::copy(&p, &d).expect("copy");
+                }
+            }
+        }
+        copy_dir(&worktree().join("mods/example"), &ex_dst);
+        std::fs::write(root.join("mods.toml"), "format = 1\nload = [\"example\"]\n").expect("write mods.toml");
+
+        let mut o = opts(Some(worktree()));
+        o.mods = Some(root.clone());
+        o.rules = Some(worktree().join("rules"));
+        let r = check(&o);
+        let bad: Vec<&Msg> = r.messages.iter().filter(|m| m.severity >= Severity::NeedsRust).collect();
+        assert!(bad.is_empty(), "{bad:#?}");
+        assert_eq!(r.mods, vec!["example".to_string()]);
+        assert_eq!(r.exit_code(), 0);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -32,27 +32,27 @@ pub const NOISE_TEXTURE: Handle<Image> = bevy::asset::uuid_handle!("7a41c0d2-3e9
 /// bake, the shader and the CPU's `detail::tnoise` read one definition:
 /// `TN_PERIOD` lattice cells per period, `TN_TEXELS` texels a cell (64
 /// texels a side, 2 MB at 8 bytes a texel).
-pub(crate) use sim::detail::f16_bits;
-use sim::detail::pcg3;
-use sim::detail::TN_SIZE;
+pub(crate) use sim_detail::detail::f16_bits;
+use sim_detail::detail::pcg3;
+use sim_detail::detail::TN_SIZE;
 #[cfg(test)]
-use sim::detail::TN_PERIOD as PERIOD;
+use sim_detail::detail::TN_PERIOD as PERIOD;
 
 #[cfg(test)]
 fn gnoise(p: [f32; 3]) -> [f32; 4] {
-    sim::detail::gnoise_periodic(p, 0)
+    sim_detail::detail::gnoise_periodic(p, 0)
 }
 
 #[cfg(test)]
 fn gnoise_salted(p: [f32; 3], salt: u32) -> [f32; 4] {
-    sim::detail::gnoise_periodic(p, salt)
+    sim_detail::detail::gnoise_periodic(p, salt)
 }
 
-/// The baked texture (`sim::detail::noise_texels`): texel `i` along each
+/// The baked texture (`sim_detail::detail::noise_texels`): texel `i` along each
 /// axis holds the noise at lattice coordinate `i / TN_TEXELS`, wrapping
 /// every `TN_PERIOD` cells.
 pub fn noise_image() -> Image {
-    noise_texture(sim::detail::noise_texels())
+    noise_texture(sim_detail::detail::noise_texels())
 }
 
 /// Four independent noises in one texture.
@@ -63,7 +63,7 @@ pub const NOISE4_TEXTURE: Handle<Image> = bevy::asset::uuid_handle!("2b6f9e14-8c
 /// crowns, snow line) take one channel each, so one read per octave serves
 /// all three instead of three octave loops.
 pub fn noise4_image() -> Image {
-    noise_texture(sim::detail::bake(|p| [1, 2, 3, 4].map(|salt| sim::detail::gnoise_periodic(p, salt)[0])))
+    noise_texture(sim_detail::detail::bake(|p| [1, 2, 3, 4].map(|salt| sim_detail::detail::gnoise_periodic(p, salt)[0])))
 }
 
 fn noise_texture(texels: Vec<[u16; 4]>) -> Image {

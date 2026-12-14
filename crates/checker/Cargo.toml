@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 sim-core = { path = "../sim-core" }
 sim-space = { path = "../sim-space" }
+sim-detail = { path = "../sim-detail" }
 sim = { path = "../sim" }
 rules = { path = "../rules" }
 serde = { version = "1.0.229", features = ["derive"] }

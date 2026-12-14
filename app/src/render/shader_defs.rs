@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use sim::patch::geology::Composition;
+use sim_detail::geology::Composition;
 
 /// Player effects the globe shader animates at once (`GlobeUniform::impacts`).
 pub const IMPACT_SLOTS: usize = 8;

@@ -25,7 +25,7 @@
 //! exact. Its values match the twin's within the parity tolerances, not
 //! bit for bit.
 
-use crate::dmath::DetMath;
+use sim_core::dmath::DetMath;
 
 // ------------------------------------------------------------- constants
 
@@ -116,7 +116,7 @@ pub fn wgsl_consts() -> String {
     let f = |x: f32| format!("{x:?}");
     let v = |c: [f32; 3]| format!("vec3<f32>({}, {}, {})", f(c[0]), f(c[1]), f(c[2]));
     let r = OCTAVE_ROT;
-    let mut s = String::from("// Generated from sim::detail (crates/sim/src/detail.rs): edit there.\n");
+    let mut s = String::from("// Generated from sim_detail::detail (crates/sim-detail/src/detail.rs): edit there.\n");
     s += &format!("const OCTAVE_ROT: mat3x3<f32> = mat3x3<f32>({}, {}, {});\n", v(r[0]), v(r[1]), v(r[2]));
     let consts: [(&str, f32); 30] = [
         ("GN_FREQ", GN_FREQ),

@@ -2,6 +2,7 @@
 //! tectonics, and life. No rendering engine or scripting lives here.
 
 pub use sim_core::{dmath, geom, noise, palette, rng, units};
+pub use sim_detail::detail;
 
 pub mod baseline;
 pub mod bench;
@@ -12,7 +13,6 @@ pub mod climate;
 pub mod coast;
 pub mod crust;
 pub mod cryosphere;
-pub mod detail;
 pub mod erosion;
 pub mod evolution;
 pub mod fields;
