@@ -239,7 +239,7 @@ pub(crate) struct BuiltPass {
     pub(crate) transfer: Transfer,
     pub(crate) climate_geo: GridGeometry,
     pub(crate) life_owner: Vec<u32>,
-    pub(crate) ice_view: Option<CoarseView>,
+    pub(crate) coast_view: Option<CoarseView>,
 }
 
 /// Build all geometry for `plan` incrementally and serially on the calling
@@ -260,7 +260,7 @@ pub(crate) fn build_pass_serial(
         None => GridGeometry::new_serial(&space, climate_level),
     };
     let life_owner = space.level_view_owners(life_level);
-    let ice_view = if space.finest_level() > 7 {
+    let coast_view = if space.finest_level() > 7 {
         if crust_space.key(0).level() == 7 {
             Some(space.level_view_with_space(7, (*crust_space).clone()))
         } else {
@@ -269,7 +269,7 @@ pub(crate) fn build_pass_serial(
     } else {
         None
     };
-    BuiltPass { plan, space, transfer, climate_geo, life_owner, ice_view }
+    BuiltPass { plan, space, transfer, climate_geo, life_owner, coast_view }
 }
 
 /// Handle to the single dedicated background thread building the next tick's
@@ -453,6 +453,7 @@ impl World {
 
         // 1. Stored fields, tendencies, and pending spread writes.
         let reg_vol_before = self.total_regolith_volume_m3();
+        let ice_water_before = self.ice_water_m3();
         self.fields.remap(&remap, &self.space);
 
         // 2. Leaf areas.
@@ -460,6 +461,25 @@ impl World {
         self.area_m2 = self.space.areas().par_iter().map(|a| a * r2).collect();
         let reg_vol_after = self.total_regolith_volume_m3();
         self.rock_budget.remap_delta_m3 += reg_vol_after - reg_vol_before;
+        // Conserve total ice volume (and therefore ocean_water_m3) across splits/merges.
+        for v in self.fields.values_mut(H.ice).iter_mut() {
+            if *v < 0.0 {
+                *v = 0.0;
+            }
+        }
+        if ice_water_before > 0.0 {
+            let ice_water_after = self.ice_water_m3();
+            if ice_water_after > 0.0 {
+                let scale = ice_water_before / ice_water_after;
+                if (scale - 1.0).abs() > 0.0 {
+                    for v in self.fields.values_mut(H.ice).iter_mut() {
+                        if *v > 0.0 {
+                            *v *= scale;
+                        }
+                    }
+                }
+            }
+        }
 
         // 3. Crust and crust_grid transfer (conserving crustal volume).
         let new_tr = Arc::new(built.transfer);
@@ -480,8 +500,8 @@ impl World {
             self.life.fire_leaf = sim_space::fields::remap_mean(&self.life.fire_leaf, &remap, &self.space);
         }
 
-        // 5. Cryosphere view and derived outputs.
-        self.ice_view = built.ice_view;
+        // 5. Coast fetch view and cryosphere derived outputs.
+        self.coast_view = built.coast_view;
         if !self.cryosphere.mass_balance_m_yr.is_empty() {
             self.cryosphere.mass_balance_m_yr = sim_space::fields::remap_mean(&self.cryosphere.mass_balance_m_yr, &remap, &self.space);
         }
@@ -636,5 +656,44 @@ mod tests {
         }
         assert_eq!(w.space.keys(), loaded.space.keys(), "trees diverged after loading pending plan");
         assert_eq!(w.digest(), loaded.digest(), "world state diverged after loading pending plan");
+    }
+
+    #[test]
+    fn ice_and_ocean_water_conserved_across_refinement_and_ticks() {
+        // Cool world so substantial ice sheets form and trigger refinement passes.
+        let mut params = Params::default();
+        params.climate.solar_constant = 1150.0;
+        let mut w = World::new_uniform(5, 11, params);
+        w.set_refine_budget(None);
+        assert!(w.ice_water_m3() > 1e15, "cool world should spin up substantial ice, got {:e}", w.ice_water_m3());
+
+        let mut checked_apply = false;
+        let mut timings = crate::world::Timings::default();
+        for _ in 0..16 {
+            if w.pending_plan.is_some() {
+                let ice_before = w.ice_water_m3();
+                let ocean_before = w.ocean_water_m3();
+                let t = w.time_yr;
+                w.apply_pending_refinement(t, &mut timings);
+                let ice_after = w.ice_water_m3();
+                let ocean_after = w.ocean_water_m3();
+                let ice_rel = (ice_after - ice_before).abs() / ice_before.max(1.0);
+                let ocean_rel = (ocean_after - ocean_before).abs() / ocean_before.max(1.0);
+                assert!(ice_rel < 1e-12, "ice water drifted across refinement pass: rel={ice_rel:e}");
+                assert!(ocean_rel < 1e-12, "ocean water drifted across refinement pass: rel={ocean_rel:e}");
+                checked_apply = true;
+            }
+            w.tick();
+            let g = &w.geochem;
+            let total_expected = w.initial_ocean_volume_m3 * w.params.ocean_volume_factor
+                + w.delivered_water_m3
+                + g.degassed_m3
+                - g.regassed_m3
+                - g.escaped_m3;
+            let total_actual = w.ocean_water_m3() + w.ice_water_m3();
+            let rel = (total_actual - total_expected).abs() / total_expected;
+            assert!(rel < 1e-12, "ocean + ice water balance drifted: rel={rel:e}");
+        }
+        assert!(checked_apply, "expected at least one refinement pass to apply on the glaciated world");
     }
 }

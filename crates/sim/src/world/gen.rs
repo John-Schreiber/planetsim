@@ -187,7 +187,7 @@ impl World {
             crust_grid,
             crust: Default::default(),
             cryosphere: crate::cryosphere::Cryosphere::default(),
-            ice_view: None,
+            coast_view: None,
             start_level,
             pending_plan: None,
             refine_frozen: false,
