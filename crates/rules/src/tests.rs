@@ -459,3 +459,66 @@ fn ui_panel_returns_none_and_records_errors_cleanly() {
     assert!(r.take_runtime_error().is_some());
 }
 
+#[test]
+fn layer1_hooks_register_and_queue_data_field_writes() {
+    #[derive(serde::Serialize)]
+    struct Ev {
+        leaves: Vec<u32>,
+        intensity: f64,
+    }
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct MarkOut {
+        kind: String,
+        severity: f64,
+    }
+
+    let r = Rules::from_source(
+        "l1_hooks",
+        r#"
+            rules.hook("core:looks.order_born", function(ctx)
+                return { frost = 0.25 + 0.1 * ctx.random() }
+            end)
+            rules.hook("core:looks.role_weights", function(ctx)
+                return { harvester = 1.0 }
+            end)
+            rules.hook("core:marks.from_event", function(ctx)
+                ctx.fields:add("core:soil_organic", ctx.leaves, 2.5 * ctx.intensity)
+                return { kind = "core:burn", severity = ctx.intensity }
+            end)
+        "#,
+    )
+    .unwrap();
+
+    assert!(r.has_hook(HOOK_LOOKS_ORDER_BORN));
+    assert!(r.has_hook(HOOK_LOOKS_ROLE_WEIGHTS));
+    assert!(r.has_hook(HOOK_MARKS_FROM_EVENT));
+    assert_eq!(
+        r.hook_names(),
+        vec![
+            HOOK_LOOKS_ORDER_BORN.to_string(),
+            HOOK_LOOKS_ROLE_WEIGHTS.to_string(),
+            HOOK_MARKS_FROM_EVENT.to_string(),
+        ]
+    );
+
+    let ev = Ev { leaves: vec![4, 9], intensity: 0.8 };
+    let marks: Vec<MarkOut> = r.call_hook(HOOK_MARKS_FROM_EVENT, &ev, 42).unwrap();
+    assert_eq!(marks, vec![MarkOut { kind: "core:burn".into(), severity: 0.8 }]);
+
+    let writes = r.drain_field_writes();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].field, "core:soil_organic");
+    assert_eq!(writes[0].op, FieldWriteOp::Add);
+    assert_eq!(writes[0].writes, vec![(4, 2.0), (9, 2.0)]);
+    assert_eq!(writes[0].periodic_hook, None);
+    assert!(r.drain_field_writes().is_empty());
+
+    // Periodic hook tags writes so the host spreads them as tendencies.
+    let _: Vec<MarkOut> = r.call_periodic_hook(HOOK_MARKS_FROM_EVENT, "core:life", &ev, 42).unwrap();
+    let pwrites = r.drain_field_writes();
+    assert_eq!(pwrites.len(), 1);
+    assert_eq!(pwrites[0].periodic_hook.as_deref(), Some("core:life"));
+    assert_eq!(pwrites[0].to_deltas(&[0.0; 12]), vec![(4, 2.0), (9, 2.0)]);
+}
+
+

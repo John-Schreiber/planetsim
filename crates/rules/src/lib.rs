@@ -23,17 +23,22 @@
 //! end
 //! ```
 
+pub mod hooks;
 mod types;
 pub mod ui;
 
 #[cfg(test)]
 mod tests;
 
+pub use hooks::{
+    FieldWrite, FieldWriteOp, HOOK_LOOKS_ORDER_BORN, HOOK_LOOKS_ROLE_WEIGHTS, HOOK_MARKS_FROM_EVENT,
+};
 pub use types::{Action, CostResult, Discovery, Milestone, ShowerDrop, World};
 pub use ui::{UiNode, UiPanelSpec, UiRole};
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use mlua::{Function, Lua, LuaSerdeExt, MultiValue, Table, Value};
@@ -69,6 +74,8 @@ pub struct Rules {
     pub error: Option<String>,
     /// The last runtime error from calling a Luau rule function.
     runtime_error: RefCell<Option<String>>,
+    /// Deterministic queue of data-field writes issued by Luau hooks.
+    write_queue: hooks::WriteQueue,
 }
 
 impl Rules {
@@ -81,6 +88,7 @@ impl Rules {
             stamp: None,
             error: None,
             runtime_error: RefCell::new(None),
+            write_queue: Rc::new(RefCell::new(Vec::new())),
         };
         r.reload();
         r
@@ -97,6 +105,7 @@ impl Rules {
             stamp: None,
             error: None,
             runtime_error: RefCell::new(None),
+            write_queue: Rc::new(RefCell::new(Vec::new())),
         })
     }
 
@@ -367,6 +376,61 @@ impl Rules {
             }
         }
     }
+
+    /// Whether at least one Luau handler is registered for `name` (e.g.
+    /// [`HOOK_LOOKS_ORDER_BORN`], [`HOOK_LOOKS_ROLE_WEIGHTS`],
+    /// [`HOOK_MARKS_FROM_EVENT`]).
+    pub fn has_hook(&self, name: &str) -> bool {
+        self.rules()
+            .and_then(|r| r.get::<Table>("__hooks").ok())
+            .and_then(|reg| reg.get::<Table>(name).ok())
+            .is_some_and(|list| list.raw_len() > 0)
+    }
+
+    /// Names of all registered Luau hooks, sorted alphabetically.
+    pub fn hook_names(&self) -> Vec<String> {
+        let Some(reg) = self.rules().and_then(|r| r.get::<Table>("__hooks").ok()) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = reg
+            .pairs::<String, Table>()
+            .filter_map(|p| p.ok())
+            .filter(|(_, list)| list.raw_len() > 0)
+            .map(|(k, _)| k)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Call every handler registered for `name` in registration order with
+    /// deterministic `ctx.random()` and the `ctx.fields` write queue.
+    pub fn call_hook<C: serde::Serialize, T: serde::de::DeserializeOwned>(
+        &self,
+        name: &str,
+        ctx: &C,
+        seed: u64,
+    ) -> Result<Vec<T>, String> {
+        let Some(r) = self.rules() else { return Ok(Vec::new()) };
+        hooks::invoke_hooks(&self.lua, &r, &self.write_queue, name, ctx, seed, None)
+    }
+
+    /// Call a periodic hook whose `ctx.fields` writes should be applied as
+    /// tendencies spread over `schedule_hook`'s cadence (`World::periodic_write`).
+    pub fn call_periodic_hook<C: serde::Serialize, T: serde::de::DeserializeOwned>(
+        &self,
+        name: &str,
+        schedule_hook: &str,
+        ctx: &C,
+        seed: u64,
+    ) -> Result<Vec<T>, String> {
+        let Some(r) = self.rules() else { return Ok(Vec::new()) };
+        hooks::invoke_hooks(&self.lua, &r, &self.write_queue, name, ctx, seed, Some(schedule_hook))
+    }
+
+    /// Drain all queued data-field writes in deterministic call order.
+    pub fn drain_field_writes(&self) -> Vec<FieldWrite> {
+        std::mem::take(&mut *self.write_queue.borrow_mut())
+    }
 }
 
 fn fallback_shower(seed: u64) -> Vec<ShowerDrop> {
@@ -388,6 +452,7 @@ fn fresh_table(lua: &Lua) -> mlua::Result<()> {
     let r = lua.create_table()?;
     r.set("cost", lua.create_table()?)?;
     r.set("ui", lua.create_table()?)?;
+    hooks::install_hook_registry(lua, &r)?;
     lua.globals().set("rules", r)
 }
 

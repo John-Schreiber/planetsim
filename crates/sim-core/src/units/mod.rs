@@ -227,6 +227,7 @@ sim_units! {
     PerKm = "1/km", q(1.0 / km());
 
     // ------------------------------------------------- time and rates
+    Sec = "s", q(s());
     Hours = "h", q(h());
     Days = "days", q(day());
     Yr = "yr", q(yr());
@@ -268,6 +269,7 @@ sim_units! {
     MPerYrPerK = "m/yr/K", q(m(1.0) / (yr() * dk()));
 
     // ------------------------------------------------- energy, pressure
+    WPerM = "W/m", q(w() / m(1.0));
     WPerM2 = "W/m²", q(w() / m2());
     WPerM2PerK = "W/m²/K", q(w() / (m2() * dk()));
     /// Methane forcing ∝ √pressure.
