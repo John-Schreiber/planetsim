@@ -6,28 +6,52 @@
 //! unconformity, a tilted older sequence, then schist cut by granite.
 
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 use sim_core::dmath::DetMath;
 use sim_core::noise::Noise;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Rock {
-    CapLimestone,
-    CrossSandstone,
-    RedShale,
-    Interbeds,
-    MassiveLimestone,
-    Mudstone,
-    GreenShale,
-    BasalSandstone,
-    TiltedSandstone,
-    TiltedBasalt,
-    Schist,
-    Granite,
-    /// Basin fill: gravel, sand and mud shed from the ranges.
-    Alluvium,
-    /// Salt and gypsum beds (playas, rift basins).
-    Evaporite,
+use crate::tables::MaterialId;
+
+/// Cached interned handles for the core materials referenced by Rust code
+/// (looked up once at load from `data/materials.toml`).
+#[derive(Clone, Copy, Debug)]
+pub struct CoreMaterials {
+    pub cap_limestone: MaterialId,
+    pub cross_sandstone: MaterialId,
+    pub red_shale: MaterialId,
+    pub interbeds: MaterialId,
+    pub massive_limestone: MaterialId,
+    pub mudstone: MaterialId,
+    pub green_shale: MaterialId,
+    pub basal_sandstone: MaterialId,
+    pub tilted_sandstone: MaterialId,
+    pub tilted_basalt: MaterialId,
+    pub schist: MaterialId,
+    pub granite: MaterialId,
+    pub alluvium: MaterialId,
+    pub evaporite: MaterialId,
+}
+
+/// Process-wide core material handles, looked up once from `materials.toml`.
+pub fn core_materials() -> &'static CoreMaterials {
+    static HANDLES: OnceLock<CoreMaterials> = OnceLock::new();
+    HANDLES.get_or_init(|| CoreMaterials {
+        cap_limestone: MaterialId::of("core:cap_limestone"),
+        cross_sandstone: MaterialId::of("core:cross_sandstone"),
+        red_shale: MaterialId::of("core:red_shale"),
+        interbeds: MaterialId::of("core:interbeds"),
+        massive_limestone: MaterialId::of("core:massive_limestone"),
+        mudstone: MaterialId::of("core:mudstone"),
+        green_shale: MaterialId::of("core:green_shale"),
+        basal_sandstone: MaterialId::of("core:basal_sandstone"),
+        tilted_sandstone: MaterialId::of("core:tilted_sandstone"),
+        tilted_basalt: MaterialId::of("core:tilted_basalt"),
+        schist: MaterialId::of("core:schist"),
+        granite: MaterialId::of("core:granite"),
+        alluvium: MaterialId::of("core:alluvium"),
+        evaporite: MaterialId::of("core:evaporite"),
+    })
 }
 
 /// What a rock is made of (`data/materials.toml`): mineral fractions that sum
@@ -108,7 +132,7 @@ impl Composition {
     }
 
     /// Fresh rock, from `data/materials.toml`.
-    pub fn of_rock(rock: Rock) -> Composition {
+    pub fn of_rock(rock: MaterialId) -> Composition {
         rock.props().comp
     }
 
@@ -224,102 +248,30 @@ pub struct Props {
     pub roughness: f64,
     /// How readily it dissolves, 0 … 1 (karst).
     pub solubility: f64,
+    /// Drainage permeability, 0 (impermeable) … 1 (free-draining).
+    pub permeability: f64,
+    /// Joint spacing, m.
+    pub joint_m: f64,
     pub comp: Composition,
 }
 
-impl Rock {
-    pub const ALL: [Rock; 14] = [
-        Rock::CapLimestone,
-        Rock::CrossSandstone,
-        Rock::RedShale,
-        Rock::Interbeds,
-        Rock::MassiveLimestone,
-        Rock::Mudstone,
-        Rock::GreenShale,
-        Rock::BasalSandstone,
-        Rock::TiltedSandstone,
-        Rock::TiltedBasalt,
-        Rock::Schist,
-        Rock::Granite,
-        Rock::Alluvium,
-        Rock::Evaporite,
-    ];
-
-    /// The rock's namespaced material id in `data/materials.toml`.
-    pub const fn material_id(self) -> &'static str {
-        match self {
-            Rock::CapLimestone => "core:cap_limestone",
-            Rock::CrossSandstone => "core:cross_sandstone",
-            Rock::RedShale => "core:red_shale",
-            Rock::Interbeds => "core:interbeds",
-            Rock::MassiveLimestone => "core:massive_limestone",
-            Rock::Mudstone => "core:mudstone",
-            Rock::GreenShale => "core:green_shale",
-            Rock::BasalSandstone => "core:basal_sandstone",
-            Rock::TiltedSandstone => "core:tilted_sandstone",
-            Rock::TiltedBasalt => "core:tilted_basalt",
-            Rock::Schist => "core:schist",
-            Rock::Granite => "core:granite",
-            Rock::Alluvium => "core:alluvium",
-            Rock::Evaporite => "core:evaporite",
-        }
-    }
-
-    /// Interned handle in [`crate::tables::MaterialsTable`].
-    pub fn handle(self) -> crate::tables::MaterialId {
-        crate::tables::materials()
-            .id_of(self.material_id())
-            .unwrap_or_else(|| panic!("materials.toml has no {}", self.material_id()))
-    }
-
-    /// The rock's properties, from `data/materials.toml`.
-    pub fn props(self) -> &'static Props {
-        static TABLE: std::sync::OnceLock<Vec<Props>> = std::sync::OnceLock::new();
-        let t = TABLE.get_or_init(|| {
-            let mats = crate::tables::materials();
-            Rock::ALL
-                .iter()
-                .map(|r| {
-                    let id = r.material_id();
-                    let m = mats.get_by_name(id).unwrap_or_else(|| panic!("materials.toml has no {id}"));
-                    let comp = m.comp.unwrap_or_default();
-                    Props {
-                        label: m.label.clone(),
-                        k: m.k.unwrap_or(1.0),
-                        sc: m.sc.unwrap_or(1.0),
-                        retreat: m.retreat.unwrap_or(0.0),
-                        d: m.d.unwrap_or(0.0),
-                        col: comp.colour(),
-                        weathering: m.weathering.unwrap_or(1.0),
-                        yield_: m.yield_.unwrap_or(1.0),
-                        grain: m.grain.unwrap_or(Grain::Grit),
-                        roughness: m.roughness.max(0.5),
-                        solubility: m.solubility.unwrap_or(0.0).clamp(0.0, 1.0),
-                        comp,
-                    }
-                })
-                .collect()
-        });
-        &t[self as usize]
-    }
-
-    /// Plain geological name, from `data/materials.toml`.
-    pub fn label(self) -> &'static str {
-        &self.props().label
-    }
+/// Flat-lying canyon strata, top down, with thicknesses (m).
+pub fn canyon_strata() -> &'static [(MaterialId, f64)] {
+    static STRATA: OnceLock<Vec<(MaterialId, f64)>> = OnceLock::new();
+    STRATA.get_or_init(|| {
+        let m = core_materials();
+        vec![
+            (m.cap_limestone, 110.0),
+            (m.cross_sandstone, 100.0),
+            (m.red_shale, 90.0),
+            (m.interbeds, 220.0),
+            (m.massive_limestone, 170.0),
+            (m.mudstone, 90.0),
+            (m.green_shale, 130.0),
+            (m.basal_sandstone, 60.0),
+        ]
+    })
 }
-
-/// Flat-lying strata, top down, with thicknesses (m).
-pub const STRATA: [(Rock, f64); 8] = [
-    (Rock::CapLimestone, 110.0),
-    (Rock::CrossSandstone, 100.0),
-    (Rock::RedShale, 90.0),
-    (Rock::Interbeds, 220.0),
-    (Rock::MassiveLimestone, 170.0),
-    (Rock::Mudstone, 90.0),
-    (Rock::GreenShale, 130.0),
-    (Rock::BasalSandstone, 60.0),
-];
 
 /// What kind of ground a patch sits on, derived from the global cell until
 /// per-cell layer stacks exist (docs/rendering-and-lod.md, tier 1).
@@ -366,7 +318,7 @@ impl Geology {
 
     /// Rock at map position (x, y) and `depth` below the original top of the
     /// strata (rock frame).
-    pub fn rock(&self, x: f64, y: f64, depth: f64) -> Rock {
+    pub fn rock(&self, x: f64, y: f64, depth: f64) -> MaterialId {
         match self.setting {
             Setting::Platform => self.platform(x, y, depth),
             Setting::Orogen => self.orogen(x, y, depth),
@@ -380,79 +332,85 @@ impl Geology {
 
     /// Basalt flows (with thin weathered tops) over the platform column,
     /// which holds a salt bed a few hundred metres down.
-    fn rift(&self, x: f64, y: f64, depth: f64) -> Rock {
+    fn rift(&self, x: f64, y: f64, depth: f64) -> MaterialId {
+        let m = core_materials();
         let n = &self.noise;
         let lava = 60.0 + 40.0 * n.sample([x / 3000.0, y / 3000.0, 5.5]);
         if depth < lava {
-            return if depth.rem_euclid(30.0) < 4.0 { Rock::Mudstone } else { Rock::TiltedBasalt };
+            return if depth.rem_euclid(30.0) < 4.0 { m.mudstone } else { m.tilted_basalt };
         }
         let d = depth - lava;
         let salt = d - 300.0 + 20.0 * n.sample([x / 4000.0, y / 4000.0, 6.1]);
         if (0.0..60.0).contains(&salt) {
-            return Rock::Evaporite;
+            return m.evaporite;
         }
         self.platform(x, y, d)
     }
 
     /// Basin fill (alluvium, with evaporite lenses from old playas) over
     /// the platform column.
-    fn basin_range(&self, x: f64, y: f64, depth: f64) -> Rock {
+    fn basin_range(&self, x: f64, y: f64, depth: f64) -> MaterialId {
+        let m = core_materials();
         let n = &self.noise;
         let fill = 120.0 + 80.0 * n.sample([x / 5000.0, y / 5000.0, 7.7]);
         if depth < fill {
-            return if n.sample([x / 1500.0, y / 1500.0, depth / 40.0 + 8.8]) > 0.45 { Rock::Evaporite } else { Rock::Alluvium };
+            return if n.sample([x / 1500.0, y / 1500.0, depth / 40.0 + 8.8]) > 0.45 { m.evaporite } else { m.alluvium };
         }
         self.platform(x, y, depth - fill)
     }
 
     /// The platform strata, folded with a few km wavelength.
-    fn fold_thrust(&self, x: f64, y: f64, depth: f64) -> Rock {
+    fn fold_thrust(&self, x: f64, y: f64, depth: f64) -> MaterialId {
         let fold = 250.0 * (x / 2200.0 + 0.4 * (y / 6000.0)).sin_d() + 60.0 * self.noise.sample([x / 1800.0, y / 1800.0, 2.2]);
         self.platform(x, y, depth + fold)
     }
 
     /// Steep bands of sheared rock, striking across the patch.
-    fn transform(&self, x: f64, y: f64, depth: f64) -> Rock {
+    fn transform(&self, x: f64, y: f64, depth: f64) -> MaterialId {
+        let m = core_materials();
         let band = (0.8 * x + 0.6 * y) / 90.0 + depth / 400.0 + 0.8 * self.noise.sample([x / 2500.0, y / 2500.0, 3.9]);
         match band.floor().rem_euclid(4.0) as i64 {
-            0 => Rock::TiltedSandstone,
-            1 => Rock::RedShale,
-            2 => Rock::Schist,
-            _ => Rock::Interbeds,
+            0 => m.tilted_sandstone,
+            1 => m.red_shale,
+            2 => m.schist,
+            _ => m.interbeds,
         }
     }
 
     /// Folded bands of schist and quartzite-like sandstone, the folds'
     /// axes running across the patch, with large granite plutons.
-    fn orogen(&self, x: f64, y: f64, depth: f64) -> Rock {
+    fn orogen(&self, x: f64, y: f64, depth: f64) -> MaterialId {
+        let m = core_materials();
         let n = &self.noise;
         if n.sample([x / 4000.0, y / 4000.0, depth / 2000.0 + 3.1]) > 0.25 {
-            return Rock::Granite;
+            return m.granite;
         }
         // Folds: bands bent up and down along x with a few km wavelength.
         let fold = depth + 400.0 * (x / 2800.0 + 0.6 * (y / 5200.0)).sin_d() + 120.0 * n.sample([x / 1500.0, y / 1500.0, 9.0]);
         match (fold / 80.0).floor() as i64 % 3 {
-            0 => Rock::TiltedSandstone,
-            _ => Rock::Schist,
+            0 => m.tilted_sandstone,
+            _ => m.schist,
         }
     }
 
     /// Stacked basalt flows, each a few tens of metres, with thin weathered
     /// tops between them; granite below 900 m.
-    fn volcanic(&self, x: f64, y: f64, depth: f64) -> Rock {
+    fn volcanic(&self, x: f64, y: f64, depth: f64) -> MaterialId {
+        let m = core_materials();
         if depth > 900.0 + 100.0 * self.noise.sample([x / 3000.0, y / 3000.0, 4.4]) {
-            return Rock::Granite;
+            return m.granite;
         }
         let flow = depth + 15.0 * self.noise.sample([x / 2000.0, y / 2000.0, 6.6]);
-        if flow.rem_euclid(45.0) < 6.0 { Rock::Mudstone } else { Rock::TiltedBasalt }
+        if flow.rem_euclid(45.0) < 6.0 { m.mudstone } else { m.tilted_basalt }
     }
 
     /// The canyon test plateau's column.
-    fn platform(&self, x: f64, y: f64, depth: f64) -> Rock {
+    fn platform(&self, x: f64, y: f64, depth: f64) -> MaterialId {
+        let m = core_materials();
         // A slight regional dip: older layers come up downstream.
         let depth = depth + 0.003 * (x - 0.5 * self.l);
         let mut top = 0.0;
-        for &(r, t) in &STRATA {
+        for &(r, t) in canyon_strata() {
             if depth < top + t {
                 return r;
             }
@@ -467,14 +425,14 @@ impl Geology {
             let (s, c) = (15.0f64.to_radians()).sin_cos_d();
             // Dipping across the river's course, so cross-sections show the tilt.
             let along = below * c + y * s;
-            return if (along / 70.0).floor() as i64 % 5 == 2 { Rock::TiltedBasalt } else { Rock::TiltedSandstone };
+            return if (along / 70.0).floor() as i64 % 5 == 2 { m.tilted_basalt } else { m.tilted_sandstone };
         }
         // Basement: schist, cut by granite bodies and dikes.
         let n = &self.noise;
         if n.sample([x / 2500.0, y / 2500.0, depth / 1200.0]) > 0.32 || n.sample([x / 6000.0, y / 6000.0, 7.3]).abs() < 0.025 {
-            Rock::Granite
+            m.granite
         } else {
-            Rock::Schist
+            m.schist
         }
     }
 }

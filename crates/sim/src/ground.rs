@@ -9,7 +9,7 @@
 
 use crate::dmath::DetMath;
 use crate::noise::smoothstep;
-use crate::patch::{Composition, Grain, Rock, Setting};
+use crate::patch::{Composition, Grain, MaterialId, Setting, core_materials};
 use crate::tectonics::Boundary;
 use crate::world::World;
 
@@ -62,17 +62,18 @@ pub fn slope(world: &World, c: usize) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Bedrock at `c`: the `rocks.toml` entries by setting, with weights.
-pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(Rock, f64)> {
+/// Bedrock at `c`: the `materials.toml` entries by setting, with weights.
+pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(MaterialId, f64)> {
+    let m = core_materials();
     let t = &world.crust;
     match setting {
-        Setting::Volcanic => vec![(Rock::TiltedBasalt, 1.0)],
+        Setting::Volcanic => vec![(m.tilted_basalt, 1.0)],
         Setting::Orogen => {
             // Sutures carry slivers of ocean floor (ophiolite).
             let suture = t.boundary[c] == Boundary::Collision
                 || world.space.adjacent(c).any(|j| t.boundary[j] == Boundary::Collision);
             let mafic = if suture { 0.3 } else { 0.0 };
-            vec![(Rock::Schist, 0.6), (Rock::Granite, 0.4), (Rock::TiltedBasalt, mafic)]
+            vec![(m.schist, 0.6), (m.granite, 0.4), (m.tilted_basalt, mafic)]
         }
         Setting::Platform => {
             // Stripped deep → the basement shows; filled → young mud and
@@ -85,27 +86,27 @@ pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(R
             let warm = smoothstep(16.0, 24.0, world.climate.temperature_c[c]) * (1.0 - smoothstep(100.0, 600.0, above));
             let strata = (1.0 - stripped) * (1.0 - filled);
             vec![
-                (Rock::CapLimestone, strata * (0.25 + 0.5 * warm)),
-                (Rock::MassiveLimestone, strata * 0.6 * warm),
-                (Rock::CrossSandstone, strata * 0.3),
-                (Rock::RedShale, strata * 0.25),
-                (Rock::Interbeds, strata * 0.2),
-                (Rock::Mudstone, filled * 0.6),
-                (Rock::BasalSandstone, filled * 0.4),
-                (Rock::Schist, stripped * 0.5),
-                (Rock::Granite, stripped * 0.5),
+                (m.cap_limestone, strata * (0.25 + 0.5 * warm)),
+                (m.massive_limestone, strata * 0.6 * warm),
+                (m.cross_sandstone, strata * 0.3),
+                (m.red_shale, strata * 0.25),
+                (m.interbeds, strata * 0.2),
+                (m.mudstone, filled * 0.6),
+                (m.basal_sandstone, filled * 0.4),
+                (m.schist, stripped * 0.5),
+                (m.granite, stripped * 0.5),
             ]
         }
         // Faulted ground (docs/deprecated/tectonic-landforms.md B2). `setting_at`
         // doesn't return these yet; the focus patch picks them by regime.
-        Setting::Rift => vec![(Rock::TiltedBasalt, 0.5), (Rock::CapLimestone, 0.2), (Rock::RedShale, 0.15), (Rock::Evaporite, 0.05), (Rock::Granite, 0.1)],
-        Setting::BasinRange => vec![(Rock::Alluvium, 0.55), (Rock::Evaporite, 0.1), (Rock::CapLimestone, 0.15), (Rock::MassiveLimestone, 0.1), (Rock::Granite, 0.1)],
-        Setting::FoldThrust => vec![(Rock::CapLimestone, 0.2), (Rock::CrossSandstone, 0.2), (Rock::RedShale, 0.2), (Rock::MassiveLimestone, 0.15), (Rock::Schist, 0.25)],
-        Setting::Transform => vec![(Rock::TiltedSandstone, 0.3), (Rock::RedShale, 0.25), (Rock::Schist, 0.3), (Rock::Interbeds, 0.15)],
+        Setting::Rift => vec![(m.tilted_basalt, 0.5), (m.cap_limestone, 0.2), (m.red_shale, 0.15), (m.evaporite, 0.05), (m.granite, 0.1)],
+        Setting::BasinRange => vec![(m.alluvium, 0.55), (m.evaporite, 0.1), (m.cap_limestone, 0.15), (m.massive_limestone, 0.1), (m.granite, 0.1)],
+        Setting::FoldThrust => vec![(m.cap_limestone, 0.2), (m.cross_sandstone, 0.2), (m.red_shale, 0.2), (m.massive_limestone, 0.15), (m.schist, 0.25)],
+        Setting::Transform => vec![(m.tilted_sandstone, 0.3), (m.red_shale, 0.25), (m.schist, 0.3), (m.interbeds, 0.15)],
     }
 }
 
-/// Bedrock at `c`: a weighted mix of `rocks.toml` entries by setting.
+/// Bedrock at `c`: a weighted mix of `materials.toml` entries by setting.
 pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition, Grain, f64) {
     let parts = bedrock_parts(world, c, setting);
     let comp = Composition::mix(&parts.iter().map(|&(r, w)| (Composition::of_rock(r), w)).collect::<Vec<_>>());
@@ -114,7 +115,7 @@ pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition
     // Diffusivity (how fast its hills round off), relative to granite.
     let d = parts.iter().map(|&(r, w)| w * r.props().d).sum::<f64>() / total;
     let g = if grain > 0.75 { Grain::Scree } else if grain > 0.45 { Grain::Grit } else if grain > 0.2 { Grain::Sand } else { Grain::Clay };
-    (comp, g, d / Rock::Granite.props().d)
+    (comp, g, d / core_materials().granite.props().d)
 }
 
 /// What the parent rock at cell `c` gives its soil to feed life, relative
@@ -265,8 +266,8 @@ pub fn ground_words(g: &CellGround) -> [[f32; 4]; 4] {
     ]
 }
 
-/// A rock's plain name, as a geologist would say it in passing (`data/rocks.toml`).
-fn rock_name(r: Rock) -> &'static str {
+/// A rock's plain name, as a geologist would say it in passing (`data/materials.toml`).
+fn rock_name(r: MaterialId) -> &'static str {
     r.label()
 }
 

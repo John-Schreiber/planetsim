@@ -2,10 +2,8 @@
 # Materials: every rock, sediment and surface the ground can be made of
 # (docs/band0-spec.md §3.2 and §5; docs/data-schemas.md, "materials.toml").
 #
-# DRAFT (2026-12-11, branch data-schemas): not read yet. This table
-# replaces the Rust `Rock` enum (`sim::patch::geology`) and band0-spec's
-# planned `surface.toml`: one table, one handle space, so the bake's
-# texture array and `RockLayer::material` index the same ids.
+# One table, one handle space: the bake's texture array, `RockLayer::material`
+# and `sim_detail::tables::MaterialId` index the same interned ids.
 #
 # The 14 legacy rock rows from rocks.toml live at the bottom of this file
 # (moved here in Layer 1 step 1b: one source of truth, no separate rocks.toml).
@@ -35,7 +33,9 @@
 #               their albedo when wet; TUNE).
 #   sound       footstep cue set (audio, later).
 #   Rock and sediment columns, as in rocks.toml today: k, sc, retreat, d,
-#   weathering, yield, grain, solubility, comp. New for band 0:
+#   weathering, yield, grain, solubility, permeability (0–1 drainage
+#   permeability: 0 impermeable like granite/shale/till, 1 free-draining
+#   like outwash gravel/talus), comp. New for band 0:
 #   joint_m     joint spacing, m (scaled by bed thickness at view time).
 #   glass       glass share, 0–1 (fresh lava rind; sheen while young).
 #   vesicles    gas-bubble share, 0–1.
@@ -63,6 +63,7 @@ weathering = 3.0          # TUNE
 yield = 0.9
 grain = "grit"
 solubility = 0.0
+permeability = 0.65
 joint_m = 0.35
 glass = 0.8
 vesicles = 0.3
@@ -86,6 +87,7 @@ weathering = 4.0          # TUNE
 yield = 1.0
 grain = "sand"
 solubility = 0.0
+permeability = 0.75
 glass = 0.6
 vesicles = 0.5
 wet_dark = 0.4
@@ -107,6 +109,7 @@ weathering = 1.0
 yield = 1.0
 grain = "grit"
 solubility = 0.02
+permeability = 0.08
 wet_dark = 0.35
 sound = "gravel"
 comp = { quartz = 0.35, feldspar = 0.3, clay = 0.2, mafic = 0.15, fe = 0.5, ox = 0.3, p = 0.3 }
@@ -126,6 +129,7 @@ weathering = 0.9
 yield = 1.0
 grain = "grit"
 solubility = 0.0
+permeability = 0.95
 wet_dark = 0.35
 sound = "gravel"
 comp = { quartz = 0.5, feldspar = 0.3, clay = 0.05, mafic = 0.15, fe = 0.5, ox = 0.4, p = 0.2 }
@@ -146,6 +150,7 @@ weathering = 0.5
 yield = 0.3
 grain = "sand"
 solubility = 0.9
+permeability = 0.85
 wet_dark = 0.3
 sound = "sand"
 comp = { carbonate = 0.95, quartz = 0.05, fe = 0.05, ox = 0.5, corg = 0.05, p = 0.2 }
@@ -165,6 +170,7 @@ weathering = 0.4
 yield = 0.5
 grain = "grit"
 solubility = 0.05
+permeability = 0.45
 wet_dark = 0.2
 sound = "crust"
 comp = { quartz = 0.95, clay = 0.05, fe = 0.1, ox = 0.6, p = 0.05 }
@@ -184,6 +190,7 @@ weathering = 0.7
 yield = 0.3
 grain = "scree"
 solubility = 0.85
+permeability = 0.65
 wet_dark = 0.2
 sound = "crust"
 comp = { carbonate = 0.9, clay = 0.05, quartz = 0.05, fe = 0.3, ox = 0.7, p = 0.1 }
@@ -204,6 +211,7 @@ weathering = 0.2
 yield = 0.05
 grain = "clay"
 solubility = 0.0
+permeability = 0.15
 wet_dark = 0.5
 sound = "squelch"
 comp = { clay = 0.6, quartz = 0.4, fe = 0.3, ox = 0.1, corg = 1.0, p = 0.3 }
@@ -352,6 +360,7 @@ weathering = 0.8          # TUNE
 yield = 1.0
 grain = "scree"
 solubility = 0.0
+permeability = 0.95
 wet_dark = 0.3
 sound = "scree"
 
@@ -393,6 +402,7 @@ weathering = 1.5          # TUNE
 yield = 0.9
 grain = "grit"
 solubility = 0.0
+permeability = 0.15
 joint_m = 1.0
 glass = 0.3
 vesicles = 0.1
@@ -417,6 +427,7 @@ weathering = 1.0          # TUNE
 yield = 1.0
 grain = "grit"
 solubility = 0.0
+permeability = 0.50
 wet_dark = 0.35
 sound = "scree"
 # ANCHOR_END: marks_materials
@@ -438,6 +449,7 @@ yield = 0.3
 grain = "scree"
 roughness = 0.65
 solubility = 0.82
+permeability = 0.70
 joint_m = 2.0
 wet_dark = 0.25
 sound = "rock"
@@ -457,6 +469,7 @@ yield = 1.0
 grain = "sand"
 roughness = 0.8
 solubility = 0.0
+permeability = 0.75
 joint_m = 1.5
 wet_dark = 0.3
 sound = "rock"
@@ -476,6 +489,7 @@ yield = 1.0
 grain = "clay"
 roughness = 0.85
 solubility = 0.0
+permeability = 0.04
 joint_m = 0.4
 wet_dark = 0.35
 sound = "gravel"
@@ -495,6 +509,7 @@ yield = 1.0
 grain = "grit"
 roughness = 0.8
 solubility = 0.0
+permeability = 0.15
 joint_m = 0.8
 wet_dark = 0.35
 sound = "rock"
@@ -514,6 +529,7 @@ yield = 0.3
 grain = "scree"
 roughness = 0.6
 solubility = 0.75
+permeability = 0.60
 joint_m = 2.5
 wet_dark = 0.25
 sound = "rock"
@@ -533,6 +549,7 @@ yield = 1.0
 grain = "clay"
 roughness = 0.85
 solubility = 0.1
+permeability = 0.05
 joint_m = 0.5
 wet_dark = 0.4
 sound = "gravel"
@@ -552,6 +569,7 @@ yield = 1.0
 grain = "clay"
 roughness = 0.85
 solubility = 0.0
+permeability = 0.03
 joint_m = 0.3
 wet_dark = 0.35
 sound = "gravel"
@@ -571,6 +589,7 @@ yield = 1.0
 grain = "sand"
 roughness = 0.8
 solubility = 0.0
+permeability = 0.55
 joint_m = 1.5
 wet_dark = 0.3
 sound = "rock"
@@ -590,6 +609,7 @@ yield = 1.0
 grain = "sand"
 roughness = 0.8
 solubility = 0.0
+permeability = 0.45
 joint_m = 1.2
 wet_dark = 0.3
 sound = "rock"
@@ -609,6 +629,7 @@ yield = 0.9
 grain = "grit"
 roughness = 0.7
 solubility = 0.0
+permeability = 0.35
 joint_m = 0.8
 wet_dark = 0.3
 sound = "rock"
@@ -628,6 +649,7 @@ yield = 0.9
 grain = "scree"
 roughness = 0.55
 solubility = 0.0
+permeability = 0.06
 joint_m = 1.2
 wet_dark = 0.25
 sound = "rock"
@@ -647,6 +669,7 @@ yield = 1.0
 grain = "grit"
 roughness = 0.65
 solubility = 0.0
+permeability = 0.05
 joint_m = 2.0
 wet_dark = 0.25
 sound = "rock"
@@ -666,6 +689,7 @@ yield = 1.0
 grain = "grit"
 roughness = 0.85
 solubility = 0.05
+permeability = 0.65
 wet_dark = 0.35
 sound = "gravel"
 comp = { quartz = 0.45, feldspar = 0.2, clay = 0.25, carbonate = 0.05, mafic = 0.05, fe = 0.6, ox = 0.7, corg = 0.05, p = 0.3 }
@@ -684,6 +708,7 @@ yield = 0.1
 grain = "clay"
 roughness = 0.6
 solubility = 1.0
+permeability = 0.04
 wet_dark = 0.3
 sound = "crust"
 comp = { evaporite = 0.85, clay = 0.1, carbonate = 0.05, fe = 0.1, ox = 0.5, p = 0.05 }

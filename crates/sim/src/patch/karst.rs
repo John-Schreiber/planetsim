@@ -26,7 +26,7 @@
 //! Solubility comes from rocks.toml (`Props::solubility`).
 
 use super::faults::{FaultSet, current_cell};
-use super::geology::Rock;
+use super::MaterialId;
 use super::grid::Grid;
 use crate::landforms::{KarstCell, KarstStyle, Lithology, karst_at, solubility};
 use crate::dmath::DetMath;
@@ -59,8 +59,8 @@ pub const SINK_MAX_RATE: f64 = 2.0e-3;
 /// Most springs a patch has.
 const MAX_SPRINGS: usize = 4;
 
-/// Solubility of a patch rock (rocks.toml).
-pub fn rock_solubility(r: Rock) -> f64 {
+/// Solubility of a patch rock (materials.toml).
+pub fn rock_solubility(r: MaterialId) -> f64 {
     solubility(r)
 }
 
@@ -291,7 +291,7 @@ impl PatchKarst {
     /// local runoff (m/yr), `q` the discharge (m³/yr; at an active sink,
     /// what it swallows). Lowers `h`.
     #[allow(clippy::too_many_arguments)]
-    pub fn dissolve(&mut self, g: &Grid, h: &mut [f64], is_base: &[bool], runoff: &[f64], top: &[Rock], q: &[f64], dt: f64) {
+    pub fn dissolve(&mut self, g: &Grid, h: &mut [f64], is_base: &[bool], runoff: &[f64], top: &[MaterialId], q: &[f64], dt: f64) {
         for (s, &r) in self.sol.iter_mut().zip(top) {
             *s = rock_solubility(r);
         }

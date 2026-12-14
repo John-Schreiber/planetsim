@@ -38,7 +38,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use sim::dmath::DetMath;
 use sim::noise::smoothstep;
-use sim::patch::{Patch, PatchParams, Rock};
+use sim::patch::{MaterialId, Patch, PatchParams};
 
 // --------------------------------------------------------------- render ---
 
@@ -51,7 +51,7 @@ fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
 }
 
 /// Rock colour with fine bedding.
-fn rock_colour(r: Rock, depth: f64) -> [f64; 3] {
+fn rock_colour(r: MaterialId, depth: f64) -> [f64; 3] {
     let bed = 0.93 + 0.07 * (depth / 6.0).sin_d() + 0.04 * (depth / 2.3).sin_d();
     scale(r.props().col, bed)
 }

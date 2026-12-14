@@ -25,7 +25,7 @@ pub use microclimate::{MU_CLIMATOLOGY_OUTPUTS, MU_OUTPUTS, MicroclimateTable};
 pub use pace::{EaseRow, EraRow, PaceTable};
 pub use roles::{BudgetRow, FigurePart, FigureRow, RoleRow, RolesTable};
 
-/// Process-wide loaded [`MaterialsTable`], used by [`crate::geology::Rock::props`].
+/// Process-wide loaded [`MaterialsTable`], used by [`MaterialId::props`].
 pub fn materials() -> &'static MaterialsTable {
     static TABLE: OnceLock<MaterialsTable> = OnceLock::new();
     TABLE.get_or_init(|| MaterialsTable::load().unwrap_or_else(|e| panic!("materials.toml: {e}")))

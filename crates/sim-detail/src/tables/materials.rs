@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use sim_core::data::{DataError, DataFile, Id, Roots, data_layers_in};
 
-use crate::geology::{Composition, Grain, Rock};
+use crate::geology::{Composition, Grain, Props};
 
 use super::{ValidationIssue, check_format};
 
@@ -118,10 +118,90 @@ pub fn materials_file() -> DataFile {
     sim_core::data_file!("../sim/data", "materials.toml")
 }
 
+/// Core rock and sediment material ids that Rust code references by name.
+pub const REQUIRED_CORE_MATERIALS: [&str; 14] = [
+    "core:cap_limestone",
+    "core:cross_sandstone",
+    "core:red_shale",
+    "core:interbeds",
+    "core:massive_limestone",
+    "core:mudstone",
+    "core:green_shale",
+    "core:basal_sandstone",
+    "core:tilted_sandstone",
+    "core:tilted_basalt",
+    "core:schist",
+    "core:granite",
+    "core:alluvium",
+    "core:evaporite",
+];
+
 /// Interned material handle (index into [`MaterialsTable::rows`], sorted by
 /// qualified `ns:id`, so the same mod set always gives the same handles).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MaterialId(pub u16);
+
+impl MaterialId {
+    /// Look up a material handle by qualified id (`ns:id`), panicking if missing.
+    pub fn of(qualified: &str) -> Self {
+        super::materials()
+            .id_of(qualified)
+            .unwrap_or_else(|| panic!("materials.toml has no {qualified}"))
+    }
+
+    /// Look up a material handle by qualified id (`ns:id`).
+    pub fn try_of(qualified: &str) -> Option<Self> {
+        super::materials().id_of(qualified)
+    }
+
+    /// Qualified material id (`ns:id`) in [`MaterialsTable`].
+    pub fn name(self) -> &'static str {
+        &super::materials().get(self).id
+    }
+
+    /// Plain geological name, from `data/materials.toml`.
+    pub fn label(self) -> &'static str {
+        &self.props().label
+    }
+
+    /// Erosion, weathering, drainage and visual properties for this material,
+    /// derived once from `data/materials.toml`.
+    pub fn props(self) -> &'static Props {
+        static TABLE: std::sync::OnceLock<Vec<Props>> = std::sync::OnceLock::new();
+        let t = TABLE.get_or_init(|| {
+            let mats = super::materials();
+            mats.rows
+                .iter()
+                .map(|m| {
+                    let comp = m.comp.unwrap_or_default();
+                    let col = if m.comp.is_some() {
+                        comp.colour()
+                    } else {
+                        let v = m.albedo.unwrap_or(0.5) * 255.0;
+                        [v, v, v]
+                    };
+                    Props {
+                        label: m.label.clone(),
+                        k: m.k.unwrap_or(1.0),
+                        sc: m.sc.unwrap_or(1.0),
+                        retreat: m.retreat.unwrap_or(0.0),
+                        d: m.d.unwrap_or(0.0),
+                        col,
+                        weathering: m.weathering.unwrap_or(1.0),
+                        yield_: m.yield_.unwrap_or(1.0),
+                        grain: m.grain.unwrap_or(Grain::Grit),
+                        roughness: m.roughness.max(0.5),
+                        solubility: m.solubility.unwrap_or(0.0).clamp(0.0, 1.0),
+                        permeability: m.permeability.unwrap_or(0.0).clamp(0.0, 1.0),
+                        joint_m: m.joint_m.unwrap_or(1.0),
+                        comp,
+                    }
+                })
+                .collect()
+        });
+        &t[self.0 as usize]
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -164,6 +244,7 @@ pub struct MaterialRow {
     pub yield_: Option<f64>,
     pub grain: Option<Grain>,
     pub solubility: Option<f64>,
+    pub permeability: Option<f64>,
     pub joint_m: Option<f64>,
     pub glass: Option<f64>,
     pub vesicles: Option<f64>,
@@ -258,6 +339,7 @@ impl MaterialsTable {
                             || m.yield_.is_none_or(|v| v <= 0.0)
                             || m.grain.is_none()
                             || m.solubility.is_none_or(|v| !(0.0..=1.0).contains(&v))
+                            || m.permeability.is_none_or(|v| !(0.0..=1.0).contains(&v))
                         {
                             return Err(DataError::new(
                                 file.name,
@@ -293,9 +375,8 @@ impl MaterialsTable {
         // BTreeMap iterates in sorted ns:id order -> deterministic interned handles.
         let rows: Vec<MaterialRow> = by_id.into_values().collect();
         let index: BTreeMap<String, MaterialId> = rows.iter().enumerate().map(|(i, r)| (r.id.clone(), MaterialId(i as u16))).collect();
-        // Verify every legacy Rock enum variant exists in materials.toml.
-        for rock in Rock::ALL {
-            let id = rock.material_id();
+        // Verify every required core rock material exists in materials.toml.
+        for id in REQUIRED_CORE_MATERIALS {
             if !index.contains_key(id) {
                 return Err(DataError::new(
                     file.name,

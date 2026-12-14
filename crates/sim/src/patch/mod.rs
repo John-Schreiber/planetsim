@@ -26,6 +26,7 @@ pub mod karst;
 pub mod landscape;
 pub mod shear;
 
-pub use geology::{Composition, Geology, Grain, Props, Rock, STRATA, Setting};
+pub use geology::{Composition, CoreMaterials, Geology, Grain, Props, Setting, canyon_strata, core_materials};
+pub use sim_detail::tables::MaterialId;
 pub use grid::{Flow, Grid};
 pub use landscape::{DryStats, Patch, PatchParams, PatchTimings, REGOLITH_ID, RegMix, SALT_ID, SedStats, Surface, upsample_bilinear};
