@@ -286,6 +286,23 @@ impl Transfer {
         self.node_leaf[n] as usize
     }
 
+    /// Area-weighted mean of `leaf` over grid node `n` (single-node `restrict`).
+    pub fn restrict_node(&self, n: usize, leaf: &[f64]) -> f64 {
+        if self.identity {
+            return leaf[n];
+        }
+        match self.node[n] {
+            NodeLink::In(i) => leaf[i as usize],
+            NodeLink::Holds { first, end } => {
+                let mut num = 0.0;
+                for i in first as usize..end as usize {
+                    num += leaf[i] * self.leaf_area[i];
+                }
+                num / self.node_area[n]
+            }
+        }
+    }
+
     /// Leaves to grid: each node's area-weighted mean of the leaves inside
     /// it, or the value of the leaf it lies in. Conserves Σ value·area.
     pub fn restrict(&self, leaf: &[f64]) -> Vec<f64> {

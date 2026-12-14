@@ -1,0 +1,705 @@
+//! Dynamic rock columns, rock mass budget, sub-grid depth exposure, and
+//! rest-frame narrow bodies (0e Step E2; `docs/port-plan-0d0e.md` §4.1).
+//!
+//! Rock layers live on crust particles (`Tectonics::particles.columns()`) so
+//! they ride with plates; loose cover (`core:regolith` + `core:regolith_mix_*`)
+//! lives on leaves. The basement below the stored layers is implicit
+//! (`thickness_m - sum(layers)`).
+
+use serde::{Deserialize, Serialize};
+use sim_detail::geology::{Composition, core_materials};
+use sim_detail::tables::MaterialId;
+use sim_space::columns::{Columns, RockLayer};
+use sim_space::particles::State;
+
+use crate::dmath::DetMath;
+use crate::geom::{V3, cross, dot, normalize, scale};
+use crate::noise::Noise;
+use crate::tectonics::Boundary;
+use crate::world::World;
+
+/// Accounting of stored rock-column and loose-cover (regolith) volume (m³)
+/// across every source and sink (§4.1):
+///
+/// ```text
+/// current_column_m3 + current_regolith_m3 == expected_total_m3()
+/// ```
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RockMassBudget {
+    /// Stored particle-column volume at initialisation, m³.
+    pub initial_column_m3: f64,
+    /// Loose regolith volume at initialisation, m³.
+    pub initial_regolith_m3: f64,
+    /// Bedrock weathered into regolith from the implicit basement, m³.
+    pub basement_weathered_m3: f64,
+    /// Bedrock stripped from the implicit basement by erosion (reported; does
+    /// not remove stored column volume), m³.
+    pub basement_stripped_m3: f64,
+    /// Rock stripped from stored particle columns by erosion, m³.
+    pub column_stripped_m3: f64,
+    /// Loose regolith removed by erosion, m³.
+    pub regolith_eroded_m3: f64,
+    /// Sediment deposited onto leaves (fluvial, alluvial, marine, hillslope), m³.
+    pub deposited_m3: f64,
+    /// Sediment carried to the deep ocean (diagnostic sink outside surface), m³.
+    pub deep_ocean_m3: f64,
+    /// Loose regolith lithified into stored particle rock layers (internal transfer), m³.
+    pub lithified_m3: f64,
+    /// Dust lifted from leaves by wind, m³.
+    pub dust_lifted_m3: f64,
+    /// Dust dropped onto leaves by wind, m³.
+    pub dust_deposited_m3: f64,
+    /// Rock and regolith excavated by impact craters, m³.
+    pub impact_excavated_m3: f64,
+    /// Impact melt and breccia added by craters (columns + regolith), m³.
+    pub impact_added_m3: f64,
+    /// Volcanic rock layers added by plumes and arcs, m³.
+    pub volcanism_m3: f64,
+    /// Loser column volume stacked onto winner particles in continental collisions (internal transfer), m³.
+    pub collision_stacked_m3: f64,
+    /// Column volume lost to subduction erosion at trenches, m³.
+    pub subduction_erosion_m3: f64,
+    /// Column volume removed when particles subduct or die, m³.
+    pub removed_slab_m3: f64,
+    /// Glacial till deposited (0 until G2), m³.
+    pub till_m3: f64,
+    /// Glacial outwash deposited (0 until G2), m³.
+    pub outwash_m3: f64,
+    /// Ice-rafted / calved rock lost to sea (0 until G2), m³.
+    pub calving_m3: f64,
+    /// Accounting delta from tree refinement remaps and f32 column rounding, m³.
+    pub remap_delta_m3: f64,
+}
+
+impl RockMassBudget {
+    /// Expected `current_column_m3 + current_regolith_m3` from all sources and sinks.
+    /// (`dust_lifted_m3`, `dust_deposited_m3`, `deep_ocean_m3`, `lithified_m3`,
+    /// `collision_stacked_m3`, and `basement_stripped_m3` are diagnostic fluxes
+    /// already included in surface/internal transfers above.)
+    pub fn expected_total_m3(&self) -> f64 {
+        self.initial_column_m3
+            + self.initial_regolith_m3
+            + self.basement_weathered_m3
+            + self.deposited_m3
+            + self.impact_added_m3
+            + self.volcanism_m3
+            + self.till_m3
+            + self.outwash_m3
+            + self.remap_delta_m3
+            - self.column_stripped_m3
+            - self.regolith_eroded_m3
+            - self.impact_excavated_m3
+            - self.subduction_erosion_m3
+            - self.removed_slab_m3
+            - self.calving_m3
+    }
+
+    /// Signed residual `actual - expected`, m³.
+    pub fn residual_m3(&self, actual_total_m3: f64) -> f64 {
+        actual_total_m3 - self.expected_total_m3()
+    }
+
+    /// Reference volume scale for relative residual checks, m³.
+    pub fn scale_m3(&self) -> f64 {
+        (self.initial_column_m3
+            + self.initial_regolith_m3
+            + self.volcanism_m3
+            + self.deposited_m3
+            + self.column_stripped_m3
+            + self.removed_slab_m3)
+            .max(1.0)
+    }
+}
+
+/// Exposed bedrock at one leaf, sampled at the leaf's sub-grid depth below the
+/// particles' mean surface (0e §4.1; L1 #36, #38, #40).
+#[derive(Clone, Copy, Debug)]
+pub struct ExposedRock {
+    pub material: MaterialId,
+    /// Deposition or intrusion age of the exposed layer, Myr.
+    pub layer_age_myr: f64,
+    /// Age since formation/exposure (`world_time_myr - layer_age_myr`, L1 #36), Myr.
+    pub exposure_age_myr: f64,
+    /// Depth of the leaf surface below the crust node's mean surface, m.
+    pub depth_below_mean_m: f64,
+    /// True if the exposed rock is the implicit basement (or an intruded pluton).
+    pub is_basement: bool,
+    pub bedding_dip_rad: f64,
+    pub bedding_strike_rad: f64,
+    pub joint_strike_rad: f64,
+}
+
+/// Push a rock layer onto particle `k`, coalescing with the top layer when the
+/// material matches and ages are within 5 Myr so continuous deposition or
+/// volcanism does not saturate the 24-slot column cap.
+pub fn push_rock_layer(cols: &mut Columns<RockLayer>, k: usize, layer: RockLayer) {
+    if layer.thickness <= 1e-6 || !layer.thickness.is_finite() {
+        return;
+    }
+    let col = cols.get(k);
+    if let Some(&top) = col.last() {
+        if top.material == layer.material && (top.age - layer.age).abs() <= 5.0 {
+            let merged = RockLayer {
+                material: top.material,
+                thickness: top.thickness + layer.thickness,
+                age: (top.age * top.thickness + layer.age * layer.thickness) / (top.thickness + layer.thickness),
+            };
+            // Replace top in place via erode + push_top (fast, no compaction).
+            cols.erode(k, top.thickness, |_| {});
+            cols.push_top(k, merged);
+            return;
+        }
+    }
+    cols.push_top(k, layer);
+}
+
+/// Strip `depth_m` of bedrock from the top of particle `k`'s column, lowering
+/// `pluton_depth[k]` by the full stripped thickness. Returns the thickness
+/// actually removed from stored layers (m); any remainder came from the
+/// implicit basement.
+pub fn strip_particle_column(cols: &mut Columns<RockLayer>, pluton_depth: &mut [f64], k: usize, depth_m: f64) -> f64 {
+    if depth_m <= 0.0 || !depth_m.is_finite() {
+        return 0.0;
+    }
+    let removed = cols.erode(k, depth_m as f32, |_| {}) as f64;
+    if let Some(pd) = pluton_depth.get_mut(k) {
+        *pd = (*pd - depth_m).max(0.0);
+    }
+    removed
+}
+
+/// Stack scaled copies of `src_layers` (bottom-to-top) onto particle `dst`.
+/// Returns total thickness added (m).
+pub fn stack_layers_onto(cols: &mut Columns<RockLayer>, src_layers: &[RockLayer], dst: usize, scale_factor: f64) -> f64 {
+    if scale_factor <= 0.0 || src_layers.is_empty() {
+        return 0.0;
+    }
+    let mut added = 0.0;
+    for &l in src_layers {
+        let t = (l.thickness as f64 * scale_factor) as f32;
+        if t > 1e-6 {
+            push_rock_layer(cols, dst, RockLayer { material: l.material, thickness: t, age: l.age });
+            added += t as f64;
+        }
+    }
+    added
+}
+
+/// Metamorphose layers buried deeper than `min_depth_m` from the top of
+/// particle `k`'s column during orogeny.
+pub fn metamorphose_deep_layers(cols: &mut Columns<RockLayer>, k: usize, min_depth_m: f32) {
+    let m = core_materials();
+    let src: Vec<RockLayer> = cols.get(k).to_vec();
+    if src.is_empty() {
+        return;
+    }
+    let mut changed = false;
+    let mut out = src.clone();
+    let mut depth = 0.0f32;
+    for idx in (0..out.len()).rev() {
+        let mat = MaterialId(out[idx].material);
+        if depth >= min_depth_m {
+            let next = if mat == m.mudstone || mat == m.red_shale || mat == m.green_shale || mat == m.interbeds {
+                Some(m.schist)
+            } else if mat == m.cross_sandstone || mat == m.basal_sandstone || mat == m.tilted_sandstone {
+                Some(m.quartzite)
+            } else if mat == m.peat {
+                Some(m.coal)
+            } else if mat == m.till {
+                Some(m.tillite)
+            } else {
+                None
+            };
+            if let Some(nm) = next {
+                out[idx].material = nm.0;
+                changed = true;
+            }
+        }
+        depth += out[idx].thickness;
+    }
+    if changed {
+        cols.set_column(k, &out);
+    }
+}
+
+/// Choose the lithified rock material for buried loose sediment by setting (§4.1).
+#[allow(clippy::too_many_arguments)]
+pub fn lithify_material(
+    elev_m: f64,
+    sea_m: f64,
+    temp_c: f64,
+    rain_m_yr: f64,
+    basin: bool,
+    mix: [f64; 4],
+    is_peat: bool,
+    is_till: bool,
+) -> MaterialId {
+    let m = core_materials();
+    if is_peat {
+        return m.coal;
+    }
+    if is_till {
+        return m.tillite;
+    }
+    if mix[3] > 0.25 || (basin && rain_m_yr < 0.35 && elev_m > sea_m) {
+        return m.evaporite;
+    }
+    if elev_m <= sea_m {
+        if elev_m > sea_m - 250.0 && temp_c > 16.0 {
+            return m.massive_limestone;
+        }
+        return m.mudstone;
+    }
+    if mix[1] + mix[2] > mix[0] {
+        m.cross_sandstone
+    } else {
+        m.mudstone
+    }
+}
+
+/// Deterministic rest-frame field in `[0, 1]` for granite pluton stocks (~35 km scale).
+/// Depends only on `(world_seed, rest_pos)`, so it is identical on every tree and view.
+pub fn pluton_field(world_seed: u32, rest: V3) -> f64 {
+    let n = Noise::new(world_seed ^ 0x504c_5554); // "PLUT"
+    // Unit-sphere frequency ~180 => wavelength ~35 km on Earth.
+    let v = n.fbm(scale(rest, 180.0), 3);
+    // fbm(3) sits roughly in [-0.75, 0.75]; map smoothly to [0, 1].
+    (0.5 + 0.7 * v).clamp(0.0, 1.0)
+}
+
+/// Deterministic rest-frame field in `[0, 1]` for narrow quartzite ridges
+/// elongated along `strike_rad` (~15 km across, ~60 km along).
+pub fn quartzite_field(world_seed: u32, rest: V3, strike_rad: f64) -> f64 {
+    let n = Noise::new(world_seed ^ 0x5154_5a52); // "QTZR"
+    // Local tangent basis at `rest`.
+    let up = if rest[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let east = normalize(cross(up, rest));
+    let north = cross(rest, east);
+    let (s, c) = (strike_rad.sin_d(), strike_rad.cos_d());
+    let along = [east[0] * s + north[0] * c, east[1] * s + north[1] * c, east[2] * s + north[2] * c];
+    let across = [east[0] * c - north[0] * s, east[1] * c - north[1] * s, east[2] * c - north[2] * s];
+    let q = [
+        dot(rest, along) * 100.0 + rest[0] * 100.0,
+        dot(rest, across) * 380.0 + rest[1] * 100.0,
+        rest[2] * 220.0,
+    ];
+    let v = n.fbm(q, 2);
+    (0.5 + 0.8 * v).clamp(0.0, 1.0)
+}
+
+/// Sample the rock exposed at `depth_m` below the top of particle `k`'s column,
+/// applying rest-frame narrow bodies (granite plutons and quartzite ridges).
+#[allow(clippy::too_many_arguments)]
+pub fn sample_particle_at_depth(
+    cols: &Columns<RockLayer>,
+    k: usize,
+    depth_m: f64,
+    continental: bool,
+    crust_age_myr: f64,
+    pluton_share: f64,
+    pluton_depth_m: f64,
+    strike_rad: f64,
+    rest: V3,
+    world_seed: u32,
+) -> (MaterialId, f64, bool) {
+    let m = core_materials();
+    let d = depth_m.max(0.0);
+
+    // Intruded granite pluton exposed once erosion or canyon depth reaches its roof.
+    if continental && pluton_share > 0.0 && d >= pluton_depth_m && pluton_field(world_seed, rest) < pluton_share {
+        return (m.granite, crust_age_myr * 0.5, true);
+    }
+
+    let layers = cols.get(k);
+    let mut acc = 0.0f64;
+    for l in layers.iter().rev() {
+        acc += l.thickness as f64;
+        if d < acc {
+            let mat = MaterialId(l.material);
+            if mat == m.schist && quartzite_field(world_seed, rest, strike_rad) < 0.18 {
+                return (m.quartzite, l.age as f64, false);
+            }
+            return (mat, l.age as f64, false);
+        }
+    }
+
+    // Implicit basement below all stored layers.
+    if !continental {
+        let mat = if crust_age_myr < 5.0 { m.fresh_basalt } else { m.tilted_basalt };
+        return (mat, crust_age_myr, true);
+    }
+    let eff_pluton = pluton_share.max(0.25);
+    if pluton_field(world_seed, rest) < eff_pluton {
+        (m.granite, crust_age_myr, true)
+    } else if quartzite_field(world_seed, rest, strike_rad) < 0.18 {
+        (m.quartzite, crust_age_myr, true)
+    } else {
+        (m.schist, crust_age_myr, true)
+    }
+}
+
+impl World {
+    /// Total stored rock-column volume across all live surface particles, m³.
+    pub fn total_column_volume_m3(&self) -> f64 {
+        let r2 = self.params.radius_m * self.params.radius_m;
+        let parts = &self.plates.particles;
+        let cols = parts.columns();
+        let areas = parts.areas();
+        let states = parts.states();
+        let mut sum = 0.0f64;
+        for k in 0..parts.len() {
+            if states[k] == State::Surface {
+                sum += cols.depth(k) as f64 * areas[k] * r2;
+            }
+        }
+        sum
+    }
+
+    /// Total loose regolith volume across all leaves, m³.
+    pub fn total_regolith_volume_m3(&self) -> f64 {
+        let reg = self.regolith();
+        let mut sum = 0.0f64;
+        for (i, &r) in reg.iter().enumerate() {
+            sum += r * self.area_m2[i];
+        }
+        sum
+    }
+
+    /// Initialise `self.rock_budget` from the current columns and regolith.
+    pub(crate) fn init_rock_budget(&mut self) {
+        self.rock_budget = RockMassBudget {
+            initial_column_m3: self.total_column_volume_m3(),
+            initial_regolith_m3: self.total_regolith_volume_m3(),
+            ..Default::default()
+        };
+    }
+
+    /// Dominant surface particle index for crust grid node `node`, if any.
+    pub(crate) fn dominant_particle_of_node(&self, node: usize) -> Option<usize> {
+        self.plates.dominant_particle_of_node(node)
+    }
+
+    /// Sub-grid depth (m) of leaf `leaf` below its crust node's mean surface.
+    /// Zero on uniform trees (where leaf == crust node) and on ridges/rims
+    /// standing above the node mean; positive inside valleys and canyons.
+    pub fn subgrid_depth_m(&self, leaf: usize) -> f64 {
+        let Some(tr) = self.crust_grid.transfer_ref() else {
+            return 0.0;
+        };
+        if tr.is_identity() {
+            return 0.0;
+        }
+        let node = tr.node_of(leaf);
+        let elev = self.elevation();
+        let mean_elev = tr.restrict_node(node, elev);
+        (mean_elev - elev[leaf]).max(0.0)
+    }
+
+    /// Exposed bedrock at leaf `leaf`, reading the underlying particle column
+    /// at `subgrid_depth_m(leaf)` with rest-frame narrow bodies (§4.1; L1 #36, #38, #40).
+    pub fn exposed_rock(&self, leaf: usize) -> ExposedRock {
+        let time_myr = self.time_yr / 1e6;
+        let depth_m = self.subgrid_depth_m(leaf);
+        let node = self.crust_grid.transfer_ref().map_or(leaf, |tr| tr.node_of(leaf));
+        let Some(k) = self.dominant_particle_of_node(node) else {
+            let m = core_materials();
+            let continental = self.crust.continental.get(leaf).copied().unwrap_or(true);
+            let age = self.crust.age_myr.get(leaf).copied().unwrap_or(0.0);
+            let mat = if continental { m.schist } else { m.tilted_basalt };
+            return ExposedRock {
+                material: mat,
+                layer_age_myr: age,
+                exposure_age_myr: (time_myr - age).max(0.0),
+                depth_below_mean_m: depth_m,
+                is_basement: true,
+                bedding_dip_rad: 0.0,
+                bedding_strike_rad: 0.0,
+                joint_strike_rad: 0.0,
+            };
+        };
+
+        let parts = &self.plates.particles;
+        let continental = parts.crust(k) == sim_space::particles::CrustType::Continental;
+        let crust_age = self.plates.particle_age_myr()[k];
+        let dip = self.plates.particle_bedding_dip_rad()[k];
+        let strike = self.plates.particle_bedding_strike_rad()[k];
+        let joint = self.plates.particle_joint_strike_rad()[k];
+        let pluton_share = self.plates.particle_pluton_share()[k];
+        let pluton_depth = self.plates.particle_pluton_depth_m()[k];
+        let plate = parts.plates()[k] as usize;
+        // Rest-frame position of this leaf's sample on the owning plate:
+        // identical across every tree resolution and every view.
+        let rest = if plate < self.plates.plates.len() {
+            self.plates.to_rest(plate, self.space.sample_pos(leaf))
+        } else {
+            parts.rest()[k]
+        };
+
+        let (material, layer_age_myr, is_basement) = sample_particle_at_depth(
+            parts.columns(),
+            k,
+            depth_m,
+            continental,
+            crust_age,
+            pluton_share,
+            pluton_depth,
+            strike,
+            rest,
+            self.seed,
+        );
+        ExposedRock {
+            material,
+            layer_age_myr,
+            exposure_age_myr: (time_myr - layer_age_myr).max(0.0),
+            depth_below_mean_m: depth_m,
+            is_basement,
+            bedding_dip_rad: dip,
+            bedding_strike_rad: strike,
+            joint_strike_rad: joint,
+        }
+    }
+
+    /// Top `max_layers` rock layers visible at `leaf` starting from
+    /// `subgrid_depth_m(leaf)` downward (for `TileCtx::top_layers`, L1 #40).
+    pub fn column_layers_at(&self, leaf: usize, max_layers: usize) -> Vec<(MaterialId, f32)> {
+        let mut out = Vec::with_capacity(max_layers);
+        if max_layers == 0 {
+            return out;
+        }
+        let depth_m = self.subgrid_depth_m(leaf);
+        let node = self.crust_grid.transfer_ref().map_or(leaf, |tr| tr.node_of(leaf));
+        if let Some(k) = self.dominant_particle_of_node(node) {
+            let layers = self.plates.particles.columns().get(k);
+            let mut skip = depth_m;
+            for l in layers.iter().rev() {
+                if out.len() >= max_layers {
+                    break;
+                }
+                let t = l.thickness as f64;
+                if skip >= t {
+                    skip -= t;
+                    continue;
+                }
+                let rem = (t - skip) as f32;
+                skip = 0.0;
+                out.push((MaterialId(l.material), rem));
+            }
+        }
+        if out.is_empty() {
+            let exp = self.exposed_rock(leaf);
+            out.push((exp.material, 100.0));
+        }
+        out
+    }
+
+    /// Bare-land planetary albedo for each leaf, derived from the exposed
+    /// column material (`atmosphere.rock_albedo_weight`; L1 #38).
+    /// Maps surface albedo `a_surf` (0.03–0.85) to top-of-atmosphere planetary
+    /// albedo `0.16 + 0.60 * a_surf` (so mean rock ~0.33 maps near Earth's
+    /// `albedo_land = 0.36`, dark basalt ~0.21, bright limestone/evaporite ~0.50).
+    pub fn leaf_rock_planetary_albedo(&self) -> Vec<f64> {
+        use rayon::prelude::*;
+        let n = self.space.len();
+        (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let a_surf = self.exposed_rock(i).material.albedo();
+                (0.16 + 0.60 * a_surf).clamp(0.05, 0.85)
+            })
+            .collect()
+    }
+
+    /// Apply plume volcanism, arc volcanism, and orogenic metamorphism/pluton
+    /// emplacement to particle rock columns for one tick of `dt` years.
+    pub(crate) fn update_tectonic_columns(&mut self, dt: f64) {
+        let r2 = self.params.radius_m * self.params.radius_m;
+        let age_myr = (self.time_yr / 1e6) as f32;
+        let m = core_materials();
+        let n_nodes = self.crust_grid.space.len();
+        let mut volc_added_m3 = 0.0f64;
+
+        for node in 0..n_nodes {
+            let area_node = self.crust_grid.space.area(node);
+            let volc_m = self.plates.volcanic_m_yr_at(node) * dt;
+            let b = self.plates.boundary[node];
+            let tec_up_m = self.plates.tectonic_uplift_at(node) * dt;
+            let is_arc = matches!(b, Boundary::IslandArc | Boundary::Subduction) && tec_up_m > 0.0;
+            let is_orogen = matches!(b, Boundary::Collision | Boundary::Subduction | Boundary::IslandArc) && tec_up_m > 0.0;
+            if volc_m <= 0.0 && !is_arc && !is_orogen {
+                continue;
+            }
+            // Arc volcanism adds a fraction of arc uplift as surface volcanic rock.
+            let arc_volc_m = if is_arc { tec_up_m * 0.25 } else { 0.0 };
+            let total_volc_m = volc_m + arc_volc_m;
+
+            let (idx, coef) = self.plates.weights_of_node(node);
+            if idx.is_empty() {
+                continue;
+            }
+            let states = self.plates.particles.states();
+            let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
+            if live <= 0.0 {
+                continue;
+            }
+            // Copy (k, share) so we can mutate particles cleanly.
+            let targets: Vec<(usize, f64)> = idx
+                .iter()
+                .zip(coef)
+                .filter(|&(k, _)| states[*k as usize] == State::Surface)
+                .map(|(&k, &c)| (k as usize, area_node * c / live))
+                .collect();
+
+            let h = self.plates.particle_handles_public();
+            for (k, node_share_sr) in targets {
+                let pa = self.plates.particles.areas()[k];
+                if pa <= 0.0 {
+                    continue;
+                }
+                let f = node_share_sr / pa;
+                if total_volc_m > 0.0 {
+                    let thick = (total_volc_m * f) as f32;
+                    if thick > 1e-6 {
+                        let mat = if volc_m >= arc_volc_m { m.fresh_basalt } else { m.tilted_basalt };
+                        push_rock_layer(
+                            self.plates.particles.columns_mut(),
+                            k,
+                            RockLayer { material: mat.0, thickness: thick, age: age_myr },
+                        );
+                        volc_added_m3 += thick as f64 * pa * r2;
+                    }
+                }
+                if is_orogen {
+                    let thick_orog = tec_up_m * f;
+                    if thick_orog > 1e-3 {
+                        // Tilt bedding steeper during orogeny (up to ~60°).
+                        let dip = &mut self.plates.particles.attr_mut(h.bedding_dip)[k];
+                        *dip = (*dip + (thick_orog / 4000.0) * 0.35).min(1.05);
+                        // Grow granite pluton share at depth; intrude roof at ~1200 m
+                        // if not already intruded shallower.
+                        let ps = &mut self.plates.particles.attr_mut(h.pluton_share)[k];
+                        let had_pluton = *ps > 0.01;
+                        *ps = (*ps + (thick_orog / 1500.0) * 0.15).min(0.65);
+                        if !had_pluton && *ps > 0.01 {
+                            let pd = &mut self.plates.particles.attr_mut(h.pluton_depth)[k];
+                            *pd = pd.min(1200.0);
+                        }
+                        // Metamorphose deep sedimentary layers (> 400 m depth).
+                        if thick_orog > 10.0 {
+                            metamorphose_deep_layers(self.plates.particles.columns_mut(), k, 400.0);
+                        }
+                    }
+                }
+            }
+        }
+        self.rock_budget.volcanism_m3 += volc_added_m3;
+    }
+
+    /// Apply impact crater excavation (stripping regolith + column layers) and
+    /// impact melt / breccia deposition onto underlying particle columns (L1 #39).
+    pub(crate) fn apply_crater_columns(&mut self, imp: &crate::impacts::Impact) {
+        let p = &self.params.impacts;
+        let radius_m = self.params.radius_m;
+        let r2 = radius_m * radius_m;
+        let crater_km = imp.diameter_km * p.crater_ratio;
+        let depth = p.depth_coefficient_km * crater_km.powf_d(p.depth_exponent) * 1000.0;
+        let rim_angle = crater_km * 500.0 / radius_m;
+        let ejecta = 0.375 * depth;
+        let age_myr = (self.time_yr / 1e6) as f32;
+        let m = core_materials();
+
+        // Group leaf excavation & melt/breccia additions by crust node.
+        let mut node_excavate: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+        let mut node_melt: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+        let mut node_breccia: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+        let mut reg_excavated_m3 = 0.0f64;
+        let mut reg_ejecta_m3 = 0.0f64;
+
+        let disc: Vec<usize> = self.space.disc(imp.pos, 3.0 * rim_angle);
+        for i in disc {
+            let c = dot(self.space.sample_pos(i), imp.pos);
+            let x = c.clamp(-1.0, 1.0).acos_d() / rim_angle;
+            let area = self.area_m2[i];
+            let node = self.crust_grid.transfer_ref().map_or(i, |tr| tr.node_of(i));
+            let node_area_m2 = self.crust_grid.space.area(node) * r2;
+            if x < 1.0 {
+                let exc = depth * (1.0 - x * x);
+                let reg = self.fields.values_mut(crate::fields::H.regolith);
+                let reg_rem = exc.min(reg[i]);
+                reg[i] -= reg_rem;
+                reg_excavated_m3 += reg_rem * area;
+                let bed_exc = (exc - reg_rem).max(0.0);
+                if bed_exc > 0.0 && node_area_m2 > 0.0 {
+                    *node_excavate.entry(node).or_insert(0.0) += bed_exc * (area / node_area_m2);
+                }
+                // Melt sheet on inner floor (x < 0.7) + fallback breccia.
+                let melt_m = if x < 0.7 { 0.05 * exc } else { 0.0 };
+                let brec_m = 0.15 * exc;
+                if melt_m > 0.0 && node_area_m2 > 0.0 {
+                    *node_melt.entry(node).or_insert(0.0) += melt_m * (area / node_area_m2);
+                }
+                if brec_m > 0.0 && node_area_m2 > 0.0 {
+                    *node_breccia.entry(node).or_insert(0.0) += brec_m * (area / node_area_m2);
+                }
+            } else {
+                // Ejecta blanket outside the rim: adds loose breccia to regolith.
+                let ej = ejecta / (x * x * x);
+                self.fields.values_mut(crate::fields::H.regolith)[i] += ej;
+                reg_ejecta_m3 += ej * area;
+            }
+        }
+
+        let mut col_excavated_m3 = 0.0f64;
+        let mut col_added_m3 = 0.0f64;
+        let h = self.plates.particle_handles_public();
+
+        for (node, exc_m) in node_excavate {
+            let melt_m = node_melt.get(&node).copied().unwrap_or(0.0);
+            let brec_m = node_breccia.get(&node).copied().unwrap_or(0.0);
+            let area_node = self.crust_grid.space.area(node);
+            let (idx, coef) = self.plates.weights_of_node(node);
+            let states = self.plates.particles.states();
+            let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
+            if live <= 0.0 {
+                continue;
+            }
+            let targets: Vec<(usize, f64)> = idx
+                .iter()
+                .zip(coef)
+                .filter(|&(k, _)| states[*k as usize] == State::Surface)
+                .map(|(&k, &c)| (k as usize, area_node * c / live))
+                .collect();
+            for (k, share_sr) in targets {
+                let pa = self.plates.particles.areas()[k];
+                if pa <= 0.0 {
+                    continue;
+                }
+                let f = share_sr / pa;
+                let (cols, pluton_depth) = self.plates.particles.columns_and_attr_mut(h.pluton_depth);
+                let rem = strip_particle_column(cols, pluton_depth, k, exc_m * f);
+                col_excavated_m3 += rem * pa * r2;
+                if melt_m > 0.0 {
+                    let t = (melt_m * f) as f32;
+                    if t > 1e-6 {
+                        push_rock_layer(cols, k, RockLayer { material: m.impact_melt.0, thickness: t, age: age_myr });
+                        col_added_m3 += t as f64 * pa * r2;
+                    }
+                }
+                if brec_m > 0.0 {
+                    let t = (brec_m * f) as f32;
+                    if t > 1e-6 {
+                        push_rock_layer(cols, k, RockLayer { material: m.breccia.0, thickness: t, age: age_myr });
+                        col_added_m3 += t as f64 * pa * r2;
+                    }
+                }
+            }
+        }
+
+        self.rock_budget.impact_excavated_m3 += reg_excavated_m3 + col_excavated_m3;
+        self.rock_budget.impact_added_m3 += reg_ejecta_m3 + col_added_m3;
+    }
+
+    /// Composition of the exposed bedrock at leaf `leaf`, from the particle column.
+    pub fn exposed_bedrock_comp(&self, leaf: usize) -> Composition {
+        Composition::of_rock(self.exposed_rock(leaf).material)
+    }
+}

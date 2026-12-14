@@ -21,7 +21,7 @@ use super::{Boundary, TectonicParams, Tectonics};
 
 /// Particle attribute names, in declaration order (one list: `declare`
 /// and `handles` both read it).
-const ATTRS: [&str; 11] = [
+const ATTRS: [&str; 13] = [
     "thickness_m",
     "tectonic_m",
     "surface_load_m",
@@ -33,6 +33,8 @@ const ATTRS: [&str; 11] = [
     "bedding_dip_rad",
     "bedding_strike_rad",
     "joint_strike_rad",
+    "pluton_share",
+    "pluton_depth_m",
 ];
 
 /// Rotations are re-orthonormalised every this many ticks (port plan §4.2).
@@ -48,7 +50,7 @@ pub(super) const REFERENCE_NODE_KM: f64 = 110.0;
 
 /// Handles of the particle attributes.
 #[derive(Clone, Copy)]
-pub(super) struct Handles {
+pub(crate) struct Handles {
     pub thickness: Attr<M>,
     pub tectonic: Attr<M>,
     pub load: Attr<M>,
@@ -65,6 +67,10 @@ pub(super) struct Handles {
     pub bedding_strike: Attr<One>,
     /// Dominant joint strike azimuth in the plate's rest frame, radians.
     pub joint_strike: Attr<One>,
+    /// Granite pluton area share at depth, 0–1 (0e E2).
+    pub pluton_share: Attr<One>,
+    /// Depth below surface to the pluton roof, m (0e E2).
+    pub pluton_depth: Attr<M>,
 }
 
 /// A particle store with the tectonic attributes and rock column sizing from `shells.toml`.
@@ -82,6 +88,8 @@ pub(super) fn new_store() -> Particles {
     p.declare::<One>(ATTRS[8], 0.0);
     p.declare::<One>(ATTRS[9], 0.0);
     p.declare::<One>(ATTRS[10], 0.0);
+    p.declare::<One>(ATTRS[11], 0.0);
+    p.declare::<M>(ATTRS[12], 4000.0);
     p
 }
 
@@ -1349,6 +1357,29 @@ impl Tectonics {
                 let cut = p.subduction_erosion * v.conv * dt_yr * width;
                 self.tectonic_m[i] = (self.tectonic_m[i] - cut).max(0.0);
                 self.thickness_m[i] = (self.thickness_m[i] - cut).max(0.0);
+                // Strip scraped rock from the node's surface particle columns.
+                if cut > 0.0 {
+                    let (idx, coef) = self.weights.of(i);
+                    let states = self.particles.states();
+                    let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
+                    if live > 0.0 {
+                        let targets: Vec<(usize, f64)> = idx
+                            .iter()
+                            .zip(coef)
+                            .filter(|&(k, _)| states[*k as usize] == State::Surface)
+                            .map(|(&k, &c)| (k as usize, space.area(i) * c / live))
+                            .collect();
+                        for (k, share_sr) in targets {
+                            let pa = self.particles.areas()[k];
+                            if pa <= 0.0 {
+                                continue;
+                            }
+                            let (cols, pdepth) = self.particles.columns_and_attr_mut(h.pluton_depth);
+                            let rem = crate::columns::strip_particle_column(cols, pdepth, k, cut * share_sr / pa);
+                            self.col_subduction_erosion_sr_m += rem * pa;
+                        }
+                    }
+                }
                 if self.tectonic_m[i] < p.min_continental_thickness_m {
                     // The margin is gone: the slab's own floor is here. The
                     // crust the scraping didn't take moves inland onto the
@@ -1421,10 +1452,33 @@ impl Tectonics {
         let parts = &mut self.particles;
         let (wa, wb) = (parts.areas()[a], parts.areas()[b]);
         let sum = wa + wb;
-        for attr in [h.thickness.index(), h.tectonic.index(), h.load.index(), h.age.index()] {
+        let col_before = parts.columns().depth(a) as f64 * wa + parts.columns().depth(b) as f64 * wb;
+        for attr in [
+            h.thickness.index(),
+            h.tectonic.index(),
+            h.load.index(),
+            h.age.index(),
+            h.bedding_dip.index(),
+            h.pluton_share.index(),
+            h.pluton_depth.index(),
+        ] {
             let [col] = parts.attrs_mut([attr]);
             col[a] = (col[a] * wa + col[b] * wb) / sum;
         }
+        // Conserve rock-column volume: scale `a`'s layers by wa/sum and stack
+        // `b`'s layers scaled by wb/sum.
+        let mut a_layers: Vec<sim_space::columns::RockLayer> = parts.columns().get(a).to_vec();
+        let fa = (wa / sum) as f32;
+        for l in &mut a_layers {
+            l.thickness *= fa;
+        }
+        a_layers.retain(|l| l.thickness > 1e-6);
+        let b_layers: Vec<sim_space::columns::RockLayer> = parts.columns().get(b).to_vec();
+        parts.columns_mut().set_column(a, &a_layers);
+        crate::columns::stack_layers_onto(parts.columns_mut(), &b_layers, a, wb / sum);
+        let col_after = parts.columns().depth(a) as f64 * sum;
+        self.col_merge_delta_sr_m += col_after - col_before;
+
         let centre = add(scale(parts.rest()[a], wa), scale(parts.rest()[b], wb));
         parts.set_rest(a, centre);
         parts.areas_mut()[a] = sum;
@@ -1443,15 +1497,52 @@ impl Tectonics {
         }
         let (a, b) = (self.plate[i] as usize, self.particles.plates()[k] as usize);
         let area = self.particles.areas()[k];
+        let col_vol_sr_m = self.particles.columns().depth(k) as f64 * area;
         self.crust_events.push((false, i as u32, b as u16));
         if self.particles.crust(k) == CrustType::Continental {
             let vol = p.collision_thickening * self.particles.attr(h.tectonic)[k] * area;
             self.pending_m[i] += vol / space.area(i);
+            // Stack loser's rock column layers onto the winner's surface particles at node `i` (§4.1).
+            let mut stacked_sr_m = 0.0f64;
+            if col_vol_sr_m > 0.0 && p.collision_thickening > 0.0 {
+                let loser_layers: Vec<sim_space::columns::RockLayer> = self.particles.columns().get(k).to_vec();
+                let (idx, coef) = self.weights.of(i);
+                let states = self.particles.states();
+                let live: f64 = idx
+                    .iter()
+                    .zip(coef)
+                    .filter(|&(&w, _)| w as usize != k && states[w as usize] == State::Surface)
+                    .map(|(_, &c)| c)
+                    .sum();
+                if live > 0.0 {
+                    let targets: Vec<(usize, f64)> = idx
+                        .iter()
+                        .zip(coef)
+                        .filter(|&(&w, _)| w as usize != k && states[w as usize] == State::Surface)
+                        .map(|(&w, &c)| (w as usize, c / live))
+                        .collect();
+                    for (w, share) in targets {
+                        let wa = self.particles.areas()[w];
+                        if wa <= 0.0 {
+                            continue;
+                        }
+                        let scale_f = p.collision_thickening * share * area / wa;
+                        let added = crate::columns::stack_layers_onto(self.particles.columns_mut(), &loser_layers, w, scale_f);
+                        stacked_sr_m += added * wa;
+                    }
+                }
+            }
+            self.col_collision_stacked_sr_m += stacked_sr_m;
+            self.col_removed_slab_sr_m += (col_vol_sr_m - stacked_sr_m).max(0.0);
+            if stacked_sr_m > col_vol_sr_m {
+                self.col_merge_delta_sr_m += stacked_sr_m - col_vol_sr_m;
+            }
             self.particles.set_state(k, State::Dead);
             self.crust_lost_collision += 1;
             self.plates[a].colliding += 1;
             self.plates[b].colliding += 1;
         } else {
+            self.col_removed_slab_sr_m += col_vol_sr_m;
             self.particles.set_state(k, State::Subducting { since: self.ticks });
             self.particles.attr_mut(h.slab_m)[k] = 0.0;
             self.particles.attr_mut(h.slab_myr)[k] = 0.0;
@@ -1735,6 +1826,60 @@ impl Tectonics {
         self.particles.attr(self.handles().joint_strike)
     }
 
+    /// Each particle's granite pluton area share at depth, 0–1 (0e E2).
+    pub fn particle_pluton_share(&self) -> &[f64] {
+        self.particles.attr(self.handles().pluton_share)
+    }
+
+    /// Each particle's depth below surface to the pluton roof, m (0e E2).
+    pub fn particle_pluton_depth_m(&self) -> &[f64] {
+        self.particles.attr(self.handles().pluton_depth)
+    }
+
+    /// Set pluton share (0–1) and roof depth (m) on particle `k`.
+    pub(crate) fn set_particle_pluton(&mut self, k: usize, share: f64, depth_m: f64) {
+        let h = self.handles();
+        self.particles.attr_mut(h.pluton_share)[k] = share.clamp(0.0, 1.0);
+        self.particles.attr_mut(h.pluton_depth)[k] = depth_m.max(0.0);
+    }
+
+    pub(crate) fn particle_handles_public(&self) -> Handles {
+        self.handles()
+    }
+
+    /// Gather particle list and weights for crust-grid node `node`.
+    pub(crate) fn weights_of_node(&self, node: usize) -> (&[u32], &[f64]) {
+        if node < self.weights.len.len() {
+            self.weights.of(node)
+        } else {
+            (&[], &[])
+        }
+    }
+
+    /// Highest-weight live surface particle contributing to crust-grid node `node`.
+    pub(crate) fn dominant_particle_of_node(&self, node: usize) -> Option<usize> {
+        let (idx, coef) = self.weights_of_node(node);
+        let states = self.particles.states();
+        let mut best: Option<(usize, f64)> = None;
+        for (&k, &c) in idx.iter().zip(coef) {
+            let ku = k as usize;
+            if ku < states.len() && states[ku] == State::Surface && best.is_none_or(|(_, bc)| c > bc) {
+                best = Some((ku, c));
+            }
+        }
+        best.map(|(k, _)| k)
+    }
+
+    /// Plume volcanism rate at crust-grid node `node`, m/yr.
+    pub(crate) fn volcanic_m_yr_at(&self, node: usize) -> f64 {
+        self.volcanic_m_yr.get(node).copied().unwrap_or(0.0)
+    }
+
+    /// Convergence tectonic uplift rate at crust-grid node `node`, m/yr.
+    pub(crate) fn tectonic_uplift_at(&self, node: usize) -> f64 {
+        self.tectonic_uplift.get(node).copied().unwrap_or(0.0)
+    }
+
     /// Implicit basement thickness of particle `k`, m (`thickness_m - sum(layers)`).
     pub fn particle_basement_m(&self, k: usize) -> f64 {
         (self.particle_thickness_m()[k] - self.particles.columns().depth(k) as f64).max(0.0)
@@ -1822,6 +1967,8 @@ fn handles_of(parts: &Particles) -> Handles {
         bedding_dip: parts.attr_handle::<One>(ATTRS[8]).expect("tectonic particle attribute"),
         bedding_strike: parts.attr_handle::<One>(ATTRS[9]).expect("tectonic particle attribute"),
         joint_strike: parts.attr_handle::<One>(ATTRS[10]).expect("tectonic particle attribute"),
+        pluton_share: parts.attr_handle::<One>(ATTRS[11]).expect("tectonic particle attribute"),
+        pluton_depth: get(12),
     }
 }
 

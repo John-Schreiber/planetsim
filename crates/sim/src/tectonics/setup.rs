@@ -168,6 +168,10 @@ impl Tectonics {
             scratch_shares: Vec::new(),
             tick_seconds: [0.0; 11],
             gathered_nodes: 0,
+            col_removed_slab_sr_m: 0.0,
+            col_collision_stacked_sr_m: 0.0,
+            col_subduction_erosion_sr_m: 0.0,
+            col_merge_delta_sr_m: 0.0,
         };
         // One particle per leaf, at its sample (port plan §4.2). Surface
         // loads start at zero.

@@ -183,6 +183,7 @@ impl World {
             climate_grid,
             plates,
             material_names: sim_detail::tables::materials().rows.iter().map(|r| r.id.clone()).collect(),
+            rock_budget: crate::columns::RockMassBudget::default(),
             crust_grid,
             crust: Default::default(),
             cryosphere: crate::cryosphere::Cryosphere::default(),
@@ -258,6 +259,7 @@ impl World {
         world.route();
         world.update_coast();
         world.init_rock_columns();
+        world.init_rock_budget();
         world
     }
 
@@ -354,6 +356,13 @@ impl World {
                 }
             }
             self.plates.set_particle_orientation(k, g.bedding_dip_rad, g.bedding_strike_rad, g.joint_strike_rad);
+            // Seed granite pluton share at depth in initial orogenic belts so
+            // long erosion exposes plutons as in §4.1 / §4.6.
+            if self.plates.particles.crust(k) == CrustType::Continental
+                && (self.plates.particle_thickness_m()[k] > 42_000.0 || elev_grid.get(k).copied().unwrap_or(sea) - sea > 1800.0)
+            {
+                self.plates.set_particle_pluton(k, 0.35, 1200.0);
+            }
         }
     }
 }
