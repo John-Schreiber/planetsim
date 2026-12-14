@@ -159,6 +159,12 @@ pub struct Params {
     pub regolith_depth_m: f64,
     /// Erodibility of ground under thick regolith relative to bedrock.
     pub regolith_erodibility: f64,
+    /// Burial depth at which loose regolith/sediment lithifies into rock, m.
+    #[serde(default = "default_lithify_depth_m")]
+    pub lithify_depth_m: f64,
+    /// Weight of exposed rock erodibility `k` on fluvial incision (0 = off).
+    #[serde(default = "default_rock_erodibility_weight")]
+    pub rock_erodibility_weight: f64,
     /// Ocean water volume relative to the planet's starting ocean. Sea level
     /// is solved so the oceans hold exactly this much water.
     pub ocean_volume_factor: f64,
@@ -177,6 +183,14 @@ pub struct Params {
 
 fn default_step_yr() -> f64 {
     Params::rust_defaults().step_yr
+}
+
+fn default_lithify_depth_m() -> f64 {
+    Params::rust_defaults().lithify_depth_m
+}
+
+fn default_rock_erodibility_weight() -> f64 {
+    Params::rust_defaults().rock_erodibility_weight
 }
 
 impl Default for Params {
@@ -264,6 +278,8 @@ impl Params {
             regolith_production_m_yr: 7.7e-5,
             regolith_depth_m: 0.5,
             regolith_erodibility: 1.0,
+            lithify_depth_m: 200.0,
+            rock_erodibility_weight: 0.5,
             climate_level: 5,
             leaf_level: 7,
             step_yr: 1e5,
@@ -377,6 +393,9 @@ pub struct World {
     /// was created/saved, so snapshot loads remap `RockLayer::material` by name
     /// when `materials.toml` rows or mods change (0e step E1).
     pub material_names: Vec<String>,
+    /// Accounting of rock-column and loose-regolith volume across all sources
+    /// and sinks (0e step E2; `docs/port-plan-0d0e.md` §4.1).
+    pub rock_budget: crate::columns::RockMassBudget,
     /// The crust grid: its space and the transfer to the leaves.
     pub crust_grid: crate::crust::CrustGrid,
     /// The crust per leaf, as the plates left it (what everything outside
@@ -694,6 +713,12 @@ impl World {
         // then the climate's temperature rule stands in for it).
         let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
         self.climate_grid.set_glaciers(&self.space, &glaciers);
+        if self.params.climate.rock_albedo_weight > 0.0 && !self.plates.particles.is_empty() {
+            let ra = self.leaf_rock_planetary_albedo();
+            self.climate_grid.set_rock_albedo(&self.space, &ra);
+        } else {
+            self.climate_grid.set_rock_albedo(&self.space, &[]);
+        }
         let p = &self.params;
         self.climate = self.climate_grid.update(
             &p.climate,
@@ -886,12 +911,25 @@ impl World {
             if opts.erosion {
                 self.pre_incision.copy_from_slice(self.fields.values(H.elevation));
                 // Loose cover erodes more easily than bedrock
-                // (`surface.regolith_erodibility`; 1 = no difference).
+                // (`surface.regolith_erodibility`; 1 = no difference); exposed
+                // rock erodibility scales by `k^surface.rock_erodibility_weight` (0e E2).
                 let k_reg = p.regolith_erodibility;
-                let covered: Option<Vec<f64>> = (k_reg != 1.0).then(|| {
+                let w_rock = p.rock_erodibility_weight;
+                let covered: Option<Vec<f64>> = (k_reg != 1.0 || w_rock > 0.0).then(|| {
                     let d = p.regolith_depth_m.max(1e-9);
                     let (erod, reg) = (self.fields.values(H.erodibility), self.fields.values(H.regolith));
-                    erod.iter().zip(reg).map(|(&e, &r)| e * (1.0 + (k_reg - 1.0) * (1.0 - (-r / d).exp_d()))).collect()
+                    (0..erod.len())
+                        .into_par_iter()
+                        .map(|i| {
+                            let cover = 1.0 - (-reg[i] / d).exp_d();
+                            let k_rock = if w_rock > 0.0 {
+                                self.exposed_rock(i).material.props().k.powf_d(w_rock)
+                            } else {
+                                1.0
+                            };
+                            erod[i] * (k_rock * (1.0 - cover) + k_reg * cover)
+                        })
+                        .collect()
                 });
                 let (elev, erod) = self.fields.values_mut2(H.elevation, H.erodibility);
                 let erod: &[f64] = covered.as_deref().unwrap_or(erod);
@@ -906,7 +944,7 @@ impl World {
                     lake_trap: p.lake_trap,
                     lake_min_depth_m: p.lake_min_depth_m,
                 };
-                self.sediment_to_deep_ocean_m3 += erosion::deposit(
+                let deep_lost = erosion::deposit(
                     &self.space,
                     self.fields.values_mut(H.elevation),
                     &self.pre_incision,
@@ -917,10 +955,21 @@ impl World {
                     dt,
                     &dep,
                 );
+                self.sediment_to_deep_ocean_m3 += deep_lost;
+                self.rock_budget.deep_ocean_m3 += deep_lost;
                 // Wind: deflation of bare dry ground, dust fall downwind and in basins.
                 {
                     let (src, fall) = (&self.climate.dust_source_m_yr, &self.climate.dust_deposition_m_yr);
-                    self.fields.values_mut(H.elevation).par_iter_mut().enumerate().for_each(|(i, h)| *h += (fall[i] - src[i]) * dt);
+                    let mut lifted = 0.0f64;
+                    let mut dropped = 0.0f64;
+                    let area = &self.area_m2;
+                    for (i, h) in self.fields.values_mut(H.elevation).iter_mut().enumerate() {
+                        *h += (fall[i] - src[i]) * dt;
+                        lifted += src[i].max(0.0) * dt * area[i];
+                        dropped += fall[i].max(0.0) * dt * area[i];
+                    }
+                    self.rock_budget.dust_lifted_m3 += lifted;
+                    self.rock_budget.dust_deposited_m3 += dropped;
                 }
                 erosion::diffuse(
                     &self.space,
@@ -946,31 +995,31 @@ impl World {
                     p.threshold_slope_scale_exp,
                 );
             }
-            if opts.impacts {
-                // Bombardment: craters are surface loads (big basins rebound
-                // flexurally); comets add water to the oceans.
-                // Thick air shields the surface from small bodies (airbursts); every
-                // impact lofts dust.
-                let pressure = p.climate.surface_pressure_bar();
-                let mut arrived = impacts::sample(&p.impacts, &mut self.rng, dt, self.time_yr, pressure);
-                arrived.append(&mut self.pending_impacts);
-                for imp in &arrived {
-                    if !imp.airburst {
-                        impacts::apply_crater(&self.space, self.fields.values_mut(H.elevation), &self.params.impacts, imp, self.params.radius_m);
-                        // Life near the strike and, by its size, worldwide.
-                        let ip = &self.params.impacts;
-                        let rim = 0.5 * ip.crater_ratio * imp.diameter_km * 1000.0 / self.params.radius_m;
-                        self.life.impact(imp.pos, imp.diameter_km, imp.comet, rim * ip.local_kill_radii, ip);
-                    }
-                    self.delivered_water_m3 += imp.water_m3;
-                    self.impact_dust_kg += imp.mass_kg * self.params.impacts.dust_mass_ratio;
+        }
+        // Update regolith, regolith_mix, lithification, and strip eroded bedrock
+        // from particle columns before craters so crater excavation is accounted
+        // once in `apply_crater_columns` without double-counting.
+        self.update_regolith(dt);
+        if opts.impacts {
+            let pressure = self.params.climate.surface_pressure_bar();
+            let mut arrived = impacts::sample(&self.params.impacts, &mut self.rng, dt, self.time_yr, pressure);
+            arrived.append(&mut self.pending_impacts);
+            for imp in &arrived {
+                if !imp.airburst {
+                    impacts::apply_crater(&self.space, self.fields.values_mut(H.elevation), &self.params.impacts, imp, self.params.radius_m);
+                    self.apply_crater_columns(imp);
+                    // Life near the strike and, by its size, worldwide.
+                    let ip = &self.params.impacts;
+                    let rim = 0.5 * ip.crater_ratio * imp.diameter_km * 1000.0 / self.params.radius_m;
+                    self.life.impact(imp.pos, imp.diameter_km, imp.comet, rim * ip.local_kill_radii, ip);
                 }
-                self.impacts.extend(arrived);
+                self.delivered_water_m3 += imp.water_m3;
+                self.impact_dust_kg += imp.mass_kg * self.params.impacts.dust_mass_ratio;
             }
+            self.impacts.extend(arrived);
         }
         lap(&mut timings.surface);
 
-        self.update_regolith(dt);
         self.relax_isostasy(dt);
         lap(&mut timings.isostasy);
 
@@ -981,6 +1030,12 @@ impl World {
             // the grid first, the plates' come back to the leaves after.
             let plate_before = self.crust.plate.clone();
             self.tick_plates(dt);
+            let r2 = self.params.radius_m * self.params.radius_m;
+            self.rock_budget.removed_slab_m3 += self.plates.col_removed_slab_sr_m * r2;
+            self.rock_budget.collision_stacked_m3 += self.plates.col_collision_stacked_sr_m * r2;
+            self.rock_budget.subduction_erosion_m3 += self.plates.col_subduction_erosion_sr_m * r2;
+            self.rock_budget.remap_delta_m3 += self.plates.col_merge_delta_sr_m * r2;
+            self.update_tectonic_columns(dt);
             use crate::changes::{Change, Ease};
             let events = std::mem::take(&mut self.plates.crust_events);
             for &(born, node, plate) in &events {
@@ -1078,6 +1133,12 @@ impl World {
                 let t1 = Instant::now();
                 let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
                 self.climate_grid.set_glaciers(&self.space, &glaciers);
+                if self.params.climate.rock_albedo_weight > 0.0 && !self.plates.particles.is_empty() {
+                    let ra = self.leaf_rock_planetary_albedo();
+                    self.climate_grid.set_rock_albedo(&self.space, &ra);
+                } else {
+                    self.climate_grid.set_rock_albedo(&self.space, &[]);
+                }
                 let p = &self.params;
                 self.climate_grid.step_phase_a(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m);
                 let t_seasons = Instant::now();
@@ -1220,33 +1281,247 @@ impl World {
         self.time_yr += dt;
     }
 
-    /// Regolith as a stock (port plan §3.3): weathering produces it from
-    /// bedrock (`P0 · w · exp(−h / h0)`, integrated exactly over `dt`, `w`
-    /// the climate's weathering factor, `ground::weathering_factor`), then
-    /// this tick's surface lowering removes it first and deposition and
-    /// dust fall add to it. Bedrock below takes what the regolith can't
-    /// give. Erosion still moves `core:elevation`; the regolith only
-    /// tracks how much of the change was loose cover. Also writes
-    /// `erosion_rate`.
+    /// Regolith as a stock (port plan §3.3; 0e E2 §4.1): weathering produces
+    /// it from bedrock (`P0 · w · exp(−h / h0)`, integrated exactly over `dt`),
+    /// then this tick's surface lowering removes loose cover first and strips
+    /// remaining bedrock erosion from the underlying particle columns.
+    /// Deposition adds to regolith; regolith buried deeper than
+    /// `surface.lithify_depth_m` lithifies into a rock layer on the particle
+    /// columns. Also updates `core:regolith_mix_*`, `erosion_rate`, and
+    /// `self.rock_budget`.
     pub(crate) fn update_regolith(&mut self, dt: f64) {
+        use sim_space::columns::RockLayer;
+        use sim_space::particles::State;
+
         let p = &self.params;
-        let (p0, h0, sea) = (p.regolith_production_m_yr, p.regolith_depth_m.max(1e-9), p.sea_level_m);
-        let c = &self.climate;
+        let (p0, h0, sea, lith_depth) = (
+            p.regolith_production_m_yr,
+            p.regolith_depth_m.max(1e-9),
+            p.sea_level_m,
+            p.lithify_depth_m.max(1.0),
+        );
+        let lake_min = p.lake_min_depth_m;
+        let n = self.space.len();
+        assert_eq!(self.climate.temperature_c.len(), n, "climate temperature length mismatch in update_regolith");
+
+        let mut rate = vec![0.0; n];
+        let mut weath_m = vec![0.0; n];
+        let mut bed_eroded_m = vec![0.0; n];
+        let mut lith_m = vec![0.0; n];
+        let mut lith_mat: Vec<u16> = vec![0; n];
+        let mut reg_eroded_m3 = 0.0f64;
+        let mut deposited_m3 = 0.0f64;
+
+        let temp = &self.climate.temperature_c;
+        let rain = &self.climate.precip_m_yr;
+        let lake_frac = &self.flow.lake_fraction;
+        let filled = &self.flow.filled;
         let before = &self.surface_change;
-        let (reg, elev) = self.fields.values_mut2(H.regolith, H.elevation);
-        assert_eq!(c.temperature_c.len(), elev.len(), "climate temperature length mismatch in update_regolith");
-        let mut rate = vec![0.0; reg.len()];
-        reg.par_iter_mut().zip(rate.par_iter_mut()).enumerate().for_each(|(i, (r, e))| {
+        let area = &self.area_m2;
+        let elev = self.fields.values(H.elevation).to_vec();
+        let mut reg = self.fields.values(H.regolith).to_vec();
+        let mut mix_clay = self.fields.values(H.regolith_mix_clay).to_vec();
+        let mut mix_sand = self.fields.values(H.regolith_mix_sand).to_vec();
+        let mut mix_coarse = self.fields.values(H.regolith_mix_coarse).to_vec();
+        let mut mix_salt = self.fields.values(H.regolith_mix_salt).to_vec();
+
+        for i in 0..n {
             let change = elev[i] - before[i];
-            *e = -change / dt.max(1e-12);
+            rate[i] = -change / dt.max(1e-12);
+            let r0 = reg[i];
+            let mut r = r0;
+            let mut dw = 0.0;
             if elev[i] > sea {
-                let w = crate::ground::weathering_factor(c.temperature_c[i], c.precip_m_yr[i]);
-                // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h0 ln(e^(h/h0) + P0 w t / h0)
-                *r = h0 * ((*r / h0).exp_d() + p0 * w * dt / h0).ln_d();
+                let w = crate::ground::weathering_factor(temp[i], rain[i]);
+                // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h + h0 ln(1 + (P0 w t / h0) e^(−h/h0))
+                // (overflow-free even under thick ejecta or sediment piles).
+                let r_grown = r + h0 * (1.0 + (p0 * w * dt / h0) * (-r / h0).exp_d()).ln_d();
+                dw = (r_grown - r).max(0.0);
+                r = r_grown;
             }
-            *r = (*r + change).max(0.0);
-        });
+            weath_m[i] = dw;
+
+            let dep = change.max(0.0);
+            if change < 0.0 {
+                let e = -change;
+                let reg_rem = e.min(r);
+                r -= reg_rem;
+                reg_eroded_m3 += reg_rem * area[i];
+                bed_eroded_m[i] = (e - reg_rem).max(0.0);
+            } else if dep > 0.0 {
+                r += dep;
+                deposited_m3 += dep * area[i];
+            }
+
+            // Update stored `core:regolith_mix_*` (0c row 16) when new material
+            // is weathered or deposited.
+            let added = dw + dep;
+            if added > 1e-9 {
+                let wet_rain = crate::noise::smoothstep(0.2, 2.5, rain[i]);
+                let arid = 1.0 - crate::noise::smoothstep(0.1, 0.5, rain[i]);
+                let weathering = crate::noise::smoothstep(0.0, 28.0, temp[i]) * wet_rain;
+                let cold = 1.0 - crate::noise::smoothstep(-8.0, 4.0, temp[i]);
+                let lake = lake_frac.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                let basin = filled.get(i).copied().unwrap_or(elev[i]) - elev[i] > lake_min;
+                let mut nc = 0.15 + 0.85 * weathering;
+                let mut ns = 0.1 + 0.9 * arid;
+                let mut ng = 0.1 + 0.5 * cold;
+                let mut na = if basin { (1.0 - lake) * arid.max(0.3) } else { 0.0 };
+                let tot = (nc + ns + ng + na).max(1e-9);
+                (nc, ns, ng, na) = (nc / tot, ns / tot, ng / tot, na / tot);
+                let w_old = r0.max(0.0);
+                let w_tot = (w_old + added).max(1e-9);
+                let f_new = added / w_tot;
+                let f_old = 1.0 - f_new;
+                mix_clay[i] = mix_clay[i] * f_old + nc * f_new;
+                mix_sand[i] = mix_sand[i] * f_old + ns * f_new;
+                mix_coarse[i] = mix_coarse[i] * f_old + ng * f_new;
+                mix_salt[i] = mix_salt[i] * f_old + na * f_new;
+            }
+
+            // Lithification: loose sediment buried deeper than `surface.lithify_depth_m`
+            // becomes a rock layer on the underlying particles (§4.1).
+            if r > lith_depth {
+                let lith = r - lith_depth;
+                r = lith_depth;
+                lith_m[i] = lith;
+                let basin = filled.get(i).copied().unwrap_or(elev[i]) - elev[i] > lake_min;
+                let mat = crate::columns::lithify_material(
+                    elev[i],
+                    sea,
+                    temp[i],
+                    rain[i],
+                    basin,
+                    [mix_clay[i], mix_sand[i], mix_coarse[i], mix_salt[i]],
+                    false,
+                    false,
+                );
+                lith_mat[i] = mat.0;
+            }
+            reg[i] = r.max(0.0);
+        }
+
+        self.fields.values_mut(H.regolith).copy_from_slice(&reg);
+        self.fields.values_mut(H.regolith_mix_clay).copy_from_slice(&mix_clay);
+        self.fields.values_mut(H.regolith_mix_sand).copy_from_slice(&mix_sand);
+        self.fields.values_mut(H.regolith_mix_coarse).copy_from_slice(&mix_coarse);
+        self.fields.values_mut(H.regolith_mix_salt).copy_from_slice(&mix_salt);
         self.erosion_rate = rate;
+        self.rock_budget.regolith_eroded_m3 += reg_eroded_m3;
+        self.rock_budget.deposited_m3 += deposited_m3;
+
+        // Scatter bedrock weathering, bedrock erosion, and lithification onto
+        // underlying particle rock columns (skipping when particles are not yet seeded).
+        if self.plates.particles.is_empty() {
+            return;
+        }
+        let r2 = self.params.radius_m * self.params.radius_m;
+        let age_myr = (self.time_yr / 1e6) as f32;
+        let n_nodes = self.crust_grid.space.len();
+        let mut node_weath = vec![0.0f64; n_nodes];
+        let mut node_erode = vec![0.0f64; n_nodes];
+        let mut node_lith = vec![0.0f64; n_nodes];
+        let mut node_lith_mat = vec![0u16; n_nodes];
+        let mut node_lith_max = vec![0.0f64; n_nodes];
+        let tr = self.crust_grid.transfer_ref();
+        for i in 0..n {
+            let w_v = weath_m[i];
+            let e_v = bed_eroded_m[i];
+            let l_v = lith_m[i];
+            if w_v <= 0.0 && e_v <= 0.0 && l_v <= 0.0 {
+                continue;
+            }
+            let node = tr.map_or(i, |t| t.node_of(i));
+            let node_area = self.crust_grid.space.area(node) * r2;
+            if node_area <= 0.0 {
+                continue;
+            }
+            let frac = area[i] / node_area;
+            node_weath[node] += w_v * frac;
+            node_erode[node] += e_v * frac;
+            if l_v > 0.0 {
+                let vol = l_v * area[i];
+                node_lith[node] += l_v * frac;
+                if vol > node_lith_max[node] {
+                    node_lith_max[node] = vol;
+                    node_lith_mat[node] = lith_mat[i];
+                }
+            }
+        }
+
+        let mut col_stripped_m3 = 0.0f64;
+        let mut base_stripped_m3 = 0.0f64;
+        let mut base_weathered_m3 = 0.0f64;
+        let mut lith_added_m3 = 0.0f64;
+        let mut lith_requested_m3 = 0.0f64;
+        let h = self.plates.particle_handles_public();
+
+        for node in 0..n_nodes {
+            let nw = node_weath[node];
+            let ne = node_erode[node];
+            let nl = node_lith[node];
+            if nw <= 0.0 && ne <= 0.0 && nl <= 0.0 {
+                continue;
+            }
+            let area_node = self.crust_grid.space.area(node);
+            lith_requested_m3 += nl * area_node * r2;
+            let (idx, coef) = self.plates.weights_of_node(node);
+            let states = self.plates.particles.states();
+            let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
+            if live <= 0.0 {
+                // No live surface particles at this node: weathering came from
+                // implicit basement; erosion stripped implicit basement.
+                base_weathered_m3 += nw * area_node * r2;
+                base_stripped_m3 += ne * area_node * r2;
+                continue;
+            }
+            let targets: Vec<(usize, f64)> = idx
+                .iter()
+                .zip(coef)
+                .filter(|&(k, _)| states[*k as usize] == State::Surface)
+                .map(|(&k, &c)| (k as usize, area_node * c / live))
+                .collect();
+            for (k, share_sr) in targets {
+                let pa = self.plates.particles.areas()[k];
+                if pa <= 0.0 {
+                    continue;
+                }
+                let f = share_sr / pa;
+                let (cols, pdepth) = self.plates.particles.columns_and_attr_mut(h.pluton_depth);
+                if nw > 0.0 {
+                    let req = nw * f;
+                    let from_col = crate::columns::strip_particle_column(cols, pdepth, k, req);
+                    let from_base = (req - from_col).max(0.0);
+                    base_weathered_m3 += from_base * pa * r2;
+                }
+                if ne > 0.0 {
+                    let req = ne * f;
+                    let from_col = crate::columns::strip_particle_column(cols, pdepth, k, req);
+                    let from_base = (req - from_col).max(0.0);
+                    col_stripped_m3 += from_col * pa * r2;
+                    base_stripped_m3 += from_base * pa * r2;
+                }
+                if nl > 0.0 {
+                    let t = (nl * f) as f32;
+                    if t > 1e-6 {
+                        crate::columns::push_rock_layer(
+                            cols,
+                            k,
+                            RockLayer { material: node_lith_mat[node], thickness: t, age: age_myr },
+                        );
+                        lith_added_m3 += t as f64 * pa * r2;
+                    }
+                }
+            }
+        }
+
+        self.rock_budget.column_stripped_m3 += col_stripped_m3;
+        self.rock_budget.basement_stripped_m3 += base_stripped_m3;
+        self.rock_budget.basement_weathered_m3 += base_weathered_m3;
+        self.rock_budget.lithified_m3 += lith_added_m3;
+        // Any f32 truncation or missing-particle residual during lithification
+        // is tracked so the budget closes to machine precision.
+        self.rock_budget.remap_delta_m3 += lith_added_m3 - lith_requested_m3;
     }
 
     /// One run of the cryosphere over `dt` years on the current climate

@@ -402,6 +402,11 @@ impl Particles {
         &mut self.columns
     }
 
+    /// Mutable borrow of rock columns and one attribute column simultaneously.
+    pub fn columns_and_attr_mut<U>(&mut self, a: Attr<U>) -> (&mut Columns<RockLayer>, &mut [f64]) {
+        (&mut self.columns, &mut self.attrs[a.index()])
+    }
+
     /// World positions: `rotations[plate] · rest` for every slot (dead ones
     /// too, so indices line up), a parallel map collected in order.
     pub fn world_positions(&self, rotations: &[Mat3]) -> Vec<V3> {

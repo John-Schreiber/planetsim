@@ -145,6 +145,16 @@ pub struct CtxWorldSnapshot {
     pub sea_level_m: f32,
     pub elevation_m: Arc<Vec<f32>>,
     pub roughness_m: Arc<Vec<f32>>,
+    /// Per-leaf loose regolith depth, m (0e E2; L1 #40).
+    pub regolith_m: Option<Arc<Vec<f32>>>,
+    /// Per-leaf exposed top material id (`MaterialId::0`; 0e E2; L1 #40).
+    pub top_material: Option<Arc<Vec<u16>>>,
+    /// Per-leaf underlying sub-material id (`MaterialId::0`; 0e E2).
+    pub sub_material: Option<Arc<Vec<u16>>>,
+    /// Per-leaf bedding dip, degrees (0e E1/E2).
+    pub bedding_dip_deg: Option<Arc<Vec<f32>>>,
+    /// Per-leaf exposure age, years (0e E2; L1 #36).
+    pub exposure_age_yr: Option<Arc<Vec<f64>>>,
 }
 
 /// Sample a scalar leaf array with Wendland C2 weights at `dir_sim` + finite-difference
@@ -206,11 +216,41 @@ pub fn build_tile_ctx(key: Key, snap: &CtxWorldSnapshot, table: &ScenesTable) ->
     let slope = (elevation_m.grad_en[0] * elevation_m.grad_en[0] + elevation_m.grad_en[1] * elevation_m.grad_en[1]).sqrt();
     let lat_deg = centre_sim[2].clamp(-1.0, 1.0).asin_d().to_degrees();
 
+    let regolith_m = snap
+        .regolith_m
+        .as_ref()
+        .and_then(|v| v.get(leaf_idx).copied())
+        .map(|v| v as f64);
+    let top_material = snap
+        .top_material
+        .as_ref()
+        .and_then(|v| v.get(leaf_idx).copied())
+        .map(|id| crate::tables::MaterialId(id).name().to_string());
+    let sub_material = snap
+        .sub_material
+        .as_ref()
+        .and_then(|v| v.get(leaf_idx).copied())
+        .map(|id| crate::tables::MaterialId(id).name().to_string());
+    let bedding_dip_deg = snap
+        .bedding_dip_deg
+        .as_ref()
+        .and_then(|v| v.get(leaf_idx).copied())
+        .map(|v| v as f64);
+    let exposure_age_yr = snap
+        .exposure_age_yr
+        .as_ref()
+        .and_then(|v| v.get(leaf_idx).copied());
+
     let partial = PartialSimInputs {
         elevation_m: Some(elevation_m.value as f64),
         slope: Some(slope as f64),
         relief_m: Some(roughness_m.value as f64),
         latitude_deg: Some(lat_deg),
+        regolith_m,
+        top_material,
+        sub_material,
+        bedding_dip_deg,
+        exposure_age_yr,
         ..Default::default()
     };
     let resolved = PlaceholderAdapter::new(table).resolve(&partial, None);
@@ -500,6 +540,11 @@ mod tests {
             sea_level_m: 0.0,
             elevation_m: Arc::new(vec![500.0; n]),
             roughness_m: Arc::new(vec![120.0; n]),
+            regolith_m: None,
+            top_material: None,
+            sub_material: None,
+            bedding_dip_deg: None,
+            exposure_age_yr: None,
         });
         let keys: Vec<Key> = (0..24)
             .map(|i| {

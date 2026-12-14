@@ -452,11 +452,14 @@ impl World {
         }
 
         // 1. Stored fields, tendencies, and pending spread writes.
+        let reg_vol_before = self.total_regolith_volume_m3();
         self.fields.remap(&remap, &self.space);
 
         // 2. Leaf areas.
         let r2 = self.params.radius_m * self.params.radius_m;
         self.area_m2 = self.space.areas().par_iter().map(|a| a * r2).collect();
+        let reg_vol_after = self.total_regolith_volume_m3();
+        self.rock_budget.remap_delta_m3 += reg_vol_after - reg_vol_before;
 
         // 3. Crust and crust_grid transfer (conserving crustal volume).
         let new_tr = Arc::new(built.transfer);

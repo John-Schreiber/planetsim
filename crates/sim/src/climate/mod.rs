@@ -165,6 +165,9 @@ pub struct ClimateParams {
     pub vegetation_temp_range_k: f64,
     /// Planetary albedo over fully vegetated land (`albedo_land` is bare ground).
     pub albedo_vegetation: f64,
+    /// Weight blending bare land planetary albedo toward exposed rock albedo (0 = off).
+    #[serde(default = "default_rock_albedo_weight")]
+    pub rock_albedo_weight: f64,
     /// Effective heat capacity of land and the air above it for the
     /// seasonal cycle, m of water (`climate::seasons`).
     pub land_seasonal_depth_m: f64,
@@ -235,6 +238,10 @@ pub struct ClimateParams {
     pub ebm_iterations: u32,
     pub iterations_per_step: usize,
     pub spinup_iterations: usize,
+}
+
+fn default_rock_albedo_weight() -> f64 {
+    0.35
 }
 
 impl Default for ClimateParams {
@@ -313,6 +320,7 @@ impl Default for ClimateParams {
             vegetation_min_temp_c: -5.0,
             vegetation_temp_range_k: 15.0,
             albedo_vegetation: 0.30,
+            rock_albedo_weight: 0.35,
             vegetation_dust_exponent: 2.0,
             land_seasonal_depth_m: 6.0,
             continentality_km: 500.0,
@@ -432,6 +440,9 @@ pub struct Climate {
     pub life_cover: Vec<f64>,
     /// Albedo change from pigmented life per cell.
     pub life_albedo: Vec<f64>,
+    /// Bare-land planetary albedo per climate node from exposed rock columns (0e E2).
+    #[serde(default)]
+    pub rock_albedo: Vec<f64>,
     /// Glaciated share of each node's land (0–1), from the world's
     /// cryosphere. Empty: ice by the temperature rule (`ice_temp_c`)
     /// everywhere, as before the cryosphere ran. Sea ice is always the
@@ -512,6 +523,7 @@ impl Climate {
             timings: Default::default(),
             life_cover: Vec::new(),
             life_albedo: Vec::new(),
+            rock_albedo: Vec::new(),
             ice_share: Vec::new(),
         }
     }

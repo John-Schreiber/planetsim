@@ -219,6 +219,11 @@ impl CrustGrid {
         }
     }
 
+    /// The cached transfer to `leaves`, if already built (read-only).
+    pub fn transfer_ref(&self) -> Option<&Transfer> {
+        self.transfer.as_deref()
+    }
+
     /// The transfer to `leaves`, built if missing (after a load).
     pub fn transfer(&mut self, leaves: &Space) -> Arc<Transfer> {
         if self.transfer.as_ref().is_none_or(|t| t.leaves() != leaves.len()) {

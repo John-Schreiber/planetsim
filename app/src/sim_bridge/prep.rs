@@ -36,6 +36,11 @@ pub(crate) struct Prepared {
     pub(crate) roughness: Vec<f32>,
     pub(crate) coast_amp: Vec<f32>,
     pub(crate) recipe: Vec<[f32; 4]>,
+    pub(crate) regolith_m: Vec<f32>,
+    pub(crate) top_material: Vec<u16>,
+    pub(crate) sub_material: Vec<u16>,
+    pub(crate) bedding_dip_deg: Vec<f32>,
+    pub(crate) exposure_age_yr: Vec<f64>,
     /// Per cell, the terrain colours (linear) as the globe draws them;
     /// None on other layers.
     pub(crate) terrain_colors: Option<Vec<[f32; 3]>>,
@@ -285,6 +290,11 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
     let rough = sim_detail::detail::cell_roughness(&topo.space, &above);
     let recipe: Vec<[f32; 4]> = extras.ground.iter().map(|g| g[3]).collect();
     let cells = pack_cells(&above, &grad, &linear, glow_env, &amp, &rough, &extras);
+    let regolith_m = std::mem::take(&mut frame.regolith_m);
+    let top_material = std::mem::take(&mut frame.top_material);
+    let sub_material = std::mem::take(&mut frame.sub_material);
+    let bedding_dip_deg = std::mem::take(&mut frame.bedding_dip_deg);
+    let exposure_age_yr = std::mem::take(&mut frame.exposure_age_yr);
     Prepared {
         frame,
         cells,
@@ -295,6 +305,11 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
         roughness: rough,
         coast_amp: amp,
         recipe,
+        regolith_m,
+        top_material,
+        sub_material,
+        bedding_dip_deg,
+        exposure_age_yr,
         terrain_colors,
     }
 }

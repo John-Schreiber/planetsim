@@ -405,6 +405,13 @@ impl ClimateGrid {
         self.climate.ice_share = if cover.is_empty() { Vec::new() } else { geo.view.restrict_mean(fine, cover) };
     }
 
+    /// Bare-land planetary albedo per leaf from exposed rock columns (0e E2;
+    /// empty when `atmosphere.rock_albedo_weight == 0`).
+    pub fn set_rock_albedo(&mut self, fine: &Space, leaf_albedo: &[f64]) {
+        let geo = self.geo.as_deref().expect("climate grid geometry is built at creation and on load");
+        self.climate.rock_albedo = if leaf_albedo.is_empty() { Vec::new() } else { geo.view.restrict_mean(fine, leaf_albedo) };
+    }
+
     /// Run the climate on the view and return fields on the leaves.
     /// `glaciers` is the glacier cover per leaf (empty: the temperature
     /// rule decides where plants can't grow).

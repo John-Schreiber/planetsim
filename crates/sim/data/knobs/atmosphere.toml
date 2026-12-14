@@ -611,3 +611,13 @@ max = 2.0
 default = 0.3
 category = "Atmosphere"
 doc = "Poleward summer shift of the ITCZ and the circulation cells per degree of obliquity (Earth: ~7° of the zonal-mean ITCZ at 23.4°). Sets which belts rain in summer and which in winter."
+
+[[knob]]
+key = "atmosphere.rock_albedo_weight"
+field = "climate.rock_albedo_weight"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.35
+category = "Atmosphere"
+doc = "Weight blending bare land planetary albedo toward the exposed rock's albedo from materials.toml (0 = uniform albedo_land, off-switch)."

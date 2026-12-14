@@ -175,6 +175,12 @@ pub(crate) struct Frame {
     /// What the ground is made of, per cell: words A–D of
     /// `sim::ground::ground_words` (land only; zero at sea).
     pub(crate) ground_cells: Vec<[[f32; 4]; 4]>,
+    /// Per-leaf rock-column & regolith fields for `TileCtx` (0e E2; L1 #36, #40).
+    pub(crate) regolith_m: Vec<f32>,
+    pub(crate) top_material: Vec<u16>,
+    pub(crate) sub_material: Vec<u16>,
+    pub(crate) bedding_dip_deg: Vec<f32>,
+    pub(crate) exposure_age_yr: Vec<f64>,
     /// Animals per life region, for the specks (`sim::render::fauna`).
     pub(crate) fauna: Vec<sim::render::FaunaSpot>,
     /// River reaches: cell, downstream cell, strength (`sim::render::rivers`).

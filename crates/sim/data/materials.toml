@@ -713,3 +713,68 @@ wet_dark = 0.3
 sound = "crust"
 comp = { evaporite = 0.85, clay = 0.1, carbonate = 0.05, fe = 0.1, ox = 0.5, p = 0.05 }
 # ANCHOR_END: legacy_rocks
+
+# --- Additional lithified & metamorphic rocks (0e E2) -----------------------
+
+# Lithified glacial till: unsorted clasts in a dense clay-silt matrix.
+[[material]]
+id = "tillite"
+label = "tillite"
+class = "rock"
+patterns = ["boulders", "grain"]
+k = 0.7
+sc = 2.5
+retreat = 2.0e-4
+d = 0.004
+weathering = 0.8
+yield = 0.8
+grain = "grit"
+roughness = 0.8
+solubility = 0.02
+permeability = 0.08
+joint_m = 1.5
+wet_dark = 0.35
+sound = "rock"
+comp = { quartz = 0.35, feldspar = 0.3, clay = 0.2, mafic = 0.15, fe = 0.5, ox = 0.3, p = 0.25 }
+
+# Coal: lithified peat / buried organic swamp deposits.
+[[material]]
+id = "coal"
+label = "coal"
+class = "rock"
+patterns = ["bedded", "char_blocks"]
+k = 1.6
+sc = 1.5
+retreat = 5.0e-4
+d = 0.015
+weathering = 0.6
+yield = 0.2
+grain = "clay"
+roughness = 0.65
+solubility = 0.0
+permeability = 0.06
+joint_m = 0.4
+wet_dark = 0.25
+sound = "rock"
+comp = { clay = 0.5, quartz = 0.5, fe = 0.2, ox = 0.05, corg = 1.0, p = 0.1 }
+
+# Quartzite: metamorphosed quartz sandstone, very hard ridge-former.
+[[material]]
+id = "quartzite"
+label = "quartzite"
+class = "rock"
+patterns = ["bedded", "grain"]
+k = 0.2
+sc = 4.5
+retreat = 4.0e-5
+d = 0.0008
+weathering = 0.15
+yield = 0.9
+grain = "scree"
+roughness = 0.7
+solubility = 0.0
+permeability = 0.04
+joint_m = 2.0
+wet_dark = 0.2
+sound = "rock"
+comp = { quartz = 0.92, feldspar = 0.05, clay = 0.03, fe = 0.15, ox = 0.5, p = 0.03 }

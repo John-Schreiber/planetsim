@@ -36,6 +36,10 @@ pub struct Handles {
     pub erodibility: Field<One>,
     pub ice: Field<M>,
     pub regolith: Field<M>,
+    pub regolith_mix_clay: Field<One>,
+    pub regolith_mix_sand: Field<One>,
+    pub regolith_mix_coarse: Field<One>,
+    pub regolith_mix_salt: Field<One>,
 }
 
 /// Declare the stored fields into `fs` (always first, always in this
@@ -78,7 +82,27 @@ pub fn declare(fs: &mut FieldSet) -> Handles {
         ),
         regolith: fs.declare(
             FieldDecl::intensive::<M>("regolith")
-                .about("regolith", "Thickness of loose cover (soil, sediment) over bedrock: produced by weathering (soil production falls off with depth), removed first by erosion, added by deposition and dust fall (`World::update_regolith`). Its makeup is still derived (`ground::cell_ground`)."),
+                .about("regolith", "Thickness of loose cover (soil, sediment) over bedrock: produced by weathering (soil production falls off with depth), removed first by erosion, added by deposition and dust fall (`World::update_regolith`)."),
+        ),
+        regolith_mix_clay: fs.declare(
+            FieldDecl::intensive::<One>("regolith_mix_clay")
+                .about("regolith clay fraction", "Clay fraction of the loose regolith cover, 0–1 (0c row 16).")
+                .with_default(0.25),
+        ),
+        regolith_mix_sand: fs.declare(
+            FieldDecl::intensive::<One>("regolith_mix_sand")
+                .about("regolith sand fraction", "Sand fraction of the loose regolith cover, 0–1 (0c row 16).")
+                .with_default(0.35),
+        ),
+        regolith_mix_coarse: fs.declare(
+            FieldDecl::intensive::<One>("regolith_mix_coarse")
+                .about("regolith coarse fraction", "Coarse/gravel/scree fraction of the loose regolith cover, 0–1 (0c row 16).")
+                .with_default(0.40),
+        ),
+        regolith_mix_salt: fs.declare(
+            FieldDecl::intensive::<One>("regolith_mix_salt")
+                .about("regolith salt fraction", "Evaporite/salt fraction of the loose regolith cover, 0–1 (0c row 16).")
+                .with_default(0.0),
         ),
     }
 }
@@ -307,6 +331,13 @@ pub static DERIVED: LazyLock<Vec<Derived>> = LazyLock::new(|| {
                 .about("continental crust", "1 where the winning crust is continental, else 0.")
                 .present(Present::Discrete),
             |w| o(w.crust.continental.iter().map(|&c| c as u8 as f64).collect()),
+        ),
+        r(
+            FieldDecl::intensive::<Myr>("exposure_age").about(
+                "exposure age",
+                "Age since formation/exposure of the rock layer exposed at this leaf's sub-grid depth (L1 #36).",
+            ),
+            |w| o((0..w.space.len()).map(|i| w.exposed_rock(i).exposure_age_myr).collect()),
         ),
         r(
             FieldDecl::intensive::<Myr>("crust_age").about("crust age", "Age of the crust at the leaf.").present(Present::Plate),

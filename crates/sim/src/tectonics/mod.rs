@@ -591,6 +591,15 @@ pub struct Tectonics {
     /// Nodes gathered, summed over ticks (diagnostics, not saved).
     #[serde(skip)]
     pub gathered_nodes: u64,
+    /// Per-tick rock-column volume deltas (sr·m) for `World::rock_budget` (not saved).
+    #[serde(skip)]
+    pub col_removed_slab_sr_m: f64,
+    #[serde(skip)]
+    pub col_collision_stacked_sr_m: f64,
+    #[serde(skip)]
+    pub col_subduction_erosion_sr_m: f64,
+    #[serde(skip)]
+    pub col_merge_delta_sr_m: f64,
 }
 
 /// Purposes of keyed random draws.
@@ -670,6 +679,10 @@ impl Tectonics {
         self.ticks += 1;
         self.tick_yr = dt_yr;
         self.crust_events.clear();
+        self.col_removed_slab_sr_m = 0.0;
+        self.col_collision_stacked_sr_m = 0.0;
+        self.col_subduction_erosion_sr_m = 0.0;
+        self.col_merge_delta_sr_m = 0.0;
         // Tectonic thickness gains the uplift since the last tick (the same
         // rule as `World::step_crust_airy`, without surface loads).
         let mut clock = std::time::Instant::now();

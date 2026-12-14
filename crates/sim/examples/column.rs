@@ -155,8 +155,44 @@ fn measure_snapshot(tag: &str, w: &World) {
     );
 }
 
+fn run_drift(level: u32, myr: f64) {
+    let dt = 5e5; // 0.5 Myr/tick -> 100 ticks for 50 Myr
+    let steps = (myr * 1e6 / dt).round() as usize;
+    println!("=== E2 3-seed drift check: level={level}, {myr:.0} Myr ({steps} ticks @ 0.5 Myr) ===");
+    println!("seed | mode    | T_mean_C | land_% | land_elev_m | sed_sea_e15 | budget_rel_err | time_s");
+    for seed in [1u32, 2, 3] {
+        for (label, w_erod, w_alb) in [("off", 0.0, 0.0), ("default", 0.5, 0.35)] {
+            let mut params = Params { rock_erodibility_weight: w_erod, ..Params::default() };
+            params.climate.rock_albedo_weight = w_alb;
+            let t0 = Instant::now();
+            let mut w = World::new(level, seed, params);
+            for _ in 0..steps {
+                w.step(dt);
+            }
+            let s = w.stats();
+            let actual = w.total_column_volume_m3() + w.total_regolith_volume_m3();
+            let rel_err = w.rock_budget.residual_m3(actual).abs() / w.rock_budget.scale_m3();
+            println!(
+                "{seed:4} | {label:7} | {:8.3} | {:6.2} | {:11.1} | {:11.3} | {:14.3e} | {:6.2}",
+                w.climate_grid.climate.global_mean_c,
+                s.land_fraction * 100.0,
+                s.mean_land_elevation_m,
+                w.sediment_to_deep_ocean_m3 / 1e15,
+                rel_err,
+                t0.elapsed().as_secs_f64()
+            );
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("drift") {
+        let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(7);
+        let myr: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(50.0);
+        run_drift(level, myr);
+        return;
+    }
     let level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(6);
     let seed: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
     let myr: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(500.0);
