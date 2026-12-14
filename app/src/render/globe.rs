@@ -72,8 +72,8 @@ impl Globe {
     }
 
     /// Shown ground height above sea level at Bevy unit direction `bevy_dir`
-    /// (metres, matching the CDLOD tile vertex shader's `shore` + `disp_recipe`
-    /// + `eval_height_split` twin at vertex spacing `v_spacing` radians).
+    /// (metres, matching the CDLOD tile vertex shader's `shore`, `disp_recipe`,
+    /// and `eval_height_split` twin at vertex spacing `v_spacing` radians).
     /// Returns 0 over sea or before elevation data has arrived.
     pub(crate) fn surface_height_m_at(&self, bevy_dir: Vec3, v_spacing: f32) -> f32 {
         self.surface_height_m_at_f64(bevy_dir.as_dvec3(), v_spacing)

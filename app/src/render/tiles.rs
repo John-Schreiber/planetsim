@@ -376,19 +376,6 @@ impl FrustumPlanes {
         Self { planes, count }
     }
 
-    /// True if a bounding sphere `(center, radius)` lies completely outside any
-    /// frustum plane.
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn culls_sphere(&self, center: Vec3, radius: f32) -> bool {
-        for &(n, d) in &self.planes[..self.count] {
-            if n.dot(center) + d < -radius {
-                return true;
-            }
-        }
-        false
-    }
-
     /// True if all 8 corners of a tile's displaced spherical-frustum volume
     /// lie completely outside any single frustum plane (with `pad` covering
     /// spherical-cap bulge on coarse tiles). Unlike a bounding sphere, tall
