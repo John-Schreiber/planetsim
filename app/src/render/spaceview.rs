@@ -21,8 +21,6 @@
 //!
 //! Kept as its own module so it can stay as a debug view through 0c.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bevy::prelude::*;
@@ -37,14 +35,6 @@ use crate::render::globe::Globe;
 use crate::render::tiles::TileState;
 use crate::util::async_job::AsyncJob;
 use crate::util::math::to_bevy;
-
-static WANTED: AtomicBool = AtomicBool::new(false);
-
-/// Whether the inspector is on: the sim thread then adds plate ids and
-/// discharge per cell to its frames.
-pub(crate) fn wanted() -> bool {
-    WANTED.load(Ordering::Relaxed)
-}
 
 /// `app/assets/spaceview.toml`.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -108,23 +98,15 @@ impl Look {
     }
 }
 
-/// What the background build reads: the real adaptive keys of `World::space`
-/// plus the display elevation for draping outlines onto the globe.
+/// What the background build reads: the real adaptive topology and elevation
+/// for draping leaf outlines onto the globe.
 struct Inputs {
-    mesh_level: u32,
     seed: u64,
-    keys: Vec<Key>,
+    topology: Topology,
     elevation: Vec<f32>,
     sea_level: f32,
     /// Shown height per metre above sea, planet radii.
     height_scale: f32,
-}
-
-/// Cached display topology for draping leaf outlines onto the globe surface.
-struct Cells {
-    level: u32,
-    seed: u64,
-    topo: Topology,
 }
 
 /// A finished build.
@@ -144,7 +126,6 @@ pub(crate) struct SpaceView {
     look: Option<Look>,
     space_cfg: Option<SpaceConfig>,
     job: AsyncJob<u64, Result<Built, String>>,
-    cells: Arc<Mutex<Option<Cells>>>,
     generation: u64,
     last_submit: Option<Instant>,
     entities: Option<(Entity, Entity)>,
@@ -160,7 +141,6 @@ impl Default for SpaceView {
             look: None,
             space_cfg: None,
             job: AsyncJob::new("spaceview"),
-            cells: Arc::new(Mutex::new(None)),
             generation: 0,
             last_submit: None,
             entities: None,
@@ -190,7 +170,6 @@ impl Plugin for SpaceViewPlugin {
             let mut sv = app.world_mut().resource_mut::<SpaceView>();
             sv.on = true;
             sv.tiles = std::env::var("PLANETSIM_SPACEVIEW").is_ok_and(|v| v == "tiles");
-            WANTED.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -223,7 +202,6 @@ pub(crate) fn update_space_view(
         } else {
             sv.on = !sv.on;
         }
-        WANTED.store(sv.on, Ordering::Relaxed);
         if sv.on {
             sv.last_submit = None;
         }
@@ -254,7 +232,6 @@ pub(crate) fn update_space_view(
             Err(e) => {
                 warn!("sim-space inspector: {e}");
                 sv.on = false;
-                WANTED.store(false, Ordering::Relaxed);
                 return;
             }
         }
@@ -263,20 +240,19 @@ pub(crate) fn update_space_view(
 
     // Start a rebuild at the configured cadence, once the world is there.
     let due = sv.last_submit.is_none_or(|t| t.elapsed().as_secs_f32() >= look.cfg.rebuild_every_s);
-    if due && let Some(frame) = &latest.0 && !frame.space_keys.is_empty() && globe.elevation.len() == globe.topology.len() && !globe.elevation.is_empty() {
+    if due && let Some(frame) = &latest.0 && globe.elevation.len() == globe.topology.len() && !globe.elevation.is_empty() {
         let inputs = Inputs {
-            mesh_level: frame.level,
             seed: frame.space_seed,
-            keys: frame.space_keys.clone(),
+            topology: globe.topology.clone(),
             elevation: globe.elevation.clone(),
             sea_level: globe.sea_level,
             height_scale: globe.shown_exaggeration / globe.radius_m,
         };
         sv.generation += 1;
         let generation = sv.generation;
-        let (cells, space_cfg) = (sv.cells.clone(), sv.space_cfg.clone().expect("loaded"));
+        let space_cfg = sv.space_cfg.clone().expect("loaded");
         let look2 = look.clone();
-        sv.job.submit(generation, move || build(&inputs, &cells, &space_cfg, &look2));
+        sv.job.submit(generation, move || build(&inputs, &space_cfg, &look2));
         sv.last_submit = Some(Instant::now());
     }
 
@@ -367,21 +343,16 @@ fn elevation_at(topo: &Topology, elev: &[f32], p: V3) -> (f32, u32) {
     (e, tri[0])
 }
 
-fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, space_cfg: &SpaceConfig, look: &Look) -> Result<Built, String> {
+fn build(inp: &Inputs, space_cfg: &SpaceConfig, look: &Look) -> Result<Built, String> {
     let t0 = Instant::now();
-    let mut guard = cells.lock().map_err(|_| "cells lock poisoned".to_string())?;
-    if guard.as_ref().is_none_or(|c| c.level != inp.mesh_level || c.seed != inp.seed) {
-        let topo = Topology::new(inp.mesh_level, inp.seed);
-        *guard = Some(Cells { level: inp.mesh_level, seed: inp.seed, topo });
-    }
-    let cells = guard.as_ref().expect("filled above");
-    if cells.topo.len() != inp.elevation.len() {
-        return Err(format!("mesh level {} doesn't match {} cells", inp.mesh_level, inp.elevation.len()));
+    let keys = inp.topology.space.keys();
+    if inp.topology.len() != inp.elevation.len() {
+        return Err(format!("topology len {} doesn't match {} elevation cells", inp.topology.len(), inp.elevation.len()));
     }
 
     // Count real adaptive leaves per level (one source of truth: the sim's own tree).
     let mut level_counts = vec![0usize; sim_space::MAX_LEVEL as usize + 1];
-    for &k in &inp.keys {
+    for &k in keys {
         level_counts[k.level() as usize] += 1;
     }
     while level_counts.len() > 1 && level_counts.last() == Some(&0) {
@@ -389,10 +360,10 @@ fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, space_cfg: &SpaceConfig, lo
     }
 
     // Cap drawn lines if the view config limits max_leaves (keep finest leaves first).
-    let drawn_keys: Vec<Key> = if inp.keys.len() <= look.cfg.max_leaves {
-        inp.keys.iter().copied().filter(|k| k.level() <= look.cfg.max_level).collect()
+    let drawn_keys: Vec<Key> = if keys.len() <= look.cfg.max_leaves {
+        keys.iter().copied().filter(|k| k.level() <= look.cfg.max_level).collect()
     } else {
-        let mut ks: Vec<Key> = inp.keys.iter().copied().filter(|k| k.level() <= look.cfg.max_level).collect();
+        let mut ks: Vec<Key> = keys.iter().copied().filter(|k| k.level() <= look.cfg.max_level).collect();
         ks.sort_by(|a, b| b.level().cmp(&a.level()).then_with(|| a.cmp(b)));
         ks.truncate(look.cfg.max_leaves);
         ks
@@ -401,7 +372,7 @@ fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, space_cfg: &SpaceConfig, lo
     // Lines, built per leaf in parallel and gathered in order.
     let lift = look.cfg.lift as f64;
     let place = |p: V3| -> Vec3 {
-        let (e, _) = elevation_at(&cells.topo, &inp.elevation, p);
+        let (e, _) = elevation_at(&inp.topology, &inp.elevation, p);
         let h = (inp.height_scale * (e - inp.sea_level).max(0.0)) as f64;
         to_bevy(p) * (1.0 + h + lift) as f32
     };
@@ -446,7 +417,7 @@ fn build(inp: &Inputs, cells: &Mutex<Option<Cells>>, space_cfg: &SpaceConfig, lo
             }
         }
     }
-    Ok(Built { leaves, seams, count: inp.keys.len(), level_counts, build_ms: t0.elapsed().as_secs_f64() * 1e3 })
+    Ok(Built { leaves, seams, count: keys.len(), level_counts, build_ms: t0.elapsed().as_secs_f64() * 1e3 })
 }
 
 #[cfg(test)]
@@ -465,17 +436,15 @@ mod tests {
     fn builds_from_a_world() {
         let look = Look::load().unwrap();
         let w = sim::World::new(5, 1, sim::Params::default());
-        let view = w.space.level_view(5);
-        let elev: Vec<f32> = view.restrict_mean(&w.space, w.elevation()).into_iter().map(|h| h as f32).collect();
+        let elev: Vec<f32> = w.elevation().iter().map(|&h| h as f32).collect();
         let inputs = Inputs {
-            mesh_level: 5,
             seed: w.space.seed(),
-            keys: w.space.keys().to_vec(),
+            topology: Topology::from_space(w.space.clone()),
             elevation: elev,
             sea_level: w.params.sea_level_m as f32,
             height_scale: 1e-6,
         };
-        let b = build(&inputs, &Mutex::new(None), &SpaceConfig::load().unwrap(), &look).unwrap();
+        let b = build(&inputs, &SpaceConfig::load().unwrap(), &look).unwrap();
         assert_eq!(b.count, w.space.len());
         assert!(b.count > 6 * 4usize.pow(5), "real adaptive tree refined: {:?}", b.level_counts);
     }

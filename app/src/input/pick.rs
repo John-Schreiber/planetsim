@@ -21,8 +21,9 @@ pub(crate) struct Hit {
     pub(crate) dir: [f64; 3],
     /// The same direction in Bevy coordinates.
     pub(crate) bevy_dir: Vec3,
-    /// Simulation cell under it (for inspecting a place).
-    #[allow(dead_code)]
+    /// Adaptive leaf key under the pointer (stable across refinement passes).
+    pub(crate) key: sim_space::Key,
+    /// Current leaf index in `Globe::topology` (for local elevation lookup).
     pub(crate) cell: u32,
 }
 
@@ -67,7 +68,8 @@ pub(crate) fn surface_under(cursor: Vec2, camera: &Camera, camera_tf: &GlobalTra
         cell = globe.topology.nearest(to_sim(point.normalize()), cell);
     }
     let bevy_dir = point.normalize();
-    Some(Hit { dir: to_sim(bevy_dir), bevy_dir, cell })
+    let key = globe.topology.key(cell as usize);
+    Some(Hit { dir: to_sim(bevy_dir), bevy_dir, key, cell })
 }
 
 /// The place on the shown globe under the centre of `window`, if any.
@@ -99,7 +101,9 @@ fn map_under(origin: Vec3, dir: Vec3, globe: &Globe) -> Option<Hit> {
     let lat = p.y;
     let sim = [(lat.cos() * lon.cos()) as f64, (lat.cos() * lon.sin()) as f64, lat.sin() as f64];
     let bevy_dir = crate::to_bevy(sim).normalize();
-    Some(Hit { dir: sim, bevy_dir, cell: globe.topology.nearest_fast(sim) })
+    let cell = globe.topology.nearest_fast(sim);
+    let key = globe.topology.key(cell as usize);
+    Some(Hit { dir: sim, bevy_dir, key, cell })
 }
 
 pub(crate) fn update_cursor(
@@ -113,4 +117,32 @@ pub(crate) fn update_cursor(
     let (Ok(window), Ok((camera, tf))) = (window.single(), camera.single()) else { return };
     let Some(cursor) = window.cursor_position() else { return };
     hit.0 = surface_under(cursor, camera, tf, &globe, map.t);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::topology::Topology;
+
+    #[test]
+    fn adaptive_pick_resolves_refined_leaf_key() {
+        let mut space = sim::grid::uniform(4, 1);
+        // Refine leaves near the +X equator to level 7.
+        for _ in 0..3 {
+            let split: Vec<bool> = (0..space.len())
+                .map(|i| space.centre(i)[0] > 0.92 && space.key(i).level() < 7)
+                .collect();
+            if !split.iter().any(|&b| b) {
+                break;
+            }
+            space.refine(|i, _| split[i]);
+        }
+        let topo = Topology::from_space(space);
+        let p = [1.0, 0.0, 0.0];
+        let cell = topo.nearest_fast(p);
+        let key = topo.key(cell as usize);
+        assert_eq!(key.level(), 7, "pick should resolve the refined level-7 leaf");
+        assert_eq!(topo.index_of_key(key), Some(cell as usize));
+        assert!(key.contains(sim_space::Key::at(p, sim_space::MAX_LEVEL)));
+    }
 }

@@ -123,7 +123,7 @@ struct VertexOutput {
 }
 
 /// Shared `@group(3)` material bindings for `GlobeMaterial` and `TileMaterial`
-/// (tile-only bindings 2, 7, 8, 9, 15, 16 stay guarded by `@if(GLOBE_TILES)` in
+/// (tile-only bindings 2, 7, 8, 9, 15, 16, 17 stay guarded by `@if(GLOBE_TILES)` in
 /// `globe_vertex.wesl`). `sky_tex`/`sky_samp` (11/12) are declared in `air.wgsl`
 /// for fragment shaders and emitted here only when `include_sky` is true
 /// (vertex shader).

@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use sim::render::Layer;
 
+use crate::render::topology::GpuSpaceData;
 use crate::sim_bridge::prep::{CELL_WORDS, Prepared};
 
 /// Keyframe slots in the GPU buffer: the four a segment blends, plus one
@@ -40,11 +41,41 @@ pub(crate) struct Upload {
     /// The whole slot buffer (`SLOTS` × cells × `CELL_WORDS` words), when
     /// the keyframes changed since the last one; `None` to keep the last.
     pub(crate) cells: Option<Vec<u32>>,
-    /// Cells per slot (to match against the current mesh).
+    /// Updated GPU adaptive tree & Wendland sample buffers when the tree
+    /// changed since the last upload, delivered atomically with `cells`.
+    pub(crate) gpu_space: Option<GpuSpaceData>,
+    /// Tree generation matching `cells` and `gpu_space`.
+    pub(crate) space_gen: u64,
+    /// Cells per slot (to match against the current tree).
     pub(crate) n_cells: u32,
     /// Slots of keyframes j − 2 … j + 1 and their weights.
     pub(crate) slots: [u32; 4],
     pub(crate) weights: [f32; 4],
+}
+
+/// Remap packed cell records from `old_keys` to `new_keys` across a tree
+/// refinement/coarsening pass in O(N) pre-order Morton scan.
+///
+/// Unchanged leaves keep their exact packed record; newly split children
+/// inherit their parent's record; newly merged parents inherit their first
+/// child's record (showing as a clean cut until layer 1 step 3 eases).
+pub(crate) fn remap_packed_cells(old_keys: &[sim_space::Key], old_cells: &[u32], new_keys: &[sim_space::Key]) -> Vec<u32> {
+    debug_assert_eq!(old_cells.len(), old_keys.len() * CELL_WORDS);
+    let mut out = vec![0u32; new_keys.len() * CELL_WORDS];
+    if old_keys.is_empty() || new_keys.is_empty() {
+        return out;
+    }
+    let mut oi = 0usize;
+    for (ni, &nk) in new_keys.iter().enumerate() {
+        let nk_bits = nk.bits();
+        while oi + 1 < old_keys.len() && old_keys[oi].end() <= nk_bits {
+            oi += 1;
+        }
+        let src = oi * CELL_WORDS;
+        let dst = ni * CELL_WORDS;
+        out[dst..dst + CELL_WORDS].copy_from_slice(&old_cells[src..src + CELL_WORDS]);
+    }
+    out
 }
 
 /// Weights on keyframes `j − 2, j − 1, j, j + 1` for the point `s` (0–1) of
@@ -120,6 +151,12 @@ struct Playback {
     keys: VecDeque<Key>,
     next_id: u64,
     n_cells: usize,
+    /// Sorted leaf keys that every keyframe in `keys` is aligned to.
+    leaf_keys: Vec<sim_space::Key>,
+    space_gen: u64,
+    space_seed: u64,
+    /// GPU tree + sample buffers waiting to go out with the next upload.
+    pending_gpu_space: Option<GpuSpaceData>,
     /// Keyframe period, Myr.
     period: f64,
     layer: Option<Layer>,
@@ -153,16 +190,29 @@ impl Playback {
     fn push(&mut self, p: &mut Prepared) -> bool {
         let f = &p.frame;
         let (t, period, layer, paused) = (f.time_myr, f.burst_myr.max(1e-9), f.layer, f.paused);
+        let new_gen = f.space_gen;
+        let new_seed = f.space_seed;
+        let new_keys = f.space.keys();
         let cells = std::mem::take(&mut p.cells);
+        let gpu_space = p.gpu_space.take();
         let n_cells = cells.len() / CELL_WORDS;
-        let continues =
-            n_cells == self.n_cells && self.layer == Some(layer) && !paused && t >= self.newest && self.period == period;
-        if !continues || self.keys.is_empty() {
-            // First frame, a new mesh, a layer switch, paused (edits show at
-            // once), or time went backwards (a restart or a load): start over
-            // from this frame.
+        let continues = !self.keys.is_empty()
+            && self.layer == Some(layer)
+            && !paused
+            && t >= self.newest
+            && self.period == period
+            && self.space_seed == new_seed;
+        if !continues {
+            // First frame, a new world/seed, a layer switch, paused (edits show
+            // at once), or time went backwards (a restart or a load): start
+            // over from this frame.
+            let pending_gpu_space = gpu_space.or_else(|| self.pending_gpu_space.take());
             *self = Playback {
                 n_cells,
+                leaf_keys: new_keys.to_vec(),
+                space_gen: new_gen,
+                space_seed: new_seed,
+                pending_gpu_space,
                 period,
                 layer: Some(layer),
                 clock: t,
@@ -172,6 +222,22 @@ impl Playback {
             };
             self.add_key(t, cells);
             return true;
+        }
+        // Adaptive refinement pass: carry every existing keyframe onto the new
+        // leaf keys without resetting playback or flickering.
+        if new_gen != self.space_gen || new_keys != self.leaf_keys.as_slice() {
+            for k in &mut self.keys {
+                k.cells = remap_packed_cells(&self.leaf_keys, &k.cells, new_keys);
+            }
+            self.leaf_keys = new_keys.to_vec();
+            self.n_cells = n_cells;
+            self.space_gen = new_gen;
+            if gpu_space.is_some() {
+                self.pending_gpu_space = gpu_space;
+            }
+            self.keys_changed = true;
+        } else if gpu_space.is_some() {
+            self.pending_gpu_space = gpu_space;
         }
         if t > self.newest {
             let now = Instant::now();
@@ -239,16 +305,17 @@ impl Playback {
             }
             buf
         });
-        Some(Upload { cells, n_cells: self.n_cells as u32, slots, weights })
+        let gpu_space = self.pending_gpu_space.take();
+        Some(Upload { cells, gpu_space, space_gen: self.space_gen, n_cells: self.n_cells as u32, slots, weights })
     }
 }
 
-/// `newer` replaces `older`, which is dropped: keep a mesh swap it carried
-/// that `newer` lacks (or the renderer would get new-level data on the old
-/// mesh).
+/// `newer` replaces `older`, which is dropped: keep a topology swap it carried
+/// that `newer` lacks (or CPU readers would get new-tree data on the old
+/// topology).
 fn carry(mut older: Prepared, newer: &mut Prepared) {
-    if newer.new_mesh.is_none() {
-        newer.new_mesh = older.new_mesh.take();
+    if newer.new_topology.is_none() {
+        newer.new_topology = older.new_topology.take();
     }
 }
 
@@ -300,11 +367,14 @@ pub(crate) fn spawn(input: Arc<Mutex<Option<Prepared>>>, forward: Arc<Mutex<Opti
             if let Some(mut up) = playback.tick() {
                 let mut slot = shown.lock().expect("upload slot");
                 // Replacing an upload the renderer never took: keep its
-                // keyframe buffer if this one has none.
-                if up.cells.is_none()
-                    && let Some(old) = slot.take()
-                {
-                    up.cells = old.cells;
+                // keyframe buffer and GPU-space swap if this one has none.
+                if let Some(old) = slot.take() {
+                    if up.cells.is_none() && old.space_gen == up.space_gen {
+                        up.cells = old.cells;
+                    }
+                    if up.gpu_space.is_none() && old.space_gen == up.space_gen {
+                        up.gpu_space = old.gpu_space;
+                    }
                 }
                 *slot = Some(up);
             }
@@ -331,5 +401,64 @@ mod tests {
             }
         }
         assert!(lowest < -0.01, "lowest blend {lowest}");
+    }
+
+    /// Keyframe carry across simultaneous splits and merges (including the
+    /// constant-leaf-count case where `+k` splits and `-k` merges keep
+    /// `n_cells` unchanged): unchanged leaves keep their exact packed words,
+    /// split children inherit their parent, and merged parents inherit their
+    /// first child.
+    #[test]
+    fn remap_packed_cells_carries_across_split_and_merge() {
+        use super::{CELL_WORDS, remap_packed_cells};
+        let mut space = sim::grid::uniform(3, 1);
+        // First refine a couple of leaves so we have both coarse and fine leaves.
+        space.refine(|i, _| i == 0 || i == 5);
+        let old_keys = space.keys().to_vec();
+        let mut old_cells = vec![0u32; old_keys.len() * CELL_WORDS];
+        for (i, k) in old_keys.iter().enumerate() {
+            let tag = (k.bits() as u32) ^ ((k.bits() >> 32) as u32);
+            for w in 0..CELL_WORDS {
+                old_cells[i * CELL_WORDS + w] = tag.wrapping_add(w as u32);
+            }
+        }
+
+        // Now simultaneously split a coarse leaf and coarsen the 4 children of old leaf 0.
+        let child0 = old_keys[0];
+        let merge_parent = child0.parent().expect("refined leaf has parent");
+        let split_target = old_keys.iter().position(|k| k.level() == 3 && k.face() == 3).unwrap();
+        let split_key = old_keys[split_target];
+        let mut split_mask = vec![false; old_keys.len()];
+        split_mask[split_target] = true;
+        let merge_mask: Vec<bool> = old_keys.iter().map(|k| merge_parent.contains(*k)).collect();
+        let plan = space.plan_changes(&split_mask, &merge_mask);
+        let new_keys = plan.leaves;
+        assert_eq!(new_keys.len(), old_keys.len(), "simultaneous +1 split and -1 merge keeps leaf count equal");
+
+        let remapped = remap_packed_cells(&old_keys, &old_cells, &new_keys);
+        assert_eq!(remapped.len(), new_keys.len() * CELL_WORDS);
+
+        for (ni, &nk) in new_keys.iter().enumerate() {
+            let got = &remapped[ni * CELL_WORDS..(ni + 1) * CELL_WORDS];
+            if let Ok(oi) = old_keys.binary_search(&nk) {
+                // Unchanged leaf: exact word-for-word preservation.
+                assert_eq!(got, &old_cells[oi * CELL_WORDS..(oi + 1) * CELL_WORDS], "unchanged {nk:?}");
+            } else if split_key.contains(nk) {
+                // Split child: inherited parent's record.
+                assert_eq!(
+                    got,
+                    &old_cells[split_target * CELL_WORDS..(split_target + 1) * CELL_WORDS],
+                    "split child {nk:?}"
+                );
+            } else if nk == merge_parent {
+                // Merged parent: inherited first child's record.
+                let first_child = old_keys.partition_point(|k| *k < nk);
+                assert_eq!(
+                    got,
+                    &old_cells[first_child * CELL_WORDS..(first_child + 1) * CELL_WORDS],
+                    "merged parent {nk:?}"
+                );
+            }
+        }
     }
 }

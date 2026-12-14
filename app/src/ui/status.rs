@@ -121,16 +121,16 @@ fn ask_place(
     map: Res<crate::input::mapview::MapView>,
     link: Res<Link>,
     time: Res<Time>,
-    mut asked: Local<(Option<u32>, f32)>,
+    mut asked: Local<(Option<sim_space::Key>, f32)>,
 ) {
     let Ok(window) = window.single() else { return };
     let place = pointer_place(&hit, &grab, window, &camera, &globe, &map);
-    let cell = place.map(|h| h.cell);
+    let key = place.map(|h| h.key);
     let now = time.elapsed_secs();
-    if cell == asked.0 || now - asked.1 < ASK_EVERY_S {
+    if key == asked.0 || now - asked.1 < ASK_EVERY_S {
         return;
     }
-    *asked = (cell, now);
+    *asked = (key, now);
     let _ = link.tx.send(Command::Hover(place.map(|h| h.dir)));
 }
 
@@ -175,8 +175,9 @@ fn show(
     // until the answer for this one comes.
     let (whr, facts, fresh) = match place {
         Some(h) => {
-            let height = globe.elevation.get(h.cell as usize).map_or(0.0, |e| e - globe.sea_level);
-            let (facts, fresh) = mailbox.hovered_for(h.cell);
+            let idx = globe.topology.index_of_key(h.key).unwrap_or(h.cell as usize);
+            let height = globe.elevation.get(idx).map_or(0.0, |e| e - globe.sea_level);
+            let (facts, fresh) = mailbox.hovered_for(h.key);
             (where_text(h.dir, height), facts, fresh)
         }
         None => (String::new(), String::new(), false),

@@ -37,6 +37,9 @@ pub(crate) fn draw_rivers(
         (on_sphere, lon)
     };
     for &(a, b, strength) in &frame.rivers {
+        if a as usize >= topo.len() || b as usize >= topo.len() {
+            continue;
+        }
         let ((pa, lon_a), (pb, lon_b)) = (place(a), place(b));
         let colour = Color::linear_rgba(0.10 + 0.25 * strength, 0.30 + 0.45 * strength, 0.9 + 0.6 * strength, 0.55 + 0.45 * strength);
         if t <= 0.0 {

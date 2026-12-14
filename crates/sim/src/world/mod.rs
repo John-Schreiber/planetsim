@@ -169,8 +169,6 @@ pub struct Params {
     /// [`World::with_params`] reads it; [`World::new`] takes the level
     /// as an argument. Fixed when the planet is created.
     pub leaf_level: u32,
-    /// Cube level of the app's uniform display grid during D3–D4 (removed in H1).
-    pub display_level: u32,
     /// The base tick, years: what [`World::tick`] advances. Cadences in
     /// `schedule.toml` count these ticks. Older saves predate it.
     #[serde(default = "default_step_yr")]
@@ -268,7 +266,6 @@ impl Params {
             regolith_erodibility: 1.0,
             climate_level: 5,
             leaf_level: 7,
-            display_level: 7,
             step_yr: 1e5,
         }
     }

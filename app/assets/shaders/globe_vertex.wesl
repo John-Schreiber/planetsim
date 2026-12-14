@@ -6,9 +6,9 @@
 // - **CDLOD globe tiles (`@if(GLOBE_TILES)`):** one shared 33×33 grid mesh
 //   instanced per visible cube-sphere leaf tile (`tiles.rs`). Each vertex
 //   computes its continuous distance+limb morph, projects to the unit sphere
-//   via the tangent cube projection, bilinearly reads its domain-warped cell
-//   indices and barycentric weights from `cell_lookup`, and gathers keyframes
-//   from `cell_data`.
+//   via the tangent cube projection, locates its adaptive leaf by Morton key
+//   in `space_tree`, and gathers Wendland C2 kernel-weighted keyframes from
+//   `cell_data`.
 // - **Static refined mesh (`@if(!GLOBE_TILES)`):** used for the flat map,
 //   globe↔map blend, and `PLANETSIM_LEGACY_GLOBE=1`. Each vertex carries its
 //   unit-sphere direction, three simulation cells and weights, and flat-map
@@ -32,9 +32,34 @@ struct TileGpu {
 };
 
 @if(GLOBE_TILES)
-@group(3) @binding(15) var cell_lookup: texture_2d_array<u32>;
+@group(3) @binding(15) var<storage, read> space_tree: array<u32>;
 @if(GLOBE_TILES)
 @group(3) @binding(16) var<storage, read> tile_data: array<TileGpu>;
+@if(GLOBE_TILES)
+@group(3) @binding(17) var<storage, read> space_samples: array<vec4<f32>>;
+
+@if(GLOBE_TILES)
+fn locate_leaf(face: u32, uv: vec2<f32>) -> u32 {
+    let ix = min(u32(clamp(uv.x, 0.0, 1.0) * 65536.0), 65535u);
+    let iy = min(u32(clamp(uv.y, 0.0, 1.0) * 65536.0), 65535u);
+    let m = spread16(ix) | (spread16(iy) << 1u);
+    let b = (face << 12u) | (m >> 20u);
+    var lo = space_tree[4u + b * 2u];
+    var hi = space_tree[4u + b * 2u + 1u];
+    if (lo + 1u >= hi) {
+        return lo;
+    }
+    let morton_off = space_tree[1u];
+    while (lo + 1u < hi) {
+        let mid = (lo + hi) >> 1u;
+        if (space_tree[morton_off + mid] <= m) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
 
 // `cube_to_sphere(face, uv01)`, the tangent (equiangular) cube-face
 // projection, is generated from the one face table (`tiles::wgsl_consts`,
@@ -172,51 +197,96 @@ struct CellSample {
     rough: f32,
 };
 
+fn accum_leaf(cell: u32, wc: f32, acc: ptr<function, CellSample>) {
+    if (wc == 0.0) {
+        return;
+    }
+    let n = g.cells.x;
+    for (var s = 0u; s < 4u; s = s + 1u) {
+        let w = wc * g.weights[s];
+        if (w == 0.0) {
+            continue;
+        }
+        let base = (g.slots[s] * n + cell) * CELL_WORDS;
+        let e = bitcast<f32>(cell_data[base]);
+        (*acc).land += w * max(e, 0.0);
+        (*acc).code += w * (0.5 + 0.5 * clamp(e / 6000.0, -1.0, 1.0));
+        (*acc).grad += w * vec3<f32>(
+            bitcast<f32>(cell_data[base + 1u]),
+            bitcast<f32>(cell_data[base + 2u]),
+            bitcast<f32>(cell_data[base + 3u]),
+        );
+        let rg = unpack2x16unorm(cell_data[base + 4u]);
+        let b_glow = unpack2x16unorm(cell_data[base + 5u]);
+        (*acc).rgb += w * vec3<f32>(rg, b_glow.x);
+        (*acc).glow += w * b_glow.y;
+        (*acc).coast += w * unpack4x8unorm(cell_data[base + 6u]);
+        (*acc).life += w * unpack4x8unorm(cell_data[base + 7u]);
+        (*acc).climate += w * unpack4x8unorm(cell_data[base + 8u]);
+        (*acc).ground_a += w * unpack4x8unorm(cell_data[base + 9u]);
+        (*acc).ground_b += w * unpack4x8unorm(cell_data[base + 10u]);
+        (*acc).ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
+        (*acc).ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
+        let w13 = cell_data[base + 13u];
+        let w13_f = unpack4x8unorm(w13);
+        (*acc).fire += w * w13_f.x;
+        @if(GLOBE_TILES) {
+            let rn = w13_f.y;
+            (*acc).rough += w * (rn * rn * ROUGH_MAX_M);
+            (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+        }
+    }
+}
+
+@if(!GLOBE_TILES)
 fn accum_tri(cells: vec3<u32>, weights: vec3<f32>, scale: f32, acc: ptr<function, CellSample>) {
     if (scale <= 0.0) {
         return;
     }
-    let n = g.cells.x;
     for (var c = 0u; c < 3u; c = c + 1u) {
-        let cell = cells[c];
-        let wc = weights[c] * scale;
-        if (wc == 0.0) {
+        accum_leaf(cells[c], weights[c] * scale, acc);
+    }
+}
+
+@if(GLOBE_TILES)
+fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellSample>) {
+    let leaf = locate_leaf(face, uv);
+    let cand_off_off = space_tree[2u];
+    let cand_start = space_tree[3u];
+    let c0 = space_tree[cand_off_off + leaf];
+    let c1 = space_tree[cand_off_off + leaf + 1u];
+    var total = 0.0;
+    for (var k = c0; k < c1; k = k + 1u) {
+        let j = space_tree[cand_start + k];
+        let s = space_samples[j];
+        let d = up - s.xyz;
+        let q2 = dot(d, d) * (s.w * s.w);
+        if (q2 >= 1.0) {
             continue;
         }
-        for (var s = 0u; s < 4u; s = s + 1u) {
-            let w = wc * g.weights[s];
-            if (w == 0.0) {
-                continue;
-            }
-            let base = (g.slots[s] * n + cell) * CELL_WORDS;
-            let e = bitcast<f32>(cell_data[base]);
-            (*acc).land += w * max(e, 0.0);
-            (*acc).code += w * (0.5 + 0.5 * clamp(e / 6000.0, -1.0, 1.0));
-            (*acc).grad += w * vec3<f32>(
-                bitcast<f32>(cell_data[base + 1u]),
-                bitcast<f32>(cell_data[base + 2u]),
-                bitcast<f32>(cell_data[base + 3u]),
-            );
-            let rg = unpack2x16unorm(cell_data[base + 4u]);
-            let b_glow = unpack2x16unorm(cell_data[base + 5u]);
-            (*acc).rgb += w * vec3<f32>(rg, b_glow.x);
-            (*acc).glow += w * b_glow.y;
-            (*acc).coast += w * unpack4x8unorm(cell_data[base + 6u]);
-            (*acc).life += w * unpack4x8unorm(cell_data[base + 7u]);
-            (*acc).climate += w * unpack4x8unorm(cell_data[base + 8u]);
-            (*acc).ground_a += w * unpack4x8unorm(cell_data[base + 9u]);
-            (*acc).ground_b += w * unpack4x8unorm(cell_data[base + 10u]);
-            (*acc).ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
-            (*acc).ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
-            let w13 = cell_data[base + 13u];
-            let w13_f = unpack4x8unorm(w13);
-            (*acc).fire += w * w13_f.x;
-            @if(GLOBE_TILES) {
-                let rn = w13_f.y;
-                (*acc).rough += w * (rn * rn * ROUGH_MAX_M);
-                (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
-            }
-        }
+        let w = wendland_c2(sqrt(q2));
+        total += w;
+        accum_leaf(j, w, acc);
+    }
+    if (total > 0.0) {
+        let inv = 1.0 / total;
+        (*acc).land *= inv;
+        (*acc).code *= inv;
+        (*acc).grad *= inv;
+        (*acc).rgb *= inv;
+        (*acc).glow *= inv;
+        (*acc).coast *= inv;
+        (*acc).life *= inv;
+        (*acc).climate *= inv;
+        (*acc).ground_a *= inv;
+        (*acc).ground_b *= inv;
+        (*acc).ground_c *= inv;
+        (*acc).ground_d *= inv;
+        (*acc).fire *= inv;
+        (*acc).rough *= inv;
+        (*acc).amp *= inv;
+    } else {
+        accum_leaf(leaf, 1.0, acc);
     }
 }
 
@@ -294,34 +364,8 @@ fn vertex(v: Vertex) -> VertexOutput {
         let s_fine = tile.rect.z * TILE_FRAC_PI_2 / f32(TILE_QUADS);
         v_spacing = s_fine * (1.0 + morph);
 
-        // Bilinear lookup from the 6-layer node-centered cell lookup texture.
-        let dim = vec2<i32>(textureDimensions(cell_lookup));
-        let p = uv * vec2<f32>(dim - 1);
-        let i0 = vec2<i32>(floor(p));
-        let f = p - floor(p);
-        let i1 = min(i0 + 1, dim - 1);
-        let layer = i32(face);
-        let t00 = textureLoad(cell_lookup, i0, layer, 0);
-        let t10 = textureLoad(cell_lookup, vec2<i32>(i1.x, i0.y), layer, 0);
-        let t01 = textureLoad(cell_lookup, vec2<i32>(i0.x, i1.y), layer, 0);
-        let t11 = textureLoad(cell_lookup, i1, layer, 0);
-        let w00 = (1.0 - f.x) * (1.0 - f.y);
-        let w10 = f.x * (1.0 - f.y);
-        let w01 = (1.0 - f.x) * f.y;
-        let w11 = f.x * f.y;
-        let same = all(t00.xyz == t10.xyz) && all(t00.xyz == t01.xyz) && all(t00.xyz == t11.xyz);
-        if (same) {
-            let bw = unpack_lookup_weights(t00) * w00
-                + unpack_lookup_weights(t10) * w10
-                + unpack_lookup_weights(t01) * w01
-                + unpack_lookup_weights(t11) * w11;
-            accum_tri(t00.xyz, bw, 1.0, &acc);
-        } else {
-            accum_tri(t00.xyz, unpack_lookup_weights(t00), w00, &acc);
-            accum_tri(t10.xyz, unpack_lookup_weights(t10), w10, &acc);
-            accum_tri(t01.xyz, unpack_lookup_weights(t01), w01, &acc);
-            accum_tri(t11.xyz, unpack_lookup_weights(t11), w11, &acc);
-        }
+        // Direct adaptive leaf lookup and Wendland C2 gather (H1 / L1-2b).
+        accum_space(face, uv, up, &acc);
     }
 
     @if(!GLOBE_TILES) {
