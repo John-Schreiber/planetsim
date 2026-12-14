@@ -39,6 +39,9 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
     /// CDLOD globe tiles (A/B comparison escape hatch).
     pub(crate) legacy_globe: bool,
+    /// `PLANETSIM_PATCH`: enable the legacy focus patch (off by default since
+    /// L1-2f; kept for A/B comparison until Layer 1 Step 9).
+    pub(crate) patch_enabled: bool,
     /// `PLANETSIM_PATCH_KM`: optional focus-patch width override in km (default
     /// 102.4 km = 512² × 200 m; smaller values like 51 keep 256²).
     pub(crate) patch_km: Option<f64>,
@@ -104,6 +107,7 @@ impl AppConfig {
             bench: get("PLANETSIM_BENCH"),
             bench_views,
             legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
+            patch_enabled: is_truthy(get("PLANETSIM_PATCH").as_deref()),
             patch_km,
             credits,
             companion_port,
@@ -220,6 +224,7 @@ mod tests {
         assert!(!cfg.is_demo());
         assert!(!cfg.is_bench());
         assert!(!cfg.legacy_globe);
+        assert!(!cfg.patch_enabled);
         assert_eq!(cfg.credits, None);
         assert_eq!(cfg.companion_port, None);
     }

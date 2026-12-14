@@ -341,7 +341,7 @@ pub(crate) fn lit_ambient(orbit: &Orbit) -> f32 {
     AMBIENT_FAR + (AMBIENT_CLOSE - AMBIENT_FAR) * t * t
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn orbit_camera(
     mut orbit: ResMut<Orbit>,
     mut floating_origin: ResMut<FloatingOrigin>,
@@ -363,7 +363,7 @@ pub(crate) fn orbit_camera(
     let dt64 = dt as f64;
     // Pan speed follows altitude, so a drag moves the ground under the cursor
     // about the same amount at any zoom.
-    let pan = 0.005 * orbit.altitude.min(1.0).max(0.02);
+    let pan = 0.005 * orbit.altitude.clamp(0.02, 1.0);
     // A press that began on a window, or the wheel over one, belongs to the
     // UI (`windows.rs`).
     let dragging = buttons.pressed(MouseButton::Left) && !grab.pressed;

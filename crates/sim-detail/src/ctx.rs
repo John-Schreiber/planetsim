@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use sim_core::dmath::DetMath;
 use sim_space::{Key, Space};
 
 use crate::scene::{PartialSimInputs, PlaceholderAdapter, ResolvedInputs, ScenesTable};
@@ -47,7 +48,7 @@ pub fn default_context_tile_m() -> f64 {
 pub fn context_tile_level(radius_m: f64, finest_leaf_m: f64, context_tile_m: f64) -> u8 {
     let target_m = context_tile_m.max(1.0).min((finest_leaf_m / 8.0).max(1.0));
     let face_span_m = std::f64::consts::FRAC_PI_2 * radius_m.max(1e5);
-    let level = (face_span_m / target_m).log2().ceil().max(1.0) as u32;
+    let level = (face_span_m / target_m).log2_d().ceil().max(1.0) as u32;
     level.min(sim_space::MAX_LEVEL as u32) as u8
 }
 
@@ -203,7 +204,7 @@ pub fn build_tile_ctx(key: Key, snap: &CtxWorldSnapshot, table: &ScenesTable) ->
     let roughness_m = sample_linear_field(&snap.space, &snap.roughness_m, centre_sim, east_sim, north_sim, snap.radius_m, 0.0);
 
     let slope = (elevation_m.grad_en[0] * elevation_m.grad_en[0] + elevation_m.grad_en[1] * elevation_m.grad_en[1]).sqrt();
-    let lat_deg = centre_sim[2].clamp(-1.0, 1.0).asin().to_degrees();
+    let lat_deg = centre_sim[2].clamp(-1.0, 1.0).asin_d().to_degrees();
 
     let partial = PartialSimInputs {
         elevation_m: Some(elevation_m.value as f64),
@@ -451,7 +452,7 @@ mod tests {
         let radius_m = 6_371_000.0_f64;
         let leaf_m = 1_200.0_f64;
         let lvl = context_tile_level(radius_m, leaf_m, 150.0);
-        let key = context_key_for_dir([0.5, 0.5, 0.707_106_78], lvl);
+        let key = context_key_for_dir([0.5, 0.5, std::f64::consts::FRAC_1_SQRT_2], lvl);
         let size = 1.0 / (1u64 << lvl) as f64;
         let (face, _, ix, iy) = key.tile();
         let centre = sim_space::cube::face_uv_to_dir(face, (ix as f64 + 0.5) * size, (iy as f64 + 0.5) * size);
@@ -461,7 +462,7 @@ mod tests {
         // 1.0 K sinusoidal variation at 2.4 km wavelength (2 × leaf spacing).
         let k_wave = std::f64::consts::TAU / (2.0 * leaf_m);
         let temp_at = |dx_m: f64, dy_m: f64| -> f64 {
-            15.0 + 0.005 * dx_m - 0.003 * dy_m + 0.5 * (k_wave * dx_m).sin() * (k_wave * dy_m).cos()
+            15.0 + 0.005 * dx_m - 0.003 * dy_m + 0.5 * (k_wave * dx_m).sin_d() * (k_wave * dy_m).cos_d()
         };
         let eps = 1.0;
         let field = LinearField {
@@ -503,7 +504,7 @@ mod tests {
         let keys: Vec<Key> = (0..24)
             .map(|i| {
                 let a = i as f64 * 0.1;
-                let d = [a.cos() * 0.8, a.sin() * 0.8, 0.6];
+                let d = [a.cos_d() * 0.8, a.sin_d() * 0.8, 0.6];
                 context_key_for_dir(d, 16)
             })
             .collect();
@@ -511,7 +512,7 @@ mod tests {
         let mut cache = TileCtxCache::new(64, CTX_BUDGET_MS);
         cache.set_generation(1);
         let first_batch = cache.request_batch(&keys, &snap);
-        assert!(first_batch >= 1 && first_batch <= 32, "first batch {first_batch}");
+        assert!((1..=32).contains(&first_batch), "first batch {first_batch}");
 
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
         while cache.len() < keys.len() && Instant::now() < deadline {

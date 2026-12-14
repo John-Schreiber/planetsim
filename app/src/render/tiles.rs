@@ -203,6 +203,7 @@ const FACES_F64: [([f64; 3], [f64; 3], [f64; 3]); 6] = {
 
 /// Map `(face, u01, v01)` with `u01, v01 ∈ [0, 1]` to a unit direction on the
 /// sphere (Bevy axes) via the tangent (equiangular) cube projection.
+#[cfg(test)]
 #[inline]
 pub(crate) fn cube_to_sphere(face: usize, u01: f32, v01: f32) -> Vec3 {
     let (n, r, u) = FACES[face];
@@ -859,7 +860,7 @@ fn sync_tile_pool(
 /// sync `TileMaterial::data` from `GlobeMaterial`, and toggle visibility
 /// between CDLOD tiles (globe view) and the legacy refined mesh (flat map,
 /// globe↔map blend, or `PLANETSIM_LEGACY_GLOBE=1`).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn update_tiles(
     mut commands: Commands,
     mut globe: ResMut<Globe>,

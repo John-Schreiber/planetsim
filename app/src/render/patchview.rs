@@ -553,6 +553,10 @@ pub(crate) fn focus_trigger(
     globe: Res<crate::render::globe::Globe>,
     mut dwell: Local<Dwell>,
 ) {
+    // L1-2f: focus patch is off by default; set PLANETSIM_PATCH=1 for A/B comparison.
+    if !crate::util::config::AppConfig::get().patch_enabled {
+        return;
+    }
     let low = (orbit.altitude as f32) < FOCUS_ALTITUDE && map.t < 0.1;
     if !low {
         if dwell.active.is_some() && ((orbit.altitude as f32) > 2.0 * FOCUS_ALTITUDE || map.t > 0.1) {

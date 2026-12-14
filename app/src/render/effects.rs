@@ -852,6 +852,7 @@ impl Material for GlobeMaterial {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_globe_material(
     mut materials: ResMut<Assets<GlobeMaterial>>,
     origin: Res<crate::input::camera::FloatingOrigin>,

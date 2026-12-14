@@ -81,12 +81,12 @@ const HITCH_FLOOR_MS: f32 = 1000.0 / 60.0;
 const TREND_FRAMES: usize = 15;
 
 /// Altitude (radii) and leg of the sweep `t` seconds in.
-fn sweep_altitude(t: f32, top: f64) -> (f64, &'static str) {
-    let (hi, lo) = (top.ln(), MIN_ALTITUDE.ln());
+fn sweep_altitude(t: f32, top: f64, lo_alt: f64) -> (f64, &'static str) {
+    let (hi, lo) = (top.ln(), lo_alt.ln());
     if t < SWEEP_LEG_S {
         ((hi + (lo - hi) * (t / SWEEP_LEG_S) as f64).exp(), "down")
     } else if t < SWEEP_LEG_S + SWEEP_HOLD_S {
-        (MIN_ALTITUDE, "hold")
+        (lo_alt, "hold")
     } else {
         let u = ((t - SWEEP_LEG_S - SWEEP_HOLD_S) / SWEEP_LEG_S).min(1.0) as f64;
         ((lo + (hi - lo) * u).exp(), "up")
@@ -246,7 +246,7 @@ pub(crate) fn run(
     // Hold the camera on the view (a pan turns it steadily; the sweep sets
     // the altitude from its clock, so a slow frame moves it further).
     let (altitude, leg) = match state.phase {
-        Phase::Measure(t) if view.sweep => sweep_altitude((t - SKIP_S).max(0.0), view.altitude),
+        Phase::Measure(t) if view.sweep => sweep_altitude((t - SKIP_S).max(0.0), view.altitude, view.sweep_lo),
         _ => (view.altitude, ""),
     };
     orbit.spin = false;
@@ -267,7 +267,9 @@ pub(crate) fn run(
         Phase::Start => {}
         Phase::Settle(t) => {
             let t = t + dt;
-            let wants_patch = view.altitude < PATCH_ALTITUDE && view.pan == 0.0;
+            let wants_patch = crate::util::config::AppConfig::get().patch_enabled
+                && view.altitude < PATCH_ALTITUDE
+                && view.pan == 0.0;
             let ready = t >= view.settle && (!wants_patch || patch_shown || t >= PATCH_WAIT_S);
             state.phase = if ready { Phase::Measure(0.0) } else { Phase::Settle(t) };
             if ready {

@@ -171,7 +171,7 @@ impl HeightParams {
         let roughness_m = (inputs.relief_m.max(0.0) as f32).max(inputs.slope.max(0.0) as f32 * leaf_spacing_m * 0.25);
         let ridge = (inputs.slope as f32 * 2.5).clamp(0.15, 0.9);
         let rock = (1.0 - (inputs.regolith_m as f32 / 3.0).clamp(0.0, 1.0)).clamp(0.1, 0.95);
-        let age = ((inputs.exposure_age_yr.max(1.0).log10() as f32 - 2.0) / 5.0).clamp(0.0, 1.0);
+        let age = ((inputs.exposure_age_yr.max(1.0).log10_d() as f32 - 2.0) / 5.0).clamp(0.0, 1.0);
         let erode = ((inputs.erosion_rate_m_yr as f32 * 5000.0) + inputs.precipitation_m_yr as f32 * 0.3).clamp(0.0, 1.0);
         Self {
             leaf_spacing_m: leaf_spacing_m.max(100.0),

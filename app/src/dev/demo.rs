@@ -74,6 +74,18 @@ const SPACEVIEW_DEMO: &[(f32, &str)] = &[
     (16.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=ground`: fly down to 1.7 m eye height on rugged terrain and
+/// capture a ground-level screenshot (`out/demo-01.png`, L1-2 K2).
+const GROUND_DEMO: &[(f32, &str)] = &[
+    (4.0, "rugged"),
+    (4.5, "zoom"),
+    (5.0, "uninspect"),
+    (5.1, "bare"),
+    (5.2, "eye"),
+    (5.3, "look=0.25"),
+    (8.5, "shot"),
+];
+
 /// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.
 const FOCUS_DEMO: &[(f32, &str)] = &[
     (5.0, "rugged"),
@@ -319,6 +331,7 @@ pub(crate) fn demo(
         Some("coastab") => COASTAB_DEMO,
         Some("ui") => UI_DEMO,
         Some("spaceview") => SPACEVIEW_DEMO,
+        Some("ground") => GROUND_DEMO,
         _ => DEMO,
     };
     while let Some(&(at, what)) = script.get(*step) {
@@ -467,8 +480,15 @@ pub(crate) fn demo(
                 orbit.target_altitude = what[4..].parse().unwrap_or(orbit.target_altitude);
             }
             "low" => {
-                // As low as the camera goes, to see the patch's detail.
-                orbit.target_altitude = crate::input::camera::MIN_ALTITUDE;
+                // As low as the camera goes (legacy 25 km close-up).
+                orbit.target_altitude = crate::input::camera::LEGACY_LOW_ALTITUDE;
+            }
+            "eye" => {
+                // Band 0 eye height (1.7 m) over the limit surface.
+                orbit.spin = false;
+                let eye = crate::input::camera::eye_altitude_radii(globe.radius_m as f64);
+                orbit.target_altitude = eye;
+                orbit.altitude = eye;
             }
             "focus" => {
                 // Where the camera looks, as the real trigger does.
