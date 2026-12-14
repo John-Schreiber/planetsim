@@ -92,6 +92,8 @@ pub struct ShellRow {
     pub id: String,
     pub max_layers: u32,
     pub keep_top: u32,
+    #[serde(default)]
+    pub keep_top_m: f32,
 }
 
 /// `shells.toml`: layer counts per shell.
@@ -142,6 +144,9 @@ impl ShellsConfig {
             if row.keep_top >= row.max_layers {
                 return Err(format!("shell '{}': keep_top {} must be below max_layers {}", row.id, row.keep_top, row.max_layers));
             }
+            if !row.keep_top_m.is_finite() || row.keep_top_m < 0.0 {
+                return Err(format!("shell '{}': keep_top_m {} must be finite and >= 0", row.id, row.keep_top_m));
+            }
         }
         for s in ShellId::ALL {
             if !self.shell.iter().any(|r| r.id == s.name()) {
@@ -156,6 +161,12 @@ impl ShellsConfig {
         let r = self.shell.iter().find(|r| r.id == id.name()).expect("checked at load");
         (r.max_layers as u8, r.keep_top as u8)
     }
+
+    /// `(max_layers, keep_top, keep_top_m)` for a shell.
+    pub fn spec(&self, id: ShellId) -> (u8, u8, f32) {
+        let r = self.shell.iter().find(|r| r.id == id.name()).expect("checked at load");
+        (r.max_layers as u8, r.keep_top as u8, r.keep_top_m)
+    }
 }
 
 #[cfg(test)]
@@ -168,6 +179,7 @@ mod tests {
         assert!(c.jitter >= 0.0 && c.kernel_radius > 0.0);
         let s = ShellsConfig::load().unwrap();
         assert_eq!(s.get(ShellId::Rock), (24, 4));
+        assert_eq!(s.spec(ShellId::Rock), (24, 4, 100.0));
     }
 
     #[test]
