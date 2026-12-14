@@ -404,10 +404,10 @@ pub struct World {
     /// The cryosphere's derived output and totals (the ice itself is the
     /// stored field `core:ice`).
     pub cryosphere: crate::cryosphere::Cryosphere,
-    /// Cached level-7 coarse view for the cryosphere on refined trees
-    /// (rebuilt on demand on load and updated on refinement apply).
+    /// Cached level-7 coarse view for coast fetch and shelf width on refined
+    /// trees (rebuilt on demand on load and updated on refinement apply).
     #[serde(skip)]
-    pub(crate) ice_view: Option<sim_space::CoarseView>,
+    pub(crate) coast_view: Option<sim_space::CoarseView>,
     /// Stored start leaf level (coarsening floor; returned by [`World::level`]).
     pub(crate) start_level: u8,
     /// Pending refinement plan decided on the previous tick, applied at the
@@ -593,8 +593,8 @@ impl World {
 
     /// Staggered shoreline classification for `chunk` (1/`cadence` of leaves).
     pub(crate) fn update_coast_chunk(&mut self, chunk: std::ops::Range<usize>, cadence: u32) {
-        if self.space.finest_level() > 7 && self.ice_view.is_none() {
-            self.ice_view = Some(self.space.level_view(7));
+        if self.space.finest_level() > 7 && self.coast_view.is_none() {
+            self.coast_view = Some(self.space.level_view(7));
         }
         let reef = self.life.reef_life(&self.params.evolution);
         let input = crate::coast::CoastInputs {
@@ -610,7 +610,7 @@ impl World {
             vegetation: &self.climate.vegetation,
             reef_life: Some(&reef),
         };
-        self.coast.step_chunk(&self.params.coast, &input, chunk, cadence, self.ice_view.as_ref());
+        self.coast.step_chunk(&self.params.coast, &input, chunk, cadence, self.coast_view.as_ref());
     }
 
     /// Hydrothermal activity per cell: spreading ridges and arcs.
@@ -1525,94 +1525,29 @@ impl World {
     }
 
     /// One run of the cryosphere over `dt` years on the current climate
-    /// (`crate::cryosphere::step`). On trees finer than level 7, runs on a
-    /// fixed level 7 view until G1 replaces the explicit flow (0d plan §3.2).
+    /// (`crate::cryosphere::step`), directly on the adaptive leaves (0e G1 §4.3).
     pub(super) fn step_ice(&mut self, dt: f64) {
-        const ICE_VIEW_LEVEL: u8 = 7;
         let p = &self.params;
         let c = &self.climate;
         assert_eq!(c.temperature_c.len(), self.space.len(), "climate temperature length mismatch in step_ice");
-        if self.space.finest_level() <= ICE_VIEW_LEVEL {
-            let inp = crate::cryosphere::Inputs {
-                space: &self.space,
-                bed: self.fields.values(H.elevation),
-                sea: p.sea_level_m,
-                area_m2: &self.area_m2,
-                radius_m: p.radius_m,
-                temperature_c: &c.temperature_c,
-                amplitude_k: &c.temperature_amplitude_k,
-                precip_m_yr: &c.precip_m_yr,
-                seasonality: &c.precip_seasonality,
-                phase: &c.precip_phase,
-                lapse_k_per_km: p.climate.lapse_k_per_km,
-                water_density_kg_m3: p.tectonics.water_density_kg_m3,
-                rain_snow: crate::cryosphere::rain_snow(),
-            };
-            let mut ice = self.fields.values(H.ice).to_vec();
-            crate::cryosphere::step(&p.ice, &inp, &mut ice, &mut self.cryosphere, dt);
-            self.fields.values_mut(H.ice).copy_from_slice(&ice);
-            return;
-        }
-        if self.ice_view.is_none() {
-            self.ice_view = Some(self.space.level_view(ICE_VIEW_LEVEL));
-        }
-        let view = self.ice_view.as_ref().expect("built above");
-        let p = &self.params;
-        let c = &self.climate;
-        let vspace = view.space();
-        let r2 = p.radius_m * p.radius_m;
-        let v_area_m2: Vec<f64> = vspace.areas().par_iter().map(|a| a * r2).collect();
-        let elev = self.fields.values(H.elevation);
-        let ice_field = self.fields.values(H.ice);
-        let (((v_bed, v_temp), (v_amp, v_precip)), ((v_seas, v_phase), mut v_ice)) = rayon::join(
-            || {
-                rayon::join(
-                    || rayon::join(|| view.restrict_mean(&self.space, elev), || view.restrict_mean(&self.space, &c.temperature_c)),
-                    || {
-                        rayon::join(
-                            || if c.temperature_amplitude_k.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.temperature_amplitude_k) },
-                            || view.restrict_mean(&self.space, &c.precip_m_yr),
-                        )
-                    },
-                )
-            },
-            || {
-                rayon::join(
-                    || {
-                        rayon::join(
-                            || if c.precip_seasonality.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.precip_seasonality) },
-                            || if c.precip_phase.is_empty() { Vec::new() } else { view.restrict_mean(&self.space, &c.precip_phase) },
-                        )
-                    },
-                    || view.restrict_mean(&self.space, ice_field),
-                )
-            },
-        );
         let inp = crate::cryosphere::Inputs {
-            space: vspace,
-            bed: &v_bed,
+            space: &self.space,
+            bed: self.fields.values(H.elevation),
             sea: p.sea_level_m,
-            area_m2: &v_area_m2,
+            area_m2: &self.area_m2,
             radius_m: p.radius_m,
-            temperature_c: &v_temp,
-            amplitude_k: &v_amp,
-            precip_m_yr: &v_precip,
-            seasonality: &v_seas,
-            phase: &v_phase,
+            temperature_c: &c.temperature_c,
+            amplitude_k: &c.temperature_amplitude_k,
+            precip_m_yr: &c.precip_m_yr,
+            seasonality: &c.precip_seasonality,
+            phase: &c.precip_phase,
             lapse_k_per_km: p.climate.lapse_k_per_km,
             water_density_kg_m3: p.tectonics.water_density_kg_m3,
             rain_snow: crate::cryosphere::rain_snow(),
         };
-        let mut v_cryo = crate::cryosphere::Cryosphere { calved_m3: self.cryosphere.calved_m3, ..Default::default() };
-        crate::cryosphere::step(&p.ice, &inp, &mut v_ice, &mut v_cryo, dt);
-        let leaf_ice = view.prolong_inject(&v_ice);
-        self.fields.values_mut(H.ice).copy_from_slice(&leaf_ice);
-        self.cryosphere.mass_balance_m_yr = view.prolong_inject(&v_cryo.mass_balance_m_yr);
-        self.cryosphere.meltwater_m3_yr = view.prolong_split(&self.space, &v_cryo.meltwater_m3_yr);
-        self.cryosphere.velocity = view.owners().iter().map(|&u| v_cryo.velocity[u as usize]).collect();
-        self.cryosphere.calved_m3 = v_cryo.calved_m3;
-        self.cryosphere.substeps = v_cryo.substeps;
-        self.cryosphere.integrated_yr = v_cryo.integrated_yr;
+        let mut ice = self.fields.values(H.ice).to_vec();
+        crate::cryosphere::step(&p.ice, &inp, &mut ice, &mut self.cryosphere, dt);
+        self.fields.values_mut(H.ice).copy_from_slice(&ice);
     }
 
     /// Water held in the ice, m³ (taken from the ocean).

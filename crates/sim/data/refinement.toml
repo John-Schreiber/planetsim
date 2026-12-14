@@ -47,6 +47,17 @@ coarsen_below = 0.5
 max_level = 13
 priority = 5
 
+# Glaciated high relief & fast outlet glaciers / margins (G1): refines mountain
+# glaciers and fast-flowing ice toward 1–2 km while flat ice-sheet interiors
+# stay at levels 8–9 via `ice` below (port-plan-0d0e.md §3.3 & §9.3 decision 6).
+[[criterion]]
+id = "ice_margin"
+signal = "ice_margin"       # m relief + 5 × speed (m/yr) on glaciated leaves
+refine_above = 600.0
+coarsen_below = 300.0
+max_level = 13
+priority = 5
+
 # Marks (layer 1): a leaf holding a mark of band 3 or finer keeps detail
 # while the mark lives. Signal is 0 until marks exist.
 [[criterion]]

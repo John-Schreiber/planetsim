@@ -620,7 +620,7 @@ impl Coast {
         }
 
         // Coarse view at level 7 for fetch and shelf width (identity on uniform
-        // worlds at level <= 7; reuses cached `ice_view` when available).
+        // worlds at level <= 7; reuses cached `coast_view` when available).
         let owned_view = if cached_view.is_none() && space.finest_level() > FETCH_VIEW_LEVEL {
             Some(space.level_view(FETCH_VIEW_LEVEL))
         } else {

@@ -603,6 +603,16 @@ category = "Surface"
 doc = "Glen's rate factor relative to clean ice at −10 °C (3.5e-25 Pa⁻³ s⁻¹, Cuffey & Paterson 2010); softer warm or dusty ice is 2–5×."
 
 [[knob]]
+key = "ice.response_yr"
+field = "ice.response_yr"
+units = "yr"
+min = 0.0
+max = 1000000.0
+default = 30000.0
+category = "Surface"
+doc = "Characteristic response time for ice sheets easing toward the climate's steady-state thickness (0 = instant steady state)."
+
+[[knob]]
 key = "surface.regolith_production"
 field = "regolith_production_m_yr"
 units = "m/yr"
