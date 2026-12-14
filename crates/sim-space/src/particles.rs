@@ -181,6 +181,12 @@ pub fn to_rest(r: &Mat3, world: V3) -> V3 {
 impl Particles {
     /// An empty store; rock columns hold `cap` layers, sparing `keep_top`.
     pub fn new(cap: u8, keep_top: u8) -> Self {
+        Self::with_keep_top_m(cap, keep_top, 0.0)
+    }
+
+    /// An empty store; rock columns hold `cap` layers, sparing the top
+    /// `keep_top` layers or `keep_top_m` metres (whichever is more).
+    pub fn with_keep_top_m(cap: u8, keep_top: u8, keep_top_m: f32) -> Self {
         Particles {
             next_id: 0,
             id: Vec::new(),
@@ -192,7 +198,7 @@ impl Particles {
             attr_names: Vec::new(),
             attr_default: Vec::new(),
             attrs: Vec::new(),
-            columns: Columns::new(0, cap, keep_top),
+            columns: Columns::new(0, cap, keep_top).with_keep_top_m(keep_top_m),
         }
     }
 

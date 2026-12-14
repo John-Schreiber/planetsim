@@ -3,7 +3,8 @@
 
 use rayon::prelude::*;
 
-use super::super::geology::{Grain, Rock, to_linear, to_srgb};
+use super::super::MaterialId;
+use super::super::geology::{Grain, core_materials, to_linear, to_srgb};
 use super::{Patch, PatchParams};
 use crate::dmath::DetMath;
 use crate::noise::smoothstep;
@@ -26,9 +27,9 @@ pub struct RegMix {
 
 impl RegMix {
     /// The crust a drying lake leaves: white evaporite salts, derived from
-    /// `Rock::Evaporite` in `data/rocks.toml`.
+    /// `core:evaporite` in `data/materials.toml`.
     pub fn salt() -> Self {
-        let pr = Rock::Evaporite.props();
+        let pr = core_materials().evaporite.props();
         RegMix { col: to_linear(pr.col), clay: 0.0, sand: 0.0, coarse: 0.0, salt: 1.0, p: 0.0 }
     }
 
@@ -48,33 +49,36 @@ impl RegMix {
 
     /// What weathering of `rock` in place makes: its grain, its colour
     /// (sand paler, as sorting and bleaching leave it; clay a little darker).
-    pub fn weathered(rock: Rock) -> Self {
-        Self::table()[rock as usize].0
+    pub fn weathered(rock: MaterialId) -> Self {
+        Self::table()[rock.0 as usize].0
     }
 
     /// What falls off a face of `rock`: blocks for strong rock, its own
     /// regolith for weak rock that falls apart.
-    pub fn talus(rock: Rock) -> Self {
-        Self::table()[rock as usize].1
+    pub fn talus(rock: MaterialId) -> Self {
+        Self::table()[rock.0 as usize].1
     }
 
-    /// (weathered, talus) per rock, worked out once.
-    fn table() -> &'static [(RegMix, RegMix); Rock::ALL.len()] {
-        static TABLE: std::sync::OnceLock<[(RegMix, RegMix); Rock::ALL.len()]> = std::sync::OnceLock::new();
+    /// (weathered, talus) per material, worked out once.
+    fn table() -> &'static [(RegMix, RegMix)] {
+        static TABLE: std::sync::OnceLock<Vec<(RegMix, RegMix)>> = std::sync::OnceLock::new();
         TABLE.get_or_init(|| {
-            Rock::ALL.map(|rock| {
-                let pr = rock.props();
-                let [clay, sand, coarse] = pr.grain.fractions();
-                let lin = to_linear(pr.col);
-                let col = lin.map(|c| (c + (1.0 - c) * 0.12 * sand) * (1.0 - 0.08 * clay));
-                let weathered = RegMix { col, clay, sand, coarse, salt: 0.0, p: pr.comp.p };
-                let mut talus = weathered;
-                if pr.sc >= 1.5 {
-                    talus.col = lin;
-                    (talus.clay, talus.sand, talus.coarse) = (0.1, 0.15, 0.75);
-                }
-                (weathered, talus)
-            })
+            let n = sim_detail::tables::materials().rows.len();
+            (0..n)
+                .map(|i| {
+                    let pr = MaterialId(i as u16).props();
+                    let [clay, sand, coarse] = pr.grain.fractions();
+                    let lin = to_linear(pr.col);
+                    let col = lin.map(|c| (c + (1.0 - c) * 0.12 * sand) * (1.0 - 0.08 * clay));
+                    let weathered = RegMix { col, clay, sand, coarse, salt: 0.0, p: pr.comp.p };
+                    let mut talus = weathered;
+                    if pr.sc >= 1.5 {
+                        talus.col = lin;
+                        (talus.clay, talus.sand, talus.coarse) = (0.1, 0.15, 0.75);
+                    }
+                    (weathered, talus)
+                })
+                .collect()
         })
     }
 
@@ -117,24 +121,24 @@ pub struct Surface {
     pub col: [f64; 3],
     /// PBR roughness, ≥ 0.5 (the owner wants little sheen).
     pub roughness: f64,
-    /// Material id: the `Rock` discriminant (0–13) where rock shows, or
-    /// `REGOLITH_ID + Grain` (16 clay, 17 sand, 18 grit, 19 scree) where
-    /// regolith covers it, or `SALT_ID` (20) on a salt crust.
-    pub material: u8,
+    /// Material id: the interned `MaterialId.0` where rock shows, or
+    /// `REGOLITH_ID + Grain` where regolith covers it, or `SALT_ID` on a
+    /// salt crust.
+    pub material: u16,
     /// Regolith thickness, m.
     pub regolith: f64,
 }
 
 /// First material id of regolith (see `Surface::material`).
-pub const REGOLITH_ID: u8 = 16;
+pub const REGOLITH_ID: u16 = 0xF000;
 /// Material id of a salt crust.
-pub const SALT_ID: u8 = REGOLITH_ID + 4;
+pub const SALT_ID: u16 = REGOLITH_ID + 4;
 
 impl Patch {
     /// Erodibility (relative to the base K) of cell `i` with `rock` on top:
     /// the rock's, or the regolith's where it covers it. Fine regolith is
     /// easy to move; a coarse scree apron armours the weak rock under it.
-    pub(super) fn erodibility(&self, i: usize, rock: Rock) -> f64 {
+    pub(super) fn erodibility(&self, i: usize, rock: MaterialId) -> f64 {
         let kr = rock.props().k;
         if !self.params.regolith || self.reg[i] <= 0.0 {
             return kr;
@@ -182,7 +186,7 @@ impl Patch {
 
     /// What a cell sheds when `reg_part` m of its regolith and `rock_part`
     /// m of its rock (`rock` on top) come off together.
-    pub(super) fn shed_mix(&self, i: usize, reg_part: f64, rock_part: f64, rock: Rock) -> RegMix {
+    pub(super) fn shed_mix(&self, i: usize, reg_part: f64, rock_part: f64, rock: MaterialId) -> RegMix {
         let mut m = RegMix::talus(rock);
         m.blend(rock_part, &self.mix[i], reg_part);
         m
@@ -191,7 +195,7 @@ impl Patch {
     /// Soil production: bare rock turns into regolith fastest, and slower
     /// under cover (Heimsath et al. 1997). Limestone and salt mostly
     /// dissolve, so the ground lowers as they weather.
-    pub(super) fn produce(&mut self, top: &[Rock], dt: f64) {
+    pub(super) fn produce(&mut self, top: &[MaterialId], dt: f64) {
         let area = self.g.dx * self.g.dx;
         let Patch { h, reg, mix, is_base, runoff, dissolved, cover, params: p, .. } = self;
         h.par_iter_mut().zip(reg.par_iter_mut()).zip(mix.par_iter_mut()).zip(dissolved.par_iter_mut()).enumerate().for_each(|(i, (((h, reg), mix), sol))| {
@@ -238,11 +242,11 @@ impl Patch {
         // A coarse lag on dry ground darkens to a varnished pavement.
         let ground = m.col.map(|c| c * (1.0 - 0.25 * arid * m.coarse));
         let material = if o < 0.5 {
-            rock as u8
+            rock.0
         } else if m.salt > 0.5 {
             SALT_ID
         } else {
-            REGOLITH_ID + grain as u8
+            REGOLITH_ID + grain as u16
         };
         Surface {
             col: to_srgb([0, 1, 2].map(|k| face[k] + (ground[k] - face[k]) * o)),
@@ -439,7 +443,7 @@ impl Patch {
     /// Cliff retreat and creep (explicit, from the same state). Creep
     /// moves regolith first; where a cell gains, its regolith takes on
     /// the mix its uphill neighbours supply.
-    pub(super) fn hillslope_step(&mut self, p: &PatchParams, top: &[Rock], dt: f64) {
+    pub(super) fn hillslope_step(&mut self, p: &PatchParams, top: &[MaterialId], dt: f64) {
         let n2 = self.h.len();
         let (h, g, is_base, reg, mix, cover) = (&self.h, &self.g, &self.is_base, &self.reg, &self.mix, &self.cover);
         let supply = |j: usize| if reg[j] > 0.05 { mix[j] } else { RegMix::weathered(top[j]) };

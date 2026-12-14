@@ -12,6 +12,8 @@
 #               the lowest-cost pair of neighbouring layers merges.
 #   keep_top    the top layers compaction never merges (band 0 reads the
 #               top 4 of the rock column, band0-spec §3.2). < max_layers.
+#   keep_top_m  optional top depth (m) compaction spares, whichever is more
+#               than keep_top (rock: 100 m, band 1 §3.4). Default 0.
 #
 # Budget (replan, Layer 0): 24 rock layers × 12 B on the particle, 4 + 4
 # fluid layers × 12 B per leaf, about 40–80 MB at 100–200k leaves.
@@ -23,6 +25,7 @@ format = 1
 id = "rock"
 max_layers = 24      # replan suggestion (owner question 1); TUNE
 keep_top = 4         # band0-spec §3.2
+keep_top_m = 100.0   # band1-spec §3.4 / L1 #33
 
 [[shell]]
 id = "ocean"

@@ -2,7 +2,7 @@
 //! packers. Pure Rust, no image dependency.
 
 use crate::dmath::DetMath;
-use crate::patch::{Composition, Rock};
+use crate::patch::{Composition, core_materials};
 
 mod colors;
 mod equirect;
@@ -108,17 +108,20 @@ pub fn legend(layer: Layer) -> Legend {
                     scale(&pal().ocean.label, &ocean, &|d| format!("{d:.0} m")),
                     scale(&pal().land.label, &pal().land.stops, &|h| format!("{h:.0} m")),
                 ],
-                swatches: vec![
-                    sw("sand", Composition::of_regolith(&Composition::of_rock(Rock::CrossSandstone), [0.0, 1.0, 0.0, 0.0], 0.0).colour()),
-                    sw("red soil", Composition::of_regolith(&Composition::of_rock(Rock::Granite), [1.0, 0.0, 0.0, 0.0], 1.0).colour()),
-                    sw("basalt", Composition::of_rock(Rock::TiltedBasalt).colour()),
-                    sw("granite", Composition::of_rock(Rock::Granite).colour()),
-                    sw("ice", pal().colour.ice),
-                    sw("sea ice", pal().colour.sea_ice),
-                    sw("lake", pal().colour.lake),
-                    sw("salt flat", pal().colour.salt),
-                    sw("river", pal().colour.river),
-                ],
+                swatches: {
+                    let m = core_materials();
+                    vec![
+                        sw("sand", Composition::of_regolith(&Composition::of_rock(m.cross_sandstone), [0.0, 1.0, 0.0, 0.0], 0.0).colour()),
+                        sw("red soil", Composition::of_regolith(&Composition::of_rock(m.granite), [1.0, 0.0, 0.0, 0.0], 1.0).colour()),
+                        sw("basalt", Composition::of_rock(m.tilted_basalt).colour()),
+                        sw("granite", Composition::of_rock(m.granite).colour()),
+                        sw("ice", pal().colour.ice),
+                        sw("sea ice", pal().colour.sea_ice),
+                        sw("lake", pal().colour.lake),
+                        sw("salt flat", pal().colour.salt),
+                        sw("river", pal().colour.river),
+                    ]
+                },
                 note: "bare ground takes the colour of its rock and soil; plants take the colour of the lineages living there",
             }
         }

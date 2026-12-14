@@ -270,8 +270,8 @@ pub trait Lithology: Sync {
     }
 }
 
-/// How readily a rock dissolves, 0–1, from `data/rocks.toml`.
-pub fn solubility(rock: crate::patch::Rock) -> f64 {
+/// How readily a rock dissolves, 0–1, from `data/materials.toml`.
+pub fn solubility(rock: crate::patch::MaterialId) -> f64 {
     rock.props().solubility
 }
 

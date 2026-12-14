@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-use super::geology::{Geology, Rock};
+use super::MaterialId;
+use super::geology::Geology;
 use super::grid::{Flow, Grid};
 use crate::dmath::DetMath;
 use crate::noise::Noise;
@@ -612,7 +613,7 @@ impl Patch {
         self.params.datum + self.lifted[i] - z
     }
 
-    pub fn rock_at(&self, i: usize, z: f64) -> Rock {
+    pub fn rock_at(&self, i: usize, z: f64) -> MaterialId {
         let (x, y) = self.g.xy(i);
         self.geo.rock(x, y, self.depth_at(i, z))
     }
@@ -624,7 +625,7 @@ impl Patch {
 
     /// The rock at the top of cell `i`'s rock (showing, or under its
     /// regolith).
-    pub fn top_rock(&self, i: usize) -> Rock {
+    pub fn top_rock(&self, i: usize) -> MaterialId {
         self.rock_at(i, self.rock_top(i) - 1.0)
     }
 
@@ -659,7 +660,7 @@ impl Patch {
         lap(&mut tm.route);
 
         // Rock at the top of each cell's rock.
-        let top: Vec<Rock> = (0..n2).into_par_iter().map(|i| self.top_rock(i)).collect();
+        let top: Vec<MaterialId> = (0..n2).into_par_iter().map(|i| self.top_rock(i)).collect();
         lap(&mut tm.rock);
         if p.regolith {
             // Weathering lowers the rock surface by millimetres a step, so

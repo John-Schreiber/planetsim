@@ -11,6 +11,7 @@ pub mod materials;
 pub mod microclimate;
 pub mod pace;
 pub mod roles;
+pub mod strata;
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -24,11 +25,19 @@ pub use materials::{MaterialClass, MaterialId, MaterialRow, MaterialTint, Materi
 pub use microclimate::{MU_CLIMATOLOGY_OUTPUTS, MU_OUTPUTS, MicroclimateTable};
 pub use pace::{EaseRow, EraRow, PaceTable};
 pub use roles::{BudgetRow, FigurePart, FigureRow, RoleRow, RolesTable};
+pub use strata::{GeneratedColumn, NamedColumnRow, NamedLayerRow, ParticleStrataInput, RegionsConfig, StrataCrust, StrataSetting, StrataTable, StratumRuleRow};
 
-/// Process-wide loaded [`MaterialsTable`], used by [`crate::geology::Rock::props`].
+/// Process-wide loaded [`MaterialsTable`], used by [`MaterialId::props`].
 pub fn materials() -> &'static MaterialsTable {
     static TABLE: OnceLock<MaterialsTable> = OnceLock::new();
     TABLE.get_or_init(|| MaterialsTable::load().unwrap_or_else(|e| panic!("materials.toml: {e}")))
+}
+
+/// Process-wide loaded [`StrataTable`], used by initial rock-column generation
+/// and the canyon plateau's named column.
+pub fn strata() -> &'static StrataTable {
+    static TABLE: OnceLock<StrataTable> = OnceLock::new();
+    TABLE.get_or_init(|| StrataTable::load().unwrap_or_else(|e| panic!("strata.toml: {e}")))
 }
 
 /// All ten Layer 1 tables loaded together from a given [`Roots`].
@@ -44,6 +53,7 @@ pub struct Layer1Tables {
     pub roles: RolesTable,
     pub marks: MarksTable,
     pub pace: PaceTable,
+    pub strata: StrataTable,
 }
 
 /// External ids from `sim` / `sim-space` needed for cross-table validation.
@@ -90,13 +100,15 @@ impl Layer1Tables {
             roles: RolesTable::load_in(roots)?,
             marks: MarksTable::load_in(roots)?,
             pace: PaceTable::load_in(roots)?,
+            strata: StrataTable::load_in(roots)?,
         })
     }
 
-    /// Run cross-table validation across all 10 Layer 1 tables plus `ctx`.
+    /// Run cross-table validation across all Layer 1 tables plus `ctx`.
     pub fn validate(&self, ctx: &ValidationContext) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
         self.materials.validate_against(&self.patterns, &mut issues);
+        self.strata.validate_against(&self.materials, &mut issues);
         self.looks.validate_against(&self.materials, ctx, &mut issues);
         self.microclimate.validate_against(ctx, &mut issues);
         self.roles.validate_against(&self.bands, &mut issues);

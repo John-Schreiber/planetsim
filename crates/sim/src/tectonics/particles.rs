@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use sim_core::units::{M, Myr, One};
-use sim_space::Space;
+use sim_space::{ShellId, ShellsConfig, Space};
 use sim_space::particles::{Attr, CrustType, NewParticle, Particles, State, orthonormalise, to_rest};
 
 use crate::dmath::DetMath;
@@ -21,8 +21,19 @@ use super::{Boundary, TectonicParams, Tectonics};
 
 /// Particle attribute names, in declaration order (one list: `declare`
 /// and `handles` both read it).
-const ATTRS: [&str; 8] =
-    ["thickness_m", "tectonic_m", "surface_load_m", "age_myr", "slab_travel_m", "slab_time_myr", "hidden_myr", "hidden_tick"];
+const ATTRS: [&str; 11] = [
+    "thickness_m",
+    "tectonic_m",
+    "surface_load_m",
+    "age_myr",
+    "slab_travel_m",
+    "slab_time_myr",
+    "hidden_myr",
+    "hidden_tick",
+    "bedding_dip_rad",
+    "bedding_strike_rad",
+    "joint_strike_rad",
+];
 
 /// Rotations are re-orthonormalised every this many ticks (port plan §4.2).
 const ORTHONORMALISE_EVERY: u64 = 64;
@@ -48,13 +59,18 @@ pub(super) struct Handles {
     /// without a break, and the tick it was last seen hidden.
     pub hidden_myr: Attr<Myr>,
     pub hidden_tick: Attr<One>,
+    /// Bedding dip angle (0 = flat, π/2 = vertical), radians.
+    pub bedding_dip: Attr<One>,
+    /// Bedding strike azimuth in the plate's rest frame, radians.
+    pub bedding_strike: Attr<One>,
+    /// Dominant joint strike azimuth in the plate's rest frame, radians.
+    pub joint_strike: Attr<One>,
 }
 
-/// A particle store with the tectonic attributes declared.
+/// A particle store with the tectonic attributes and rock column sizing from `shells.toml`.
 pub(super) fn new_store() -> Particles {
-    // Rock columns stay empty in 0c's step 5 (basement and sediment layers
-    // come with the materials table); the capacity is the smallest legal one.
-    let mut p = Particles::new(2, 1);
+    let (cap, keep_top, keep_top_m) = ShellsConfig::load().unwrap_or_default().spec(ShellId::Rock);
+    let mut p = Particles::with_keep_top_m(cap, keep_top, keep_top_m);
     p.declare::<M>(ATTRS[0], 0.0);
     p.declare::<M>(ATTRS[1], 0.0);
     p.declare::<M>(ATTRS[2], 0.0);
@@ -63,6 +79,9 @@ pub(super) fn new_store() -> Particles {
     p.declare::<Myr>(ATTRS[5], 0.0);
     p.declare::<Myr>(ATTRS[6], 0.0);
     p.declare::<One>(ATTRS[7], -1.0);
+    p.declare::<One>(ATTRS[8], 0.0);
+    p.declare::<One>(ATTRS[9], 0.0);
+    p.declare::<One>(ATTRS[10], 0.0);
     p
 }
 
@@ -1686,9 +1705,47 @@ impl Tectonics {
         self.cache.add_plate(k as u16, new_id);
     }
 
+    /// Each particle's total crustal thickness, m (parallel to `particles`).
+    pub fn particle_thickness_m(&self) -> &[f64] {
+        self.particles.attr(self.handles().thickness)
+    }
+
     /// Each particle's tectonic thickness, m (parallel to `particles`).
     pub fn particle_tectonic_m(&self) -> &[f64] {
         self.particles.attr(self.handles().tectonic)
+    }
+
+    /// Each particle's crust age, Myr (parallel to `particles`).
+    pub fn particle_age_myr(&self) -> &[f64] {
+        self.particles.attr(self.handles().age)
+    }
+
+    /// Each particle's bedding dip angle, radians (parallel to `particles`).
+    pub fn particle_bedding_dip_rad(&self) -> &[f64] {
+        self.particles.attr(self.handles().bedding_dip)
+    }
+
+    /// Each particle's bedding strike in the plate's rest frame, radians.
+    pub fn particle_bedding_strike_rad(&self) -> &[f64] {
+        self.particles.attr(self.handles().bedding_strike)
+    }
+
+    /// Each particle's dominant joint strike in the plate's rest frame, radians.
+    pub fn particle_joint_strike_rad(&self) -> &[f64] {
+        self.particles.attr(self.handles().joint_strike)
+    }
+
+    /// Implicit basement thickness of particle `k`, m (`thickness_m - sum(layers)`).
+    pub fn particle_basement_m(&self, k: usize) -> f64 {
+        (self.particle_thickness_m()[k] - self.particles.columns().depth(k) as f64).max(0.0)
+    }
+
+    /// Set bedding dip, bedding strike, and joint strike (radians) on particle `k`.
+    pub(crate) fn set_particle_orientation(&mut self, k: usize, dip_rad: f64, strike_rad: f64, joint_rad: f64) {
+        let h = self.handles();
+        self.particles.attr_mut(h.bedding_dip)[k] = dip_rad;
+        self.particles.attr_mut(h.bedding_strike)[k] = strike_rad;
+        self.particles.attr_mut(h.joint_strike)[k] = joint_rad;
     }
 
     /// Surface particle area over 4π, split by whether the particle's node
@@ -1762,6 +1819,9 @@ fn handles_of(parts: &Particles) -> Handles {
         slab_myr: get_myr(5),
         hidden_myr: get_myr(6),
         hidden_tick: parts.attr_handle::<One>(ATTRS[7]).expect("tectonic particle attribute"),
+        bedding_dip: parts.attr_handle::<One>(ATTRS[8]).expect("tectonic particle attribute"),
+        bedding_strike: parts.attr_handle::<One>(ATTRS[9]).expect("tectonic particle attribute"),
+        joint_strike: parts.attr_handle::<One>(ATTRS[10]).expect("tectonic particle attribute"),
     }
 }
 

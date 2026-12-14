@@ -182,6 +182,7 @@ impl World {
             climate_tendency: Default::default(),
             climate_grid,
             plates,
+            material_names: sim_detail::tables::materials().rows.iter().map(|r| r.id.clone()).collect(),
             crust_grid,
             crust: Default::default(),
             cryosphere: crate::cryosphere::Cryosphere::default(),
@@ -256,6 +257,103 @@ impl World {
         world.update_erodibility();
         world.route();
         world.update_coast();
+        world.init_rock_columns();
         world
+    }
+
+    /// Populate initial particle rock columns and bedding/joint orientations
+    /// from `strata.toml` (0e step E1). Deterministic and independent of
+    /// `self.rng`, so existing physics fields and `World::digest()` are unchanged.
+    fn init_rock_columns(&mut self) {
+        use sim_detail::geology::Setting;
+        use sim_detail::tables::{ParticleStrataInput, materials, strata};
+        use sim_space::particles::CrustType;
+
+        let mats = materials();
+        let st = strata();
+        let tr = self.crust_grid.transfer(&self.space);
+        let sea = self.params.sea_level_m;
+        let elev_grid: Vec<f64> = if tr.is_identity() {
+            self.elevation().to_vec()
+        } else {
+            tr.restrict(self.elevation())
+        };
+        let temp_grid: Vec<f64> = if tr.is_identity() {
+            self.climate.temperature_c.clone()
+        } else {
+            tr.restrict(&self.climate.temperature_c)
+        };
+        let precip_grid: Vec<f64> = if tr.is_identity() {
+            self.climate.precip_m_yr.clone()
+        } else {
+            tr.restrict(&self.climate.precip_m_yr)
+        };
+
+        let n = self.plates.particles.len();
+        let seed = self.seed;
+        let radius_m = self.params.radius_m;
+        let rots = self.plate_rotations();
+        let plates_arr = self.plates.particles.plates();
+        let rest_arr = self.plates.particles.rest();
+        let thick_arr = self.plates.particle_thickness_m();
+        let age_arr = self.plates.particle_age_myr();
+        let plumes = &self.plates.plumes;
+
+        // Precompute world positions so latitude and plume proximity are exact.
+        let world_pos = self.plates.particles.world_positions(&rots);
+        let generated: Vec<_> = (0..n)
+            .into_par_iter()
+            .map(|k| {
+                let crust = self.plates.particles.crust(k);
+                let elev_above = elev_grid.get(k).copied().unwrap_or(sea) - sea;
+                let temp_c = temp_grid.get(k).copied().unwrap_or(15.0);
+                let precip = precip_grid.get(k).copied().unwrap_or(0.8);
+                let wp = world_pos[k];
+                let abs_lat_deg = wp[2].clamp(-1.0, 1.0).asin_d().abs().to_degrees();
+                let near_plume = plumes.iter().any(|pl| {
+                    let dot = wp[0] * pl.pos[0] + wp[1] * pl.pos[1] + wp[2] * pl.pos[2];
+                    dot > 0.992 // within ~7 deg (~800 km on Earth)
+                });
+                let setting = match crust {
+                    CrustType::Oceanic => Setting::Platform,
+                    CrustType::Continental => {
+                        if near_plume {
+                            Setting::Volcanic
+                        } else if thick_arr[k] > 42_000.0 || elev_above > 1800.0 {
+                            Setting::Orogen
+                        } else {
+                            Setting::Platform
+                        }
+                    }
+                };
+                let inp = ParticleStrataInput {
+                    world_seed: seed,
+                    radius_m,
+                    plate: plates_arr[k],
+                    rest: rest_arr[k],
+                    crust,
+                    setting,
+                    thickness_m: thick_arr[k],
+                    age_myr: age_arr[k],
+                    abs_lat_deg,
+                    temperature_c: temp_c,
+                    precip_m_yr: precip,
+                    elev_above_sea_m: elev_above,
+                };
+                st.generate_particle(mats, &inp)
+            })
+            .collect();
+
+        let cap = self.plates.particles.columns().capacity() as usize;
+        for (k, g) in generated.into_iter().enumerate() {
+            if g.layers.len() <= cap {
+                self.plates.particles.columns_mut().set_column(k, &g.layers);
+            } else {
+                for l in g.layers {
+                    self.plates.particles.columns_mut().push_top(k, l);
+                }
+            }
+            self.plates.set_particle_orientation(k, g.bedding_dip_rad, g.bedding_strike_rad, g.joint_strike_rad);
+        }
     }
 }

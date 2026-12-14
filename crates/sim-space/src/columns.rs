@@ -94,6 +94,8 @@ impl Layer for FluidLayer {
 pub struct Columns<L: Layer> {
     cap: u8,
     keep_top: u8,
+    #[serde(default)]
+    keep_top_m: f32,
     layers: Vec<L>,
     count: Vec<u8>,
 }
@@ -103,7 +105,23 @@ impl<L: Layer> Columns<L> {
     /// `keep_top` (from `shells.toml`).
     pub fn new(n: usize, cap: u8, keep_top: u8) -> Self {
         assert!(cap >= 1 && keep_top < cap);
-        Columns { cap, keep_top, layers: vec![L::default(); n * cap as usize], count: vec![0; n] }
+        Columns { cap, keep_top, keep_top_m: 0.0, layers: vec![L::default(); n * cap as usize], count: vec![0; n] }
+    }
+
+    /// Also spare enough top layers to cover at least `keep_top_m` metres
+    /// (whichever is more than `keep_top`; `shells.toml`).
+    pub fn with_keep_top_m(mut self, keep_top_m: f32) -> Self {
+        assert!(keep_top_m.is_finite() && keep_top_m >= 0.0);
+        self.keep_top_m = keep_top_m;
+        self
+    }
+
+    pub fn keep_top(&self) -> u8 {
+        self.keep_top
+    }
+
+    pub fn keep_top_m(&self) -> f32 {
+        self.keep_top_m
     }
 
     pub fn len(&self) -> usize {
@@ -202,11 +220,29 @@ impl<L: Layer> Columns<L> {
     }
 
     /// Merge lowest-cost pairs until column `i` has at most `keep` layers,
-    /// never merging into the top `keep_top`. Ties go to the lowest index.
+    /// never merging into the top `keep_top` layers or top `keep_top_m` m
+    /// (whichever is more, falling back to `keep_top` if the top `keep_top_m`
+    /// covers the whole column so compaction can still free a slot). Ties go
+    /// to the lowest index.
     pub fn compact(&mut self, i: usize, keep: usize) {
         while self.count[i] as usize > keep {
             let c = self.count[i] as usize;
-            let last_pair = c.saturating_sub(self.keep_top as usize + 1);
+            let mut protected = self.keep_top as usize;
+            if self.keep_top_m > 0.0 {
+                let col = self.get(i);
+                let mut acc = 0.0f32;
+                let mut by_depth = 0usize;
+                for l in col.iter().rev() {
+                    by_depth += 1;
+                    acc += l.thickness();
+                    if acc >= self.keep_top_m {
+                        break;
+                    }
+                }
+                let max_protect = c.saturating_sub(2).max(self.keep_top as usize);
+                protected = protected.max(by_depth).min(max_protect);
+            }
+            let last_pair = c.saturating_sub(protected + 1);
             if last_pair == 0 {
                 return;
             }
@@ -261,6 +297,21 @@ impl<L: Layer> Columns<L> {
     }
 }
 
+impl Columns<RockLayer> {
+    /// Remap every stored layer's `material` handle using `map[old] -> new`
+    /// (used when loading a snapshot whose saved material table differs from
+    /// the current `materials.toml` ordering).
+    pub fn remap_materials(&mut self, map: &[u16]) {
+        let cap = self.cap as usize;
+        for (i, &c) in self.count.iter().enumerate() {
+            let s = i * cap;
+            for l in &mut self.layers[s..s + c as usize] {
+                l.material = map[l.material as usize];
+            }
+        }
+    }
+}
+
 impl Columns<FluidLayer> {
     /// Follow a refine or coarsen. On a split, children copy the parent's
     /// column (thickness is per area, so volume is kept). On a merge, layer
@@ -268,7 +319,7 @@ impl Columns<FluidLayer> {
     /// weighted by area × thickness, so volume, heat and tracer are kept. A
     /// missing layer counts as zero thickness.
     pub fn remap(&mut self, r: &Remap, space: &Space) {
-        let mut out = Columns::new(space.len(), self.cap, self.keep_top);
+        let mut out = Columns::new(space.len(), self.cap, self.keep_top).with_keep_top_m(self.keep_top_m);
         let mut n = 0;
         while n < r.origin.len() {
             match r.origin[n] {
@@ -349,6 +400,34 @@ mod tests {
         c.merge(0, 0);
         assert_eq!(c.get(0), [rock(1, 8.0, 100.0)]);
         assert_eq!(c.erode(0, 100.0, |_| {}), 8.0);
+    }
+
+    #[test]
+    fn compact_spares_keep_top_m_and_falls_back_when_all_thin() {
+        // 6 layers: bottom 3 are 200 m each, top 3 are 40 m each (120 m total).
+        // With keep_top = 1 and keep_top_m = 100.0, top 3 layers (40+40+40=120 >= 100)
+        // must be protected, so compaction merges among the bottom 3.
+        let mut c: Columns<RockLayer> = Columns::new(1, 6, 1).with_keep_top_m(100.0);
+        for (m, t) in [(1, 200.0), (1, 200.0), (2, 200.0), (3, 40.0), (4, 40.0), (5, 40.0)] {
+            c.push_top(0, rock(m, t, 10.0));
+        }
+        c.push_top(0, rock(6, 10.0, 1.0));
+        let col = c.get(0);
+        assert_eq!(col.len(), 6);
+        assert_eq!(col[0], rock(1, 400.0, 10.0));
+        assert_eq!(col[2], rock(3, 40.0, 10.0));
+        assert_eq!(col[3], rock(4, 40.0, 10.0));
+        assert_eq!(col[4], rock(5, 40.0, 10.0));
+        assert_eq!(col[5], rock(6, 10.0, 1.0));
+
+        // All thin (10 m each, total 60 m < 100 m): must still merge bottom pair
+        // rather than panicking when pushing onto a full column.
+        let mut thin: Columns<RockLayer> = Columns::new(1, 4, 1).with_keep_top_m(100.0);
+        for m in 1..=5 {
+            thin.push_top(0, rock(m, 10.0, 1.0));
+        }
+        assert_eq!(thin.get(0).len(), 4);
+        assert!((thin.depth(0) - 50.0).abs() < 1e-4);
     }
 
     #[test]

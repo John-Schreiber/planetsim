@@ -456,6 +456,15 @@ factor.*
 {{#include ../crates/sim/data/weather.toml:schema}}
 ```
 
+### 2.13 `strata.toml`
+
+Initial rock columns and named stratigraphic columns (data table H;
+[0d/0e plan §4.1](port-plan-0d0e.md#41-rock-columns)).
+
+```toml
+{{#include ../crates/sim/data/strata.toml:schema}}
+```
+
 **Left as Rust vocabularies** (they need code per value): pattern
 generators, feature functions, bake channels, mark shapes and fade
 models, drawing layers, placements and motions, coast factors, the

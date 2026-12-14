@@ -63,3 +63,38 @@ fn refuses_other_files_and_formats() {
     std::fs::remove_file(&path).ok();
     assert!(matches!(err, SnapshotError::Format { found, expected } if found == FORMAT + 1 && expected == FORMAT));
 }
+
+#[test]
+fn particle_columns_round_trip_and_remap_materials_by_name() {
+    let mut a = stepped(3, 7, 3);
+    let cols = a.plates.particles.columns();
+    let non_empty = (0..cols.len()).filter(|&i| !cols.get(i).is_empty()).count();
+    assert!(non_empty > 0, "initial rock columns should be populated");
+
+    // Reverse the saved material_names table and rewrite every layer's handle
+    // to simulate loading a save from a different mod/material ordering.
+    let n_mats = a.material_names.len();
+    let orig_layers: Vec<Vec<(String, f32, f32)>> = (0..cols.len())
+        .map(|i| {
+            cols.get(i)
+                .iter()
+                .map(|l| (a.material_names[l.material as usize].clone(), l.thickness, l.age))
+                .collect()
+        })
+        .collect();
+    let rev_map: Vec<u16> = (0..n_mats).map(|i| (n_mats - 1 - i) as u16).collect();
+    a.material_names.reverse();
+    a.plates.particles.columns_mut().remap_materials(&rev_map);
+
+    let bytes = a.snapshot_bytes().unwrap();
+    let b = World::from_snapshot_bytes(&bytes).unwrap();
+    let b_cols = b.plates.particles.columns();
+    for (i, expected) in orig_layers.iter().enumerate() {
+        let got: Vec<(String, f32, f32)> = b_cols
+            .get(i)
+            .iter()
+            .map(|l| (b.material_names[l.material as usize].clone(), l.thickness, l.age))
+            .collect();
+        assert_eq!(&got, expected, "column {i} material names diverged after remap");
+    }
+}

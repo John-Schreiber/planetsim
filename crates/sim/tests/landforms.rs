@@ -400,32 +400,34 @@ fn strike_slip_offsets_a_trench() {
 
 #[test]
 fn rocks_carry_solubility_and_faulted_settings_use_the_new_rocks() {
-    use sim::patch::{Geology, Rock, Setting};
-    for r in Rock::ALL {
+    use sim::patch::{Geology, MaterialId, Setting, core_materials};
+    let m = core_materials();
+    for id in sim_detail::tables::materials::REQUIRED_CORE_MATERIALS {
+        let r = MaterialId::of(id);
         let s = r.props().solubility;
-        assert!((0.0..=1.0).contains(&s), "{r:?} solubility {s}");
+        assert!((0.0..=1.0).contains(&s), "{id} solubility {s}");
     }
-    assert_eq!(Rock::Evaporite.props().solubility, 1.0);
-    assert!(Rock::CapLimestone.props().solubility >= SOLUBLE_MIN && Rock::MassiveLimestone.props().solubility >= SOLUBLE_MIN);
-    assert_eq!(Rock::Granite.props().solubility, 0.0);
-    assert!(Rock::Alluvium.props().solubility < 0.2);
+    assert_eq!(m.evaporite.props().solubility, 1.0);
+    assert!(m.cap_limestone.props().solubility >= SOLUBLE_MIN && m.massive_limestone.props().solubility >= SOLUBLE_MIN);
+    assert_eq!(m.granite.props().solubility, 0.0);
+    assert!(m.alluvium.props().solubility < 0.2);
     // Which rocks each faulted setting shows in its top 1.5 km.
     let found = |setting: Setting| {
         let g = Geology::new(3, 50_000.0).with_setting(setting);
         let mut seen = std::collections::BTreeSet::new();
         for i in 0..60 {
             for d in 0..150 {
-                seen.insert(format!("{:?}", g.rock(i as f64 * 830.0, i as f64 * 470.0, d as f64 * 10.0)));
+                seen.insert(g.rock(i as f64 * 830.0, i as f64 * 470.0, d as f64 * 10.0).name());
             }
         }
         seen
     };
     let br = found(Setting::BasinRange);
-    assert!(br.contains("Alluvium") && br.contains("Evaporite") && br.contains("CapLimestone"), "{br:?}");
+    assert!(br.contains("core:alluvium") && br.contains("core:evaporite") && br.contains("core:cap_limestone"), "{br:?}");
     let rift = found(Setting::Rift);
-    assert!(rift.contains("TiltedBasalt") && rift.contains("Evaporite"), "{rift:?}");
-    assert!(found(Setting::FoldThrust).contains("RedShale"));
-    assert!(found(Setting::Transform).contains("Schist"));
+    assert!(rift.contains("core:tilted_basalt") && rift.contains("core:evaporite"), "{rift:?}");
+    assert!(found(Setting::FoldThrust).contains("core:red_shale"));
+    assert!(found(Setting::Transform).contains("core:schist"));
     // Patches pick the faulted setting by regime.
     use sim::patch::faults::patch_setting;
     assert_eq!(patch_setting(Regime::WideRift, Setting::Orogen), Setting::BasinRange);

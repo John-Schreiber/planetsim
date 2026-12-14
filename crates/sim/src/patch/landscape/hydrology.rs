@@ -3,7 +3,7 @@
 
 use rayon::prelude::*;
 
-use super::super::geology::Rock;
+use super::super::MaterialId;
 use super::super::grid::route;
 use super::regolith::RegMix;
 use super::{Patch, PatchParams};
@@ -27,7 +27,7 @@ impl Patch {
 
     /// Each cell's incision coefficient on its own, in parallel; only the
     /// implicit update below must run in stack order.
-    pub(super) fn incision_coef(&self, p: &PatchParams, top: &[Rock], dt: f64) -> Vec<f64> {
+    pub(super) fn incision_coef(&self, p: &PatchParams, top: &[MaterialId], dt: f64) -> Vec<f64> {
         let f = &self.flow;
         (0..self.h.len())
             .into_par_iter()
@@ -85,7 +85,7 @@ impl Patch {
 
     /// Slope limits through the layers, low cells first. What fails falls to
     /// the lowest neighbour as talus.
-    pub(super) fn slope_limits_step(&mut self, stack: &[u32], top: &[Rock], p: &PatchParams) {
+    pub(super) fn slope_limits_step(&mut self, stack: &[u32], top: &[MaterialId], p: &PatchParams) {
         for &i in stack {
             let i = i as usize;
             if self.is_base[i] {
@@ -117,7 +117,7 @@ impl Patch {
     /// it eroded to what came in, drops the excess over its capacity
     /// (`sed_kc` × discharge × slope), never higher
     /// than the lowest cell draining into it, and passes the rest on.
-    pub(super) fn transport(&mut self, stack: &[u32], top: &[Rock], dt: f64) {
+    pub(super) fn transport(&mut self, stack: &[u32], top: &[MaterialId], dt: f64) {
         let area = self.g.dx * self.g.dx;
         let (kc, settle) = (self.params.sed_kc, self.params.sed_settle);
         // The load starts as the talus that fell in last step; `load` is

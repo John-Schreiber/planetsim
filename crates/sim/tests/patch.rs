@@ -1,7 +1,7 @@
 //! The focus patch (`sim::patch`): runs are exact repeats, and the test
 //! plateau still carves a canyon of about the right size.
 
-use sim::patch::{Patch, PatchParams, RegMix, Rock, SALT_ID};
+use sim::patch::{Patch, PatchParams, REGOLITH_ID, RegMix, SALT_ID, core_materials};
 
 const DT: f64 = 2000.0;
 
@@ -126,7 +126,7 @@ fn surface_and_fertility_are_sane() {
         let s = p.surface(i);
         assert!(s.roughness >= 0.5 && s.roughness <= 1.0, "matte: {}", s.roughness);
         assert!(s.col.iter().all(|c| (0.0..=255.0).contains(c)));
-        assert!(s.material < 12 || (16..=20).contains(&s.material));
+        assert!(s.material < sim_detail::tables::materials().rows.len() as u16 || (REGOLITH_ID..=SALT_ID).contains(&s.material));
         let f = p.fertility(i);
         assert!((0.0..=1.0).contains(&f));
     }
@@ -177,7 +177,7 @@ fn wind_drifts_sand_into_the_lee_and_leaves_a_lag() {
         if x < scarp { 160.0 - 0.01 * x as f64 } else { 100.0 - 0.01 * x as f64 }
     };
     let mut p = shaped(n, params.clone(), ground);
-    let grit = RegMix::weathered(Rock::TiltedBasalt);
+    let grit = RegMix::weathered(core_materials().tilted_basalt);
     for i in 0..n * n {
         p.reg[i] = 1.0;
         p.h[i] += 1.0;
