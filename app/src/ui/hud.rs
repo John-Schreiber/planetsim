@@ -149,14 +149,16 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
     });
 }
 
-/// Distance in km, to a sensible precision.
+/// Distance in km or m, to a sensible precision down to eye/crouch height.
 fn km_text(km: f32) -> String {
     if km >= 100.0 {
         format!("{km:.0} km")
     } else if km >= 1.0 {
         format!("{km:.1} km")
-    } else {
+    } else if km >= 0.01 {
         format!("{:.0} m", km * 1000.0)
+    } else {
+        format!("{:.1} m", km * 1000.0)
     }
 }
 

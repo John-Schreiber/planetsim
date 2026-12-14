@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -265,9 +265,9 @@ pub struct TileCtxCache {
     /// Rolling average build time per context tile (microseconds), used to
     /// cap per-frame dispatches to `<= budget_ms`.
     avg_build_us: f64,
-    tx: Option<Sender<WorkJob>>,
-    rx: Receiver<WorkDone>,
-    worker: Option<JoinHandle<()>>,
+    tx: Mutex<Option<Sender<WorkJob>>>,
+    rx: Mutex<Receiver<WorkDone>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl TileCtxCache {
@@ -298,9 +298,9 @@ impl TileCtxCache {
             capacity: capacity.max(16),
             budget_ms: budget_ms.clamp(0.1, 8.0),
             avg_build_us: 120.0,
-            tx: Some(job_tx),
-            rx: done_rx,
-            worker,
+            tx: Mutex::new(Some(job_tx)),
+            rx: Mutex::new(done_rx),
+            worker: Mutex::new(worker),
         }
     }
 
@@ -318,14 +318,16 @@ impl TileCtxCache {
     pub fn poll_ready(&mut self) -> usize {
         self.tick += 1;
         let mut received = 0usize;
-        while let Ok(done) = self.rx.try_recv() {
-            if done.generation != self.generation {
-                continue;
+        if let Ok(rx) = self.rx.lock() {
+            while let Ok(done) = rx.try_recv() {
+                if done.generation != self.generation {
+                    continue;
+                }
+                self.pending.remove(&done.ctx.key);
+                self.avg_build_us = 0.85 * self.avg_build_us + 0.15 * (done.build_us as f64);
+                self.cache.insert(done.ctx.key, (done.ctx, self.tick));
+                received += 1;
             }
-            self.pending.remove(&done.ctx.key);
-            self.avg_build_us = 0.85 * self.avg_build_us + 0.15 * (done.build_us as f64);
-            self.cache.insert(done.ctx.key, (done.ctx, self.tick));
-            received += 1;
         }
         self.evict_if_needed();
         received
@@ -335,7 +337,8 @@ impl TileCtxCache {
     /// `budget_ms` cap (`<= 2 ms` of new tile work per frame).
     /// Returns how many new jobs were dispatched this frame.
     pub fn request_batch(&mut self, keys: &[Key], snap: &Arc<CtxWorldSnapshot>) -> usize {
-        let Some(tx) = &self.tx else { return 0 };
+        let Ok(guard) = self.tx.lock() else { return 0 };
+        let Some(tx) = guard.as_ref() else { return 0 };
         let budget_us = self.budget_ms * 1000.0;
         let max_new = ((budget_us / self.avg_build_us.max(10.0)).floor() as usize).clamp(1, 32);
         let mut sent = 0usize;
@@ -396,7 +399,8 @@ impl TileCtxCache {
     /// Wait briefly for pending worker jobs (for tests only).
     #[cfg(test)]
     fn wait_for_one(&mut self, timeout: std::time::Duration) -> bool {
-        if let Ok(done) = self.rx.recv_timeout(timeout) {
+        let done = self.rx.lock().ok().and_then(|rx| rx.recv_timeout(timeout).ok());
+        if let Some(done) = done {
             if done.generation == self.generation {
                 self.pending.remove(&done.ctx.key);
                 self.avg_build_us = 0.85 * self.avg_build_us + 0.15 * (done.build_us as f64);
@@ -410,8 +414,12 @@ impl TileCtxCache {
 
 impl Drop for TileCtxCache {
     fn drop(&mut self) {
-        self.tx.take();
-        if let Some(h) = self.worker.take() {
+        if let Ok(mut tx) = self.tx.lock() {
+            tx.take();
+        }
+        if let Ok(mut w) = self.worker.lock()
+            && let Some(h) = w.take()
+        {
             let _ = h.join();
         }
     }

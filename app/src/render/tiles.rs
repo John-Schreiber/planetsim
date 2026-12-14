@@ -1020,8 +1020,8 @@ pub(crate) fn update_tiles(
                 });
                 state.ctx_snap = Some((globe.space_gen, snap));
             }
-            if let Some((_, snap)) = &state.ctx_snap {
-                state.ctx_cache.request_batch(&wanted, snap);
+            if let Some(snap) = state.ctx_snap.as_ref().map(|(_, s)| std::sync::Arc::clone(s)) {
+                state.ctx_cache.request_batch(&wanted, &snap);
             }
         }
     }

@@ -83,9 +83,8 @@ pub(crate) fn surface_under(
     if has_elevation {
         for _ in 0..4 {
             // Missing the raised sphere at the limb: keep the previous hit.
-            let p_dir = point.normalize().as_vec3();
-            let v_spacing = (((origin - point).length() as f32) * 0.004).max(1e-7);
-            let r = 1.0 + globe.ground_height_radii_at(p_dir, v_spacing) as f64;
+            let p_dir = point.normalize();
+            let r = 1.0 + globe.limit_height_radii_at(p_dir);
             let Some(p) = ray_sphere_f64(origin, dir, r) else { break };
             point = p;
         }

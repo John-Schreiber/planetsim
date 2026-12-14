@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use super::Ablate;
-use crate::input::camera::MIN_ALTITUDE;
+use crate::input::camera::LEGACY_LOW_ALTITUDE as MIN_ALTITUDE;
 use crate::render::flow::FlowMode;
 use crate::util::config::AppConfig;
 

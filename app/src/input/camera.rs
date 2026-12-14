@@ -70,6 +70,8 @@ pub(crate) struct Orbit {
     pub(crate) heading: f32,
     /// Looking up (+) or down (−) from the automatic horizon tilt, radians.
     pub(crate) look_pitch: f32,
+    /// Crouching near the ground (0.4 m instead of 1.7 m eye height).
+    pub(crate) crouch: bool,
 }
 
 /// The starting view: tilted a little north, the whole globe in frame.
@@ -77,9 +79,33 @@ pub(crate) const HOME_PITCH: f64 = 0.3;
 
 pub(crate) const HOME_ALTITUDE: f64 = 2.9;
 
-pub(crate) const MIN_ALTITUDE: f64 = 0.004;
+/// Standing eye height above the ground limit surface (metres, L1-2c).
+pub(crate) const EYE_HEIGHT_M: f64 = 1.7;
+
+/// Crouched eye height above the ground limit surface (metres, L1-2c).
+pub(crate) const CROUCH_HEIGHT_M: f64 = 0.4;
+
+/// Lowest camera altitude on an Earth-radius planet (crouch height, 0.4 m).
+pub(crate) const MIN_ALTITUDE: f64 = CROUCH_HEIGHT_M / 6_371_000.0;
+
+/// Former 25 km close-up altitude floor (retained for legacy bench views).
+pub(crate) const LEGACY_LOW_ALTITUDE: f64 = 0.004;
 
 pub(crate) const MAX_ALTITUDE: f64 = 7.0;
+
+/// Eye-height altitude in planet radii for a world of `radius_m`.
+#[inline]
+#[allow(dead_code)]
+pub(crate) fn eye_altitude_radii(radius_m: f64) -> f64 {
+    EYE_HEIGHT_M / radius_m.max(1e5)
+}
+
+/// Crouch-height altitude in planet radii for a world of `radius_m`.
+#[inline]
+#[allow(dead_code)]
+pub(crate) fn crouch_altitude_radii(radius_m: f64) -> f64 {
+    CROUCH_HEIGHT_M / radius_m.max(1e5)
+}
 
 /// Altitudes over which the view changes from globe to close-up.
 pub(crate) const GLOBE_ALTITUDE: f64 = 2.0;
@@ -241,21 +267,43 @@ impl Orbit {
     }
 }
 
-/// Focus, bookmarked views and roll (DESIGN item 25). Runs before
-/// `orbit_camera`, which eases toward `Orbit::flying`.
+/// Focus, bookmarked views, walk/eye toggle, crouch and roll (DESIGN item 25,
+/// L1-2c). Runs before `orbit_camera`, which eases toward `Orbit::flying`.
 pub(crate) fn camera_keys(
     mut orbit: ResMut<Orbit>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    globe: Res<Globe>,
     inspecting: Res<crate::ui::inspect::Inspecting>,
     link: Res<crate::sim_bridge::simthread::Link>,
     mut views: Local<[Option<View>; 4]>,
 ) {
     use crate::input::keys::{Action as A, held, just, key_label, shift};
     let feel = crate::input::keys::camera();
+    let radius_m = (globe.radius_m as f64).max(1e5);
+    let eye_alt = feel.eye_height_m as f64 / radius_m;
+    let crouch_alt = feel.crouch_height_m as f64 / radius_m;
     let notice = |m: String| {
         let _ = link.tx.send(crate::sim_bridge::simthread::Command::Notice(m));
     };
+    if just(A::WalkEye, &keys) {
+        orbit.flying = None;
+        orbit.spin = false;
+        let alt_m = orbit.target_altitude * radius_m;
+        if alt_m <= 10.0 {
+            orbit.crouch = false;
+            orbit.target_altitude = (100.0 / radius_m).clamp(crouch_alt, MAX_ALTITUDE);
+        } else {
+            orbit.crouch = false;
+            orbit.target_altitude = eye_alt;
+        }
+    }
+    if just(A::Crouch, &keys) {
+        orbit.flying = None;
+        orbit.spin = false;
+        orbit.crouch = !orbit.crouch;
+        orbit.target_altitude = if orbit.crouch { crouch_alt } else { eye_alt };
+    }
     let roll = held(A::RollRight, &keys) as i32 - held(A::RollLeft, &keys) as i32;
     if roll != 0 {
         orbit.flying = None;
@@ -373,19 +421,31 @@ pub(crate) fn orbit_camera(
         orbit.heading += motion.delta.x * feel.look_sensitivity * look_share;
         orbit.look_pitch = (orbit.look_pitch + y * -motion.delta.y * feel.look_sensitivity * look_share).clamp(-1.2, 1.2);
     }
+    let radius_m = (globe.radius_m as f64).max(1e5);
+    let min_alt = feel.crouch_height_m as f64 / radius_m;
     // Ground motion in the view's frame (x right, y forward) to the
-    // globe's (yaw east, pitch north).
+    // globe's (yaw east, pitch north). Near the ground, W A R S walks at human
+    // pace (Shift: 3× brisk) over the Rust limit-surface twin.
     let (sh, ch) = (orbit.heading as f64).sin_cos();
     let to_globe = |m: bevy::math::DVec2| bevy::math::DVec2::new(m.x * ch + m.y * sh, -m.x * sh + m.y * ch);
     if walk != Vec2::ZERO {
-        let speed = feel.move_speed as f64 * orbit.altitude.min(1.0) * dt64;
+        let alt_m = orbit.altitude * radius_m;
+        let walk_m_s = feel.walk_speed_m_s as f64 * if crate::input::keys::shift(&keys) { 3.0 } else { 1.0 };
+        let ground_speed = walk_m_s / radius_m;
+        let orbit_speed = feel.move_speed as f64 * orbit.altitude.min(1.0);
+        // Smooth blend from human walking pace (<= 20 m) to altitude-scaled flight.
+        let blend = ((alt_m - 10.0) / 30.0).clamp(0.0, 1.0);
+        let speed = (ground_speed + (orbit_speed - ground_speed) * blend) * dt64;
         let wn = walk.normalize();
         let m = to_globe(bevy::math::DVec2::new(wn.x as f64, wn.y as f64) * speed);
         orbit.yaw += m.x / orbit.pitch.cos().max(0.05);
         orbit.pitch = (orbit.pitch + m.y).clamp(-1.55, 1.55);
     }
     if climb != 0 {
-        orbit.target_altitude = (orbit.target_altitude * (climb as f64 * feel.altitude_rate as f64 * dt64).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+        orbit.target_altitude = (orbit.target_altitude * (climb as f64 * feel.altitude_rate as f64 * dt64).exp()).clamp(min_alt, MAX_ALTITUDE);
+        if orbit.target_altitude * radius_m > feel.eye_height_m as f64 * 1.1 {
+            orbit.crouch = false;
+        }
     }
     if dragging && look_share < 1.0 {
         let step = to_globe(bevy::math::DVec2::new(-(motion.delta.x as f64) * pan, motion.delta.y as f64 * pan) * (1.0 - look_share as f64));
@@ -405,7 +465,10 @@ pub(crate) fn orbit_camera(
     }
     if wheel != 0.0 {
         orbit.target_altitude =
-            (orbit.target_altitude * (-(wheel as f64) * 0.18).exp()).clamp(MIN_ALTITUDE, MAX_ALTITUDE);
+            (orbit.target_altitude * (-(wheel as f64) * 0.18).exp()).clamp(min_alt, MAX_ALTITUDE);
+        if orbit.target_altitude * radius_m > feel.eye_height_m as f64 * 1.1 {
+            orbit.crouch = false;
+        }
     }
     // Ease toward the target in log space.
     let ease = 1.0 - (-dt64 * ZOOM_EASE as f64).exp();
@@ -417,10 +480,8 @@ pub(crate) fn orbit_camera(
     let out = out64.as_vec3();
     let north = north64.as_vec3();
     let east = east64.as_vec3();
-    // Altitude is above the shown ground under the camera (Rust twin matching
-    // the displaced CDLOD tile surface).
-    let v_spacing = ((orbit.altitude as f32) * 0.004).max(1e-7);
-    let ground64 = globe.ground_height_radii_at(out, v_spacing) as f64;
+    // Altitude is above the camera-independent Rust limit-surface twin (L1-2c/2d).
+    let ground64 = globe.limit_height_radii_at(out64);
     let surface_r = 1.0 + ground64;
     let eye64 = out64 * (surface_r + orbit.altitude);
     let use_floating = map.t == 0.0;
@@ -428,10 +489,11 @@ pub(crate) fn orbit_camera(
     floating_origin.surface_r = surface_r;
     floating_origin.origin = if use_floating { eye64 } else { bevy::math::DVec3::ZERO };
 
-    // Close to the ground the view tilts up toward the horizon, plus where
-    // the player looks; it faces along the heading.
+    // Close to the ground the view tilts up toward the horizon (and can look
+    // above the horizon at mountains/sky from eye height), facing `heading`.
     let ahead = north * orbit.heading.cos() + east * orbit.heading.sin();
-    let tilt = (auto_tilt(orbit.altitude) + orbit.look_pitch).clamp(0.0, 1.55);
+    let max_tilt = if orbit.altitude * radius_m < 500.0 { 2.6 } else { 1.55 };
+    let tilt = (auto_tilt(orbit.altitude) + orbit.look_pitch).clamp(0.0, max_tilt);
     let look = -out * tilt.cos() + ahead * tilt.sin();
     let up = Quat::from_axis_angle(look, orbit.roll) * (ahead * tilt.cos() + out * tilt.sin());
     if let Ok((mut t, mut projection)) = camera.single_mut() {
