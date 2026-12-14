@@ -286,6 +286,38 @@ impl Topology {
         self.space.locate(p) as u32
     }
 
+    /// Normalised Wendland C2 weights over the exact 2-hop candidate list
+    /// (`self.cand`) uploaded to the GPU in [`Topology::gpu_space_data`],
+    /// matching `globe_vertex.wesl::accum_space` leaf for leaf.
+    pub(crate) fn accum_weights(&self, p: V3) -> Vec<(usize, f64)> {
+        let c = self.space.locate(p);
+        let radius = self.space.config().kernel_radius;
+        let cands = &self.cand[self.cand_off[c] as usize..self.cand_off[c + 1] as usize];
+        let mut out = Vec::with_capacity(cands.len());
+        let mut total = 0.0;
+        for &j in cands {
+            let ji = j as usize;
+            let r = (radius * self.space.area(ji).sqrt()).max(1e-9);
+            let q = length(sub(p, self.pos[ji])) / r;
+            if q < 1.0 {
+                let w = sim_space::sample::wendland(q);
+                if w > 0.0 {
+                    total += w;
+                    out.push((ji, w));
+                }
+            }
+        }
+        if total > 0.0 {
+            let inv = 1.0 / total;
+            for (_, w) in &mut out {
+                *w *= inv;
+            }
+        } else {
+            out.push((c, 1.0));
+        }
+        out
+    }
+
     /// The kernel's three heaviest leaves at `p` and their weights, summing
     /// to 1 (the space's Wendland kernel, `Space::weights`, over the leaves
     /// within two hops of the containing leaf). Fewer than three leaves in

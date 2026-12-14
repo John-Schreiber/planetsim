@@ -277,7 +277,7 @@ fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellS
         }
         let w = wendland_c2(sqrt(q2));
         total += w;
-        (*acc).leaf_spacing += w * (1.0 / (max(s.w, 1e-6) * 2.2));
+        (*acc).leaf_spacing += w * (1.0 / (max(s.w, 1e-6) * SPACE_KERNEL_RADIUS));
         accum_leaf(j, w, acc);
     }
     if (total > 0.0) {
@@ -299,7 +299,7 @@ fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellS
         (*acc).amp *= inv;
         (*acc).leaf_spacing *= inv;
     } else {
-        (*acc).leaf_spacing = 1.0 / (max(space_samples[leaf].w, 1e-6) * 2.2);
+        (*acc).leaf_spacing = 1.0 / (max(space_samples[leaf].w, 1e-6) * SPACE_KERNEL_RADIUS);
         accum_leaf(leaf, 1.0, acc);
     }
 }

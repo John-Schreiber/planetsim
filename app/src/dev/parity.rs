@@ -613,4 +613,125 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
     );
 }
 
+#[test]
+fn gpu_tile_seam_parity() {
+    let instance = wgpu::Instance::default();
+    let Some(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok() else {
+        eprintln!("gpu_tile_seam_parity: skipped (no GPU adapter)");
+        return;
+    };
+    let adapter_name = adapter.get_info().name;
+    let (device, queue) = bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let wgsl = format!(
+        "{}\n\
+struct InTile {{
+    origin_rel: vec4<f32>,
+    p0_span: vec4<f32>,
+    uv_st: vec4<f32>,
+    grid_info: vec4<f32>,
+}};
+@group(0) @binding(0) var<storage, read> tiles: array<InTile>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec4<f32>>;
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let i = id.x;
+    let t = tiles[i];
+    let step = t.p0_span.w / f32(TILE_QUADS);
+    let gx = select(0.0, f32(TILE_QUADS), i == 0u);
+    let gy = 16.0;
+    let duv = (vec2<f32>(gx, gy) - vec2<f32>(f32(TILE_QUADS) * 0.5)) * step;
+    let face = u32(t.origin_rel.w + 0.5);
+    let delta = cube_to_sphere_delta(face, t.p0_span.xyz, t.uv_st.zw, t.grid_info.x, duv);
+    let h_r = 0.00401289;
+    let local = t.origin_rel.xyz + delta * (1.0 + h_r);
+    out[i] = vec4<f32>(local, length(delta));
+}}",
+        crate::render::tiles::wgsl_consts()
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("tile_seam"),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("tile_seam"),
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let face = 2usize;
+    let lvl = 17u32;
+    let sz = 1.0 / (1u64 << lvl) as f64;
+    let r_ref = 1.00401289_f64;
+    let mk = |ix: u32, iy: u32, cam: bevy::math::DVec3| -> [f32; 16] {
+        let uc = (ix as f64 + 0.5) * sz;
+        let vc = (iy as f64 + 0.5) * sz;
+        let (n, r, u) = sim_space::cube::FACES[face];
+        let (n, r, u) = (
+            bevy::math::DVec3::from_array(crate::util::math::to_bevy_f64(n)),
+            bevy::math::DVec3::from_array(crate::util::math::to_bevy_f64(r)),
+            bevy::math::DVec3::from_array(crate::util::math::to_bevy_f64(u)),
+        );
+        let s0 = ((uc * 2.0 - 1.0) * std::f64::consts::FRAC_PI_4).tan();
+        let t0 = ((vc * 2.0 - 1.0) * std::f64::consts::FRAC_PI_4).tan();
+        let q = n + r * s0 + u * t0;
+        let inv_l0 = 1.0 / q.length();
+        let pc = q * inv_l0;
+        let orel = (pc * r_ref - cam).as_vec3();
+        [
+            orel.x, orel.y, orel.z, face as f32,
+            pc.x as f32, pc.y as f32, pc.z as f32, sz as f32,
+            uc as f32, vc as f32, s0 as f32, t0 as f32,
+            inv_l0 as f32, ix as f32, iy as f32, lvl as f32,
+        ]
+    };
+    let cam = bevy::math::DVec3::from_array(crate::render::tiles::cube_to_sphere_f64(face, 89598.5 * sz, 33680.5 * sz)) * (r_ref + 100.0 / 6.371e6);
+    let data = [mk(89598, 33680, cam), mk(89599, 33680, cam)];
+    let bytes: Vec<u8> = data.iter().flat_map(|a| a.iter().flat_map(|f| f.to_le_bytes())).collect();
+    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: &bytes,
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 32,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 32,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: input.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: output.as_entire_binding() },
+        ],
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(2, 1, 1);
+    }
+    enc.copy_buffer_to_buffer(&output, 0, &readback, 0, 32);
+    queue.submit([enc.finish()]);
+    readback.map_async(wgpu::MapMode::Read, .., |r| r.expect("map"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let mapped = readback.get_mapped_range(..).expect("mapped");
+    let out: Vec<[f32; 4]> = mapped.chunks_exact(16).map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[4 * k..4 * k + 4].try_into().unwrap()))).collect();
+    let p0 = bevy::math::Vec3::new(out[0][0], out[0][1], out[0][2]);
+    let p1 = bevy::math::Vec3::new(out[1][0], out[1][1], out[1][2]);
+    let gap_m = (p0 - p1).length() as f64 * 6.371e6;
+    eprintln!("GPU tile seam on {adapter_name}: p0={p0:?} (|d|={:.3e}), p1={p1:?} (|d|={:.3e}), gap={:.4} mm", out[0][3], out[1][3], gap_m * 1000.0);
+    assert!(gap_m < 1e-3, "GPU tile seam gap {:.4} mm >= 1 mm", gap_m * 1000.0);
+}
+
 

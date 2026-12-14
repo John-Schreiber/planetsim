@@ -103,10 +103,12 @@ const INITIAL_POOL: usize = 384;
 /// projection both ways generated from [`FACES`], so the shaders never
 /// carry their own copy of the face table.
 pub(crate) fn wgsl_consts() -> String {
+    let k_rad = sim_space::SpaceConfig::default().kernel_radius as f32;
     format!(
-        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\nconst TILE_FRAC_PI_2: f32 = {:?};\n{}",
+        "const TILE_QUADS: u32 = {TILE_QUADS}u;\nconst TILE_FRAC_PI_4: f32 = {:?};\nconst TILE_FRAC_PI_2: f32 = {:?};\nconst SPACE_KERNEL_RADIUS: f32 = {:?};\n{}",
         FRAC_PI_4,
         FRAC_PI_2,
+        k_rad,
         cube_wgsl()
     )
 }
@@ -137,7 +139,8 @@ fn cube_to_sphere(face: u32, uv01: vec2<f32>) -> vec3<f32> {{
 }}
 fn cube_to_sphere_delta(face: u32, p0: vec3<f32>, st0: vec2<f32>, inv_l0: f32, duv: vec2<f32>) -> vec3<f32> {{
     let m = cube_face_frame(face);
-    let ta = tan(duv * (2.0 * TILE_FRAC_PI_4));
+    let a = duv * (2.0 * TILE_FRAC_PI_4);
+    let ta = select(tan(a), a + (a * a * a) * (1.0 / 3.0), abs(a) < vec2<f32>(0.01));
     let ds = ta.x * (1.0 + st0.x * st0.x) / (1.0 - st0.x * ta.x);
     let dt = ta.y * (1.0 + st0.y * st0.y) / (1.0 - st0.y * ta.y);
     let q_rel = (m[1] * ds + m[2] * dt) * inv_l0;
@@ -375,10 +378,26 @@ impl FrustumPlanes {
 
     /// True if a bounding sphere `(center, radius)` lies completely outside any
     /// frustum plane.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn culls_sphere(&self, center: Vec3, radius: f32) -> bool {
         for &(n, d) in &self.planes[..self.count] {
             if n.dot(center) + d < -radius {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// True if all 8 corners of a tile's displaced spherical-frustum volume
+    /// lie completely outside any single frustum plane (with `pad` covering
+    /// spherical-cap bulge on coarse tiles). Unlike a bounding sphere, tall
+    /// radial relief does not bloat the tile horizontally past the near plane,
+    /// so behind-camera tiles cull cleanly even at 1.7 m eye height.
+    #[inline]
+    pub(crate) fn culls_corners(&self, corners: &[Vec3; 8], pad: f32) -> bool {
+        for &(n, d) in &self.planes[..self.count] {
+            if corners.iter().all(|&c| n.dot(c) + d < -pad) {
                 return true;
             }
         }
@@ -486,7 +505,6 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         r_ref: f64,
         horizon_angle: f64,
         r_max: f64,
-        r_mid: f64,
         max_vis_angle: f64,
         splits: [f64; (MAX_LEVEL as usize) + 2],
     }
@@ -498,7 +516,6 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         r_ref,
         horizon_angle,
         r_max,
-        r_mid: 0.5 * (1.0 + r_max),
         max_vis_angle,
         splits,
     };
@@ -532,16 +549,23 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
             return;
         }
 
-        // Exact bounding sphere of the displaced spherical cap `r ∈ [1, r_max]`,
-        // expressed in floating-origin world space matching `input.frustum`.
-        let sphere_center = (pc * ctx.r_mid - ctx.input.floating_origin).as_vec3();
-        let rc = ctx.r_mid;
-        let d1_sq = (1.0 + rc * rc - 2.0 * rc * min_dot).max(0.0);
-        let d2_sq = (ctx.r_max * ctx.r_max + rc * rc - 2.0 * ctx.r_max * rc * min_dot).max(0.0);
-        let sphere_radius = d1_sq.max(d2_sq).sqrt() as f32;
-
-        // Frustum culling.
-        if ctx.input.frustum.culls_sphere(sphere_center, sphere_radius) {
+        // Exact 8-corner frustum test on the displaced tile volume `r ∈ [1, r_max]`
+        // in floating-origin world space, with `pad` covering the spherical cap
+        // bulge on coarse tiles. Avoids the horizontal bloat of a bounding sphere
+        // so behind-camera tiles cull cleanly even at 1.7 m eye height.
+        let fo = ctx.input.floating_origin;
+        let corners = [
+            (c00 - fo).as_vec3(),
+            (c10 - fo).as_vec3(),
+            (c01 - fo).as_vec3(),
+            (c11 - fo).as_vec3(),
+            (c00 * ctx.r_max - fo).as_vec3(),
+            (c10 * ctx.r_max - fo).as_vec3(),
+            (c01 * ctx.r_max - fo).as_vec3(),
+            (c11 * ctx.r_max - fo).as_vec3(),
+        ];
+        let bulge_pad = (ctx.r_max * (1.0 - min_dot)) as f32;
+        if ctx.input.frustum.culls_corners(&corners, bulge_pad) {
             return;
         }
 
@@ -1301,6 +1325,35 @@ mod tests {
         );
         assert!(max_err_m < 1e-3, "vertex error {:.4} mm >= 1 mm", max_err_m * 1000.0);
         assert!(max_jitter_m < 1e-3, "vertex jitter {:.4} mm >= 1 mm", max_jitter_m * 1000.0);
+
+        // Verify adjacent tiles at level 18 meet to < 1 mm along their shared edge.
+        let lvl = 18u32;
+        let sz = 1.0 / (1u64 << lvl) as f64;
+        let ix0 = (0.37 / sz).floor() as u32;
+        let iy0 = (0.61 / sz).floor() as u32;
+        let eval_edge = |ix: u32, iy: u32, gx: u32, gy: u32| -> bevy::math::DVec3 {
+            let uc = (ix as f64 + 0.5) * sz;
+            let vc = (iy as f64 + 0.5) * sz;
+            let (pc, s0, t0, inv_l0) = cube_tile_center_f64(face, uc, vc);
+            let cam_dir = bevy::math::DVec3::from_array(cube_to_sphere_f64(face, uc, vc));
+            let cam_pos = cam_dir * (surface_r + 100.0 / radius_m);
+            let origin_rel = (pc * surface_r - cam_pos).as_vec3();
+            let step_f32 = sz as f32 / TILE_QUADS as f32;
+            let duv = Vec2::new(
+                (gx as f32 - TILE_QUADS as f32 * 0.5) * step_f32,
+                (gy as f32 - TILE_QUADS as f32 * 0.5) * step_f32,
+            );
+            let delta_up = wgsl_delta(face, pc.as_vec3(), Vec2::new(s0 as f32, t0 as f32), inv_l0 as f32, duv);
+            let h_r = (mountain_m / radius_m) as f32;
+            let ref_h = (surface_r - 1.0) as f32;
+            let local = origin_rel + delta_up * (1.0 + h_r) + pc.as_vec3() * (h_r - ref_h);
+            cam_pos + local.as_dvec3()
+        };
+        let p_right = eval_edge(ix0, iy0, TILE_QUADS, 16);
+        let p_left = eval_edge(ix0 + 1, iy0, 0, 16);
+        let seam_mm = (p_right - p_left).length() * radius_m * 1000.0;
+        eprintln!("level-18 adjacent tile seam gap: {seam_mm:.4} mm");
+        assert!(seam_mm < 1.0, "adjacent tile seam gap {seam_mm:.4} mm >= 1 mm");
     }
 
     #[test]

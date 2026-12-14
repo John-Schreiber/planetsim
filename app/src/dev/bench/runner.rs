@@ -176,6 +176,7 @@ pub(crate) fn run(
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
     mut orbit: ResMut<Orbit>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     mut day: ResMut<DayNight>,
     mut ui_state: ResMut<crate::ui::UiState>,
     camera: Query<&Transform, With<Camera3d>>,
@@ -220,7 +221,7 @@ pub(crate) fn run(
     // the camera (set every frame, since the camera settles).
     match (view.sun, camera.single()) {
         (Some((el, az)), Ok(cam)) => {
-            let up = cam.translation.normalize_or_zero();
+            let up = floating_origin.cam_pos.as_vec3().normalize_or_zero();
             let fwd = cam.forward().as_vec3();
             // Looking straight down (the globe view), forward has no
             // horizontal part to speak of: use the camera's up instead.

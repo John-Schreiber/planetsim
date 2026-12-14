@@ -481,7 +481,16 @@ pub(crate) fn orbit_camera(
     let north = north64.as_vec3();
     let east = east64.as_vec3();
     // Altitude is above the camera-independent Rust limit-surface twin (L1-2c/2d).
-    let ground64 = globe.limit_height_radii_at(out64);
+    // Take the max with the finest-tile rendered spacing so sub-vertex octaves
+    // faded out on the finest CDLOD leaf cannot dip the camera below the mesh
+    // under high relief exaggeration.
+    let finest_lvl = crate::render::tiles::max_level_for_radius(globe.radius_m);
+    let finest_vs = std::f32::consts::FRAC_PI_2
+        / ((1u64 << finest_lvl) as f32 * crate::render::tiles::TILE_QUADS as f32);
+    let ground_lim = globe.limit_height_radii_at(out64);
+    let ground_mesh = (globe.shown_exaggeration as f64 / globe.radius_m as f64)
+        * globe.surface_height_m_at_f64(out64, finest_vs) as f64;
+    let ground64 = ground_lim.max(ground_mesh);
     let surface_r = 1.0 + ground64;
     let eye64 = out64 * (surface_r + orbit.altitude);
     let use_floating = map.t == 0.0;
