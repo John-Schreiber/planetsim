@@ -12,9 +12,7 @@ use sim_space::particles::{CrustType, State};
 /// lithification, cratering, volcanism, and plate motion.
 #[test]
 fn rock_mass_budget_closes() {
-    let mut params = Params::default();
-    params.lithify_depth_m = 25.0; // trigger lithification during short test
-    params.climate_level = 3;
+    let mut params = Params { lithify_depth_m: 25.0, climate_level: 3, ..Params::default() };
     params.climate.gyre_level = 3;
     params.evolution.region_level = 3;
     let mut w = World::new_uniform(4, 1, params);
@@ -53,8 +51,7 @@ fn rock_mass_budget_closes() {
 /// exposed layer's rock composition.
 #[test]
 fn refined_canyon_shows_layers_in_stratigraphic_order() {
-    let mut params = Params::default();
-    params.climate_level = 3;
+    let mut params = Params { climate_level: 3, ..Params::default() };
     params.climate.gyre_level = 3;
     params.evolution.region_level = 3;
     // Start at level 4 and allow refinement so a target plateau node splits.
@@ -163,8 +160,7 @@ fn refined_canyon_shows_layers_in_stratigraphic_order() {
 /// bodies invariant across views.
 #[test]
 fn old_mountain_range_exposes_pluton_and_metamorphic_rock() {
-    let mut params = Params::default();
-    params.climate_level = 3;
+    let mut params = Params { climate_level: 3, ..Params::default() };
     params.climate.gyre_level = 3;
     params.evolution.region_level = 3;
     let mut w = World::new_uniform(4, 3, params);
@@ -229,11 +225,9 @@ fn rock_erodibility_and_albedo_matter() {
 
     // Granite (k = 0.25) erodes slower than red_shale (k = 2.5) when rock_erodibility_weight > 0.
     let make_world = |mat: sim_detail::tables::MaterialId, w_erod: f64| {
-        let mut params = Params::default();
-        params.climate_level = 3;
+        let mut params = Params { climate_level: 3, rock_erodibility_weight: w_erod, ..Params::default() };
         params.climate.gyre_level = 3;
         params.evolution.region_level = 3;
-        params.rock_erodibility_weight = w_erod;
         params.climate.rock_albedo_weight = 0.0;
         let mut w = World::new_uniform(4, 1, params);
         let layer = [RockLayer { material: mat.0, thickness: 5000.0, age: 100.0 }];

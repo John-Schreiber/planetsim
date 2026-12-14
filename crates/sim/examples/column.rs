@@ -162,8 +162,7 @@ fn run_drift(level: u32, myr: f64) {
     println!("seed | mode    | T_mean_C | land_% | land_elev_m | sed_sea_e15 | budget_rel_err | time_s");
     for seed in [1u32, 2, 3] {
         for (label, w_erod, w_alb) in [("off", 0.0, 0.0), ("default", 0.5, 0.35)] {
-            let mut params = Params::default();
-            params.rock_erodibility_weight = w_erod;
+            let mut params = Params { rock_erodibility_weight: w_erod, ..Params::default() };
             params.climate.rock_albedo_weight = w_alb;
             let t0 = Instant::now();
             let mut w = World::new(level, seed, params);

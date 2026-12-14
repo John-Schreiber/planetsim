@@ -137,18 +137,19 @@ pub fn push_rock_layer(cols: &mut Columns<RockLayer>, k: usize, layer: RockLayer
         return;
     }
     let col = cols.get(k);
-    if let Some(&top) = col.last() {
-        if top.material == layer.material && (top.age - layer.age).abs() <= 5.0 {
-            let merged = RockLayer {
-                material: top.material,
-                thickness: top.thickness + layer.thickness,
-                age: (top.age * top.thickness + layer.age * layer.thickness) / (top.thickness + layer.thickness),
-            };
-            // Replace top in place via erode + push_top (fast, no compaction).
-            cols.erode(k, top.thickness, |_| {});
-            cols.push_top(k, merged);
-            return;
-        }
+    if let Some(&top) = col.last()
+        && top.material == layer.material
+        && (top.age - layer.age).abs() <= 5.0
+    {
+        let merged = RockLayer {
+            material: top.material,
+            thickness: top.thickness + layer.thickness,
+            age: (top.age * top.thickness + layer.age * layer.thickness) / (top.thickness + layer.thickness),
+        };
+        // Replace top in place via erode + push_top (fast, no compaction).
+        cols.erode(k, top.thickness, |_| {});
+        cols.push_top(k, merged);
+        return;
     }
     cols.push_top(k, layer);
 }

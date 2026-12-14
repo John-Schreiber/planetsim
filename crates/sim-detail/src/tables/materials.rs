@@ -189,7 +189,18 @@ impl MaterialId {
             mats.rows
                 .iter()
                 .map(|m| {
-                    let comp = m.comp.unwrap_or_default();
+                    let comp = m.comp.unwrap_or(crate::geology::Composition {
+                        quartz: 0.35,
+                        feldspar: 0.30,
+                        clay: 0.20,
+                        carbonate: 0.0,
+                        mafic: 0.15,
+                        evaporite: 0.0,
+                        fe: 0.4,
+                        ox: 0.4,
+                        corg: 0.0,
+                        p: 0.3,
+                    });
                     let col = if m.comp.is_some() {
                         comp.colour()
                     } else {

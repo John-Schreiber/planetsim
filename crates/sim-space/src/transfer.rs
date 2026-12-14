@@ -295,8 +295,8 @@ impl Transfer {
             NodeLink::In(i) => leaf[i as usize],
             NodeLink::Holds { first, end } => {
                 let mut num = 0.0;
-                for i in first as usize..end as usize {
-                    num += leaf[i] * self.leaf_area[i];
+                for (i, &v) in leaf.iter().enumerate().take(end as usize).skip(first as usize) {
+                    num += v * self.leaf_area[i];
                 }
                 num / self.node_area[n]
             }
