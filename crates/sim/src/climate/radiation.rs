@@ -136,13 +136,23 @@ impl Climate {
         // bit-identical to one serial loop. A cell's albedo depends only on
         // its own temperature, so the temperature pass also prepares the
         // next iteration's albedo.
-        let (veg, life_alb, ice_share) = (&self.vegetation, &self.life_albedo, &self.ice_share);
+        let (veg, life_alb, ice_share, rock_alb) = (&self.vegetation, &self.life_albedo, &self.ice_share, &self.rock_albedo);
         let albedo_area = |i: usize, t: f64| {
             let land = h[i] > sea;
             let ice = super::ice_at(ice_share, p, i, land, t);
             let ground = if land {
                 let v = veg[i];
-                p.albedo_land * (1.0 - v) + p.albedo_vegetation * v
+                let bare = if p.rock_albedo_weight > 0.0 {
+                    if let Some(&ra) = rock_alb.get(i) {
+                        let w = p.rock_albedo_weight.clamp(0.0, 1.0);
+                        p.albedo_land * (1.0 - w) + ra * w
+                    } else {
+                        p.albedo_land
+                    }
+                } else {
+                    p.albedo_land
+                };
+                bare * (1.0 - v) + p.albedo_vegetation * v
             } else {
                 p.albedo_ocean
             };

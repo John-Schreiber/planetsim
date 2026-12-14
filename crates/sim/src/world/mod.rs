@@ -713,6 +713,12 @@ impl World {
         // then the climate's temperature rule stands in for it).
         let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
         self.climate_grid.set_glaciers(&self.space, &glaciers);
+        if self.params.climate.rock_albedo_weight > 0.0 && !self.plates.particles.is_empty() {
+            let ra = self.leaf_rock_planetary_albedo();
+            self.climate_grid.set_rock_albedo(&self.space, &ra);
+        } else {
+            self.climate_grid.set_rock_albedo(&self.space, &[]);
+        }
         let p = &self.params;
         self.climate = self.climate_grid.update(
             &p.climate,
@@ -905,12 +911,25 @@ impl World {
             if opts.erosion {
                 self.pre_incision.copy_from_slice(self.fields.values(H.elevation));
                 // Loose cover erodes more easily than bedrock
-                // (`surface.regolith_erodibility`; 1 = no difference).
+                // (`surface.regolith_erodibility`; 1 = no difference); exposed
+                // rock erodibility scales by `k^surface.rock_erodibility_weight` (0e E2).
                 let k_reg = p.regolith_erodibility;
-                let covered: Option<Vec<f64>> = (k_reg != 1.0).then(|| {
+                let w_rock = p.rock_erodibility_weight;
+                let covered: Option<Vec<f64>> = (k_reg != 1.0 || w_rock > 0.0).then(|| {
                     let d = p.regolith_depth_m.max(1e-9);
                     let (erod, reg) = (self.fields.values(H.erodibility), self.fields.values(H.regolith));
-                    erod.iter().zip(reg).map(|(&e, &r)| e * (1.0 + (k_reg - 1.0) * (1.0 - (-r / d).exp_d()))).collect()
+                    (0..erod.len())
+                        .into_par_iter()
+                        .map(|i| {
+                            let cover = 1.0 - (-reg[i] / d).exp_d();
+                            let k_rock = if w_rock > 0.0 {
+                                self.exposed_rock(i).material.props().k.powf_d(w_rock)
+                            } else {
+                                1.0
+                            };
+                            erod[i] * (k_rock * (1.0 - cover) + k_reg * cover)
+                        })
+                        .collect()
                 });
                 let (elev, erod) = self.fields.values_mut2(H.elevation, H.erodibility);
                 let erod: &[f64] = covered.as_deref().unwrap_or(erod);
@@ -1114,6 +1133,12 @@ impl World {
                 let t1 = Instant::now();
                 let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
                 self.climate_grid.set_glaciers(&self.space, &glaciers);
+                if self.params.climate.rock_albedo_weight > 0.0 && !self.plates.particles.is_empty() {
+                    let ra = self.leaf_rock_planetary_albedo();
+                    self.climate_grid.set_rock_albedo(&self.space, &ra);
+                } else {
+                    self.climate_grid.set_rock_albedo(&self.space, &[]);
+                }
                 let p = &self.params;
                 self.climate_grid.step_phase_a(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m);
                 let t_seasons = Instant::now();

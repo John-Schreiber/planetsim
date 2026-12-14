@@ -440,6 +440,9 @@ pub struct Climate {
     pub life_cover: Vec<f64>,
     /// Albedo change from pigmented life per cell.
     pub life_albedo: Vec<f64>,
+    /// Bare-land planetary albedo per climate node from exposed rock columns (0e E2).
+    #[serde(default)]
+    pub rock_albedo: Vec<f64>,
     /// Glaciated share of each node's land (0–1), from the world's
     /// cryosphere. Empty: ice by the temperature rule (`ice_temp_c`)
     /// everywhere, as before the cryosphere ran. Sea ice is always the
@@ -520,6 +523,7 @@ impl Climate {
             timings: Default::default(),
             life_cover: Vec::new(),
             life_albedo: Vec::new(),
+            rock_albedo: Vec::new(),
             ice_share: Vec::new(),
         }
     }
