@@ -379,6 +379,20 @@ impl SimLoopState {
         };
         let climate_cells = sim::render::climate_cells(world);
         let ground_cells: Vec<[[f32; 4]; 4]> = ground.iter().map(sim::ground::ground_words).collect();
+        let n_leaves = space.len();
+        let regolith_m: Vec<f32> = world.regolith().iter().map(|&r| r as f32).collect();
+        let mut top_material = vec![0u16; n_leaves];
+        let mut sub_material = vec![0u16; n_leaves];
+        let mut bedding_dip_deg = vec![0.0f32; n_leaves];
+        let mut exposure_age_yr = vec![0.0f64; n_leaves];
+        for i in 0..n_leaves {
+            let exp = world.exposed_rock(i);
+            top_material[i] = exp.material.0;
+            let layers = world.column_layers_at(i, 2);
+            sub_material[i] = layers.get(1).map_or(exp.material.0, |(m, _)| m.0);
+            bedding_dip_deg[i] = exp.bedding_dip_rad.to_degrees() as f32;
+            exposure_age_yr[i] = exp.exposure_age_myr * 1e6;
+        }
         let rivers = sim::render::rivers(world);
         let sea_f32 = world.params.sea_level_m as f32;
         let land: Vec<bool> = elevation.iter().map(|&h| h > sea_f32).collect();
@@ -429,6 +443,11 @@ impl SimLoopState {
             climate_cells,
             audio_cells: Vec::new(),
             ground_cells,
+            regolith_m,
+            top_material,
+            sub_material,
+            bedding_dip_deg,
+            exposure_age_yr,
             fauna: sim::render::fauna(world),
             rivers,
             space: space.clone(),

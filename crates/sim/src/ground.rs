@@ -62,8 +62,13 @@ pub fn slope(world: &World, c: usize) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Bedrock at `c`: the `materials.toml` entries by setting, with weights.
+/// Bedrock at `c`: reads the exposed rock from the particle rock column at
+/// `subgrid_depth_m(c)` with rest-frame narrow bodies (0e E2 §4.1), falling
+/// back to setting-based proportions only when particles are not yet seeded.
 pub(crate) fn bedrock_parts(world: &World, c: usize, setting: Setting) -> Vec<(MaterialId, f64)> {
+    if !world.plates.particles.is_empty() {
+        return vec![(world.exposed_rock(c).material, 1.0)];
+    }
     let m = core_materials();
     let t = &world.crust;
     match setting {
@@ -159,14 +164,37 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
     let lake = world.flow.lake_fraction[c].clamp(0.0, 1.0);
     let basin = (world.flow.filled[c] - world.elevation()[c]) > world.params.lake_min_depth_m;
 
-    // Regolith fractions: clay from weathering, sand where arid, coarse on
-    // steep or cold ground, salt in closed dry basins.
-    let mut clay = 0.15 + 0.85 * weathering;
-    let mut sand = 0.1 + 0.9 * arid * (1.0 - steep);
-    let mut coarse = 0.1 + steep + 0.5 * cold + 0.3 * coarseness(rock_grain);
-    let mut salt = if basin { (1.0 - lake) * arid.max(0.3) } else { 0.0 };
-    let total = clay + sand + coarse + salt;
-    (clay, sand, coarse, salt) = (clay / total, sand / total, coarse / total, salt / total);
+    // Regolith fractions: read stored `core:regolith_mix_*` (0c row 16) when
+    // present, blending with local steepness scree and falling back to
+    // climate-derived fractions if uninitialised.
+    let (mut clay, mut sand, mut coarse, mut salt) = {
+        let h = crate::fields::h();
+        let sc = world.fields.values(h.regolith_mix_clay)[c];
+        let ss = world.fields.values(h.regolith_mix_sand)[c];
+        let sg = world.fields.values(h.regolith_mix_coarse)[c];
+        let sa = world.fields.values(h.regolith_mix_salt)[c];
+        let stored_sum = sc + ss + sg + sa;
+        if world.regolith()[c] > 0.0 && stored_sum > 1e-6 {
+            let mut cl = sc / stored_sum;
+            let mut sn = ss / stored_sum;
+            let mut co = sg / stored_sum + 0.35 * steep + 0.15 * coarseness(rock_grain);
+            let mut sl = sa / stored_sum;
+            if basin && sl < 0.05 {
+                sl += (1.0 - lake) * arid.max(0.3) * 0.25;
+            }
+            let tot = (cl + sn + co + sl).max(1e-9);
+            (cl, sn, co, sl) = (cl / tot, sn / tot, co / tot, sl / tot);
+            (cl, sn, co, sl)
+        } else {
+            let cl = 0.15 + 0.85 * weathering;
+            let sn = 0.1 + 0.9 * arid * (1.0 - steep);
+            let co = 0.1 + steep + 0.5 * cold + 0.3 * coarseness(rock_grain);
+            let sl = if basin { (1.0 - lake) * arid.max(0.3) } else { 0.0 };
+            let tot = (cl + sn + co + sl).max(1e-9);
+            (cl / tot, sn / tot, co / tot, sl / tot)
+        }
+    };
+    let _ = (&mut clay, &mut sand, &mut coarse, &mut salt);
     // Cold ground weathers mechanically (frost, till), not chemically.
     let reg_w = weathering * (1.0 - cold);
     let mut regolith = Composition::of_regolith(&rock, [clay, sand, coarse, salt], reg_w);

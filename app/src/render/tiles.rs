@@ -1029,6 +1029,11 @@ pub(crate) fn update_tiles(
                     sea_level_m: globe.sea_level,
                     elevation_m: std::sync::Arc::new(globe.elevation.clone()),
                     roughness_m: std::sync::Arc::new(globe.roughness.clone()),
+                    regolith_m: (!globe.regolith_m.is_empty()).then(|| std::sync::Arc::new(globe.regolith_m.clone())),
+                    top_material: (!globe.top_material.is_empty()).then(|| std::sync::Arc::new(globe.top_material.clone())),
+                    sub_material: (!globe.sub_material.is_empty()).then(|| std::sync::Arc::new(globe.sub_material.clone())),
+                    bedding_dip_deg: (!globe.bedding_dip_deg.is_empty()).then(|| std::sync::Arc::new(globe.bedding_dip_deg.clone())),
+                    exposure_age_yr: (!globe.exposure_age_yr.is_empty()).then(|| std::sync::Arc::new(globe.exposure_age_yr.clone())),
                 });
                 state.ctx_snap = Some((globe.space_gen, snap));
             }

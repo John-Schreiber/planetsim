@@ -31,6 +31,11 @@ pub(crate) struct Globe {
     pub(crate) roughness: Vec<f32>,
     pub(crate) coast_amp: Vec<f32>,
     pub(crate) recipe: Vec<[f32; 4]>,
+    pub(crate) regolith_m: Vec<f32>,
+    pub(crate) top_material: Vec<u16>,
+    pub(crate) sub_material: Vec<u16>,
+    pub(crate) bedding_dip_deg: Vec<f32>,
+    pub(crate) exposure_age_yr: Vec<f64>,
     /// Latest terrain colours per cell (linear), kept while another layer
     /// shows (the focus patch's ground colour).
     pub(crate) terrain_colors: Vec<[f32; 3]>,
@@ -402,6 +407,11 @@ pub(crate) fn apply_frame(
     globe.roughness = std::mem::take(&mut p.roughness);
     globe.coast_amp = std::mem::take(&mut p.coast_amp);
     globe.recipe = std::mem::take(&mut p.recipe);
+    globe.regolith_m = std::mem::take(&mut p.regolith_m);
+    globe.top_material = std::mem::take(&mut p.top_material);
+    globe.sub_material = std::mem::take(&mut p.sub_material);
+    globe.bedding_dip_deg = std::mem::take(&mut p.bedding_dip_deg);
+    globe.exposure_age_yr = std::mem::take(&mut p.exposure_age_yr);
     if let Some(c) = p.terrain_colors.take() {
         globe.terrain_colors = c;
     }
@@ -464,6 +474,11 @@ pub(crate) fn setup(
         roughness: Vec::new(),
         coast_amp: Vec::new(),
         recipe: Vec::new(),
+        regolith_m: Vec::new(),
+        top_material: Vec::new(),
+        sub_material: Vec::new(),
+        bedding_dip_deg: Vec::new(),
+        exposure_age_yr: Vec::new(),
         terrain_colors: Vec::new(),
         shown_exaggeration: 0.0,
         refined,
@@ -521,6 +536,11 @@ mod tests {
             roughness,
             coast_amp,
             recipe,
+            regolith_m: Vec::new(),
+            top_material: Vec::new(),
+            sub_material: Vec::new(),
+            bedding_dip_deg: Vec::new(),
+            exposure_age_yr: Vec::new(),
             terrain_colors: Vec::new(),
             shown_exaggeration: 4.0,
             topology,

@@ -333,6 +333,13 @@ pub static DERIVED: LazyLock<Vec<Derived>> = LazyLock::new(|| {
             |w| o(w.crust.continental.iter().map(|&c| c as u8 as f64).collect()),
         ),
         r(
+            FieldDecl::intensive::<Myr>("exposure_age").about(
+                "exposure age",
+                "Age since formation/exposure of the rock layer exposed at this leaf's sub-grid depth (L1 #36).",
+            ),
+            |w| o((0..w.space.len()).map(|i| w.exposed_rock(i).exposure_age_myr).collect()),
+        ),
+        r(
             FieldDecl::intensive::<Myr>("crust_age").about("crust age", "Age of the crust at the leaf.").present(Present::Plate),
             |w| b(&w.crust.age_myr),
         ),
