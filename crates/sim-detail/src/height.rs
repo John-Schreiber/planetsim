@@ -43,9 +43,12 @@ pub const HEIGHT_OCTAVE_MAX_EXP: i32 = 13;
 pub const HEIGHT_OCTAVE_MIN_EXP: i32 = -1;
 pub const HEIGHT_OCTAVE_COUNT: usize = (HEIGHT_OCTAVE_MAX_EXP - HEIGHT_OCTAVE_MIN_EXP + 1) as usize;
 
-/// Overall amplitude gain converting dimensionless local roughness ratio
-/// (`roughness_m / leaf_spacing_m`) into per-octave metre displacement.
-pub const HEIGHT_AMP_GAIN: f32 = 0.08;
+/// Overall amplitude gain converting self-affine reference roughness at
+/// `HEIGHT_REF_WAVELENGTH_M` (1 km) into per-octave metre displacement.
+/// Tuned so real 15°–35° hills, valleys, and rock faces appear at 1× true
+/// scale without needing 15× planetary relief exaggeration
+/// (`docs/slopes-at-true-scale.md`).
+pub const HEIGHT_AMP_GAIN: f32 = 0.35;
 
 /// Maximum dimensionless roughness ratio (`roughness_m / leaf_spacing_m`) so
 /// steep cliffs never blow up fine octaves.
@@ -333,10 +336,15 @@ pub fn eval_height(pos: SplitPos, params: HeightParams, v_spacing_m: f32) -> Hei
         return HeightSample::default();
     }
     let leaf_m = params.leaf_spacing_m.max(100.0);
-    let rough_ratio = (params.roughness_m / leaf_m).clamp(0.0, HEIGHT_ROUGH_RATIO_MAX);
     let soft = HEIGHT_RIDGE_SOFT + HEIGHT_RIDGE_SOFT_AGE * params.age.max(0.0).sqrt();
     // Rockiness slightly tilts the Hurst spectrum toward finer octaves.
     let hurst = mix(HEIGHT_HURST + 0.06, HEIGHT_HURST - 0.06, params.rock.clamp(0.0, 1.0));
+    // Extrapolate local cell roughness from `leaf_m` down to the 1 km reference
+    // wavelength using self-affine Hurst scaling (instead of linear `1/leaf_m`),
+    // so coarse 36–72 km mountain leaves still carry realistic 15°–35° local
+    // valleys and ridges at 1× true scale (`docs/slopes-at-true-scale.md`).
+    let rough_ref_m = (params.roughness_m * (HEIGHT_REF_WAVELENGTH_M / leaf_m).powf_d(hurst))
+        .clamp(0.0, HEIGHT_ROUGH_RATIO_MAX * HEIGHT_REF_WAVELENGTH_M);
     let mut sum_m = 0.0f32;
     let mut grad_m = [0.0f32; 3];
     let mut acc_slope2 = 0.0f32;
@@ -370,7 +378,7 @@ pub fn eval_height(pos: SplitPos, params: HeightParams, v_spacing_m: f32) -> Hei
             let diffuse = (-params.age * 0.015 * diff_x.sqrt()).exp_d().max(0.35);
             let damp = 1.0 / (1.0 + params.erode * HEIGHT_ERODE_WEIGHT * acc_slope2);
             let spec = (lambda / HEIGHT_REF_WAVELENGTH_M).powf_d(hurst);
-            let amp_m = HEIGHT_AMP_GAIN * rough_ratio * HEIGHT_REF_WAVELENGTH_M * spec;
+            let amp_m = HEIGHT_AMP_GAIN * rough_ref_m * spec;
             let w = amp_m * w_fine * w_coarse * diffuse * damp;
 
             sum_m += w * v;
@@ -453,15 +461,64 @@ mod tests {
         let fine = eval_height(pos, params, 0.05);
         assert!((fine.h_m - lim.h_m).abs() < 1e-6, "fine {} != limit {}", fine.h_m, lim.h_m);
 
-        // Sweeping spacing down from 10 km to 0.05 m has no sudden pop.
+        // Sweeping spacing down from 10 km to 0.05 m has no sudden pop
+        // (step bound scales with spacing so coarse 150 m vertices and 0.3 m
+        // human-scale vertices are both checked proportionally).
         let mut prev = eval_height(pos, params, 10_000.0).h_m;
         for step in 1..=60 {
             let sp = 10_000.0 * 0.82f32.powi(step);
             let cur = eval_height(pos, params, sp).h_m;
             assert!(cur.is_finite());
-            assert!((cur - prev).abs() < 4.0, "height pop at spacing {sp} m: {prev} -> {cur}");
+            let max_step = (sp * 0.2).max(1.0);
+            assert!(
+                (cur - prev).abs() < max_step,
+                "height pop at spacing {sp} m: {prev} -> {cur} (limit {max_step} m)"
+            );
             prev = cur;
         }
+    }
+
+    #[test]
+    fn true_scale_slopes_are_mountainous_on_coarse_leaves_and_gentle_on_plains() {
+        let radius_m = 6_371_000.0_f64;
+        let sample_rms_slope = |roughness_m: f32| -> f32 {
+            let params = HeightParams {
+                leaf_spacing_m: 72_000.0,
+                roughness_m,
+                ridge: 0.65,
+                rock: 0.5,
+                age: 0.25,
+                erode: 0.35,
+                seed: 7,
+            };
+            let mut sum_s2 = 0.0f64;
+            let n = 64usize;
+            for i in 0..n {
+                let a = i as f64 * 0.137;
+                let dir = [a.cos() * 0.7, a.sin() * 0.7, (1.0 - 0.49f64).sqrt()];
+                let pos = SplitPos::from_dir_radius(dir, radius_m);
+                let h = limit_height(pos, params);
+                let g = h.grad_m;
+                let dot_r = g[0] as f64 * dir[0] + g[1] as f64 * dir[1] + g[2] as f64 * dir[2];
+                let tx = g[0] as f64 - dot_r * dir[0];
+                let ty = g[1] as f64 - dot_r * dir[1];
+                let tz = g[2] as f64 - dot_r * dir[2];
+                sum_s2 += tx * tx + ty * ty + tz * tz;
+            }
+            (sum_s2 / n as f64).sqrt() as f32
+        };
+        let mountain_rms = sample_rms_slope(2000.0);
+        let plain_rms = sample_rms_slope(50.0);
+        assert!(
+            mountain_rms > 0.15,
+            "1x mountain RMS slope too flat: {mountain_rms:.3} ({:.1} deg)",
+            mountain_rms.atan().to_degrees()
+        );
+        assert!(
+            plain_rms < 0.05,
+            "1x plain RMS slope too steep: {plain_rms:.3} ({:.1} deg)",
+            plain_rms.atan().to_degrees()
+        );
     }
 
     #[test]
