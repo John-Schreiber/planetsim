@@ -59,8 +59,14 @@ impl Plugin for RenderPlugin {
             )
             .add_systems(
                 Update,
+                globe::reshape_globe
+                    .after(globe::apply_frame)
+                    .in_set(crate::AppSet::SimSync),
+            )
+            .add_systems(
+                Update,
                 (
-                    (globe::reshape_globe, effects::update_atmosphere, skylut::update, effects::update_globe_material).chain(),
+                    (effects::update_atmosphere, skylut::update, effects::update_globe_material).chain(),
                     // Preserve GlobeMaterial::data update order:
                     // update_globe_material -> interact::update_shader -> patchview::update_patch -> tiles::update_tiles
                     (
