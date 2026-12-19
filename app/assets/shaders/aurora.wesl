@@ -41,14 +41,14 @@ struct Aurora {
     geo: vec4<f32>,
     // App time s.
     time: vec4<f32>,
-    // Substorm of the north and south: local-time centre, width, extra brightness.
-    north: vec4<f32>,
-    south: vec4<f32>,
     // Air's optical depth straight up (rgb) and its scale height (radii).
     tau: vec4<f32>,
     // The oval by local time: per bin, (colatitudes of the two sheets and
-    // their slopes), then (brightness factor, 0, 0, 0).
+    // their slopes), then (brightness factor north and south, and each
+    // one's substorm extra).
     tab: array<vec4<f32>, AURORA_TABLE_N * 2u>,
+    // Colour by height (aurora.rs `colour_lut`): at hardness 0, then at 1.
+    lut: array<vec4<f32>, AURORA_LUT_N * 2u>,
 };
 
 @group(3) @binding(0) var<uniform> aur: Aurora;
@@ -78,6 +78,8 @@ struct VertexOutput {
     @location(3) coord: vec3<f32>,
     // Hemisphere sign (+1 north) and sheet (0 main, 1 second).
     @location(4) @interpolate(flat) kind: vec2<f32>,
+    // The light that survives the air between the eye and this point.
+    @location(5) transmit: vec3<f32>,
 };
 
 // The two sheets' colatitudes (xy) and slopes (zw) at local-time angle psi:
@@ -99,25 +101,58 @@ fn aurora_sheets(psi: f32) -> vec4<f32> {
     return vec4<f32>(value, slope);
 }
 
-// The brightness factor along the oval, linear between bins.
-fn aurora_glow(psi: f32) -> f32 {
+// The brightness along the oval, with the substorm in it (x for the north,
+// y the south), and the substorm's extra (z, w): linear between bins.
+fn aurora_bright(psi: f32) -> vec4<f32> {
     let f = (psi + PI) / TAU * AURORA_TABLE_BINS;
     let i0 = u32(floor(f)) % AURORA_TABLE_N;
     let i1 = (i0 + 1u) % AURORA_TABLE_N;
-    return mix(aur.tab[2u * i0 + 1u].x, aur.tab[2u * i1 + 1u].x, f - floor(f));
+    return mix(aur.tab[2u * i0 + 1u], aur.tab[2u * i1 + 1u], f - floor(f));
+}
+
+// How much of the light survives the air between the eye and a point
+// `dist` away (radii) along `ray`: the air's few scale heights near the
+// ground, a few samples of its exponential density.
+fn aurora_transmit(cam: vec3<f32>, ray: vec3<f32>, dist: f32) -> vec3<f32> {
+    let hh = aur.tau.w;
+    let top = 1.0 + 9.0 * hh;
+    let b = dot(cam, ray);
+    let disc = b * b - (dot(cam, cam) - top * top);
+    if (disc <= 0.0) {
+        return vec3<f32>(1.0);
+    }
+    let root = sqrt(disc);
+    let s0 = max(-b - root, 0.0);
+    let s1 = min(-b + root, dist);
+    if (s1 <= s0) {
+        return vec3<f32>(1.0);
+    }
+    let ds = (s1 - s0) / 8.0;
+    var column = 0.0;
+    for (var i = 0; i < 8; i = i + 1) {
+        let p = cam + ray * (s0 + (f32(i) + 0.5) * ds);
+        column += exp(-(length(p) - 1.0) / hh);
+    }
+    return exp(-aur.tau.rgb * (column * ds / hh));
 }
 
 @vertex
 fn vertex(v: Vertex) -> VertexOutput {
     var out: VertexOutput;
-    if (aur.axis.w <= 0.0) {
-        // Off: every vertex at one point, so no triangle is drawn.
+    let strip_id = u32(round(v.pos.z));
+    // The ribbon is for seeing the oval from above: from under it (the
+    // ground, an aircraft's height) it would only wash the whole sky.
+    let seen_from = smoothstep(AURORA_RIBBON_KM, AURORA_RIBBON_KM + 100.0, (length(aur.camera.xyz) - 1.0) * aur.geo.x);
+    if (aur.axis.w <= 0.0 || (strip_id >= 4u && seen_from <= 0.0)) {
+        // Off (or a ribbon seen from under it): every vertex at one point, so
+        // no triangle is drawn.
         out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         out.world = vec3<f32>(0.0);
         out.normal = vec3<f32>(0.0);
         out.foot = vec3<f32>(0.0);
         out.coord = vec3<f32>(0.0);
         out.kind = vec2<f32>(0.0);
+        out.transmit = vec3<f32>(0.0);
         return out;
     }
     let strip = u32(round(v.pos.z));
@@ -155,28 +190,24 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.foot = dir;
     out.coord = vec3<f32>(psi, h_km, select(0.0, v.pos.y * 2.0 - 1.0, ribbon));
     out.kind = vec2<f32>(hs, select(f32(sheet), 2.0, ribbon));
+    let to = p - aur.camera.xyz;
+    let dist = length(to);
+    out.transmit = aurora_transmit(aur.camera.xyz, to / max(dist, 1e-6), dist);
     return out;
 }
 
-// Colour by height (km over the ground, the layer's shift taken out): a
-// violet hem at the sharp lower edge, green above it, red high up, by the
-// air's mix; `hard` how hard the electrons are (storm and substorm), `top`
-// how high this spot reaches (0 … 1).
-fn aurora_profile(h: f32, storm: f32, hard: f32, top: f32) -> vec3<f32> {
-    let wo = aur.air.x;
-    let wn = aur.air.y;
-    let wx = aur.air.z;
-    let green = smoothstep(94.0, 106.0, h) * exp(-max(h - 112.0, 0.0) / 48.0);
-    let red = smoothstep(135.0, 215.0, h) * exp(-max(h - 250.0, 0.0) / 100.0) * (0.10 + 0.45 * storm) * (1.0 - smoothstep(270.0, 340.0, h));
-    let hem = exp(-sq((h - 98.0) / 6.0)) * (0.3 + 0.9 * hard);
-    let pink = exp(-sq((h - 90.0) / 5.0)) * hard * 0.6;
-    let blue = smoothstep(92.0, 110.0, h) * exp(-max(h - 118.0, 0.0) / 65.0) * (1.0 - 0.85 * wo);
-    let haze = smoothstep(95.0, 130.0, h) * exp(-max(h - 140.0, 0.0) / 80.0);
+// Colour by height (km over the ground, the layer's shift taken out): the
+// table of aurora.rs `colour_lut`, between its two hardnesses (`hard`: storm
+// and substorm); `top` how high this spot reaches (0 … 1).
+fn aurora_colour(h: f32, hard: f32, top: f32) -> vec3<f32> {
+    let f = clamp((h - AURORA_LUT_LO_KM) / AURORA_LUT_STEP_KM, 0.0, f32(AURORA_LUT_N) - 1.001);
+    let i = u32(floor(f));
+    let w = f - floor(f);
+    let soft = mix(aur.lut[i].rgb, aur.lut[i + 1u].rgb, w);
+    let hard_c = mix(aur.lut[AURORA_LUT_N + i].rgb, aur.lut[AURORA_LUT_N + i + 1u].rgb, w);
     // Each ray reaches its own height.
     let reach = mix(1.0, 1.0 - smoothstep(110.0 + 200.0 * top, 170.0 + 200.0 * top, h), 0.7);
-    return reach * (wo * (AURORA_GREEN * green + AURORA_RED * red)
-        + wn * (AURORA_VIOLET * (hem + 0.55 * blue) + AURORA_PINK * pink * 0.6)
-        + wx * AURORA_HAZE * haze);
+    return reach * mix(soft, hard_c, hard);
 }
 
 // The light a point of a sheet gives, per unit of its thickness: colour from
@@ -185,17 +216,20 @@ fn aurora_profile(h: f32, storm: f32, hard: f32, top: f32) -> vec3<f32> {
 fn aurora_emit(psi: f32, hs: f32, h_km: f32, foot: f32, plain: f32) -> vec3<f32> {
     let storm = aur.air.w;
     let t = aur.time.x;
-    // Substorm of this hemisphere: a brightening round its centre.
-    let sub = select(aur.south, aur.north, hs > 0.0);
-    var dpsi = abs(psi - sub.x);
-    dpsi = min(dpsi, TAU - dpsi);
-    let sub_gain = 1.0 + sub.z * exp(-(dpsi * dpsi) / (sub.y * sub.y));
-    let bright = aurora_glow(psi) * sub_gain;
-    let hard = clamp(0.7 * storm + 0.3 * (sub_gain - 1.0), 0.0, 1.0);
+    // Brightness along the oval, with this hemisphere's substorm in it.
+    let br = aurora_bright(psi);
+    let north = hs > 0.0;
+    let bright = select(br.y, br.x, north);
+    let hard = clamp(0.7 * storm + 0.3 * select(br.w, br.z, north), 0.0, 1.0);
 
     // Fine rays up the field, along the curtain: the texture's tiles run
     // a whole number of times round the oval.
     let along = psi / TAU * aur.geo.z;
+    if (plain > 0.5) {
+        // The ribbon is a diffuse glow: one read, for slow patches along it.
+        let lumps = textureSampleLevel(aurora_tex, aurora_samp, vec2<f32>(along / 6.0 + 0.31, 0.5 + t * 0.0004), 0.0).r;
+        return aurora_colour(h_km, hard, 0.5) * (bright * (0.6 + 0.8 * lumps));
+    }
     let uv = vec2<f32>(along + t * 0.0006, h_km * 0.004);
     let tex = textureSampleLevel(aurora_tex, aurora_samp, uv, 0.0);
     let fine = textureSampleLevel(aurora_tex, aurora_samp, uv * vec2<f32>(5.0, 1.7) + vec2<f32>(0.37, 0.0), 0.0).b;
@@ -205,39 +239,11 @@ fn aurora_emit(psi: f32, hs: f32, h_km: f32, foot: f32, plain: f32) -> vec3<f32>
     // they also lift and lower the lower edge by tens of km.
     let blotch = textureSampleLevel(aurora_tex, aurora_samp, vec2<f32>(along / 6.0 + 0.31, 0.5 + t * 0.0004), 0.0).r;
     let k_blotch = 1.0 - smoothstep(40.0, 200.0, foot);
-    // The ribbon (`plain` 1) is a diffuse glow: its rays are faint.
-    let rays_full = mix(1.0, 0.4 + 1.2 * blotch, k_blotch) * mix(1.0, 0.12 + 1.6 * tex.r * tex.r, k_coarse) * mix(1.0, 0.55 + 0.9 * fine, k_fine);
-    let rays = mix(rays_full, mix(1.0, rays_full, 0.15), plain);
+    let rays = mix(1.0, 0.4 + 1.2 * blotch, k_blotch) * mix(1.0, 0.12 + 1.6 * tex.r * tex.r, k_coarse) * mix(1.0, 0.55 + 0.9 * fine, k_fine);
     // The lower edge wanders with the patches and is ragged with the rays.
-    let h = h_km + mix(1.0, 0.15, plain) * ((mix(0.5, tex.r, k_coarse) - 0.5) * 14.0 + (blotch - 0.5) * 34.0);
+    let h = h_km + (mix(0.5, tex.r, k_coarse) - 0.5) * 14.0 + (blotch - 0.5) * 34.0;
     let low = smoothstep(AURORA_STRIP_LO_KM, AURORA_STRIP_LO_KM + 16.0, h_km) * (1.0 - smoothstep(300.0, AURORA_HI_KM, h_km));
-    return aurora_profile(h, storm, hard, mix(0.5, tex.g, k_coarse)) * (bright * rays * low);
-}
-
-// How much of the light survives the air between the eye and a point
-// `dist` away (radii) along `ray`: the air's few scale heights near the
-// ground, a few samples of its exponential density.
-fn aurora_transmit(cam: vec3<f32>, ray: vec3<f32>, dist: f32) -> vec3<f32> {
-    let hh = aur.tau.w;
-    let top = 1.0 + 9.0 * hh;
-    let b = dot(cam, ray);
-    let disc = b * b - (dot(cam, cam) - top * top);
-    if (disc <= 0.0) {
-        return vec3<f32>(1.0);
-    }
-    let root = sqrt(disc);
-    let s0 = max(-b - root, 0.0);
-    let s1 = min(-b + root, dist);
-    if (s1 <= s0) {
-        return vec3<f32>(1.0);
-    }
-    let ds = (s1 - s0) / 8.0;
-    var column = 0.0;
-    for (var i = 0; i < 8; i = i + 1) {
-        let p = cam + ray * (s0 + (f32(i) + 0.5) * ds);
-        column += exp(-(length(p) - 1.0) / hh);
-    }
-    return exp(-aur.tau.rgb * (column * ds / hh));
+    return aurora_colour(h, hard, mix(0.5, tex.g, k_coarse)) * (bright * rays * low);
 }
 
 @fragment
@@ -257,12 +263,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let rkm = aur.geo.x;
     let sheet = in.kind.y;
     let ribbon = sheet > 1.5;
-    // The ribbon is for seeing the oval from above: from under it (the
-    // ground, an aircraft's height) it would only wash the whole sky.
+    // The ribbon fades in with the camera's height over it (the vertex shader
+    // draws none from under it).
     let seen_from = smoothstep(AURORA_RIBBON_KM, AURORA_RIBBON_KM + 100.0, (length(cam) - 1.0) * rkm);
-    if (ribbon && seen_from <= 0.0) {
-        discard;
-    }
     let sigma = select(AURORA_SHEET_WIDTH + AURORA_SHEET_WIDTH_STORM * storm, 0.8 * AURORA_SHEET_WIDTH, sheet > 0.5);
     let sheet_gain = select(select(1.0, 0.55, sheet > 0.5) * AURORA_SHEET_GAIN, AURORA_RIBBON_GAIN * AURORA_SHEET_GAIN, ribbon);
     // The sheet's thickness along the line of sight, from the angle to its
@@ -271,10 +274,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The ribbon is a layer of its own thickness, brighter toward the horizon,
     // fading to nothing at its edges.
     let edge = 1.0 - sq(in.coord.z);
-    let thick_ribbon = AURORA_RIBBON_THICK_KM / rkm * edge * edge * seen_from / sqrt(c * c + 0.09);
+    let thick_ribbon = AURORA_RIBBON_THICK_KM / rkm * edge * edge * seen_from / sqrt(c * c + 0.12);
     let thick = select(sigma * 1.7724539 / sqrt(c * c + AURORA_GRAZE_SOFT * AURORA_GRAZE_SOFT), thick_ribbon, ribbon);
     let emit = aurora_emit(in.coord.x, in.kind.x, in.coord.y, dist * rkm * pixel_angle, select(0.0, 1.0, ribbon));
     let light = emit * (thick * sheet_gain * night * (rkm / AURORA_ANCHOR_KM) * aur.axis.w * (0.8 + 0.6 * storm) * AURORA_GAIN);
     // Premultiplied blend with alpha 0: the light adds, and dims nothing behind it.
-    return vec4<f32>(light * aurora_transmit(cam, ray, dist), 0.0);
+    return vec4<f32>(light * in.transmit, 0.0);
 }

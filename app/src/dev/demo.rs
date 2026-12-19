@@ -260,6 +260,7 @@ const AURORA_DEMO: &[(f32, &str)] = &[
     (13.9, "look=1.25"),
     (15.9, "shot"),
     (16.1, "aurora=reset"),
+    (16.2, "look=1.5"),
     (18.1, "shot"),
     (21.1, "shot"),
     (24.1, "shot"),
