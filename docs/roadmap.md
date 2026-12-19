@@ -105,6 +105,11 @@ L1-8 come after, in an order still to be set. Beside it:
 port `ui-rules`' seven commits by reapplying them, not by finishing its
 half-done merge.
 
+**Life by orders** (owner, 2026-12-18, "less granular and samey"; in
+progress beside the list on branch `life-orders`): simulate orders instead
+of near-identical species, with realms and tiers. Pulled forward from
+layer 4: [plan](life-orders-plan.md).
+
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
 and it should stay in libraries. Only `crates/audio` enforces that today.
