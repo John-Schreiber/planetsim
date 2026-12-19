@@ -46,3 +46,49 @@ Branch: `ground-clip-fix` (branched from `0.2` at `fc867d9`).
    shown slopes and smoothly lifts on steeper walls so the near-clip plane
    corners never slice into the ground.
    *Reverse:* edit `safe_eye_radius` in `app/src/input/camera.rs`.
+
+## Verification (2026-12-18)
+
+Run by a verification agent in this worktree (fast profile, seeded build). Branch head before this section: `0f84986` plus `a5552d6` (lint fix) and a README fix.
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `cargo-queue.ps1 -Brief fast-build` | ok |
+| Workspace tests | `cargo-queue.ps1 -Brief ftest-all` | all `test result` lines ok, 0 failed |
+| sim-detail tests | `cargo-queue.ps1 test --profile fast -p sim-detail` | 21 passed (incl. `true_scale_slopes_...`, spacing sweep) |
+| App tests | `cargo-queue.ps1 test --profile fast -p app --features dev -- --nocapture` | 86 passed, 0 failed |
+| Height twin parity | `dev::parity::height_twin_parity_across_presets` | 3072 samples, 12 presets, worst diff **0.0916 mm** (`core:alpine_slope`), limit 1.0 mm. Passes with 11x margin |
+| GPU tile seam parity | `dev::parity::gpu_tile_seam_parity` | gap 0.0140 mm. Passes |
+| K2 precision | `render::tiles::tests::precision_at_eye_height...` | max_err 0.5134 mm (<1 mm), seam gap 0.0018 mm |
+| Lint | `cargo-queue.ps1 -Brief lint` | Exit 0. This branch added 4 warnings (`disallowed_methods`: `cos`, `sin`, `atan` in the new slope test). Fixed in `a5552d6` using `cos_d/sin_d/atan_d`. Remaining warnings (hud.rs too_many_arguments, sim/sim-space libm uses) are in files this branch does not touch |
+| Demo 1 | `PLANETSIM_DEMO=1`, `PLANETSIM_RUN="ground-clip-fix demo1"` | exit 0, 20 screenshots in `out/demo1/` |
+| Demo ground | `PLANETSIM_DEMO=ground`, `PLANETSIM_RUN="ground-clip-fix ground"` | exit 0, `out/demo-00-8.5s.png`. 174 "mesh contains no vertices" warnings; baseline 2.0 gives 192, so not new |
+
+### Loosened sweep test (`max_step = (sp*0.2).max(1.0)`)
+
+I temporarily printed the 60 step sizes (not committed). Largest steps: 5.86 m at 70 m spacing, 5.05 m at 85 m, 4.40 m at 155 m. The old fixed 4.0 m would fail at those three spacings. Ratio step/spacing never exceeds 0.084. At spacing under 20 m the largest step is 1.35 m. So the old bound was too tight for the larger amplitudes; the new bound is justified, and is tighter than before at the finest spacings (1.0 m floor vs 4.0 m). It is loose at coarse spacing (10 km spacing allows 2 km). A bound of `0.1 * sp` would also pass and be more honest; not changed here.
+
+### Frame bench (fast profile, 3840x2160 requested, world `out/bench/world-L7-S1-400.psnap` shared)
+
+Baseline = worktree 2.0 at fc867d9 (relief 15), after = this branch (relief 3). The window height varied between 2089 and 2160 between runs (the OS clamped it), so some rows are not the same pixel count; the table shows the run where both sides had the same size where one exists. Commands: `bench-frame.ps1 -Fast -Label <x> -Views land-eye,land-hover,land-38km,globe,fly-in-eye`.
+
+| view | before mean / p99 / opaque / ktris | after mean / p99 / opaque / ktris |
+|---|---|---|
+| globe | 7.57 / 34.38 / 4.25 / 284 (2160) | 7.23 / 31.03 / 4.18 / 247 (2160) |
+| land-38km | 25.02 / 31.58 / 22.54 / 1277 (2160) | 21.16 / 23.60 / 18.60 / 1048 (2160) |
+| fly-in-eye | 28.19 / 80.11 / 25.80 / 300 (2089) | 27.81 / 84.41 / 25.16 / 269 (2160) |
+| land-hover | 62.94 / 68.24 / 60.77 / 8029 (2089) | 53.22 / 60.28 / 50.89 / 5838 (2160) |
+| land-eye | 70.61 / 81.52 / 68.71 / 12172 (2089) | 69.67 / 91.00 / 67.97 / 9979 (2160) |
+
+A second baseline run (`before2`) gave: globe 7.57, land-38km 25.02, fly-in-eye 29.20, land-hover 68.14, land-eye 68.12 ms mean. Run-to-run noise on this machine is a few ms. No sign that the branch costs frame time; triangles fall 8-25 %.
+
+fly-in-eye pops and hitches: before 11 pops / 30 hitches (before2: 15 / 43); after 13 pops / 41 hitches. Same range as baseline noise.
+
+### Eye-height screenshots
+
+Hairline cracks along tile edges are present on both sides (baseline `2.0/out/demo-00-8.5s.png`, branch `out/demo-00-8.5s.png`). On the branch they are not fewer. Cliff streaks from the baseline image are not in the branch image (camera site differed, terrain is gentler at 3x). The camera is not inside the ground in the screenshots. Left unfixed on purpose.
+
+### Not done / open
+
+- `app/src/render/tiles.rs:1075` still hard-codes relief 15/6/3.5 for the tile culling bound; with default 3x it is only conservative, not wrong.
+- `docs/roadmap.md:90` still says relief 15x (history).
