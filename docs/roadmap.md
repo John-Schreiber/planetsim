@@ -247,6 +247,37 @@ rest). Today about 9,000 invented stars are painted into a cubemap
    regions gives spells with more bright blue stars and nebulae.
 The rates are from general knowledge: check them against sources first.
 
+**Ozone and elements from space** (owner, 2026-12-19). Sim work, with the
+nutrient stocks (N:P:K plus traces, S4 in the [review](deprecated-review.md));
+results change, so each lands as its own step with a drift table.
+
+*Ozone.* DESIGN already wants an ozone shield that gates life on land; the
+sim has none. Derive a shield from oxygen: it rises steeply at low oxygen
+and is nearly full well before today's level. UV at the ground follows from
+it, the star and the air. Bare land and shallow water feel UV through the
+UV tolerance trait, so life on land waits for oxygen or tolerance. Then
+things that damage it for a while: a nearby supernova, big impacts, flood
+basalts, flares when the magnetic field is weak. One value for the planet
+first, by latitude later.
+
+*Space sources of trace elements*, feeding the same stocks as rock:
+
+| Source | Brings | Pattern |
+|---|---|---|
+| Cosmic dust | iron, nickel, a little of everything | steady, thin, everywhere; matters most far out at sea, where dust from land is scarce |
+| Iron and stony impacts | nickel, cobalt, iridium and other metals, reactive phosphorus | a patch around the crater, a thin layer worldwide for big ones |
+| Comets | water, carbon, nitrogen | mostly early |
+| Early bombardment | most of the metals left in the crust | the starting stock |
+| Nearby supernova | a faint trace only | a marker layer, not food |
+
+- Amounts are tiny beside weathering for phosphorus, so the steady supply
+  should stay small; the interesting part is early worlds and big impacts.
+- Keep the stocks to a few elements that limit life (iron, molybdenum,
+  nickel, cobalt); data in TOML. Iridium is only a marker.
+- Big impacts leave a thin layer in the rock columns, so an old impact can
+  be found in a cliff later, as with the exposed beds.
+- All shares and rates to be checked against sources before coding.
+
 **DLSS as a graphics setting** (owner, 2026-12-19; after the ground is
 fast enough without it, with the graphics config): draws at about two
 thirds of the resolution and scales up, RTX cards only, off by default.
