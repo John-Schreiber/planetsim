@@ -210,7 +210,7 @@ fn rock_hand(u: f32, v: f32) -> (f32, f32) {
     // Crystals about 6 mm: a mosaic, each lighter or darker (strong grain), with a fine speckle.
     let cr = worley(u * 256.0, v * 256.0, 256, 11);
     let mut b = 0.78 + 0.44 * rnd(cr.id.0, cr.id.1, 12) + 0.05 * vnoise(u * 900.0, v * 900.0, 900, 900, 14);
-    let mut h = 0.0003 * (rnd(cr.id.0, cr.id.1, 13) - 0.5) - 0.00015 * cr.f1;
+    let mut h = 0.0012 * (rnd(cr.id.0, cr.id.1, 13) - 0.5) - 0.0006 * cr.f1;
     // Lichen: in clusters (a cluster mask 0.5 m across), fewer, irregular lobed edges, a little paler.
     let cluster = smooth(((vnoise(u * 4.0, v * 4.0, 4, 4, 15) - 0.1) / 0.5).clamp(0.0, 1.0));
     if cluster > 0.0 {
@@ -221,7 +221,7 @@ fn rock_hand(u: f32, v: f32) -> (f32, f32) {
             let r = 0.12 + 0.3 * rnd(li.id.0, li.id.1, 23);
             if li.f1 < r {
                 b *= if li.f1 > r - 0.05 { 0.9 } else { 1.1 + 0.08 * rnd(li.id.0, li.id.1, 24) };
-                h += 0.0003;
+                h += 0.0012;
             }
         }
     }
@@ -231,7 +231,7 @@ fn rock_hand(u: f32, v: f32) -> (f32, f32) {
     let ck = worley(wu, wv, 4, 31);
     if (ck.f2 - ck.f1) * 0.5 < 0.004 && edge_open(&ck, 4, 32, 0.5) {
         b *= 0.55;
-        h -= 0.0006;
+        h -= 0.0025;
     }
     (h, b)
 }
