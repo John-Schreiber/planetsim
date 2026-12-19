@@ -325,6 +325,25 @@ pub(crate) struct RegolithScratch {
     order: Vec<u32>,
     pos_of: Vec<u32>,
     done: Vec<RegolithDone>,
+    leaf: LeafBufs,
+}
+
+/// Per-leaf buffers of `World::update_regolith`.
+#[derive(Clone, Default)]
+struct LeafBufs {
+    elev: Vec<f64>,
+    reg: Vec<f64>,
+    clay: Vec<f64>,
+    sand: Vec<f64>,
+    coarse: Vec<f64>,
+    salt: Vec<f64>,
+    weath: Vec<f64>,
+    bed: Vec<f64>,
+    lith: Vec<f64>,
+    lith_mat: Vec<u16>,
+    /// Regolith eroded and deposited at each leaf, m³.
+    eroded_m3: Vec<f64>,
+    deposited_m3: Vec<f64>,
 }
 
 /// Wall time spent in each phase of `World::step`, accumulated.
@@ -1429,121 +1448,149 @@ impl World {
         let n = self.space.len();
         assert_eq!(self.climate.temperature_c.len(), n, "climate temperature length mismatch in update_regolith");
 
-        let mut rate = vec![0.0; n];
-        let mut weath_m = vec![0.0; n];
-        let mut bed_eroded_m = vec![0.0; n];
-        let mut lith_m = vec![0.0; n];
-        let mut lith_mat: Vec<u16> = vec![0; n];
-        let mut reg_eroded_m3 = 0.0f64;
-        let mut deposited_m3 = 0.0f64;
-
+        let mut scratch = std::mem::take(&mut self.regolith_scratch);
         let temp = &self.climate.temperature_c;
         let rain = &self.climate.precip_m_yr;
         let lake_frac = &self.flow.lake_fraction;
         let filled = &self.flow.filled;
         let before = &self.surface_change;
         let area = &self.area_m2;
-        let elev = self.fields.values(H.elevation).to_vec();
-        let mut reg = self.fields.values(H.regolith).to_vec();
-        let mut mix_clay = self.fields.values(H.regolith_mix_clay).to_vec();
-        let mut mix_sand = self.fields.values(H.regolith_mix_sand).to_vec();
-        let mut mix_coarse = self.fields.values(H.regolith_mix_coarse).to_vec();
-        let mut mix_salt = self.fields.values(H.regolith_mix_salt).to_vec();
+        // Per-leaf buffers kept between ticks; each is rewritten in full below.
+        let leaf = &mut scratch.leaf;
+        let mut rate = std::mem::take(&mut self.erosion_rate);
+        rate.resize(n, 0.0);
+        let fields = &self.fields;
+        let copy = |buf: &mut Vec<f64>, src: &[f64]| {
+            buf.clear();
+            buf.extend_from_slice(src);
+        };
+        copy(&mut leaf.elev, fields.values(H.elevation));
+        copy(&mut leaf.reg, fields.values(H.regolith));
+        copy(&mut leaf.clay, fields.values(H.regolith_mix_clay));
+        copy(&mut leaf.sand, fields.values(H.regolith_mix_sand));
+        copy(&mut leaf.coarse, fields.values(H.regolith_mix_coarse));
+        copy(&mut leaf.salt, fields.values(H.regolith_mix_salt));
+        for buf in [&mut leaf.weath, &mut leaf.bed, &mut leaf.lith, &mut leaf.eroded_m3, &mut leaf.deposited_m3] {
+            buf.resize(n, 0.0);
+        }
+        leaf.lith_mat.resize(n, 0);
+        let LeafBufs { elev, reg, clay, sand, coarse, salt, weath, bed, lith, lith_mat, eroded_m3, deposited_m3 } = leaf;
         drop(sp);
 
         let sp = crate::prof::span("regolith/leaf_loop");
-        for i in 0..n {
-            let change = elev[i] - before[i];
-            rate[i] = -change / dt.max(1e-12);
-            let r0 = reg[i];
-            let mut r = r0;
-            let mut dw = 0.0;
-            if elev[i] > sea {
-                let w = crate::ground::weathering_factor(temp[i], rain[i]);
-                // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h + h0 ln(1 + (P0 w t / h0) e^(−h/h0))
-                // (overflow-free even under thick ejecta or sediment piles).
-                let r_grown = r + h0 * (1.0 + (p0 * w * dt / h0) * (-r / h0).exp_d()).ln_d();
-                dw = (r_grown - r).max(0.0);
-                r = r_grown;
-            }
-            weath_m[i] = dw;
+        (
+            (rate.par_iter_mut(), weath.par_iter_mut(), bed.par_iter_mut(), lith.par_iter_mut(), lith_mat.par_iter_mut()).into_par_iter(),
+            (reg.par_iter_mut(), clay.par_iter_mut(), sand.par_iter_mut(), coarse.par_iter_mut(), salt.par_iter_mut()).into_par_iter(),
+            (eroded_m3.par_iter_mut(), deposited_m3.par_iter_mut()).into_par_iter(),
+        )
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(i, ((rate, weath_m, bed_eroded_m, lith_m, lith_mat), (reg, mix_clay, mix_sand, mix_coarse, mix_salt), (eroded, deposited)))| {
+                let (elev_i, change) = (elev[i], elev[i] - before[i]);
+                *rate = -change / dt.max(1e-12);
+                let r0 = *reg;
+                let mut r = r0;
+                let mut dw = 0.0;
+                if elev_i > sea {
+                    let w = crate::ground::weathering_factor(temp[i], rain[i]);
+                    // dh/dt = P0 w e^(−h/h0)  ⇒  h(t) = h + h0 ln(1 + (P0 w t / h0) e^(−h/h0))
+                    // (overflow-free even under thick ejecta or sediment piles).
+                    let r_grown = r + h0 * (1.0 + (p0 * w * dt / h0) * (-r / h0).exp_d()).ln_d();
+                    dw = (r_grown - r).max(0.0);
+                    r = r_grown;
+                }
+                *weath_m = dw;
+                // The volumes are summed afterwards in leaf order, so the
+                // total doesn't depend on the threads.
+                *eroded = 0.0;
+                *deposited = 0.0;
+                *bed_eroded_m = 0.0;
 
-            let dep = change.max(0.0);
-            if change < 0.0 {
-                let e = -change;
-                let reg_rem = e.min(r);
-                r -= reg_rem;
-                reg_eroded_m3 += reg_rem * area[i];
-                bed_eroded_m[i] = (e - reg_rem).max(0.0);
-            } else if dep > 0.0 {
-                r += dep;
-                deposited_m3 += dep * area[i];
-            }
+                let dep = change.max(0.0);
+                if change < 0.0 {
+                    let e = -change;
+                    let reg_rem = e.min(r);
+                    r -= reg_rem;
+                    *eroded = reg_rem * area[i];
+                    *bed_eroded_m = (e - reg_rem).max(0.0);
+                } else if dep > 0.0 {
+                    r += dep;
+                    *deposited = dep * area[i];
+                }
 
-            // Update stored `core:regolith_mix_*` (0c row 16) when new material
-            // is weathered or deposited.
-            let added = dw + dep;
-            if added > 1e-9 {
-                let wet_rain = crate::noise::smoothstep(0.2, 2.5, rain[i]);
-                let arid = 1.0 - crate::noise::smoothstep(0.1, 0.5, rain[i]);
-                let weathering = crate::noise::smoothstep(0.0, 28.0, temp[i]) * wet_rain;
-                let cold = 1.0 - crate::noise::smoothstep(-8.0, 4.0, temp[i]);
-                let lake = lake_frac.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-                let basin = filled.get(i).copied().unwrap_or(elev[i]) - elev[i] > lake_min;
-                let mut nc = 0.15 + 0.85 * weathering;
-                let mut ns = 0.1 + 0.9 * arid;
-                let mut ng = 0.1 + 0.5 * cold;
-                let mut na = if basin { (1.0 - lake) * arid.max(0.3) } else { 0.0 };
-                let tot = (nc + ns + ng + na).max(1e-9);
-                (nc, ns, ng, na) = (nc / tot, ns / tot, ng / tot, na / tot);
-                let w_old = r0.max(0.0);
-                let w_tot = (w_old + added).max(1e-9);
-                let f_new = added / w_tot;
-                let f_old = 1.0 - f_new;
-                mix_clay[i] = mix_clay[i] * f_old + nc * f_new;
-                mix_sand[i] = mix_sand[i] * f_old + ns * f_new;
-                mix_coarse[i] = mix_coarse[i] * f_old + ng * f_new;
-                mix_salt[i] = mix_salt[i] * f_old + na * f_new;
-            }
+                // Update stored `core:regolith_mix_*` (0c row 16) when new material
+                // is weathered or deposited.
+                let added = dw + dep;
+                if added > 1e-9 {
+                    let wet_rain = crate::noise::smoothstep(0.2, 2.5, rain[i]);
+                    let arid = 1.0 - crate::noise::smoothstep(0.1, 0.5, rain[i]);
+                    let weathering = crate::noise::smoothstep(0.0, 28.0, temp[i]) * wet_rain;
+                    let cold = 1.0 - crate::noise::smoothstep(-8.0, 4.0, temp[i]);
+                    let lake = lake_frac.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                    let basin = filled.get(i).copied().unwrap_or(elev_i) - elev_i > lake_min;
+                    let mut nc = 0.15 + 0.85 * weathering;
+                    let mut ns = 0.1 + 0.9 * arid;
+                    let mut ng = 0.1 + 0.5 * cold;
+                    let mut na = if basin { (1.0 - lake) * arid.max(0.3) } else { 0.0 };
+                    let tot = (nc + ns + ng + na).max(1e-9);
+                    (nc, ns, ng, na) = (nc / tot, ns / tot, ng / tot, na / tot);
+                    let w_old = r0.max(0.0);
+                    let w_tot = (w_old + added).max(1e-9);
+                    let f_new = added / w_tot;
+                    let f_old = 1.0 - f_new;
+                    *mix_clay = *mix_clay * f_old + nc * f_new;
+                    *mix_sand = *mix_sand * f_old + ns * f_new;
+                    *mix_coarse = *mix_coarse * f_old + ng * f_new;
+                    *mix_salt = *mix_salt * f_old + na * f_new;
+                }
 
-            // Lithification: loose sediment buried deeper than `surface.lithify_depth_m`
-            // becomes a rock layer on the underlying particles (§4.1).
-            if r > lith_depth {
-                let lith = r - lith_depth;
-                r = lith_depth;
-                lith_m[i] = lith;
-                let basin = filled.get(i).copied().unwrap_or(elev[i]) - elev[i] > lake_min;
-                let mat = crate::columns::lithify_material(
-                    elev[i],
-                    sea,
-                    temp[i],
-                    rain[i],
-                    basin,
-                    [mix_clay[i], mix_sand[i], mix_coarse[i], mix_salt[i]],
-                    false,
-                    false,
-                );
-                lith_mat[i] = mat.0;
-            }
-            reg[i] = r.max(0.0);
+                // Lithification: loose sediment buried deeper than `surface.lithify_depth_m`
+                // becomes a rock layer on the underlying particles (§4.1).
+                *lith_m = 0.0;
+                *lith_mat = 0;
+                if r > lith_depth {
+                    let lith = r - lith_depth;
+                    r = lith_depth;
+                    *lith_m = lith;
+                    let basin = filled.get(i).copied().unwrap_or(elev_i) - elev_i > lake_min;
+                    let mat = crate::columns::lithify_material(
+                        elev_i,
+                        sea,
+                        temp[i],
+                        rain[i],
+                        basin,
+                        [*mix_clay, *mix_sand, *mix_coarse, *mix_salt],
+                        false,
+                        false,
+                    );
+                    *lith_mat = mat.0;
+                }
+                *reg = r.max(0.0);
+            });
+        let (mut reg_eroded_sum, mut deposited_sum) = (0.0f64, 0.0f64);
+        for (&e, &d) in eroded_m3.iter().zip(deposited_m3.iter()) {
+            reg_eroded_sum += e;
+            deposited_sum += d;
         }
+        let (weath_m, bed_eroded_m, lith_m, lith_mat) = (&*weath, &*bed, &*lith, &*lith_mat);
 
         drop(sp);
         let sp = crate::prof::span("regolith/store");
-        self.fields.values_mut(H.regolith).copy_from_slice(&reg);
-        self.fields.values_mut(H.regolith_mix_clay).copy_from_slice(&mix_clay);
-        self.fields.values_mut(H.regolith_mix_sand).copy_from_slice(&mix_sand);
-        self.fields.values_mut(H.regolith_mix_coarse).copy_from_slice(&mix_coarse);
-        self.fields.values_mut(H.regolith_mix_salt).copy_from_slice(&mix_salt);
+        self.fields.values_mut(H.regolith).copy_from_slice(reg);
+        self.fields.values_mut(H.regolith_mix_clay).copy_from_slice(clay);
+        self.fields.values_mut(H.regolith_mix_sand).copy_from_slice(sand);
+        self.fields.values_mut(H.regolith_mix_coarse).copy_from_slice(coarse);
+        self.fields.values_mut(H.regolith_mix_salt).copy_from_slice(salt);
         self.erosion_rate = rate;
-        self.rock_budget.regolith_eroded_m3 += reg_eroded_m3;
-        self.rock_budget.deposited_m3 += deposited_m3;
+        self.rock_budget.regolith_eroded_m3 += reg_eroded_sum;
+        self.rock_budget.deposited_m3 += deposited_sum;
         drop(sp);
         let _sp = crate::prof::span("regolith/columns");
 
         // Scatter bedrock weathering, bedrock erosion, and lithification onto
         // underlying particle rock columns (skipping when particles are not yet seeded).
         if self.plates.particles.is_empty() {
+            self.regolith_scratch = scratch;
             return;
         }
         let r2 = self.params.radius_m * self.params.radius_m;
@@ -1597,8 +1644,7 @@ impl World {
         // one particle's requests in the order made, and the budget sums are
         // replayed in the order the requests were made, so the result is the
         // serial one bit for bit.
-        let mut scratch = std::mem::take(&mut self.regolith_scratch);
-        let RegolithScratch { reqs, steps, start, fill, order, pos_of, done } = &mut scratch;
+        let RegolithScratch { reqs, steps, start, fill, order, pos_of, done, .. } = &mut scratch;
         reqs.clear();
         steps.clear();
         {
