@@ -141,6 +141,14 @@ pub(crate) struct ReliefConfig {
     pub(crate) bedrock_blend_km: f64,
     /// Drawn bedrock colour: width of the ramp at each rock threshold (0: hard).
     pub(crate) bedrock_softness: f64,
+    /// Snow rules (see `relief.toml`).
+    pub(crate) snow_cold_none_c: f32,
+    pub(crate) snow_cold_full_c: f32,
+    pub(crate) snow_line_lo: f32,
+    pub(crate) snow_line_hi: f32,
+    pub(crate) snow_slope_lo: f32,
+    pub(crate) snow_slope_hi: f32,
+    pub(crate) snow_edge: f32,
 }
 
 /// The relief settings, read once.
@@ -153,7 +161,11 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
         assert!(
             cfg.format == 2 && cfg.step > 1.0 && range && cfg.overhead_slope_contrast >= 0.0 && cfg.bump_slope_cap > 0.0
                 && cfg.bedrock_blend_km >= 0.0
-                && cfg.bedrock_softness >= 0.0,
+                && cfg.bedrock_softness >= 0.0
+                && cfg.snow_cold_full_c < cfg.snow_cold_none_c
+                && cfg.snow_line_lo < cfg.snow_line_hi
+                && cfg.snow_slope_lo < cfg.snow_slope_hi
+                && cfg.snow_edge >= 0.0,
             "relief.toml: format 2, step > 1, 1 <= min <= default <= max"
         );
         cfg

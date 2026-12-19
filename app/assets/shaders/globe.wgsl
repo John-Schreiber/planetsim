@@ -826,10 +826,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // every mountainside with snow and rock): it lies where the cell is cold (below about -2 C
             // fully from -8 C) or high (the old line), and slides off faces steeper than ~25 degrees (all
             // gone by ~42). The noise only roughens the edge slightly.
-            let edge = 0.02 * h0;
-            let cold = 1.0 - smoothstep(-8.0, -2.0, in.climate.w * 80.0 - 40.0 + edge * 40.0);
-            let high = smoothstep(0.62, 0.67, height + edge);
-            let snow = max(cold, high) * (1.0 - smoothstep(0.42, 0.68, geo + edge));
+            let edge = SNOW_EDGE * h0;
+            let cold = 1.0 - smoothstep(SNOW_COLD_FULL_C, SNOW_COLD_NONE_C, in.climate.w * 80.0 - 40.0 + edge * 40.0);
+            let high = smoothstep(SNOW_LINE_LO, SNOW_LINE_HI, height + edge);
+            let snow = max(cold, high) * (1.0 - smoothstep(SNOW_SLOPE_LO, SNOW_SLOPE_HI, geo + edge));
             base = mix(base, vec3<f32>(0.85, 0.87, 0.9), snow);
             base *= tex_b;
 

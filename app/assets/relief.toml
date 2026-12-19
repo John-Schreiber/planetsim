@@ -29,6 +29,15 @@
 #                  (0 = off). Without them a single odd cell is a spot with a
 #                  hard edge. Owner/coordinator, 2026-12-19.
 #
+#   snow_*         where snow lies on the drawn ground (globe.wgsl). Cold: none
+#                  warmer than snow_cold_none_c, full colder than snow_cold_full_c
+#                  (annual mean, C). High: the old line, as a fraction of the
+#                  height range, ramping from snow_line_lo to snow_line_hi.
+#                  Slope: it slides off faces whose drawn slope (sine) is past
+#                  snow_slope_lo, all gone by snow_slope_hi (0.42 is about 25
+#                  degrees, 0.68 about 42). snow_edge roughens the edges with the
+#                  fine relief (0 = clean). Coordinator, 2026-12-19.
+#
 # Owner, 2026-12-13: a scale that changes with height made everything feel
 # wiggly and fake, so it is one number.
 # 2026-12-17: lowered default from 15.0 to 3.0 now that band 3->0 detail uses
@@ -44,3 +53,10 @@ overhead_slope_contrast = 1.5
 bump_slope_cap = 0.25
 bedrock_blend_km = 300.0
 bedrock_softness = 0.1
+snow_cold_none_c = -2.0
+snow_cold_full_c = -8.0
+snow_line_lo = 0.62
+snow_line_hi = 0.67
+snow_slope_lo = 0.42
+snow_slope_hi = 0.68
+snow_edge = 0.02

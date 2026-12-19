@@ -144,6 +144,21 @@ pub(crate) fn debug_id_wgsl() -> String {
     format!("const DEBUG_ID: u32 = {id}u;")
 }
 
+/// The snow rules of `relief.toml`, as consts.
+fn snow_wgsl() -> String {
+    let r = crate::input::camera::relief_config();
+    format!(
+        "const SNOW_COLD_NONE_C: f32 = {};\nconst SNOW_COLD_FULL_C: f32 = {};\nconst SNOW_LINE_LO: f32 = {};\nconst SNOW_LINE_HI: f32 = {};\nconst SNOW_SLOPE_LO: f32 = {};\nconst SNOW_SLOPE_HI: f32 = {};\nconst SNOW_EDGE: f32 = {};",
+        wgsl_f32(r.snow_cold_none_c),
+        wgsl_f32(r.snow_cold_full_c),
+        wgsl_f32(r.snow_line_lo),
+        wgsl_f32(r.snow_line_hi),
+        wgsl_f32(r.snow_slope_lo),
+        wgsl_f32(r.snow_slope_hi),
+        wgsl_f32(r.snow_edge),
+    )
+}
+
 /// The sea ice's colour (the palette's `sea_ice`, linear) and the temperature
 /// under which the sea freezes (`climate.ice_temp_c`, as the map draws it).
 fn sea_ice_wgsl() -> String {
@@ -163,8 +178,9 @@ fn sea_ice_wgsl() -> String {
 pub(crate) fn globe_fragment_header() -> String {
     let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         bump_cap,
+        snow_wgsl(),
         sea_ice_wgsl(),
         debug_id_wgsl(),
         wave_consts_wgsl(),
