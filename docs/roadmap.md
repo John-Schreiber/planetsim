@@ -53,15 +53,22 @@ disagree on order, this list wins.
    141.9 ms against a limit of 145 ms after W, and G2's cold phase solves
    the ice twice per tick (12.4 ms each, limit 20 ms for ice).
 6. **G2** (glacial erosion and record), then **W** (wetlands).
-7. **T** (tuning), then **V** (verification).
+7. **Planet age and a brightening Sun**, before any tuning (owner,
+   2026-12-18): the Sun is a fixed 1361 W/m² today, so a young world gets
+   modern sunlight. The other missing pieces of early-Earth phases 0–1
+   are listed in the
+   [review](deprecated-review.md); decide which of them T also needs when
+   this step starts. Check the review's list of regular-grid leftovers
+   too, so T doesn't tune rates that depend on sample spacing. Then **T**
+   (tuning) and **V** (verification).
 8. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing), with boulders
    and glacial erratics: their rock comes from G2's till source record.
 9. **Retire the focus patch** (L1-9), once L1-4 has taken over its rivers,
    rock and colour. Anything that still needs it (its plants) is dropped
    or waits for the next step.
 10. **Procedural primary producers in 3D**, last, as a small first version:
-    a few body forms (such as mat, tuft, branching stalk) shaped by each
-    lineage's frame and marks
+    three body forms, tuft, branching stalk and cushion, shaped by each
+    lineage's frame and marks, with mats drawn as ground cover
     ([3D organisms plan](deprecated/procedural-3d-organisms.md)). The owner
     judges them up close before more forms are added. It reuses L1-4's
     boulder placement and pulls forward the parts of L1-6 it needs
@@ -178,6 +185,10 @@ Outward-facing, so agents don't do them:
   [units status](units-as-types-status.md#left-to-do)
 
 ## Settled
+
+- 2026-12-18: planet age and a brightening Sun go in before tuning. The
+  first 3D producer forms are tuft, branching stalk and cushion; mats are
+  ground cover, not bodies.
 
 - 2026-12-18: `0.2` is the main branch: `master` is fast-forwarded to it and
   the `0.2` branch is no longer used. The order is under "Next steps",
