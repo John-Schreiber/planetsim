@@ -46,3 +46,42 @@ fn same_world_same_ground() {
         assert_eq!(x.comp.colour(), y.comp.colour());
     }
 }
+
+/// The drawn blend leaves the sea alone, keeps words in range, is
+/// deterministic, and softens: no cell's rock shares break the sum, and the
+/// blended colours differ less between neighbours than the single rocks do.
+#[test]
+fn bedrock_blend_is_deterministic_in_range_and_smoother() {
+    use sim::ground::{BedrockBlend, ground_cells_blended};
+    let w = world();
+    let sea = w.params.sea_level_m;
+    let blend = BedrockBlend { radius_km: 400.0, softness: 0.1 };
+    let (a, b) = (ground_cells_blended(&w, &blend), ground_cells_blended(&w, &blend));
+    let off = ground_cells_blended(&w, &BedrockBlend::OFF);
+    let plain = ground_cells(&w);
+    let mut jump = [0.0f64; 2];
+    let mut pairs = 0.0;
+    for i in 0..w.space.len() {
+        assert_eq!(ground_words(&a[i]), ground_words(&b[i]), "cell {i}");
+        assert_eq!(ground_words(&off[i]), ground_words(&plain[i]), "cell {i}");
+        if w.elevation()[i] <= sea {
+            assert_eq!(ground_words(&a[i]), ground_words(&Default::default()), "sea cell {i}");
+            continue;
+        }
+        for word in ground_words(&a[i]) {
+            assert!(word.iter().all(|v| (0.0..=1.0).contains(v)), "cell {i}: {word:?}");
+        }
+        for j in w.space.adjacent(i) {
+            if w.elevation()[j] > sea {
+                let col = |g: &[sim::ground::CellGround], k: usize| g[k].comp.colour();
+                for (n, g) in [&a, &plain].into_iter().enumerate() {
+                    let (p, q) = (col(g, i), col(g, j));
+                    jump[n] += (0..3).map(|k| (p[k] - q[k]).abs()).sum::<f64>();
+                }
+                pairs += 1.0;
+            }
+        }
+    }
+    assert!(pairs > 0.0);
+    assert!(jump[0] < jump[1], "blended {} should step less than single {}", jump[0] / pairs, jump[1] / pairs);
+}

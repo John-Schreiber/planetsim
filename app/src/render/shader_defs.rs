@@ -134,13 +134,58 @@ pub(crate) fn globe_bindings_wgsl(include_sky: bool) -> String {
     )
 }
 
+/// `const DEBUG_ID` for both ground shaders: 0 off, 1 colour per cube face, 2 per tile, 3 per adaptive leaf
+/// (`PLANETSIM_DEBUG_ID`).
+pub(crate) fn debug_id_wgsl() -> String {
+    let id = match crate::util::config::AppConfig::get().debug_id.as_deref() {
+        None => 0,
+        Some("face") => 1,
+        Some("tile") => 2,
+        Some("leaf") => 3,
+        Some(other) => panic!("PLANETSIM_DEBUG_ID={other}: choose face, tile or leaf"),
+    };
+    format!("const DEBUG_ID: u32 = {id}u;")
+}
+
+/// The snow rules of `relief.toml`, as consts.
+fn snow_wgsl() -> String {
+    let r = crate::input::camera::relief_config();
+    format!(
+        "const SNOW_COLD_NONE_C: f32 = {};\nconst SNOW_COLD_FULL_C: f32 = {};\nconst SNOW_LINE_LO: f32 = {};\nconst SNOW_LINE_HI: f32 = {};\nconst SNOW_SLOPE_LO: f32 = {};\nconst SNOW_SLOPE_HI: f32 = {};\nconst SNOW_EDGE: f32 = {};",
+        wgsl_f32(r.snow_cold_none_c),
+        wgsl_f32(r.snow_cold_full_c),
+        wgsl_f32(r.snow_line_lo),
+        wgsl_f32(r.snow_line_hi),
+        wgsl_f32(r.snow_slope_lo),
+        wgsl_f32(r.snow_slope_hi),
+        wgsl_f32(r.snow_edge),
+    )
+}
+
+/// The sea ice's colour (the palette's `sea_ice`, linear) and the temperature
+/// under which the sea freezes (`climate.ice_temp_c`, as the map draws it).
+fn sea_ice_wgsl() -> String {
+    let c = sim::palette::get().colour.sea_ice;
+    let lin = bevy::prelude::Color::srgb(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0).to_linear();
+    format!(
+        "const SEA_ICE_RGB: vec3<f32> = vec3<f32>({}, {}, {});\nconst SEA_ICE_TEMP_C: f32 = {};",
+        wgsl_f32(lin.red),
+        wgsl_f32(lin.green),
+        wgsl_f32(lin.blue),
+        wgsl_f32(sim::Params::default().climate.ice_temp_c as f32),
+    )
+}
+
 /// Header injected into `globe.wgsl` (`AIR_*` and `sky_tex`/`sky_samp` come
 /// from `skylut::wgsl_consts()` + `air.wgsl`).
 pub(crate) fn globe_fragment_header() -> String {
     let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         bump_cap,
+        snow_wgsl(),
+        sea_ice_wgsl(),
+        debug_id_wgsl(),
         wave_consts_wgsl(),
         rim_consts_wgsl(),
         vertex_output_wgsl(),
@@ -152,7 +197,8 @@ pub(crate) fn globe_fragment_header() -> String {
 /// Header injected into `globe_vertex.wesl` (after its WESL `import` lines).
 pub(crate) fn globe_vertex_header() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        debug_id_wgsl(),
         crate::render::shore::wgsl_consts(),
         crate::render::tiles::wgsl_consts(),
         cell_words_wgsl(),

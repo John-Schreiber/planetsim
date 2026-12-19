@@ -14,7 +14,7 @@ use sim_space::particles::State;
 
 use crate::dmath::DetMath;
 use crate::geom::{V3, cross, dot, normalize, scale};
-use crate::noise::Noise;
+use crate::noise::{Noise, smoothstep};
 use crate::tectonics::Boundary;
 use crate::world::World;
 
@@ -370,6 +370,80 @@ pub fn sample_particle_at_depth(
     }
 }
 
+/// [`sample_particle_at_depth`] for the drawn colour only: where the rock
+/// comes from a threshold on a rest-frame field (granite pluton, quartzite
+/// ridge), the threshold is a ramp `softness` wide (field units), so the
+/// answer is a share of each rock, 1 at one side and 0 at the other, instead
+/// of a hard edge. Shares sum to 1; the depth gate and the layers stay hard.
+/// The sim itself keeps the single rock of [`sample_particle_at_depth`].
+#[allow(clippy::too_many_arguments)]
+pub fn sample_particle_shares(
+    cols: &Columns<RockLayer>,
+    k: usize,
+    depth_m: f64,
+    continental: bool,
+    crust_age_myr: f64,
+    pluton_share: f64,
+    pluton_depth_m: f64,
+    strike_rad: f64,
+    rest: V3,
+    world_seed: u32,
+    softness: f64,
+) -> [(MaterialId, f64); 3] {
+    let m = core_materials();
+    let d = depth_m.max(0.0);
+    let s = softness.max(1e-6);
+    // 1 where `field` is under `edge`, ramping over `2 s`.
+    let below = |field: f64, edge: f64| 1.0 - smoothstep(edge - s, edge + s, field);
+    let mut out = [(m.schist, 0.0), (m.schist, 0.0), (m.schist, 0.0)];
+    let mut left = 1.0;
+    let mut n = 0;
+    let mut push = |mat: MaterialId, w: f64, n: &mut usize| {
+        out[*n] = (mat, w);
+        *n += 1;
+    };
+
+    if continental && pluton_share > 0.0 && d >= pluton_depth_m {
+        let g = below(pluton_field(world_seed, rest), pluton_share);
+        push(m.granite, g, &mut n);
+        left -= g;
+        if left <= 1e-9 {
+            return out;
+        }
+    }
+    let layers = cols.get(k);
+    let mut acc = 0.0f64;
+    for l in layers.iter().rev() {
+        acc += l.thickness as f64;
+        if d < acc {
+            let mat = MaterialId(l.material);
+            if mat == m.schist {
+                let q = below(quartzite_field(world_seed, rest, strike_rad), 0.18);
+                push(m.quartzite, left * q, &mut n);
+                push(m.schist, left * (1.0 - q), &mut n);
+            } else {
+                push(mat, left, &mut n);
+            }
+            return out;
+        }
+    }
+    if !continental {
+        let mat = if crust_age_myr < 5.0 { m.fresh_basalt } else { m.tilted_basalt };
+        push(mat, left, &mut n);
+        return out;
+    }
+    // Basement: granite where the field is under the pluton share, else
+    // quartzite or schist.
+    // (The pluton test above is contained in this one: the share is at least as big here.)
+    n = 0;
+    let g = below(pluton_field(world_seed, rest), pluton_share.max(0.25));
+    let q = below(quartzite_field(world_seed, rest, strike_rad), 0.18);
+    push(m.granite, g, &mut n);
+    push(m.quartzite, (1.0 - g) * q, &mut n);
+    push(m.schist, (1.0 - g) * (1.0 - q), &mut n);
+    out
+}
+
 impl World {
     /// Total stored rock-column volume across all live surface particles, m³.
     pub fn total_column_volume_m3(&self) -> f64 {
@@ -529,6 +603,40 @@ impl World {
             bedding_strike_rad: strike,
             joint_strike_rad: joint,
         }
+    }
+
+    /// The rock at `leaf` as shares of up to three materials, with soft
+    /// thresholds ([`sample_particle_shares`]); for the drawn colour only.
+    /// Before the plates have particles, the single rock of the setting.
+    pub fn exposed_rock_shares(&self, leaf: usize, softness: f64) -> Vec<(MaterialId, f64)> {
+        let node = self.crust_grid.transfer_ref().map_or(leaf, |tr| tr.node_of(leaf));
+        let Some(k) = self.dominant_particle_of_node(node) else {
+            return vec![(self.exposed_rock(leaf).material, 1.0)];
+        };
+        let parts = &self.plates.particles;
+        let continental = parts.crust(k) == sim_space::particles::CrustType::Continental;
+        let plate = parts.plates()[k] as usize;
+        let rest = if plate < self.plates.plates.len() {
+            self.plates.to_rest(plate, self.space.sample_pos(leaf))
+        } else {
+            parts.rest()[k]
+        };
+        sample_particle_shares(
+            parts.columns(),
+            k,
+            self.subgrid_depth_m(leaf),
+            continental,
+            self.plates.particle_age_myr()[k],
+            self.plates.particle_pluton_share()[k],
+            self.plates.particle_pluton_depth_m()[k],
+            self.plates.particle_bedding_strike_rad()[k],
+            rest,
+            self.seed,
+            softness,
+        )
+        .into_iter()
+        .filter(|p| p.1 > 1e-9)
+        .collect()
     }
 
     /// Top `max_layers` rock layers visible at `leaf` starting from

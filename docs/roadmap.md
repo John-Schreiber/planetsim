@@ -106,6 +106,13 @@ disagree on order, this list wins.
      (`ground.rs`), so this needs a link to oxygen (sim branch).
      The gullies must be real ground or a fixed baked shape, not noise, and
      not move with zoom.
+   - **Fine relief on low ground** (owner, 2026-12-19: the base feels
+     stronger, but low elevations need more fine detail). Mountains carry
+     the shape today and plains are nearly smooth. Give lowlands forms with
+     real sizes, not more noise: small stream valleys that join up, low
+     divides, terraces and floodplains along rivers, gentle hills. Glacial
+     forms (drumlins, eskers, kettles) come with G2. First find out how the
+     drawn height fades its detail with elevation.
    - **Shadows filled by the air** (owner): more ambient light on the
      ground, scaled by air density and haze. Near-vacuum gives hard lunar
      shadows, Earth soft blue ones, thick haze a dim, almost shadowless
@@ -295,6 +302,16 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
   instead of thinning out as it curves behind the planet, and the northern
   one shows some red past the rim at its left end. Check it together with
   the small crumpled end left open when the aurora was merged.
+- [ ] **Blue step in a circle** (owner, 2026-12-19, build
+  `2026-12-19-1434-ground`, polar sea ice, low sun, day and night on): outside
+  a large arc, ground and ice are bluer by about (2, 5, 8) of 255, over a
+  band some 25 to 50 pixels wide. It moves with the
+  camera and grows with height (owner). Ruled out: a moon shadow (no such
+  code) and the haze's single scattering (computed for six heights and six
+  sun angles, no kink). Left: the haze's multiple-scattering lookup
+  (`sky_ms` in `air.wgsl`), the sky shell drawn over the ground, the aurora
+  mesh, and the terrain's level-of-detail rings. Find it by switching each
+  off in the same view.
 - [ ] **Stars** look like soft, blurry squares at 4K. They should be sharp
   points, sized by brightness, without flicker as the camera moves.
 - [ ] **Panels:** Altitude and Forecast float over space at the lower left,
@@ -403,6 +420,11 @@ Suggested: yes near the water, barely from space.
 - **Goes with it:** the same map can cast a faint green light on snow and
   ice, which may show more often than the reflection.
 - After the real lake shores, so that still lakes mirror it too.
+
+**Music layer** (owner, 2026-12-19; not placed in the order yet): Philip
+Glass-style arpeggios steered by walks on a high-rank elliptic curve. See
+"Music layer" under sound design in [DESIGN](DESIGN.md). It needs little
+from the rest: the first step is a rendered sound file to judge by ear.
 
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),

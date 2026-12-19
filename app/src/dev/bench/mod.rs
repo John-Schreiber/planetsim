@@ -48,8 +48,6 @@ pub(crate) enum Ablate {
     NoBump,
     /// The steep-face (triplanar) second read of bump and patterns off.
     NoWall,
-    /// The colour noises (`fbm_looks`) and vegetation patches off.
-    NoLooks,
     /// The aerial perspective (haze march) off.
     NoHaze,
     /// The pixel coast's noise off (the cell lookup stays).
@@ -60,9 +58,9 @@ pub(crate) enum Ablate {
 }
 
 impl Ablate {
-    pub(crate) const ALL: [Ablate; 8] = [
-        Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoLooks, Ablate::NoHaze,
-        Ablate::NoCoastNoise, Ablate::LitPlain,
+    pub(crate) const ALL: [Ablate; 7] = [
+        Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoHaze, Ablate::NoCoastNoise,
+        Ablate::LitPlain,
     ];
 
     /// The switches as WGSL constants, prepended to globe.wgsl
@@ -71,12 +69,11 @@ impl Ablate {
         let plain = self == Ablate::LitPlain;
         format!(
             "const BENCH_FLAT: bool = {};\nconst BENCH_NO_BUMP: bool = {};\nconst BENCH_NO_WALL: bool = {};\n\
-             const BENCH_NO_LOOKS: bool = {};\nconst BENCH_NO_HAZE: bool = {};\n\
+             const BENCH_NO_HAZE: bool = {};\n\
              const BENCH_NO_COAST_NOISE: bool = {};\n",
             self == Ablate::Flat,
             plain || self == Ablate::NoBump,
             plain || self == Ablate::NoWall,
-            plain || self == Ablate::NoLooks,
             self == Ablate::NoHaze,
             plain || self == Ablate::NoCoastNoise,
         )

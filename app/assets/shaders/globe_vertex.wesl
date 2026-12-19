@@ -264,9 +264,21 @@ fn accum_tri(cells: vec3<u32>, weights: vec3<f32>, scale: f32, acc: ptr<function
     }
 }
 
+// Debug (`DEBUG_ID`, `PLANETSIM_DEBUG_ID`): which tile, cube face and leaf this vertex belongs to.
+var<private> dbg_tile: u32 = 0u;
+var<private> dbg_face: u32 = 0u;
+var<private> dbg_leaf: u32 = 0u;
+fn dbg_color(k: u32) -> vec3<f32> {
+    var h = k * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return vec3<f32>(f32(h & 255u), f32((h >> 8u) & 255u), f32((h >> 16u) & 255u)) / 255.0 * 0.8 + vec3<f32>(0.1);
+}
+
 @if(GLOBE_TILES)
 fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellSample>) {
     let leaf = locate_leaf(face, uv);
+    dbg_leaf = leaf;
     let cand_off_off = space_tree[2u];
     let cand_start = space_tree[3u];
     let c0 = space_tree[cand_off_off + leaf];
@@ -365,6 +377,8 @@ fn vertex(v: Vertex) -> VertexOutput {
         let step = tile.p0_span.w / f32(TILE_QUADS);
         let duv0 = (grid - vec2<f32>(f32(TILE_QUADS) * 0.5)) * step;
         let face = u32(tile.origin_rel.w + 0.5);
+        dbg_tile = tile_idx;
+        dbg_face = face;
         let p0 = tile.p0_span.xyz;
         let delta_up0 = cube_to_sphere_delta(face, p0, tile.uv_st.zw, tile.grid_info.x, duv0);
         let up0 = normalize(p0 + delta_up0);
@@ -607,5 +621,9 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.fire = acc.fire;
     out.lod_info = lod_info;
     out.coast_fd = coast_fd;
+    if (DEBUG_ID != 0u) {
+        let key = select(select(dbg_leaf, dbg_tile, DEBUG_ID == 2u), dbg_face, DEBUG_ID == 1u);
+        out.color = vec4<f32>(dbg_color(key), out.color.a);
+    }
     return out;
 }
