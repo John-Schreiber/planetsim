@@ -228,3 +228,15 @@ now "a hundred / a thousand species alive at once". `Lineage` not renamed.
 `docs/data-schemas.md` has `ways`; the DRAFT notes in realms/tiers.toml now
 name the fields read and not read. `PLANETSIM_DEMO=ui` picture checked: PLACE
 reads "8 species in 6 orders here ... (click an order ...)".
+
+## Merge checks (2026-12-19)
+
+On 426cd02: lint exit 0, 98 app tests pass, all non-app suites pass except
+`tests/pulse.rs`, which failed in both full runs (the second on step-cost
+spread, p99/median 1.62, limit 1.50; the first run's message was not kept) and
+passed twice on its own. Measured with the queue held, level 6, 360 steps,
+three runs each, alternating: master 1.31 / 1.32 / 1.32, this branch
+1.31 / 1.35 / 1.33; median step 48.3–48.7 ms on master, 46.3–47.3 ms here.
+So the failures came from other builds and tests running at the same time.
+Open: the test judges wall-clock time inside `ftest-all`, so it can fail on
+a busy machine; its spread check belongs in a held run.
