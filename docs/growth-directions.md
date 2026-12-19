@@ -869,6 +869,27 @@ run, choices are offered rather than bought, and a run can be lost.
   only. This matches §8's "player changes stick": both make each action
   final.
 
+### Example: the nearby supernova card (owner, 2026-12-19)
+
+A natural fit for a drafted action ("card"): rare, dramatic, one charge,
+and it connects the sky to life. Draft, all numbers to be tuned:
+
+- **As a card:** you pick the moment, and distance is the dial. Far is a
+  spectacle with a light dusting of new elements. Near strips ozone, harms
+  life on land and in shallow water, and spares deep water, rock and
+  burrowers. Too near can end the run.
+- **Leverage:** worth little on a thriving world. Worth a lot when one
+  order crowds out the rest, since it opens ways of life on the surface.
+- **Upgrades:** foresight (a red giant swells in the sky some Myr ahead),
+  a chosen distance, a shield (thicker ozone or a strong field first).
+- **As an event too:** the same thing can come unasked, rarely, with the
+  giant star as the warning, so players learn what the card does by
+  surviving one.
+- **On screen:** the star flares over the stars, by day too, then leaves a
+  nebula that fades over the next steps.
+- **Needs:** stars as single points and the event itself ([roadmap](roadmap.md),
+  "Stars"), and ozone as something the sim tracks and surface life feels.
+
 ### What it changes or conflicts with
 
 | Existing | Roguelike version | Conflict? |

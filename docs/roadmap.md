@@ -240,6 +240,8 @@ rest). Today about 9,000 invented stars are painted into a cubemap
    can be events: within about 10 parsecs perhaps one or a few per Gyr,
    with ozone loss and harm to surface life as a sim decision. Show a
    flash that outshines the stars, then a fading nebula.
+   Also a drafted action: [the supernova card](growth-directions.md#9-actions-as-a-roguelike-not-an-rts-budget)
+   (owner, 2026-12-19).
 4. **Slow change over 4.5 Gyr** (consider, small): about 20 trips round the
    galaxy. The mix of stars hardly changes; passing through star-forming
    regions gives spells with more bright blue stars and nebulae.
