@@ -147,3 +147,35 @@ Findings:
 - Removed the paused ground-cache settings (`ground_cache*`); the design is replaced by `docs/ground-textures-plan.md`.
 - Not done: same-ground paused vs running comparison, fragments per pixel, `PLANETSIM_DEMO=ground` not reaching the
   ground (item 4), step 1's two-site two-sun-angle picture matrix and slow-pan shimmer check.
+
+## Round 3 (after the merge of af62acf)
+
+Commits: ea40af4 (fbm_looks, mottle and cover patches removed at every distance), 3128018 (PLANETSIM_DEBUG_ID),
+9434f9f (soft rock shares and km-radius blend of the drawn bedrock colour), f7e4af6 (sea ice from temperature),
+then the snow knobs commit.
+
+- Colour match: textures on vs off, mean colour in four screen bands from far (untextured) to near (textured), 4K:
+  dry-hover agrees to within 0.5/255 in every band; green-hover to within 2.7/255 at the far band and within 1 at the
+  rest. So the colour no longer jumps where textures begin.
+- Crease and saw-toothed shadows (green-eye coloured by id, `dbg-leaf/tile/face-green-eye`): the foreground is ONE leaf
+  (uniform colour), so it is not leaf or cell data; the tile colouring shows a long straight vertical tile boundary
+  exactly where the crease is. Cause: a tile edge (the two tiles' shading disagrees along their shared edge). Not fixed
+  (a fix needs the vertex normals of both tiles to come from one gradient at the edge), open.
+- Rock colour blend: `ground_cells_blended` (sim, drawn colour only; sim state, fertility, climate and `describe` keep
+  one rock). Knobs `bedrock_blend_km = 300`, `bedrock_softness = 0.1` in relief.toml. Cost: +1.7 ms per world frame on
+  the sim thread at level 6 (0.9 -> 2.6 ms, fast profile), none on the GPU. Pictures: `blend-before/after-*`. Teal
+  spots in the owner's picture are lakes (render/colors.rs tints the whole cell), not rock.
+- Sea ice: `SEA_ICE_RGB` and `SEA_ICE_TEMP_C` injected into the shader. KNOWN GAP: the threshold is
+  `Params::default().climate.ice_temp_c`; a changed knob in a running world does not move the drawn ice (the map and
+  `ice_covered` follow it). Fix: pass the live value through a uniform; no free slot looked at yet.
+- Snow thresholds are now `snow_*` in relief.toml.
+
+Not done (open): rock colours part 2 (patchy edges), the bands (design reported, stages 1-3 approved by the
+coordinator), dotted lines on green ground (item 2), rock contrast at eye (item 4), the bump variant (cover-scaled,
+no long waves) and the speckle cause, the 1500 km bump on/off comparison reading.
+
+## Decisions for review (round 3)
+
+- Blend radius 300 km and softness 0.1: chosen from the 350 km and 1500 km pictures; reverse in relief.toml
+  (`bedrock_blend_km = 0` and `bedrock_softness = 0` give today's single rock).
+- Sea ice edge is 2 degrees wide and its threshold is the default knob value (see known gap).
