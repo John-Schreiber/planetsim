@@ -47,14 +47,12 @@ pub struct Boundaries {
     pub island_arc: Rgb,
 }
 
-/// Contour-line inks (the topographic overlay): a dark one for light ground
-/// and a light one for dark ground, on land and at sea.
+/// Contour-line inks (the topographic overlay, land only): a dark one for
+/// light ground and a light one for dark ground.
 #[derive(Clone, Debug)]
 pub struct Contour {
     pub land_dark: Rgb,
     pub land_light: Rgb,
-    pub sea_dark: Rgb,
-    pub sea_light: Rgb,
 }
 
 /// Land plant colours by kind and pigment.
@@ -196,8 +194,6 @@ pub fn parse(text: &str) -> Result<Palette, String> {
     let contour = Contour {
         land_dark: take(&mut k, "contour", "land_dark")?,
         land_light: take(&mut k, "contour", "land_light")?,
-        sea_dark: take(&mut k, "contour", "sea_dark")?,
-        sea_light: take(&mut k, "contour", "sea_light")?,
     };
     done(&k, "contour")?;
     let coast = f.coast.into_iter().map(|c| Ok((c.id, hex(&c.colour)?))).collect::<Result<Vec<_>, String>>()?;

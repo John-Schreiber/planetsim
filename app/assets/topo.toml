@@ -3,6 +3,9 @@
 # constants are injected from this file (nothing is copied by hand), and its
 # colours are palette.toml's `[contour]`.
 #
+# Lines are drawn on land only: none over the sea, and they fade out over
+# lakes; the coastline is the zero line.
+#
 # Heights are the real ones, metres above sea level, not the drawn (exaggerated)
 # ones. Lines sit at multiples of a "rung" spacing, base_m * 5^k for k from
 # rung_min to rung_max. Zooming in adds the next finer rung between the old
@@ -39,13 +42,13 @@ base_m = 20.0
 rung_min = -2
 rung_max = 3
 px_per_line = 20.0
-ref_slope = 0.3
+ref_slope = 0.1
 fade = 0.6
 thin_px = 1.0
 heavy_px = 2.0
 width_scale_min = 0.75
 width_scale_max = 1.5
-thin_alpha = 0.7
+thin_alpha = 0.8
 heavy_alpha = 0.95
 coast_px = 2.0
 coast_alpha = 1.0

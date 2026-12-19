@@ -258,7 +258,7 @@ pub(crate) fn wgsl() -> String {
          const TOPO_CROWD_LO: f32 = {};\nconst TOPO_CROWD_HI: f32 = {};\nconst TOPO_CROWD_MEAN: f32 = {};\n\
          const TOPO_INK_DARK_LUM: f32 = {};\nconst TOPO_INK_LIGHT_LUM: f32 = {};\n\
          const TOPO_LAND_DARK: vec3<f32> = {};\nconst TOPO_LAND_LIGHT: vec3<f32> = {};\n\
-         const TOPO_SEA_DARK: vec3<f32> = {};\nconst TOPO_SEA_LIGHT: vec3<f32> = {};\n\
+         const TOPO_LAKE: vec3<f32> = {};\n\
          {}",
         f(c.thin_px),
         f(c.heavy_px),
@@ -273,8 +273,7 @@ pub(crate) fn wgsl() -> String {
         f(c.ink_light_lum),
         ink(p.land_dark),
         ink(p.land_light),
-        ink(p.sea_dark),
-        ink(p.sea_light),
+        ink(sim::palette::get().colour.lake),
         include_str!("../../assets/shaders/topo.wgsl"),
     )
 }
@@ -390,7 +389,7 @@ mod tests {
         assert_eq!(spacing(c, 1e-4).thin_m, rung_interval(c, c.rung_min));
         assert_eq!(spacing(c, 1e5).thin_m, rung_interval(c, c.rung_max));
         assert_eq!(spacing(c, 1e5).heavy_m, None);
-        assert_eq!(spacing(c, 15.0).text(), "100 m, heavy 500 m");
+        assert_eq!(spacing(c, 50.0).text(), "100 m, heavy 500 m");
     }
 
     /// The readout is never longer than the altimeter's fixed slot for it.

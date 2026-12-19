@@ -1088,7 +1088,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     rgb = player_effects(rgb, up, footprint);
     if (g.topo.x > 0.0) {
-        rgb = topo_overlay(rgb, in.tex_m.z, (hc - 0.5) * 12000.0, land);
+        rgb = topo_overlay(rgb, in.tex_m.z, land, in.color.rgb);
     }
     // Aerial perspective: the air between the camera and this point dims it
     // and adds the light it scatters (air.wgsl), so distant ground fades

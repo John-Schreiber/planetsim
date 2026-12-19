@@ -26,22 +26,21 @@ fn topo_rung(h: f32, gh: f32, interval: f32, width_px: f32) -> f32 {
 
 // The ink for the ground it lies on: dark where the ground is light, pale
 // where it is dark (and on the night side), mixed smoothly by the luminance
-// under it. Blue at sea, brown on land.
-fn topo_ink(under: vec3<f32>, sea: f32) -> vec3<f32> {
+// under it.
+fn topo_ink(under: vec3<f32>) -> vec3<f32> {
     let lum = dot(under, vec3<f32>(0.2126, 0.7152, 0.0722));
     let t = smoothstep(TOPO_INK_DARK_LUM, TOPO_INK_LIGHT_LUM, lum);
-    let land_ink = mix(TOPO_LAND_LIGHT, TOPO_LAND_DARK, t);
-    let sea_ink = mix(TOPO_SEA_LIGHT, TOPO_SEA_DARK, t);
-    return mix(land_ink, sea_ink, sea);
+    return mix(TOPO_LAND_LIGHT, TOPO_LAND_DARK, t);
 }
 
 // The overlay over `rgb` (lit, before the haze). `h_drawn` is the drawn
-// height above sea level, metres (the relief scale in it), `code_m` the
-// height code as metres (the coast's zero line, and the sea's depth: it
-// stops at the code's clamp, 6000 m down), `land` whether the pixel is land.
+// height above sea level, metres (the relief scale in it), `land` whether the pixel is
+// land and `cell_rgb` the cells' own colour, which is the lake's where the
+// sim has a lake: lines are drawn on land only, fading out over lakes and
+// stopping at the sea. The height is the still ground's (no waves).
 // Call it in uniform control flow: it takes derivatives.
-fn topo_overlay(rgb: vec3<f32>, h_drawn: f32, code_m: f32, land: bool) -> vec3<f32> {
-    let h = select(code_m, h_drawn / max(g.topo.y, 1e-3), land);
+fn topo_overlay(rgb: vec3<f32>, h_drawn: f32, land: bool, cell_rgb: vec3<f32>) -> vec3<f32> {
+    let h = h_drawn / max(g.topo.y, 1e-3);
     let gh = length(vec2<f32>(dpdx(h), dpdy(h)));
     var cov = 0.0;
     for (var i = 0; i < 3; i++) {
@@ -52,10 +51,14 @@ fn topo_overlay(rgb: vec3<f32>, h_drawn: f32, code_m: f32, land: bool) -> vec3<f
             cov = max(cov, topo_rung(h, gh, r.x, w) * r.y * a);
         }
     }
+    let lake = 1.0 - smoothstep(0.015, 0.09, distance(cell_rgb, TOPO_LAKE));
+    cov *= select(0.0, 1.0 - lake, land);
     // The coastline, the zero line: crisp, over the rest.
-    let gc = max(length(vec2<f32>(dpdx(code_m), dpdy(code_m))), 1e-4);
-    let coast = clamp(0.5 * TOPO_COAST_PX * g.topo.z + 0.5 - abs(code_m) / gc, 0.0, 1.0) * TOPO_COAST_ALPHA;
-    let sea = select(1.0, 0.0, land);
-    let ink = topo_ink(rgb, sea);
+    // It is the edge of the land flag (the drawn coast itself, pixel-refined),
+    // so it stays a fixed ~2 px wide whatever the shore's slope; a distance
+    // from the height code blew up on flat coastal plains.
+    let edge = fwidth(select(0.0, 1.0, land));
+    let coast = clamp(edge * 0.5 * TOPO_COAST_PX * g.topo.z, 0.0, 1.0) * TOPO_COAST_ALPHA;
+    let ink = topo_ink(rgb);
     return mix(rgb, ink, clamp(max(cov, coast), 0.0, 1.0) * g.topo.x);
 }

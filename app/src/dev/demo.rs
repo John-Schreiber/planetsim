@@ -119,8 +119,14 @@ const TOPO_DEMO: &[(f32, &str)] = &[
     (45.0, "shot"),
     (45.1, "alt=0.006"),
     (49.0, "shot"),
-    (49.1, "mapkey"),
-    (52.0, "shot"),
+    (49.1, "alt=3.0"),
+    (49.2, "mapkey"),
+    (54.0, "shot"),
+    (54.1, "alt=0.4"),
+    (58.0, "shot"),
+    (58.1, "alt=0.003"),
+    (63.0, "shot"),
+    (67.0, "shot"),
 ];
 
 /// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.

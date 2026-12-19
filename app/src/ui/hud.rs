@@ -59,6 +59,8 @@ pub(crate) struct ReliefLabel;
 pub(crate) struct ContourRow;
 #[derive(Component)]
 pub(crate) struct ContourLabel;
+type ContourRowFilter = (With<ContourRow>, Without<AltNow>, Without<AltTarget>);
+type ContourLabelFilter = (With<ContourLabel>, Without<AltLabel>, Without<ReliefLabel>);
 /// The ladder's ticks, rebuilt when the planet's size changes.
 #[derive(Component)]
 pub(crate) struct AltMarks;
@@ -213,8 +215,8 @@ pub(crate) fn update_altimeter(
     mut relief: Query<&mut Text, (With<ReliefLabel>, Without<AltLabel>)>,
     exaggeration: Res<crate::Exaggeration>,
     topo: Res<crate::render::topo::Topo>,
-    mut contour_row: Query<&mut Node, (With<ContourRow>, Without<AltNow>, Without<AltTarget>)>,
-    mut contour: Query<&mut Text, (With<ContourLabel>, Without<AltLabel>, Without<ReliefLabel>)>,
+    mut contour_row: Query<&mut Node, ContourRowFilter>,
+    mut contour: Query<&mut Text, ContourLabelFilter>,
 ) {
     use crate::input::camera::{MAX_ALTITUDE, MIN_ALTITUDE};
     // The contour spacing in use, from the same numbers the shader draws by.
