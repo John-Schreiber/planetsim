@@ -159,19 +159,26 @@ pub fn threshold_slopes(
     s_crit_ref: f64,
     reference_spacing_km: f64,
     scale_exp: f64,
+    per_face: &mut Vec<f64>,
 ) {
     let ref_km = reference_spacing_km.max(1e-6);
+    // What each face allows (`s_crit · distance`) doesn't depend on the
+    // heights: found for every face in parallel, then the sweep, which does.
+    per_face.resize(space.all_neighbours().len(), 0.0);
+    per_face.par_iter_mut().zip(space.all_neighbours().par_iter()).for_each(|(allow, nb)| {
+        let dist_m = nb.dist * radius_m;
+        let dist_km = dist_m / 1000.0;
+        let s_crit = s_crit_ref * (dist_km / ref_km).max(1e-6).powf_d(-scale_exp);
+        *allow = s_crit * dist_m;
+    });
     for &i in stack {
         let i = i as usize;
         if h[i] <= sea {
             continue;
         }
         let mut cap = h[i];
-        for nb in space.neighbours(i) {
-            let dist_m = nb.dist * radius_m;
-            let dist_km = dist_m / 1000.0;
-            let s_crit = s_crit_ref * (dist_km / ref_km).max(1e-6).powf_d(-scale_exp);
-            cap = cap.min(h[nb.leaf as usize].max(sea) + s_crit * dist_m);
+        for (nb, &allow) in space.neighbours(i).iter().zip(&per_face[space.neighbour_slots(i)]) {
+            cap = cap.min(h[nb.leaf as usize].max(sea) + allow);
         }
         h[i] = cap;
     }
@@ -205,6 +212,7 @@ pub fn diffuse(
     scale_exp: f64,
     dt: f64,
     scratch: &mut Vec<f64>,
+    per_face: &mut Vec<f64>,
 ) -> usize {
     let kmax_ref = kappa_ref.max(kappa_marine_ref);
     if kmax_ref <= 0.0 {
@@ -216,17 +224,23 @@ pub fn diffuse(
         let dist_km = dist * radius_m / 1000.0;
         (dist_km / ref_km).max(1e-6).powf_d(scale_exp)
     };
+    // The creep scale of each face, once (it is the same for every substep).
+    per_face.resize(space.all_neighbours().len(), 0.0);
+    per_face.par_iter_mut().zip(space.all_neighbours().par_iter()).for_each(|(sc, nb)| *sc = scale(nb.dist));
+    let per_face = &*per_face;
     let rate_max = (0..n)
+        .into_par_iter()
         .map(|i| {
             kmax_ref
                 * space
                     .neighbours(i)
                     .iter()
-                    .map(|nb| scale(nb.dist) * nb.length / nb.dist)
+                    .zip(&per_face[space.neighbour_slots(i)])
+                    .map(|(nb, &sc)| sc * nb.length / nb.dist)
                     .sum::<f64>()
                 / area_m2[i]
         })
-        .fold(0.0, f64::max);
+        .reduce(|| 0.0, f64::max);
     let substeps = (dt * rate_max / 0.4).ceil().max(1.0) as usize;
     let dts = dt / substeps as f64;
     scratch.resize(n, 0.0);
@@ -237,9 +251,10 @@ pub fn diffuse(
             let s: f64 = space
                 .neighbours(i)
                 .iter()
-                .map(|nb| {
+                .zip(&per_face[space.neighbour_slots(i)])
+                .map(|(nb, &sc)| {
                     let hj = src[nb.leaf as usize];
-                    let k = if hi > sea && hj > sea { kappa_ref } else { kappa_marine_ref } * scale(nb.dist);
+                    let k = if hi > sea && hj > sea { kappa_ref } else { kappa_marine_ref } * sc;
                     k * (hj - hi) * nb.length / nb.dist
                 })
                 .sum();
@@ -269,7 +284,7 @@ mod tests {
         let spread = |h: &[f64]| h.iter().cloned().fold(f64::MIN, f64::max) - h.iter().cloned().fold(f64::MAX, f64::min);
         let s0 = spread(&h);
         let mut scratch = Vec::new();
-        diffuse(&space, &mut h, &area, r, -1e9, 1e6, 1e6, 60.0, 1.0, 1e5, &mut scratch);
+        diffuse(&space, &mut h, &area, r, -1e9, 1e6, 1e6, 60.0, 1.0, 1e5, &mut scratch, &mut Vec::new());
         let after = total(&h);
         assert!(((after - before) / before).abs() < 1e-12, "volume {before} -> {after}");
         assert!(spread(&h) < s0, "diffusion should smooth");
@@ -291,7 +306,7 @@ mod tests {
         let area: Vec<f64> = space.areas().iter().map(|a| a * r * r).collect();
         let mut h = vec![500.0; space.len()];
         let mut scratch = Vec::new();
-        let substeps = diffuse(&space, &mut h, &area, r, 0.0, 20.0, 0.05, 60.0, 1.0, 1e5, &mut scratch);
+        let substeps = diffuse(&space, &mut h, &area, r, 0.0, 20.0, 0.05, 60.0, 1.0, 1e5, &mut scratch, &mut Vec::new());
         assert_eq!(substeps, 1, "expected 1 substep at ~1 km spacing, got {substeps}");
     }
 }

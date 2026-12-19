@@ -432,6 +432,18 @@ impl Space {
         self.geo.neighbours(i)
     }
 
+    /// Every leaf's edge neighbours in one slice, leaf by leaf: leaf `i`'s are
+    /// at [`Space::neighbour_slots`]`(i)`. For per-face values kept in a flat
+    /// array parallel to this one.
+    pub fn all_neighbours(&self) -> &[Neighbour] {
+        &self.geo.nbrs
+    }
+
+    /// Where leaf `i`'s neighbours sit in [`Space::all_neighbours`].
+    pub fn neighbour_slots(&self, i: usize) -> std::ops::Range<usize> {
+        self.geo.nbr_off[i] as usize..self.geo.nbr_off[i + 1] as usize
+    }
+
     /// The indices of leaf `i`'s edge neighbours, in stored order.
     #[inline]
     pub fn adjacent(&self, i: usize) -> impl ExactSizeIterator<Item = usize> + '_ {
