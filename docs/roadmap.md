@@ -36,15 +36,19 @@ disagree on order, this list wins.
    the ice twice per tick (12.4 ms each, limit 20 ms for ice).
 5. **G2** (glacial erosion and record), then **W** (wetlands).
 6. **T** (tuning), then **V** (verification).
-7. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing).
-8. **Procedural primary producers in 3D**, last: plant, reef and mat
-   bodies built from each lineage's frame and marks
-   ([3D organisms plan](deprecated/procedural-3d-organisms.md)), producers
-   only. It needs the placement and level-of-detail parts of L1-6
-   ([life roles](life-roles-spec.md)); animals stay with L1-6's
-   placeholders.
+7. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing), with boulders
+   and glacial erratics: their rock comes from G2's till source record.
+8. **Procedural primary producers in 3D**, last, as a small first version:
+   a few body forms (such as mat, tuft, branching stalk) shaped by each
+   lineage's frame and marks
+   ([3D organisms plan](deprecated/procedural-3d-organisms.md)). The owner
+   judges them up close before more forms are added. It reuses L1-4's
+   boulder placement and pulls forward the parts of L1-6 it needs
+   ([life roles](life-roles-spec.md)); animals stay with L1-6.
 
-Not placed in this list yet: F and the rest of L1-5 to L1-9. Beside it:
+Steps 7 and 8 are there to make the close views richer with "plants" and
+erratics, without rushing (owner, 2026-12-18). F and the rest of L1-5 to
+L1-9 come after, in an order still to be set. Beside it:
 port `ui-rules`' seven commits by reapplying them, not by finishing its
 half-done merge.
 
