@@ -24,8 +24,10 @@ use bevy::prelude::*;
 mod frame_diff;
 mod runner;
 mod views;
+mod visible;
 
-pub(crate) use runner::{DiagnosticsPlugin, run};
+pub(crate) use runner::{DiagnosticsPlugin, note_sim_time, run};
+pub(crate) use visible::report as visible_report;
 
 /// Whether the bench runs (`PLANETSIM_BENCH` set to anything).
 pub(crate) fn active() -> bool {
@@ -89,6 +91,11 @@ static ABLATE: AtomicU8 = AtomicU8::new(0);
 /// them each frame (phase 1 of docs/deprecated/lod-optimization.md; zero until then).
 static TILES: AtomicU32 = AtomicU32::new(0);
 static TILE_SELECT_NS: AtomicU32 = AtomicU32::new(0);
+
+/// The simulation's time (Myr, `f64` bits) as of the latest frame the viewer
+/// received: the bench writes it at the start and end of each measurement, so
+/// a live run (`PLANETSIM_BENCH_LIVE`) shows that the world really advanced.
+static SIM_MYR_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Triangles per mesh asset, from the render world: the main world's copy
 /// of a mesh is emptied once it is uploaded.
