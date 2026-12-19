@@ -87,6 +87,14 @@ fn centre(mon: &Mon, outer: (u32, u32)) -> (i32, i32) {
     (mon.pos.0 + (mon.size.0 as i32 - outer.0 as i32) / 2, mon.pos.1 + (mon.size.1 as i32 - outer.1 as i32) / 2)
 }
 
+/// A window placed but not yet centred with its real frame.
+#[derive(Clone, Copy)]
+pub(crate) struct Recentre {
+    pub(crate) frames: u32,
+    pub(crate) mon: Mon,
+    pub(crate) size: (u32, u32),
+}
+
 /// The frame around the client area (outer minus client size), physical px.
 fn frame_of(win_entity: Entity) -> (u32, u32) {
     bevy::winit::WINIT_WINDOWS.with_borrow(|ww| {
@@ -101,7 +109,7 @@ pub(crate) fn place_window(
     // Winit's window table is thread-local: run on the main thread.
     _main: bevy::ecs::system::NonSendMarker,
     mut done: Local<bool>,
-    mut again: Local<Option<(u32, Mon, (u32, u32))>>,
+    mut again: Local<Option<Recentre>>,
     cfg: Res<AppConfig>,
     monitors: Query<(Entity, &Monitor, Has<PrimaryMonitor>)>,
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
@@ -109,9 +117,9 @@ pub(crate) fn place_window(
     if *done {
         // Winit reports the frame (title bar, borders) only a few frames
         // after the window exists: centre again with the real one.
-        if let Some((n, mon, size)) = again.take() {
-            if n > 0 {
-                *again = Some((n - 1, mon, size));
+        if let Some(Recentre { frames, mon, size }) = again.take() {
+            if frames > 0 {
+                *again = Some(Recentre { frames: frames - 1, mon, size });
             } else if let Ok((e, mut window)) = windows.single_mut() {
                 let frame = frame_of(e);
                 let (x, y) = centre(&mon, (size.0 + frame.0, size.1 + frame.1));
@@ -155,7 +163,7 @@ pub(crate) fn place_window(
     let ((fw, fh), (x, y)) = window_rect(&mon, want, frame);
     window.resolution.set_physical_resolution(fw, fh);
     window.position = WindowPosition::At(IVec2::new(x, y));
-    *again = Some((10, mon, (fw, fh)));
+    *again = Some(Recentre { frames: 10, mon, size: (fw, fh) });
     info!("window: {fw}x{fh} (wanted {}x{}) frame {}x{} at ({x}, {y}) on {:?} {}x{}", want.0, want.1, frame.0, frame.1, monitor.name, mon.size.0, mon.size.1);
 }
 
