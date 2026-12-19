@@ -150,6 +150,13 @@ fn cube_to_sphere_delta(face: u32, p0: vec3<f32>, st0: vec2<f32>, inv_l0: f32, d
     let inv_minus_1 = -e / (s1 * (1.0 + s1));
     return q_rel * inv_len + p0 * inv_minus_1;
 }}
+// The direction the height inputs are sampled at (see `ANCHOR_LEVEL`):
+// `anchor_p0`/`anchor_st` are the tile's `TileGpu` fields, `duv0` the vertex's
+// offset from the tile centre in face uv and `morph_shift` its morph move.
+fn tile_sample_up(face: u32, anchor_p0: vec4<f32>, anchor_st: vec4<f32>, duv0: vec2<f32>, morph_shift: vec2<f32>) -> vec3<f32> {{
+    let duv = (anchor_st.zw + duv0) + morph_shift;
+    return normalize(anchor_p0.xyz + cube_to_sphere_delta(face, anchor_p0.xyz, anchor_st.xy, anchor_p0.w, duv));
+}}
 fn sphere_to_cube_uv(d: vec3<f32>) -> vec3<f32> {{
     let a = abs(d);
     var face = {z};
@@ -242,6 +249,12 @@ fn cube_tile_center_f64(face: usize, uc: f64, vc: f64) -> (bevy::math::DVec3, f6
     (q * inv_l0, s0, t0, inv_l0)
 }
 
+/// [`cube_tile_center_f64`] for the dev parity tests.
+#[cfg(test)]
+pub(crate) fn cube_tile_center_f64_pub(face: usize, uc: f64, vc: f64) -> (bevy::math::DVec3, f64, f64, f64) {
+    cube_tile_center_f64(face, uc, vc)
+}
+
 /// Inverse of [`cube_to_sphere`]: unit direction (Bevy axes) to
 /// `(face, u01, v01)` with `u01, v01 ∈ [0, 1]`.
 #[cfg(test)]
@@ -309,7 +322,24 @@ pub(crate) struct TileGpu {
     pub(crate) tile_m_int: IVec4,
     /// `xyz`: sub-metre fractional tile centre `(P0_f64 * radius_m - floor)` in `[0, 1)`; `w`: `radius_m`.
     pub(crate) tile_m_frac: Vec4,
+    /// The tile's anchor (its ancestor at level `ANCHOR_LEVEL`, or itself when
+    /// coarser): `xyz`: anchor centre unit vector `P0_f64 as Vec3`; `w`: its `1 / |Q0|`.
+    pub(crate) anchor_p0: Vec4,
+    /// `xy`: the anchor's `(s0, t0)`; `zw`: tile centre minus anchor centre in
+    /// face `(u, v)` (exact: both are multiples of `2^-(level + 1)`).
+    pub(crate) anchor_st: Vec4,
 }
+
+/// Tiles sample the height inputs at a direction computed from their anchor
+/// (a tile's ancestor at this level), not from their own centre: neighbours
+/// under one anchor evaluate a shared vertex from the same operands, so they
+/// get the same direction to the last bit and the heights meet exactly
+/// (`tile_sample_up`, `dev::parity::tile_edge_heights_agree`). The only
+/// seams left are the few where two anchors meet (every 2^-6 of a face).
+pub(crate) const ANCHOR_LEVEL: u32 = 6;
+
+/// `vec4`s per tile in the storage buffer (`TileGpu`'s fields).
+const TILE_VEC4S: usize = 9;
 
 /// Shared 33×33 tile grid mesh: `POSITION` holds `(gx, gy, 0.0)` for
 /// `gx, gy ∈ 0..=TILE_QUADS`, triangulated with consistent BL→TR diagonals so
@@ -601,7 +631,14 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         let morph_start = morph_end * MORPH_START_RATIO;
         let origin_rel = (pc * ctx.r_ref - ctx.input.floating_origin).as_vec3();
         let split_m = sim_detail::height::SplitPos::from_dir_radius(pc.to_array(), ctx.input.radius_m);
+        let a_lvl = level.min(ANCHOR_LEVEL);
+        let a_size = 1.0 / (1u64 << a_lvl) as f64;
+        let (a_ix, a_iy) = (ix >> (level - a_lvl), iy >> (level - a_lvl));
+        let (a_uc, a_vc) = ((a_ix as f64 + 0.5) * a_size, (a_iy as f64 + 0.5) * a_size);
+        let (a_pc, a_s0, a_t0, a_inv) = cube_tile_center_f64(face, a_uc, a_vc);
         let gpu = TileGpu {
+            anchor_p0: a_pc.as_vec3().extend(a_inv as f32),
+            anchor_st: Vec4::new(a_s0 as f32, a_t0 as f32, (uc - a_uc) as f32, (vc - a_vc) as f32),
             origin_rel: origin_rel.extend(face as f32),
             p0_span: pc.as_vec3().extend(size as f32),
             uv_st: Vec4::new(uc as f32, vc as f32, s0 as f32, t0 as f32),
@@ -773,7 +810,7 @@ pub(crate) fn setup(
     let dummy_ground = images.add(dummy_patch_ground());
     let grid_mesh = meshes.add(shared_grid_mesh());
     let tile_buffer = buffers.add(ShaderBuffer::new(
-        vec![UVec4::ZERO; INITIAL_POOL * 7],
+        vec![UVec4::ZERO; INITIAL_POOL * TILE_VEC4S],
         RenderAssetUsages::RENDER_WORLD,
     ));
     let material = materials.add(TileMaterial {
@@ -987,7 +1024,7 @@ pub(crate) fn update_tiles(
         if state.last_gpu.is_empty() {
             state.last_gpu.push(TileGpu::default());
         }
-        let mut packed: Vec<UVec4> = Vec::with_capacity(state.last_gpu.len() * 7);
+        let mut packed: Vec<UVec4> = Vec::with_capacity(state.last_gpu.len() * TILE_VEC4S);
         let f4 = |v: Vec4| UVec4::new(v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), v.w.to_bits());
         for t in &state.last_gpu {
             packed.push(f4(t.origin_rel));
@@ -997,6 +1034,8 @@ pub(crate) fn update_tiles(
             packed.push(f4(t.grid_info));
             packed.push(UVec4::new(t.tile_m_int.x as u32, t.tile_m_int.y as u32, t.tile_m_int.z as u32, t.tile_m_int.w as u32));
             packed.push(f4(t.tile_m_frac));
+            packed.push(f4(t.anchor_p0));
+            packed.push(f4(t.anchor_st));
         }
         let _ = buffers.insert(&state.tile_buffer, ShaderBuffer::new(packed, RenderAssetUsages::RENDER_WORLD));
     }

@@ -317,6 +317,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             grid_info: Vec4::splat(5.5),
             tile_m_int: bevy::math::IVec4::splat(7),
             tile_m_frac: Vec4::splat(6.5),
+            anchor_p0: Vec4::splat(8.5),
+            anchor_st: Vec4::splat(9.5),
         };
         let mut buf = StorageBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode TileGpu");
@@ -330,6 +332,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("grid_info", 5.5f32.to_le_bytes()),
             ("tile_m_int", 7i32.to_le_bytes()),
             ("tile_m_frac", 6.5f32.to_le_bytes()),
+            ("anchor_p0", 8.5f32.to_le_bytes()),
+            ("anchor_st", 9.5f32.to_le_bytes()),
         ];
         assert_eq!(members.len(), expected.len());
         for (m, &(name, tag)) in members.iter().zip(expected) {
