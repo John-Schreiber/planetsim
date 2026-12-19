@@ -136,6 +136,10 @@ pub struct Evolution {
     /// diagnostic (`Sameness`), not saved.
     #[serde(skip)]
     pub counters: Counters,
+    /// When each tier (`realms::tiers()` order) first held a living kind: a
+    /// diagnostic for the order tiers appear in, not saved.
+    #[serde(skip)]
+    pub tier_first_myr: Vec<Option<f64>>,
 }
 
 impl Evolution {
@@ -195,6 +199,7 @@ impl Evolution {
             eras: Vec::new(),
             recovery_target: None,
             counters: Counters::default(),
+            tier_first_myr: Vec::new(),
             realm_sea: Vec::new(),
             realm_land: Vec::new(),
             space,

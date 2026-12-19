@@ -199,6 +199,44 @@ impl Evolution {
         }
     }
 
+    /// Kind `li` gains innovation `k` itself, as `lose_in_place` mirrors:
+    /// trait bit, pigment, tolerance, water need, dispersal, body-size rule,
+    /// origins, milestone, event and a radiation boost.
+    fn gain_in_place(&mut self, li: usize, k: usize) {
+        let gain = self.spec(k).gain;
+        let d = &mut self.lineages[li];
+        d.innov |= bit(k);
+        if k == MULTICELLULAR {
+            d.size = d.size.max(MULTICELL_MIN_LOG_KG);
+        }
+        d.radiation = d.radiation.max(1.0);
+        if let Some(pigment) = gain.pigment {
+            d.pigment = pigment;
+        }
+        if gain.tolerance_mul != 1.0 {
+            d.t_tol *= gain.tolerance_mul;
+        }
+        if gain.water_need_mul != 1.0 {
+            d.water_need *= gain.water_need_mul;
+        }
+        if gain.dispersal_mul != 1.0 {
+            d.dispersal *= gain.dispersal_mul;
+        }
+        let (node, name) = (d.node, d.name.clone());
+        let first = self.discovered & bit(k) == 0;
+        self.discovered |= bit(k);
+        self.origins[k] += 1;
+        let what = self.spec(k).name.clone();
+        let n = self.origins[k];
+        if first || n <= 5 {
+            let text = if first { format!("{name} evolved {what}") } else { format!("{name} evolved {what} independently (origin {n})") };
+            self.event(EventKind::Innovation, Some(node), text);
+        }
+        if first && let Some(mi) = milestones::for_innovation(k) {
+            self.reach(mi, Some(node), Some(&name));
+        }
+    }
+
     /// Kind `li` loses innovation `k`, undoing what gaining it did.
     fn lose_in_place(&mut self, li: usize, k: usize) {
         let gain = self.spec(k).gain;
@@ -247,6 +285,13 @@ impl Evolution {
             if !self.tier_open(p, habitat, tier) {
                 return;
             }
+        }
+        // A family-rank gain that changes neither habitat nor energy source
+        // changes the kind itself (plan O2.1); the variation stays inside the
+        // order.
+        if founds > Rank::Order && gain.habitat.is_none() && gain.energy.is_none() {
+            self.gain_in_place(li, k);
+            return;
         }
         // The same innovation arising again in a kind of the same way of
         // life and climate joins that kind rather than founding a copy.
@@ -777,7 +822,7 @@ impl Evolution {
             let era = self.close_era(dominant.as_ref());
             if mass {
                 self.recovery_target = Some(before);
-                let text = format!("mass extinction ends the {era}: {died} of {before} lineages lost");
+                let text = format!("mass extinction ends the {era}: {died} of {before} orders lost");
                 self.event(EventKind::MassExtinction, None, text);
             }
             if gone {

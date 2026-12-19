@@ -12,7 +12,8 @@
 #   { first = "<slug>" }   the first lineage to evolve that innovation (the
 #                          slugs of `traits::TREE`, as in knob keys);
 #   { o2_above = x }       atmospheric O2 above x bar;
-#   { alive = n }          n lineages alive at once;
+#   { alive = n }          n species alive at once (the estimate of
+#                          `LifeTotals::species`; kinds are orders);
 #   { ever = n }           n lineages ever, living and extinct;
 #   "land_over_sea"        more biomass on land than in the sea;
 #   { coal_above = x }     undecayed wood above this share of the planet.
@@ -112,13 +113,13 @@ test = "moment"
 
 [[milestone]]
 key = "hundred"
-title = "a hundred lineages alive at once"
+title = "a hundred species alive at once"
 test = { alive = 100 }
 
 [[milestone]]
 key = "thousand"
-title = "a thousand lineages, living and extinct"
-test = { ever = 1000 }
+title = "a thousand species alive at once"
+test = { alive = 1000 }
 
 [[milestone]]
 key = "land_over_sea"

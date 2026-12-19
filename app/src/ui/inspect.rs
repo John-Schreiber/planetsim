@@ -105,7 +105,7 @@ pub(crate) fn describe_place_with_rules(
             fertility: if info.is_land { info.soil_fertility } else { info.sea_fertility },
             vegetation_pct: info.vegetation * 100.0,
             era: info.era.to_string(),
-            total_species: info.species.len(),
+            total_species: info.species.iter().map(|sp| sp.species_here as usize).sum(),
             lead_genus,
             lead_etymology,
             species: species_ctx,
@@ -117,7 +117,12 @@ pub(crate) fn describe_place_with_rules(
         s += "\nnothing lives here";
         return Place { head: s, spec, ..Default::default() };
     }
-    s += &format!("\n{} species here, {} era (click one for its field guide)", info.species.len(), info.era);
+    s += &format!(
+        "\n{} species in {} orders here, {} era (click an order for its field guide)",
+        info.species.iter().map(|sp| sp.species_here).sum::<u32>(),
+        info.species.len(),
+        info.era
+    );
     let species = info
         .species
         .iter()
@@ -127,7 +132,13 @@ pub(crate) fn describe_place_with_rules(
                 Habitat::Sea => "sea",
                 Habitat::Land => "land",
             };
-            (sp.node, format!("{:>3.0} %  {} ({wh})", 100.0 * sp.share, sp.description))
+            {
+                let mut line = format!("{:>3.0} %  {} ({wh}) · {} species", 100.0 * sp.share, sp.description, sp.species_here);
+                if !sp.drawn.is_empty() {
+                    line += &format!(", e.g. {}", sp.drawn.join(", "));
+                }
+                (sp.node, line)
+            }
         })
         .collect();
     // Where the leading species' genus name comes from.
@@ -167,8 +178,7 @@ pub(crate) fn describe_brief(world: &World, pos: [f64; 3]) -> String {
     }
     s += &match info.species.len() {
         0 => "  ·  lifeless".to_string(),
-        1 => "  ·  1 species".to_string(),
-        n => format!("  ·  {n} species"),
+        _ => format!("  ·  {} species", info.species.iter().map(|sp| sp.species_here).sum::<u32>()),
     };
     s
 }

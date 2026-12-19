@@ -423,7 +423,7 @@ fn page_contents(evo: &Evolution) -> Page {
         r
     };
     let paras = vec![
-        entry("Species", Topic::Species, Style::Living, format!("{} living, by class", evo.lineages.len())),
+        entry("Species", Topic::Species, Style::Living, format!("{} orders living, about {:.0} species, by class", evo.lineages.len(), evo.totals.species)),
         entry("Taxa", Topic::Taxa, Style::Taxon, format!("{classes} classes and their orders")),
         entry(
             "Traits",
@@ -470,7 +470,7 @@ fn page_species(evo: &Evolution) -> Page {
     Page {
         time_myr: evo.time_myr, topic: Topic::Species,
         title: "Species".into(),
-        subtitle: Rich::text(format!("{} living at {:.1} Myr, by class, most abundant first", evo.lineages.len(), evo.time_myr)),
+        subtitle: Rich::text(format!("{} orders living (about {:.0} species) at {:.1} Myr, by class, most abundant first", evo.lineages.len(), evo.totals.species, evo.time_myr)),
         sections,
         plate: None,
     }
@@ -672,6 +672,23 @@ fn page_lineage(evo: &Evolution, node: u32) -> Option<Page> {
         let carried: Vec<Rich> = (0..evo.table().len()).filter(|&k| l.has(k)).map(|k| evo.trait_link(k, evo.spec(k).name.clone())).collect();
         if !carried.is_empty() {
             sections.insert(1, Section { gallery: Vec::new(), heading: "Traits".into(), paras: vec![list(carried)] });
+        }
+        // Species: this kind is an order; its species are drawn from its
+        // statistics where it is most abundant (default knobs).
+        {
+            let p = sim::evolution::EvolutionParams::default();
+            if let Some(li) = evo.lineages.iter().position(|x| x.node == node) {
+                let (best, _) = l.pop.iter().enumerate().fold((0, 0.0f32), |b, (r, &x)| if x > b.1 { (r, x) } else { b });
+                let total = l.species(&p);
+                let drawn: Vec<String> = (0..evo.species_in(li, best, &p).min(6))
+                    .filter_map(|k| evo.species_draw(li, best, k, &p))
+                    .map(|d| format!("{} ({:.0} °C)", d.name, d.t_opt_c))
+                    .collect();
+                let mut r = Rich::text(format!("About {total:.0} species in all. Where it is most abundant: "));
+                r.push(drawn.join(", "));
+                r.push(".");
+                sections.insert(0, Section { gallery: Vec::new(), heading: "Species".into(), paras: vec![r] });
+            }
         }
         sections.push(relatives(evo, node, n.genus));
         return Some(Page { time_myr: evo.time_myr, topic: Topic::Lineage(node), title: n.name.clone(), subtitle: g.taxonomy, sections, plate: Some(node) });

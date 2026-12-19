@@ -743,6 +743,8 @@ pub(crate) fn life_data(world: &World) -> ui::LifeData {
         start: world.params.evolution.biosphere.clone(),
         alive: t.alive,
         ever: life.tree.len(),
+        species: t.species,
+        ways: t.ways,
         biomass: t.biomass,
         land: t.land_biomass,
         discovered: t.discovered,

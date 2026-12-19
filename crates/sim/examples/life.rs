@@ -41,6 +41,21 @@ fn main() {
                 "SAMENESS {now:6.1} Myr: kinds {} orders {} ways {} near-copies {:.1}% species~{:.0} | range median {:.2} generalists {:.1}%",
                 sm.kinds, sm.orders, sm.ways_of_life, 100.0 * sm.near_copies, sm.species, sm.range_median, 100.0 * sm.generalists
             );
+            println!("         own way of life {:.1}% of kinds", 100.0 * sm.own_way);
+            let realms = sim::realms::realms();
+            let parts: Vec<String> = realms
+                .iter()
+                .zip(&sm.realm_biomass)
+                .filter(|(_, b)| b.0 + b.1 > 0.0)
+                .map(|(r, b)| format!("{} P {:.3} C {:.3}", r.id, b.0, b.1))
+                .collect();
+            println!("         realms (producer / consumer density x area): {}", parts.join(" | "));
+            let first: Vec<String> = sim::realms::tiers()
+                .iter()
+                .zip(&world.life.tier_first_myr)
+                .filter_map(|(t, m)| m.map(|m| format!("{} {m:.1}", t.id)))
+                .collect();
+            println!("         tiers first alive (Myr): {}", first.join(", "));
             println!(
                 "         per Myr since {last_t:.0}: born bud {:.2} split {:.2} loss {:.2} innov {:.2} diverge {:.2} | merged {:.2} died small {:.2} empty {:.2} | life step {:.2} ms",
                 rate(c.bud, last_c.bud),

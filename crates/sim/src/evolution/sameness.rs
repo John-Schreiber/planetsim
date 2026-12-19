@@ -27,6 +27,13 @@ pub struct Sameness {
     /// median, and the share of kinds in more than half of them.
     pub range_median: f64,
     pub generalists: f64,
+    /// Share of kinds whose (habitat, energy, tier, trait set) no other kind
+    /// has: a way of life of their own.
+    pub own_way: f64,
+    /// Per realm (`realms::realms()` order), producer and consumer biomass
+    /// (density × region area, summed): where each kind sits is the realm
+    /// `Evolution::realm_of` gives.
+    pub realm_biomass: Vec<(f64, f64)>,
     /// Estimated species: the sum over kinds of `Evolution::species_of`.
     pub species: f64,
     /// Births and deaths by cause since the world began.
@@ -81,7 +88,27 @@ impl Evolution {
             .collect();
         shares.sort_by(f64::total_cmp);
         let kinds = ls.len();
+        let mut count = std::collections::BTreeMap::new();
+        for l in ls {
+            *count.entry((l.habitat as u8, l.energy as u8, crate::realms::tier_of(l.energy, l.innov, l.size), l.innov)).or_insert(0usize) += 1;
+        }
+        let own = ls
+            .iter()
+            .filter(|l| count[&(l.habitat as u8, l.energy as u8, crate::realms::tier_of(l.energy, l.innov, l.size), l.innov)] == 1)
+            .count();
+        let mut realm_biomass = vec![(0.0, 0.0); crate::realms::realms().len()];
+        for (li, l) in ls.iter().enumerate() {
+            for r in 0..n {
+                let x = l.pop[r] as f64;
+                if x > 0.0 && let Some(k) = self.realm_of(li, r) {
+                    let slot = &mut realm_biomass[k];
+                    if l.energy == super::types::Energy::Hetero { slot.1 += x * self.area[r] } else { slot.0 += x * self.area[r] }
+                }
+            }
+        }
         Sameness {
+            own_way: if kinds > 0 { own as f64 / kinds as f64 } else { 0.0 },
+            realm_biomass,
             kinds,
             orders: orders.len(),
             ways_of_life: ways_of_life(ls.iter()),
@@ -91,6 +118,29 @@ impl Evolution {
             species: (0..kinds).map(|li| self.species_of(li, p)).sum(),
             counters: self.counters,
         }
+    }
+
+    /// The realm kind `li` sits in at region `r`: the most specific realm
+    /// that holds the region's part for its habitat, admits its traits and
+    /// has its tier, preferring realms its traits open (as `ecology` does).
+    pub fn realm_of(&self, li: usize, r: usize) -> Option<usize> {
+        let l = &self.lineages[li];
+        let tier = crate::realms::tier_of(l.energy, l.innov, l.size);
+        let held = if l.habitat == Habitat::Sea { self.realm_sea.get(r) } else { self.realm_land.get(r) }.copied().unwrap_or(0);
+        let realms = crate::realms::realms();
+        let (mut cand, mut prefer) = (0u16, 0u16);
+        for (k, realm) in realms.iter().enumerate() {
+            if held >> k & 1 != 0 && realm.admits(l.innov) && realm.tiers.contains(&tier) {
+                cand |= 1 << k;
+                if realm.bounds.is_empty() {
+                    prefer |= 1 << k;
+                }
+            }
+        }
+        let cand = if cand & prefer != 0 { cand & prefer } else { cand };
+        let mut order: Vec<usize> = (0..realms.len()).collect();
+        order.sort_by_key(|&k| std::cmp::Reverse(realms[k].bounds.len()));
+        order.into_iter().find(|&k| cand >> k & 1 != 0)
     }
 
     /// Species in kind `li`: its mean richness where it lives, times the

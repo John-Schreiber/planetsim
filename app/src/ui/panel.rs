@@ -87,6 +87,9 @@ pub struct LifeData {
     pub start: String,
     pub alive: usize,
     pub ever: usize,
+    /// Species estimate and distinct ways of life (`LifeTotals`).
+    pub species: f64,
+    pub ways: u32,
     pub biomass: f64,
     pub land: f64,
     pub discovered: u32,
@@ -580,7 +583,8 @@ pub fn update_ui(
             Body::Life => {
                 let l = &f.life;
                 kv(&mut sp, "biosphere", format!("{} start", l.start));
-                kv(&mut sp, "lineages", format!("{} alive   {} ever", l.alive, l.ever));
+                kv(&mut sp, "orders", format!("{} alive   {} ever", l.alive, l.ever));
+                kv(&mut sp, "species", format!("about {:.0}   {} ways of life", l.species, l.ways));
                 kv(&mut sp, "biomass", format!("{:.2}   land {:.2}", l.biomass, l.land));
                 kv(&mut sp, "innovated", format!("{} of {}", l.discovered, l.traits));
                 kv(&mut sp, "O2", format!("{:.3} bar", l.o2_bar));

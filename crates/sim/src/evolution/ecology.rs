@@ -283,7 +283,7 @@ impl Evolution {
                 for (k, realm) in realm_list.iter().enumerate() {
                     if realm.admits(l.innov) && realm.tiers.contains(&tier) {
                         access |= 1 << k;
-                        if realm.traits_any != 0 || realm.traits_all != 0 {
+                        if realm.bounds.is_empty() {
                             prefer |= 1 << k;
                         }
                     }
@@ -559,6 +559,12 @@ impl Evolution {
         }
         self.wood = wood;
         self.undecayed = undecayed;
+        let tiers = crate::realms::tiers().len();
+        self.tier_first_myr.resize(tiers, None);
+        for l in &self.lineages {
+            let slot = &mut self.tier_first_myr[crate::realms::tier_of(l.energy, l.innov, l.size)];
+            slot.get_or_insert(self.time_myr);
+        }
         t.alive = self.lineages.len();
         t.ways = super::sameness::ways_of_life(self.lineages.iter()) as u32;
         t.species = self.lineages.iter().map(|l| l.species(p)).sum();
