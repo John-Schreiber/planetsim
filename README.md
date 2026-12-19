@@ -268,7 +268,7 @@ sediment and drop it, rock weathers into soil, sand drifts, and plants
 follow water and soil. The tool panel shows its progress ("local landscape
 (mountain belt) 0.5 Myr"). It is drawn as part of the ground around it, so
 only what it shapes stands out. Relief is drawn taller than true scale, by the same amount at every
-height (15× to start, `app/assets/relief.toml`); - and = change it and the
+height (3× to start, `app/assets/relief.toml`); - and = change it and the
 altimeter shows it. Without day and night the sun sits low close up.
 
 ## The screen
