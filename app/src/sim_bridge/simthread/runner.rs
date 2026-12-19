@@ -364,7 +364,11 @@ impl SimLoopState {
         let space = &world.space;
         // The ground under every land cell, once: the Terrain colour
         // and the shader's ground words both read it.
-        let ground = sim::ground::ground_cells(world);
+        let relief = crate::input::camera::relief_config();
+        let ground = sim::ground::ground_cells_blended(
+            world,
+            &sim::ground::BedrockBlend { radius_km: relief.bedrock_blend_km, softness: relief.bedrock_softness },
+        );
         let elevation: Vec<f32> = world.elevation().iter().map(|&h| h as f32).collect();
         let colors = sim::render::cell_colors_with(world, self.layer, &ground);
         let wind: Vec<[f32; 2]> = world.climate.wind.iter().map(|w| [w[0] as f32, w[1] as f32]).collect();

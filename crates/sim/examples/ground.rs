@@ -89,6 +89,9 @@ fn main() {
     let t0 = std::time::Instant::now();
     let all = sim::ground::ground_cells(&world);
     println!("ground_cells: {} cells in {:.1} ms", all.len(), t0.elapsed().as_secs_f64() * 1e3);
+    let t1 = std::time::Instant::now();
+    let blended = sim::ground::ground_cells_blended(&world, &sim::ground::BedrockBlend { radius_km: 120.0, softness: 0.1 });
+    println!("ground_cells_blended (120 km, 0.1): {} cells in {:.1} ms", blended.len(), t1.elapsed().as_secs_f64() * 1e3);
 
     // The near-field detail's inputs on land (what the app packs per cell):
     // the recipe word (ridge, rock, age, erode) and the sub-cell roughness.
