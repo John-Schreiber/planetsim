@@ -202,6 +202,23 @@ impl Playback {
             && t >= self.newest
             && self.period == period
             && self.space_seed == new_seed;
+        // A paused world republishes the same frame every 100 ms. Starting
+        // over from each one rebuilt and re-uploaded the whole slot buffer
+        // (tens of MB, a 30 ms stall every 0.1 s; the zoom sweep's pops and
+        // hitches at 10 000-18 000 km, worklog 2026-12-18). Identical cells
+        // on the same tree change nothing: keep what is shown.
+        if !continues
+            && paused
+            && gpu_space.is_none()
+            && self.layer == Some(layer)
+            && self.period == period
+            && self.space_seed == new_seed
+            && self.space_gen == new_gen
+            && self.leaf_keys.as_slice() == new_keys
+            && self.keys.back().is_some_and(|k| k.cells == cells)
+        {
+            return false;
+        }
         if !continues {
             // First frame, a new world/seed, a layer switch, paused (edits show
             // at once), or time went backwards (a restart or a load): start

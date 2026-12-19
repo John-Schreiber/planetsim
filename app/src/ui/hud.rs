@@ -26,8 +26,10 @@ const LADDER_W: f32 = 140.0;
 /// Where the ladder's line runs, from the left, pixels: tick labels to the
 /// left of it.
 const TRACK_X: f32 = 66.0;
-/// About how long the scale bar is drawn, pixels.
+/// The longest the scale bar is drawn, pixels: `round_length` rounds down.
 const BAR_PX: f32 = 140.0;
+/// Room for the scale bar's longest label ("10000 km at centre"), pixels.
+const SCALE_LABEL_PX: f32 = 136.0;
 /// Length of a legend's colour scales, pixels: a whole number of pixels
 /// per slice (`sim::render` uses 48), or rounding leaves seams.
 const SCALE_PX: f32 = 384.0;
@@ -142,8 +144,14 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
             });
             p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::Center, ..default() })
                 .with_children(|row| {
-                    row.spawn((ScaleBar, Node { width: Val::Px(BAR_PX), height: Val::Px(3.0), ..default() }, BackgroundColor(bright())));
-                    row.spawn((ScaleLabel, Text::new(""), fonts.regular(12.0), TextColor(fg())));
+                    // Fixed widths, so the panel keeps its size while the bar
+                    // and its label change with the zoom (owner, 2026-12-18).
+                    row.spawn(Node { width: Val::Px(BAR_PX), flex_shrink: 0.0, ..default() }).with_children(|slot| {
+                        slot.spawn((ScaleBar, Node { width: Val::Px(BAR_PX), height: Val::Px(3.0), ..default() }, BackgroundColor(bright())));
+                    });
+                    row.spawn(Node { width: Val::Px(SCALE_LABEL_PX), flex_shrink: 0.0, ..default() }).with_children(|slot| {
+                        slot.spawn((ScaleLabel, Text::new(""), TextLayout::no_wrap(), fonts.regular(12.0), TextColor(fg())));
+                    });
                 });
         });
     });
@@ -164,6 +172,7 @@ fn km_text(km: f32) -> String {
 
 /// Move the altimeter's markers; rebuild its ticks when the
 /// planet's size changes (ticks are round kilometres).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_altimeter(
     mut commands: Commands,
     orbit: Res<crate::input::camera::Orbit>,
@@ -353,6 +362,21 @@ pub(crate) fn update_scale(
         let s = format!("{s} at centre");
         if t.0 != s {
             t.0 = s;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bar never outgrows its slot, or the panel would change size.
+    #[test]
+    fn the_scale_bar_fits_its_slot_at_every_zoom() {
+        for i in 0..400 {
+            let km_per_px = 10f32.powf(-8.0 + i as f32 * 0.03);
+            let px = round_length(BAR_PX * km_per_px) / km_per_px;
+            assert!(px <= BAR_PX * 1.001 && px > BAR_PX * 0.3, "{km_per_px} km/px: {px} px");
         }
     }
 }

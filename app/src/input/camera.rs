@@ -50,6 +50,15 @@ impl Default for FloatingOrigin {
     }
 }
 
+impl FloatingOrigin {
+    /// Where a planet-centred point (planet radii, Bevy axes) is drawn:
+    /// shifted by the floating origin. Every gizmo on the planet goes
+    /// through this, or it floats off into the sky as the camera moves.
+    pub(crate) fn to_drawn(self, planet: Vec3) -> Vec3 {
+        (planet.as_dvec3() - self.origin).as_vec3()
+    }
+}
+
 /// Camera around the globe (radius 1). Zoom is in altitude above the surface
 /// and eases toward its target in log space, so each scroll notch moves the
 /// same fraction of the way down whether in orbit or skimming the surface.
@@ -187,6 +196,13 @@ fn closeness_at(altitude: f64) -> f32 {
 /// The automatic tilt toward the horizon at this altitude, radians.
 fn auto_tilt(altitude: f64) -> f32 {
     1.2 * closeness_at(altitude).powf(1.5)
+}
+
+/// How far the view tilts up from straight down, radians: to the zenith on
+/// the globe, at any height; short of horizontal on the flat map (`map_t` >
+/// 0), which has no sky.
+fn max_tilt(map_t: f32) -> f32 {
+    if map_t > 0.0 { 1.55 } else { std::f32::consts::PI }
 }
 
 /// An angle in −π..π.
@@ -341,6 +357,65 @@ pub(crate) fn lit_ambient(orbit: &Orbit) -> f32 {
     AMBIENT_FAR + (AMBIENT_CLOSE - AMBIENT_FAR) * t * t
 }
 
+/// Compute the reference ground radius (`1 + ground_center`) and a safe camera
+/// radius (`eye_r >= surface_r + altitude`) that never clips into the rendered
+/// terrain or lets the near-clip plane corners intersect steep (including
+/// exaggerated) slopes, concave troughs, or cliff bases.
+///
+/// On flat and moderately sloped ground (`|∇h_shown| <= ~1.7`) this returns
+/// the exact nominal `1 + ground_center + altitude` (preserving 1.7 m eye /
+/// 0.4 m crouch height). On steeper slopes or sharp relief steps it lifts the
+/// eye smoothly so perpendicular clearance stays at least
+/// `max(0.5 * altitude, 3 * near_corner_r)`.
+#[allow(clippy::too_many_arguments)]
+fn safe_eye_radius(
+    out64: bevy::math::DVec3,
+    north64: bevy::math::DVec3,
+    east64: bevy::math::DVec3,
+    ahead64: bevy::math::DVec3,
+    altitude: f64,
+    near: f64,
+    fov_y: f64,
+    aspect: f64,
+    finest_vs: f64,
+    ground_at: impl Fn(bevy::math::DVec3) -> f64,
+) -> (f64, f64) {
+    let ground_center = ground_at(out64);
+    let surface_r = 1.0 + ground_center;
+    let nominal_eye_r = surface_r + altitude;
+    // Far from the surface (> ~320 km on Earth), radial altitude dominates.
+    if altitude >= 0.05 {
+        return (surface_r, nominal_eye_r);
+    }
+    let tan_half_y = (fov_y * 0.5).tan();
+    let near_corner_r = near * (1.0 + tan_half_y * tan_half_y * (1.0 + aspect * aspect)).sqrt();
+    let min_perp = (altitude * 0.5).max(near_corner_r * 3.0);
+    let min_ring_clear = (altitude * 0.25).max(near_corner_r * 3.0);
+    let probe_r = (altitude * 0.4).max(near_corner_r * 3.0).max(finest_vs * 1.5);
+
+    let h_pn = ground_at((out64 + north64 * probe_r).normalize());
+    let h_mn = ground_at((out64 - north64 * probe_r).normalize());
+    let h_pe = ground_at((out64 + east64 * probe_r).normalize());
+    let h_me = ground_at((out64 - east64 * probe_r).normalize());
+    let h_ring_max = ground_center.max(h_pn).max(h_mn).max(h_pe).max(h_me);
+
+    let gn = (h_pn - h_mn) / (2.0 * probe_r);
+    let ge = (h_pe - h_me) / (2.0 * probe_r);
+    let slope_central = (gn * gn + ge * ge).sqrt();
+    let slope_up = (h_ring_max - ground_center).max(0.0) / probe_r;
+    let eff_slope = slope_central.max(slope_up);
+
+    let alt_slope = min_perp * (1.0 + eff_slope * eff_slope).sqrt();
+    let r_ring = 1.0 + h_ring_max + min_ring_clear;
+
+    let near_probe = (near_corner_r * 3.0).max(finest_vs * 1.5);
+    let h_ahead = ground_at((out64 + ahead64 * near_probe).normalize());
+    let r_ahead = 1.0 + h_ahead + min_ring_clear;
+
+    let eye_r = nominal_eye_r.max(surface_r + alt_slope).max(r_ring).max(r_ahead);
+    (surface_r, eye_r)
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn orbit_camera(
     mut orbit: ResMut<Orbit>,
@@ -419,7 +494,10 @@ pub(crate) fn orbit_camera(
     if (dragging || looking) && look_share > 0.0 {
         let y = if feel.invert_y { -1.0 } else { 1.0 };
         orbit.heading += motion.delta.x * feel.look_sensitivity * look_share;
-        orbit.look_pitch = (orbit.look_pitch + y * -motion.delta.y * feel.look_sensitivity * look_share).clamp(-1.2, 1.2);
+        // Limited by where the view ends up, so dragging past the end
+        // doesn't wind up an angle that must be dragged back first.
+        let auto = auto_tilt(orbit.altitude);
+        orbit.look_pitch = (orbit.look_pitch + y * -motion.delta.y * feel.look_sensitivity * look_share).clamp(-auto, max_tilt(map.t) - auto);
     }
     let radius_m = (globe.radius_m as f64).max(1e5);
     let min_alt = feel.crouch_height_m as f64 / radius_m;
@@ -478,31 +556,63 @@ pub(crate) fn orbit_camera(
 
     let (out64, north64, east64) = frame_f64(orbit.yaw, orbit.pitch);
     let out = out64.as_vec3();
-    let north = north64.as_vec3();
-    let east = east64.as_vec3();
-    // Altitude is above the camera-independent Rust limit-surface twin (L1-2c/2d).
-    // Take the max with the finest-tile rendered spacing so sub-vertex octaves
-    // faded out on the finest CDLOD leaf cannot dip the camera below the mesh
-    // under high relief exaggeration.
+    let (sh_h, ch_h) = (orbit.heading as f64).sin_cos();
+    let ahead64 = north64 * ch_h + east64 * sh_h;
+    let ahead = ahead64.as_vec3();
+
+    // Near plane scales smoothly down to ~3 cm at 1.7 m eye height.
+    let near = (orbit.altitude * 0.02).clamp(1e-8, 0.1);
+    let globe_fov = FOV_FAR + (FOV_NEAR - FOV_FAR) * orbit.closeness();
+    let aspect = camera
+        .single()
+        .ok()
+        .and_then(|(_, p)| match p {
+            Projection::Perspective(p) => Some(p.aspect_ratio),
+            _ => None,
+        })
+        .unwrap_or(16.0 / 9.0) as f64;
+
+    // Altitude is above the rendered CDLOD terrain surface (L1-2c/2d): take the
+    // max over the limit surface, the finest CDLOD leaf spacing, and the active
+    // tile spacing at this altitude, then enforce slope & near-plane clearance
+    // so steep exaggerated slopes or cliff bases never clip through the camera.
     let finest_lvl = crate::render::tiles::max_level_for_radius(globe.radius_m);
     let finest_vs = std::f32::consts::FRAC_PI_2
         / ((1u64 << finest_lvl) as f32 * crate::render::tiles::TILE_QUADS as f32);
-    let ground_lim = globe.limit_height_radii_at(out64);
-    let ground_mesh = (globe.shown_exaggeration as f64 / globe.radius_m as f64)
-        * globe.surface_height_m_at_f64(out64, finest_vs) as f64;
-    let ground64 = ground_lim.max(ground_mesh);
-    let surface_r = 1.0 + ground64;
-    let eye64 = out64 * (surface_r + orbit.altitude);
+    let active_vs = ((orbit.altitude as f32) / 247.0).clamp(finest_vs, 0.05);
+    let exag_over_r = globe.shown_exaggeration as f64 / globe.radius_m as f64;
+    let ground_at = |dir: bevy::math::DVec3| -> f64 {
+        let g_lim = globe.limit_height_radii_at(dir);
+        let g_finest = exag_over_r * globe.surface_height_m_at_f64(dir, finest_vs) as f64;
+        let mut g = g_lim.max(g_finest);
+        if active_vs > finest_vs * 1.1 {
+            let g_active = exag_over_r * globe.surface_height_m_at_f64(dir, active_vs) as f64;
+            g = g.max(g_active);
+        }
+        g
+    };
+    let (surface_r, eye_r) = safe_eye_radius(
+        out64,
+        north64,
+        east64,
+        ahead64,
+        orbit.altitude,
+        near,
+        globe_fov as f64,
+        aspect,
+        finest_vs as f64,
+        ground_at,
+    );
+    let ground64 = surface_r - 1.0;
+    let eye64 = out64 * eye_r;
     let use_floating = map.t == 0.0;
     floating_origin.cam_pos = eye64;
     floating_origin.surface_r = surface_r;
     floating_origin.origin = if use_floating { eye64 } else { bevy::math::DVec3::ZERO };
 
-    // Close to the ground the view tilts up toward the horizon (and can look
-    // above the horizon at mountains/sky from eye height), facing `heading`.
-    let ahead = north * orbit.heading.cos() + east * orbit.heading.sin();
-    let max_tilt = if orbit.altitude * radius_m < 500.0 { 2.6 } else { 1.55 };
-    let tilt = (auto_tilt(orbit.altitude) + orbit.look_pitch).clamp(0.0, max_tilt);
+    // Close to the ground the view tilts up toward the horizon by itself,
+    // facing `heading`; looking around goes on up to the zenith at any height.
+    let tilt = (auto_tilt(orbit.altitude) + orbit.look_pitch).clamp(0.0, max_tilt(map.t));
     let look = -out * tilt.cos() + ahead * tilt.sin();
     let up = Quat::from_axis_angle(look, orbit.roll) * (ahead * tilt.cos() + out * tilt.sin());
     if let Ok((mut t, mut projection)) = camera.single_mut() {
@@ -511,11 +621,7 @@ pub(crate) fn orbit_camera(
         *t = if map.t > 0.0 {
             // Straight down on the map, over the longitude and latitude the
             // globe camera was looking at.
-            let aspect = match projection.as_ref() {
-                Projection::Perspective(p) => p.aspect_ratio,
-                _ => 16.0 / 9.0,
-            };
-            let (lon, lat) = crate::input::mapview::map_view_center(&orbit, aspect);
+            let (lon, lat) = crate::input::mapview::map_view_center(&orbit, aspect as f32);
             let height = crate::input::mapview::map_distance(orbit.altitude as f32) + ground64 as f32;
             let map_view = Transform::from_xyz(lon, lat, height).looking_to(Vec3::NEG_Z, Vec3::Y);
             Transform {
@@ -527,10 +633,8 @@ pub(crate) fn orbit_camera(
             globe_view
         };
         if let Projection::Perspective(p) = projection.as_mut() {
-            // Near plane scales smoothly down to ~3 cm at 1.7 m eye height.
-            p.near = (orbit.altitude * 0.02).clamp(1e-8, 0.1) as f32;
+            p.near = near as f32;
             // The map keeps Bevy's default lens, which its framing assumes.
-            let globe_fov = FOV_FAR + (FOV_NEAR - FOV_FAR) * orbit.closeness();
             p.fov = globe_fov + (std::f32::consts::FRAC_PI_4 - globe_fov) * map.t.clamp(0.0, 1.0);
         }
     }
@@ -627,6 +731,58 @@ pub(crate) fn advance_day(mut day: ResMut<DayNight>, time: Res<Time>, mut ambien
 mod tests {
     use super::*;
 
+    /// The view reaches the zenith from orbit and from the ground, and stays
+    /// below horizontal on the flat map.
+    #[test]
+    fn the_view_tilts_above_horizontal_at_any_height() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        for altitude in [HOME_ALTITUDE, 0.03, 1e-4, 1.7 / 6.371e6] {
+            let auto = auto_tilt(altitude);
+            let highest = auto + (max_tilt(0.0) - auto);
+            assert!((highest - PI).abs() < 1e-5, "{altitude}: {highest}");
+            assert!(auto < max_tilt(1.0));
+        }
+        assert!(max_tilt(1.0) < FRAC_PI_2);
+    }
+
+    /// A point on the ground is drawn where it is seen from the camera, at
+    /// the globe view (origin zero) and with the origin at the eye.
+    #[test]
+    fn drawn_points_follow_the_floating_origin() {
+        let p = Vec3::new(0.0, 0.6, 0.8);
+        let mut o = FloatingOrigin::default();
+        assert_eq!(o.to_drawn(p), p);
+        o.origin = bevy::math::DVec3::new(0.0, 0.0, 1.03);
+        assert!((o.to_drawn(p) - Vec3::new(0.0, 0.6, -0.23)).length() < 1e-6);
+    }
+
+    /// Every file that draws gizmos handles the floating origin; rivers and
+    /// the inspect and range rings once didn't, and hung in the sky.
+    #[test]
+    fn gizmo_drawing_handles_the_floating_origin() {
+        fn walk(dir: &std::path::Path, missing: &mut Vec<String>, found: &mut usize) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, missing, found);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    // Spelled in two parts so this file doesn't match itself.
+                    if text.contains(concat!("gizmos", ".")) {
+                        *found += 1;
+                        if !text.contains("to_drawn(") && !text.contains("floating_origin.origin") {
+                            missing.push(path.display().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let (mut missing, mut found) = (Vec::new(), 0);
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut missing, &mut found);
+        assert!(found >= 4, "found only {found} files drawing gizmos");
+        assert!(missing.is_empty(), "gizmos drawn without the floating origin: {missing:?}");
+    }
+
     /// Where the middle of the screen meets the globe for a view (ignoring
     /// relief), as `orbit_camera` places the camera.
     fn centre(v: &View) -> Vec3 {
@@ -650,5 +806,56 @@ mod tests {
             // Within a few percent of the ground the screen spans.
             assert!(off < 0.03 * (altitude as f32).min(1.0) + 1e-3, "altitude {altitude} heading {heading}: {off} rad off");
         }
+    }
+
+    #[test]
+    fn safe_eye_radius_preserves_flat_height_and_clears_steep_slopes() {
+        let radius_m = 6_371_000.0;
+        let (out, north, east) = frame_f64(0.3, 0.4);
+        let finest_vs = 0.3 / radius_m;
+        let fov = FOV_NEAR as f64;
+        let aspect = 16.0 / 9.0;
+
+        // Flat ground: exact nominal 1.7 m standing and 0.4 m crouch height.
+        for alt_m in [EYE_HEIGHT_M, CROUCH_HEIGHT_M] {
+            let alt = alt_m / radius_m;
+            let near = (alt * 0.02).clamp(1e-8, 0.1);
+            let (surf_r, eye_r) = safe_eye_radius(out, north, east, north, alt, near, fov, aspect, finest_vs, |_| 0.005);
+            assert!((surf_r - 1.005).abs() < 1e-12);
+            assert!(((eye_r - surf_r) - alt).abs() * radius_m < 1e-6, "flat alt {alt_m} m shifted");
+        }
+
+        // Steep 15x-exaggerated mountain slope (e.g. slope = 8.0 => ~83 deg):
+        // perpendicular distance from eye to the slope must comfortably clear
+        // the near-clip plane corners even when crouched at 0.4 m.
+        for slope in [2.0, 5.0, 8.0, 12.0] {
+            for alt_m in [EYE_HEIGHT_M, CROUCH_HEIGHT_M] {
+                let alt = alt_m / radius_m;
+                let near = (alt * 0.02).clamp(1e-8, 0.1);
+                let tan_half_y = (fov * 0.5).tan();
+                let near_corner_r = near * (1.0 + tan_half_y * tan_half_y * (1.0 + aspect * aspect)).sqrt();
+                let (surf_r, eye_r) = safe_eye_radius(out, north, east, north, alt, near, fov, aspect, finest_vs, |d| {
+                    0.005 + slope * (d - out).dot(north)
+                });
+                let radial_clear = eye_r - surf_r;
+                let perp_clear = radial_clear / (1.0 + slope * slope).sqrt();
+                assert!(
+                    perp_clear >= near_corner_r * 2.99,
+                    "slope={slope} alt={alt_m}m: perp_clear={:.4}m < 3*near_corner={:.4}m",
+                    perp_clear * radius_m,
+                    near_corner_r * 3.0 * radius_m,
+                );
+            }
+        }
+
+        // Sharp cliff base (flat behind, steep wall ahead): eye lifts cleanly
+        // above the near-plane footprint of the wall.
+        let alt = EYE_HEIGHT_M / radius_m;
+        let near = (alt * 0.02).clamp(1e-8, 0.1);
+        let (surf_r, eye_r) = safe_eye_radius(out, north, east, north, alt, near, fov, aspect, finest_vs, |d| {
+            let fwd = (d - out).dot(north).max(0.0);
+            0.005 + 10.0 * fwd
+        });
+        assert!(eye_r - surf_r > alt * 4.0, "cliff base should lift eye above wall");
     }
 }

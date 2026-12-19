@@ -39,11 +39,26 @@ The order to take work in. The steps' detail and checkpoints are in the
 disagree on order, this list wins.
 
 1. **Housekeeping:** `0.2` becomes `master`; this list. Done 2026-12-18.
-2. **`ground-clip-fix`:** run the checks its worklog lacks, make a play
-   build, owner judges the 3× relief default (was 15×), then merge.
-3. **Close-view shader cuts:** items 1–3 of the
-   [frame-time plan](frame-time-plan.md#candidate-wins-in-order-of-expected-gain).
-   Measure again first: its figures are from before H1 and L1-2.
+2. **`ground-clip-fix`:** done and merged 2026-12-18. The owner accepted the
+   3× relief default (was 15×) and asked for the follow-ups in its
+   [worklog](../worklogs/2026-12-17-ground-clip-fix.md): the view tilts to
+   the zenith, rivers and animals stay out of the sky, the scale panel
+   keeps its size, and panels start rolled up.
+3. **Make the ground view fast** (widened from "close-view shader cuts",
+   owner, 2026-12-18). **First part done, merged 2026-12-19** (worklog
+   [2026-12-18](../worklogs/2026-12-18-ground-view-speed.md)): tiles draw
+   nearest first, the coast band and early stop, interpolated cell code and a
+   narrow steep-face blend are in, the tile-edge cracks are fixed (anchor
+   direction, GPU test), and the 30 ms stalls every 100 ms from a paused
+   world (the flight-down "pops") are gone. 4K opaque ms at eye height /
+   100 m / 38 km: 72 / 52 / 16.5 before, 40 / 24 / 8.7 now (fast profile;
+   target 16.7 per frame). Left: 38 km and orbit meet the target; eye and
+   hover do not (about 40 and 24 ms), even with ground triangles of 12 px
+   instead of 8 (`tile_px` in `app/assets/graphics.toml`, for the owner to
+   review). Next candidates: anisotropic tiles (~-10 to -20 ms), baked mineral patterns (~-9 ms), a per-tile
+   vertex gather (~-8 ms) or hidden-tile culling (~-4 ms); all in the
+   worklog's options list. Also open: partial keyframe upload while the sim
+   runs.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
@@ -191,7 +206,7 @@ fit (owner, 2026-12-11). The rest wait for the review.
   9. *App until layer 1:* the flat map and the globe↔map blend draw
      `refine.rs` over a render-only icosphere (33), lookup texels keep
      three leaves (32), the map keeps the vertex coast.
-  10. *Look:* relief one fixed scale, 15× (71); steep faces read texture
+  10. *Look:* relief one fixed scale, 3× (71; was 15× until 2026-12-18); steep faces read texture
       at the displaced point (63); overhead contrast 1.5 (64); coasts per
       pixel on the tiles (65; at 4K it costs 1.6 ms at the globe and
       6.6–7.3 ms at 38 km and lower: 0c worklog, C5 bench); ground

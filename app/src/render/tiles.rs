@@ -65,12 +65,35 @@ pub(crate) fn max_level_for_radius(radius_m: f32) -> u32 {
     target.clamp(6, MAX_LEVEL)
 }
 
-/// Default target triangle edge in physical pixels at 4K (2160 px height),
-/// scaled by actual runtime viewport height so 1440p and 4K keep the same
-/// angular detail (`LD3`).
-pub(crate) const TARGET_PX_AT_4K: f32 = 8.0;
+/// `app/assets/graphics.toml`: the graphics settings.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GraphicsConfig {
+    format: u32,
+    /// Target tile quad edge in physical pixels at 4K (2160 px height),
+    /// scaled by the runtime viewport height so 1440p and 4K keep the same
+    /// angular detail (`LD3`).
+    pub(crate) tile_px: f32,
+}
 
-/// Reference screen height for [`TARGET_PX_AT_4K`].
+/// The graphics settings, read once.
+pub(crate) fn graphics_config() -> &'static GraphicsConfig {
+    static CONFIG: std::sync::OnceLock<GraphicsConfig> = std::sync::OnceLock::new();
+    CONFIG.get_or_init(|| {
+        let file = sim_core::data_file!("assets", "graphics.toml");
+        let cfg: GraphicsConfig =
+            sim_core::data::load_core_table(&file).unwrap_or_else(|e| panic!("graphics.toml: {e}"));
+        assert!(cfg.format == 1 && cfg.tile_px >= 1.0, "graphics.toml: format 1, tile_px >= 1");
+        cfg
+    })
+}
+
+/// The tile edge target in use: `PLANETSIM_TILE_PX` if set, else the file.
+pub(crate) fn target_px_at_4k_setting() -> f32 {
+    crate::util::config::AppConfig::get().tile_px.unwrap_or(graphics_config().tile_px)
+}
+
+/// Reference screen height for [`GraphicsConfig::tile_px`].
 pub(crate) const REFERENCE_HEIGHT_PX: f32 = 2160.0;
 
 /// Share of a tile level's effective distance range at which morphing begins
@@ -149,6 +172,29 @@ fn cube_to_sphere_delta(face: u32, p0: vec3<f32>, st0: vec2<f32>, inv_l0: f32, d
     let inv_len = 1.0 / s1;
     let inv_minus_1 = -e / (s1 * (1.0 + s1));
     return q_rel * inv_len + p0 * inv_minus_1;
+}}
+// The direction the height inputs are sampled at (see `ANCHOR_LEVEL`):
+// `anchor_p0`/`anchor_st` are the tile's `TileGpu` fields, `duv0` the vertex's
+// offset from the tile centre in face uv and `morph_shift` its morph move.
+fn tile_sample_up(face: u32, anchor_p0: vec4<f32>, anchor_st: vec4<f32>, duv0: vec2<f32>, morph_shift: vec2<f32>) -> vec3<f32> {{
+    let duv = (anchor_st.zw + duv0) + morph_shift;
+    // `cube_to_sphere_delta` with `tan` as a series where the offset from the
+    // anchor is small (every tile of level 6 and finer: |a| < 0.025, the next
+    // term is below 1e-12; no SFU `tan`), and `tan` for the few coarse tiles.
+    let m = cube_face_frame(face);
+    let a = duv * (2.0 * TILE_FRAC_PI_4);
+    let a2 = a * a;
+    var ta = a + a * a2 * (1.0 / 3.0 + a2 * (2.0 / 15.0));
+    if (any(abs(a) > vec2<f32>(0.03))) {{
+        ta = tan(a);
+    }}
+    let ds = ta.x * (1.0 + anchor_st.x * anchor_st.x) / (1.0 - anchor_st.x * ta.x);
+    let dt = ta.y * (1.0 + anchor_st.y * anchor_st.y) / (1.0 - anchor_st.y * ta.y);
+    let q_rel = (m[1] * ds + m[2] * dt) * anchor_p0.w;
+    let e = 2.0 * dot(anchor_p0.xyz, q_rel) + dot(q_rel, q_rel);
+    let s1 = sqrt(max(1.0 + e, 1e-12));
+    let inv_minus_1 = -e / (s1 * (1.0 + s1));
+    return normalize(anchor_p0.xyz + (q_rel / s1 + anchor_p0.xyz * inv_minus_1));
 }}
 fn sphere_to_cube_uv(d: vec3<f32>) -> vec3<f32> {{
     let a = abs(d);
@@ -242,6 +288,12 @@ fn cube_tile_center_f64(face: usize, uc: f64, vc: f64) -> (bevy::math::DVec3, f6
     (q * inv_l0, s0, t0, inv_l0)
 }
 
+/// [`cube_tile_center_f64`] for the dev parity tests.
+#[cfg(test)]
+pub(crate) fn cube_tile_center_f64_pub(face: usize, uc: f64, vc: f64) -> (bevy::math::DVec3, f64, f64, f64) {
+    cube_tile_center_f64(face, uc, vc)
+}
+
 /// Inverse of [`cube_to_sphere`]: unit direction (Bevy axes) to
 /// `(face, u01, v01)` with `u01, v01 ∈ [0, 1]`.
 #[cfg(test)]
@@ -309,7 +361,24 @@ pub(crate) struct TileGpu {
     pub(crate) tile_m_int: IVec4,
     /// `xyz`: sub-metre fractional tile centre `(P0_f64 * radius_m - floor)` in `[0, 1)`; `w`: `radius_m`.
     pub(crate) tile_m_frac: Vec4,
+    /// The tile's anchor (its ancestor at level `ANCHOR_LEVEL`, or itself when
+    /// coarser): `xyz`: anchor centre unit vector `P0_f64 as Vec3`; `w`: its `1 / |Q0|`.
+    pub(crate) anchor_p0: Vec4,
+    /// `xy`: the anchor's `(s0, t0)`; `zw`: tile centre minus anchor centre in
+    /// face `(u, v)` (exact: both are multiples of `2^-(level + 1)`).
+    pub(crate) anchor_st: Vec4,
 }
+
+/// Tiles sample the height inputs at a direction computed from their anchor
+/// (a tile's ancestor at this level), not from their own centre: neighbours
+/// under one anchor evaluate a shared vertex from the same operands, so they
+/// get the same direction to the last bit and the heights meet exactly
+/// (`tile_sample_up`, `dev::parity::tile_edge_heights_agree`). The only
+/// seams left are the few where two anchors meet (every 2^-6 of a face).
+pub(crate) const ANCHOR_LEVEL: u32 = 6;
+
+/// `vec4`s per tile in the storage buffer (`TileGpu`'s fields).
+const TILE_VEC4S: usize = 9;
 
 /// Shared 33×33 tile grid mesh: `POSITION` holds `(gx, gy, 0.0)` for
 /// `gx, gy ∈ 0..=TILE_QUADS`, triangulated with consistent BL→TR diagonals so
@@ -601,7 +670,14 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         let morph_start = morph_end * MORPH_START_RATIO;
         let origin_rel = (pc * ctx.r_ref - ctx.input.floating_origin).as_vec3();
         let split_m = sim_detail::height::SplitPos::from_dir_radius(pc.to_array(), ctx.input.radius_m);
+        let a_lvl = level.min(ANCHOR_LEVEL);
+        let a_size = 1.0 / (1u64 << a_lvl) as f64;
+        let (a_ix, a_iy) = (ix >> (level - a_lvl), iy >> (level - a_lvl));
+        let (a_uc, a_vc) = ((a_ix as f64 + 0.5) * a_size, (a_iy as f64 + 0.5) * a_size);
+        let (a_pc, a_s0, a_t0, a_inv) = cube_tile_center_f64(face, a_uc, a_vc);
         let gpu = TileGpu {
+            anchor_p0: a_pc.as_vec3().extend(a_inv as f32),
+            anchor_st: Vec4::new(a_s0 as f32, a_t0 as f32, (uc - a_uc) as f32, (vc - a_vc) as f32),
             origin_rel: origin_rel.extend(face as f32),
             p0_span: pc.as_vec3().extend(size as f32),
             uv_st: Vec4::new(uc as f32, vc as f32, s0 as f32, t0 as f32),
@@ -670,14 +746,14 @@ pub(crate) struct TileMaterial {
     #[sampler(14)]
     pub(crate) life: Handle<Image>,
     /// Adaptive quadtree index + 2-hop candidate lists (`GpuSpaceData::tree`).
-    #[storage(15, read_only, visibility(vertex, fragment))]
+    #[storage(15, read_only, visibility(vertex))]
     pub(crate) space_tree: Handle<ShaderBuffer>,
     /// Per-tile descriptors indexed by `mesh_functions::get_tag(instance_index)`.
     #[storage(16, read_only, visibility(vertex))]
     pub(crate) tiles: Handle<ShaderBuffer>,
     /// Per-leaf jittered sample positions (Bevy axes) and inverted Wendland
     /// radii (`GpuSpaceData::samples`).
-    #[storage(17, read_only, visibility(vertex, fragment))]
+    #[storage(17, read_only, visibility(vertex))]
     pub(crate) space_samples: Handle<ShaderBuffer>,
 }
 
@@ -773,7 +849,7 @@ pub(crate) fn setup(
     let dummy_ground = images.add(dummy_patch_ground());
     let grid_mesh = meshes.add(shared_grid_mesh());
     let tile_buffer = buffers.add(ShaderBuffer::new(
-        vec![UVec4::ZERO; INITIAL_POOL * 7],
+        vec![UVec4::ZERO; INITIAL_POOL * TILE_VEC4S],
         RenderAssetUsages::RENDER_WORLD,
     ));
     let material = materials.add(TileMaterial {
@@ -809,7 +885,7 @@ pub(crate) fn setup(
         last_active: 0,
         scratch: Vec::with_capacity(INITIAL_POOL),
         last_gpu: Vec::with_capacity(INITIAL_POOL),
-        target_px_at_4k: TARGET_PX_AT_4K,
+        target_px_at_4k: target_px_at_4k_setting(),
         ctx_cache: sim_detail::ctx::TileCtxCache::new(
             sim_detail::ctx::DEFAULT_CACHE_CAPACITY,
             sim_detail::ctx::CTX_BUDGET_MS,
@@ -965,6 +1041,11 @@ pub(crate) fn update_tiles(
     };
     let mut scratch = std::mem::take(&mut state.scratch);
     select_tiles(&input, &mut scratch);
+    // Nearest first: tiles draw in this order (one instanced draw, instance =
+    // pool slot), so early-Z rejects the ground hidden behind nearer ground
+    // instead of shading it (docs/frame-time-plan.md, overdraw).
+    let cam_rel = (origin.cam_pos - origin.origin).as_vec3();
+    scratch.sort_by_cached_key(|t| (t.gpu.origin_rel.truncate() - cam_rel).length_squared().to_bits());
     let elapsed = t0.elapsed();
     let count = scratch.len() as u32;
     crate::dev::bench::record_tiles(count, elapsed);
@@ -982,7 +1063,7 @@ pub(crate) fn update_tiles(
         if state.last_gpu.is_empty() {
             state.last_gpu.push(TileGpu::default());
         }
-        let mut packed: Vec<UVec4> = Vec::with_capacity(state.last_gpu.len() * 7);
+        let mut packed: Vec<UVec4> = Vec::with_capacity(state.last_gpu.len() * TILE_VEC4S);
         let f4 = |v: Vec4| UVec4::new(v.x.to_bits(), v.y.to_bits(), v.z.to_bits(), v.w.to_bits());
         for t in &state.last_gpu {
             packed.push(f4(t.origin_rel));
@@ -992,6 +1073,8 @@ pub(crate) fn update_tiles(
             packed.push(f4(t.grid_info));
             packed.push(UVec4::new(t.tile_m_int.x as u32, t.tile_m_int.y as u32, t.tile_m_int.z as u32, t.tile_m_int.w as u32));
             packed.push(f4(t.tile_m_frac));
+            packed.push(f4(t.anchor_p0));
+            packed.push(f4(t.anchor_st));
         }
         let _ = buffers.insert(&state.tile_buffer, ShaderBuffer::new(packed, RenderAssetUsages::RENDER_WORLD));
     }
@@ -1082,7 +1165,7 @@ mod tests {
             frustum: FrustumPlanes::from_clip_from_world(clip_from_world),
             fov_y,
             viewport_height_px: viewport_h,
-            target_px_at_4k: TARGET_PX_AT_4K,
+            target_px_at_4k: graphics_config().tile_px,
             max_relief_radii,
             radius_m: 6.371e6,
             max_level: max_level_for_radius(6.371e6),
@@ -1399,7 +1482,7 @@ mod tests {
             frustum: FrustumPlanes::from_clip_from_world(proj.get_clip_from_view() * cam_tf.to_matrix().inverse()),
             fov_y: 0.70,
             viewport_height_px: 2160.0,
-            target_px_at_4k: TARGET_PX_AT_4K,
+            target_px_at_4k: graphics_config().tile_px,
             max_relief_radii: 0.02,
             radius_m: 6.371e6,
             max_level: MAX_LEVEL,
@@ -1482,14 +1565,15 @@ mod tests {
         // Verify limb refinement at globe view: silhouette tiles refine finer than nadir.
         let globe_in = test_camera_input(2.9, 0.0, 0.70, 2160.0, 16.0 / 9.0);
         select_tiles(&globe_in, &mut out);
+        // (The tile whose centre is nearest the nadir: a fixed cap around it
+        // holds no tile centre when tiles are large.)
         let nadir_lvl = out
             .iter()
-            .filter(|t| {
-                let pc = bevy::math::DVec3::from_array(cube_to_sphere_f64(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size));
-                pc.dot(bevy::math::DVec3::Z) > 0.95
+            .max_by(|a, b| {
+                let up = |t: &SelectedTile| bevy::math::DVec3::from_array(cube_to_sphere_f64(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size)).z;
+                up(a).total_cmp(&up(b))
             })
             .map(|t| t.level)
-            .min()
             .unwrap();
         let limb_lvl = out
             .iter()
@@ -1565,7 +1649,7 @@ mod tests {
             last_active: 0,
             scratch: Vec::new(),
             last_gpu: Vec::new(),
-            target_px_at_4k: TARGET_PX_AT_4K,
+            target_px_at_4k: graphics_config().tile_px,
             ctx_cache: sim_detail::ctx::TileCtxCache::new(32, sim_detail::ctx::CTX_BUDGET_MS),
             ctx_snap: None,
         });

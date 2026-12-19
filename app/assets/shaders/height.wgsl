@@ -85,9 +85,13 @@ fn eval_height_split(
         return vec4<f32>(0.0);
     }
     let leaf_m = max(leaf_spacing_m, 100.0);
-    let rough_ratio = clamp(roughness_m / leaf_m, 0.0, HEIGHT_ROUGH_RATIO_MAX);
     let soft = HEIGHT_RIDGE_SOFT + HEIGHT_RIDGE_SOFT_AGE * sqrt(max(age, 0.0));
     let hurst = mix(HEIGHT_HURST + 0.06, HEIGHT_HURST - 0.06, clamp(rock, 0.0, 1.0));
+    let rough_ref_m = clamp(
+        roughness_m * pow(HEIGHT_REF_WAVELENGTH_M / leaf_m, hurst),
+        0.0,
+        HEIGHT_ROUGH_RATIO_MAX * HEIGHT_REF_WAVELENGTH_M,
+    );
     var sum_m = 0.0;
     var grad_m = vec3<f32>(0.0);
     var acc_slope2 = 0.0;
@@ -148,7 +152,7 @@ fn eval_height_split(
             let diffuse = max(exp(-age * 0.015 * sqrt(diff_x)), 0.35);
             let damp = 1.0 / (1.0 + erode * HEIGHT_ERODE_WEIGHT * acc_slope2);
             let spec = pow(lambda / HEIGHT_REF_WAVELENGTH_M, hurst);
-            let amp_m = HEIGHT_AMP_GAIN * rough_ratio * HEIGHT_REF_WAVELENGTH_M * spec;
+            let amp_m = HEIGHT_AMP_GAIN * rough_ref_m * spec;
             let w = amp_m * w_fine * w_coarse * diffuse * damp;
 
             sum_m += w * v;

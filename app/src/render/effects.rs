@@ -15,7 +15,7 @@ use crate::render::globe::Globe;
 /// result registered under a fixed handle. (Built in: edit, then rebuild.)
 pub const GLOBE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("5b0c4f4e-6c3e-4a8e-9a57-2f1e0d6c9b11");
 /// The same fragment shader for CDLOD tiles, which also decide the coast
-/// per pixel from the cell lookup (`coast_tiles.wgsl`).
+/// per pixel from the cell lookup (`globe.wgsl`).
 pub const GLOBE_TILE_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("8a1f3c52-7d4e-4b19-a6c0-3e5f2d9b8c71");
 /// The globe's vertex shader (WESL, so it can import Bevy's mesh and view
 /// functions).
@@ -32,10 +32,10 @@ pub(crate) const BRDF_WGSL: &str = include_str!("../../assets/shaders/brdf.wgsl"
 const COAST_WGSL: &str = include_str!("../../assets/shaders/coast.wgsl");
 /// The band 3->0 limit surface, shared by the vertex shader and parity tests.
 pub(crate) const HEIGHT_WGSL: &str = include_str!("../../assets/shaders/height.wgsl");
-/// The per-pixel coast's cell lookup (tiles' fragment shader only).
-const COAST_TILES_WGSL: &str = include_str!("../../assets/shaders/coast_tiles.wgsl");
+/// The tiles' per-pixel coast switch.
+const COAST_TILES_WGSL: &str = "const PIXEL_COAST: bool = true;\n";
 /// What the legacy globe's fragment shader has instead (no cell lookup).
-const COAST_LEGACY_WGSL: &str = "const PIXEL_COAST: bool = false;\nfn pixel_cells(up: vec3<f32>) -> vec2<f32> {\n    return vec2<f32>(0.5, 0.0);\n}\n";
+const COAST_LEGACY_WGSL: &str = "const PIXEL_COAST: bool = false;\n";
 
 /// globe.wgsl with the shared sources it uses prepended, as registered.
 /// `ablate` sets the bench's shader switches (`bench::Ablate`; all off
@@ -317,6 +317,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             grid_info: Vec4::splat(5.5),
             tile_m_int: bevy::math::IVec4::splat(7),
             tile_m_frac: Vec4::splat(6.5),
+            anchor_p0: Vec4::splat(8.5),
+            anchor_st: Vec4::splat(9.5),
         };
         let mut buf = StorageBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode TileGpu");
@@ -330,6 +332,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("grid_info", 5.5f32.to_le_bytes()),
             ("tile_m_int", 7i32.to_le_bytes()),
             ("tile_m_frac", 6.5f32.to_le_bytes()),
+            ("anchor_p0", 8.5f32.to_le_bytes()),
+            ("anchor_st", 9.5f32.to_le_bytes()),
         ];
         assert_eq!(members.len(), expected.len());
         for (m, &(name, tag)) in members.iter().zip(expected) {
@@ -744,7 +748,7 @@ pub struct GlobeUniform {
 
 pub use crate::render::shader_defs::IMPACT_SLOTS;
 
-/// Whether CDLOD tiles decide land and sea per pixel (`coast_tiles.wgsl`);
+/// Whether CDLOD tiles decide land and sea per pixel (`globe.wgsl`);
 /// off draws the vertex coast, for comparison (`PLANETSIM_DEMO=coastab`).
 #[derive(Resource, Clone, Copy, Debug)]
 pub(crate) struct PixelCoast(pub(crate) bool);

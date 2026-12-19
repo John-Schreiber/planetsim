@@ -735,3 +735,150 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
 }
 
 
+
+/// Hairline cracks along tile edges (`docs/frame-time-plan.md`, worklog
+/// 2026-12-18): two tiles sharing an edge must sample the height inputs at the
+/// same direction there. Runs the vertex shader's `tile_sample_up` and the
+/// coarse relief `disp_recipe` on the GPU for shared-edge vertices of
+/// neighbouring tiles: the same level, 2:1 across levels (the finer side
+/// fully morphed), and mid-morph on both sides, at levels 17 and 20. The
+/// direction must be bit-identical and so must the height. The old
+/// tile-centre formula (`normalize(p0 + delta)`) is printed for comparison.
+#[test]
+fn tile_edge_heights_agree() {
+    use bevy::math::DVec3;
+    let instance = wgpu::Instance::default();
+    let Some(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok() else {
+        eprintln!("tile_edge_heights_agree: skipped (no GPU adapter)");
+        return;
+    };
+    let (device, queue) = bevy::tasks::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let noise_src = include_str!("../../assets/shaders/noise.wgsl").replace("\r\n", "\n");
+    let wgsl = format!(
+        "{}\n{}\n{}\n\
+struct Case {{ anchor_p0: vec4<f32>, anchor_st: vec4<f32>, duv: vec4<f32>, old_p0: vec4<f32>, old_st: vec4<f32> }};
+@group(0) @binding(0) var<storage, read> cases: array<Case>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec4<f32>>;
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let c = cases[id.x];
+    let face = u32(c.old_st.z + 0.5);
+    let up_new = tile_sample_up(face, c.anchor_p0, c.anchor_st, c.duv.xy, c.duv.zw);
+    let old_d = cube_to_sphere_delta(face, c.old_p0.xyz, c.old_st.xy, c.old_p0.w, c.duv.xy + c.duv.zw);
+    let up_old = normalize(c.old_p0.xyz + old_d);
+    let ds = disp_recipe(up_new, DISP_BASE, 5e-8, 0.3, 0.4, 0.2, 0.5, 0.0);
+    let dold = disp_recipe(up_old, DISP_BASE, 5e-8, 0.3, 0.4, 0.2, 0.5, 0.0);
+    out[id.x * 2u] = vec4<f32>(up_new, ds.h);
+    out[id.x * 2u + 1u] = vec4<f32>(up_old, dold.h);
+}}",
+        sim_detail::wgsl_consts(),
+        noise_src,
+        crate::render::tiles::wgsl_consts(),
+    );
+    let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("parse error\n{}", e.emit_to_string(&wgsl)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("validation error\n{}", e.emit_to_string(&wgsl)));
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("tile_edge"), source: wgpu::ShaderSource::Wgsl(wgsl.into()) });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &shader,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+
+    // One vertex of tile (face, level, ix, iy) at grid (gx, gy) and morph.
+    let face = 2usize;
+    let center = |lvl: u32, ix: u32, iy: u32| {
+        let sz = 1.0 / (1u64 << lvl) as f64;
+        let (uc, vc) = ((ix as f64 + 0.5) * sz, (iy as f64 + 0.5) * sz);
+        let (pc, s0, t0, inv) = crate::render::tiles::cube_tile_center_f64_pub(face, uc, vc);
+        (sz, uc, vc, pc, s0, t0, inv)
+    };
+    let vertex = |lvl: u32, ix: u32, iy: u32, gx: u32, gy: u32, morph: f32| -> [f32; 20] {
+        let (sz, uc, vc, pc, s0, t0, inv) = center(lvl, ix, iy);
+        let a_lvl = lvl.min(crate::render::tiles::ANCHOR_LEVEL);
+        let (a_ix, a_iy) = (ix >> (lvl - a_lvl), iy >> (lvl - a_lvl));
+        let (_, a_uc, a_vc, a_pc, a_s0, a_t0, a_inv) = center(a_lvl, a_ix, a_iy);
+        let step = (sz / crate::render::tiles::TILE_QUADS as f64) as f32;
+        let q = crate::render::tiles::TILE_QUADS as f32;
+        let duv0 = [(gx as f32 - q * 0.5) * step, (gy as f32 - q * 0.5) * step];
+        let dx = -((gx & 1) as f32);
+        let dy = -((gy & 1) as f32);
+        let ms = [dx * (morph * step), dy * (morph * step)];
+        let p = |v: DVec3| v.as_vec3();
+        [
+            p(a_pc).x, p(a_pc).y, p(a_pc).z, a_inv as f32,
+            a_s0 as f32, a_t0 as f32, (uc - a_uc) as f32, (vc - a_vc) as f32,
+            duv0[0], duv0[1], ms[0], ms[1],
+            p(pc).x, p(pc).y, p(pc).z, inv as f32,
+            s0 as f32, t0 as f32, face as f32, 0.0,
+        ]
+    };
+
+    // (label, vertex of one tile, the same vertex from its neighbour)
+    let mut pairs: Vec<(String, [f32; 20], [f32; 20])> = Vec::new();
+    for lvl in [17u32, 20] {
+        // Level 17 x 22000 and level 20 x 89598 stay inside one anchor (level 6).
+        let (ix, iy) = if lvl == 17 { (11199, 4210) } else { (89598, 33680) };
+        for gy in [0u32, 1, 7, 16, 21, 32] {
+            for morph in [0.0f32, 0.37] {
+                pairs.push((format!("L{lvl} same level, gy {gy}, morph {morph}"), vertex(lvl, ix, iy, 32, gy, morph), vertex(lvl, ix + 1, iy, 0, gy, morph)));
+            }
+        }
+        // 2:1: a fine tile's left edge against the coarse tile to its left.
+        // The fine side is fully morphed there (odd vertices sit on the
+        // coarse tile's vertices); the coarse side does not move.
+        let (cix, ciy) = (ix >> 1, iy >> 1);
+        for gy in 0..=32u32 {
+            let fine = vertex(lvl, 2 * (cix + 1), 2 * ciy, 0, gy, 1.0);
+            let coarse = vertex(lvl - 1, cix, ciy, 32, gy / 2, 0.0);
+            pairs.push((format!("L{lvl} 2:1 gy {gy}"), fine, coarse));
+        }
+    }
+    let n = pairs.len() * 2;
+    let bytes: Vec<u8> = pairs.iter().flat_map(|(_, a, b)| a.iter().chain(b.iter()).flat_map(|f| f.to_le_bytes())).collect();
+    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &bytes, usage: wgpu::BufferUsages::STORAGE });
+    let out_size = (n * 2 * 16) as u64;
+    let output = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: out_size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: out_size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: input.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: output.as_entire_binding() },
+        ],
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(n as u32, 1, 1);
+    }
+    enc.copy_buffer_to_buffer(&output, 0, &readback, 0, out_size);
+    queue.submit([enc.finish()]);
+    readback.map_async(wgpu::MapMode::Read, .., |r| r.expect("map"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let mapped = readback.get_mapped_range(..).expect("mapped");
+    let r: Vec<[f32; 4]> = mapped.chunks_exact(16).map(|c| std::array::from_fn(|k| f32::from_le_bytes(c[4 * k..4 * k + 4].try_into().unwrap()))).collect();
+    let (mut worst_old_up_m, mut worst_old_h_m, mut bad) = (0.0f64, 0.0f64, Vec::new());
+    for (i, (label, _, _)) in pairs.iter().enumerate() {
+        let (a, b) = (&r[(2 * i) * 2..(2 * i) * 2 + 2], &r[(2 * i + 1) * 2..(2 * i + 1) * 2 + 2]);
+        let (new_a, new_b, old_a, old_b) = (a[0], b[0], a[1], b[1]);
+        if new_a.map(f32::to_bits) != new_b.map(f32::to_bits) {
+            bad.push(format!("{label}: new sample directions differ: {new_a:?} vs {new_b:?}"));
+        }
+        let d_up = bevy::math::Vec3::new(old_a[0] - old_b[0], old_a[1] - old_b[1], old_a[2] - old_b[2]).length() as f64 * 6.371e6;
+        worst_old_up_m = worst_old_up_m.max(d_up);
+        worst_old_h_m = worst_old_h_m.max(((old_a[3] - old_b[3]) as f64).abs());
+    }
+    eprintln!(
+        "tile edge: old formula worst direction gap {worst_old_up_m:.3} m, worst coarse-relief `disp_recipe` gap {worst_old_h_m:.2e} (dimensionless, times the cell roughness x DISP_SCALE x relief for metres) over {} vertex pairs",
+        pairs.len()
+    );
+    assert!(bad.is_empty(), "{} shared-edge vertices differ:\n{}", bad.len(), bad.iter().take(10).cloned().collect::<Vec<_>>().join("\n"));
+}

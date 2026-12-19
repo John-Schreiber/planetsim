@@ -56,6 +56,13 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_NO_FORECAST`: never run the forecast ensemble (frame-rate
     /// and step-cost measurements, slow machines).
     pub(crate) no_forecast: bool,
+    /// `PLANETSIM_TILE_PX`: ground tile edge target in pixels at 4K (default
+    /// `assets/graphics.toml`); for pricing larger tiles.
+    pub(crate) tile_px: Option<f32>,
+    /// `PLANETSIM_SCREEN`: which screen the window opens on (`primary`, `other`,
+    /// or a number); default `other` for demos, benches and named runs, else
+    /// `primary`; see `util::placement`.
+    pub(crate) screen: crate::util::placement::Screen,
 }
 
 static CONFIG: OnceLock<AppConfig> = OnceLock::new();
@@ -89,6 +96,7 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
                 .collect()
         });
+        let demo_or_run = get("PLANETSIM_DEMO").is_some() || get("PLANETSIM_BENCH").is_some() || run_label.is_some();
         let credits = get("PLANETSIM_CREDITS").and_then(|v| v.parse::<f64>().ok());
         let patch_km = get("PLANETSIM_PATCH_KM").and_then(|v| v.trim().parse::<f64>().ok()).filter(|&v| v > 0.0);
         let companion_port = get("PLANETSIM_COMPANION").and_then(|v| parse_companion_port(&v));
@@ -114,7 +122,18 @@ impl AppConfig {
             no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),
             mute: is_truthy(get("PLANETSIM_MUTE").as_deref()),
             no_forecast: is_truthy(get("PLANETSIM_NO_FORECAST").as_deref()),
+            screen: get("PLANETSIM_SCREEN").and_then(|v| crate::util::placement::Screen::parse(&v)).unwrap_or(
+                // Automated runs open away from the owner's screen.
+                if demo_or_run { crate::util::placement::Screen::Other } else { crate::util::placement::Screen::Primary },
+            ),
+            tile_px: get("PLANETSIM_TILE_PX").and_then(|v| v.trim().parse::<f32>().ok()).filter(|&v| v >= 1.0),
         }
+    }
+
+    /// A demo, a bench or a run with a name (a session's test window), as
+    /// against the owner's own start.
+    pub(crate) fn automated(&self) -> bool {
+        self.demo.is_some() || self.bench.is_some() || self.run_label.is_some()
     }
 
     pub(crate) fn is_demo(&self) -> bool {
@@ -182,6 +201,7 @@ mod tests {
             "PLANETSIM_COMPANION" => Some("8080".into()),
             "PLANETSIM_NO_AUDIO" => Some("1".into()),
             "PLANETSIM_MUTE" => Some("1".into()),
+            "PLANETSIM_SCREEN" => Some("other".into()),
             _ => None,
         });
         assert_eq!(cfg.run_label.as_deref(), Some("smoke"));
@@ -204,6 +224,12 @@ mod tests {
         assert_eq!(cfg.companion_port, Some(8080));
         assert!(cfg.no_audio);
         assert!(cfg.mute);
+        assert_eq!(cfg.screen, crate::util::placement::Screen::Other);
+        let owner = AppConfig::from_lookup(|_| None);
+        assert_eq!(owner.screen, crate::util::placement::Screen::Primary);
+        assert!(!owner.automated());
+        let named = AppConfig::from_lookup(|k| (k == "PLANETSIM_RUN").then(|| "x".to_string()));
+        assert_eq!(named.screen, crate::util::placement::Screen::Other);
     }
 
     #[test]

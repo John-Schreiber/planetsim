@@ -17,3 +17,7 @@ status_line = true
 #                  sign, which a click opens into the full fans; true
 #                  starts with the fans.
 forecast_fans = false
+# rolled_at_start  windows that start rolled up to their title, so the planet
+#                  has the screen (owner, 2026-12-18). A click on a title, or
+#                  its +, opens it. Keys as in `Win::new`; [] opens them all.
+rolled_at_start = ["tool", "legend", "planet", "forecast", "altimeter", "life"]

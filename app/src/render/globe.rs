@@ -44,10 +44,13 @@ pub(crate) struct Globe {
     pub(crate) topology: crate::render::topology::Topology,
     /// Generation of `topology` (CPU readers: picking, flow, fauna, rivers).
     pub(crate) space_gen: u64,
-    /// Generation and `Space` currently uploaded to the GPU (`space_tree` /
-    /// `space_samples` / `cells`).
+    /// Generation, `Space`, and `Topology` currently uploaded to the GPU
+    /// (`space_tree` / `space_samples` / `cells`), kept in sync with
+    /// `shown_cells` so `surface_height_m_at_f64` matches the vertex shader
+    /// even while `smooth.rs` lags behind `apply_frame` across tree refinement.
     pub(crate) gpu_space_gen: u64,
     pub(crate) gpu_space: Arc<sim_space::Space>,
+    pub(crate) gpu_topology: Arc<crate::render::topology::Topology>,
     /// Generation that `mesh` (`LegacyGlobeMesh`) was last built for.
     pub(crate) legacy_space_gen: u64,
     /// The finer render mesh over `topology` (flat map / blend / legacy mode).
@@ -87,8 +90,19 @@ impl Globe {
     /// Double-precision variant of [`Self::surface_height_m_at`], preserving
     /// sub-millimetre split-domain precision at eye height (L1-2c/2d).
     pub(crate) fn surface_height_m_at_f64(&self, bevy_dir: bevy::math::DVec3, v_spacing: f32) -> f32 {
-        let n = self.topology.len();
-        if self.elevation.len() != n {
+        let n_blend = self.blend.n_cells as usize;
+        let cw = crate::sim_bridge::prep::CELL_WORDS;
+        let use_shown = n_blend > 0
+            && n_blend == self.gpu_topology.len()
+            && !self.shown_cells.is_empty()
+            && self.blend.slots.iter().all(|&s| ((s as usize + 1) * n_blend * cw) <= self.shown_cells.len());
+        let topo: &crate::render::topology::Topology = if use_shown {
+            &self.gpu_topology
+        } else {
+            &self.topology
+        };
+        let n = topo.len();
+        if !use_shown && self.elevation.len() != n {
             return 0.0;
         }
         let up64 = bevy_dir.normalize_or(bevy::math::DVec3::Y);
@@ -96,9 +110,10 @@ impl Globe {
         let sim_d = crate::util::math::to_sim(up);
         // Exact 2-hop Wendland C2 gather matching `globe_vertex.wesl::accum_space`.
         // When `shown_cells` is populated (live rendering), read the exact
-        // keyframe-blended `cell_data` that the GPU vertex shader reads so
-        // `smooth.rs` playback lag and unorm8 quantization match bit-for-bit.
-        let weights = self.topology.accum_weights(sim_d);
+        // keyframe-blended `cell_data` and `gpu_topology` that the GPU vertex
+        // shader reads so `smooth.rs` playback lag, tree-refinement handoff,
+        // and unorm8 quantization match bit-for-bit.
+        let weights = topo.accum_weights(sim_d);
         let q8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0;
         let unpack4x8 = |w: u32| -> [f32; 4] {
             [
@@ -108,11 +123,6 @@ impl Globe {
                 ((w >> 24) & 0xff) as f32 / 255.0,
             ]
         };
-        let n_blend = self.blend.n_cells as usize;
-        let cw = crate::sim_bridge::prep::CELL_WORDS;
-        let use_shown = n_blend == n
-            && !self.shown_cells.is_empty()
-            && self.blend.slots.iter().all(|&s| ((s as usize + 1) * n_blend * cw) <= self.shown_cells.len());
         let mut floored = 0.0f64;
         let mut code = 0.0f64;
         let mut amp = 0.0f64;
@@ -161,7 +171,7 @@ impl Globe {
                     }
                 }
             }
-            leaf_spacing_rad += w64 * self.topology.space.area(c).sqrt();
+            leaf_spacing_rad += w64 * topo.space.area(c).sqrt();
         }
         rough = rough.max(0.0);
         amp = amp.max(0.0);
@@ -349,6 +359,7 @@ pub(crate) fn reshape_globe(
             let _ = buffers.insert(&ts.space_samples, ShaderBuffer::new(gs.samples, RenderAssetUsages::RENDER_WORLD));
         }
         globe.gpu_space = gs.space;
+        globe.gpu_topology = gs.topology;
         globe.gpu_space_gen = gs.space_gen;
     }
     if let Some(cells) = up.cells {
@@ -461,12 +472,14 @@ pub(crate) fn setup(
         ));
     }
     let gpu_space = topology.space.clone();
+    let gpu_topology = Arc::new(topology.clone());
     commands.insert_resource(Globe {
         mesh: handle,
         topology,
         space_gen: 0,
         gpu_space_gen: 0,
         gpu_space,
+        gpu_topology,
         legacy_space_gen: 0,
         radius_m: 6.371e6,
         elevation: Vec::new(),
@@ -480,7 +493,7 @@ pub(crate) fn setup(
         bedding_dip_deg: Vec::new(),
         exposure_age_yr: Vec::new(),
         terrain_colors: Vec::new(),
-        shown_exaggeration: 0.0,
+        shown_exaggeration: crate::input::camera::relief_config().default,
         refined,
         cells,
         shown_cells: Vec::new(),
@@ -528,6 +541,7 @@ mod tests {
         let recipe = vec![[0.6, 0.4, 0.2, 0.5]; n];
         let refined = Arc::new(refine::refine(&topology, 1000));
         let gpu_space = topology.space.clone();
+        let gpu_topology = Arc::new(topology.clone());
         let globe = Globe {
             mesh: Handle::default(),
             radius_m: 6.371e6,
@@ -547,6 +561,7 @@ mod tests {
             space_gen: 0,
             gpu_space_gen: 0,
             gpu_space,
+            gpu_topology,
             legacy_space_gen: 0,
             refined,
             cells: Handle::default(),
