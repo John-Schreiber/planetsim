@@ -77,6 +77,13 @@ pub(crate) struct GraphicsConfig {
     /// The ground cache (`ground_cache.rs`, docs/ground-cache-plan.md): the
     /// ground's colour and normal painted once per tile into pages and
     /// looked up per pixel. Off by default (prototype).
+    /// Edge smoothing of the main camera: "msaa4" (default), "msaa2", "smaa",
+    /// "fxaa" or "off" (`antialiasing.rs`).
+    #[serde(default)]
+    pub(crate) antialiasing: crate::render::antialiasing::Antialiasing,
+    /// SMAA's quality: "low", "medium", "high" (default) or "ultra".
+    #[serde(default)]
+    pub(crate) smaa_quality: crate::render::antialiasing::SmaaQuality,
     #[serde(default)]
     #[allow(dead_code)] // prototype paused (worklog 2026-12-19)
     pub(crate) ground_cache: bool,

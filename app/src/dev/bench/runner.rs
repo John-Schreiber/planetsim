@@ -620,8 +620,9 @@ fn write_line(
     let gpu = adapter.map_or_else(String::new, |a| format!("{} ({:?})", a.name, a.backend).replace('"', "'"));
     // `other` stays everything but the near field and the patch meshes, as
     // before `globe` was split out; `rest` is other minus the globe.
+    let aa = crate::render::antialiasing::AntialiasingSetting::from_config().label();
     let line = format!(
-        "{{\"bench\":\"{}\",\"run\":\"{}\",\"view\":\"{}\",\"ablate\":\"{:?}\",\"window\":\"{size}\",\"adapter\":\"{gpu}\",\"profile\":\"{}\",\"frames\":{},\"sim_myr\":[{:.4},{:.4}],\
+        "{{\"bench\":\"{}\",\"run\":\"{}\",\"view\":\"{}\",\"ablate\":\"{:?}\",\"aa\":\"{aa}\",\"window\":\"{size}\",\"adapter\":\"{gpu}\",\"profile\":\"{}\",\"frames\":{},\"sim_myr\":[{:.4},{:.4}],\
          \"frame_ms_mean\":{mean:.3},\"frame_ms_p50\":{:.3},\"frame_ms_p99\":{:.3},\"patch\":{},\
          \"tris\":{{\"near\":{},\"overlay\":{},\"patch_mesh\":{},\"other\":{},\"globe\":{},\"rest\":{},\"total\":{}}},{extra},\"passes_ms\":{{{}}}}}",
         crate::util::config::AppConfig::get().bench_label().replace('"', "'"),

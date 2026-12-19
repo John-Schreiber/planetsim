@@ -437,5 +437,5 @@ Other cautions:
 ## 12. Decisions for the owner
 
 1. MSAA off with a post-process edge filter: acceptable if edges look alike side by side?
-2. Beds and joints on walls in drawn metres (with 3x relief), or true metres?
+2. **Decided for now (owner, 2026-12-19):** thin beds and joints on walls are sized in drawn metres; thick formations stretch with the relief. Provisional: the relief scale will be tuned as terrain improves, so wall texture coordinates and dip read the live relief setting (`g.relief.x`), never a literal 3.
 3. `patterns.toml` becomes the live source of texture sizes, so the sizes in §5.2 are yours to tune.

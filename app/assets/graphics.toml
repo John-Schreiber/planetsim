@@ -9,6 +9,10 @@
 #             close to the ground (docs/frame-time-plan.md, "Ground view,
 #             2026-12-18"). `PLANETSIM_TILE_PX` overrides it for one run.
 
+#   antialiasing  edge smoothing of the main camera: "msaa4" (default), "msaa2",
+#             "smaa", "fxaa" or "off". `PLANETSIM_AA` overrides it for one run.
+#   smaa_quality  with "smaa": "low", "medium", "high" (default) or "ultra"
+#             (`PLANETSIM_SMAA_QUALITY`).
 #   ground_cache  the ground cache (docs/ground-cache-plan.md): the ground's
 #             colour and normal painted once per tile into pages, looked up
 #             per pixel. Off by default while it is a prototype.
@@ -19,6 +23,8 @@
 
 format = 1
 tile_px = 12.0
+antialiasing = "msaa4"
+smaa_quality = "high"
 ground_cache = false
 ground_cache_page = 256
 ground_cache_atlas = 16384

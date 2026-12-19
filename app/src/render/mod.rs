@@ -2,6 +2,7 @@
 //! sky LUT, moon, atmospheric/ocean flow, fauna, rivers, coastal noise, and
 //! focus patch overlay.
 
+pub(crate) mod antialiasing;
 pub(crate) mod effects;
 pub(crate) mod fauna;
 pub(crate) mod flow;
@@ -37,6 +38,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<flow::FlowField>()
             .init_resource::<skylut::SkyTableState>()
             .init_resource::<aurora::AuroraDebug>()
+            .insert_resource(antialiasing::AntialiasingSetting::from_config())
             .add_plugins((
                 MaterialPlugin::<effects::AtmosphereMaterial>::default(),
                 MaterialPlugin::<aurora::AuroraMaterial>::default(),
@@ -62,6 +64,7 @@ impl Plugin for RenderPlugin {
                     flow::spawn_streaks,
                 ),
             )
+            .add_systems(Update, antialiasing::apply_antialiasing)
             .add_systems(
                 Update,
                 globe::reshape_globe
