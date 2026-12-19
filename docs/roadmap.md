@@ -74,6 +74,23 @@ disagree on order, this list wins.
     boulder placement and pulls forward the parts of L1-6 it needs
     ([life roles](life-roles-spec.md)); animals stay with L1-6.
 
+11. **Modular design, library use and interfaces** (owner, 2026-12-18),
+    once the steps above have settled what the parts need from each other:
+    - **Modules:** one clear job per crate and module. Start with the
+      largest: `crates/sim` (about 40,000 lines) and `app` (about
+      26,000), and the later crate splits the
+      [replan](replan-human-scale.md) leaves to the end of a layer.
+    - **Libraries:** list what we wrote ourselves that a maintained
+      library does as well. Swap only where it keeps results the same on
+      every machine (the sim's own maths is there for that), costs no
+      speed, and has a suitable licence. Look for unused dependencies too.
+    - **Interfaces:** small, documented public surfaces between crates,
+      with everything else private, and dependencies that run one way. The
+      viewer should read the sim through a few defined types.
+    - **How:** review first, as a short ranked list for the owner, then
+      one small change at a time. Behaviour stays the same: world hashes
+      and tests before and after, and frame, tick and build times no worse.
+
 Steps 8 and 10 are there to make the close views richer with "plants" and
 erratics, without rushing (owner, 2026-12-18). F and the rest of L1-5 to
 L1-8 come after, in an order still to be set. Beside it:
