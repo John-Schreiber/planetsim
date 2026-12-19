@@ -144,6 +144,21 @@ disagree on order, this list wins.
    (life or ice cadence 2, `ice_iterations` 4) measured and not taken; open
    decisions in the worklog.
 6. **G2** (glacial erosion and record), then **W** (wetlands).
+   - **With W: barrier beaches and spits** (owner, 2026-12-19; New England
+     is the target: Cape Cod, Plum Island). The sim already scores each
+     shore for barrier islands from sand, waves, gentle slope, a wide shelf
+     and small tides (`coast.rs`, `data/coasts.toml`), but the score only
+     tints the shore. Use it to shape the ground:
+     - long, thin strips of sand, a few hundred metres to a few kilometres
+       wide, close to shore and broken by tidal inlets. Real ground, so you
+       can zoom down and stand on one; it must not move with zoom;
+     - spits growing from headlands the way the waves push the sand (the
+       sim has onshore wind, but no transport along the shore yet);
+     - a shallow lagoon or salt marsh behind, shared with W;
+     - later: they move inland as the sea rises, and are left as beach
+       ridges when it falls.
+     Needs the lakes' shores first, and land this narrow is far below a
+     cell, so it is drawn detail shaped by the cell's score.
 7. **Planet age and a brightening Sun**, before any tuning (owner,
    2026-12-18): the Sun is a fixed 1361 W/m² today, so a young world gets
    modern sunlight. The other missing pieces of early-Earth phases 0–1
