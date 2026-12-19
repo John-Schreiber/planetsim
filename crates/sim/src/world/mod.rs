@@ -535,6 +535,8 @@ pub struct World {
     #[serde(skip)]
     pub(crate) regolith_scratch: RegolithScratch,
     #[serde(skip)]
+    pub(crate) tec_scratch: crate::columns::TecScratch,
+    #[serde(skip)]
     pub timings: Timings,
     /// Distances to the sea for the seasons, repaired where the coast
     /// moves (not saved: a function of the heights).

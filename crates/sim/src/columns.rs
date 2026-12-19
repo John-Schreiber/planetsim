@@ -111,6 +111,25 @@ impl RockMassBudget {
     }
 }
 
+/// One node's ask of one particle's column in `update_tectonic_columns`.
+#[derive(Clone, Copy)]
+pub(crate) struct TecReq {
+    k: u32,
+    /// Volcanic layer thickness, m (0 = none) and its material.
+    volc: f32,
+    material: u16,
+    /// Orogenic uplift on the particle, m (0 = none).
+    orogen: f64,
+}
+
+/// Buffers `update_tectonic_columns` keeps between ticks.
+#[derive(Clone, Default)]
+pub(crate) struct TecScratch {
+    reqs: Vec<TecReq>,
+    sorted: Vec<TecReq>,
+    start: Vec<u32>,
+}
+
 /// Exposed bedrock at one leaf, sampled at the leaf's sub-grid depth below the
 /// particles' mean surface (0e §4.1; L1 #36, #38, #40).
 #[derive(Clone, Copy, Debug)]
@@ -200,9 +219,9 @@ pub fn stack_layers_onto(cols: &mut Columns<RockLayer>, src_layers: &[RockLayer]
 
 /// Metamorphose layers buried deeper than `min_depth_m` from the top of
 /// particle `k`'s column during orogeny.
-pub fn metamorphose_deep_layers(cols: &mut Columns<RockLayer>, k: usize, min_depth_m: f32) {
+pub fn metamorphose_deep_layers(cols: &mut impl ColumnAccess<RockLayer>, k: usize, min_depth_m: f32) {
     let m = core_materials();
-    let src: Vec<RockLayer> = cols.get(k).to_vec();
+    let src: Vec<RockLayer> = cols.column(k).to_vec();
     if src.is_empty() {
         return;
     }
@@ -231,7 +250,7 @@ pub fn metamorphose_deep_layers(cols: &mut Columns<RockLayer>, k: usize, min_dep
         depth += out[idx].thickness;
     }
     if changed {
-        cols.set_column(k, &out);
+        cols.set_layers(k, &out);
     }
 }
 
@@ -569,82 +588,137 @@ impl World {
         let m = core_materials();
         let n_nodes = self.crust_grid.space.len();
         let mut volc_added_m3 = 0.0f64;
+        use rayon::prelude::*;
+        let mut scratch = std::mem::take(&mut self.tec_scratch);
+        let TecScratch { reqs, sorted, start } = &mut scratch;
 
-        for node in 0..n_nodes {
-            let area_node = self.crust_grid.space.area(node);
-            let volc_m = self.plates.volcanic_m_yr_at(node) * dt;
-            let b = self.plates.boundary[node];
-            let tec_up_m = self.plates.tectonic_uplift_at(node) * dt;
-            let is_arc = matches!(b, Boundary::IslandArc | Boundary::Subduction) && tec_up_m > 0.0;
-            let is_orogen = matches!(b, Boundary::Collision | Boundary::Subduction | Boundary::IslandArc) && tec_up_m > 0.0;
-            if volc_m <= 0.0 && !is_arc && !is_orogen {
-                continue;
-            }
-            // Arc volcanism adds a fraction of arc uplift as surface volcanic rock.
-            let arc_volc_m = if is_arc { tec_up_m * 0.25 } else { 0.0 };
-            let total_volc_m = volc_m + arc_volc_m;
-
-            let (idx, coef) = self.plates.weights_of_node(node);
-            if idx.is_empty() {
-                continue;
-            }
+        // What each node asks of the particles under it, in node order. The
+        // columns are then worked on in parallel, one particle's requests in
+        // the order made (a stable counting sort by particle), so the result
+        // is the serial one bit for bit; the volume is summed here, in order.
+        let sp = crate::prof::span("tcols/plan");
+        reqs.clear();
+        {
             let states = self.plates.particles.states();
-            let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
-            if live <= 0.0 {
-                continue;
-            }
-            // Copy (k, share) so we can mutate particles cleanly.
-            let targets: Vec<(usize, f64)> = idx
-                .iter()
-                .zip(coef)
-                .filter(|&(k, _)| states[*k as usize] == State::Surface)
-                .map(|(&k, &c)| (k as usize, area_node * c / live))
-                .collect();
-
-            let h = self.plates.particle_handles_public();
-            for (k, node_share_sr) in targets {
-                let pa = self.plates.particles.areas()[k];
-                if pa <= 0.0 {
+            let areas = self.plates.particles.areas();
+            for node in 0..n_nodes {
+                let area_node = self.crust_grid.space.area(node);
+                let volc_m = self.plates.volcanic_m_yr_at(node) * dt;
+                let b = self.plates.boundary[node];
+                let tec_up_m = self.plates.tectonic_uplift_at(node) * dt;
+                let is_arc = matches!(b, Boundary::IslandArc | Boundary::Subduction) && tec_up_m > 0.0;
+                let is_orogen = matches!(b, Boundary::Collision | Boundary::Subduction | Boundary::IslandArc) && tec_up_m > 0.0;
+                if volc_m <= 0.0 && !is_arc && !is_orogen {
                     continue;
                 }
-                let f = node_share_sr / pa;
-                if total_volc_m > 0.0 {
-                    let thick = (total_volc_m * f) as f32;
-                    if thick > 1e-6 {
-                        let mat = if volc_m >= arc_volc_m { m.fresh_basalt } else { m.tilted_basalt };
-                        push_rock_layer(
-                            self.plates.particles.columns_mut(),
-                            k,
-                            RockLayer { material: mat.0, thickness: thick, age: age_myr },
-                        );
-                        volc_added_m3 += thick as f64 * pa * r2;
-                    }
+                // Arc volcanism adds a fraction of arc uplift as surface volcanic rock.
+                let arc_volc_m = if is_arc { tec_up_m * 0.25 } else { 0.0 };
+                let total_volc_m = volc_m + arc_volc_m;
+
+                let (idx, coef) = self.plates.weights_of_node(node);
+                if idx.is_empty() {
+                    continue;
                 }
-                if is_orogen {
-                    let thick_orog = tec_up_m * f;
-                    if thick_orog > 1e-3 {
-                        // Tilt bedding steeper during orogeny (up to ~60°).
-                        let dip = &mut self.plates.particles.attr_mut(h.bedding_dip)[k];
-                        *dip = (*dip + (thick_orog / 4000.0) * 0.35).min(1.05);
-                        // Grow granite pluton share at depth; intrude roof at ~1200 m
-                        // if not already intruded shallower.
-                        let ps = &mut self.plates.particles.attr_mut(h.pluton_share)[k];
-                        let had_pluton = *ps > 0.01;
-                        *ps = (*ps + (thick_orog / 1500.0) * 0.15).min(0.65);
-                        if !had_pluton && *ps > 0.01 {
-                            let pd = &mut self.plates.particles.attr_mut(h.pluton_depth)[k];
-                            *pd = pd.min(1200.0);
+                let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
+                if live <= 0.0 {
+                    continue;
+                }
+                for (&k, &c) in idx.iter().zip(coef) {
+                    if states[k as usize] != State::Surface {
+                        continue;
+                    }
+                    let node_share_sr = area_node * c / live;
+                    let pa = areas[k as usize];
+                    if pa <= 0.0 {
+                        continue;
+                    }
+                    let f = node_share_sr / pa;
+                    let mut req = TecReq { k, volc: 0.0, material: 0, orogen: 0.0 };
+                    if total_volc_m > 0.0 {
+                        let thick = (total_volc_m * f) as f32;
+                        if thick > 1e-6 {
+                            req.volc = thick;
+                            req.material = if volc_m >= arc_volc_m { m.fresh_basalt.0 } else { m.tilted_basalt.0 };
+                            volc_added_m3 += thick as f64 * pa * r2;
                         }
-                        // Metamorphose deep sedimentary layers (> 400 m depth).
-                        if thick_orog > 10.0 {
-                            metamorphose_deep_layers(self.plates.particles.columns_mut(), k, 400.0);
+                    }
+                    if is_orogen {
+                        let thick_orog = tec_up_m * f;
+                        if thick_orog > 1e-3 {
+                            req.orogen = thick_orog;
                         }
+                    }
+                    if req.volc > 0.0 || req.orogen > 0.0 {
+                        reqs.push(req);
                     }
                 }
             }
         }
+        drop(sp);
+        let sp = crate::prof::span("tcols/apply");
+        let n_part = self.plates.particles.columns().len();
+        start.clear();
+        start.resize(n_part + 1, 0);
+        for r in reqs.iter() {
+            start[r.k as usize + 1] += 1;
+        }
+        for k in 0..n_part {
+            start[k + 1] += start[k];
+        }
+        sorted.clear();
+        sorted.resize(reqs.len(), TecReq { k: 0, volc: 0.0, material: 0, orogen: 0.0 });
+        {
+            let mut fill = start.clone();
+            for r in reqs.iter() {
+                let at = &mut fill[r.k as usize];
+                sorted[*at as usize] = *r;
+                *at += 1;
+            }
+        }
+        {
+            const CHUNK: usize = 2048;
+            let h = self.plates.particle_handles_public();
+            let (cols, [dip, share, depth]) =
+                self.plates.particles.columns_and_attrs_mut([h.bedding_dip.index(), h.pluton_share.index(), h.pluton_depth.index()]);
+            let items: Vec<_> = cols
+                .chunks_mut(CHUNK)
+                .zip(dip.chunks_mut(CHUNK).zip(share.chunks_mut(CHUNK)).zip(depth.chunks_mut(CHUNK)))
+                .enumerate()
+                .map(|(c, (view, ((dip, share), depth)))| (c * CHUNK, view, dip, share, depth))
+                .collect();
+            let (sorted, start) = (&*sorted, &*start);
+            items.into_par_iter().for_each(|(first, mut view, dip, share, depth)| {
+                for k in first..(first + CHUNK).min(n_part) {
+                    for q in &sorted[start[k] as usize..start[k + 1] as usize] {
+                        if q.volc > 0.0 {
+                            push_rock_layer(&mut view, k, RockLayer { material: q.material, thickness: q.volc, age: age_myr });
+                        }
+                        if q.orogen > 0.0 {
+                            let thick_orog = q.orogen;
+                            let j = k - first;
+                            // Tilt bedding steeper during orogeny (up to ~60°).
+                            dip[j] = (dip[j] + (thick_orog / 4000.0) * 0.35).min(1.05);
+                            // Grow granite pluton share at depth; intrude roof at ~1200 m
+                            // if not already intruded shallower.
+                            let had_pluton = share[j] > 0.01;
+                            share[j] = (share[j] + (thick_orog / 1500.0) * 0.15).min(0.65);
+                            if !had_pluton && share[j] > 0.01 {
+                                depth[j] = depth[j].min(1200.0);
+                            }
+                            // Metamorphose deep sedimentary layers (> 400 m depth).
+                            if thick_orog > 10.0 {
+                                metamorphose_deep_layers(&mut view, k, 400.0);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        drop(sp);
+        self.tec_scratch = scratch;
         self.rock_budget.volcanism_m3 += volc_added_m3;
     }
+
 
     /// Apply impact crater excavation (stripping regolith + column layers) and
     /// impact melt / breccia deposition onto underlying particle columns (L1 #39).

@@ -402,6 +402,13 @@ impl Particles {
         &mut self.columns
     }
 
+    /// Mutable borrow of the rock columns and several distinct attribute
+    /// columns at once.
+    pub fn columns_and_attrs_mut<const N: usize>(&mut self, handles: [usize; N]) -> (&mut Columns<RockLayer>, [&mut [f64]; N]) {
+        let attrs = self.attrs.get_disjoint_mut(handles).expect("distinct attribute columns").map(|c| &mut c[..]);
+        (&mut self.columns, attrs)
+    }
+
     /// Mutable borrow of rock columns and one attribute column simultaneously.
     pub fn columns_and_attr_mut<U>(&mut self, a: Attr<U>) -> (&mut Columns<RockLayer>, &mut [f64]) {
         (&mut self.columns, &mut self.attrs[a.index()])

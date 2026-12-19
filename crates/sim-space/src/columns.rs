@@ -276,6 +276,15 @@ impl<L: Layer> ColumnsMut<'_, L> {
         &mut self.layers[s..s + self.count[j] as usize]
     }
 
+    /// Replace column `i` (at most `cap` layers).
+    pub fn set_column(&mut self, i: usize, layers: &[L]) {
+        assert!(layers.len() <= self.cap as usize);
+        let j = i - self.base;
+        let s = j * self.cap as usize;
+        self.layers[s..s + layers.len()].copy_from_slice(layers);
+        self.count[j] = layers.len() as u8;
+    }
+
     /// Add a layer on top, compacting first when full.
     pub fn push_top(&mut self, i: usize, l: L) {
         let j = i - self.base;
@@ -365,6 +374,7 @@ pub trait ColumnAccess<L: Layer> {
     fn column(&self, i: usize) -> &[L];
     fn push_layer(&mut self, i: usize, l: L);
     fn erode_column(&mut self, i: usize, depth: f32, removed: impl FnMut(L)) -> f32;
+    fn set_layers(&mut self, i: usize, layers: &[L]);
 }
 
 impl<L: Layer> ColumnAccess<L> for Columns<L> {
@@ -377,6 +387,9 @@ impl<L: Layer> ColumnAccess<L> for Columns<L> {
     fn erode_column(&mut self, i: usize, depth: f32, removed: impl FnMut(L)) -> f32 {
         self.erode(i, depth, removed)
     }
+    fn set_layers(&mut self, i: usize, layers: &[L]) {
+        self.set_column(i, layers);
+    }
 }
 
 impl<L: Layer> ColumnAccess<L> for ColumnsMut<'_, L> {
@@ -388,6 +401,9 @@ impl<L: Layer> ColumnAccess<L> for ColumnsMut<'_, L> {
     }
     fn erode_column(&mut self, i: usize, depth: f32, removed: impl FnMut(L)) -> f32 {
         self.erode(i, depth, removed)
+    }
+    fn set_layers(&mut self, i: usize, layers: &[L]) {
+        self.set_column(i, layers);
     }
 }
 

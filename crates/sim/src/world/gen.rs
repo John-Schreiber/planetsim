@@ -211,6 +211,7 @@ impl World {
             scratch: Vec::new(),
             per_face: Vec::new(),
             regolith_scratch: Default::default(),
+            tec_scratch: Default::default(),
             timings: Timings::default(),
             sea_distance: Default::default(),
             surface_change: vec![0.0; n],
