@@ -31,8 +31,6 @@ use rayon::prelude::*;
 
 /// Layers: surface × 3 + band.
 pub(crate) const LAYERS: usize = 9;
-const SURFACES: [&str; 3] = ["rock", "loose", "snow"];
-const BANDS: [&str; 3] = ["hand", "room", "field"];
 
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 pub(crate) struct Bands {
@@ -142,15 +140,18 @@ struct Cell {
     /// Distance to the nearest and second-nearest feature points, in cells.
     f1: f32,
     f2: f32,
-    /// The nearest point's cell (wrapped), for hashing.
+    /// The nearest point's cell (wrapped), for hashing, and the second nearest's.
     id: (i32, i32),
+    id2: (i32, i32),
+    /// The query point minus the nearest feature point, in cells.
+    off: (f32, f32),
 }
 
 /// Cellular noise on a torus of `per` × `per` cells (points jittered within
 /// the middle 70 % of a cell).
 fn worley(x: f32, y: f32, per: i32, seed: u32) -> Cell {
     let (ix, iy) = (x.floor() as i32, y.floor() as i32);
-    let mut best = Cell { f1: 9.0, f2: 9.0, id: (0, 0) };
+    let mut best = Cell { f1: 9.0, f2: 9.0, id: (0, 0), id2: (0, 0), off: (0.0, 0.0) };
     for dy in -1..=1 {
         for dx in -1..=1 {
             let (cx, cy) = (ix + dx, iy + dy);
@@ -160,40 +161,17 @@ fn worley(x: f32, y: f32, per: i32, seed: u32) -> Cell {
             let d = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
             if d < best.f1 {
                 best.f2 = best.f1;
+                best.id2 = best.id;
                 best.f1 = d;
                 best.id = (wx, wy);
+                best.off = (x - px, y - py);
             } else if d < best.f2 {
                 best.f2 = d;
+                best.id2 = (wx, wy);
             }
         }
     }
     best
-}
-
-/// Two families of straight lines, `a = p1·u + q1·v` and `b = p2·u + q2·v`
-/// cycles across the tile (integers, so they close on the torus), bent by a
-/// periodic warp. Returns each family's cell index and distance to its
-/// nearest line in cycles, and a class number identical for cells that are the
-/// same block on the torus.
-struct Joints {
-    da: f32,
-    db: f32,
-    class: u32,
-}
-
-fn joints(u: f32, v: f32, fa: (i32, i32), fb: (i32, i32), warp: f32, seed: u32) -> Joints {
-    let pa = fa.0 as f32 * u + fa.1 as f32 * v + warp;
-    let pb = fb.0 as f32 * u + fb.1 as f32 * v + warp * 0.8;
-    let (a, b) = (pa.floor() as i64, pb.floor() as i64);
-    let det = (fa.0 * fb.1 - fa.1 * fb.0).abs() as i64;
-    let ka = (fb.1 as i64 * a - fa.1 as i64 * b).rem_euclid(det) as i32;
-    let kb = (-(fb.0 as i64) * a + fa.0 as i64 * b).rem_euclid(det) as i32;
-    let (ta, tb) = (pa - pa.floor(), pb - pb.floor());
-    Joints { da: ta.min(1.0 - ta), db: tb.min(1.0 - tb), class: hash(ka, kb, seed) }
-}
-
-fn unit(h: u32, k: u32) -> f32 {
-    (h.wrapping_mul(0x9E37_79B1).rotate_left(k * 7 + 3) >> 8) as f32 / 16_777_216.0
 }
 
 // ---------------------------------------------------------------- recipes
@@ -201,73 +179,117 @@ fn unit(h: u32, k: u32) -> f32 {
 /// (height in metres, brightness factor) at tile position `(u, v)` in 0 … 1.
 type Recipe = fn(f32, f32) -> (f32, f32);
 
+/// A stone in the nearest cell of a cellular grid: `per` cells across the tile, a stone in `prob` of the cells,
+/// semi-minor radius `rmin … rmax` (cell units), stretched up to `aspect` along a random direction. Returns the
+/// dome height 0 … 1 (0 outside a stone or in a cell with none) and the stone's own random number.
+fn stone(u: f32, v: f32, per: i32, seed: u32, prob: f32, rmin: f32, rmax: f32, aspect: f32) -> (f32, f32) {
+    let w = worley(u * per as f32, v * per as f32, per, seed);
+    let (cx, cy) = w.id;
+    if rnd(cx, cy, seed + 1) >= prob {
+        return (0.0, 0.0);
+    }
+    let r = rmin + (rmax - rmin) * rnd(cx, cy, seed + 2);
+    let asp = 1.0 + (aspect - 1.0) * rnd(cx, cy, seed + 3);
+    let a = rnd(cx, cy, seed + 4) * std::f32::consts::PI;
+    let (s, c) = a.sin_cos();
+    let (dx, dy) = (w.off.0 * c + w.off.1 * s, -w.off.0 * s + w.off.1 * c);
+    let e = ((dx / asp).powi(2) + dy.powi(2)).sqrt() / r;
+    (dome(e, 1.0), rnd(cx, cy, seed + 5))
+}
+
+/// Whether the edge between the nearest and second-nearest cells of `w` is a joint: decided per edge (the same for
+/// both sides), so a joint runs along an edge and ends where the next edge has none.
+fn edge_open(w: &Cell, per: i32, seed: u32, prob: f32) -> bool {
+    let a = w.id.0 + w.id.1 * per;
+    let b = w.id2.0 + w.id2.1 * per;
+    let (lo, hi) = (a.min(b), a.max(b));
+    rnd(lo, hi, seed) < prob
+}
+
 fn rock_hand(u: f32, v: f32) -> (f32, f32) {
-    // Crystals about 6 mm: a mosaic of cells, each a little lighter or darker.
+    // Crystals about 6 mm: a mosaic, each lighter or darker (strong grain), with a fine speckle.
     let cr = worley(u * 256.0, v * 256.0, 256, 11);
-    let mut b = 0.86 + 0.28 * rnd(cr.id.0, cr.id.1, 12);
-    let mut h = 0.0004 * (rnd(cr.id.0, cr.id.1, 13) - 0.5) - 0.0002 * cr.f1;
-    // Lichen discs 3–10 cm: one per 20 cm cell in about half the cells, pale,
-    // with a crisp dark rim.
-    let li = worley(u * 10.0, v * 10.0, 10, 21);
-    if rnd(li.id.0, li.id.1, 22) < 0.55 {
-        let r = 0.15 + 0.35 * rnd(li.id.0, li.id.1, 23);
-        if li.f1 < r {
-            b *= if li.f1 > r - 0.07 { 0.68 } else { 1.25 + 0.2 * rnd(li.id.0, li.id.1, 24) };
-            h += 0.0006;
+    let mut b = 0.78 + 0.44 * rnd(cr.id.0, cr.id.1, 12) + 0.05 * vnoise(u * 900.0, v * 900.0, 900, 900, 14);
+    let mut h = 0.0003 * (rnd(cr.id.0, cr.id.1, 13) - 0.5) - 0.00015 * cr.f1;
+    // Lichen: in clusters (a cluster mask 0.5 m across), fewer, irregular lobed edges, a little paler.
+    let cluster = smooth(((vnoise(u * 4.0, v * 4.0, 4, 4, 15) - 0.1) / 0.5).clamp(0.0, 1.0));
+    if cluster > 0.0 {
+        let wu = u * 12.0 + 0.35 * vnoise(u * 50.0, v * 50.0, 50, 50, 16);
+        let wv = v * 12.0 + 0.35 * vnoise(u * 50.0, v * 50.0, 50, 50, 17);
+        let li = worley(wu, wv, 12, 21);
+        if rnd(li.id.0, li.id.1, 22) < 0.5 * cluster {
+            let r = 0.12 + 0.3 * rnd(li.id.0, li.id.1, 23);
+            if li.f1 < r {
+                b *= if li.f1 > r - 0.05 { 0.9 } else { 1.1 + 0.08 * rnd(li.id.0, li.id.1, 24) };
+                h += 0.0003;
+            }
         }
     }
-    // Hairline cracks on 50 cm cells, 4 mm wide.
-    let ck = worley(u * 4.0, v * 4.0, 4, 31);
-    if (ck.f2 - ck.f1) * 0.5 < 0.004 {
-        b *= 0.5;
-        h -= 0.0008;
+    // Hairline cracks on 50 cm cells, wavering, in about half the places.
+    let wu = u * 4.0 + 0.15 * vnoise(u * 16.0, v * 16.0, 16, 16, 18);
+    let wv = v * 4.0 + 0.15 * vnoise(u * 16.0, v * 16.0, 16, 16, 19);
+    let ck = worley(wu, wv, 4, 31);
+    if (ck.f2 - ck.f1) * 0.5 < 0.004 && edge_open(&ck, 4, 32, 0.5) {
+        b *= 0.55;
+        h -= 0.0006;
     }
     (h, b)
 }
 
 fn rock_room(u: f32, v: f32) -> (f32, f32) {
-    let warp = 0.3 * vnoise(u * 8.0, v * 8.0, 8, 8, 41);
-    let j = joints(u, v, (16, 3), (-4, 13), warp, 42);
-    let (sa, sb) = (32.0 / 16.3, 32.0 / 13.6);
-    let (ga, gb) = (j.da * sa, j.db * sb);
-    let g = ga.min(gb);
-    let mut b = 1.0 + 0.24 * (unit(j.class, 0) - 0.5);
-    let mut h = 0.03 * (unit(j.class, 1) - 0.5) - 0.01 * (unit(j.class, 2) - 0.5) * (ga + gb);
-    if g < 0.012 {
-        b *= 0.38;
-        h -= 0.04;
-    } else if g < 0.06 {
-        b *= 0.9 + 0.1 * (g - 0.012) / 0.048;
-        h -= 0.012 * (1.0 - (g - 0.012) / 0.048);
+    // Blocks of uneven size (cells of about 6 m, bent), joints only on some of their edges so they end against
+    // others and leave intact rock between; a finer, fainter set (about 2 m) in a fraction of places.
+    let warp = 0.4 * vnoise(u * 6.0, v * 6.0, 6, 6, 41);
+    let wu = u * 6.0 + warp;
+    let wv = v * 6.0 + 0.8 * warp + 0.25 * vnoise(u * 14.0, v * 14.0, 14, 14, 44);
+    let w = worley(wu, wv, 6, 42);
+    let m = 32.0 / 6.0;
+    let edge = (w.f2 - w.f1) * 0.5 * m; // metres to the nearest cell boundary, roughly
+    let mut b = 1.0 + 0.2 * (rnd(w.id.0, w.id.1, 43) - 0.5);
+    let mut h = 0.12 * (rnd(w.id.0, w.id.1, 45) - 0.5);
+    if edge_open(&w, 6, 46, 0.4) {
+        if edge < 0.05 {
+            b *= 0.4;
+            h -= 0.05;
+        } else if edge < 0.25 {
+            let k = 1.0 - (edge - 0.05) / 0.2;
+            b *= 1.0 - 0.3 * k;
+            h -= 0.03 * k;
+        }
     }
-    // Stains 0.3 m wide, about 6 m long, running down the face (v).
-    let st = smooth(((vnoise(u * 100.0, v * 5.0, 100, 5, 43) - 0.2) / 0.5).clamp(0.0, 1.0));
-    b *= 1.0 - 0.4 * st;
+    let fine_zone = smooth(((vnoise(u * 5.0, v * 5.0, 5, 5, 47) - 0.1) / 0.4).clamp(0.0, 1.0));
+    if fine_zone > 0.0 {
+        let f = worley(u * 16.0 + 0.3 * warp, v * 16.0 + 0.3 * warp, 16, 48);
+        let fe = (f.f2 - f.f1) * 0.5 * 2.0;
+        if fe < 0.04 && edge_open(&f, 16, 49, 0.45 * fine_zone) {
+            b *= 0.6;
+            h -= 0.02;
+        }
+    }
+    // Stains 0.3 m wide running down the face (v), broken, and only in places.
+    let st = smooth(((vnoise(u * 100.0, v * 5.0, 100, 5, 50) - 0.3) / 0.4).clamp(0.0, 1.0));
+    let zone = smooth(((vnoise(u * 4.0, v * 4.0, 4, 4, 51) - 0.0) / 0.4).clamp(0.0, 1.0));
+    b *= 1.0 - 0.3 * st * zone;
     (h, b)
 }
 
 fn rock_field(u: f32, v: f32) -> (f32, f32) {
-    let warp = 0.25 * vnoise(u * 6.0, v * 6.0, 6, 6, 51);
-    let j = joints(u, v, (30, 10), (-11, 29), warp, 52);
-    let (sa, sb) = (512.0 / 31.6, 512.0 / 31.0);
-    let (ga, gb) = (j.da * sa, j.db * sb);
-    let g = ga.min(gb);
-    let mut b = 1.0 + 0.2 * (unit(j.class, 0) - 0.5);
-    let mut h = 0.8 * (unit(j.class, 1) - 0.5);
-    if g < 1.2 {
-        b *= 0.55 + 0.45 * smooth(g / 1.2);
-        h -= 1.5 * (1.0 - smooth(g / 1.2));
+    // Large blocks (cells of about 60 m, bent): joints on under half their edges, wide and shallow, so most of the
+    // ground is intact rock; patches of stain and lichen 20–100 m across, low in contrast.
+    let warp = 0.5 * vnoise(u * 3.0, v * 3.0, 3, 3, 52);
+    let wu = u * 8.0 + warp;
+    let wv = v * 8.0 + 0.7 * warp + 0.3 * vnoise(u * 7.0, v * 7.0, 7, 7, 53);
+    let w = worley(wu, wv, 8, 54);
+    let edge = (w.f2 - w.f1) * 0.5 * (512.0 / 8.0);
+    let mut b = 1.0 + 0.16 * (rnd(w.id.0, w.id.1, 55) - 0.5);
+    let mut h = 1.2 * (rnd(w.id.0, w.id.1, 56) - 0.5);
+    if edge_open(&w, 8, 57, 0.3) && edge < 2.5 {
+        let k = 1.0 - smooth(edge / 2.5);
+        b *= 1.0 - 0.3 * k;
+        h -= 1.8 * k;
     }
-    // Long fractures about 50 m apart.
-    let jf = joints(u, v, (9, 4), (7, -2), 0.5 * warp, 53);
-    let gf = jf.da * 512.0 / 9.8;
-    if gf < 1.5 {
-        b *= 0.7 + 0.3 * smooth(gf / 1.5);
-        h -= 2.5 * (1.0 - smooth(gf / 1.5));
-    }
-    // Stain and lichen patches 20–80 m.
-    let p = vnoise(u * 12.0, v * 12.0, 12, 12, 54) * 0.6 + vnoise(u * 30.0, v * 30.0, 30, 30, 55) * 0.4;
-    b *= 1.0 + 0.16 * smooth(((p - 0.1) / 0.5).clamp(0.0, 1.0)) - 0.1 * smooth(((-p - 0.2) / 0.5).clamp(0.0, 1.0));
+    let p = vnoise(u * 10.0, v * 10.0, 10, 10, 58) * 0.6 + vnoise(u * 27.0, v * 27.0, 27, 27, 59) * 0.4;
+    b *= 1.0 + 0.1 * smooth(((p - 0.1) / 0.5).clamp(0.0, 1.0)) - 0.08 * smooth(((-p - 0.2) / 0.5).clamp(0.0, 1.0));
     (h, b)
 }
 
@@ -277,71 +299,67 @@ fn dome(d: f32, r: f32) -> f32 {
 }
 
 fn loose_hand(u: f32, v: f32) -> (f32, f32) {
-    // Four sizes, the biggest on top: 6 cm, 3 cm, 1.5 cm, 0.7 cm cells.
-    let sizes = [(32, 0.055, 61u32), (64, 0.022, 62), (128, 0.009, 63), (256, 0.004, 64)];
+    // Mixed rounded stones 4–64 mm, long axes at random, in sand: the biggest on top. Low contrast.
     let mut h = 0.0f32;
-    let mut b = 0.58;
-    for (per, amp, seed) in sizes {
-        let w = worley(u * per as f32, v * per as f32, per, seed);
-        let r = 0.2 + 0.2 * rnd(w.id.0, w.id.1, seed + 100);
-        let top = amp * dome(w.f1, r);
+    let mut b = 0.94 + 0.04 * vnoise(u * 200.0, v * 200.0, 200, 200, 60); // sand
+    let sizes = [(28, 0.6, 0.28, 0.42, 1.5, 0.011, 61u32), (70, 0.7, 0.28, 0.42, 1.5, 0.006, 65), (150, 0.8, 0.28, 0.42, 1.4, 0.003, 69)];
+    for (per, prob, rmin, rmax, asp, amp, seed) in sizes {
+        let (d, r) = stone(u, v, per, seed, prob, rmin, rmax, asp);
+        let top = amp * d;
         if top > h {
             h = top;
-            b = 0.7 + 0.6 * rnd(w.id.0, w.id.1, seed + 200);
+            b = 0.82 + 0.34 * r;
         }
     }
     (h, b)
 }
 
 fn loose_room(u: f32, v: f32) -> (f32, f32) {
-    // Cobbles 0.2–0.5 m on two scales.
-    let c1 = worley(u * 64.0, v * 64.0, 64, 71);
-    let c2 = worley(u * 160.0, v * 160.0, 160, 72);
-    let (h1, h2) = (0.18 * dome(c1.f1, 0.3 + 0.1 * rnd(c1.id.0, c1.id.1, 73)), 0.08 * dome(c2.f1, 0.3 + 0.1 * rnd(c2.id.0, c2.id.1, 74)));
-    let (mut h, mut b) = if h1 >= h2 { (h1, 0.75 + 0.5 * rnd(c1.id.0, c1.id.1, 75)) } else { (h2, 0.7 + 0.5 * rnd(c2.id.0, c2.id.1, 76)) };
-    if h1 < 0.02 && h2 < 0.01 {
-        b = 0.65;
+    // Cobbles 0.2–0.5 m and gravel among them, thick in some places and sandy in others, long axes at random.
+    let density = smooth(((vnoise(u * 5.0, v * 5.0, 5, 5, 71) + 0.5) / 1.2).clamp(0.0, 1.0));
+    let mut h = 0.0f32;
+    let mut b = 0.93 + 0.05 * vnoise(u * 60.0, v * 60.0, 60, 60, 72);
+    let (d1, r1) = stone(u, v, 48, 73, 0.2 + 0.55 * density, 0.28, 0.42, 1.6);
+    let (d2, r2) = stone(u, v, 130, 77, 0.3 + 0.5 * density, 0.28, 0.42, 1.4);
+    let (t1, t2) = (0.15 * d1, 0.06 * d2);
+    if t1 >= t2 && t1 > 0.0 {
+        h = t1;
+        b = 0.8 + 0.36 * r1;
+    } else if t2 > 0.0 {
+        h = t2;
+        b = 0.82 + 0.34 * r2;
     }
-    // Rills 0.2 m wide, 1–5 m apart, along the fall line (v).
-    let phase = u * 12.0 + 0.5 * vnoise(u * 5.0, v * 5.0, 5, 5, 77);
-    let t = phase - phase.floor();
-    let d = (t - 0.5).abs() * 32.0 / 12.0;
-    if d < 0.12 {
-        let k = 1.0 - d / 0.12;
-        h = h * (1.0 - k) - 0.05 * k;
-        b *= 1.0 - 0.25 * k;
-    }
-    // Frost-sorted rings about 2 m across: a dark ring of stones round paler fines.
-    let rg = worley(u * 12.0, v * 12.0, 12, 78);
-    if rnd(rg.id.0, rg.id.1, 79) < 0.6 {
-        let ring_r = (0.55 + 0.3 * rnd(rg.id.0, rg.id.1, 80)) * 32.0 / 12.0 * 0.5;
-        let dm = rg.f1 * 32.0 / 12.0;
-        if (dm - ring_r).abs() < 0.14 {
-            b *= 0.78;
-            h += 0.05;
-        } else if dm < ring_r - 0.14 {
-            b *= 1.1;
+    // Short rills along the fall line (v), here and there.
+    let rills = smooth(((vnoise(u * 12.0, v * 40.0, 12, 40, 81) - 0.35) / 0.3).clamp(0.0, 1.0));
+    if rills > 0.0 {
+        let phase = u * 10.0 + 0.6 * vnoise(u * 5.0, v * 5.0, 5, 5, 82);
+        let d = ((phase - phase.floor()) - 0.5).abs() * 3.2;
+        if d < 0.1 {
+            let k = (1.0 - d / 0.1) * rills;
+            h = h * (1.0 - k) - 0.03 * k;
+            b *= 1.0 - 0.1 * k;
         }
     }
     (h, b)
 }
 
 fn loose_field(u: f32, v: f32) -> (f32, f32) {
-    // Frost polygons about 13 m across: raised dark rims, paler interiors.
-    let w = worley(u * 40.0, v * 40.0, 40, 81);
-    let edge = (w.f2 - w.f1) * 12.8;
-    let mut b = 1.0 + 0.1 * (rnd(w.id.0, w.id.1, 82) - 0.5);
-    let mut h = 0.12 * (rnd(w.id.0, w.id.1, 83) - 0.5);
-    if edge < 1.3 {
-        let k = 1.0 - smooth(edge / 1.3);
-        b *= 1.0 - 0.18 * k;
-        h += 0.35 * k;
+    // Patches (a hundred metres across) where frost has sorted the ground into polygons about 13 m across with
+    // raised, darker rims, and patches with none; uneven brightness over both.
+    let mask = smooth(((vnoise(u * 4.0, v * 4.0, 4, 4, 83) + 0.1) / 0.5).clamp(0.0, 1.0));
+    let tone = vnoise(u * 9.0, v * 9.0, 9, 9, 84);
+    let mut b = 1.0 + 0.08 * tone;
+    let mut h = 0.3 * vnoise(u * 14.0, v * 14.0, 14, 14, 85);
+    if mask > 0.0 {
+        let w = worley(u * 40.0, v * 40.0, 40, 86);
+        let edge = (w.f2 - w.f1) * 12.8;
+        h += mask * 0.2 * (rnd(w.id.0, w.id.1, 87) - 0.5);
+        if edge < 1.5 && rnd(w.id.0, w.id.1, 88) < 0.85 {
+            let k = (1.0 - smooth(edge / 1.5)) * mask;
+            b *= 1.0 - 0.12 * k;
+            h += 0.3 * k;
+        }
     }
-    // Stripes down the slope (v), 5–30 m apart, wavering.
-    let phase = u * 40.0 + 0.6 * vnoise(u * 7.0, v * 7.0, 7, 7, 84);
-    let s = (phase * std::f32::consts::TAU).sin();
-    b *= 1.0 + 0.05 * s * smooth(((vnoise(u * 9.0, v * 9.0, 9, 9, 85) + 0.2) / 0.8).clamp(0.0, 1.0));
-    h += 0.08 * s;
     (h, b)
 }
 
@@ -358,38 +376,33 @@ fn snow_hand(u: f32, v: f32) -> (f32, f32) {
 }
 
 fn snow_room(u: f32, v: f32) -> (f32, f32) {
-    // Wind ridges about 1.5 m apart, long in v, with sharp crests.
-    let n = vnoise(u * 21.0, v * 3.0, 21, 3, 94);
-    let r = 1.0 - 2.0 * (n.abs());
-    let mut h = 0.12 * r;
-    let mut b = 1.0 + 0.04 * r;
-    // Melt cups 0.4 m across on 0.64 m cells, dished with a bright rim.
-    let c = worley(u * 50.0, v * 50.0, 50, 95);
-    if rnd(c.id.0, c.id.1, 96) < 0.5 {
-        let rad = 0.25 + 0.1 * rnd(c.id.0, c.id.1, 97);
-        if c.f1 < rad {
-            let k = 1.0 - (c.f1 / rad).powi(2);
-            h -= 0.04 * k;
-            b *= 1.0 - 0.1 * k;
-        } else if c.f1 < rad + 0.08 {
-            b *= 1.05;
-            h += 0.01;
-        }
-    }
+    // Wind ridges about 1.5 m apart: wavering, short, broken, and running a different way (along v, along u or
+    // diagonal) in different places, a patch about 10 m across each.
+    let warp = 1.5 * vnoise(u * 2.0, v * 2.0, 2, 2, 94) + 0.4 * vnoise(u * 5.0, v * 5.0, 5, 5, 95);
+    let zone = vnoise(u * 3.0, v * 3.0, 3, 3, 104);
+    let along = if zone < -0.25 { u * 21.0 } else if zone > 0.25 { v * 21.0 } else { (u + v) * 15.0 };
+    let phase = along + warp;
+    let t = phase - phase.floor();
+    let ridge = (1.0 - 2.0 * (t - 0.5).abs()).max(0.0);
+    let present = smooth(((vnoise(u * 14.0, v * 14.0, 14, 14, 96) + 0.1) / 0.5).clamp(0.0, 1.0));
+    let r = ridge * ridge * present;
+    let h = 0.07 * r + 0.03 * vnoise(u * 30.0, v * 30.0, 30, 30, 97);
+    let b = 1.0 + 0.04 * r + 0.015 * vnoise(u * 80.0, v * 80.0, 80, 80, 98);
     (h, b)
 }
 
 fn snow_field(u: f32, v: f32) -> (f32, f32) {
-    // Drifts 10–60 m: long mounds whose lee side (+u) falls steeply.
-    let phase = u * 16.0 + 0.7 * vnoise(u * 5.0, v * 5.0, 5, 5, 98) + 0.35 * vnoise(u * 11.0, v * 11.0, 11, 11, 99);
+    // Drifts 10–60 m: mounds whose lee side (+u) falls steeply, bent and broken, strong in some places and
+    // faint in others; scoured hollows.
+    let phase = u * 16.0 + 1.1 * vnoise(u * 5.0, v * 5.0, 5, 5, 99) + 0.6 * vnoise(u * 11.0, v * 11.0, 11, 11, 100);
     let t = phase - phase.floor();
     let saw = if t < 0.8 { smooth(t / 0.8) } else { 1.0 - smooth((t - 0.8) / 0.2) };
-    let amp = 0.5 + 0.5 * smooth(((vnoise(u * 4.0, v * 4.0, 4, 4, 100) + 1.0) * 0.5).clamp(0.0, 1.0));
-    let mut h = 2.5 * (saw - 0.45) * amp;
-    // Scoured hollows: dark, hard, a little lower.
-    let sc = smooth(((vnoise(u * 20.0, v * 20.0, 20, 20, 101) - 0.25) / 0.4).clamp(0.0, 1.0));
-    h -= 0.6 * sc;
-    let b = 1.0 + 0.04 * (saw - 0.45) - 0.12 * sc;
+    let amp = 0.15 + 0.85 * smooth(((vnoise(u * 4.0, v * 4.0, 4, 4, 101) + 0.3) / 0.9).clamp(0.0, 1.0));
+    let broken = smooth(((vnoise(u * 8.0, v * 14.0, 8, 14, 102) + 0.3) / 0.6).clamp(0.0, 1.0));
+    let mut h = 2.0 * (saw - 0.45) * amp * broken;
+    let sc = smooth(((vnoise(u * 20.0, v * 20.0, 20, 20, 103) - 0.25) / 0.4).clamp(0.0, 1.0));
+    h -= 0.5 * sc;
+    let b = 1.0 + 0.04 * (saw - 0.45) * amp - 0.1 * sc;
     (h, b)
 }
 
@@ -420,9 +433,10 @@ pub(crate) fn bake_layer(layer: usize) -> Layer {
             recipe((x as f32 + 0.5) / n as f32, (y as f32 + 0.5) / n as f32)
         })
         .collect();
-    let count = hb.len() as f32;
-    let mean_h = hb.iter().map(|p| p.0).sum::<f32>() / count;
-    let mean_b = hb.iter().map(|p| 1.0 + (p.1 - 1.0) * contrast).sum::<f32>() / count;
+    // (Summed in f64: 262 144 f32 terms drift by a part in a thousand.)
+    let count = hb.len() as f64;
+    let mean_h = (hb.iter().map(|p| p.0 as f64).sum::<f64>() / count) as f32;
+    let mean_b = (hb.iter().map(|p| (1.0 + (p.1 - 1.0) * contrast) as f64).sum::<f64>() / count) as f32;
     for p in &mut hb {
         p.0 -= mean_h;
         p.1 = (1.0 + (p.1 - 1.0) * contrast) / mean_b;
@@ -533,7 +547,8 @@ pub(crate) fn dummy_image() -> Image {
 /// A contact sheet of the nine layers, each shown as brightness × a lit
 /// relief (light from the upper left), plus a row of the same at 4× (a
 /// 4 × 4 repeat, to show the tiling), as an 8-bit RGB image, rows × 3 columns.
-pub(crate) fn contact_sheet(texels: usize) -> (usize, usize, Vec<u8>) {
+#[cfg(test)]
+pub(crate) fn contact_sheet(texels: usize, light: (f32, f32)) -> (usize, usize, Vec<u8>) {
     let pad = 8;
     let cell = texels;
     let (w, h) = (3 * cell + 4 * pad, 3 * cell + 4 * pad);
@@ -545,8 +560,8 @@ pub(crate) fn contact_sheet(texels: usize) -> (usize, usize, Vec<u8>) {
         for y in 0..cell {
             for x in 0..cell {
                 let p = l[((y * n) / cell) * n + (x * n) / cell];
-                // Light from the upper left, exaggerated so small relief shows.
-                let shade = (0.75 - 3.0 * (p[0] * 0.7 + p[1] * 0.7)).clamp(0.2, 1.4);
+                // Light from `light` (a direction in the tile's plane), exaggerated so small relief shows.
+                let shade = (0.75 - 3.0 * (p[0] * light.0 + p[1] * light.1)).clamp(0.2, 1.4);
                 let v = (0.55 * p[3] * shade * 255.0).clamp(0.0, 255.0) as u8;
                 let o = ((cy + y) * w + cx + x) * 3;
                 let tint = if layer / 3 == 2 { [0.92, 0.97, 1.0] } else if layer / 3 == 1 { [1.0, 0.94, 0.82] } else { [0.9, 0.9, 0.9] };
@@ -556,7 +571,6 @@ pub(crate) fn contact_sheet(texels: usize) -> (usize, usize, Vec<u8>) {
             }
         }
     }
-    let _ = (SURFACES, BANDS);
     (w, h, out)
 }
 
@@ -572,9 +586,9 @@ mod tests {
         let n = config().texels;
         for layer in 0..LAYERS {
             let l = bake_layer(layer);
-            let count = l.len() as f32;
-            let mb = l.iter().map(|p| p[3]).sum::<f32>() / count;
-            let mh = l.iter().map(|p| p[2]).sum::<f32>() / count;
+            let count = l.len() as f64;
+            let mb = (l.iter().map(|p| p[3] as f64).sum::<f64>() / count) as f32;
+            let mh = (l.iter().map(|p| p[2] as f64).sum::<f64>() / count) as f32;
             assert!((mb - 1.0).abs() < 1e-3, "layer {layer}: mean brightness {mb}");
             assert!(mh.abs() < 1e-3, "layer {layer}: mean height {mh}");
             let top = mips(&l, n).pop().expect("top mip").1[0];
@@ -600,7 +614,8 @@ mod tests {
     #[test]
     #[ignore]
     fn sheet() {
-        let (w, h, rgb) = contact_sheet(512);
+        for (name, light) in [("groundtex-sheet.png", (0.7, 0.7)), ("groundtex-sheet-b.png", (-0.9, 0.3))] {
+        let (w, h, rgb) = contact_sheet(512, light);
         let mut rgba = Vec::with_capacity(w * h * 4);
         for p in rgb.chunks_exact(3) {
             rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
@@ -614,6 +629,7 @@ mod tests {
         );
         let dir = crate::sim_bridge::simthread::repo_dir("out");
         let _ = std::fs::create_dir_all(&dir);
-        img.try_into_dynamic().expect("convertible").to_rgb8().save(dir.join("groundtex-sheet.png")).expect("save");
+        img.try_into_dynamic().expect("convertible").to_rgb8().save(dir.join(name)).expect("save");
+        }
     }
 }
