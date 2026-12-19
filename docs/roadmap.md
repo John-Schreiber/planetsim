@@ -333,6 +333,19 @@ Today only dust has its own optics, as constants in `render/skylut.rs`.
 - Once the amounts are stocks, they can feed back on climate (volcanic
   winter, smoke cooling), as a separate sim decision.
 
+**Aurora on the sea** (owner, 2026-12-19: "much later", undecided).
+Suggested: yes near the water, barely from space.
+- **Near the ground:** calm water seen at a low angle mirrors a strong
+  aurora as long, blurred green streaks. Wind breaks it up into a faint
+  glow. From orbit the sea, seen from above, mirrors only about 2 %.
+- **How:** the sea already mirrors the sky table, but the aurora is drawn
+  as its own mesh and isn't in it. Look up a small, soft map of the
+  aurora's brightness in the mirrored direction, blurred by the waves, on
+  night-side sea only. No second drawing of the curtains.
+- **Goes with it:** the same map can cast a faint green light on snow and
+  ice, which may show more often than the reflection.
+- After the real lake shores, so that still lakes mirror it too.
+
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
 and it should stay in libraries. Only `crates/audio` enforces that today.
