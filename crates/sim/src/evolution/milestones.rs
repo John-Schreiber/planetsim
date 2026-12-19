@@ -44,7 +44,7 @@ impl Evolution {
             .filter(|(i, _)| !self.reached.iter().any(|r| r.milestone as usize == *i))
             .filter(|(_, m)| match m.test {
                 Test::O2Above(bar) => !self.lineages.is_empty() && o2_bar > bar,
-                Test::Alive(n) => self.lineages.len() >= n,
+                Test::Alive(n) => self.totals.species >= n as f64,
                 Test::Ever(n) => self.tree.len() >= n,
                 Test::LandOverSea => t.biomass > 0.0 && t.land_biomass > t.biomass - t.land_biomass,
                 Test::CoalAbove(c) => t.coal > c,

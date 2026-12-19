@@ -97,7 +97,7 @@ fn underscore_files_load_before_other_scripts() {
 fn shipped_rules_load() {
     let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
     assert_eq!(r.error, None);
-    let lush = World { biomass: 1.0, land_biomass: 0.4, alive: 200.0, o2_bar: 0.21, fire: 0.4, ..Default::default() };
+    let lush = World { biomass: 1.0, land_biomass: 0.4, alive: 200.0, ways: 200.0, o2_bar: 0.21, fire: 0.4, ..Default::default() };
     let income = r.income(&lush);
     assert!(income > 400.0 && income < 800.0, "{income}");
     assert_eq!(r.bonus(&Milestone { slug: "wildfire".into(), myr: 1.0 }), 80.0);
@@ -259,7 +259,7 @@ fn actions_all_nine_evaluate_and_ignite_explains_refusal() {
     let r = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules"));
     assert_eq!(r.error, None);
     let costs: Table = r.rules().unwrap().get("cost").expect("rules.cost");
-    let lush = World { biomass: 1.0, land_biomass: 0.4, alive: 200.0, o2_bar: 0.21, fire: 0.4, ..Default::default() };
+    let lush = World { biomass: 1.0, land_biomass: 0.4, alive: 200.0, ways: 200.0, o2_bar: 0.21, fire: 0.4, ..Default::default() };
     let actions = [
         Action { kind: "impact".into(), size_km: 10.0, strength: 0.0, lead_myr: 0.0 },
         Action { kind: "comet".into(), size_km: 10.0, strength: 0.0, lead_myr: 0.0 },

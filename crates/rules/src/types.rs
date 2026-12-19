@@ -9,6 +9,9 @@ pub struct World {
     pub biomass: f64,
     /// Living lineages.
     pub alive: f64,
+    /// Distinct ways of life alive (habitat, energy, tier, traits): what
+    /// income pays for, instead of the kinds alive.
+    pub ways: f64,
     /// Living many-celled lineages.
     pub complex: f64,
     /// Mean surface temperature, °C.

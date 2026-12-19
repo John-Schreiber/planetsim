@@ -36,14 +36,18 @@ use crate::traits::{Fold, Table};
 mod ecology;
 mod milestones;
 mod player;
+mod sameness;
 mod shocks;
 mod speciation;
+mod species;
 mod taxonomy;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
+pub use sameness::{Sameness, ways_of_life};
+pub use species::DrawnSpecies;
 pub use taxonomy::article;
 pub use types::*;
 
@@ -122,6 +126,20 @@ pub struct Evolution {
     /// Lineages alive before the last mass extinction, until diversity
     /// gets back there.
     recovery_target: Option<usize>,
+    /// Per region, the realms (`realms::realms()` indices, as bits) that
+    /// hold its sea part and its land part; derived each step, not saved.
+    #[serde(skip)]
+    pub realm_sea: Vec<u16>,
+    #[serde(skip)]
+    pub realm_land: Vec<u16>,
+    /// Births and deaths of kinds by cause since the world began: a
+    /// diagnostic (`Sameness`), not saved.
+    #[serde(skip)]
+    pub counters: Counters,
+    /// When each tier (`realms::tiers()` order) first held a living kind: a
+    /// diagnostic for the order tiers appear in, not saved.
+    #[serde(skip)]
+    pub tier_first_myr: Vec<Option<f64>>,
 }
 
 impl Evolution {
@@ -180,6 +198,10 @@ impl Evolution {
             reached: Vec::new(),
             eras: Vec::new(),
             recovery_target: None,
+            counters: Counters::default(),
+            tier_first_myr: Vec::new(),
+            realm_sea: Vec::new(),
+            realm_land: Vec::new(),
             space,
         };
         for _ in 0..p.attractor_count {
@@ -217,6 +239,11 @@ impl Evolution {
                 converged: None,
                 radiation: 0.0,
                 pop: vec![0.0; self.space.len()],
+                rich: vec![0.0; self.space.len()],
+                t_mean: vec![0.0; self.space.len()],
+                t_sd: vec![0.0; self.space.len()],
+                apart_myr: 0.0,
+                diverged_myr: 0.0,
                 biomass: 0.0,
                 size: if innov & bit(innov::MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
                 genus: 0,
@@ -237,7 +264,7 @@ impl Evolution {
             let food = [1.0, 0.5];
             for r in 0..self.space.len() {
                 let fold = self.fold(p, &l);
-                l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, food, [0.0; 2], ecology::Local::default()) as f32;
+                l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, food, [0.0; 2], ecology::Local::default(), (l.t_opt, p.spread_min_k)) as f32;
             }
             self.lineages.push(l);
         }
@@ -389,7 +416,7 @@ impl Evolution {
     /// What readers outside the sim need of life per region and lineage
     /// (life-roles spec §8 request 2): built on demand from the live
     /// state, so it can't drift from it.
-    pub fn snapshot(&self) -> LifeSnapshot {
+    pub fn snapshot(&self, p: &EvolutionParams) -> LifeSnapshot {
         let alive: Vec<usize> = (0..self.lineages.len()).filter(|&l| self.lineages[l].pop.iter().any(|&p| p > 0.0)).collect();
         let mut regions: Vec<RegionLife> =
             (0..self.space.len()).map(|r| RegionLife { key: self.region_key(r), lineages: Vec::new() }).collect();
@@ -416,6 +443,7 @@ impl Evolution {
                     t_opt_c: x.t_opt,
                     t_tol_k: x.t_tol,
                     water_need: x.water_need,
+                    species: x.species(p),
                 }
             })
             .collect();
@@ -438,15 +466,14 @@ impl Evolution {
         self.time_myr += dt;
         let t_max = p.max_temp_c(env.surface_pressure_bar);
         self.update_env(env);
-        self.ride_plates(env, dt_yr);
+        self.ride_plates(p, env, dt_yr);
         self.disperse(p, dt);
         let stats = self.ecology(p, dt, env.o2_bar, t_max);
         self.innovate(p, dt, env.o2_bar, t_max, &stats);
         self.lose(p, dt, env.o2_bar, t_max, &stats);
         self.transfer(p, dt);
-        self.split_ranges(p, t_max);
-        self.bud(p, dt, t_max);
-        self.adapt(p, dt, t_max, &stats);
+        self.split_ranges(p, dt, t_max);
+        self.adapt(p, dt);
         // Body size follows the body plan, however it was gained or lost
         // (founding, transfer, loss): many cells are at least a speck, a
         // single cell stays microscopic.
@@ -457,6 +484,7 @@ impl Evolution {
                 l.size.min(UNICELL_MAX_LOG_KG)
             };
         }
+        self.merge_copies(p);
         self.extinguish(p);
         self.feedbacks(p);
         self.fires(p, env.o2_bar, dt_yr / 1e6);

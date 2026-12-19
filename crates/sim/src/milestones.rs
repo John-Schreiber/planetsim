@@ -19,7 +19,7 @@ pub enum Test {
     Moment,
     /// Atmospheric O2 above this, bar.
     O2Above(f64),
-    /// This many lineages alive at once.
+    /// This many species alive at once (`LifeTotals::species`).
     Alive(usize),
     /// This many lineages ever, living and extinct.
     Ever(usize),

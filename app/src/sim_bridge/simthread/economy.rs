@@ -44,6 +44,7 @@ pub(super) fn rules_world(world: &World) -> rules::World {
         myr: s.myr,
         biomass: s.biomass,
         alive: s.alive as f64,
+        ways: s.ways as f64,
         complex: s.complex as f64,
         temperature_c: s.temperature_c,
         o2_bar: s.o2_bar,

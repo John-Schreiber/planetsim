@@ -87,7 +87,7 @@ mod tests {
         }
         assert!(seen.contains(&Ease::CrustInsert) || seen.contains(&Ease::PlateRelabel), "plates moved without a change: {seen:?}");
         // The snapshot of life names regions by key and lineages by order.
-        let snap = w.life.snapshot();
+        let snap = w.life.snapshot(&w.params.evolution);
         assert_eq!(snap.regions.len(), w.life.space.len());
         assert!(snap.regions.windows(2).all(|r| r[0].key < r[1].key));
         assert!(!snap.lineages.is_empty());

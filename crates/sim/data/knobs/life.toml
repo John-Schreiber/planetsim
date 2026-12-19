@@ -1101,3 +1101,223 @@ default = 2.0
 category = "Life"
 doc = "How sharply disease falls with a lineage's share of its region."
 
+
+[[knob]]
+key = "life.rich_per_density"
+field = "evolution.rich_per_density"
+units = "×"
+min = 0.0
+max = 100.0
+default = 6.0
+category = "Life"
+doc = "Species a region holds beyond the first, per unit of a kind's density (richness cap). TUNE."
+
+[[knob]]
+key = "life.rich_area_exp"
+field = "evolution.rich_area_exp"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.25
+category = "Life"
+doc = "Species–area exponent: richness cap grows as density^this (Earth 0.15–0.35, Rosenzweig 1995)."
+
+[[knob]]
+key = "life.rich_loss"
+field = "evolution.rich_loss_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+default = 2.0
+category = "Life"
+doc = "Rate richness above what a region holds falls back (a crash in density cuts species). TUNE."
+
+[[knob]]
+key = "life.founder_richness"
+field = "evolution.founder_richness"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.5
+category = "Life"
+doc = "Share of a source's richness beyond one species that founders arriving by dispersal carry. TUNE."
+
+[[knob]]
+key = "life.founder_spread"
+field = "evolution.founder_spread"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.6
+category = "Life"
+doc = "Share of the thermal spread that arriving founders carry. TUNE."
+
+[[knob]]
+key = "life.spread_min"
+field = "evolution.spread_min_k"
+units = "K"
+min = 0.0
+max = 20.0
+default = 0.5
+category = "Life"
+doc = "Thermal spread of the species in a region at one species."
+
+[[knob]]
+key = "life.spread_per_ln_rich"
+field = "evolution.spread_per_ln_rich"
+units = "K"
+min = 0.0
+max = 20.0
+default = 2.0
+category = "Life"
+doc = "Thermal spread added per e-fold of richness. TUNE."
+
+[[knob]]
+key = "life.spread_relax"
+field = "evolution.spread_relax_per_myr"
+units = "1/Myr"
+min = 0.0
+max = 100.0
+default = 0.5
+category = "Life"
+doc = "Rate the spread relaxes to its richness. TUNE."
+
+[[knob]]
+key = "life.adapt_floor"
+field = "evolution.adapt_floor"
+units = ""
+min = 0.0
+max = 10.0
+default = 0.25
+category = "Life"
+doc = "Local adaptation at zero spread, relative to the base rate (new mutation). TUNE."
+
+[[knob]]
+key = "life.adapt_ref_spread"
+field = "evolution.adapt_ref_spread_k"
+units = "K"
+min = 0.1
+max = 50.0
+default = 3.0
+category = "Life"
+doc = "Spread at which local adaptation runs at the base rate (breeder's equation: rate ∝ spread²)."
+
+[[knob]]
+key = "life.species_turnover"
+field = "evolution.species_turnover_exp"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.3
+category = "Life"
+doc = "Species of a kind over its range: mean richness × regions occupied^this (turnover between regions). TUNE."
+
+[[knob]]
+key = "life.isolation_myr"
+field = "evolution.isolation_myr"
+units = "Myr"
+min = 0.0
+max = 10000.0
+default = 20.0
+category = "Life"
+doc = "Time a range must be in separate pieces before a piece can become its own order. TUNE."
+
+[[knob]]
+key = "life.isolation_dt"
+field = "evolution.isolation_dt_k"
+units = "K"
+min = 0.0
+max = 100.0
+default = 6.0
+category = "Life"
+doc = "Thermal drift a piece needs from the main range to become its own order. TUNE."
+
+[[knob]]
+key = "life.diverge_myr"
+field = "evolution.diverge_myr"
+units = "Myr"
+min = 0.0
+max = 10000.0
+default = 10.0
+category = "Life"
+doc = "Time a part of a range must sit far from the rest in thermal optimum to become its own order. TUNE."
+
+[[knob]]
+key = "life.diverge_min"
+field = "evolution.diverge_min_k"
+units = "K"
+min = 0.0
+max = 100.0
+default = 8.0
+category = "Life"
+doc = "Least thermal distance from the kind's mean at which a part counts as diverged. TUNE."
+
+[[knob]]
+key = "life.diverge_sd_mult"
+field = "evolution.diverge_sd_mult"
+units = "×"
+min = 0.0
+max = 100.0
+default = 2.5
+category = "Life"
+doc = "A part diverges when further than this many spreads from the kind's mean. TUNE."
+
+[[knob]]
+key = "life.innovation_species_exp"
+field = "evolution.innovation_species_exp"
+units = ""
+min = 0.0
+max = 2.0
+default = 0.3
+category = "Life"
+doc = "Innovation chance of a kind scales with its species to this power. TUNE: keeps the pace of innovation near the pre-orders pace."
+
+[[knob]]
+key = "life.merge_dt"
+field = "evolution.merge_dt_k"
+units = "K"
+min = 0.0
+max = 100.0
+default = 5.0
+category = "Life"
+doc = "An innovation that would found a kind matching a living one (same traits, habitat, energy) within this many K joins it instead. TUNE."
+
+[[knob]]
+key = "life.slots_scale"
+field = "evolution.slots_scale"
+units = "×"
+min = 0.01
+max = 100.0
+default = 0.7
+category = "Life"
+doc = "Scale on the tiers' slots per realm: kinds a region holds per realm and tier before competition gets harsher. TUNE."
+
+[[knob]]
+key = "life.slot_harshness"
+field = "evolution.slot_harshness"
+units = "×"
+min = 0.0
+max = 100.0
+default = 1.0
+category = "Life"
+doc = "How much harder the other kinds of a group over its slots press on each other. TUNE."
+
+[[knob]]
+key = "life.way_of_life_k"
+field = "evolution.way_of_life_k"
+units = ""
+min = 0.0
+max = 10.0
+default = 0.5
+category = "Life"
+doc = "Kinds that differ in traits share a resource less: falls e-fold per this much × traits differing. TUNE."
+
+[[knob]]
+key = "life.way_floor"
+field = "evolution.way_floor"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.6
+category = "Life"
+doc = "Least sharing between kinds of the same guild however different their traits. TUNE."
