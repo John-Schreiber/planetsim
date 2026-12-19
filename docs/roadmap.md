@@ -267,6 +267,21 @@ fullscreen, vsync, frame limits).
 4. **Launcher**, after the menu: reads the same type and writes the same
    file. Open: its own program, or a first screen in the app.
 
+**Topographic map view** (owner, 2026-12-19: bumped up; now, beside the
+ground work, on its own branch). A new map layer, from
+[growth directions §5](growth-directions.md#5-readable-maps-and-modes).
+1. **First version:** flat height tints in steps, brown contour lines with
+   every fifth one heavier, blue water with depth lines, rivers as clean
+   lines, light hill shading, no ground texture. On the globe, the flat
+   map and down to the ground.
+   - Heights are the real ones, not the exaggerated drawn ones.
+   - The spacing of the lines follows the zoom, as map scales do, in steps
+     that nest, so lines are added between the old ones and none move. The
+     legend names the spacing in use.
+   - Lines keep the same width on screen, with no shimmer or moiré.
+2. **Later:** heights written on the heavy lines, names of peaks and seas,
+   watersheds, the fully schematic mode with plate symbols.
+
 **Small fixes seen from space** (owner, 2026-12-19, from a night-side
 screenshot at 18,476 km, 4K; none touches the ground shader):
 - [ ] **Aurora ends:** the southern ring stops at full height at both ends
