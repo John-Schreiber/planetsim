@@ -132,7 +132,10 @@ disagree on order, this list wins.
    modern sunlight. The other missing pieces of early-Earth phases 0–1
    are listed in the
    [review](deprecated-review.md); decide which of them T also needs when
-   this step starts. Check the review's list of regular-grid leftovers
+   this step starts. **Ozone goes here** too, since it decides when life
+   reaches land, and the **nutrient stocks with their space sources** if
+   they are ready, so that T tunes them once (see "Ozone and elements from
+   space" below). Check the review's list of regular-grid leftovers
    too, so T doesn't tune rates that depend on sample spacing. Then **T**
    (tuning) and **V** (verification).
 8. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing), with boulders
