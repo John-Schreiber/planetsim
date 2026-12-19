@@ -85,6 +85,25 @@ disagree on order, this list wins.
      Thin beds and joints are sized as drawn on screen; thick formations
      stretch with the relief. Review this when the relief scale is tuned
      again as the terrain improves.
+   - **Look for bare land: painted badlands** (owner, 2026-12-19: photos of
+     the Painted Desert and Little Painted Desert, Arizona, as the model for
+     land before plants). What makes them work, in order:
+     1. **Colour in level bands through the hills**, continuing from one
+        hill to the next, with soft edges: the exposed layers above, on
+        gentle slopes too where nothing covers them.
+     2. **Rounded hills cut by close-set gullies** running straight down the
+        slope, getting finer towards the crest. The gullies give the scale.
+        Soft rock only (shale, mudstone, ash); hard rock keeps cliffs.
+     3. **Colour washed downhill** in streaks, and pale flat wash between
+        the hills.
+     Plants hold soil, so all three fade as cover grows.
+     Colour by era: rust needs oxygen. Before it, grey, blue-green, buff
+     and near-black; red bands only in layers laid down after oxygen rose,
+     so a cliff shows when it happened. Today each rock's redness is fixed
+     in `materials.toml` and warm soils redden whatever the air
+     (`ground.rs`), so this needs a link to oxygen (sim branch).
+     The gullies must be real ground or a fixed baked shape, not noise, and
+     not move with zoom.
    - **Shadows filled by the air** (owner): more ambient light on the
      ground, scaled by air density and haze. Near-vacuum gives hard lunar
      shadows, Earth soft blue ones, thick haze a dim, almost shadowless
