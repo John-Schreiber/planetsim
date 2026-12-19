@@ -36,6 +36,9 @@ pub(crate) struct AppConfig {
     pub(crate) bench: Option<String>,
     /// `PLANETSIM_BENCH_VIEWS`: optional comma-separated view filter.
     pub(crate) bench_views: Option<Vec<String>>,
+    /// `PLANETSIM_BENCH_LIVE`: the bench leaves the simulation running, to
+    /// price what it adds to a frame (default: paused).
+    pub(crate) bench_live: bool,
     /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
     /// CDLOD globe tiles (A/B comparison escape hatch).
     pub(crate) legacy_globe: bool,
@@ -114,6 +117,7 @@ impl AppConfig {
             demo_site: get("PLANETSIM_DEMO_SITE"),
             bench: get("PLANETSIM_BENCH"),
             bench_views,
+            bench_live: is_truthy(get("PLANETSIM_BENCH_LIVE").as_deref()),
             legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
             patch_enabled: is_truthy(get("PLANETSIM_PATCH").as_deref()),
             patch_km,
