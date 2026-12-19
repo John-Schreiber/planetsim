@@ -137,21 +137,33 @@ place life, but can aim an impact and hope.
 
 ## Phases
 
-Each after early-earth phase 5 (the base rate and `Evolution::originate`).
+Revised phasing (2026-12-05 technical review): fold Phase 1 directly into
+[early-earth.md](early-earth.md) Phase 5 so `origins.toml`, `OriginRecord`,
+`origin_deck`, `prebiotic_soup`, and snapshot `FORMAT` are built in one pass;
+decouple Shadow Biosphere (needs only `biochem: u8`) and Return from the Moon
+(needs only `boil_ocean_size`, with Moon scar rendering hooking in whenever
+DESIGN 23 lands).
 
-1. **Birthplaces as rows:** vents and ponds move into `origins.toml` rows;
-   add sea ice and deep crust (their site terms exist in the sim:
-   sea ice, heat flow, crust thickness). Origin record on the founder.
-2. **Paths:** impact-made chemistry (crater boost with decay), lightning
-   and UV (needs storm activity and surface UV from the climate).
-3. **Panspermia, natural and aimed:** cargo on sampled impacts; the cargo
-   choice and odds on ordered impacts; the "rate off" rule.
+1. **Birthplaces as rows (merged with Early Earth Phase 5):** `origins.toml`
+   defines each birthplace as data (`weight`, `energy`, `starter_traits`,
+   `hydrostatic` flag — no hardcoded Rust match arms, per Luau+data rule);
+   add vents, ponds, sea ice and deep crust; `OriginRecord` on the founder;
+   pre-drawn `origin_deck` via `rules.origins(ctx)` at world creation;
+   endogenous `prebiotic_soup` stock.
+2. **Paths:** impact-made chemistry (crater hydrothermal boost scanned from
+   `World::impacts` with exponential decay), lightning and surface UV (from
+   climate convection, pressure and O2/ozone).
+3. **Panspermia, natural and aimed:** impact speed, angle and cargo on
+   `Impact`; scheduled aimed impacts with landing scatter; the "rate off"
+   rule; UI showing landing ellipse and odds before ordering.
 4. **Mineral takeover:** the proto-life stock, its layer, the takeover
    event.
-5. **Return from the Moon:** the ejecta reservoir and returns; ties to
-   DESIGN 23's moon.
-6. **Shadow biosphere:** the second roll and the mirror lineage's
-   isolation from the food web.
+5. **Return from the Moon (independent after Early Earth Phase 4):**
+   `EjectaStock` launched *before* sterilization runs, decaying over Myr;
+   reseeding when sterile; `moon_ejecta_hits` counter for DESIGN 23.
+6. **Shadow biosphere (independent after Phase 1):** `biochem: u8` on
+   `Lineage`, biochem-split `prod`/`het` food web, blocked cross-chirality
+   HGT, and `shadow_overlap` competition knob.
 7. **Cloud births and other solvents:** after the haze and the climate
    can carry them.
 
@@ -161,12 +173,105 @@ genesis; the origin record survives save and load; across seeds of
 `generated-hadean`, the mix of birthplaces follows the weights and the
 geography; aimed impacts change only odds, never force a start.
 
-## Open questions (defaults taken)
+## Technical notes and code traps (review, 2026-12-05)
 
-- **G1. Default weights:** vents and ponds high, ice and deep crust
-  medium, clouds and mineral low. Tune from seeds.
-- **G2. Shadow biosphere:** off in Earth scenarios, on in weird ones.
-- **G3. Aimed panspermia cost:** priced like a targeted asteroid plus a
-  cargo surcharge; the odds shown before ordering.
-- **G4. Return from the Moon:** on by default; returns keep the old
-  lineage's traits.
+Findings from auditing this plan against `crates/sim`, `crates/rules` and
+project principles before implementation:
+
+### 1. Quantitative birthplace balance
+`vent_field()` (`world.rs`) amplifies ridges/arcs 8× across ~25–35 % of ocean
+regions ($I_{\text{vent}} \approx 0.15\text{–}0.25$), while Hadean emergent
+volcanic wet–dry land covers ~2–8 % ($I_{\text{pond}} \approx 0.008\text{–}0.025$,
+10–30× smaller). Do **not** normalize $\sum_r a_r\,\text{site}_b(r) = 1$ per
+world (that would make one ice cell equal Snowball Earth). Keep local
+$\text{site}_b(r) \in [0, 1]$ and calibrate `weight_b` in `origins.toml`:
+
+- `vent = 1.0`, `pond = 8.0`, `ice = 3.0`, `crust = 0.5`, `mineral = 1.2`,
+  `cloud = 0.4`, with `life.origin_rate = 0.012 /Myr` (~150 Myr mean wait on
+  Hadean Earth: ~44 % vent / 36 % pond / 11 % mineral / 9 % crust on a warm
+  5 %-land Hadean world; ~45 % ice on a cold 15 %-ice faint-Sun world).
+- **Hydrostatic boiling nuance (DESIGN 1):** surface/pond sites use
+  $T_{\text{boil}}(P_{\text{air}})$; seafloor vents and deep crust keep
+  hydrostatic `life.t_max` (122 °C), declared by a `hydrostatic` flag in
+  `origins.toml`.
+- **Tidal cycling without `World::coast`:** `World::coast` is `#[serde(skip)]`
+  and skipped in forecasts (`skip_coast = true`). Derive `shelf_frac`
+  deterministically from `elevation` and `sea` inside `Evolution::update_env`.
+
+### 2. Endogenous `prebiotic_soup` stock (replaces zero-capacity trap)
+In `evolution.rs`, `Energy::Hetero` capacity is proportional to `prod[h]`,
+which is strictly `0` on a lifeless world — a pond heterotroph founder would
+die on tick 1. Rather than a static floor (set-point), track a lightweight
+regional **`prebiotic_soup` stock** (fed by reducing-air chemistry, UV,
+lightning and impact craters; consumed by heterotrophs and oxidized by O2).
+First heterotrophs boom on the soup and face real starvation pressure to
+evolve chemo- or photosynthesis once they draw it down or O2 rises.
+
+### 3. Sterilization, aimed panspermia & Moon ejecta
+- **Sterilization fix:** `impacts.vent_survival` (0.9) and `microbe_survival`
+  (0.6) are currently flat for all sizes, so even a 400 km ocean-boiling
+  asteroid cannot sterilize vents. Taper `spared` down to `0` across
+  `0.5–1.0 × planet.boil_ocean_size` (deep-crust refuges survive to `1.3×`).
+- **Panspermia survival:** extend `Impact` with `speed_km_s`, `angle_deg` and
+  `cargo`. Normal-speed survival $S = \exp(-(v\sin\theta / v_{\text{surv}})^2)
+  / (1 + (D / D_{\text{surv}})^{1.5})$ (airbursts braked by atmosphere).
+  With `aimed_panspermia_carry = 0.30` (rock) / `0.10` (comet), a slow
+  shallow 1 km rock gives ~20 % `P(carry) × P(survive)`; fast steep or large
+  strikes shift toward crater chemistry. Landing scatter:
+  `planet.aim_scatter = 0.03 rad/Myr × lead_myr`.
+- **Moon ejecta launch order:** inject `EjectaStock` (`ejecta_min_size = 10 km`,
+  `ejecta_yield = 0.4`, `ejecta_decay = 5 Myr`, `ejecta_return_rate = 0.25 /Myr`,
+  capped at 8 entries) **before** `life.impact()` / sterilization runs in
+  `world.rs`, since real spall escapes before oceans boil.
+
+### 4. Shadow biosphere & multi-origin isolation
+- **Cross-root HGT bug:** `Evolution::divergence()` returns `0.0` for separate
+  roots, letting unrelated origins swap genes during the first ~100 Myr. Add
+  `biochem: u8` (`0` primary, `1` shadow) on `Lineage` and skip HGT whenever
+  `a.biochem != b.biochem`.
+- **Food-web split (enemy release without scripted caps):** index `prod` and
+  `het` by `[habitat][biochem]`, so heterotrophs only eat matching chemistry
+  (and `fieldguide.rs` `guide_ecology` filters by `biochem`). Producers still
+  compete for light/space/vents scaled by `life.shadow_overlap` (`0.6` chemo,
+  `0.9` photo). Keep `dominance = x / total_all` so a lone rare shadow
+  lineage is not killed by monoculture disease.
+- **Extinct first-genesis tree:** `tree_rows()` currently collapses an
+  extinct prior root's descendants to 1 node; reserve subtree slots per root
+  so a sterilized first biosphere stays visible after a restart.
+
+### 5. Alien quirks via `origin_deck` (data + Luau, weird-not-Earth)
+- Do **not** call Lua inside `World::step()` (keeps `crates/sim` headless and
+  parallel forecasts pure Rust). Pre-draw ~10 validated `OriginQuirks` entries
+  once at world creation via `rules.origins(ctx)` (same pattern as
+  `rules.traits` and `rules.bodies`), stored in `Evolution::origin_deck` and
+  serialized in snapshots, with deterministic Rust fallbacks from
+  `origins.toml` when running headless without `crates/rules`.
+- Quirks follow the *weird-not-Earth* and *no-kingdoms* rules: `base_pigment_rgb`
+  (fed into `render.rs`, `stand.rs`, sea blooms and `plate.rs`, so alien or
+  panspermia biospheres read from orbit in purple/rust/teal/IR-black instead
+  of hardcoded Earth green), `chirality` / incompatible-chemistry lore note,
+  initial `form` bias, and a coined phonology stem (15 % coined / 85 %
+  Latin–Greek mix) for founding taxa and chronicle entries.
+- **Viewer & ledger plumbing:** crater hydrothermal glow and Moon ejecta
+  scars must use baked tiles / cell state (no extra per-pixel noise loops)
+  with smooth fade-out (no beats/pulses). Sync `ledger.milestones_paid` in
+  `World::assemble` so `first_life` can pay real credits on originated worlds
+  without paying on tick 1 of `modern` scenarios. Reconcile the `1/lead`
+  prose vs `1/sqrt(lead)` formula in `rules/actions.luau` when aimed
+  panspermia pricing is wired.
+
+## Open questions (defaults proposed, pending review)
+
+- **G1. Default weights:** `vent = 1.0`, `pond = 8.0`, `ice = 3.0`,
+  `crust = 0.5`, `mineral = 1.2`, `cloud = 0.4`, `life.origin_rate = 0.012 /Myr`
+  (unnormalized local `site_b ∈ [0, 1]`). Tune from 50-seed `generated-hadean`
+  histograms.
+- **G2. Shadow biosphere:** `life.shadow_rate_factor = 0.0` in Earth
+  scenarios, `0.05` in weird scenarios (`life.shadow_overlap = 0.6` chemo /
+  `0.9` photo).
+- **G3. Aimed panspermia cost:** targeted asteroid base × gentle-trajectory
+  factor `(1 + 1.5 * (1 - sin θ) * (18 / v))` + candidate survey surcharge
+  (`+120` rock, `+60` comet); odds and landing ellipse shown before ordering.
+- **G4. Return from the Moon:** on by default (`ejecta_min_size = 10 km`,
+  `ejecta_yield = 0.4`, `ejecta_decay = 5 Myr`, `ejecta_return_rate = 0.25 /Myr`);
+  returns keep the ejected lineage's traits, `biochem` and `base_pigment_rgb`.

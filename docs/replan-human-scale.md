@@ -329,6 +329,13 @@ The owner's preferred direction is roguelike
   4–7:** horizon shadows, water light with Beer–Lambert optics and silt
   and plankton (growth §6), glow, clouds from the sim's air shell layers (layer 0),
   lightning, optics.
+- **Cheap clouds driven by the sim** (owner, 2026-12-18): the sunrise and
+  sunset optics look great and should stay as they are; what the sky
+  lacks is clouds for that light to catch. Where they are and what kind
+  comes from the simulated climate (the air layers of step F), never
+  from decoration; drawing them must be cheap. Start with the small
+  prototype in [light phase 5](deprecated/light-weather-water.md#phase-5-clouds-and-weather-approved-with-a-feel-and-budget-gate),
+  but seen both from orbit and from the ground, and judge it at sunset.
 - **The Moon's effects on the planet** (owner, 2026-12-11: they come
   over): moonlight on the night side, the moon's glint on the ocean, the
   moon visible in the daytime sky through the atmosphere, and the phase
@@ -337,7 +344,8 @@ The owner's preferred direction is roguelike
   0.1's `moon-tex`) carries over unchanged.
 - **G4 and G5** rest: moonlight, tides and the waterline, fire and lava
   glow, dust and haze.
-- **[Aurora](deprecated/aurora.md)** (decisions taken; it needs the air layers),
+- **[Aurora](deprecated/aurora.md)**: the field as a sim stock and the story
+  hooks (the knob-driven first version is in the roadmap's next steps);
   sea and sky swell.
 - **Look:** saturation and value pass (V4, globe texture phase 5),
   curvature wear (L2).

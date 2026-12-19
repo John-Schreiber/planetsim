@@ -5,6 +5,7 @@ data/
 !crates/sim-space/data/
 !mods/*/data/
 saves/
+scenarios/*/.stamp
 # Local cache of an editor/agent tool
 /.serena/
 /play/
