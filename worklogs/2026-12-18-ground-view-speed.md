@@ -182,3 +182,16 @@ Options (owner choices marked *), with estimated gain at eye height:
 * **Baked coast warp** (item 1b): est. -1.5 ms; needs the Rust twins.
 * **Vertex gather once per tile, not per vertex** (compute pass writing a 9x9 per-tile grid of blended cell data): est. -8 ms vertex at eye; a few days, touches every tile consumer.
 * **Wall read for the bump only** (colours from the sphere direction): est. -6 ms; brings back vertical colour streaks on cliffs (owner refused).
+
+## Tile edge setting (`app/assets/graphics.toml`, `tile_px`, default 8)
+
+`PLANETSIM_TILE_PX` overrides it. Fast profile, 3840x2160 fullscreen, same
+camera. Screenshots: `out/tilepx-<px>-<view>.png`.
+
+| tile_px | land-eye mean/p99/opaque, tris | land-hover | land-38km |
+|---|---|---|---|
+| 8 | 57.8 / 74.1 / 56.4, 9.98 M | 35.7 / 40.7 / 33.9, 5.84 M | 13.1 / 19.0 / 10.9, 1.05 M |
+| 12 | 41.2 / 50.0 / 39.7, 5.26 M | 25.9 / 30.0 / 24.0, 2.95 M | 10.9 / 17.9 / 8.7, 0.50 M |
+| 16 | 35.7 / 41.1 / 34.4, 3.37 M | 21.4 / 23.9 / 19.5, 1.88 M | 10.0 / 11.5 / 7.9, 0.35 M |
+
+Even 16 px does not reach 16.7 ms at the eye or hover views.

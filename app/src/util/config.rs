@@ -57,7 +57,7 @@ pub(crate) struct AppConfig {
     /// and step-cost measurements, slow machines).
     pub(crate) no_forecast: bool,
     /// `PLANETSIM_TILE_PX`: ground tile edge target in pixels at 4K (default
-    /// `tiles::TARGET_PX_AT_4K`); for pricing larger tiles.
+    /// `assets/graphics.toml`); for pricing larger tiles.
     pub(crate) tile_px: Option<f32>,
     /// `PLANETSIM_SCREEN`: which screen the window opens on (`primary`, `other`,
     /// or a number); default `other` for demos, benches and named runs, else

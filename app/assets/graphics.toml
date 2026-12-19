@@ -1,0 +1,12 @@
+# Graphics settings read by app/src/render/tiles.rs (`graphics_config`).
+#
+#   format    schema version (1).
+#   tile_px   target edge of one ground tile quad on screen, in physical
+#             pixels at 4K (2160 px high; other heights scale it, so the
+#             same view keeps the same detail). Smaller = finer ground and
+#             more triangles. 8 is the full look; 12 and 16 cost much less
+#             close to the ground (docs/frame-time-plan.md, "Ground view,
+#             2026-12-18"). `PLANETSIM_TILE_PX` overrides it for one run.
+
+format = 1
+tile_px = 8.0

@@ -40,7 +40,7 @@ The page has nine parts:
   the bench prices (§5.1). Above ~300 m band 2 takes over (decision 2).
 - **Pixel size.** With a 60° vertical FOV on a 3840×2160 screen, one pixel
   spans ~0.5 mrad: ~5 cm at 100 m, ~0.5 m at 1 km. The CDLOD target of
-  8 px per quad edge (`TARGET_PX_AT_4K` in `tiles.rs`) gives a vertex
+  8 px per quad edge (`tile_px` in `app/assets/graphics.toml`) gives a vertex
   spacing of ~0.4 m at 100 m and ~4 m at 1 km.
 - **What that means in the tree.** On Earth a face edge is
   π/2 × 6,371 km ≈ 10,000 km, so a tile at level L is 10,000 km / 2^L

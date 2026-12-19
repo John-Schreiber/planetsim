@@ -65,12 +65,35 @@ pub(crate) fn max_level_for_radius(radius_m: f32) -> u32 {
     target.clamp(6, MAX_LEVEL)
 }
 
-/// Default target triangle edge in physical pixels at 4K (2160 px height),
-/// scaled by actual runtime viewport height so 1440p and 4K keep the same
-/// angular detail (`LD3`).
-pub(crate) const TARGET_PX_AT_4K: f32 = 8.0;
+/// `app/assets/graphics.toml`: the graphics settings.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GraphicsConfig {
+    format: u32,
+    /// Target tile quad edge in physical pixels at 4K (2160 px height),
+    /// scaled by the runtime viewport height so 1440p and 4K keep the same
+    /// angular detail (`LD3`).
+    pub(crate) tile_px: f32,
+}
 
-/// Reference screen height for [`TARGET_PX_AT_4K`].
+/// The graphics settings, read once.
+pub(crate) fn graphics_config() -> &'static GraphicsConfig {
+    static CONFIG: std::sync::OnceLock<GraphicsConfig> = std::sync::OnceLock::new();
+    CONFIG.get_or_init(|| {
+        let file = sim_core::data_file!("assets", "graphics.toml");
+        let cfg: GraphicsConfig =
+            sim_core::data::load_core_table(&file).unwrap_or_else(|e| panic!("graphics.toml: {e}"));
+        assert!(cfg.format == 1 && cfg.tile_px >= 1.0, "graphics.toml: format 1, tile_px >= 1");
+        cfg
+    })
+}
+
+/// The tile edge target in use: `PLANETSIM_TILE_PX` if set, else the file.
+pub(crate) fn target_px_at_4k_setting() -> f32 {
+    crate::util::config::AppConfig::get().tile_px.unwrap_or(graphics_config().tile_px)
+}
+
+/// Reference screen height for [`GraphicsConfig::tile_px`].
 pub(crate) const REFERENCE_HEIGHT_PX: f32 = 2160.0;
 
 /// Share of a tile level's effective distance range at which morphing begins
@@ -862,7 +885,7 @@ pub(crate) fn setup(
         last_active: 0,
         scratch: Vec::with_capacity(INITIAL_POOL),
         last_gpu: Vec::with_capacity(INITIAL_POOL),
-        target_px_at_4k: crate::util::config::AppConfig::get().tile_px.unwrap_or(TARGET_PX_AT_4K),
+        target_px_at_4k: target_px_at_4k_setting(),
         ctx_cache: sim_detail::ctx::TileCtxCache::new(
             sim_detail::ctx::DEFAULT_CACHE_CAPACITY,
             sim_detail::ctx::CTX_BUDGET_MS,
@@ -1142,7 +1165,7 @@ mod tests {
             frustum: FrustumPlanes::from_clip_from_world(clip_from_world),
             fov_y,
             viewport_height_px: viewport_h,
-            target_px_at_4k: TARGET_PX_AT_4K,
+            target_px_at_4k: graphics_config().tile_px,
             max_relief_radii,
             radius_m: 6.371e6,
             max_level: max_level_for_radius(6.371e6),
@@ -1459,7 +1482,7 @@ mod tests {
             frustum: FrustumPlanes::from_clip_from_world(proj.get_clip_from_view() * cam_tf.to_matrix().inverse()),
             fov_y: 0.70,
             viewport_height_px: 2160.0,
-            target_px_at_4k: TARGET_PX_AT_4K,
+            target_px_at_4k: graphics_config().tile_px,
             max_relief_radii: 0.02,
             radius_m: 6.371e6,
             max_level: MAX_LEVEL,
@@ -1625,7 +1648,7 @@ mod tests {
             last_active: 0,
             scratch: Vec::new(),
             last_gpu: Vec::new(),
-            target_px_at_4k: TARGET_PX_AT_4K,
+            target_px_at_4k: graphics_config().tile_px,
             ctx_cache: sim_detail::ctx::TileCtxCache::new(32, sim_detail::ctx::CTX_BUDGET_MS),
             ctx_snap: None,
         });
