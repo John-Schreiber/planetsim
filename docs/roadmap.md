@@ -89,8 +89,7 @@ disagree on order, this list wins.
         Earth set by eye to fill more than today.
      3. Scale the fixed ambient floor (0.1 to 0.3 with day and night off)
         by the air, down to starlight without any.
-     4. Haze from the sim's chemistry (sulphuric clouds, organic haze)
-        beside dust. If the sim has no such stock, derive one or wait.
+     4. Haze beside dust: see "Haze materials" below.
      5. Exposure that adapts slowly, or thick air is only dark.
      Check with pictures of one slope at 0, 0.01, 1, 10 and 90 bar, at
      noon and low sun.
@@ -191,6 +190,32 @@ fullscreen, vsync, frame limits).
    second list, and applied live where that is possible.
 4. **Launcher**, after the menu: reads the same type and writes the same
    file. Open: its own program, or a first screen in the app.
+
+**Haze materials** (owner, 2026-12-19; future, after "Shadows filled by
+the air"): dust, smoke, sulphur and water vapour each look different.
+Today only dust has its own optics, as constants in `render/skylut.rs`.
+- **One table** (TOML), a row per material: scattering and absorption per
+  channel, how strongly it scatters forward, layer height, and how it
+  swells in humid air. The sky table, the sky, the ground haze and the
+  shadows' fill all read that table, so a mod can add a haze.
+
+| Haze | Look | Source in the sim |
+|---|---|---|
+| Dust | ochre, wide glow round the sun, low | dust field, exists |
+| Smoke | brown-grey, darkens, bluish when thin, red sun | wildfires exist; needs a smoke amount that drifts and rains out |
+| Sulphate | milky white, high up, vivid sunsets; pale yellow when thick | volcanism exists; needs a sulphur stock |
+| Water | white to grey, low, whitens distance in humid air | air moisture, exists |
+| Organic | orange, high up | methane and CO2 exist; forms when methane is high against CO2 |
+
+- Sulphur dioxide itself is nearly clear: the haze is the sulphate
+  droplets it turns into.
+- **Local or global:** today's dust is one value for the whole planet.
+  Smoke, dust and fog need a coarse map; sulphate and organic haze can
+  stay global or by latitude.
+- **Cost:** mix the materials into one set of optics per place before the
+  haze march, so the pixel cost stays about what it is now.
+- Once the amounts are stocks, they can feed back on climate (volcanic
+  winter, smoke cooling), as a separate sim decision.
 
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
