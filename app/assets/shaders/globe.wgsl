@@ -760,9 +760,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let mafic = in.ground_b.x;
             let crag = mix(in.color.rgb * 0.55, vec3<f32>(0.04, 0.04, 0.045), mafic * 0.7) + vec3<f32>(0.03);
             base = mix(base, crag, smoothstep(0.25, 0.75, steep) * 0.8);
-            // Patchy snow on high ground, more on gentle slopes.
-            let snow_line = 0.62 + 0.08 * looks.x;
-            let snow = smoothstep(snow_line, snow_line + 0.05, height + 0.04 * h0) * (1.0 - 0.6 * steep);
+            // Snow by climate, height and the drawn relief's own slope (not the bump noise, which striped
+            // every mountainside with snow and rock): it lies where the cell is cold (below about -2 C
+            // fully from -8 C) or high (the old line), and slides off faces steeper than ~25 degrees (all
+            // gone by ~42). The noise only roughens the edge slightly.
+            let edge = 0.03 * looks.x + 0.02 * h0;
+            let cold = 1.0 - smoothstep(-8.0, -2.0, in.climate.w * 80.0 - 40.0 + edge * 40.0);
+            let high = smoothstep(0.62, 0.67, height + edge);
+            let snow = max(cold, high) * (1.0 - smoothstep(0.42, 0.68, geo + edge));
             base = mix(base, vec3<f32>(0.85, 0.87, 0.9), snow);
 
             // Roughness by what the ground is made of (§3 table): sand
