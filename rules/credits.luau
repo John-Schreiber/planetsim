@@ -8,15 +8,18 @@
 -- Credits per Myr. w = {
 --   myr, temperature_c,
 --   biomass, land_biomass, tool_users  (life's index: about 1 when lush),
---   alive, complex                     (living lineages; many-celled ones),
+--   alive, ways, complex               (living orders; distinct ways of life
+--                                       among them; many-celled orders),
 --   o2_bar, co2_ppm                    (Earth today: 0.21, 280),
 --   fire                               (wildfire activity, 0-1, land mean),
 -- }
 rules.income = function(w)
 	-- biomass is about 1 on a lush planet; diversity counts with diminishing
 	-- returns; many-celled life adds a little on top.
-	-- A lush planet with 200 lineages pays about 500 per Myr.
-	local base = 100 * w.biomass * math.log(1 + w.alive) + 0.5 * w.complex
+	-- Income pays for filled ways of life (habitat, energy, tier, traits),
+	-- not for the number of kinds. A lush planet with 200 ways pays about
+	-- 500 per Myr.
+	local base = 100 * w.biomass * math.log(1 + w.ways) + 0.5 * w.complex
 	-- Green continents pay a little extra: life that left the sea is the
 	-- harder-won part of a biosphere (up to +20% when land holds half).
 	local landed = 1 + 0.4 * math.min(w.land_biomass / math.max(w.biomass, 1e-9), 0.5)
