@@ -135,7 +135,8 @@ pub(crate) struct Win {
     width: Option<Val>,
     /// `placed` as last written to `Places`.
     remembered: Option<Vec2>,
-    /// Rolled up by hand (the − button).
+    /// Rolled up by hand (the − button) or from the start
+    /// (`rolled_at_start` in layout.toml).
     shade: bool,
     /// Placed before every other window (the pin button).
     pinned: bool,
@@ -178,7 +179,7 @@ impl Win {
             full: Vec2::ZERO,
             width: None,
             remembered: None,
-            shade: false,
+            shade: layout().starts_rolled(key),
             pinned: false,
             shut: false,
             toggle: None,

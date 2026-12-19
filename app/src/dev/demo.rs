@@ -208,6 +208,28 @@ const RELIEF_DEMO: &[(f32, &str)] = &[
     (31.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=sky`: rugged land from about 200 km: rivers on the
+/// ground, then the view tilted to the horizon and up to the zenith (owner,
+/// 2026-12-18: rivers hung in the sky, and the view stopped at horizontal).
+const SKY_DEMO: &[(f32, &str)] = &[
+    (5.0, "rugged"),
+    (5.1, "uninspect"),
+    (5.25, "zoom"),
+    (5.3, "alt=0.032"),
+    (9.0, "shot"),
+    (9.1, "look=0.8"),
+    (10.0, "shot"),
+    (10.1, "look=3.0"),
+    (11.0, "shot"),
+    (11.1, "look=0.0"),
+    (11.2, "river"),
+    (11.3, "zoom"),
+    (11.4, "alt=0.3"),
+    (15.0, "shot"),
+    (15.1, "alt=0.032"),
+    (19.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=overhead`: the same spot looking straight down from 100
 /// and 500 km, at noon (overhead slope contrast off, then the default) and
 /// at dusk, the sim paused (relief under a high sun; owner feedback
@@ -298,7 +320,8 @@ pub(crate) fn demo(
     mut commands: Commands,
     time: Res<Time>,
     link: Res<Link>,
-    mailbox: Res<SimMailbox>,
+    // Grouped: a system takes at most 16 inputs.
+    (mailbox, latest): (Res<SimMailbox>, Res<crate::ui::Latest>),
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     floating_origin: Res<crate::input::camera::FloatingOrigin>,
@@ -308,7 +331,8 @@ pub(crate) fn demo(
     mut day: ResMut<crate::input::camera::DayNight>,
     mut ui_state: ResMut<crate::ui::UiState>,
     mut state: ResMut<Interact>,
-    mut step: Local<usize>,
+    // The next step, and the last ground seen at the middle of the screen.
+    mut progress: Local<(usize, Option<crate::input::pick::Hit>)>,
     mut shots: Local<u32>,
     mut inspected: Local<Option<Vec3>>,
 ) {
@@ -318,7 +342,10 @@ pub(crate) fn demo(
     }
     let now = time.elapsed_secs();
     let (Ok(window), Ok((cam, tf))) = (window.single(), camera.single()) else { return };
-    let Some(h) = crate::input::pick::screen_center(window, cam, tf, &floating_origin, &globe, &map) else { return };
+    let (step, last_hit) = &mut *progress;
+    // Looking at the sky, the script goes on with the last ground it saw.
+    *last_hit = crate::input::pick::screen_center(window, cam, tf, &floating_origin, &globe, &map).or(*last_hit);
+    let Some(h) = *last_hit else { return };
     // Keep the brush ring up through the raise step.
     let script = match cfg.demo_name() {
         Some("focus") => FOCUS_DEMO,
@@ -327,6 +354,7 @@ pub(crate) fn demo(
         Some("coast") => COAST_DEMO,
         Some("holes") => HOLES_DEMO,
         Some("relief") => RELIEF_DEMO,
+        Some("sky") => SKY_DEMO,
         Some("overhead") => OVERHEAD_DEMO,
         Some("coastab") => COASTAB_DEMO,
         Some("ui") => UI_DEMO,
@@ -405,6 +433,14 @@ pub(crate) fn demo(
                 let best = (0..n).filter(|&i| e[i] > sea && warm(i)).max_by(|&a, &b| score(a).total_cmp(&score(b)));
                 if let Some(i) = best {
                     *inspected = Some(crate::to_bevy(t.pos[i]).normalize());
+                }
+            }
+            "river" => {
+                // The biggest river reach, to see that rivers lie on the land.
+                let reach = latest.0.iter().flat_map(|f| &f.rivers).max_by(|a, b| a.2.total_cmp(&b.2));
+                info!("demo: biggest river reach {reach:?}");
+                if let Some(p) = reach.and_then(|r| globe.topology.pos.get(r.0 as usize)) {
+                    *inspected = Some(crate::to_bevy(*p).normalize());
                 }
             }
             "bare" => {

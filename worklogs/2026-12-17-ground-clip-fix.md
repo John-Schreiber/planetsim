@@ -100,11 +100,43 @@ The owner saw river lines in the sky in the play build. `draw_rivers`,
 at planet-centred positions, but since L1-2 the world is drawn relative to
 the camera. All three now go through `FloatingOrigin::to_drawn`. Two tests:
 the shift itself, and a scan that fails when a file draws gizmos without it.
-App tests: 88 passed. Not yet looked at in the running app.
+App tests: 88 passed. Seen in the running app at 204 and
+1,911 km (`PLANETSIM_DEMO=sky`): the biggest river lies on the land.
 
 ### Looking above the horizon (2026-12-18)
 
 Owner: the camera can't tilt above horizontal. Above 500 m the tilt was
 capped at 1.55 rad, and the look angle at ±1.2. The view now goes from
 straight down to the zenith at any height (`max_tilt`); the flat map keeps
-its old limit. App tests: 89 passed. Not yet looked at in the running app.
+its old limit. App tests: 89 passed. Seen in the running app: the view
+tilts to the sky and on to the zenith.
+
+## Scale panel and starting layout (owner's feedback, 2026-12-18)
+
+- The altimeter panel changed width with the scale bar while zooming. The
+  bar and its label now sit in slots of fixed width (`app/src/ui/hud.rs`).
+- The panels covered most of the globe at start. The ones named in
+  `rolled_at_start` (`app/assets/layout.toml`) now start rolled up to their
+  title; a click on the title opens them. Reset window layout goes back to
+  this start.
+- `PLANETSIM_DEMO=sky` takes pictures at the ground, the horizon and the
+  zenith. The demo script used to stop when the middle of the screen showed
+  sky; it now goes on with the last ground it saw.
+- Rivers and animal markers fade out towards the horizon
+  (`util::math::horizon_fade`): both are drawn above the ground, so far ones
+  stood against the sky. River lines also fade below about 75 km, where
+  lines 7.6 km up would pass overhead.
+- LIFE and FORECAST opened again after rolling up, because the code that
+  picks their tab or view showed it every frame. It now leaves a rolled-up
+  window alone.
+
+Seen in the running app: the panels start rolled up, and no river or animal
+stands in the sky. Not seen: the altimeter keeping its width while zooming
+(it was rolled up in the pictures; a test covers the bar's length). App
+tests: 92 passed. Lint: exit 0, nothing in `app`.
+
+## Decisions for review: starting layout
+
+- Rolled up at start: tool, legend, planet, forecast, altimeter, life.
+  Why: the owner found the globe crowded. To reverse: set
+  `rolled_at_start = []`, or take single names out.
