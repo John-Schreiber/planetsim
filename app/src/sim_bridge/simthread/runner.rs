@@ -463,7 +463,7 @@ impl SimLoopState {
             notices: self.notices.clone(),
             plate_rotations: world.plate_rotations(),
             changes,
-            life_regions: std::sync::Arc::new(world.life.snapshot()),
+            life_regions: std::sync::Arc::new(world.life.snapshot(&world.params.evolution)),
         };
         mailbox.set_carrying(self.carrying.as_ref().map(|(_, name)| name.clone()));
         if let Some(p) = self.inspecting {

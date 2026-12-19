@@ -44,7 +44,9 @@ impl Evolution {
             if total <= 0.0 {
                 continue;
             }
-            let chance = 1.0 - (-p.innovation_per_myr * total * dt).exp_d();
+            // Every species of the kind is a chance to hit on it.
+            let species = l.species(p).max(1.0).powf_d(p.innovation_species_exp);
+            let chance = 1.0 - (-p.innovation_per_myr * total * species * dt).exp_d();
             if self.rng.f64() >= chance {
                 continue;
             }
@@ -122,10 +124,15 @@ impl Evolution {
 
     /// A daughter lineage that has lost innovation `k`, undoing what gaining
     /// it did.
-    fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize, t_max: f64) {
+    pub(super) fn found_without(&mut self, p: &EvolutionParams, li: usize, k: usize, t_max: f64) {
         let gain = self.spec(k).gain;
         // A lineage returning to the sea starts where land meets water.
         let back = gain.habitat.is_some();
+        if !back {
+            // A smaller loss changes the kind itself: it stays one order.
+            self.lose_in_place(li, k);
+            return;
+        }
         let region = if back {
             let l = &self.lineages[li];
             (0..self.space.len())
@@ -167,7 +174,55 @@ impl Evolution {
         if first && back {
             self.reach(milestones::index("return_to_sea"), Some(d.node), Some(&d.name));
         }
+        self.counters.loss += 1;
         self.lineages.push(d);
+    }
+
+    /// Whether tier `tier` is open to new kinds in `habitat`: producers
+    /// always; grazers when producers live; predators and above when the
+    /// tier below holds `opens_after` of its potential (the tier under it
+    /// times `trophic_efficiency`); side tiers when anything below lives.
+    pub(super) fn tier_open(&self, p: &EvolutionParams, habitat: Habitat, tier: usize) -> bool {
+        let tiers = crate::realms::tiers();
+        let level = tiers[tier].level;
+        let held = |lv: u8| -> f64 {
+            self.lineages
+                .iter()
+                .filter(|l| l.habitat == habitat && tiers[crate::realms::tier_of(l.energy, l.innov, l.size)].level == lv)
+                .map(|l| l.biomass)
+                .sum()
+        };
+        match level {
+            0 | 1 => true,
+            2 => held(1) > 0.0,
+            lv => held(lv - 1) > 0.0 && held(lv - 1) >= tiers[tier].opens_after * p.trophic_efficiency * tiers[tier].efficiency_scale * held(lv - 2),
+        }
+    }
+
+    /// Kind `li` loses innovation `k`, undoing what gaining it did.
+    fn lose_in_place(&mut self, li: usize, k: usize) {
+        let gain = self.spec(k).gain;
+        let d = &mut self.lineages[li];
+        d.innov &= !bit(k);
+        d.radiation = d.radiation.max(0.5);
+        if gain.pigment.is_some() {
+            d.pigment = 0.0;
+        }
+        if gain.tolerance_mul != 1.0 {
+            d.t_tol /= gain.tolerance_mul;
+        }
+        if gain.water_need_mul != 1.0 {
+            d.water_need /= gain.water_need_mul;
+        }
+        if gain.dispersal_mul != 1.0 {
+            d.dispersal /= gain.dispersal_mul;
+        }
+        let (node, name) = (d.node, d.name.clone());
+        self.losses[k] += 1;
+        if self.losses[k] <= 3 {
+            let what = self.spec(k).name.clone();
+            self.event(EventKind::Loss, Some(node), format!("{name} lost {what}"));
+        }
     }
 
     /// A daughter lineage carrying innovation `k`.
@@ -183,6 +238,36 @@ impl Evolution {
             self.random_occupied(li, p.occupancy)
         };
         let Some(region) = region else { return };
+        // A tier opens when the tier below holds enough of its potential.
+        {
+            let l = &self.lineages[li];
+            let energy = gain.energy.unwrap_or(l.energy);
+            let habitat = gain.habitat.map_or(l.habitat, |h| h.0);
+            let tier = crate::realms::tier_of(energy, l.innov | bit(k), l.size);
+            if !self.tier_open(p, habitat, tier) {
+                return;
+            }
+        }
+        // The same innovation arising again in a kind of the same way of
+        // life and climate joins that kind rather than founding a copy.
+        let after = |l: &Lineage| (gain.habitat.map_or(l.habitat, |h| h.0), gain.energy.unwrap_or(l.energy), l.innov | bit(k));
+        let (habitat, energy, mask) = after(&self.lineages[li]);
+        let t = self.lineages[li].t_opt;
+        let twin = (0..self.lineages.len()).find(|&j| {
+            let m = &self.lineages[j];
+            j != li && m.habitat == habitat && m.energy == energy && m.innov == mask && (m.t_opt - t).abs() <= p.merge_dt_k
+        });
+        if let Some(j) = twin {
+            let founders = self.lineages[li].founder_stats(region, p);
+            let m = &mut self.lineages[j];
+            if m.pop[region] <= 0.0 {
+                m.pop[region] = (p.occupancy * 3.0) as f32;
+                m.set_stats(region, founders);
+            }
+            m.radiation = m.radiation.max(1.0);
+            self.origins[k] += 1;
+            return;
+        }
         // A key innovation founds a new order or family, named for the
         // energy source the founder will have.
         let energy = gain.energy.unwrap_or(self.lineages[li].energy);
@@ -240,6 +325,7 @@ impl Evolution {
         if first && let Some(mi) = milestones::for_innovation(k) {
             self.reach(mi, Some(d.node), Some(&d.name));
         }
+        self.counters.innovation += 1;
         self.lineages.push(d);
     }
 
@@ -269,15 +355,25 @@ impl Evolution {
         let g = [0; 8].map(|_| self.rng.gaussian());
         let mut d = self.lineages[li].clone();
         let parent = &mut self.lineages[li];
-        d.pop = vec![0.0; self.space.len()];
+        let founders = parent.founder_stats(region, p);
+        (d.pop, d.rich, d.t_mean, d.t_sd) = {
+            let (a, b, c) = Lineage::empty_regions(self.space.len());
+            (vec![0.0; self.space.len()], a, b, c)
+        };
+        d.apart_myr = 0.0;
+        d.diverged_myr = 0.0;
         let take = parent.pop[region] * share;
         parent.pop[region] -= take;
+        if parent.pop[region] <= 0.0 {
+            parent.clear(region);
+        }
         d.pop[region] = take;
         d.node = node;
         d.radiation = 0.0;
         // Peripheral populations start adapted to where they split off.
         let t_hi = t_max.max(p.t_min_c);
         d.t_opt = (0.5 * (d.t_opt + local_t) + p.mutation_temp_k * g[0]).clamp(p.t_min_c, t_hi);
+        d.set_stats(region, (founders.0, d.t_opt, founders.2));
         d.t_tol = (d.t_tol * (p.mutation_trait * g[1]).exp_d()).clamp(2.0, 40.0);
         d.water_need = (d.water_need * (p.mutation_trait * g[2]).exp_d()).clamp(0.1, 5.0);
         d.dispersal = (d.dispersal * (p.mutation_trait * g[3]).exp_d()).clamp(0.05, 20.0);
@@ -401,9 +497,13 @@ impl Evolution {
         }
     }
 
-    /// Allopatric speciation: a range broken into separate pieces becomes
-    /// separate lineages.
-    pub(super) fn split_ranges(&mut self, p: &EvolutionParams, t_max: f64) {
+    /// New orders from ranges (life-orders plan O2). Isolation: a range in
+    /// separate pieces for `isolation_myr`, where a piece has drifted
+    /// `isolation_dt_k` from the main one in thermal optimum, becomes its
+    /// own order; pieces that meet again first are one range again.
+    /// Divergence: a part of the range whose optimum sits further from the
+    /// rest than the species' own spread can hold, for `diverge_myr`.
+    pub(super) fn split_ranges(&mut self, p: &EvolutionParams, dt: f64, t_max: f64) {
         let n = self.space.len();
         let count = self.lineages.len();
         let mut comp = vec![u32::MAX; n];
@@ -435,59 +535,213 @@ impl Evolution {
                 }
                 pieces.push((mass, cells));
             }
-            if pieces.len() < 2 {
-                continue;
-            }
             let total: f64 = pieces.iter().map(|x| x.0).sum();
             pieces.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (mass, cells) in pieces.into_iter().skip(1) {
-                if mass < p.split_min_share * total || self.lineages.len() >= p.max_lineages as usize {
-                    continue;
-                }
-                let mut d = self.daughter(p, li, cells[0], 1.0, t_max);
-                // `daughter` already moved cells[0]; take the rest of the piece.
-                for &r in &cells {
-                    d.pop[r] += self.lineages[li].pop[r];
-                    self.lineages[li].pop[r] = 0.0;
-                }
-                // Isolated populations drift from where they are, not toward it.
-                d.t_opt = (self.lineages[li].t_opt + p.mutation_temp_k * 0.5 * self.rng.gaussian())
-                    .clamp(p.t_min_c, t_max.max(p.t_min_c));
-                self.lineages.push(d);
+            let big = pieces.iter().filter(|x| x.0 >= p.split_min_share * total).count();
+            if big < 2 {
+                // One range, or one big piece and specks: whole again.
+                self.lineages[li].apart_myr = 0.0;
+            } else {
+                self.lineages[li].apart_myr += dt;
             }
+            if big >= 2 && self.lineages[li].apart_myr >= p.isolation_myr {
+                let main_t = self.mean_t_mean(li, &pieces[0].1, p);
+                let mut cut = false;
+                for (mass, cells) in pieces.iter().skip(1) {
+                    if *mass < p.split_min_share * total || self.lineages.len() >= p.max_lineages as usize {
+                        continue;
+                    }
+                    if (self.mean_t_mean(li, cells, p) - main_t).abs() < p.isolation_dt_k {
+                        continue;
+                    }
+                    self.split_off(p, li, cells, t_max);
+                    self.counters.split += 1;
+                    cut = true;
+                }
+                if cut {
+                    self.lineages[li].apart_myr = 0.0;
+                }
+            }
+            self.diverge(p, li, dt, t_max);
         }
     }
 
-    /// Background (peripatric) speciation, faster during radiations.
-    pub(super) fn bud(&mut self, p: &EvolutionParams, dt: f64, t_max: f64) {
-        let count = self.lineages.len();
-        for li in 0..count {
-            let room = 1.0 - self.lineages.len() as f64 / p.max_lineages.max(1) as f64;
-            if room <= 0.0 {
-                return;
+    /// Biomass-weighted thermal mean of kind `li` over `cells`.
+    fn mean_t_mean(&self, li: usize, cells: &[usize], p: &EvolutionParams) -> f64 {
+        let l = &self.lineages[li];
+        let (mut sum, mut w) = (0.0, 0.0);
+        for &r in cells {
+            let m = l.pop[r] as f64 * self.area[r];
+            sum += m * l.stats_at(r, p).1;
+            w += m;
+        }
+        if w > 0.0 { sum / w } else { 0.0 }
+    }
+
+    /// Divergence within a range: the regions of kind `li` whose thermal
+    /// optimum lies further from the kind's mean than `diverge_min_k` or
+    /// `diverge_sd_mult` times its spread. When they hold a share of the
+    /// kind and have for `diverge_myr`, they become their own order.
+    fn diverge(&mut self, p: &EvolutionParams, li: usize, dt: f64, t_max: f64) {
+        if self.lineages.len() >= p.max_lineages as usize {
+            return;
+        }
+        let l = &self.lineages[li];
+        let (mut sum, mut sd_sum, mut w) = (0.0, 0.0, 0.0);
+        for r in 0..l.pop.len() {
+            if l.pop[r] as f64 > p.occupancy {
+                let m = l.pop[r] as f64 * self.area[r];
+                let (_, t, sd) = l.stats_at(r, p);
+                sum += m * t;
+                sd_sum += m * sd;
+                w += m;
             }
-            let l = &self.lineages[li];
-            // Big bodies breed slowly (generation time grows about as
-            // mass^¼), so they split into new species more slowly too.
-            let generations = 10f64.powf_d(-p.size_speciation_exponent * l.size.max(0.0));
-            let speciation = self.fold(p, l).speciation;
-            let rate = p.speciation_per_myr * speciation * (1.0 + p.radiation_boost * l.radiation) * room * generations;
-            if self.rng.f64() >= 1.0 - (-rate * dt).exp_d() {
+        }
+        if w <= 0.0 {
+            return;
+        }
+        let (mean, thr) = (sum / w, p.diverge_min_k.max(p.diverge_sd_mult * sd_sum / w));
+        let (mut hot, mut cold) = ((0.0, Vec::new()), (0.0, Vec::new()));
+        for r in 0..l.pop.len() {
+            if l.pop[r] as f64 > p.occupancy {
+                let t = l.stats_at(r, p).1;
+                let side = if t - mean > thr {
+                    &mut hot
+                } else if mean - t > thr {
+                    &mut cold
+                } else {
+                    continue;
+                };
+                side.0 += l.pop[r] as f64 * self.area[r];
+                side.1.push(r);
+            }
+        }
+        let side = if hot.0 >= cold.0 { hot } else { cold };
+        if side.0 < p.split_min_share * w {
+            self.lineages[li].diverged_myr = 0.0;
+            return;
+        }
+        self.lineages[li].diverged_myr += dt;
+        if self.lineages[li].diverged_myr >= p.diverge_myr {
+            self.lineages[li].diverged_myr = 0.0;
+            self.split_off(p, li, &side.1, t_max);
+            self.counters.diverge += 1;
+        }
+    }
+
+    /// Move `cells` of kind `li` to a new kind (its own order), keeping the
+    /// species statistics they had.
+    fn split_off(&mut self, p: &EvolutionParams, li: usize, cells: &[usize], t_max: f64) {
+        let first = self.lineages[li].stats_at(cells[0], p);
+        let mut d = self.daughter(p, li, cells[0], 1.0, t_max);
+        d.set_stats(cells[0], first);
+        for &r in cells {
+            let parent = &mut self.lineages[li];
+            if parent.pop[r] > 0.0 {
+                let st = parent.stats_at(r, p);
+                d.pop[r] += parent.pop[r];
+                d.set_stats(r, st);
+                parent.clear(r);
+            }
+        }
+        self.lineages.push(d);
+    }
+
+    /// Kinds that have become copies of each other (same traits, habitat
+    /// and energy, thermal optimum within `merge_dt_k`) and touch merge
+    /// into the larger: the pieces met again, or gained and lost their way
+    /// back to one another. The smaller one's tree node ends.
+    pub(super) fn merge_copies(&mut self, p: &EvolutionParams) {
+        let count = self.lineages.len();
+        let mut gone = vec![false; count];
+        for a in 0..count {
+            if gone[a] {
                 continue;
             }
-            let Some(r) = self.random_occupied(li, p.occupancy) else { continue };
-            let d = self.daughter(p, li, r, 0.5, t_max);
-            self.lineages.push(d);
+            for b in (a + 1)..count {
+                if gone[b] || gone[a] {
+                    continue;
+                }
+                let (x, y) = (&self.lineages[a], &self.lineages[b]);
+                if x.habitat != y.habitat
+                    || x.energy != y.energy
+                    || x.innov != y.innov
+                    || (x.t_opt - y.t_opt).abs() > p.merge_dt_k
+                    || !self.touch(a, b, p.occupancy)
+                {
+                    continue;
+                }
+                let (win, lose) = if x.biomass >= y.biomass { (a, b) } else { (b, a) };
+                self.absorb(win, lose, p);
+                gone[lose] = true;
+            }
+        }
+        if gone.iter().any(|&g| g) {
+            let now = self.time_myr;
+            let mut i = 0;
+            let mut ended = Vec::new();
+            self.lineages.retain(|l| {
+                i += 1;
+                if gone[i - 1] {
+                    ended.push(l.node);
+                }
+                !gone[i - 1]
+            });
+            for node in ended {
+                self.tree[node as usize].died_myr = Some(now);
+                self.counters.merged += 1;
+            }
         }
     }
 
-    pub(super) fn adapt(&mut self, p: &EvolutionParams, dt: f64, t_max: f64, stats: &[Pressures]) {
-        let f = 1.0 - (-p.adaptation_per_myr * dt).exp_d();
+    /// Whether kinds `a` and `b` share a region or border on each other.
+    fn touch(&self, a: usize, b: usize, occupancy: f64) -> bool {
+        let (x, y) = (&self.lineages[a], &self.lineages[b]);
+        (0..x.pop.len()).any(|r| {
+            x.pop[r] as f64 > occupancy && (y.pop[r] as f64 > occupancy || self.space.adjacent(r).any(|j| y.pop[j] as f64 > occupancy))
+        })
+    }
+
+    /// Fold kind `lose` into `win`: densities add, species statistics mix
+    /// by density, species unite (their count adds, less the shared one).
+    fn absorb(&mut self, win: usize, lose: usize, p: &EvolutionParams) {
+        for r in 0..self.space.len() {
+            let (xl, xw) = (self.lineages[lose].pop[r], self.lineages[win].pop[r]);
+            if xl <= 0.0 {
+                continue;
+            }
+            let (rl, tl, sl) = self.lineages[lose].stats_at(r, p);
+            let w = &mut self.lineages[win];
+            if xw <= 0.0 {
+                w.pop[r] = xl;
+                w.set_stats(r, (rl, tl, sl));
+            } else {
+                let (rw, tw, sw) = w.stats_at(r, p);
+                let (fl, fw) = (xl as f64 / (xl + xw) as f64, xw as f64 / (xl + xw) as f64);
+                w.pop[r] = xl + xw;
+                w.set_stats(r, (rw + rl - 1.0, fw * tw + fl * tl, fw * sw + fl * sl));
+            }
+        }
+        self.lineages[lose].pop.iter_mut().for_each(|x| *x = 0.0);
+        self.recount(win);
+    }
+
+    /// Radiation fades; the kind's thermal optimum is the mean of its
+    /// regions' (the regions adapt on their own, in `ecology`).
+    pub(super) fn adapt(&mut self, p: &EvolutionParams, dt: f64) {
         let decay = (-dt / p.radiation_decay_myr.max(1e-6)).exp_d();
-        let t_hi = t_max.max(p.t_min_c);
-        for (l, s) in self.lineages.iter_mut().zip(stats) {
-            if s.w > 0.0 {
-                l.t_opt = (l.t_opt + (s.temp - l.t_opt) * f).clamp(p.t_min_c, t_hi);
+        for l in &mut self.lineages {
+            let (mut sum, mut w) = (0.0, 0.0);
+            for r in 0..l.pop.len() {
+                let x = l.pop[r] as f64;
+                if x > 0.0 {
+                    let m = x * self.area[r];
+                    sum += m * l.stats_at(r, p).1;
+                    w += m;
+                }
+            }
+            if w > 0.0 {
+                l.t_opt = sum / w;
             }
             l.radiation *= decay;
         }
@@ -498,13 +752,21 @@ impl Evolution {
         let now = self.time_myr;
         let dominant = self.lineages.iter().max_by(|a, b| a.biomass.total_cmp(&b.biomass)).map(|l| self.view_of(l));
         let mut lost = Vec::new();
+        let mut counters = self.counters;
         self.lineages.retain(|l| {
-            let alive = l.biomass >= p.extinction_biomass && l.pop.iter().any(|&x| x as f64 > p.occupancy);
+            let occupied = l.pop.iter().any(|&x| x as f64 > p.occupancy);
+            let alive = l.biomass >= p.extinction_biomass && occupied;
             if !alive {
                 lost.push(l.node);
+                if occupied {
+                    counters.died_small += 1;
+                } else {
+                    counters.died_empty += 1;
+                }
             }
             alive
         });
+        self.counters = counters;
         for node in lost {
             self.tree[node as usize].died_myr = Some(now);
         }

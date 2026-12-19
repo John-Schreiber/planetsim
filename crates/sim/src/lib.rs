@@ -30,6 +30,7 @@ pub mod milestones;
 pub mod names;
 pub mod patch;
 pub mod raster;
+pub mod realms;
 pub mod refine;
 pub mod render;
 pub mod routing;

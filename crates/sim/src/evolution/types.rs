@@ -247,6 +247,65 @@ pub struct EvolutionParams {
     /// Speciation of bodies over 1 kg slows by 10^(−this × log10 kg)
     /// (generation time ∝ mass^¼).
     pub size_speciation_exponent: f64,
+    // --- Variation inside a kind (orders; life-orders plan O1) ---
+    /// Species a region holds per unit of a kind's density, beyond the
+    /// first: richness caps at `1 + rich_per_density × (density × region
+    /// area / mean area)^rich_area_exp`.
+    pub rich_per_density: f64,
+    /// Species–area exponent (Earth: 0.15–0.35).
+    pub rich_area_exp: f64,
+    /// Richness above its cap falls back at this rate, 1/Myr: a crash in
+    /// density takes this long to cut the species it can no longer hold.
+    pub rich_loss_per_myr: f64,
+    /// Share of a source's richness beyond one species, and of its thermal
+    /// spread, that founders arriving by dispersal carry.
+    pub founder_richness: f64,
+    pub founder_spread: f64,
+    /// Thermal spread of the species in a region: `spread_min_k +
+    /// spread_per_ln_rich × ln(richness)`, K; it relaxes there at
+    /// `spread_relax_per_myr`.
+    pub spread_min_k: f64,
+    pub spread_per_ln_rich: f64,
+    pub spread_relax_per_myr: f64,
+    /// Local adaptation runs at `adaptation_per_myr × (adapt_floor +
+    /// (spread / adapt_ref_spread_k)²)`: the breeder's equation, with a
+    /// floor for new mutation.
+    pub adapt_floor: f64,
+    pub adapt_ref_spread_k: f64,
+    /// Innovation chance of a kind scales with its species^this: each
+    /// species is a chance to hit on it.
+    pub innovation_species_exp: f64,
+    /// An innovation arising in a kind whose result would match a living
+    /// kind of the same traits, habitat and energy within this many K of
+    /// thermal optimum joins that kind instead of founding a copy.
+    pub merge_dt_k: f64,
+    // --- Realms, tiers and slots (life-orders plan O3) ---
+    /// Scale on the tiers' `slots_base`: kinds a region holds per realm and
+    /// tier before competition gets harsher.
+    pub slots_scale: f64,
+    /// Over its slots, the demand of the other kinds of a group grows by
+    /// `1 + slot_harshness × (kinds / slots − 1)`.
+    pub slot_harshness: f64,
+    /// Kinds of different ways of life share a resource less: sharing is
+    /// scaled by `way_floor + (1 − way_floor) × exp(−way_of_life_k × traits
+    /// they differ in)`.
+    pub way_of_life_k: f64,
+    pub way_floor: f64,
+    // --- When a new order is born (life-orders plan O2) ---
+    /// Isolation: a range in separate pieces this long, Myr, and a piece
+    /// whose thermal optimum has drifted this far from the main one, K,
+    /// becomes its own order.
+    pub isolation_myr: f64,
+    pub isolation_dt_k: f64,
+    /// Divergence: regions whose optimum is further than `max(diverge_min_k,
+    /// diverge_sd_mult × spread)` from the kind's mean, for this long, Myr,
+    /// become their own order.
+    pub diverge_myr: f64,
+    pub diverge_min_k: f64,
+    pub diverge_sd_mult: f64,
+    /// Species of a kind over its whole range: mean richness where it
+    /// lives × (regions occupied)^this (turnover between regions).
+    pub species_turnover_exp: f64,
 }
 
 impl Default for EvolutionParams {
@@ -356,6 +415,28 @@ impl Default for EvolutionParams {
             size_cap_log_kg: 3.0,
             size_o2_slope: 6.0,
             size_speciation_exponent: 0.25,
+            rich_per_density: 6.0,
+            rich_area_exp: 0.25,
+            rich_loss_per_myr: 2.0,
+            founder_richness: 0.5,
+            founder_spread: 0.6,
+            spread_min_k: 0.5,
+            spread_per_ln_rich: 2.0,
+            spread_relax_per_myr: 0.5,
+            adapt_floor: 0.25,
+            adapt_ref_spread_k: 3.0,
+            species_turnover_exp: 0.3,
+            slots_scale: 1.0,
+            slot_harshness: 1.0,
+            way_of_life_k: 0.5,
+            way_floor: 0.6,
+            innovation_species_exp: 0.3,
+            merge_dt_k: 5.0,
+            isolation_myr: 20.0,
+            isolation_dt_k: 6.0,
+            diverge_myr: 10.0,
+            diverge_min_k: 8.0,
+            diverge_sd_mult: 2.5,
         }
     }
 }
@@ -553,6 +634,8 @@ pub struct LineageStats {
     pub t_opt_c: f64,
     pub t_tol_k: f64,
     pub water_need: f64,
+    /// Species in the kind (`Lineage::species`): the kind is an order.
+    pub species: f64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -580,6 +663,17 @@ pub struct Lineage {
     pub radiation: f64,
     /// Density per region (capacity units).
     pub pop: Vec<f32>,
+    /// Per region where `pop > 0`: the species the kind holds there (a
+    /// real number ≥ 1), and the thermal optimum of those species: mean
+    /// and spread, °C and K. A value of 0 where `pop > 0` means newly
+    /// occupied: it reads as one species at `t_opt`.
+    pub rich: Vec<f32>,
+    pub t_mean: Vec<f32>,
+    pub t_sd: Vec<f32>,
+    /// Myr the range has been in separate pieces, and Myr a part of it has
+    /// lived at a thermal optimum far from the rest (O2).
+    pub apart_myr: f64,
+    pub diverged_myr: f64,
     /// Global biomass, fraction of the planet at unit density.
     pub biomass: f64,
     /// Typical adult body mass, log10 kg (−12 ≈ a bacterium, 0 = 1 kg).
@@ -593,6 +687,56 @@ pub struct Lineage {
 impl Lineage {
     pub fn has(&self, i: usize) -> bool {
         self.innov & bit(i) != 0
+    }
+
+    /// Region vectors for a kind that lives nowhere yet.
+    pub fn empty_regions(n: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        (vec![0.0; n], vec![0.0; n], vec![0.0; n])
+    }
+
+    /// Species count, thermal optimum and spread in region `r`; newly
+    /// occupied ground reads as one species at `t_opt`.
+    pub fn stats_at(&self, r: usize, p: &EvolutionParams) -> (f64, f64, f64) {
+        if self.rich[r] >= 1.0 {
+            (self.rich[r] as f64, self.t_mean[r] as f64, self.t_sd[r] as f64)
+        } else {
+            (1.0, self.t_opt, p.spread_min_k)
+        }
+    }
+
+    /// What founders drawn from region `r` carry to new ground.
+    pub fn founder_stats(&self, r: usize, p: &EvolutionParams) -> (f64, f64, f64) {
+        let (rich, t, sd) = self.stats_at(r, p);
+        (1.0 + (rich - 1.0) * p.founder_richness, t, (sd * p.founder_spread).max(p.spread_min_k))
+    }
+
+    /// Set region `r`'s statistics.
+    pub fn set_stats(&mut self, r: usize, (rich, t, sd): (f64, f64, f64)) {
+        self.rich[r] = rich as f32;
+        self.t_mean[r] = t as f32;
+        self.t_sd[r] = sd as f32;
+    }
+
+    /// Clear region `r`: the kind no longer lives there.
+    pub fn clear(&mut self, r: usize) {
+        self.pop[r] = 0.0;
+        self.rich[r] = 0.0;
+        self.t_mean[r] = 0.0;
+        self.t_sd[r] = 0.0;
+    }
+
+    /// Species in the kind (`Evolution::species_of`).
+    pub fn species(&self, p: &EvolutionParams) -> f64 {
+        let (mut sum, mut w, mut n) = (0.0, 0.0, 0usize);
+        for r in 0..self.pop.len() {
+            let x = self.pop[r] as f64;
+            if x > p.occupancy {
+                sum += x * self.stats_at(r, p).0;
+                w += x;
+                n += 1;
+            }
+        }
+        if n == 0 { 0.0 } else { sum / w * (n as f64).powf_d(p.species_turnover_exp) }
     }
 }
 
@@ -678,6 +822,10 @@ pub struct RegionEnv {
     /// Annual light relative to the equator.
     pub light: f64,
     pub plate: u16,
+    /// Mean depth of the region's sea leaves and mean height of its land
+    /// leaves, m (realm bounds: `realms::region_field`).
+    pub depth_m: f64,
+    pub height_m: f64,
 }
 
 impl RegionEnv {
@@ -732,4 +880,26 @@ pub struct LifeTotals {
     pub fire: f64,
     pub alive: usize,
     pub discovered: u32,
+    /// Distinct ways of life alive (habitat, energy, tier, trait set) and
+    /// the species estimate summed over kinds: what income pays for
+    /// (`rules/credits.luau`).
+    pub ways: u32,
+    pub species: f64,
+}
+
+/// Kinds born and lost by cause, since the world began (a diagnostic read
+/// by `Sameness`, not part of the saved state).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counters {
+    /// Births: budding of near-copies, pieces of a broken range, trait
+    /// losses, key innovations, divergence of a range, isolation.
+    pub bud: u32,
+    pub split: u32,
+    pub loss: u32,
+    pub innovation: u32,
+    pub diverge: u32,
+    /// Deaths: biomass under the floor, and range emptied.
+    pub merged: u32,
+    pub died_small: u32,
+    pub died_empty: u32,
 }

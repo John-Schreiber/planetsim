@@ -46,10 +46,12 @@ impl Evolution {
             s.vent += a * env.vent[i];
             s.ice += a * env.ice_cover[i];
             if is_land {
+                s.height_m += a * (env.elevation[i] - env.sea);
                 s.land += a;
                 land_w[r] += a;
                 s.soil_fertility += a * env.soil_fertility[i];
             } else {
+                s.depth_m += a * (env.sea - env.elevation[i]);
                 sea_w[r] += a;
                 s.sea_fertility += a * env.sea_fertility[i];
             }
@@ -73,13 +75,32 @@ impl Evolution {
                 ice: s.ice / wr,
                 light: 1.0 - 0.6 * z * z,
                 plate: env.plate[centre],
+                depth_m: if sea_w[r] > 0.0 { s.depth_m / sea_w[r] } else { 0.0 },
+                height_m: if land_w[r] > 0.0 { s.height_m / land_w[r] } else { 0.0 },
             };
+        }
+        self.derive_realms();
+    }
+
+    /// Which realms hold each region's sea and land parts.
+    pub(super) fn derive_realms(&mut self) {
+        let realms = crate::realms::realms();
+        self.realm_sea.clear();
+        self.realm_land.clear();
+        for e in &self.env {
+            let (mut sea, mut land) = (0u16, 0u16);
+            for (k, realm) in realms.iter().enumerate() {
+                sea |= (realm.holds(e, true) as u16) << k;
+                land |= (realm.holds(e, false) as u16) << k;
+            }
+            self.realm_sea.push(sea);
+            self.realm_land.push(land);
         }
     }
 
     /// Populations ride the crust: each region passes density downstream to
     /// neighbors on the same plate, in proportion to plate speed.
-    pub(super) fn ride_plates(&mut self, env: &Environment, dt_yr: f64) {
+    pub(super) fn ride_plates(&mut self, p: &EvolutionParams, env: &Environment, dt_yr: f64) {
         let n = self.space.len();
         let spacing_m = crate::grid::mean_spacing(&self.space) * env.radius_m;
         let mut moves: Vec<Vec<(u32, f32)>> = vec![Vec::new(); n];
@@ -101,21 +122,29 @@ impl Evolution {
         }
         self.lineages.par_iter_mut().for_each(|l| {
             let mut next = l.pop.clone();
+            let mut mix = Mix::new(n);
             for r in 0..n {
                 let n0 = l.pop[r];
                 if n0 <= 0.0 {
                     continue;
                 }
+                let own = l.stats_at(r, p);
+                let mut stay = n0;
                 for &(j, f) in &moves[r] {
                     let m = n0 * f;
                     next[r] -= m;
                     next[j as usize] += m;
+                    stay -= m;
+                    // The whole community rides along.
+                    mix.add(j as usize, m as f64, own);
                 }
+                mix.add(r, stay.max(0.0) as f64, own);
             }
             for x in &mut next {
                 *x = x.max(0.0);
             }
             l.pop = next;
+            mix.finish(l, p);
         });
     }
 
@@ -124,6 +153,7 @@ impl Evolution {
         self.lineages.par_iter_mut().for_each(|l| {
             let s = (1.0 - (-p.dispersal_per_myr * l.dispersal * dt).exp_d()) as f32;
             let mut next = l.pop.clone();
+            let mut mix = Mix::new(space.len());
             for r in 0..space.len() {
                 let n0 = l.pop[r];
                 if n0 <= 0.0 {
@@ -133,11 +163,16 @@ impl Evolution {
                 let out = n0 * s;
                 next[r] -= out;
                 let each = out / nb.len() as f32;
+                mix.add(r, (n0 - out) as f64, l.stats_at(r, p));
+                // Founders carry only part of the richness and spread.
+                let founders = l.founder_stats(r, p);
                 for j in nb {
                     next[j] += each;
+                    mix.add(j, each as f64, founders);
                 }
             }
             l.pop = next;
+            mix.finish(l, p);
         });
         // Long jumps: a few founders far away.
         let count = self.lineages.len();
@@ -167,6 +202,9 @@ impl Evolution {
             let founders = (p.occupancy * 3.0) as f32;
             let l = &mut self.lineages[li];
             if l.pop[r] < founders {
+                if l.pop[r] <= 0.0 {
+                    l.set_stats(r, l.founder_stats(from, p));
+                }
                 l.pop[r] = founders;
             }
         }
@@ -195,6 +233,9 @@ impl Evolution {
     pub(super) fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64) -> Vec<Pressures> {
         let n = self.space.len();
         let count = self.lineages.len();
+        if self.realm_sea.len() != n {
+            self.derive_realms();
+        }
         // Each region lists its lineages in index order, on its own, in
         // parallel.
         let present: Vec<Vec<u16>> = (0..n)
@@ -210,29 +251,60 @@ impl Evolution {
         let area = &self.area;
         let folds: Vec<Fold> = self.lineages.iter().map(|l| self.fold(p, l)).collect();
         let folds = &folds;
-        // How much of a resource two lineages of one guild (habitat and
-        // energy source) share depends only on the pair, not the region, so
-        // it is worked out once per step: row `a`, column `b` is the share
-        // `a` takes in `b`'s demand. Each entry on its own, in parallel.
+        // How much of a resource two kinds of one guild (habitat and energy
+        // source) share has a part that depends only on the pair: the water
+        // niche and the kind's own overlap channel. The thermal part is local
+        // (below). Row `a`, column `b`; each entry on its own, in parallel.
         let s = p.shared_resource.clamp(0.0, 1.0);
-        let mut share = vec![0.0f64; count * count];
+        let mut pair = vec![0.0f64; count * count];
         if count > 0 {
-            share.par_chunks_mut(count).enumerate().for_each(|(a, row)| {
+            pair.par_chunks_mut(count).enumerate().for_each(|(a, row)| {
                 let l = &lineages[a];
                 for (b, c) in row.iter_mut().enumerate() {
                     let m = &lineages[b];
                     if m.habitat == l.habitat && m.energy == l.energy {
                         // A narrower niche (the overlap channel) shares less
                         // with the rest of its guild.
-                        let o = if a == b { overlap(l, m) } else { overlap(l, m) * folds[a].overlap };
-                        *c = s + (1.0 - s) * o;
+                        *c = if a == b { 1.0 } else { water_overlap(l, m) * folds[a].overlap };
                     }
                 }
             });
         }
-        let share = &share;
+        let pair = &pair;
+        // Each kind's tier and the realms that admit it, and which realms
+        // are preferred (the ones its traits open) and most specific.
+        let realm_list = crate::realms::realms();
+        let tier_list = crate::realms::tiers();
+        let meta: Vec<(usize, u16, u16)> = lineages
+            .iter()
+            .map(|l| {
+                let tier = crate::realms::tier_of(l.energy, l.innov, l.size);
+                let (mut access, mut prefer) = (0u16, 0u16);
+                for (k, realm) in realm_list.iter().enumerate() {
+                    if realm.admits(l.innov) && realm.tiers.contains(&tier) {
+                        access |= 1 << k;
+                        if realm.traits_any != 0 || realm.traits_all != 0 {
+                            prefer |= 1 << k;
+                        }
+                    }
+                }
+                (tier, access, prefer)
+            })
+            .collect();
+        let meta = &meta;
+        let realm_order: Vec<usize> = {
+            let mut o: Vec<usize> = (0..realm_list.len()).collect();
+            o.sort_by_key(|&k| std::cmp::Reverse(realm_list[k].bounds.len()));
+            o
+        };
+        let realm_order = &realm_order;
+        let realm_sea = &self.realm_sea;
+        let realm_land = &self.realm_land;
+        let ntier = tier_list.len();
+        let mean_area = 4.0 * std::f64::consts::PI / n.max(1) as f64;
+        let t_hi = t_max.max(p.t_min_c);
         // Per region: (lineage, new density, pressure sample).
-        let results: Vec<Vec<(u16, f32, Sample)>> = present
+        let results: Vec<Vec<(u16, f32, Sample, [f32; 3])>> = present
             .par_iter()
             .enumerate()
             .map(|(r, list)| {
@@ -249,9 +321,37 @@ impl Evolution {
                 // Dryness depends only on the region.
                 let arid = (-e.precip_m_yr / p.land_water_m_yr.max(1e-6)).exp_d();
                 let local = Local { wood: wood[r], undecayed: undecayed[r], fire: fire.get(r).copied().unwrap_or(0.0) };
+                // Slots: each kind sits in one (realm, tier) group here, and
+                // groups over their slots compete harder.
+                let group: Vec<Option<usize>> = list
+                    .iter()
+                    .map(|&li| {
+                        let (tier, access, prefer) = meta[li as usize];
+                        let held = if lineages[li as usize].habitat == Habitat::Sea { realm_sea[r] } else { realm_land[r] };
+                        let cand = held & access;
+                        let cand = if cand & prefer != 0 { cand & prefer } else { cand };
+                        realm_order.iter().find(|&&k| cand >> k & 1 != 0).map(|&k| k * ntier + tier)
+                    })
+                    .collect();
+                let mut crowd_in = vec![0u16; realm_list.len() * ntier];
+                for g in group.iter().flatten() {
+                    crowd_in[*g] += 1;
+                }
+                let excess = |g: Option<usize>| match g {
+                    Some(g) => {
+                        let slots = (tier_list[g % ntier].slots_base * p.slots_scale).max(1.0);
+                        (crowd_in[g] as f64 / slots - 1.0).max(0.0)
+                    }
+                    None => 0.0,
+                };
+                // Each kind's species here: count, thermal mean and spread.
+                let niche: Vec<(f64, f64, f64)> = list.iter().map(|&li| lineages[li as usize].stats_at(r, p)).collect();
                 let k: Vec<f64> = list
                     .iter()
-                    .map(|&li| capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, t_max, prod, het, local))
+                    .zip(&niche)
+                    .map(|(&li, &(_, tm, sd))| {
+                        capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, t_max, prod, het, local, (tm, sd))
+                    })
                     .collect();
                 list.iter()
                     .enumerate()
@@ -259,11 +359,25 @@ impl Evolution {
                         let l = &lineages[li as usize];
                         let f = &folds[li as usize];
                         let mut demand = 0.0;
-                        let row = &share[li as usize * count..(li as usize + 1) * count];
-                        for &lj in list {
+                        let row = &pair[li as usize * count..(li as usize + 1) * count];
+                        let (_, ta, sa) = niche[a];
+                        let va = l.t_tol * l.t_tol + sa * sa;
+                        let harsh = 1.0 + p.slot_harshness * excess(group[a]);
+                        for (b, &lj) in list.iter().enumerate() {
                             let m = &lineages[lj as usize];
                             if m.habitat == l.habitat && m.energy == l.energy {
-                                demand += row[lj as usize] * m.pop[r] as f64;
+                                let (_, tb, sb) = niche[b];
+                                let d = ta - tb;
+                                let s2 = va + m.t_tol * m.t_tol + sb * sb;
+                                let thermal = (-d * d / (2.0 * s2.max(1e-9))).exp_d();
+                                let mut share = s + (1.0 - s) * thermal * row[lj as usize];
+                                if b != a {
+                                    // Other ways of life share less; a crowded
+                                    // group presses the others harder.
+                                    let differ = (l.innov ^ m.innov).count_ones() as f64;
+                                    share *= (p.way_floor + (1.0 - p.way_floor) * (-p.way_of_life_k * differ).exp_d()) * harsh;
+                                }
+                                demand += share * m.pop[r] as f64;
                             }
                         }
                         let x = l.pop[r] as f64;
@@ -300,15 +414,47 @@ impl Evolution {
                             vent: e.vent,
                             dominance,
                         };
-                        (li, next as f32, sample)
+                        // Species: richness grows towards what the region holds at
+                        // the new density (species–area), and falls back to it;
+                        // their spread follows richness; the local optimum tracks
+                        // the local temperature, faster the wider the spread.
+                        let (rich, tm, sd) = niche[a];
+                        let (rich2, tm2, sd2) = if next > 0.0 {
+                            // What the region holds at the density now (a hit
+                            // that thinned the kind shows here) and as it grows.
+                            let cap_now = 1.0 + p.rich_per_density * (area[r] / mean_area * x).powf_d(p.rich_area_exp);
+                            let cap_rich = 1.0 + p.rich_per_density * (area[r] / mean_area * next).powf_d(p.rich_area_exp);
+                            let gens = 10f64.powf_d(-p.size_speciation_exponent * l.size.max(0.0));
+                            let g = p.speciation_per_myr * f.speciation * (1.0 + p.radiation_boost * l.radiation) * gens;
+                            let rich2 = if rich < cap_rich {
+                                let room = (1.0 - (rich - 1.0) / (cap_rich - 1.0).max(1e-9)).max(0.0);
+                                (rich + rich * g * dt * room).min(cap_rich)
+                            } else {
+                                rich + (cap_rich - rich) * (1.0 - (-p.rich_loss_per_myr * dt).exp_d())
+                            }
+                            // Species the density now can't hold are gone at once
+                            // (a bottleneck costs species); regrowth takes Myr.
+                            .min(cap_now)
+                            .max(1.0);
+                            let sd_target = p.spread_min_k + p.spread_per_ln_rich * rich2.ln_d();
+                            let sd2 = sd + (sd_target - sd) * (1.0 - (-p.spread_relax_per_myr * dt).exp_d());
+                            let q = sd2 / p.adapt_ref_spread_k.max(1e-9);
+                            let rate = 1.0 - (-p.adaptation_per_myr * (p.adapt_floor + q * q) * dt).exp_d();
+                            (rich2, (tm + (t - tm) * rate).clamp(p.t_min_c, t_hi), sd2)
+                        } else {
+                            (0.0, 0.0, 0.0)
+                        };
+                        (li, next as f32, sample, [rich2 as f32, tm2 as f32, sd2 as f32])
                     })
                     .collect()
             })
             .collect();
         let mut stats = vec![Pressures::default(); count];
         for (r, list) in results.into_iter().enumerate() {
-            for (li, x, s) in list {
-                self.lineages[li as usize].pop[r] = x;
+            for (li, x, s, [rich, tm, sd]) in list {
+                let l = &mut self.lineages[li as usize];
+                l.pop[r] = x;
+                (l.rich[r], l.t_mean[r], l.t_sd[r]) = (rich, tm, sd);
                 stats[li as usize].add(&s);
             }
         }
@@ -413,6 +559,8 @@ impl Evolution {
         self.wood = wood;
         self.undecayed = undecayed;
         t.alive = self.lineages.len();
+        t.ways = super::sameness::ways_of_life(self.lineages.iter()) as u32;
+        t.species = self.lineages.iter().map(|l| l.species(p)).sum();
         t.discovered = self.discovered.count_ones();
         t.shells = t.shells.max(0.0);
         t.methanogens = t.methanogens.max(0.0);
@@ -421,6 +569,47 @@ impl Evolution {
         self.burrow = burrow;
         self.albedo = albedo;
         self.totals = t;
+    }
+}
+
+/// Mass-weighted mixing of species statistics where populations move.
+struct Mix {
+    mass: Vec<f64>,
+    rich: Vec<f64>,
+    t: Vec<f64>,
+    sd: Vec<f64>,
+}
+
+impl Mix {
+    fn new(n: usize) -> Self {
+        Mix { mass: vec![0.0; n], rich: vec![0.0; n], t: vec![0.0; n], sd: vec![0.0; n] }
+    }
+
+    fn add(&mut self, r: usize, mass: f64, (rich, t, sd): (f64, f64, f64)) {
+        if mass <= 0.0 {
+            return;
+        }
+        self.mass[r] += mass;
+        self.rich[r] += mass * rich;
+        self.t[r] += mass * t;
+        self.sd[r] += mass * sd;
+    }
+
+    /// Write the mixed statistics into every region where `l` now lives.
+    fn finish(&self, l: &mut Lineage, p: &EvolutionParams) {
+        for r in 0..self.mass.len() {
+            if l.pop[r] <= 0.0 {
+                l.rich[r] = 0.0;
+                l.t_mean[r] = 0.0;
+                l.t_sd[r] = 0.0;
+            } else if self.mass[r] > 0.0 {
+                let w = 1.0 / self.mass[r];
+                l.set_stats(r, ((self.rich[r] * w).max(1.0), self.t[r] * w, self.sd[r] * w));
+            } else {
+                let own = l.stats_at(r, p);
+                l.set_stats(r, own);
+            }
+        }
     }
 }
 
@@ -464,7 +653,8 @@ fn regional_signal(x: Signal, p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o
 }
 
 /// Carrying capacity of lineage `l` in a region with producer and consumer
-/// densities `prod`, `het` (by habitat).
+/// densities `prod`, `het` (by habitat). `niche` is the thermal mean and
+/// spread (K) of the kind's species in this region.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn capacity(
     p: &EvolutionParams,
@@ -476,6 +666,7 @@ pub(super) fn capacity(
     prod: [f64; 2],
     het: [f64; 2],
     local: Local,
+    niche: (f64, f64),
 ) -> f64 {
     let h = l.habitat as usize;
     let wood = local.wood;
@@ -537,7 +728,7 @@ pub(super) fn capacity(
     };
     let rock = if has(Effect::RockMining) { 1.0 + p.rock_mining * (1.0 - fert) } else { 1.0 };
     // Thermal fit; antifreeze widens the cold side.
-    let dt = temp - l.t_opt;
+    let dt = temp - niche.0;
     let mut tol = if dt < 0.0 && has(Effect::ColdTolerance) { l.t_tol * p.antifreeze_tolerance } else { l.t_tol };
     // Warm blood: the body holds its own temperature, on both sides.
     if has(Effect::Endothermy) {
@@ -545,8 +736,12 @@ pub(super) fn capacity(
     }
     // Channels widen one side of the niche.
     tol *= if dt < 0.0 { f.cold_tolerance } else { f.heat_tolerance };
-    let thermal = (-0.5 * (dt / tol).powi(2)).exp_d()
-        * (p.reference_tolerance_k / l.t_tol.max(1e-6)).powf_d(p.generalist_cost).min(1.5);
+    // The kind's species spread over `niche.1` K: the community fits a
+    // wider band, and pays for it like a generalist.
+    let tol_eff = (tol * tol + niche.1 * niche.1).sqrt();
+    let wide = (l.t_tol * l.t_tol + niche.1 * niche.1).sqrt();
+    let thermal = (-0.5 * (dt / tol_eff).powi(2)).exp_d()
+        * (p.reference_tolerance_k / wide.max(1e-6)).powf_d(p.generalist_cost).min(1.5);
     let poison = if has(Effect::Respiration) { 1.0 } else { 1.0 / (1.0 + o2 / p.o2_poison_bar.max(1e-9)) };
     let complex = if has(Effect::Complex) { p.complex_gain * (o2 / p.complex_o2_bar.max(1e-9)).min(1.0) } else { 1.0 };
     let eaten = if l.energy != Energy::Hetero && prod[h] + het[h] > 0.0 {
@@ -583,12 +778,10 @@ pub(super) fn capacity(
     (base * chan).max(0.0)
 }
 
-/// Niche overlap: thermal niches compared as Gaussians.
-fn overlap(a: &Lineage, b: &Lineage) -> f64 {
-    let d = a.t_opt - b.t_opt;
-    let s2 = a.t_tol * a.t_tol + b.t_tol * b.t_tol;
+/// Niche overlap that does not depend on the place: the water need.
+fn water_overlap(a: &Lineage, b: &Lineage) -> f64 {
     let water = (a.water_need.ln_d() - b.water_need.ln_d()).abs();
-    (-d * d / (2.0 * s2.max(1e-9))).exp_d() * (-0.5 * water).exp_d()
+    (-0.5 * water).exp_d()
 }
 
 /// Per-region sample for a lineage's pressure statistics.

@@ -605,7 +605,7 @@ mod tests {
         assert!(w.space.is_balanced(), "2:1 balance violated");
 
         let region_keys_before: Vec<Key> = w.life.space.keys().to_vec();
-        let snap_before = w.life.snapshot();
+        let snap_before = w.life.snapshot(&w.params.evolution);
         let mut saw_refine_or_coarsen = false;
 
         for _ in 0..16 {
@@ -623,7 +623,7 @@ mod tests {
             }
         }
         assert_eq!(w.life.space.keys(), region_keys_before.as_slice(), "region keys changed during refinement");
-        let snap_after = w.life.snapshot();
+        let snap_after = w.life.snapshot(&w.params.evolution);
         assert_eq!(
             snap_before.regions.iter().map(|r| r.key).collect::<Vec<_>>(),
             snap_after.regions.iter().map(|r| r.key).collect::<Vec<_>>(),

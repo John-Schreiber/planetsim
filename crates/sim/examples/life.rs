@@ -25,7 +25,36 @@ fn main() {
         "{:>7} {:>5} {:>6} {:>6} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5}",
         "Myr", "T C", "O2 bar", "CH4ppm", "CO2ppm", "biomass", "land", "oxy", "shell", "wood", "coal", "fire", "tools", "alive", "found"
     );
+    // Sameness reports (life-orders plan, O0) at these ages, Myr.
+    let marks = [50.0, 200.0, 500.0];
+    let mut next_mark = 0;
+    let (mut last_t, mut last_c, mut last_life) = (0.0, world.life.counters, std::time::Duration::ZERO);
     for s in 0..=steps {
+        let now = world.time_yr / 1e6;
+        while next_mark < marks.len() && now >= marks[next_mark] {
+            next_mark += 1;
+            let sm = world.life.sameness(&world.params.evolution);
+            let c = sm.counters;
+            let dt_myr = (now - last_t).max(1e-9);
+            let rate = |a: u32, b: u32| (a - b) as f64 / dt_myr;
+            println!(
+                "SAMENESS {now:6.1} Myr: kinds {} orders {} ways {} near-copies {:.1}% species~{:.0} | range median {:.2} generalists {:.1}%",
+                sm.kinds, sm.orders, sm.ways_of_life, 100.0 * sm.near_copies, sm.species, sm.range_median, 100.0 * sm.generalists
+            );
+            println!(
+                "         per Myr since {last_t:.0}: born bud {:.2} split {:.2} loss {:.2} innov {:.2} diverge {:.2} | merged {:.2} died small {:.2} empty {:.2} | life step {:.2} ms",
+                rate(c.bud, last_c.bud),
+                rate(c.split, last_c.split),
+                rate(c.loss, last_c.loss),
+                rate(c.innovation, last_c.innovation),
+                rate(c.diverge, last_c.diverge),
+                rate(c.merged, last_c.merged),
+                rate(c.died_small, last_c.died_small),
+                rate(c.died_empty, last_c.died_empty),
+                (world.timings.life - last_life).as_secs_f64() * 1000.0 / ((now - last_t) * 1e6 / dt).max(1.0)
+            );
+            (last_t, last_c, last_life) = (now, c, world.timings.life);
+        }
         if s % report_every == 0 {
             let t = world.life.totals;
             let c = &world.params.climate;

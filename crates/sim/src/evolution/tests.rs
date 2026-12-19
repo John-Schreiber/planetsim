@@ -13,7 +13,7 @@ fn world_like(level: u32) -> (Space, Evolution) {
 /// pressure that `p.t_max_c` is the binding ceiling.
 fn cap(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
     let f = crate::traits::base().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep);
-    capacity(p, l, &f, e, o2, p.t_max_c, prod, het, Local { wood, ..Local::default() })
+    capacity(p, l, &f, e, o2, p.t_max_c, prod, het, Local { wood, ..Local::default() }, (l.t_opt, 0.0))
 }
 
 fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: Mask) -> Lineage {
@@ -47,6 +47,11 @@ fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: Mask) -
         converged: None,
         radiation: 0.0,
         pop: vec![0.0; evo.space.len()],
+        rich: vec![0.0; evo.space.len()],
+        t_mean: vec![0.0; evo.space.len()],
+        t_sd: vec![0.0; evo.space.len()],
+        apart_myr: 0.0,
+        diverged_myr: 0.0,
         biomass: 0.0,
         size: if innov & bit(innov::MULTICELLULAR) != 0 { -1.0 } else { UNICELL_LOG_KG },
         genus,
@@ -227,27 +232,114 @@ fn fire_makers_learn_from_wildfire_and_burn_the_land() {
     assert_eq!(evo.fire[r], 0.0, "not even fire-makers can burn in thin air");
 }
 
-/// A range cut in two becomes two lineages, each keeping its own half.
+/// A range cut in two becomes two kinds only after it has been apart long
+/// enough and a piece has drifted in thermal optimum; pieces that meet
+/// again first are one range again.
 #[test]
-fn split_range_speciates() {
+fn isolated_piece_becomes_its_own_order() {
     let (_, mut evo) = world_like(4);
     let p = EvolutionParams { region_level: 3, ..Default::default() };
     let mut l = lineage(&mut evo, Habitat::Sea, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
     // Two patches on opposite sides of the planet.
     let a = evo.region_of([1.0, 0.0, 0.0]);
     let b = evo.region_of([-1.0, 0.0, 0.0]);
-    for r in [a, b] {
+    for (r, t) in [(a, 10.0), (b, 10.5)] {
         l.pop[r] = 0.5;
+        l.set_stats(r, (1.0, t, 1.0));
         for j in evo.space.adjacent(r) {
             l.pop[j] = 0.5;
+            l.set_stats(j, (1.0, t, 1.0));
         }
     }
     evo.lineages.push(l);
-    evo.split_ranges(&p, p.t_max_c);
+    // Apart, but not for long.
+    evo.split_ranges(&p, p.isolation_myr * 0.5, p.t_max_c);
+    assert_eq!(evo.lineages.len(), 1, "too soon");
+    // Long enough, but the pieces have not drifted.
+    evo.split_ranges(&p, p.isolation_myr, p.t_max_c);
+    assert_eq!(evo.lineages.len(), 1, "no drift, one order");
+    // Now one piece has adapted to a different climate.
+    let nbs: Vec<usize> = evo.space.adjacent(b).collect();
+    for r in std::iter::once(b).chain(nbs) {
+        let st = evo.lineages[0].stats_at(r, &p);
+        evo.lineages[0].set_stats(r, (st.0, 20.0, st.2));
+    }
+    evo.split_ranges(&p, 1.0, p.t_max_c);
     assert_eq!(evo.lineages.len(), 2);
     let (p0, p1) = (&evo.lineages[0], &evo.lineages[1]);
-    assert!((p0.pop[a] > 0.0) != (p1.pop[a] > 0.0), "each patch belongs to one lineage");
+    assert!((p0.pop[a] > 0.0) != (p1.pop[a] > 0.0), "each patch belongs to one kind");
     assert_eq!(evo.tree[p1.node as usize].parent, p0.node);
+    assert!((p1.t_mean[b] - 20.0).abs() < 1e-3 || (p0.t_mean[b] - 20.0).abs() < 1e-3, "statistics move with the piece");
+    assert_eq!(evo.counters.split, 1);
+}
+
+/// Pieces that meet again before they have drifted apart are one range
+/// again: the timer resets.
+#[test]
+fn rejoined_pieces_reset_the_clock() {
+    let (_, mut evo) = world_like(4);
+    let p = EvolutionParams { region_level: 3, ..Default::default() };
+    let mut l = lineage(&mut evo, Habitat::Sea, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
+    let a = evo.region_of([1.0, 0.0, 0.0]);
+    let b = evo.region_of([-1.0, 0.0, 0.0]);
+    l.pop[a] = 0.5;
+    l.pop[b] = 0.5;
+    evo.lineages.push(l);
+    evo.split_ranges(&p, 5.0, p.t_max_c);
+    assert_eq!(evo.lineages[0].apart_myr, 5.0);
+    // A bridge appears.
+    evo.lineages[0].pop.iter_mut().for_each(|x| *x = 0.5);
+    evo.split_ranges(&p, 5.0, p.t_max_c);
+    assert_eq!(evo.lineages[0].apart_myr, 0.0);
+    assert_eq!(evo.lineages.len(), 1);
+}
+
+/// A part of the range that sits far from the rest in thermal optimum,
+/// for long enough, becomes its own order; a kind that is one band does not.
+#[test]
+fn diverged_part_becomes_its_own_order() {
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    let mut l = lineage(&mut evo, Habitat::Sea, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
+    let n = evo.space.len();
+    // One connected band, cold on one side and warm on the other.
+    for r in 0..n {
+        l.pop[r] = 0.5;
+        l.set_stats(r, (1.0, if r < n / 3 { 0.0 } else { 20.0 }, 1.0));
+    }
+    evo.lineages.push(l);
+    for _ in 0..3 {
+        evo.split_ranges(&p, p.diverge_myr * 0.4, p.t_max_c);
+    }
+    assert_eq!(evo.lineages.len(), 2, "the cold third has diverged");
+    assert_eq!(evo.counters.diverge, 1);
+    // A kind within its own spread does not split.
+    let mut evo2 = world_like(3).1;
+    let mut m = lineage(&mut evo2, Habitat::Sea, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
+    for r in 0..n {
+        m.pop[r] = 0.5;
+        m.set_stats(r, (1.0, 15.0 + (r % 3) as f64, 1.0));
+    }
+    evo2.lineages.push(m);
+    for _ in 0..10 {
+        evo2.split_ranges(&p, p.diverge_myr, p.t_max_c);
+    }
+    assert_eq!(evo2.lineages.len(), 1);
+}
+
+/// A smaller trait loss changes the kind itself instead of making a new one;
+/// going back to the sea founds a daughter.
+#[test]
+fn small_losses_stay_in_the_kind() {
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    let mut l = lineage(&mut evo, Habitat::Land, Energy::Photo, bit(innov::MULTICELLULAR) | bit(innov::ANTIFREEZE));
+    l.pop[3] = 0.5;
+    evo.lineages.push(l);
+    evo.found_without(&p, 0, innov::ANTIFREEZE, p.t_max_c);
+    assert_eq!(evo.lineages.len(), 1);
+    assert!(!evo.lineages[0].has(innov::ANTIFREEZE));
+    assert_eq!(evo.losses[innov::ANTIFREEZE], 1);
 }
 
 /// Relatives that split long ago diverged long ago.
@@ -291,7 +383,7 @@ fn reef_life_from_shelled_sea_life() {
     assert_eq!(cell_in(4), 0.0, "soft-bodied sea life builds no reefs");
 }
 
-/// Unneeded traits with upkeep get lost; traits others depend on, and
+/// Unneeded traits with upkeep get lost (by the kind itself); traits others depend on, and
 /// traits that set the energy source, never are.
 #[test]
 fn unneeded_traits_are_lost() {
@@ -303,8 +395,8 @@ fn unneeded_traits_are_lost() {
     evo.lineages.push(l);
     let stats = vec![Pressures { w: 1.0, ..Default::default() }];
     evo.lose(&p, 1.0, 0.21, p.t_max_c, &stats);
-    assert_eq!(evo.lineages.len(), 2, "a daughter dropped a trait");
-    let d = &evo.lineages[1];
+    assert_eq!(evo.lineages.len(), 1, "a smaller loss changes the kind, it founds nothing");
+    let d = &evo.lineages[0];
     // Roots (nothing here needs them) and antifreeze carry the same
     // upkeep and, with no pressures, the same odds; photosynthesis and
     // desiccation are needed by roots, so they stay.
@@ -359,25 +451,20 @@ fn boiling_point_and_pressure_cap() {
     let f = crate::traits::base().fold(land.innov, land.habitat, land.energy, &p.trait_upkeep);
     let warm = RegionEnv { land: 1.0, temp_c: 50.0, soil_fertility: 0.5, ..Default::default() };
     let cool = RegionEnv { land: 1.0, temp_c: 20.0, soil_fertility: 0.5, ..Default::default() };
-    assert!(capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(1.01325), [0.0; 2], [0.0; 2], Local::default()) > 0.0);
+    assert!(capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(1.01325), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)) > 0.0);
     assert_eq!(
-        capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default()),
+        capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)),
         0.0,
         "50 °C water boils at 0.05 bar"
     );
-    assert!(capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default()) > 0.0);
+    assert!(capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)) > 0.0);
     // Near-vacuum kills even 20 °C and never panics when adapting t_opt.
     assert_eq!(
-        capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.0005), [0.0; 2], [0.0; 2], Local::default()),
+        capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.0005), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)),
         0.0,
         "vacuum has no liquid water"
     );
     evo.lineages.push(land);
-    let stats = vec![Pressures { w: 1.0, temp: 80.0, ..Default::default() }];
-    evo.adapt(&p, 100.0, p.max_temp_c(0.05), &stats);
-    assert!(evo.lineages[0].t_opt <= p.max_temp_c(0.05) + 1e-12);
-    evo.adapt(&p, 100.0, p.max_temp_c(0.0), &stats);
-    assert!((evo.lineages[0].t_opt - p.t_min_c).abs() < 1e-12);
 }
 
 /// Oxygen poisons anaerobes; respiration protects; complex life needs it.
@@ -393,4 +480,191 @@ fn oxygen_gates_life() {
     assert!(k(&anaerobe, 0.21) < 0.3 * k(&anaerobe, 0.0));
     assert!(k(&aerobe, 0.21) > 0.9 * k(&aerobe, 0.0));
     assert!(k(&complex, 0.0) == 0.0 && k(&complex, 0.21) > 0.0);
+}
+
+/// A land plant on every region of a warm, wet world, for the species
+/// tests (life-orders plan O1). Region 1 is poor ground, the rest rich.
+fn orchard() -> (Evolution, EvolutionParams) {
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    for (r, e) in evo.env.iter_mut().enumerate() {
+        *e = RegionEnv {
+            land: 1.0,
+            temp_c: 15.0,
+            precip_m_yr: 1.5,
+            soil_fertility: if r == 1 { 0.05 } else { 0.9 },
+            light: 1.0,
+            ..Default::default()
+        };
+    }
+    let hands = bit(innov::MULTICELLULAR) | bit(innov::DESICCATION) | bit(innov::ROOTS) | bit(innov::PHOTOSYNTHESIS);
+    let mut l = lineage(&mut evo, Habitat::Land, Energy::Photo, hands);
+    l.pop[0] = 0.3;
+    l.pop[1] = 0.3;
+    l.t_opt = 15.0;
+    evo.lineages.push(l);
+    (evo, p)
+}
+
+/// Richness grows with the density a region holds (species–area), levels
+/// off there, and a crash in density cuts it back within Myr.
+#[test]
+fn richness_follows_density_and_crashes_cut_it() {
+    let (mut evo, p) = orchard();
+    for _ in 0..600 {
+        evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+    }
+    let l = &evo.lineages[0];
+    let (rich, poor) = (l.rich[0] as f64, l.rich[1] as f64);
+    assert!(rich > 2.0, "a rich region holds several species: {rich}");
+    assert!(poor >= 1.0 && poor < rich, "poor ground holds fewer: {poor} vs {rich}");
+    let cap = 1.0 + p.rich_per_density * (evo.area[0] / (4.0 * std::f64::consts::PI / evo.space.len() as f64) * l.pop[0] as f64).powf_d(p.rich_area_exp);
+    assert!(rich <= cap + 1e-3, "{rich} over the cap {cap}");
+    assert!(l.t_sd[0] > p.spread_min_k as f32, "species spread widens with richness");
+    // A crash.
+    evo.lineages[0].pop[0] *= 0.01;
+    for _ in 0..20 {
+        evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+    }
+    let after = evo.lineages[0].rich[0] as f64;
+    assert!(after < 1.0 + 0.5 * (rich - 1.0), "a crash cuts richness: {rich} → {after}");
+}
+
+/// Local adaptation is faster where the species are more varied
+/// (the breeder's equation).
+#[test]
+fn wide_spread_adapts_faster() {
+    let (mut evo, p) = orchard();
+    evo.env[0].temp_c = 30.0;
+    let mut wide = evo.lineages[0].clone();
+    wide.pop = vec![0.0; evo.space.len()];
+    wide.pop[0] = 0.3;
+    evo.lineages[0].pop = vec![0.0; evo.space.len()];
+    evo.lineages[0].pop[0] = 0.3;
+    evo.lineages[0].set_stats(0, (1.0, 10.0, 0.5));
+    wide.set_stats(0, (6.0, 10.0, 4.0));
+    wide.node += 1;
+    evo.lineages.push(wide);
+    evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+    let (narrow, wide) = (evo.lineages[0].t_mean[0], evo.lineages[1].t_mean[0]);
+    assert!(wide > narrow && narrow > 10.0, "narrow {narrow}, wide {wide}");
+}
+
+/// Founders arriving by dispersal carry only part of the richness and
+/// spread; the source keeps its own.
+#[test]
+fn dispersal_mixes_statistics_by_biomass() {
+    let (mut evo, p) = orchard();
+    let l = &mut evo.lineages[0];
+    l.pop = vec![0.0; evo.space.len()];
+    l.pop[5] = 1.0;
+    l.set_stats(5, (5.0, 12.0, 3.0));
+    evo.disperse(&p, 1.0);
+    let l = &evo.lineages[0];
+    let nb = evo.space.adjacent(5).next().unwrap();
+    assert!(l.pop[nb] > 0.0);
+    assert!((l.rich[5] - 5.0).abs() < 1e-3, "the source keeps its species");
+    let (r, s) = (l.rich[nb], l.t_sd[nb]);
+    assert!(r > 1.0 && r < 5.0, "founders carry part of the richness: {r}");
+    assert!(s < 3.0 && s >= p.spread_min_k as f32, "and of the spread: {s}");
+    assert!((l.t_mean[nb] - 12.0).abs() < 1e-3);
+    assert!(l.species(&p) > 1.0);
+}
+
+/// Kinds that have become copies of each other and touch merge into the
+/// larger; copies that are apart, or differ in climate, do not.
+#[test]
+fn touching_copies_merge() {
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    let hands = bit(innov::MULTICELLULAR) | bit(innov::DESICCATION);
+    let make = |evo: &mut Evolution, t: f64, regions: &[usize], pop: f32| {
+        let mut l = lineage(evo, Habitat::Land, Energy::Hetero, hands);
+        l.t_opt = t;
+        for &r in regions {
+            l.pop[r] = pop;
+            l.set_stats(r, (3.0, t, 2.0));
+        }
+        l.biomass = pop as f64 * regions.len() as f64;
+        l
+    };
+    let nb = evo.space.adjacent(3).next().unwrap();
+    let a = make(&mut evo, 15.0, &[3], 0.5);
+    let b = make(&mut evo, 17.0, &[nb], 0.2);
+    let far = evo.region_of([-1.0, 0.0, 0.0]);
+    let c = make(&mut evo, 15.0, &[far], 0.5);
+    let d = make(&mut evo, 30.0, &[3], 0.5);
+    evo.lineages = vec![a, b, c, d];
+    evo.merge_copies(&p);
+    assert_eq!(evo.lineages.len(), 3, "a and b merged; c is apart, d is warmer");
+    let big = &evo.lineages[0];
+    assert!(big.pop[nb] > 0.0 && big.pop[3] > 0.0, "the bigger kind holds both");
+    assert!(big.rich[nb] >= 3.0);
+    assert_eq!(evo.counters.merged, 1);
+}
+
+/// Species are drawn from a kind's statistics by (kind, region, rank): the
+/// same each time, different between ranks, none beyond the count.
+#[test]
+fn species_draw_is_stable() {
+    let (mut evo, p) = orchard();
+    evo.lineages[0].set_stats(0, (6.0, 12.0, 3.0));
+    assert_eq!(evo.species_in(0, 0, &p), 6);
+    assert_eq!(evo.species_in(0, 2, &p), 0, "absent where it does not live");
+    let first = evo.species_draw(0, 0, 0, &p).unwrap();
+    assert_eq!(first.name, evo.lineages[0].name, "the first species is the kind's own");
+    let again: Vec<_> = (0..6).map(|k| evo.species_draw(0, 0, k, &p).unwrap()).collect();
+    let twice: Vec<_> = (0..6).map(|k| evo.species_draw(0, 0, k, &p).unwrap()).collect();
+    assert_eq!(again, twice, "the same place gives the same species");
+    let names: std::collections::BTreeSet<&str> = again.iter().map(|d| d.name.as_str()).collect();
+    assert!(names.len() >= 4, "{names:?}");
+    assert!(again.iter().skip(1).all(|d| (d.t_opt_c - 12.0).abs() < 20.0));
+    assert!(evo.species_draw(0, 0, 6, &p).is_none());
+}
+
+/// A tier opens when the one below holds enough of its potential.
+#[test]
+fn tiers_open_bottom_up() {
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    let tiers = crate::realms::tiers();
+    let id = |s: &str| tiers.iter().position(|t| t.id == s).unwrap();
+    assert!(evo.tier_open(&p, Habitat::Sea, id("producer")));
+    assert!(!evo.tier_open(&p, Habitat::Sea, id("grazer")), "nothing to graze");
+    assert!(!evo.tier_open(&p, Habitat::Sea, id("predator")));
+    let mut prod = lineage(&mut evo, Habitat::Sea, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
+    prod.biomass = 1.0;
+    let mut graze = lineage(&mut evo, Habitat::Sea, Energy::Hetero, bit(innov::MULTICELLULAR));
+    graze.biomass = 0.0;
+    evo.lineages = vec![prod, graze];
+    assert!(evo.tier_open(&p, Habitat::Sea, id("grazer")));
+    assert!(!evo.tier_open(&p, Habitat::Sea, id("predator")), "grazers too few");
+    evo.lineages[1].biomass = 0.5 * p.trophic_efficiency;
+    assert!(evo.tier_open(&p, Habitat::Sea, id("predator")));
+}
+
+/// Over its slots a group's kinds press harder on each other.
+#[test]
+fn crowded_groups_compete_harder() {
+    let run = |harsh: f64| {
+        let (_, mut evo) = world_like(3);
+        let p = EvolutionParams { slot_harshness: harsh, ..Default::default() };
+        for e in &mut evo.env {
+            *e = RegionEnv { land: 0.0, temp_c: 15.0, sea_fertility: 0.8, light: 1.0, depth_m: 50.0, ..Default::default() };
+        }
+        // Many near-identical producers, over the tier's slots.
+        for k in 0..30 {
+            let mut l = lineage(&mut evo, Habitat::Sea, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
+            l.t_opt = 15.0 + 0.1 * k as f64;
+            l.pop[3] = 0.1;
+            l.node += k;
+            evo.lineages.push(l);
+        }
+        for _ in 0..50 {
+            evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+        }
+        evo.lineages.iter().map(|l| l.pop[3] as f64).sum::<f64>()
+    };
+    let (calm, harsh) = (run(0.0), run(2.0));
+    assert!(harsh < calm, "slots press: {calm} → {harsh}");
 }

@@ -1751,6 +1751,9 @@ impl World {
         h.u64(w.life.lineages.len() as u64);
         h.u64(w.life.tree.len() as u64);
         h.f(w.life.totals.biomass);
+        for l in &w.life.lineages {
+            h.fs(&l.rich.iter().map(|&x| x as f64).collect::<Vec<_>>());
+        }
         h.fs(&w.life.cover);
         h.0
     }
