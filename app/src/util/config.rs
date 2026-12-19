@@ -45,6 +45,10 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_NO_TILE_CULL`: select tiles against the one planet-wide height
     /// bound instead of per-patch bounds (to compare pictures: they must match).
     pub(crate) no_tile_cull: bool,
+    /// `PLANETSIM_TILE_FLOOR_STRICT`: tile bounds reach below sea level as far as
+    /// the relief bound allows (inland pits). Default: the floor is sea level, as
+    /// the old selection assumed; the strict floor adds 10-15 % tiles.
+    pub(crate) tile_floor_strict: bool,
     /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
     /// CDLOD globe tiles (A/B comparison escape hatch).
     pub(crate) legacy_globe: bool,
@@ -126,6 +130,7 @@ impl AppConfig {
             bench_live: is_truthy(get("PLANETSIM_BENCH_LIVE").as_deref()),
             bench_visible: is_truthy(get("PLANETSIM_BENCH_VISIBLE").as_deref()),
             no_tile_cull: is_truthy(get("PLANETSIM_NO_TILE_CULL").as_deref()),
+            tile_floor_strict: is_truthy(get("PLANETSIM_TILE_FLOOR_STRICT").as_deref()),
             legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
             patch_enabled: is_truthy(get("PLANETSIM_PATCH").as_deref()),
             patch_km,

@@ -617,7 +617,7 @@ pub(crate) fn select_tiles(input: &SelectInput<'_>, out: &mut Vec<SelectedTile>)
             Some(b) => {
                 let (lo, hi) = b.node(face, level, ix, iy);
                 let r_hi = 1.0 + ctx.input.relief_k * hi as f64;
-                let r_lo = 1.0 + ctx.input.relief_k * (lo as f64).min(0.0);
+                let r_lo = if crate::util::config::AppConfig::get().tile_floor_strict { 1.0 + ctx.input.relief_k * (lo as f64).min(0.0) } else { 1.0 };
                 // A point at `r_hi` is seen from the camera out to the
                 // tangent over the sea-level sphere and on to it (`acos`),
                 // a hair more for rounding.
