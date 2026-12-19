@@ -69,6 +69,8 @@ pub(crate) struct AppConfig {
     /// run (default `assets/graphics.toml`, `ground_cache`).
     #[allow(dead_code)]
     pub(crate) ground_cache: Option<bool>,
+    /// `PLANETSIM_MSAA`: samples of the main camera (1, 2, 4 or 8; default 4).
+    pub(crate) msaa: Option<u8>,
     /// `PLANETSIM_GROUND_PAGE`: the ground cache's page size in texels.
     #[allow(dead_code)]
     pub(crate) ground_page: Option<u32>,
@@ -143,6 +145,7 @@ impl AppConfig {
             ),
             ground_cache: get("PLANETSIM_GROUND_CACHE").map(|v| is_truthy(Some(v.as_str()))),
             ground_page: get("PLANETSIM_GROUND_PAGE").and_then(|v| v.trim().parse::<u32>().ok()),
+            msaa: get("PLANETSIM_MSAA").and_then(|v| v.trim().parse::<u8>().ok()).filter(|v| matches!(v, 1 | 2 | 4 | 8)),
             tile_px: get("PLANETSIM_TILE_PX").and_then(|v| v.trim().parse::<f32>().ok()).filter(|&v| v >= 1.0),
         }
     }

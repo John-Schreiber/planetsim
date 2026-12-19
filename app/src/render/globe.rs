@@ -506,7 +506,12 @@ pub(crate) fn setup(
     // HDR so the volcanic glow can exceed white and bloom softly.
     commands.spawn((
         Camera3d::default(),
-        Msaa::Sample4,
+        match crate::util::config::AppConfig::get().msaa {
+            Some(1) => Msaa::Off,
+            Some(2) => Msaa::Sample2,
+            Some(8) => Msaa::Sample8,
+            _ => Msaa::Sample4,
+        },
         bevy::camera::Hdr,
         bevy::post_process::bloom::Bloom {
             intensity: 0.25,

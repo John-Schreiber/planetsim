@@ -1357,6 +1357,9 @@ fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f
 // points along the wind (|cos θ|). `warp` (radians) bends the crests;
 // `bank` picks a different rotation of the bank. About −1 … 1.
 fn crests(up: vec3<f32>, dir: vec3<f32>, wavelength: f32, warp: f32, bank: i32) -> f32 {
+    if (BENCH_NO_CRESTS) {
+        return 0.0;
+    }
     let kw = 6.2832 / wavelength;
     var m = OCTAVE_ROT;
     if (bank == 1) {

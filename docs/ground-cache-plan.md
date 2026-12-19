@@ -1,6 +1,6 @@
 # Ground cache (virtual texturing of the ground material)
 
-Status: design, 2026-12-19. Nothing built. Written after the ground-view
+Status: **replaced** by [Ground textures](ground-textures-plan.md) (2026-12-19): the review found that a cache of pixel-sized pages would store a blurred surface and leave the MSAA and sliver cost in place. Kept for the reasoning. Original status: design, 2026-12-19. Nothing built. Written after the ground-view
 bench (worklogs/2026-12-19-ground-hidden-tiles.md) showed that
 the ground views are limited by per-pixel shading, not by the simulation or
 by the number of tiles.

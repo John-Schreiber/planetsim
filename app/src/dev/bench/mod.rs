@@ -56,27 +56,36 @@ pub(crate) enum Ablate {
     NoHaze,
     /// The pixel coast's noise off (the cell lookup stays).
     NoCoastNoise,
+    /// No ground material at all (patterns, second read, looks, bump, coast
+    /// noise) but full light and haze: the best a cache of the material can do.
+    LitPlain,
+    /// The dune and ripple trains (`crests`) off.
+    NoCrests,
 }
 
 impl Ablate {
-    pub(crate) const ALL: [Ablate; 8] = [
+    pub(crate) const ALL: [Ablate; 10] = [
         Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoGround, Ablate::NoLooks, Ablate::NoHaze,
-        Ablate::NoCoastNoise,
+        Ablate::NoCoastNoise, Ablate::LitPlain, Ablate::NoCrests,
     ];
 
     /// The switches as WGSL constants, prepended to globe.wgsl
     /// (`effects::globe_wgsl`): the one definition the shader reads.
     pub(crate) fn wgsl_consts(self) -> String {
+        let plain = self == Ablate::LitPlain;
         format!(
             "const BENCH_FLAT: bool = {};\nconst BENCH_NO_BUMP: bool = {};\nconst BENCH_NO_WALL: bool = {};\n\
-             const BENCH_NO_GROUND: bool = {};\nconst BENCH_NO_LOOKS: bool = {};\nconst BENCH_NO_HAZE: bool = {};\n",
+             const BENCH_NO_GROUND: bool = {};\nconst BENCH_NO_LOOKS: bool = {};\nconst BENCH_NO_HAZE: bool = {};\n\
+             const BENCH_NO_COAST_NOISE: bool = {};\nconst BENCH_NO_CRESTS: bool = {};\n",
             self == Ablate::Flat,
-            self == Ablate::NoBump,
-            self == Ablate::NoWall,
-            self == Ablate::NoGround,
-            self == Ablate::NoLooks,
-            self == Ablate::NoHaze
-        ) + &format!("const BENCH_NO_COAST_NOISE: bool = {};\n", self == Ablate::NoCoastNoise)
+            plain || self == Ablate::NoBump,
+            plain || self == Ablate::NoWall,
+            plain || self == Ablate::NoGround,
+            plain || self == Ablate::NoLooks,
+            self == Ablate::NoHaze,
+            plain || self == Ablate::NoCoastNoise,
+            self == Ablate::NoCrests,
+        )
     }
 
     pub(super) fn index(self) -> u8 {
