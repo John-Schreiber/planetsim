@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use sim_detail::geology::{Composition, core_materials};
 use sim_detail::tables::MaterialId;
-use sim_space::columns::{Columns, RockLayer};
+use sim_space::columns::{ColumnAccess, Columns, RockLayer};
 use sim_space::particles::State;
 
 use crate::dmath::DetMath;
@@ -132,11 +132,11 @@ pub struct ExposedRock {
 /// Push a rock layer onto particle `k`, coalescing with the top layer when the
 /// material matches and ages are within 5 Myr so continuous deposition or
 /// volcanism does not saturate the 24-slot column cap.
-pub fn push_rock_layer(cols: &mut Columns<RockLayer>, k: usize, layer: RockLayer) {
+pub fn push_rock_layer(cols: &mut impl ColumnAccess<RockLayer>, k: usize, layer: RockLayer) {
     if layer.thickness <= 1e-6 || !layer.thickness.is_finite() {
         return;
     }
-    let col = cols.get(k);
+    let col = cols.column(k);
     if let Some(&top) = col.last()
         && top.material == layer.material
         && (top.age - layer.age).abs() <= 5.0
@@ -147,24 +147,36 @@ pub fn push_rock_layer(cols: &mut Columns<RockLayer>, k: usize, layer: RockLayer
             age: (top.age * top.thickness + layer.age * layer.thickness) / (top.thickness + layer.thickness),
         };
         // Replace top in place via erode + push_top (fast, no compaction).
-        cols.erode(k, top.thickness, |_| {});
-        cols.push_top(k, merged);
+        cols.erode_column(k, top.thickness, |_| {});
+        cols.push_layer(k, merged);
         return;
     }
-    cols.push_top(k, layer);
+    cols.push_layer(k, layer);
 }
 
 /// Strip `depth_m` of bedrock from the top of particle `k`'s column, lowering
 /// `pluton_depth[k]` by the full stripped thickness. Returns the thickness
 /// actually removed from stored layers (m); any remainder came from the
 /// implicit basement.
-pub fn strip_particle_column(cols: &mut Columns<RockLayer>, pluton_depth: &mut [f64], k: usize, depth_m: f64) -> f64 {
+pub fn strip_particle_column(cols: &mut impl ColumnAccess<RockLayer>, pluton_depth: &mut [f64], k: usize, depth_m: f64) -> f64 {
+    strip_particle_column_at(cols, pluton_depth, k, k, depth_m)
+}
+
+/// [`strip_particle_column`] with the particle's `pluton_depth` at index `pd`
+/// of the slice (a run of the particles' values, for a run of their columns).
+pub fn strip_particle_column_at(
+    cols: &mut impl ColumnAccess<RockLayer>,
+    pluton_depth: &mut [f64],
+    pd: usize,
+    k: usize,
+    depth_m: f64,
+) -> f64 {
     if depth_m <= 0.0 || !depth_m.is_finite() {
         return 0.0;
     }
-    let removed = cols.erode(k, depth_m as f32, |_| {}) as f64;
-    if let Some(pd) = pluton_depth.get_mut(k) {
-        *pd = (*pd - depth_m).max(0.0);
+    let removed = cols.erode_column(k, depth_m as f32, |_| {}) as f64;
+    if let Some(p) = pluton_depth.get_mut(pd) {
+        *p = (*p - depth_m).max(0.0);
     }
     removed
 }

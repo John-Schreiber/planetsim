@@ -209,6 +209,7 @@ impl World {
             lake_evaporation: vec![0.0; n],
             erosive_floor: vec![0.0; n],
             scratch: Vec::new(),
+            regolith_scratch: Default::default(),
             timings: Timings::default(),
             sea_distance: Default::default(),
             surface_change: vec![0.0; n],

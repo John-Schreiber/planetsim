@@ -284,6 +284,7 @@ impl World {
             return;
         }
         // Leaves to grid: what the surface changed since the last tick.
+        let sp = crate::prof::span("tp/restrict");
         let g = &mut self.crust_grid;
         let load = self.fields.values(H.surface_load);
         let (d_th_grid, d_load_grid) = rayon::join(
@@ -304,7 +305,11 @@ impl World {
         }
         let (th0, load0) = (self.plates.thickness_m.clone(), g.load_m.clone());
         let mut elev_inc = vec![0.0; tr.nodes()];
+        drop(sp);
+        let sp = crate::prof::span("tp/plates_tick");
         self.plates.tick(&g.space, tp, sea, r, dt, &mut elev_inc, &mut g.load_m, &mut g.uplift_m_yr);
+        drop(sp);
+        let sp = crate::prof::span("tp/prolong");
         // Grid to leaves.
         let d_th: Vec<f64> = self.plates.thickness_m.iter().zip(&th0).map(|(a, b)| a - b).collect();
         let d_load: Vec<f64> = g.load_m.iter().zip(&load0).map(|(a, b)| a - b).collect();
@@ -312,6 +317,8 @@ impl World {
             || rayon::join(|| tr.prolong(&d_th), || tr.prolong(&d_load)),
             || rayon::join(|| tr.prolong(&elev_inc), || tr.prolong(&g.uplift_m_yr)),
         );
+        drop(sp);
+        let sp = crate::prof::span("tp/leaves_of");
         let thickness = std::mem::take(&mut self.crust.thickness_m);
         self.crust = leaves_of_impl(&self.plates, &tr, self.params.tectonics.continental_share_mix, false);
         self.crust.thickness_m = thickness;
@@ -320,7 +327,10 @@ impl World {
         elev.par_iter_mut().zip(d_elev.par_iter()).for_each(|(h, &d)| *h += d);
         load.par_iter_mut().zip(d_load.par_iter()).for_each(|(l, &d)| *l += d);
         up.copy_from_slice(&uplift);
+        drop(sp);
+        let sp = crate::prof::span("tp/fade_detail");
         self.fade_detail(&tr, dt);
+        drop(sp);
         let g = &mut self.crust_grid;
         g.synced_thickness.clone_from(&self.crust.thickness_m);
         g.synced_load.copy_from_slice(self.fields.values(H.surface_load));

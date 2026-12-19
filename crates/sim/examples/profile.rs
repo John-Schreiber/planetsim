@@ -70,6 +70,7 @@ fn main() {
     w.climate_grid.climate.timings = Default::default();
     w.plates.tick_seconds = Default::default();
     w.plates.gathered_nodes = 0;
+    sim::prof::enable(true);
     let t0 = Instant::now();
     let mut each = Vec::with_capacity(steps);
     for _ in 0..steps {
@@ -160,4 +161,11 @@ fn main() {
         ms(cp.cryosphere),
         w.cryosphere.substeps
     );
+    sim::prof::enable(false);
+    for (name, d) in sim::prof::totals() {
+        println!("  span {name}: {:.2}", ms(d));
+    }
+    for (name, n) in sim::prof::counts() {
+        println!("  count {name}: {:.0} per step", n as f64 / steps as f64);
+    }
 }

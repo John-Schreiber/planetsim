@@ -403,6 +403,7 @@ impl World {
             return;
         }
         let t0 = Instant::now();
+        let _sp_plan = crate::prof::span("refine/plan");
         let cfg = signals::config();
         let ranges = ranges_for_tick(self.space.len(), tick, cfg.step_every);
         if ranges.is_empty() {
@@ -410,11 +411,15 @@ impl World {
         }
         let leaves: Vec<usize> = ranges.iter().flat_map(|r| r.clone()).collect();
         let tr = self.crust_grid.transfer(&self.space);
+        let sp = crate::prof::span("refine/plan/signals");
         let sigs = signals::evaluate(self, &tr, &leaves);
+        drop(sp);
+        let sp = crate::prof::span("refine/plan/decide");
         let Some(plan) = decide_plan_ranges(&self.space, &sigs, &ranges, self.start_level, budget, Some(cfg.max_changes as usize)) else {
             timings.refine_plan += t0.elapsed();
             return;
         };
+        drop(sp);
         let crust_space = self.crust_grid.space_arc();
         let climate_level = self.climate_grid.level;
         let life_level = self.life.space.key(0).level();
@@ -427,6 +432,8 @@ impl World {
     /// per-leaf field, crust array, pending write, climate/cryosphere output,
     /// coast, sea-distance cache, and flow routing.
     fn apply_built_pass(&mut self, built: BuiltPass, t_yr: f64) {
+        let _sp_all = crate::prof::span("refine/apply_built");
+        let sp = crate::prof::span("refine/apply/space");
         let remap = self.space.apply_built(built.space, built.plan.origin);
         self.space_gen += 1;
         let n = self.space.len();
@@ -451,7 +458,9 @@ impl World {
             }
         }
 
+        drop(sp);
         // 1. Stored fields, tendencies, and pending spread writes.
+        let sp = crate::prof::span("refine/apply/fields");
         let reg_vol_before = self.total_regolith_volume_m3();
         let ice_water_before = self.ice_water_m3();
         self.fields.remap(&remap, &self.space);
@@ -481,7 +490,9 @@ impl World {
             }
         }
 
+        drop(sp);
         // 3. Crust and crust_grid transfer (conserving crustal volume).
+        let sp = crate::prof::span("refine/apply/crust");
         let new_tr = Arc::new(built.transfer);
         self.crust_grid.set_transfer(new_tr.clone());
         self.crust.remap(&remap, &self.space, &self.plates, &new_tr, self.params.tectonics.continental_share_mix);
@@ -494,7 +505,9 @@ impl World {
             self.fields.values(H.uplift),
         );
 
+        drop(sp);
         // 4. Life region owners (region keys themselves never change).
+        let sp = crate::prof::span("refine/apply/life_ice");
         self.life.owner = built.life_owner;
         if !self.life.fire_leaf.is_empty() {
             self.life.fire_leaf = sim_space::fields::remap_mean(&self.life.fire_leaf, &remap, &self.space);
@@ -540,6 +553,8 @@ impl World {
             self.cryosphere.velocity = vel;
         }
 
+        drop(sp);
+        let sp = crate::prof::span("refine/apply/climate");
         // 6. Climate geometry + incremental remap/prolong of climate fields +
         //    tendencies + sea-distance + coast + flow in parallel.
         self.climate_grid.set_geometry(built.climate_geo);
@@ -563,6 +578,8 @@ impl World {
             },
         );
         self.climate = new_climate;
+        drop(sp);
+        let _sp = crate::prof::span("refine/apply/rest");
 
         let floor = p.geochem.vegetation_fertility_floor;
         let soil_now = self.fields.values(H.soil_fertility);

@@ -142,9 +142,19 @@ impl<L: Layer> Columns<L> {
         &self.layers[s..s + self.count[i] as usize]
     }
 
-    fn get_mut(&mut self, i: usize) -> &mut [L] {
-        let s = i * self.cap as usize;
-        &mut self.layers[s..s + self.count[i] as usize]
+    /// A mutable view of every column (the one place the layer logic lives).
+    fn view(&mut self) -> ColumnsMut<'_, L> {
+        ColumnsMut { cap: self.cap, keep_top: self.keep_top, keep_top_m: self.keep_top_m, layers: &mut self.layers, count: &mut self.count, base: 0 }
+    }
+
+    /// Views of consecutive runs of `chunk` columns (the last may be
+    /// shorter), disjoint, so threads can each work on their own columns.
+    /// A view takes column indices as in the whole set.
+    pub fn chunks_mut(&mut self, chunk: usize) -> impl Iterator<Item = ColumnsMut<'_, L>> {
+        let (cap, keep_top, keep_top_m) = (self.cap, self.keep_top, self.keep_top_m);
+        let layers = self.layers.chunks_mut(chunk * cap as usize);
+        let count = self.count.chunks_mut(chunk);
+        layers.zip(count).enumerate().map(move |(c, (layers, count))| ColumnsMut { cap, keep_top, keep_top_m, layers, count, base: c * chunk })
     }
 
     /// Total thickness of column `i`.
@@ -154,12 +164,7 @@ impl<L: Layer> Columns<L> {
 
     /// Add a layer on top, compacting first when full.
     pub fn push_top(&mut self, i: usize, l: L) {
-        if self.count[i] == self.cap {
-            self.compact(i, self.cap as usize - 1);
-        }
-        let s = i * self.cap as usize + self.count[i] as usize;
-        self.layers[s] = l;
-        self.count[i] += 1;
+        self.view().push_top(i, l);
     }
 
     /// Replace column `i` (at most `cap` layers).
@@ -173,24 +178,8 @@ impl<L: Layer> Columns<L> {
     /// Strip `depth` from the top of column `i`; `removed` gets each
     /// removed piece (a partly eroded layer gives a copy with the removed
     /// thickness). Returns the depth actually removed.
-    pub fn erode(&mut self, i: usize, depth: f32, mut removed: impl FnMut(L)) -> f32 {
-        let mut left = depth;
-        while left > 0.0 && self.count[i] > 0 {
-            let top = i * self.cap as usize + self.count[i] as usize - 1;
-            let l = self.layers[top];
-            if l.thickness() <= left {
-                left -= l.thickness();
-                removed(l);
-                self.count[i] -= 1;
-            } else {
-                let mut piece = l;
-                piece.set_thickness(left);
-                removed(piece);
-                self.layers[top].set_thickness(l.thickness() - left);
-                left = 0.0;
-            }
-        }
-        depth - left
+    pub fn erode(&mut self, i: usize, depth: f32, removed: impl FnMut(L)) -> f32 {
+        self.view().erode(i, depth, removed)
     }
 
     /// Split layer `layer` of column `i` in two with the same properties:
@@ -211,12 +200,7 @@ impl<L: Layer> Columns<L> {
 
     /// Merge layer `layer` of column `i` with the one above it.
     pub fn merge(&mut self, i: usize, layer: usize) {
-        let c = self.count[i] as usize;
-        assert!(layer + 1 < c);
-        let col = self.get_mut(i);
-        col[layer] = col[layer].merge(col[layer + 1]);
-        col.copy_within(layer + 2..c, layer + 1);
-        self.count[i] -= 1;
+        self.view().merge(i, layer);
     }
 
     /// Merge lowest-cost pairs until column `i` has at most `keep` layers,
@@ -225,39 +209,7 @@ impl<L: Layer> Columns<L> {
     /// covers the whole column so compaction can still free a slot). Ties go
     /// to the lowest index.
     pub fn compact(&mut self, i: usize, keep: usize) {
-        while self.count[i] as usize > keep {
-            let c = self.count[i] as usize;
-            let mut protected = self.keep_top as usize;
-            if self.keep_top_m > 0.0 {
-                let col = self.get(i);
-                let mut acc = 0.0f32;
-                let mut by_depth = 0usize;
-                for l in col.iter().rev() {
-                    by_depth += 1;
-                    acc += l.thickness();
-                    if acc >= self.keep_top_m {
-                        break;
-                    }
-                }
-                let max_protect = c.saturating_sub(2).max(self.keep_top as usize);
-                protected = protected.max(by_depth).min(max_protect);
-            }
-            let last_pair = c.saturating_sub(protected + 1);
-            if last_pair == 0 {
-                return;
-            }
-            let col = self.get(i);
-            let mut best = 0;
-            let mut best_cost = f32::INFINITY;
-            for k in 0..last_pair {
-                let cost = col[k].merge_cost(&col[k + 1]);
-                if cost < best_cost {
-                    best = k;
-                    best_cost = cost;
-                }
-            }
-            self.merge(i, best);
-        }
+        self.view().compact(i, keep);
     }
 
     /// Keep the columns where `keep[i]` (particles' `compact`), in order.
@@ -294,6 +246,148 @@ impl<L: Layer> Columns<L> {
     pub fn push_empty(&mut self) {
         self.layers.extend(std::iter::repeat_n(L::default(), self.cap as usize));
         self.count.push(0);
+    }
+}
+
+/// A mutable view of a run of columns of a [`Columns`] (from
+/// [`Columns::chunks_mut`], or all of them). Indices are those of the whole
+/// set. Holds the layer logic for both.
+pub struct ColumnsMut<'a, L: Layer> {
+    cap: u8,
+    keep_top: u8,
+    keep_top_m: f32,
+    layers: &'a mut [L],
+    count: &'a mut [u8],
+    /// Index of the first column in the view.
+    base: usize,
+}
+
+impl<L: Layer> ColumnsMut<'_, L> {
+    /// Column `i`, bottom first.
+    pub fn get(&self, i: usize) -> &[L] {
+        let j = i - self.base;
+        let s = j * self.cap as usize;
+        &self.layers[s..s + self.count[j] as usize]
+    }
+
+    fn get_mut(&mut self, i: usize) -> &mut [L] {
+        let j = i - self.base;
+        let s = j * self.cap as usize;
+        &mut self.layers[s..s + self.count[j] as usize]
+    }
+
+    /// Add a layer on top, compacting first when full.
+    pub fn push_top(&mut self, i: usize, l: L) {
+        let j = i - self.base;
+        if self.count[j] == self.cap {
+            self.compact(i, self.cap as usize - 1);
+        }
+        let s = j * self.cap as usize + self.count[j] as usize;
+        self.layers[s] = l;
+        self.count[j] += 1;
+    }
+
+    /// Strip `depth` from the top of column `i`; see [`Columns::erode`].
+    pub fn erode(&mut self, i: usize, depth: f32, mut removed: impl FnMut(L)) -> f32 {
+        let j = i - self.base;
+        let mut left = depth;
+        while left > 0.0 && self.count[j] > 0 {
+            let top = j * self.cap as usize + self.count[j] as usize - 1;
+            let l = self.layers[top];
+            if l.thickness() <= left {
+                left -= l.thickness();
+                removed(l);
+                self.count[j] -= 1;
+            } else {
+                let mut piece = l;
+                piece.set_thickness(left);
+                removed(piece);
+                self.layers[top].set_thickness(l.thickness() - left);
+                left = 0.0;
+            }
+        }
+        depth - left
+    }
+
+    /// Merge layer `layer` of column `i` with the one above it.
+    pub fn merge(&mut self, i: usize, layer: usize) {
+        let j = i - self.base;
+        let c = self.count[j] as usize;
+        assert!(layer + 1 < c);
+        let col = self.get_mut(i);
+        col[layer] = col[layer].merge(col[layer + 1]);
+        col.copy_within(layer + 2..c, layer + 1);
+        self.count[j] -= 1;
+    }
+
+    /// See [`Columns::compact`].
+    pub fn compact(&mut self, i: usize, keep: usize) {
+        let j = i - self.base;
+        while self.count[j] as usize > keep {
+            let c = self.count[j] as usize;
+            let mut protected = self.keep_top as usize;
+            if self.keep_top_m > 0.0 {
+                let col = self.get(i);
+                let mut acc = 0.0f32;
+                let mut by_depth = 0usize;
+                for l in col.iter().rev() {
+                    by_depth += 1;
+                    acc += l.thickness();
+                    if acc >= self.keep_top_m {
+                        break;
+                    }
+                }
+                let max_protect = c.saturating_sub(2).max(self.keep_top as usize);
+                protected = protected.max(by_depth).min(max_protect);
+            }
+            let last_pair = c.saturating_sub(protected + 1);
+            if last_pair == 0 {
+                return;
+            }
+            let col = self.get(i);
+            let mut best = 0;
+            let mut best_cost = f32::INFINITY;
+            for k in 0..last_pair {
+                let cost = col[k].merge_cost(&col[k + 1]);
+                if cost < best_cost {
+                    best = k;
+                    best_cost = cost;
+                }
+            }
+            self.merge(i, best);
+        }
+    }
+}
+
+/// What column code that works on one column at a time needs, so it runs on
+/// all the columns ([`Columns`]) or on a run of them ([`ColumnsMut`]).
+pub trait ColumnAccess<L: Layer> {
+    fn column(&self, i: usize) -> &[L];
+    fn push_layer(&mut self, i: usize, l: L);
+    fn erode_column(&mut self, i: usize, depth: f32, removed: impl FnMut(L)) -> f32;
+}
+
+impl<L: Layer> ColumnAccess<L> for Columns<L> {
+    fn column(&self, i: usize) -> &[L] {
+        self.get(i)
+    }
+    fn push_layer(&mut self, i: usize, l: L) {
+        self.push_top(i, l);
+    }
+    fn erode_column(&mut self, i: usize, depth: f32, removed: impl FnMut(L)) -> f32 {
+        self.erode(i, depth, removed)
+    }
+}
+
+impl<L: Layer> ColumnAccess<L> for ColumnsMut<'_, L> {
+    fn column(&self, i: usize) -> &[L] {
+        self.get(i)
+    }
+    fn push_layer(&mut self, i: usize, l: L) {
+        self.push_top(i, l);
+    }
+    fn erode_column(&mut self, i: usize, depth: f32, removed: impl FnMut(L)) -> f32 {
+        self.erode(i, depth, removed)
     }
 }
 

@@ -287,6 +287,46 @@ impl Params {
     }
 }
 
+/// What a node asks of one particle's column in `World::update_regolith`.
+#[derive(Clone, Copy)]
+pub(crate) struct RegolithReq {
+    k: u32,
+    pa: f64,
+    /// Weathering and erosion asked of the column, m (0 = none).
+    weath: f64,
+    erode: f64,
+    lith: f32,
+    lith_mat: u16,
+}
+
+/// A step of `World::update_regolith`'s budget replay.
+#[derive(Clone, Copy)]
+pub(crate) enum RegolithStep {
+    Basement { weathered_m3: f64, stripped_m3: f64 },
+    Req,
+}
+
+/// What came of one request.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RegolithDone {
+    weath_col: f64,
+    erode_col: f64,
+    lith_pushed: bool,
+}
+
+/// Buffers `World::update_regolith` keeps between ticks (a fresh allocation
+/// of this size every tick costs more in page faults than the work).
+#[derive(Clone, Default)]
+pub(crate) struct RegolithScratch {
+    reqs: Vec<RegolithReq>,
+    steps: Vec<RegolithStep>,
+    start: Vec<u32>,
+    fill: Vec<u32>,
+    order: Vec<u32>,
+    pos_of: Vec<u32>,
+    done: Vec<RegolithDone>,
+}
+
 /// Wall time spent in each phase of `World::step`, accumulated.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Timings {
@@ -470,6 +510,8 @@ pub struct World {
     /// Minimum runoff for erosion only (flash floods), m³/yr per cell.
     pub(crate) erosive_floor: Vec<f64>,
     pub(crate) scratch: Vec<f64>,
+    #[serde(skip)]
+    pub(crate) regolith_scratch: RegolithScratch,
     #[serde(skip)]
     pub timings: Timings,
     /// Distances to the sea for the seasons, repaired where the coast
@@ -662,17 +704,21 @@ impl World {
     /// Advance life by `dt_yr`, applying any short-term impact-winter
     /// extinction pulse from peak airborne dust, and let life change the air.
     fn evolve(&mut self, dt_yr: f64, impact_dust_kg_m2: f64) {
+        let sp = crate::prof::span("life/inputs");
         let vent = self.vent_field();
         let (plumes, omega) = self.plate_inputs();
         let ep = self.params.evolution.clone();
+        drop(sp);
         if impact_dust_kg_m2 > 0.0 {
             let ip = self.params.impacts.clone();
             self.life.impact_winter(&ep, &ip, impact_dust_kg_m2);
         }
         {
+            let sp = crate::prof::span("life/step");
             let ice = self.ice_cover();
             let env = environment!(self, &vent, &plumes, &omega, &ice);
             self.life.step(&ep, &env, dt_yr);
+            drop(sp);
         }
         // Gases. Oxygen is a stock: oxygenic life releases it, and so does
         // buried wood (its carbon never takes the oxygen back). Reduced
@@ -927,7 +973,9 @@ impl World {
             clock = now;
         };
         let sea0 = self.params.sea_level_m;
+        let sp = crate::prof::span("step/land_before");
         let land_before: Vec<bool> = self.elevation().iter().map(|&h| h > sea0).collect();
+        drop(sp);
         let procs = crate::schedule::Procs::of(&self.schedule);
 
         self.step_crust_airy(dt);
@@ -1072,14 +1120,21 @@ impl World {
             // water cycle run on the plate clock.
             // On the crust grid (`crate::crust`): the surface's changes go to
             // the grid first, the plates' come back to the leaves after.
+            let sp = crate::prof::span("tect/plate_before");
             let plate_before = self.crust.plate.clone();
+            drop(sp);
+            let sp = crate::prof::span("tect/tick_plates");
             self.tick_plates(dt);
+            drop(sp);
+            let sp = crate::prof::span("tect/columns");
             let r2 = self.params.radius_m * self.params.radius_m;
             self.rock_budget.removed_slab_m3 += self.plates.col_removed_slab_sr_m * r2;
             self.rock_budget.collision_stacked_m3 += self.plates.col_collision_stacked_sr_m * r2;
             self.rock_budget.subduction_erosion_m3 += self.plates.col_subduction_erosion_sr_m * r2;
             self.rock_budget.remap_delta_m3 += self.plates.col_merge_delta_sr_m * r2;
             self.update_tectonic_columns(dt);
+            drop(sp);
+            let sp = crate::prof::span("tect/events");
             use crate::changes::{Change, Ease};
             let events = std::mem::take(&mut self.plates.crust_events);
             for &(born, node, plate) in &events {
@@ -1094,14 +1149,17 @@ impl World {
                     self.changes.push(Change { t_yr: t_end, class: Ease::PlateRelabel, at: self.space.key(i), what: b as u32 });
                 }
             }
+            drop(sp);
             let tec_cadence = self.schedule.cadence(procs.tectonics);
             let tec_phase = self.schedule.phase(procs.tectonics);
             let tec_slot = cycle_slot(tick, tec_cadence, tec_phase);
             let _ = self.schedule.due(procs.tectonics, tick, &self.space);
+            let sp = crate::prof::span("tect/dynamics_stagger");
             if self.plate_dynamics_stagger_tick(dt, tec_slot, tec_cadence) {
                 let tdt = tec_cadence as f64 * dt;
                 self.water_cycle(tdt);
             }
+            drop(sp);
         }
 
         lap(&mut timings.tectonics);
@@ -1119,8 +1177,12 @@ impl World {
         // tick so sea level and atmospheric forcing have no cadence beat.
         {
             let t_carbon = Instant::now();
+            let sp = crate::prof::span("carbon/cycle");
             self.carbon_cycle(dt);
+            drop(sp);
+            let sp = crate::prof::span("carbon/sea_level");
             self.update_sea_level();
+            drop(sp);
             let total_area: f64 = self.area_m2.iter().sum();
             let k = self.params.climate.dust_albedo_per_g_m2.max(1e-12);
             let impact_dust_kg_m2 = self.impact_dust_kg / total_area;
@@ -1139,6 +1201,7 @@ impl World {
         let gyre_phase = self.schedule.phase(procs.gyres);
         let gyre_slot = cycle_slot(tick, gyre_cadence, gyre_phase);
         let _ = self.schedule.due(procs.gyres, tick, &self.space);
+        let sp = crate::prof::span("clim/gyres");
         {
             let p = &self.params;
             self.climate_grid.step_gyres_spread(
@@ -1153,6 +1216,8 @@ impl World {
             );
         }
 
+        drop(sp);
+        let _sp_clim = crate::prof::span("clim/all");
         // Climate: spread iterations over `clim_cadence` ticks and publish
         // leaf fields as tendencies (0d plan §3.4, port plan §2.4).
         let clim_cadence = self.schedule.cadence(procs.climate);
@@ -1175,6 +1240,7 @@ impl World {
                     .map(|i| if self.fields.values(H.elevation)[i] > sea { self.flow.basin_depth(i, self.fields.values(H.elevation)) } else { 0.0 })
                     .collect();
                 let t1 = Instant::now();
+                let sp = crate::prof::span("clim/a_prep");
                 let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
                 self.climate_grid.set_glaciers(&self.space, &glaciers);
                 if self.params.climate.rock_albedo_weight > 0.0 && !self.plates.particles.is_empty() {
@@ -1184,7 +1250,11 @@ impl World {
                     self.climate_grid.set_rock_albedo(&self.space, &[]);
                 }
                 let p = &self.params;
+                drop(sp);
+                let sp = crate::prof::span("clim/phase_a");
                 self.climate_grid.step_phase_a(&p.climate, &self.space, self.fields.values(H.elevation), &basin, sea, p.radius_m);
+                drop(sp);
+                let _sp = crate::prof::span("clim/seasons");
                 let t_seasons = Instant::now();
                 // Compute seasons on tick 0 (right after energy_balance sets itcz_deg)
                 // so tick 0 and tick 1 have balanced CPU cost (no period-2 cost beat).
@@ -1217,6 +1287,7 @@ impl World {
                 let glaciers = if finish && !self.cryosphere.mass_balance_m_yr.is_empty() { self.glacier_cover() } else { Vec::new() };
                 let p = &self.params;
                 let sea = p.sea_level_m;
+                let sp = crate::prof::span("clim/phase_b");
                 let solved = self.climate_grid.step_phase_b(
                     &p.climate,
                     &self.space,
@@ -1227,6 +1298,8 @@ impl World {
                     &glaciers,
                     finish,
                 );
+                drop(sp);
+                let _sp = crate::prof::span("clim/b_finish");
                 if let Some(mut solved) = solved {
                     if self.climate_grid.cycle_amp.len() == self.space.len() {
                         solved.temperature_amplitude_k = std::mem::take(&mut self.climate_grid.cycle_amp);
@@ -1265,6 +1338,7 @@ impl World {
                 timings.climate_parts.grid += t0.elapsed();
             }
             let t_w = Instant::now();
+            let _sp = crate::prof::span("clim/tend_apply");
             if self.climate_tendency.apply(&mut self.climate) {
                 self.refresh_water_fields();
             }
@@ -1273,6 +1347,7 @@ impl World {
         let chunk = self.schedule.due(procs.fertility, tick, &self.space);
         if !chunk.is_empty() {
             let t_fert = Instant::now();
+            let _sp = crate::prof::span("clim/fertility");
             let cadence = self.schedule.cadence(procs.fertility);
             self.update_fertility(chunk, cadence, climate_direct);
             timings.climate_parts.fertility += t_fert.elapsed();
@@ -1282,12 +1357,15 @@ impl World {
             let interval_yr = self.schedule.cadence(procs.life) as f64 * dt;
             let dust = std::mem::take(&mut self.life_dust_kg_m2);
             let before = self.life.order_presence();
+            let sp = crate::prof::span("life/evolve");
             self.evolve(interval_yr, dust);
+            drop(sp);
             let after = self.life.order_presence();
             self.push_order_changes(&before, &after, t_end);
         }
         // Coasts: staggered across leaves with score tendencies applied every
         // tick and dominant type derived as their argmax (0d plan §3.4).
+        let _sp_coast = crate::prof::span("life/coast");
         if opts.coast {
             let coast_chunk = self.schedule.due(procs.coast, tick, &self.space);
             if !coast_chunk.is_empty() {
@@ -1309,6 +1387,7 @@ impl World {
         lap(&mut timings.climate);
         self.route();
         lap(&mut timings.routing);
+        let _sp = crate::prof::span("step/coast_flips");
         let sea1 = self.params.sea_level_m;
         let elev = self.fields.values(H.elevation);
         for (i, (&was, &h)) in land_before.iter().zip(elev).enumerate() {
@@ -1337,6 +1416,8 @@ impl World {
         use sim_space::columns::RockLayer;
         use sim_space::particles::State;
 
+        let _sp_all = crate::prof::span("regolith");
+        let sp = crate::prof::span("regolith/prep");
         let p = &self.params;
         let (p0, h0, sea, lith_depth) = (
             p.regolith_production_m_yr,
@@ -1368,7 +1449,9 @@ impl World {
         let mut mix_sand = self.fields.values(H.regolith_mix_sand).to_vec();
         let mut mix_coarse = self.fields.values(H.regolith_mix_coarse).to_vec();
         let mut mix_salt = self.fields.values(H.regolith_mix_salt).to_vec();
+        drop(sp);
 
+        let sp = crate::prof::span("regolith/leaf_loop");
         for i in 0..n {
             let change = elev[i] - before[i];
             rate[i] = -change / dt.max(1e-12);
@@ -1445,6 +1528,8 @@ impl World {
             reg[i] = r.max(0.0);
         }
 
+        drop(sp);
+        let sp = crate::prof::span("regolith/store");
         self.fields.values_mut(H.regolith).copy_from_slice(&reg);
         self.fields.values_mut(H.regolith_mix_clay).copy_from_slice(&mix_clay);
         self.fields.values_mut(H.regolith_mix_sand).copy_from_slice(&mix_sand);
@@ -1453,6 +1538,8 @@ impl World {
         self.erosion_rate = rate;
         self.rock_budget.regolith_eroded_m3 += reg_eroded_m3;
         self.rock_budget.deposited_m3 += deposited_m3;
+        drop(sp);
+        let _sp = crate::prof::span("regolith/columns");
 
         // Scatter bedrock weathering, bedrock erosion, and lithification onto
         // underlying particle rock columns (skipping when particles are not yet seeded).
@@ -1468,6 +1555,7 @@ impl World {
         let mut node_lith_mat = vec![0u16; n_nodes];
         let mut node_lith_max = vec![0.0f64; n_nodes];
         let tr = self.crust_grid.transfer_ref();
+        let sp = crate::prof::span("regolith/col_accum");
         for i in 0..n {
             let w_v = weath_m[i];
             let e_v = bed_eroded_m[i];
@@ -1499,66 +1587,160 @@ impl World {
         let mut lith_added_m3 = 0.0f64;
         let mut lith_requested_m3 = 0.0f64;
         let h = self.plates.particle_handles_public();
+        drop(sp);
+        let sp = crate::prof::span("regolith/col_plan");
 
-        for node in 0..n_nodes {
-            let nw = node_weath[node];
-            let ne = node_erode[node];
-            let nl = node_lith[node];
-            if nw <= 0.0 && ne <= 0.0 && nl <= 0.0 {
-                continue;
-            }
-            let area_node = self.crust_grid.space.area(node);
-            lith_requested_m3 += nl * area_node * r2;
-            let (idx, coef) = self.plates.weights_of_node(node);
+        // What each node asks of the particles under it, in node order: the
+        // requests (one per particle in a node's weights) and the nodes with
+        // no live surface particle, whose share comes from the implicit
+        // basement. The particles' columns are then worked on in parallel,
+        // one particle's requests in the order made, and the budget sums are
+        // replayed in the order the requests were made, so the result is the
+        // serial one bit for bit.
+        let mut scratch = std::mem::take(&mut self.regolith_scratch);
+        let RegolithScratch { reqs, steps, start, fill, order, pos_of, done } = &mut scratch;
+        reqs.clear();
+        steps.clear();
+        {
             let states = self.plates.particles.states();
-            let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
-            if live <= 0.0 {
-                // No live surface particles at this node: weathering came from
-                // implicit basement; erosion stripped implicit basement.
-                base_weathered_m3 += nw * area_node * r2;
-                base_stripped_m3 += ne * area_node * r2;
-                continue;
-            }
-            let targets: Vec<(usize, f64)> = idx
-                .iter()
-                .zip(coef)
-                .filter(|&(k, _)| states[*k as usize] == State::Surface)
-                .map(|(&k, &c)| (k as usize, area_node * c / live))
-                .collect();
-            for (k, share_sr) in targets {
-                let pa = self.plates.particles.areas()[k];
-                if pa <= 0.0 {
+            let areas = self.plates.particles.areas();
+            for node in 0..n_nodes {
+                let nw = node_weath[node];
+                let ne = node_erode[node];
+                let nl = node_lith[node];
+                if nw <= 0.0 && ne <= 0.0 && nl <= 0.0 {
                     continue;
                 }
-                let f = share_sr / pa;
-                let (cols, pdepth) = self.plates.particles.columns_and_attr_mut(h.pluton_depth);
-                if nw > 0.0 {
-                    let req = nw * f;
-                    let from_col = crate::columns::strip_particle_column(cols, pdepth, k, req);
-                    let from_base = (req - from_col).max(0.0);
-                    base_weathered_m3 += from_base * pa * r2;
+                let area_node = self.crust_grid.space.area(node);
+                lith_requested_m3 += nl * area_node * r2;
+                let (idx, coef) = self.plates.weights_of_node(node);
+                let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
+                if live <= 0.0 {
+                    // No live surface particles at this node: weathering came from
+                    // implicit basement; erosion stripped implicit basement.
+                    steps.push(RegolithStep::Basement { weathered_m3: nw * area_node * r2, stripped_m3: ne * area_node * r2 });
+                    continue;
                 }
-                if ne > 0.0 {
-                    let req = ne * f;
-                    let from_col = crate::columns::strip_particle_column(cols, pdepth, k, req);
-                    let from_base = (req - from_col).max(0.0);
-                    col_stripped_m3 += from_col * pa * r2;
-                    base_stripped_m3 += from_base * pa * r2;
+                for (&k, &c) in idx.iter().zip(coef) {
+                    if states[k as usize] != State::Surface {
+                        continue;
+                    }
+                    let share_sr = area_node * c / live;
+                    let pa = areas[k as usize];
+                    if pa <= 0.0 {
+                        continue;
+                    }
+                    let f = share_sr / pa;
+                    let lith = if nl > 0.0 { (nl * f) as f32 } else { 0.0 };
+                    reqs.push(RegolithReq {
+                        k,
+                        pa,
+                        weath: if nw > 0.0 { nw * f } else { 0.0 },
+                        erode: if ne > 0.0 { ne * f } else { 0.0 },
+                        lith,
+                        lith_mat: node_lith_mat[node],
+                    });
+                    steps.push(RegolithStep::Req);
                 }
-                if nl > 0.0 {
-                    let t = (nl * f) as f32;
-                    if t > 1e-6 {
-                        crate::columns::push_rock_layer(
-                            cols,
-                            k,
-                            RockLayer { material: node_lith_mat[node], thickness: t, age: age_myr },
-                        );
-                        lith_added_m3 += t as f64 * pa * r2;
+            }
+        }
+        crate::prof::count("regolith/requests", reqs.len() as u64);
+        crate::prof::count("regolith/steps", steps.len() as u64);
+        drop(sp);
+        let sp = crate::prof::span("regolith/col_apply");
+
+        // Requests grouped by particle (a stable counting sort: each
+        // particle's requests stay in the order made).
+        let n_part = self.plates.particles.columns().len();
+        start.clear();
+        start.resize(n_part + 1, 0);
+        for r in reqs.iter() {
+            start[r.k as usize + 1] += 1;
+        }
+        for k in 0..n_part {
+            start[k + 1] += start[k];
+        }
+        fill.clear();
+        fill.extend_from_slice(start);
+        order.clear();
+        order.resize(reqs.len(), 0);
+        pos_of.clear();
+        pos_of.resize(reqs.len(), 0);
+        for (r, req) in reqs.iter().enumerate() {
+            let at = &mut fill[req.k as usize];
+            order[*at as usize] = r as u32;
+            pos_of[r] = *at;
+            *at += 1;
+        }
+        done.clear();
+        done.resize(reqs.len(), RegolithDone::default());
+        {
+            const CHUNK: usize = 2048;
+            let (cols, pdepth) = self.plates.particles.columns_and_attr_mut(h.pluton_depth);
+            // One work item per run of CHUNK particles: its columns, its
+            // pluton depths and its slice of `done` (grouped order).
+            let mut rest: &mut [RegolithDone] = &mut done[..];
+            let mut items = Vec::new();
+            let mut taken = 0usize;
+            for (c, (view, pd)) in cols.chunks_mut(CHUNK).zip(pdepth.chunks_mut(CHUNK)).enumerate() {
+                let end = ((c + 1) * CHUNK).min(n_part);
+                let upto = start[end] as usize;
+                let (mine, tail) = std::mem::take(&mut rest).split_at_mut(upto - taken);
+                rest = tail;
+                items.push((c * CHUNK, view, pd, mine, taken));
+                taken = upto;
+            }
+            let (reqs, order, start) = (&*reqs, &*order, &*start);
+            items.into_par_iter().for_each(|(first, mut view, pd, out, out0)| {
+                for k in first..(first + CHUNK).min(n_part) {
+                    for p in start[k] as usize..start[k + 1] as usize {
+                        let q = &reqs[order[p] as usize];
+                        let d = &mut out[p - out0];
+                        if q.weath > 0.0 {
+                            d.weath_col = crate::columns::strip_particle_column_at(&mut view, pd, k - first, k, q.weath);
+                        }
+                        if q.erode > 0.0 {
+                            d.erode_col = crate::columns::strip_particle_column_at(&mut view, pd, k - first, k, q.erode);
+                        }
+                        if q.lith > 1e-6 {
+                            crate::columns::push_rock_layer(&mut view, k, RockLayer { material: q.lith_mat, thickness: q.lith, age: age_myr });
+                            d.lith_pushed = true;
+                        }
+                    }
+                }
+            });
+        }
+        drop(sp);
+        let _sp = crate::prof::span("regolith/col_sums");
+        let mut next = 0usize;
+        for step in steps.iter() {
+            match *step {
+                RegolithStep::Basement { weathered_m3, stripped_m3 } => {
+                    base_weathered_m3 += weathered_m3;
+                    base_stripped_m3 += stripped_m3;
+                }
+                RegolithStep::Req => {
+                    let q = &reqs[next];
+                    let d = done[pos_of[next] as usize];
+                    next += 1;
+                    if q.weath > 0.0 {
+                        let from_base = (q.weath - d.weath_col).max(0.0);
+                        base_weathered_m3 += from_base * q.pa * r2;
+                    }
+                    if q.erode > 0.0 {
+                        let from_base = (q.erode - d.erode_col).max(0.0);
+                        col_stripped_m3 += d.erode_col * q.pa * r2;
+                        base_stripped_m3 += from_base * q.pa * r2;
+                    }
+                    if d.lith_pushed {
+                        lith_added_m3 += q.lith as f64 * q.pa * r2;
                     }
                 }
             }
         }
 
+        drop(_sp);
+        self.regolith_scratch = scratch;
         self.rock_budget.column_stripped_m3 += col_stripped_m3;
         self.rock_budget.basement_stripped_m3 += base_stripped_m3;
         self.rock_budget.basement_weathered_m3 += base_weathered_m3;
