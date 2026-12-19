@@ -131,3 +131,54 @@ Same seed twice (seed 1, 200 Myr, two processes): identical rows
   Myr vs 32 on seed 1 in an earlier trial). `innovation_species_exp` is the
   knob. The milestones "a hundred lineages" and "a thousand lineages" count
   kinds, so they move; they should count species (not done).
+
+### Life step time
+
+Held queue, level 4 seed 1, 200 Myr, one process at a time: life step
+**6.41 ms before, 4.90 ms after** (whole run 31.5 s vs 28.9 s). In parallel
+500 Myr runs at 190 to 240 kinds it was 9 to 12 ms vs the baseline's 7 to 10
+ms, so late in rich worlds it is about the same, not faster.
+
+### Tests and lint
+
+`ftest-all` equivalent (`cargo test --no-fail-fast` over sim-core, sim-space,
+sim, sim-lore, rules, companion, checker): no failures. App tests: 98 pass.
+Lint: remaining warnings are in files I did not change (`sim-space`
+transfer.rs, `shocks.rs`, `speciation.rs` index loops that predate this work)
+and one index loop in `ride_plates` kept from before. An earlier run of
+`pulse` failed on timing (p99/median 1.78) while other jobs were running; it
+passed in the final run. I did not check it on a clean baseline.
+
+## Decisions for review
+
+- **Innovations stay new kinds** (not in place) since 24 of 25 shipped traits
+  found an order or class; only the rare family-rank gain would differ.
+  Reverse: make `found_with` apply the gain in place for `founds` family.
+- **Smaller trait losses are in place**; only a return to the sea founds a
+  daughter. Reverse: drop the `!back` branch in `found_without`.
+- **`bud` removed**, `counters.bud` stays 0 for the report's comparison.
+- **Merging copies** (`merge_copies`) and **joining a twin** (`found_with`) are
+  my additions to the plan: without them near-copies stayed at 15 to 25 %
+  (in-place transfer and loss made kinds identical). Knob `merge_dt_k`;
+  set it to 0 to switch both off.
+- **`slots_scale` 0.7**: 1.0 left seeds at the 240 limit from 200 Myr; 0.4
+  kept seed 2 at 142 but cut ways of life below the baseline early. 0.7
+  meets ways of life and still hits the limit late on two seeds. A better
+  fix is a way-of-life-aware cap or less innovation churn; not found.
+- **Slots per region, variety = 1**: `varied_by` is not read and energy
+  reaching a tier is not used; slots are `slots_base * slots_scale` per
+  (realm, tier) per region. Side tiers (decomposers, parasites) are always
+  open. Realm of a kind in a region: the most specific one that admits it.
+- **Realm fields**: `water_depth`, `elevation_above_sea`,
+  `hydrothermal_flux` (the region's vent value, not the file's units),
+  `temperature`; five realms stay closed (tests/realms.rs).
+- **Innovation pace**: chance scales with species^0.3 (`innovation_species_exp`)
+  so fewer kinds do not stall the world; early game is still slower than
+  before. Milestones "a hundred lineages" and "a thousand lineages" count
+  kinds and should be redefined on species.
+- **Credits** pay `ln(1 + ways)` (about the same at 200 ways). `alive` is
+  kept in the rules table.
+- **Not done**: app LIFE panel, tree, field guide and event wording for
+  orders (O4 UI); `Lineage` not renamed to `Order`; docs/data-schemas.md not
+  updated for `rules.World.ways`.
+- One commit holds O0 to O4 sim code; the worklog and credits are separate.

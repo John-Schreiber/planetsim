@@ -6,7 +6,6 @@
 
 use super::Evolution;
 use super::types::EvolutionParams;
-use crate::dmath::DetMath;
 use crate::names;
 use crate::rng::Rng;
 
@@ -47,7 +46,7 @@ impl Evolution {
             return Some(DrawnSpecies { name: l.name.clone(), rank, t_opt_c: t_mean });
         }
         let parent = self.view_of(l);
-        let mut v = parent.clone();
+        let mut v = parent;
         v.t_opt = t_opt;
         v.pigment = (v.pigment + 0.3 * rng.gaussian()).clamp(-1.0, 1.0);
         v.form = v.form.map(|x| (x + 0.2 * rng.gaussian()).clamp(-1.5, 1.5));

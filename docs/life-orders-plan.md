@@ -1,6 +1,6 @@
 # Life by orders: fewer, more distinct kinds
 
-*Status: in progress, branch `life-orders` (owner, 2026-12-18: make the
+*Status: O0 to O3 built and O4 sim side done on branch `life-orders` (see worklogs/2026-12-18-life-orders.md for results, missed targets and what is left); original text: in progress, branch `life-orders` (owner, 2026-12-18: make the
 life sim "less granular and samey"). It builds
 [growth directions §1h](growth-directions.md#1-life-with-stakes), which the
 replan had in layer 4. This page says what is built now, in which steps, and

@@ -304,7 +304,8 @@ impl Evolution {
         let mean_area = 4.0 * std::f64::consts::PI / n.max(1) as f64;
         let t_hi = t_max.max(p.t_min_c);
         // Per region: (lineage, new density, pressure sample).
-        let results: Vec<Vec<(u16, f32, Sample, [f32; 3])>> = present
+        type Cell = (u16, f32, Sample, [f32; 3]);
+        let results: Vec<Vec<Cell>> = present
             .par_iter()
             .enumerate()
             .map(|(r, list)| {
