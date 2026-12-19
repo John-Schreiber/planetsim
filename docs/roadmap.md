@@ -59,6 +59,17 @@ disagree on order, this list wins.
    vertex gather (~-8 ms) or hidden-tile culling (~-4 ms); all in the
    worklog's options list. Also open: partial keyframe upload while the sim
    runs.
+   Owner, 2026-12-19, added to this step:
+   - **Patterns follow loose cover and climate, not minerals.** The shader
+     gets rock and regolith mixed into one composition, so the quartz in
+     granite draws dunes, and clay in shale draws mud cracks. Each large
+     pattern gets its own rule (dunes: loose sand, dry, windy, gentle, few
+     plants; lava lobes: young volcanic rock; karst: carbonate bedrock and
+     rain). Goes before the real-size textures.
+   - **Exposed rock layers with dip** on steep slopes, for scale, right
+     after the first real-size textures. The sim already has layers, dip
+     and strike. Strike must first turn to follow mountain belts: today it
+     is random per ~900 km province.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
