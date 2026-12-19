@@ -885,12 +885,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             }
             let bloom = in.life.z * swirl * (1.0 - 0.5 * smoothstep(1000.0, 5000.0, depth_m));
             sea = mix(sea, vec3<f32>(0.05, 0.22, 0.20), clamp(bloom, 0.0, 1.0) * 0.55);
-            // Ice is bright *and* white; desert sand dilated from the coast
-            // is bright but warm, so test both.
-            let c = in.color.rgb;
-            let white = min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 1e-4);
-            let ice = smoothstep(0.35, 0.6, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722))) * smoothstep(0.7, 0.85, white);
-            base = mix(sea, in.color.rgb, ice);
+            // Sea ice is where the sea's temperature is under the ice
+            // threshold (as the map draws it), not guessed from the cell
+            // colour: offshore that colour blends from warm land to blue sea
+            // and passes through neutral grey. Two degrees of soft edge.
+            let sea_c = in.climate.w * 80.0 - 40.0;
+            let ice = 1.0 - smoothstep(SEA_ICE_TEMP_C - 1.0, SEA_ICE_TEMP_C + 1.0, sea_c);
+            base = mix(sea, SEA_ICE_RGB, ice);
         }
         // Waves: trains of crests lying across the simulation's wind,
         // each octave shown only where its wavelength spans several

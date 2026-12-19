@@ -144,13 +144,28 @@ pub(crate) fn debug_id_wgsl() -> String {
     format!("const DEBUG_ID: u32 = {id}u;")
 }
 
+/// The sea ice's colour (the palette's `sea_ice`, linear) and the temperature
+/// under which the sea freezes (`climate.ice_temp_c`, as the map draws it).
+fn sea_ice_wgsl() -> String {
+    let c = sim::palette::get().colour.sea_ice;
+    let lin = bevy::prelude::Color::srgb(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0).to_linear();
+    format!(
+        "const SEA_ICE_RGB: vec3<f32> = vec3<f32>({}, {}, {});\nconst SEA_ICE_TEMP_C: f32 = {};",
+        wgsl_f32(lin.red),
+        wgsl_f32(lin.green),
+        wgsl_f32(lin.blue),
+        wgsl_f32(sim::Params::default().climate.ice_temp_c as f32),
+    )
+}
+
 /// Header injected into `globe.wgsl` (`AIR_*` and `sky_tex`/`sky_samp` come
 /// from `skylut::wgsl_consts()` + `air.wgsl`).
 pub(crate) fn globe_fragment_header() -> String {
     let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         bump_cap,
+        sea_ice_wgsl(),
         debug_id_wgsl(),
         wave_consts_wgsl(),
         rim_consts_wgsl(),
