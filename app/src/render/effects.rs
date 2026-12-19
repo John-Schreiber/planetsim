@@ -567,6 +567,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             aurora_time: v(9.0),
             aurora_north: v(10.0),
             aurora_south: v(11.0),
+            aurora_tab: [v(12.0); crate::render::aurora::TABLE_BINS],
+            aurora_lut: [v(13.0); crate::render::aurora::LUT_BINS],
         };
         let mut buf = UniformBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode AtmosphereUniform");
@@ -575,6 +577,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         let expected = [
             "color", "camera", "params", "sun", "origin", "aurora_axis", "aurora_air", "aurora_geo", "aurora_time", "aurora_north",
             "aurora_south",
+            "aurora_tab",
+            "aurora_lut",
         ];
         assert_eq!(members.len(), expected.len(), "AtmosphereUniform field count mismatch");
         for (n, (m, name)) in members.iter().zip(expected).enumerate() {
@@ -648,6 +652,10 @@ pub struct AtmosphereUniform {
     /// Substorm of the north and south: x local-time centre, y width, z extra brightness.
     pub aurora_north: Vec4,
     pub aurora_south: Vec4,
+    /// The oval's table by local time (`aurora::line_table`) and the broad
+    /// glow's colours by height (`aurora::halo_lut`).
+    pub aurora_tab: [Vec4; crate::render::aurora::TABLE_BINS],
+    pub aurora_lut: [Vec4; crate::render::aurora::LUT_BINS],
 }
 
 /// Marker on the sky atmosphere shell entity so its transform follows the floating origin.
@@ -730,6 +738,8 @@ pub fn spawn_atmosphere(
             aurora_time: Vec4::ZERO,
             aurora_north: Vec4::ZERO,
             aurora_south: Vec4::ZERO,
+            aurora_tab: [Vec4::ZERO; crate::render::aurora::TABLE_BINS],
+            aurora_lut: [Vec4::ZERO; crate::render::aurora::LUT_BINS],
         },
         sky: crate::render::skylut::SKY_TABLE,
         aurora_rays: crate::render::aurora::AURORA_RAYS,
@@ -799,6 +809,8 @@ pub fn update_atmosphere(
         m.data.aurora_time = a.time;
         m.data.aurora_north = a.north;
         m.data.aurora_south = a.south;
+        m.data.aurora_tab.copy_from_slice(&a.table);
+        m.data.aurora_lut.copy_from_slice(&a.lut);
         // The ground's haze uses the same air.
         let air = Vec4::new(m.data.params.x, m.data.params.y, height, SHELL_RADIUS);
         let color = m.data.color.truncate().extend(m.data.params.w);

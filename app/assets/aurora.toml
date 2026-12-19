@@ -19,6 +19,11 @@
 #   storm_level     -1 = the storm level wanders by itself (a slow random
 #                   walk, mostly quiet, now and then lively). 0 … 1 holds it
 #                   there: for tuning, and the demo's forced storm.
+#   samples         steps along each line of sight through the aurora's
+#                   layer (4 … 24): the cost, since the rays and sheets are
+#                   found between steps. Under the oval from the ground a
+#                   4K frame pays about 0.2 ms per 4 steps (measured
+#                   2026-12-19: worklogs/2026-12-19-aurora-v1.md).
 #   brightness      overall gain on the light, for taste (1 = the look chosen
 #                   in docs/deprecated/aurora.md's phase 1 pictures).
 
@@ -30,3 +35,4 @@ tilt_deg = 10.0
 tilt_lon_deg = -72.0
 storm_level = -1.0
 brightness = 1.0
+samples = 8

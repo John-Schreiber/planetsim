@@ -37,13 +37,16 @@ struct Atmosphere {
     // The aurora (aurora.rs, aurora.wgsl): magnetic axis and overall
     // brightness; oxygen, nitrogen, other and storm level; planet radius km,
     // height shift km, layer bottom and top (radii); app time and oval shift;
-    // north and south substorms.
+    // north and south substorms; the oval's table and glow's colours.
     aurora_axis: vec4<f32>,
     aurora_air: vec4<f32>,
     aurora_geo: vec4<f32>,
     aurora_time: vec4<f32>,
     aurora_north: vec4<f32>,
     aurora_south: vec4<f32>,
+    // The oval's table by local time and the broad glow's colours by height.
+    aurora_tab: array<vec4<f32>, AURORA_TABLE_N>,
+    aurora_lut: array<vec4<f32>, AURORA_LUT_N>,
 };
 
 @group(3) @binding(0) var<uniform> atmo: Atmosphere;
