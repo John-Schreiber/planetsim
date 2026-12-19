@@ -92,3 +92,12 @@ Hairline cracks along tile edges are present on both sides (baseline `2.0/out/de
 
 - `app/src/render/tiles.rs:1075` still hard-codes relief 15/6/3.5 for the tile culling bound; with default 3x it is only conservative, not wrong.
 - `docs/roadmap.md:90` still says relief 15x (history).
+
+### Lines floating in the sky (2026-12-18)
+
+The owner saw river lines in the sky in the play build. `draw_rivers`,
+`draw_marker` (inspect ring) and `draw_range` (field-guide range rings) drew
+at planet-centred positions, but since L1-2 the world is drawn relative to
+the camera. All three now go through `FloatingOrigin::to_drawn`. Two tests:
+the shift itself, and a scan that fails when a file draws gizmos without it.
+App tests: 88 passed. Not yet looked at in the running app.

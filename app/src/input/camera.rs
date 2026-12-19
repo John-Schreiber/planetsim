@@ -50,6 +50,15 @@ impl Default for FloatingOrigin {
     }
 }
 
+impl FloatingOrigin {
+    /// Where a planet-centred point (planet radii, Bevy axes) is drawn:
+    /// shifted by the floating origin. Every gizmo on the planet goes
+    /// through this, or it floats off into the sky as the camera moves.
+    pub(crate) fn to_drawn(&self, planet: Vec3) -> Vec3 {
+        (planet.as_dvec3() - self.origin).as_vec3()
+    }
+}
+
 /// Camera around the globe (radius 1). Zoom is in altitude above the surface
 /// and eases toward its target in log space, so each scroll notch moves the
 /// same fraction of the way down whether in orbit or skimming the surface.
@@ -712,6 +721,44 @@ pub(crate) fn advance_day(mut day: ResMut<DayNight>, time: Res<Time>, mut ambien
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A point on the ground is drawn where it is seen from the camera, at
+    /// the globe view (origin zero) and with the origin at the eye.
+    #[test]
+    fn drawn_points_follow_the_floating_origin() {
+        let p = Vec3::new(0.0, 0.6, 0.8);
+        let mut o = FloatingOrigin::default();
+        assert_eq!(o.to_drawn(p), p);
+        o.origin = bevy::math::DVec3::new(0.0, 0.0, 1.03);
+        assert!((o.to_drawn(p) - Vec3::new(0.0, 0.6, -0.23)).length() < 1e-6);
+    }
+
+    /// Every file that draws gizmos handles the floating origin; rivers and
+    /// the inspect and range rings once didn't, and hung in the sky.
+    #[test]
+    fn gizmo_drawing_handles_the_floating_origin() {
+        fn walk(dir: &std::path::Path, missing: &mut Vec<String>, found: &mut usize) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, missing, found);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    // Spelled in two parts so this file doesn't match itself.
+                    if text.contains(concat!("gizmos", ".")) {
+                        *found += 1;
+                        if !text.contains("to_drawn(") && !text.contains("floating_origin.origin") {
+                            missing.push(path.display().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let (mut missing, mut found) = (Vec::new(), 0);
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut missing, &mut found);
+        assert!(found >= 4, "found only {found} files drawing gizmos");
+        assert!(missing.is_empty(), "gizmos drawn without the floating origin: {missing:?}");
+    }
 
     /// Where the middle of the screen meets the globe for a view (ignoring
     /// relief), as `orbit_camera` places the camera.
