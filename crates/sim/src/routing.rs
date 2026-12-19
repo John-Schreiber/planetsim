@@ -56,6 +56,9 @@ struct RouteScratch {
     touch_keys: Vec<sim_space::Key>,
     touch_start: Vec<u32>,
     touch: Vec<(u32, f64)>,
+    /// The previous pass's buffers, written over by the next one.
+    start_spare: Vec<u32>,
+    touch_spare: Vec<(u32, f64)>,
 }
 
 impl RouteScratch {
@@ -98,69 +101,84 @@ impl RouteScratch {
         use sim_space::Origin;
         let n = space.len();
         // Each leaf's list: the old one carried over when every leaf in it
-        // still exists, else found again. The found ones first (in
-        // parallel; they are few), then the lists laid end to end.
+        // still exists, else the pass's (or found again). The leaves that
+        // need a list first (in parallel; they are few), then the lists laid
+        // end to end in buffers kept from the last pass.
         let old_touch = &self.touch;
         let old_start = &self.touch_start;
-        let carried = |i: usize| -> Option<&[(u32, f64)]> {
+        let old_list = |i: usize| -> Option<&[(u32, f64)]> {
             match remap.origin[i] {
                 Origin::Same { old } => {
                     let ou = old as usize;
-                    let slice = &old_touch[old_start[ou] as usize..old_start[ou + 1] as usize];
-                    slice.iter().all(|&(j, _)| old_to_new[j as usize] != u32::MAX).then_some(slice)
+                    Some(&old_touch[old_start[ou] as usize..old_start[ou + 1] as usize])
                 }
                 Origin::Child { .. } | Origin::Merged { .. } => None,
             }
         };
-        let fresh: Vec<Option<Vec<(u32, f64)>>> = (0..n)
-            .into_par_iter()
-            .map(|i| {
-                carried(i).is_none().then(|| match touch_new.binary_search_by_key(&(i as u32), |t| t.0) {
-                    Ok(at) => touch_new[at].1.clone(),
-                    Err(_) => touching_list(space, i),
-                })
+        // Length of each leaf's list; `MISSING` where it needs a new one.
+        const MISSING: u32 = u32::MAX;
+        let mut start = std::mem::take(&mut self.start_spare);
+        start.clear();
+        start.resize(n + 1, 0);
+        start[..n].par_iter_mut().enumerate().for_each(|(i, len)| {
+            *len = match old_list(i) {
+                Some(l) if l.iter().all(|&(j, _)| old_to_new[j as usize] != u32::MAX) => l.len() as u32,
+                _ => MISSING,
+            };
+        });
+        let missing: Vec<u32> = (0..n as u32).into_par_iter().filter(|&i| start[i as usize] == MISSING).collect();
+        let lists: Vec<Vec<(u32, f64)>> = missing
+            .par_iter()
+            .map(|&i| match touch_new.binary_search_by_key(&i, |t| t.0) {
+                Ok(at) => touch_new[at].1.clone(),
+                Err(_) => touching_list(space, i as usize),
             })
             .collect();
-        let mut new_start = Vec::with_capacity(n + 1);
-        new_start.push(0u32);
-        let mut total = 0u32;
-        for (i, f) in fresh.iter().enumerate() {
-            total += match f {
-                Some(list) => list.len() as u32,
-                None => carried(i).map_or(0, |s| s.len() as u32),
-            };
-            new_start.push(total);
+        for (&i, l) in missing.iter().zip(&lists) {
+            start[i as usize] = l.len() as u32;
         }
-        let mut new_touch = vec![(0u32, 0.0f64); total as usize];
+        // Lengths to offsets.
+        let mut total = 0u32;
+        for len in start[..n].iter_mut() {
+            let l = *len;
+            *len = total;
+            total += l;
+        }
+        start[n] = total;
+        let mut new_touch = std::mem::take(&mut self.touch_spare);
+        new_touch.clear();
+        new_touch.resize(total as usize, (0u32, 0.0f64));
         {
             const BLOCK: usize = 1024;
             let mut rest: &mut [(u32, f64)] = &mut new_touch;
             let mut blocks = Vec::with_capacity(n / BLOCK + 1);
             for b in (0..n).step_by(BLOCK) {
                 let e = (b + BLOCK).min(n);
-                let (mine, tail) = std::mem::take(&mut rest).split_at_mut((new_start[e] - new_start[b]) as usize);
+                let (mine, tail) = std::mem::take(&mut rest).split_at_mut((start[e] - start[b]) as usize);
                 rest = tail;
                 blocks.push((b, e, mine));
             }
-            let (new_start, fresh) = (&new_start, &fresh);
+            let (start, missing, lists) = (&start, &missing, &lists);
             blocks.into_par_iter().for_each(|(b, e, mine)| {
-                let base = new_start[b] as usize;
+                let base = start[b] as usize;
+                // This block's share of the leaves that need a new list.
+                let mut m = missing.partition_point(|&i| (i as usize) < b);
                 for i in b..e {
-                    let at = new_start[i] as usize - base;
-                    let out = &mut mine[at..new_start[i + 1] as usize - base];
-                    match &fresh[i] {
-                        Some(list) => out.copy_from_slice(list),
-                        None => {
-                            for (o, &(j, d)) in out.iter_mut().zip(carried(i).expect("a carried list")) {
-                                *o = (old_to_new[j as usize], d);
-                            }
+                    let at = start[i] as usize - base;
+                    let out = &mut mine[at..start[i + 1] as usize - base];
+                    if m < missing.len() && missing[m] as usize == i {
+                        out.copy_from_slice(&lists[m]);
+                        m += 1;
+                    } else {
+                        for (o, &(j, d)) in out.iter_mut().zip(old_list(i).expect("a carried list")) {
+                            *o = (old_to_new[j as usize], d);
                         }
                     }
                 }
             });
         }
-        self.touch_start = new_start;
-        self.touch = new_touch;
+        self.start_spare = std::mem::replace(&mut self.touch_start, start);
+        self.touch_spare = std::mem::replace(&mut self.touch, new_touch);
         self.touch_keys.clear();
         self.touch_keys.extend_from_slice(space.keys());
     }
