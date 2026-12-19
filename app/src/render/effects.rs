@@ -452,12 +452,6 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             "PATCH_RIM_INNER",
             "RIM_FLAT",
             "IMPACT_SLOTS",
-            "COL_QUARTZ",
-            "COL_FELDSPAR",
-            "COL_CLAY",
-            "COL_CARBONATE",
-            "COL_MAFIC",
-            "COL_EVAPORITE",
         ] {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }

@@ -439,3 +439,28 @@ Other cautions:
 1. MSAA off with a post-process edge filter: acceptable if edges look alike side by side?
 2. **Decided for now (owner, 2026-12-19):** thin beds and joints on walls are sized in drawn metres; thick formations stretch with the relief. Provisional: the relief scale will be tuned as terrain improves, so wall texture coordinates and dip read the live relief setting (`g.relief.x`), never a literal 3.
 3. `patterns.toml` becomes the live source of texture sizes, so the sizes in §5.2 are yours to tune.
+
+## 13. Measured since (2026-12-19, branch `ground-hidden-tiles`)
+
+Opaque pass, ms, 4K, fast profile, paused (msaa4 two runs, msaa off three):
+
+| view, cut | MSAA 4x | MSAA off |
+|---|---|---|
+| eye, normal | 34.2 | 33.5 |
+| eye, lit-plain (no material, full light and haze) | 14.7 | 14.6 |
+| eye, flat (vertex and raster only) | 8.0 | 8.1 |
+| eye, no `crests` | 28.5 | 27.8 |
+| hover, normal | 24.7 | 21.5 |
+| hover, lit-plain | 8.5 | 7.9 |
+| hover, flat | 3.6 | 3.8 |
+| hover, no `crests` | 19.8 | 17.3 |
+
+- **The multiplier model is wrong at eye height**: MSAA off saves 0.7 ms at eye (the review's limit was 3 ms) and 3.2 ms
+  at hover. The missing 8–12 ms is not MSAA.
+- **A material cache could not reach 16.7 ms at eye**: with all material removed and full light and haze the pass is
+  14.7 ms.
+- **`crests` is the largest single item**: 5.7 ms at eye, 4.9 ms at hover.
+- **Dunes, cracks, salt polygons, karst pits, lava lobes, provinces, iron bands, clasts and the second read of
+  `ground_detail` are removed** (owner, 2026-12-19: a relic of the patch era). They return only as features with real
+  sizes (dunes 50–500 m, largest 1–3 km; mud cracks 0.1–0.5 m; salt polygons 1–10 m), placed by loose cover and
+  climate, not by the minerals of the rock.
