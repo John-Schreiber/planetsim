@@ -1,13 +1,26 @@
 # Roadmap: plans, work queue and open decisions
 
 The one place to look for what is planned, what comes next, and what waits
-on the owner. Version **0.2** (branch `0.2`; master as it stood is tagged
-`0.1-alpha`). Detail stays in the linked docs. This page holds the status,
+on the owner. Version **0.2** (on `master` since 2026-12-18; master before
+that is tagged `0.1-alpha`). Detail stays in the linked docs. This page holds the status,
 the order and the open questions, and no other page repeats them.
 
 To update: when a step lands, change its row here and in the replan's
 status line. When a decision is taken, move it to "Settled" with the date.
-Task branches start from `0.2` and merge back into `0.2`.
+Task branches start from `master` and merge back into `master`.
+
+## What 0.2 changed (owner, 2026-12-18)
+
+1. **A sampled grid instead of regular hex cells.** The sim runs on
+   irregular sample points whose density adapts to the world
+   ([sim-space](sim-space.md)). New work must not count in cells, rings or
+   equal neighbours: use km, areas and sampling, and give the same result
+   where samples are dense or sparse.
+2. **One world, zoomed smoothly down to human scale, instead of a detail
+   patch.** Everything seen close up belongs to the same world seen from
+   orbit: fixed to the ground, with no separate close-up mesh, sim or
+   switch-over. The old patch is off by default; its code goes in
+   [layer 1 step 9](layer1-plan.md#step-9-retire-the-focus-patch).
 
 ## Plans
 
@@ -17,6 +30,55 @@ Task branches start from `0.2` and merge back into `0.2`.
 | Growth directions | ideas | The owner's notes (2026-12-11) sorted and filled out: life with stakes (orders, realms, pyramids), energy-priced and roguelike actions, events, map modes, look. Feeds layers 1–5. | [growth-directions.md](growth-directions.md) |
 | Close-view frame time | plan only (bench prototypes on `0.2`) | Where the 4K close-view fragment time goes after 0c and cuts to bring it under 16.7 ms. | [frame-time-plan.md](frame-time-plan.md) |
 | Previous plans | deprecated, for review | Every plan from 0.1, with the previous roadmap (packages, open decisions, settled list). Reviewed after layers 0–1; valid items are pulled into the queue as they fit. | [deprecated/](deprecated/roadmap-2026-12-06.md) |
+
+## Next steps (owner, 2026-12-18)
+
+The order to take work in. The steps' detail and checkpoints are in the
+[joint order](port-plan-0d0e.md#5-steps-and-checkpoints) and the
+[layer 1 plan](layer1-plan.md#2-steps-and-checkpoints); where those
+disagree on order, this list wins.
+
+1. **Housekeeping:** `0.2` becomes `master`; this list. Done 2026-12-18.
+2. **`ground-clip-fix`:** run the checks its worklog lacks, make a play
+   build, owner judges the 3× relief default (was 15×), then merge.
+3. **Close-view shader cuts:** items 1–3 of the
+   [frame-time plan](frame-time-plan.md#candidate-wins-in-order-of-expected-gain).
+   Measure again first: its figures are from before H1 and L1-2.
+4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
+   of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
+   the view from the ground, since there is one world to zoom through now.
+   No sim changes. Budget: under 0.3 ms at 4K. The field as a sim stock
+   and the story hooks come later.
+5. **Tick profile and savings**, before G2. After G1 the median tick is
+   141.9 ms against a limit of 145 ms after W, and G2's cold phase solves
+   the ice twice per tick (12.4 ms each, limit 20 ms for ice).
+6. **G2** (glacial erosion and record), then **W** (wetlands).
+7. **Planet age and a brightening Sun**, before any tuning (owner,
+   2026-12-18): the Sun is a fixed 1361 W/m² today, so a young world gets
+   modern sunlight. The other missing pieces of early-Earth phases 0–1
+   are listed in the
+   [review](deprecated-review.md); decide which of them T also needs when
+   this step starts. Check the review's list of regular-grid leftovers
+   too, so T doesn't tune rates that depend on sample spacing. Then **T**
+   (tuning) and **V** (verification).
+8. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing), with boulders
+   and glacial erratics: their rock comes from G2's till source record.
+9. **Retire the focus patch** (L1-9), once L1-4 has taken over its rivers,
+   rock and colour. Anything that still needs it (its plants) is dropped
+   or waits for the next step.
+10. **Procedural primary producers in 3D**, last, as a small first version:
+    three body forms, tuft, branching stalk and cushion, shaped by each
+    lineage's frame and marks, with mats drawn as ground cover
+    ([3D organisms plan](deprecated/procedural-3d-organisms.md)). The owner
+    judges them up close before more forms are added. It reuses L1-4's
+    boulder placement and pulls forward the parts of L1-6 it needs
+    ([life roles](life-roles-spec.md)); animals stay with L1-6.
+
+Steps 8 and 10 are there to make the close views richer with "plants" and
+erratics, without rushing (owner, 2026-12-18). F and the rest of L1-5 to
+L1-8 come after, in an order still to be set. Beside it:
+port `ui-rules`' seven commits by reapplying them, not by finishing its
+half-done merge.
 
 ## Work order (from 2026-12-11)
 
@@ -123,6 +185,14 @@ Outward-facing, so agents don't do them:
   [units status](units-as-types-status.md#left-to-do)
 
 ## Settled
+
+- 2026-12-18: planet age and a brightening Sun go in before tuning. The
+  first 3D producer forms are tuft, branching stalk and cushion; mats are
+  ground cover, not bodies.
+
+- 2026-12-18: `0.2` is the main branch: `master` is fast-forwarded to it and
+  the `0.2` branch is no longer used. The order is under "Next steps",
+  with procedural 3D primary producers last.
 
 - 2026-12-13: 0c merges into `0.2` as "port done, physics untuned" with
   `world_matches_baseline` failing (0c decision 1); tuning comes later.

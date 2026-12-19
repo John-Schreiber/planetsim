@@ -168,7 +168,7 @@ against fewer changed lines than 0c's ~5,550.
 All steps start after 0c merges into `0.2`. Their order among 0d's and
 0e's steps is in [the joint order](port-plan-0d0e.md#5-steps-and-checkpoints):
 step 2b first, right after 0d; then steps 1 and 2; then 0e's rock, ice and
-wetlands; then steps 3 onward. Steps that need 0d or 0e say so. Each step is its own branch from `0.2` (one long branch per step,
+wetlands; then steps 3 onward. Steps that need 0d or 0e say so. Each step is its own branch from `master` (one long branch per step,
 not one for the layer), merged when its checkpoint passes. Steps 2 and 3
 are independent and go in whichever order their prerequisites allow.
 
