@@ -80,6 +80,18 @@ L1-8 come after, in an order still to be set. Beside it:
 port `ui-rules`' seven commits by reapplying them, not by finishing its
 half-done merge.
 
+**Unsafe code check** (owner, 2026-12-18; small, any time no other branch
+is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
+and it should stay in libraries. Only `crates/audio` enforces that today.
+- Set `unsafe_code = "forbid"` once under `[workspace.lints.rust]`, with
+  `[lints] workspace = true` in every crate, and drop audio's own line.
+- If a library's macro needs an exception (`forbid` allows none), use
+  `deny` for that crate and say why next to it.
+- Add a test that fails when a workspace crate doesn't inherit the lints,
+  so a new crate can't slip past.
+- If we ever need `unsafe`, look for a library first, and otherwise ask
+  the owner.
+
 ## Work order (from 2026-12-11)
 
 Detail, reasoning and the per-step checklist (maintenance, code
