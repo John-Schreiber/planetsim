@@ -1016,7 +1016,10 @@ impl World {
                 let w_rock = p.rock_erodibility_weight;
                 let covered: Option<Vec<f64>> = (k_reg != 1.0 || w_rock > 0.0).then(|| {
                     let d = p.regolith_depth_m.max(1e-9);
+                    let _sp = crate::prof::span("surface/covered");
+                    let sp = crate::prof::span("surface/exposed_materials");
                     let rock = if w_rock > 0.0 { self.exposed_materials() } else { Vec::new() };
+                    drop(sp);
                     let (erod, reg) = (self.fields.values(H.erodibility), self.fields.values(H.regolith));
                     (0..erod.len())
                         .into_par_iter()
@@ -1909,7 +1912,14 @@ impl World {
         let sea = self.params.sea_level_m;
         let c = &self.climate;
         let n = self.space.len();
-        let land: Vec<usize> = (0..n).filter(|&i| self.fields.values(H.elevation)[i] > sea).collect();
+        let elev = self.fields.values(H.elevation);
+        let land: Vec<usize> = (0..n).filter(|&i| elev[i] > sea).collect();
+        // With particles under the leaves the bedrock is the exposed material,
+        // found for the leaves in the chunk at once.
+        let rock = (!self.plates.particles.is_empty()).then(|| {
+            let (lo, hi) = (chunk.start, chunk.end);
+            self.exposed_materials_where(|i| i >= lo && i < hi && elev[i] > sea)
+        });
         let mean_runoff = land.iter().map(|&i| c.runoff_m_yr[i]).sum::<f64>() / land.len().max(1) as f64;
         let mean_cell_runoff = self.runoff.iter().sum::<f64>() / land.len().max(1) as f64;
         let (soil, water): (Vec<f64>, Vec<f64>) = chunk
@@ -1922,7 +1932,10 @@ impl World {
                         * (c.runoff_m_yr[i] / mean_runoff.max(1e-9)).max(0.0).powf_d(g.weathering_runoff_exponent)
                         * ((c.temperature_c[i] - g.fertility_weathering_reference_c.get()) / g.weathering_temp_efold_k.get()).exp_d()
                         // What the rock has to give: basalt rich, quartz sandstone poor.
-                        * crate::ground::parent_nutrients(self, i);
+                        * match &rock {
+                            Some(m) => crate::ground::parent_nutrients_of(m[i]),
+                            None => crate::ground::parent_nutrients(self, i),
+                        };
                     let ash = g.fertility_ash * self.fields.values(H.uplift)[i].max(0.0) * 1000.0;
                     let sediment = g.fertility_sediment * self.fields.values(H.surface_load)[i].max(0.0);
                     let leach = (-g.fertility_leaching * (c.precip_m_yr[i] - g.leaching_threshold_m_yr.get()).max(0.0)).exp_d();

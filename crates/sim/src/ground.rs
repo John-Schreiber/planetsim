@@ -132,6 +132,17 @@ pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition
 /// and old sandstone and laterite country is poor.
 pub fn parent_nutrients(world: &World, c: usize) -> f64 {
     let (rock, _, _) = bedrock(world, c, crate::patch::landscape::setting_at(world, c));
+    nutrients_of(&rock)
+}
+
+/// [`parent_nutrients`] where the cell's bedrock is the one exposed material
+/// (as it is once the plates have particles): the same sum on the same
+/// composition.
+pub(crate) fn parent_nutrients_of(rock: MaterialId) -> f64 {
+    nutrients_of(&Composition::mix(&[(Composition::of_rock(rock), 1.0)]))
+}
+
+fn nutrients_of(rock: &Composition) -> f64 {
     0.3 + 1.4 * rock.p + 0.6 * (rock.mafic + 0.5 * rock.carbonate + 0.3 * rock.feldspar)
 }
 

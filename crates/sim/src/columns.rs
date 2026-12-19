@@ -421,6 +421,12 @@ impl World {
     /// is shared by the leaves of a crust node, its mean elevation and its
     /// dominant particle, is found once per node instead of once per leaf).
     pub(crate) fn exposed_materials(&self) -> Vec<MaterialId> {
+        self.exposed_materials_where(|_| true)
+    }
+
+    /// [`World::exposed_materials`] for the leaves `want` accepts; the others
+    /// hold a placeholder.
+    pub(crate) fn exposed_materials_where(&self, want: impl Fn(usize) -> bool + Sync) -> Vec<MaterialId> {
         use rayon::prelude::*;
         let n = self.space.len();
         let elev = self.elevation();
@@ -434,6 +440,9 @@ impl World {
         (0..n)
             .into_par_iter()
             .map(|leaf| {
+                if !want(leaf) {
+                    return MaterialId(0);
+                }
                 let node = tr.map_or(leaf, |t| t.node_of(leaf));
                 let depth_m = if mean.is_empty() { 0.0 } else { (mean[node] - elev[leaf]).max(0.0) };
                 self.exposed_rock_in(leaf, depth_m, dominant[node]).material

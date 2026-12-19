@@ -558,7 +558,9 @@ impl World {
         // 6. Climate geometry + incremental remap/prolong of climate fields +
         //    tendencies + sea-distance + coast + flow in parallel.
         self.climate_grid.set_geometry(built.climate_geo);
+        let sp_g = crate::prof::span("refine/climate/glaciers");
         let glaciers = if self.cryosphere.mass_balance_m_yr.is_empty() { Vec::new() } else { self.glacier_cover() };
+        drop(sp_g);
         let p = &self.params;
         let sea = p.sea_level_m;
         let old_climate = std::mem::take(&mut self.climate);
@@ -569,11 +571,28 @@ impl World {
         let coast = &mut self.coast;
         let flow = &mut self.flow;
         let (new_climate, _) = rayon::join(
-            || clim_grid.remap_fields(&old_climate, &remap, &p.climate, space, elev, sea, &glaciers),
+            || {
+                let _sp = crate::prof::span("refine/climate/remap_fields");
+                clim_grid.remap_fields(&old_climate, &remap, &p.climate, space, elev, sea, &glaciers)
+            },
             || {
                 rayon::join(
-                    || clim_tend.remap(&remap, space),
-                    || rayon::join(|| coast.remap(&remap), || flow.remap(&remap, space, elev)),
+                    || {
+                        let _sp = crate::prof::span("refine/climate/tendency");
+                        clim_tend.remap(&remap, space)
+                    },
+                    || {
+                        rayon::join(
+                            || {
+                                let _sp = crate::prof::span("refine/climate/coast");
+                                coast.remap(&remap)
+                            },
+                            || {
+                                let _sp = crate::prof::span("refine/climate/flow");
+                                flow.remap(&remap, space, elev)
+                            },
+                        )
+                    },
                 );
             },
         );
