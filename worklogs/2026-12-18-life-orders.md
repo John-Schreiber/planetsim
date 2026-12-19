@@ -51,3 +51,83 @@ ranges (`split`), then innovations. Budding stops once the limit is hit.
 The life step is 7–10 ms (seed 3: 16 ms in the first 50 Myr).
 Near-copies are 60–80 % of all kinds, as the owner saw.
 
+## What was built (all in `crates/sim/src/evolution/` unless noted)
+
+- **O0** `sameness.rs`, `Counters`, the report in `examples/life.rs`.
+- **O1** `Lineage` gains `rich`, `t_mean`, `t_sd` (f32 per region), `apart_myr`,
+  `diverged_myr`. `bud` is gone: richness grows logistically towards a
+  species-area cap (`rich_per_density * (density*area)^0.25`) at the old
+  speciation rate; spread follows ln(richness); `t_mean` adapts locally at
+  `adaptation * (floor + (spread/3 K)^2)`. Capacity reads the local mean and
+  a tolerance widened by the spread (and pays the generalist cost for it).
+  Dispersal and plate riding mix statistics by mass; founders carry part
+  (`founder_richness`, `founder_spread`). Richness above what the current
+  density holds is cut at once (bottlenecks cost species), regrowth takes
+  Myr. FORMAT 42 to 43; world hash includes richness.
+- **O2** births of kinds: key innovations (as before; one that would found a
+  copy of a living kind within 5 K joins it instead: `merge_dt_k`),
+  isolation (range in pieces for 20 Myr and a piece 6 K away in optimum),
+  divergence (part of a range 8 K or 2.5 spreads away for 10 Myr), player
+  and seed. Smaller trait losses change the kind itself; only a return to
+  the sea founds a daughter. Kinds that become copies and touch merge
+  (`merge_copies`). Innovation chance scales with species^0.3.
+- **O3** `src/realms.rs` reads `realms.toml` and `tiers.toml`
+  (`tests/realms.rs` lists the closed realms: shore, fresh_water, ice,
+  brine, subsurface, for lack of their fields). Per region and kind a
+  (realm, tier) group; groups over `slots_base * slots_scale` press the
+  others harder (`slot_harshness`); different ways of life share less
+  (`way_floor`, `way_of_life_k`); a tier opens for new kinds when the one
+  below holds `opens_after` of its potential (`tier_open`).
+- **O4 (sim side only)** `species.rs`: `species_in`, `species_draw` (stateless,
+  by kind, region, rank, world naming seed); `LifeTotals.ways/species`;
+  income pays `ln(1 + ways)` (`rules/credits.luau`, `rules::World.ways`);
+  `InspectedSpecies` gains order name, species here and three drawn names.
+  **Not done:** the app's LIFE panel, tree, field guide and event text still
+  speak of lineages; the app only compiles against the new fields.
+
+## Results (level 4, final defaults: `slots_scale` 0.7)
+
+Same seeds and times as O0. Baseline in brackets.
+
+| seed | Myr | kinds | orders | ways | near-copies | species~ | alive T / O2 / biomass |
+|---|---|---|---|---|---|---|---|
+| 1 | 50 | 15 [230] | 7 [38] | 13 [62] | 0.0 % [77] | 140 | |
+| 1 | 200 | 107 [240] | 39 [37] | 89 [89] | 7.5 % [74] | 601 | 13.3 C / 0.254 / 0.94 [13.9 / 0.226 / 1.23] |
+| 1 | 500 | 189 [240] | 75 [35] | 164 [92] | 8.5 % [68] | 1034 | 14.1 / 0.351 / 1.11 [12.7 / 0.298 / 1.65] |
+| 2 | 50 | 19 [231] | 8 [39] | 16 [69] | 0.0 % [80] | 155 | |
+| 2 | 200 | 153 [239] | 51 [34] | 140 [118] | 0.0 % [60] | 846 | 12.0 / 0.290 / 1.33 [12.3 / 0.309 / 1.79] |
+| 2 | 500 | 235 [239] | 93 [37] | 229 [111] | 0.0 % [61] | 1377 | 13.0 / 0.379 / 4.15 [14.2 / 0.395 / 3.14] |
+| 3 | 50 | 30 [238] | 8 [24] | 25 [86] | 13.3 % [73] | 241 | |
+| 3 | 200 | 148 [240] | 42 [31] | 121 [98] | 5.4 % [73] | 846 | 15.8 / 0.314 / 1.44 [15.8 / 0.313 / 1.52] |
+| 3 | 500 | 238 [240] | 74 [32] | 215 [92] | 3.4 % [65] | 1440 | 15.0 / 0.360 / 3.83 [15.8 / 0.347 / 2.08] |
+
+Same seed twice (seed 1, 200 Myr, two processes): identical rows
+(biomass 0.8888, alive 143, 38 traits found at that setting).
+
+### Against "How we know it worked" (200 and 500 Myr, seeds 1 to 3)
+
+- near-copies under 10 %: **met** (0 to 8.5 %; 50 Myr seed 3 is 13 %, not a
+  judged time).
+- distinct ways of life no fewer than today: **met** at 500 Myr on all
+  seeds, and at 200 Myr (89 = 89, 140, 121). With the slot scale at 0.4 it
+  was missed at 200 Myr on seeds 1 and 3 (40 and 81 vs 89 and 98) and
+  alive stayed lower: the knob trades one target against the other.
+- alive: tens, well below the limit, never stuck: **missed**. 107 to 153 at
+  200 Myr is "well below" but seeds 2 and 3 reach 235 and 238 of 240 at
+  500 Myr: stuck near the limit (1,300 to 1,400 species). Seed 1 is 189.
+  `slots_scale` 0.4 holds seed 2 at 142 but cuts ways of life below the
+  baseline early. Not solved; the limit still binds late.
+- producers outweigh consumers, tiers bottom up: only checked by the tier-gating
+  unit test and the founders; not measured per realm.
+- biomass, oxygen, temperature: temperature within about 1 K of the baseline;
+  O2 0.25 to 0.38 vs 0.23 to 0.40; biomass 0.9 to 1.4 at 200 Myr (baseline
+  1.2 to 1.8) but 1.1 to 4.2 at 500 Myr (baseline 1.7 to 3.1): seeds 2 and 3
+  have more life on land (land biomass 0.5 to 0.6 vs 0.2). Untuned world.
+- life step: see below.
+- same seed, same world: **met** on seed 1 (above); the determinism tests
+  are in the final test run.
+- Pace: with fewer kinds early, the first 50 Myr are slow (13 to 30 kinds vs
+  230); milestones come later than before (first spores and seeds about 137
+  Myr vs 32 on seed 1 in an earlier trial). `innovation_species_exp` is the
+  knob. The milestones "a hundred lineages" and "a thousand lineages" count
+  kinds, so they move; they should count species (not done).

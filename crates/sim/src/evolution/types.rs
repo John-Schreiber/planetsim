@@ -426,7 +426,7 @@ impl Default for EvolutionParams {
             adapt_floor: 0.25,
             adapt_ref_spread_k: 3.0,
             species_turnover_exp: 0.3,
-            slots_scale: 1.0,
+            slots_scale: 0.7,
             slot_harshness: 1.0,
             way_of_life_k: 0.5,
             way_floor: 0.6,
