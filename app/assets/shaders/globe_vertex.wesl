@@ -42,6 +42,8 @@ struct TileGpu {
     // xyz: anchor centre, w: its 1 / |Q0|; xy: its (s0, t0), zw: tile - anchor centre in face uv.
     anchor_p0: vec4<f32>,
     anchor_st: vec4<f32>,
+    // xy: the tile centre's face (u, v) in metres modulo 8192, z: metres per face-uv unit.
+    tex_origin: vec4<f32>,
 };
 
 @if(GLOBE_TILES)
@@ -353,6 +355,8 @@ fn vertex(v: Vertex) -> VertexOutput {
     var tile_m_int = vec3<i32>(0);
     @if(GLOBE_TILES)
     var tile_m_frac = vec4<f32>(0.0, 0.0, 0.0, 6371000.0);
+    @if(GLOBE_TILES)
+    var tile_tex_uv = vec2<f32>(0.0);
 
     @if(GLOBE_TILES) {
         let tile_idx = mesh_functions::get_tag(v.instance_index);
@@ -398,6 +402,9 @@ fn vertex(v: Vertex) -> VertexOutput {
         tile_p0 = p0;
         tile_m_int = tile.tile_m_int.xyz;
         tile_m_frac = tile.tile_m_frac;
+        // Ground texture coordinates, metres along the cube face: continuous across tiles because every
+        // tile's origin is taken modulo a multiple of every texture's size.
+        tile_tex_uv = tile.tex_origin.xy + duv * tile.tex_origin.z;
         // The height inputs are sampled at a direction every tile under one
         // anchor computes alike for a shared vertex (`tile_sample_up`), so
         // neighbouring tiles' heights meet at their edges.
@@ -573,6 +580,11 @@ fn vertex(v: Vertex) -> VertexOutput {
     }
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(local, 1.0));
     out.sphere_up = up;
+    out.tex_m = vec3<f32>(0.0);
+    @if(GLOBE_TILES) {
+        // z: the drawn height above the reference sphere, metres (the live relief scale included).
+        out.tex_m = vec3<f32>(tile_tex_uv, k * land * tile_m_frac.w);
+    }
     out.position = position_world_to_clip(out.world_position.xyz);
     // Tilt the radial normal by the height gradient at this relief scale.
     let along = grad - up * dot(grad, up);

@@ -21,6 +21,8 @@
 - [Plan for 0d and 0e: adaptive refinement, rock, ice and wetlands](port-plan-0d0e.md)
 - [Slopes at true scale: realistic terrain without 15× relief](slopes-at-true-scale.md)
 - [Close-view frame time: where it goes and a plan](frame-time-plan.md)
+- [Ground cache: virtual texturing of the ground material (replaced)](ground-cache-plan.md)
+- [Ground textures: faster, and with a sense of scale](ground-textures-plan.md)
 - [Review of the deprecated 0.1 docs: what is still worth pulling in](deprecated-review.md)
 
 # Status and handovers

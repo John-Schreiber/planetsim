@@ -59,6 +59,18 @@ disagree on order, this list wins.
    vertex gather (~-8 ms) or hidden-tile culling (~-4 ms); all in the
    worklog's options list. Also open: partial keyframe upload while the sim
    runs.
+   **Second part merged 2026-12-19** (worklog
+   [2026-12-19](../worklogs/2026-12-19-ground-hidden-tiles.md), plan
+   [real-size textures](ground-textures-plan.md)): the old ground patterns
+   are gone, snow follows climate, height and the real slope, and a cap on
+   the bump's slope (`bump_slope_cap` in `relief.toml`) ends the zebra
+   stripes. Frame at 4K, paused, before and after the pattern removal:
+   eye 36.4 to 26.8 ms, 100 m 27.8 to 18.7, 38 km 12.3 to 9.3 (target 16.7).
+   Edge smoothing is a setting (`antialiasing`, default `msaa4`; tuning it
+   waits, owner). The first real-size textures are in but off
+   (`ground_textures`). Open: colour jumps where they begin, dotted lines on
+   green ground, rock walls still blank, saw-toothed shadow edges and a thin
+   crease on the terrain, and the speed of rocky ground up close.
    Owner, 2026-12-19, added to this step:
    - **Drop the old ground patterns entirely** (dunes, mud cracks, salt
      polygons, limestone pits, lava lobes, mineral provinces): a relic of

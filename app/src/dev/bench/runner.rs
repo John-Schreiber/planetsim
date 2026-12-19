@@ -8,7 +8,7 @@ use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
 
 use super::views::{PATCH_ALTITUDE, View, find_sites, site_index, views};
-use super::{ABLATE, Ablate, MESH_TRIANGLES, TILE_SELECT_NS, TILES, active, frame_diff};
+use super::{SIM_MYR_BITS, ABLATE, Ablate, MESH_TRIANGLES, TILE_SELECT_NS, TILES, active, frame_diff};
 use crate::input::camera::{DayNight, MIN_ALTITUDE, Orbit};
 
 /// Adds Bevy's render diagnostics (GPU timestamp queries per pass) when the
@@ -125,6 +125,8 @@ enum Phase {
     Measure(f32),
     /// After a sweep, waiting for its last image readbacks.
     Drain(f32),
+    /// Waiting for the tile visibility report (`visible.rs`) of the view just measured.
+    Report,
 }
 
 #[derive(Default)]
@@ -132,7 +134,7 @@ pub(crate) struct State {
     phase: Phase,
     view: usize,
     /// (pitch, yaw) of each site, found once.
-    sites: Option<[(f32, f32); 5]>,
+    sites: Option<[(f32, f32); super::views::SITES]>,
     frame_ms: Vec<f32>,
     /// GPU (and CPU) ms per pass, one sample per new measurement.
     passes: BTreeMap<String, Vec<f64>>,
@@ -145,6 +147,8 @@ pub(crate) struct State {
     /// The sweep's frames, and frames counted since its capture started.
     sweep: Vec<SweepFrame>,
     captured: usize,
+    /// The simulation time (Myr) when the measurement began.
+    sim_myr_start: f64,
 }
 
 fn percentile(sorted: &[f32], p: f32) -> f32 {
@@ -166,6 +170,16 @@ type Drawn<'w, 's> = Query<
         Has<crate::render::tiles::TileMesh>,
     ),
 >;
+
+/// Keeps the simulation time for the bench's lines (the bench system itself is
+/// at the parameter limit).
+pub(crate) fn note_sim_time(latest: Res<crate::ui::panel::Latest>) {
+    if active()
+        && let Some(f) = &latest.0
+    {
+        SIM_MYR_BITS.store(f.time_myr.to_bits(), Ordering::Relaxed);
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
@@ -193,6 +207,19 @@ pub(crate) fn run(
     if matches!(state.phase, Phase::Start) {
         let Some(sites) = find_sites(&globe) else { return };
         state.sites = Some(sites);
+        {
+            let n = globe.elevation.len().max(1);
+            let land = globe.elevation.iter().filter(|&&e| e > globe.sea_level).count();
+            let top = globe.elevation.iter().fold(f32::MIN, |a, &e| a.max(e));
+            let rough_top = globe.roughness.iter().fold(0.0f32, |a, &e| a.max(e));
+            eprintln!(
+                "bench: world has {n} cells, {:.2} % land, sea level {:.0} m, highest {:.0} m, roughest {:.0} m",
+                100.0 * land as f32 / n as f32,
+                globe.sea_level,
+                top,
+                rough_top
+            );
+        }
         // No panels over the views, and the light held still.
         ui_state.help = false;
         commands.queue(|w: &mut World| {
@@ -288,6 +315,22 @@ pub(crate) fn run(
             let ready = t >= view.settle && (!wants_patch || patch_shown || t >= PATCH_WAIT_S);
             state.phase = if ready { Phase::Measure(0.0) } else { Phase::Settle(t) };
             if ready {
+                // A land view must have land under the camera, and the cells
+                // must have reached the GPU: a bench of open sea is not a
+                // ground bench (2026-12-19: a panic in the smoother left the
+                // cell buffer empty and every view was blue).
+                if matches!(view.site, super::views::Site::Rugged | super::views::Site::Green | super::views::Site::Dry) && view.pole.is_none() && view.altitude < 0.05 {
+                    let dir = floating_origin.cam_pos.normalize();
+                    let h = globe.surface_height_m_at_f64(dir, 1e-4);
+                    if globe.shown_cells.is_empty() || h <= 0.0 {
+                        eprintln!(
+                            "bench: FAILED: view {} should look at land but the ground under the camera is {h:.1} m above sea (cells on the GPU: {}); not measuring",
+                            view.name,
+                            !globe.shown_cells.is_empty()
+                        );
+                        std::process::exit(3);
+                    }
+                }
                 // A picture of the view as measured, for comparing looks:
                 // out/bench/shots/<label>-<view>.png. Not for the sweep,
                 // whose first frames would carry the readback.
@@ -303,6 +346,7 @@ pub(crate) fn run(
                 state.passes.clear();
                 state.sweep.clear();
                 state.tiles = (0, 0.0);
+                state.sim_myr_start = f64::from_bits(SIM_MYR_BITS.load(Ordering::Relaxed));
                 state.patch_seen = patch_shown;
             }
         }
@@ -362,7 +406,18 @@ pub(crate) fn run(
                 return;
             }
             finish(&mut state, view, &drawn, window.single().ok(), adapter.as_deref(), "");
+            if crate::util::config::AppConfig::get().bench_visible {
+                *super::visible::VIEW.lock().expect("lock") = view.name.to_string();
+                super::visible::REQUEST.store(true, Ordering::Relaxed);
+                state.phase = Phase::Report;
+                return;
+            }
             next(&mut state, &sites, &mut orbit);
+        }
+        Phase::Report => {
+            if !super::visible::REQUEST.load(Ordering::Relaxed) {
+                next(&mut state, &sites, &mut orbit);
+            }
         }
         Phase::Drain(t) => {
             let t = t + dt;
@@ -404,7 +459,7 @@ fn finish(
     write_line(state, view, &tris, window, adapter, &extra);
 }
 
-fn next(state: &mut State, sites: &[(f32, f32); 5], orbit: &mut Orbit) {
+fn next(state: &mut State, sites: &[(f32, f32); super::views::SITES], orbit: &mut Orbit) {
     state.view += 1;
     if state.view >= state.views.len() {
         eprintln!("bench: done, results in out/bench.jsonl");
@@ -417,7 +472,7 @@ fn next(state: &mut State, sites: &[(f32, f32); 5], orbit: &mut Orbit) {
 
 /// Move the camera to a view's site (changing site drops any focus patch:
 /// the trigger follows the camera).
-fn enter(view: &View, sites: &[(f32, f32); 5], orbit: &mut Orbit, state: &mut State) {
+fn enter(view: &View, sites: &[(f32, f32); super::views::SITES], orbit: &mut Orbit, state: &mut State) {
     let (pitch, yaw) = sites[site_index(view.site)];
     orbit.pitch = pitch as f64;
     orbit.yaw = yaw as f64;
@@ -565,8 +620,9 @@ fn write_line(
     let gpu = adapter.map_or_else(String::new, |a| format!("{} ({:?})", a.name, a.backend).replace('"', "'"));
     // `other` stays everything but the near field and the patch meshes, as
     // before `globe` was split out; `rest` is other minus the globe.
+    let aa = crate::render::antialiasing::AntialiasingSetting::from_config().label();
     let line = format!(
-        "{{\"bench\":\"{}\",\"run\":\"{}\",\"view\":\"{}\",\"ablate\":\"{:?}\",\"window\":\"{size}\",\"adapter\":\"{gpu}\",\"profile\":\"{}\",\"frames\":{},\
+        "{{\"bench\":\"{}\",\"run\":\"{}\",\"view\":\"{}\",\"ablate\":\"{:?}\",\"aa\":\"{aa}\",\"window\":\"{size}\",\"adapter\":\"{gpu}\",\"profile\":\"{}\",\"frames\":{},\"sim_myr\":[{:.4},{:.4}],\
          \"frame_ms_mean\":{mean:.3},\"frame_ms_p50\":{:.3},\"frame_ms_p99\":{:.3},\"patch\":{},\
          \"tris\":{{\"near\":{},\"overlay\":{},\"patch_mesh\":{},\"other\":{},\"globe\":{},\"rest\":{},\"total\":{}}},{extra},\"passes_ms\":{{{}}}}}",
         crate::util::config::AppConfig::get().bench_label().replace('"', "'"),
@@ -575,6 +631,8 @@ fn write_line(
         view.ablate,
         if cfg!(debug_assertions) { "debug" } else if cfg!(feature = "dev") { "fast" } else { "release" },
         sorted.len(),
+        state.sim_myr_start,
+        f64::from_bits(SIM_MYR_BITS.load(Ordering::Relaxed)),
         percentile(&sorted, 0.5),
         percentile(&sorted, 0.99),
         state.patch_seen,

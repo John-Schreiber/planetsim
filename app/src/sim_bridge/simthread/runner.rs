@@ -549,7 +549,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         brush_km: crate::input::interact::DEFAULT_BRUSH_KM,
         refusal: None,
         income_myr: 0.0,
-        paused: crate::dev::bench::active(),
+        paused: crate::dev::bench::active() && !crate::util::config::AppConfig::get().bench_live,
         layer: Layer::Terrain,
         pace_target,
         pace: pace_target,

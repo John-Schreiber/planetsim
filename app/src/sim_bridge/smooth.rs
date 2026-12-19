@@ -340,7 +340,7 @@ fn carry(mut older: Prepared, newer: &mut Prepared) {
 /// remaining (non-cell) data to `forward` as playback reaches them, and
 /// posts keyframes and blend weights to `shown`.
 pub(crate) fn spawn(input: Arc<Mutex<Option<Prepared>>>, forward: Arc<Mutex<Option<Prepared>>>, shown: Arc<Mutex<Option<Upload>>>) {
-    thread::spawn(move || {
+    crate::util::watch::spawn("smoother", move || {
         let mut playback = Playback::default();
         // Frames whose cell and UI data wait for playback to reach them.
         let mut waiting: VecDeque<Prepared> = VecDeque::new();

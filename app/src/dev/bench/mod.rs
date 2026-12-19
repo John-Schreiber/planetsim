@@ -24,8 +24,10 @@ use bevy::prelude::*;
 mod frame_diff;
 mod runner;
 mod views;
+mod visible;
 
-pub(crate) use runner::{DiagnosticsPlugin, run};
+pub(crate) use runner::{DiagnosticsPlugin, note_sim_time, run};
+pub(crate) use visible::report as visible_report;
 
 /// Whether the bench runs (`PLANETSIM_BENCH` set to anything).
 pub(crate) fn active() -> bool {
@@ -46,35 +48,38 @@ pub(crate) enum Ablate {
     NoBump,
     /// The steep-face (triplanar) second read of bump and patterns off.
     NoWall,
-    /// The mineral patterns (`ground_detail`) off.
-    NoGround,
     /// The colour noises (`fbm_looks`) and vegetation patches off.
     NoLooks,
     /// The aerial perspective (haze march) off.
     NoHaze,
     /// The pixel coast's noise off (the cell lookup stays).
     NoCoastNoise,
+    /// No ground material at all (second read, looks, bump, coast
+    /// noise) but full light and haze: the best a cache of the material can do.
+    LitPlain,
 }
 
 impl Ablate {
     pub(crate) const ALL: [Ablate; 8] = [
-        Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoGround, Ablate::NoLooks, Ablate::NoHaze,
-        Ablate::NoCoastNoise,
+        Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoLooks, Ablate::NoHaze,
+        Ablate::NoCoastNoise, Ablate::LitPlain,
     ];
 
     /// The switches as WGSL constants, prepended to globe.wgsl
     /// (`effects::globe_wgsl`): the one definition the shader reads.
     pub(crate) fn wgsl_consts(self) -> String {
+        let plain = self == Ablate::LitPlain;
         format!(
             "const BENCH_FLAT: bool = {};\nconst BENCH_NO_BUMP: bool = {};\nconst BENCH_NO_WALL: bool = {};\n\
-             const BENCH_NO_GROUND: bool = {};\nconst BENCH_NO_LOOKS: bool = {};\nconst BENCH_NO_HAZE: bool = {};\n",
+             const BENCH_NO_LOOKS: bool = {};\nconst BENCH_NO_HAZE: bool = {};\n\
+             const BENCH_NO_COAST_NOISE: bool = {};\n",
             self == Ablate::Flat,
-            self == Ablate::NoBump,
-            self == Ablate::NoWall,
-            self == Ablate::NoGround,
-            self == Ablate::NoLooks,
-            self == Ablate::NoHaze
-        ) + &format!("const BENCH_NO_COAST_NOISE: bool = {};\n", self == Ablate::NoCoastNoise)
+            plain || self == Ablate::NoBump,
+            plain || self == Ablate::NoWall,
+            plain || self == Ablate::NoLooks,
+            self == Ablate::NoHaze,
+            plain || self == Ablate::NoCoastNoise,
+        )
     }
 
     pub(super) fn index(self) -> u8 {
@@ -89,6 +94,11 @@ static ABLATE: AtomicU8 = AtomicU8::new(0);
 /// them each frame (phase 1 of docs/deprecated/lod-optimization.md; zero until then).
 static TILES: AtomicU32 = AtomicU32::new(0);
 static TILE_SELECT_NS: AtomicU32 = AtomicU32::new(0);
+
+/// The simulation's time (Myr, `f64` bits) as of the latest frame the viewer
+/// received: the bench writes it at the start and end of each measurement, so
+/// a live run (`PLANETSIM_BENCH_LIVE`) shows that the world really advanced.
+static SIM_MYR_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Triangles per mesh asset, from the render world: the main world's copy
 /// of a mesh is emptied once it is uploaded.

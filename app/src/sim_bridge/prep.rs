@@ -66,7 +66,7 @@ pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<
     let to_smoother: Arc<Mutex<Option<Prepared>>> = Arc::new(Mutex::new(None));
     crate::sim_bridge::smooth::spawn(to_smoother.clone(), prepared, shown);
     let prepared = to_smoother;
-    thread::spawn(move || {
+    crate::util::watch::spawn("prep", move || {
         // Its own small pool, so it doesn't compete with the render thread's
         // parallel work in the global pool.
         use crate::sim_bridge::simthread::{Background, background_pool, lower_priority};

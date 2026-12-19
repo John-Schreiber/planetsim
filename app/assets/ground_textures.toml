@@ -1,0 +1,36 @@
+# The ground's baked textures (app/src/render/groundtex.rs; docs/ground-textures-plan.md).
+#
+# Three surfaces (rock, loose stony ground, snow), each in three size bands.
+# A band is one tileable texture whose tile has a fixed size in metres; a
+# pixel reads the bands whose texels it covers, and a band fades out only
+# because its mips average it to neutral. Nothing here changes with the camera.
+#
+#   texels     side of every layer, in texels (a power of two).
+#   hand_m, room_m, field_m   the tile of each band, metres. Features inside
+#              are sized in metres in the recipes (groundtex.rs), so changing
+#              a tile rescales its band; they must divide 8192 (the tile
+#              origin the tiles send is taken modulo 8192 m).
+#   use_below_m   a pixel that covers less than this many metres reads only
+#              the textures; between this and `blend_to_m` both are blended;
+#              above, today's shader.
+#   relief_*_m  height range of each band (metres, peak to peak); the slope
+#              the shader sees is this over the feature size.
+#   contrast_* scale on each band's brightness variation (1 = as baked).
+
+format = 1
+texels = 512
+hand_m = 2.0
+room_m = 32.0
+field_m = 512.0
+use_below_m = 0.5
+blend_to_m = 2.0
+
+[relief_m]
+hand = 0.03
+room = 0.5
+field = 6.0
+
+[contrast]
+hand = 1.0
+room = 1.0
+field = 1.0

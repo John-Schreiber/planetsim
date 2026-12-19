@@ -36,6 +36,12 @@ pub(crate) struct AppConfig {
     pub(crate) bench: Option<String>,
     /// `PLANETSIM_BENCH_VIEWS`: optional comma-separated view filter.
     pub(crate) bench_views: Option<Vec<String>>,
+    /// `PLANETSIM_BENCH_LIVE`: the bench leaves the simulation running, to
+    /// price what it adds to a frame (default: paused).
+    pub(crate) bench_live: bool,
+    /// `PLANETSIM_BENCH_VISIBLE`: after each still view, count which of the
+    /// drawn tiles can be seen (`bench/visible.rs`; slow, off by default).
+    pub(crate) bench_visible: bool,
     /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
     /// CDLOD globe tiles (A/B comparison escape hatch).
     pub(crate) legacy_globe: bool,
@@ -59,6 +65,13 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_TILE_PX`: ground tile edge target in pixels at 4K (default
     /// `assets/graphics.toml`); for pricing larger tiles.
     pub(crate) tile_px: Option<f32>,
+    /// `PLANETSIM_GROUND_TEX` (`1`/`0`): the baked ground textures on or off for this run (default
+    /// `assets/graphics.toml`, `ground_textures`).
+    pub(crate) ground_tex: Option<bool>,
+    /// `PLANETSIM_AA`: edge smoothing for this run (msaa4, msaa2, smaa, fxaa, off); wins over `graphics.toml`.
+    pub(crate) aa: Option<String>,
+    /// `PLANETSIM_SMAA_QUALITY`: SMAA's quality (low, medium, high, ultra).
+    pub(crate) smaa_quality: Option<String>,
     /// `PLANETSIM_SCREEN`: which screen the window opens on (`primary`, `other`,
     /// or a number); default `other` for demos, benches and named runs, else
     /// `primary`; see `util::placement`.
@@ -114,6 +127,8 @@ impl AppConfig {
             demo_site: get("PLANETSIM_DEMO_SITE"),
             bench: get("PLANETSIM_BENCH"),
             bench_views,
+            bench_live: is_truthy(get("PLANETSIM_BENCH_LIVE").as_deref()),
+            bench_visible: is_truthy(get("PLANETSIM_BENCH_VISIBLE").as_deref()),
             legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
             patch_enabled: is_truthy(get("PLANETSIM_PATCH").as_deref()),
             patch_km,
@@ -126,6 +141,9 @@ impl AppConfig {
                 // Automated runs open away from the owner's screen.
                 if demo_or_run { crate::util::placement::Screen::Other } else { crate::util::placement::Screen::Primary },
             ),
+            ground_tex: get("PLANETSIM_GROUND_TEX").map(|v| is_truthy(Some(v.as_str()))),
+            aa: get("PLANETSIM_AA").filter(|v| !v.trim().is_empty()),
+            smaa_quality: get("PLANETSIM_SMAA_QUALITY").filter(|v| !v.trim().is_empty()),
             tile_px: get("PLANETSIM_TILE_PX").and_then(|v| v.trim().parse::<f32>().ok()).filter(|&v| v >= 1.0),
         }
     }

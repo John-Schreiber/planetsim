@@ -1,14 +1,10 @@
 //! Single-source WGSL/WESL shader constants, structs, and material bindings.
 //!
 //! Keeps shared shader declarations (`struct Globe`, `struct VertexOutput`,
-//! `@group(3)` bindings, air/wave/rim constants, `CELL_WORDS`, and linear
-//! mineral colours derived from `sim::patch::geology::Composition::colour`)
+//! `@group(3)` bindings, air/wave/rim constants and `CELL_WORDS`)
 //! in one Rust module so `globe_vertex.wesl`, `globe.wgsl`, `atmosphere.wgsl`,
 //! and Rust never drift apart.
 
-use std::fmt::Write as _;
-
-use sim_detail::geology::Composition;
 
 /// Player effects the globe shader animates at once (`GlobeUniform::impacts`).
 pub const IMPACT_SLOTS: usize = 8;
@@ -49,24 +45,6 @@ pub(crate) fn rim_consts_wgsl() -> String {
 /// Packed cell record word stride from `prep::CELL_WORDS` for `globe_vertex.wesl`.
 pub(crate) fn cell_words_wgsl() -> String {
     format!("const CELL_WORDS: u32 = {}u;\n", crate::sim_bridge::prep::CELL_WORDS)
-}
-
-/// Linear mineral colours derived from `sim::patch::geology::Composition::colour()`.
-pub(crate) fn mineral_colors_wgsl() -> String {
-    let pure = [
-        ("COL_QUARTZ", Composition { quartz: 1.0, ..Default::default() }),
-        ("COL_FELDSPAR", Composition { feldspar: 1.0, ..Default::default() }),
-        ("COL_CLAY", Composition { clay: 1.0, ..Default::default() }),
-        ("COL_CARBONATE", Composition { carbonate: 1.0, ..Default::default() }),
-        ("COL_MAFIC", Composition { mafic: 1.0, ..Default::default() }),
-        ("COL_EVAPORITE", Composition { evaporite: 1.0, ..Default::default() }),
-    ];
-    let mut out = String::from("// Mineral colours, linear (derived from sim::patch::geology::Composition::colour).\n");
-    for (name, comp) in pure {
-        let [r, g, b] = crate::util::math::srgb8_to_linear_rgb(comp.colour());
-        let _ = writeln!(out, "const {name}: vec3<f32> = vec3<f32>({}, {}, {});", wgsl_f32(r), wgsl_f32(g), wgsl_f32(b));
-    }
-    out
 }
 
 /// Shared `struct Globe` matching `effects::GlobeUniform` field-for-field.
@@ -120,6 +98,8 @@ struct VertexOutput {
     // x: cells' height floored at sea level, y: what the surface adds to the coast
     // surface (m), z: the cells' height code, w: the cells' coast noise amplitude.
     @location(14) coast_fd: vec4<f32>,
+    // x, y: the ground textures' face coordinates (m), z: the drawn height (m).
+    @location(15) tex_m: vec3<f32>,
 };
 "
     .to_string()
@@ -154,11 +134,12 @@ pub(crate) fn globe_bindings_wgsl(include_sky: bool) -> String {
 /// Header injected into `globe.wgsl` (`AIR_*` and `sky_tex`/`sky_samp` come
 /// from `skylut::wgsl_consts()` + `air.wgsl`).
 pub(crate) fn globe_fragment_header() -> String {
+    let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
+        bump_cap,
         wave_consts_wgsl(),
         rim_consts_wgsl(),
-        mineral_colors_wgsl(),
         vertex_output_wgsl(),
         globe_struct_wgsl(),
         globe_bindings_wgsl(false),

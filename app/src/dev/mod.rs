@@ -21,9 +21,12 @@ impl Plugin for DevPlugin {
                 (
                     demo::demo.after(crate::ui::inspect::inspect_controls),
                     bench::run.after(demo::demo),
+                    bench::note_sim_time,
+                    bench::visible_report.after(bench::run),
                 )
                     .in_set(crate::AppSet::Camera),
             )
+            .add_systems(Update, crate::util::watch::check)
             .add_systems(Update, telemetry::write_telemetry.in_set(crate::AppSet::PostUi));
     }
 }

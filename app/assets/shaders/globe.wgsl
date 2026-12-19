@@ -7,10 +7,11 @@
 // - Coastlines are fractal: noise perturbs the height code before the
 //   land/sea test.
 // - Land is bump-mapped by fractal noise shaped by the cell's terrain
-//   recipe (ridge, rockiness, age, erosion); bare ground shows what it is
-//   made of (sand ripples, basalt lobes, salt polygons, karst pits; see
-//   ground_detail); steep slopes show the cell's rock, high ground takes
-//   patchy snow, vegetation is mottled.
+//   recipe (ridge, rockiness, age, erosion); the ground's colour is the
+//   cell's (iron, soil, rock, carbon are in it already); steep slopes show
+//   the cell's rock, high ground takes patchy snow, vegetation is mottled.
+//   (The mineral patterns, dunes and cracks went 2026-12-19: they return as
+//   features with real sizes, docs/ground-textures-plan.md.)
 // - Water carries waves driven by the simulation's wind: they move with
 //   it, grow with its speed and break into whitecaps in gales. Where the
 //   pixel can't show them they roughen the sun glint into a broad patch, as
@@ -366,174 +367,6 @@ fn fbm_recipe_split(
     return vec4<f32>(sum, grad);
 }
 
-// Mineral colours (COL_QUARTZ..COL_EVAPORITE) are derived from
-// `sim::patch::geology::Composition::colour()` and prepended by `shader_defs.rs`.
-
-// The ground's colour detail: a factor on the vertex colour, about 1 on
-// average, so the far view keeps the sim's colour (the albedo the climate
-// uses) and zooming in reveals what it is made of.
-// a: quartz, feldspar, clay, carbonate; b: mafic, evaporite, fe, ox;
-// c: corg, cover, wetness, grain. `wind` is along the surface (m/s).
-// How far a mineral's share swings between rock provinces (1 = up to double).
-const PROVINCE: f32 = 0.8;
-
-fn ground_detail(up: vec3<f32>, footprint: f32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, wind: vec3<f32>) -> vec3<f32> {
-    // Written with scalars, not arrays: a dynamically indexed array lands in
-    // slow scratch memory on most GPUs, and per-layer branches then skip
-    // whatever the pixel doesn't need (most cells have two or three
-    // minerals worth drawing).
-    // Bands (cycles per radius; 6371 km / f): regional 60 (~100 km),
-    // local 600 (~10 km), near 6000 (~1 km), close 30000 (~200 m).
-    let b_reg = band(60.0, footprint);
-    if (b_reg <= 0.0) {
-        return vec3<f32>(1.0);
-    }
-    let seed = vec3<f32>(g.params.w + 5.3);
-    let b_loc = band(600.0, footprint);
-    let b_near = band(6000.0, footprint);
-    let b_close = band(30000.0, footprint);
-    let b_poly = band(60000.0, footprint);
-    let dry = 1.0 - c.z;
-    // Cracks and salt polygons form on flat, dry, fine ground: not on
-    // mountain belts (ridge) or rubble (grain).
-    let flat = (1.0 - d.x) * (1.0 - smoothstep(0.4, 0.8, c.w));
-    let fq = a.x;
-    let ff = a.y;
-    let fc = a.z;
-    let fk = a.w;
-    let fm = b.x;
-    let fe = b.y;
-
-    // Each layer's pattern height, roughly −1 … 1, zero-mean.
-    var hq = 0.0;
-    var hf = 0.0;
-    var hc = 0.0;
-    var hk = 0.0;
-    var hm = 0.0;
-    var he = 0.0;
-    // Quartz: dune grain and ripples across the wind (squashed along it).
-    if (fq > 0.05 && b_loc > 0.0) {
-        // Where it is windy and dry the crests line up across the wind
-        // (wave trains, `crests`); the grain noise bends them. Calm or
-        // damp sand keeps the plain grain.
-        let wl = length(wind);
-        let wd = select(vec3<f32>(1.0, 0.0, 0.0), wind / max(wl, 1e-4), wl > 0.5);
-        let aligned = smoothstep(0.5, 6.0, wl) * dry;
-        let n_loc = tnoise(up * 600.0 * GN_FREQ + seed).x * GN_GAIN;
-        var r_loc = 0.0;
-        if (aligned > 0.01) {
-            r_loc = crests(up, wd, 1.0 / 400.0, 4.0 * n_loc, 0);
-        }
-        hq = b_loc * mix(n_loc, 0.8 * r_loc + 0.3 * n_loc, aligned) * 1.6;
-        if (b_near > 0.0) {
-            let n_near = tnoise(up * 6000.0 * GN_FREQ + seed).x * GN_GAIN;
-            var r_near = 0.0;
-            if (aligned > 0.01) {
-                r_near = crests(up, wd, 1.0 / 4000.0, 4.0 * n_near, 1);
-            }
-            hq += b_near * mix(n_near, 0.8 * r_near + 0.3 * n_near, aligned);
-        }
-    }
-    // Feldspar: a fine speckle (joints are too fine to draw).
-    if (ff > 0.05 && b_near > 0.0) {
-        hf = b_near * tnoise(up * 7000.0 * GN_FREQ + seed).x * GN_GAIN * 0.6;
-    }
-    // Clay: soft swells; giant polygonal cracks up close where it is dry
-    // and flat (cellular noise, ~100 m cells).
-    if (fc > 0.05) {
-        hc = tnoise(up * 200.0 * GN_FREQ + seed).x * GN_GAIN * 1.5;
-        if (b_poly > 0.0 && flat * dry > 0.2) {
-            let w = worley8(up * 60000.0 + seed);
-            let cracks = 1.0 - smoothstep(0.0, 0.06, w.y - w.x);
-            hc -= b_poly * dry * flat * (cracks - 0.08) * 1.2;
-        }
-    }
-    // Carbonate: ridged pale pavement; karst dolines up close (~1 km cells).
-    if (fk > 0.05 && b_loc > 0.0) {
-        let n = tnoise(up * 400.0 * GN_FREQ + seed).x * GN_GAIN;
-        hk = b_loc * (0.6 - 2.0 * abs(n)) * 0.8;
-        if (b_near > 0.0) {
-            let pits = 1.0 - smoothstep(0.0, 0.35, worley8(up * 6000.0 + seed).x);
-            hk -= b_near * (pits - 0.1) * 1.2;
-        }
-    }
-    // Mafic: flow lobes, a domain-warped ridged field.
-    if (fm > 0.05) {
-        let warp = tnoise(up * 90.0 * GN_FREQ + seed).yzw * 0.004;
-        let n1 = tnoise((up + warp) * 150.0 * GN_FREQ + seed).x * GN_GAIN;
-        hm = 0.55 - 2.0 * abs(n1);
-        if (b_loc > 0.0) {
-            let n2 = tnoise((up + warp) * 1200.0 * GN_FREQ + seed).x * GN_GAIN;
-            hm += b_loc * 0.5 * (0.55 - 2.0 * abs(n2));
-        }
-    }
-    // Evaporite: a bright crust with polygon rims up close.
-    if (fe > 0.05 && b_loc > 0.0) {
-        he = b_loc * tnoise(up * 700.0 * GN_FREQ + seed).x * GN_GAIN;
-        if (b_poly > 0.0 && flat > 0.2) {
-            let w = worley8(up * 60000.0 + seed + vec3<f32>(3.7));
-            let rims = 1.0 - smoothstep(0.0, 0.07, w.y - w.x);
-            he += b_poly * flat * (rims - 0.1) * 1.5;
-        }
-    }
-
-    // Height blend: where a layer's pattern stands high it wins, so sand
-    // fills the hollows between basalt lobes and salt crusts the low
-    // ground, with crisp edges instead of a muddy cross-fade.
-    // Rock provinces: over a few hundred km, and again over tens of km,
-    // one of the minerals present comes out on top, so a mixed cell shows as
-    // patches of its rocks and not their average (owner, 2026-12-13).
-    let prov = (tnoise(up * 22.0 * GN_FREQ + seed + vec3<f32>(11.3)).x
-        + 0.6 * b_loc * tnoise(up * 170.0 * GN_FREQ + seed + vec3<f32>(5.9)).x) * GN_GAIN;
-    let turn = 6.2832 * 1.3 * prov;
-    let sq = select(-10.0, fq * (1.0 + PROVINCE * cos(turn)) + 0.25 * hq, fq > 0.05);
-    let sf = select(-10.0, ff * (1.0 + PROVINCE * cos(turn + 1.047)) + 0.25 * hf, ff > 0.05);
-    let sc = select(-10.0, fc * (1.0 + PROVINCE * cos(turn + 2.094)) + 0.25 * hc, fc > 0.05);
-    let sk = select(-10.0, fk * (1.0 + PROVINCE * cos(turn + 3.142)) + 0.25 * hk, fk > 0.05);
-    let sm = select(-10.0, fm * (1.0 + PROVINCE * cos(turn + 4.189)) + 0.25 * hm, fm > 0.05);
-    let se = select(-10.0, fe * (1.0 + PROVINCE * cos(turn + 5.236)) + 0.25 * he, fe > 0.05);
-    let top = max(max(max(sq, sf), max(sc, sk)), max(sm, se));
-    if (top < -5.0) {
-        return vec3<f32>(1.0);
-    }
-    let wq = max(sq - top + 0.2, 0.0);
-    let wf = max(sf - top + 0.2, 0.0);
-    let wc = max(sc - top + 0.2, 0.0);
-    let wk = max(sk - top + 0.2, 0.0);
-    let wm = max(sm - top + 0.2, 0.0);
-    let we = max(se - top + 0.2, 0.0);
-    let wsum = wq + wf + wc + wk + wm + we;
-    let blended = (wq * COL_QUARTZ * (1.0 + 0.12 * hq) + wf * COL_FELDSPAR * (1.0 + 0.15 * hf)
-        + wc * COL_CLAY * (1.0 + 0.12 * hc) + wk * COL_CARBONATE * (1.0 + 0.15 * hk)
-        + wm * COL_MAFIC * (1.0 + 0.35 * hm) + we * COL_EVAPORITE * (1.0 + 0.15 * he)) / max(wsum, 1e-4);
-    let fsum = fq + ff + fc + fk + fm + fe;
-    let mean = max((fq * COL_QUARTZ + ff * COL_FELDSPAR + fc * COL_CLAY + fk * COL_CARBONATE
-        + fm * COL_MAFIC + fe * COL_EVAPORITE) / max(fsum, 1e-4), vec3<f32>(0.01));
-    // Relative to the cell's mean mineral colour, which the vertex colour
-    // already carries (with its iron, carbon and soil): only the detail.
-    // Clamp extremes (a black lobe in a pale cell) to a plausible range.
-    var detail = clamp(blended / mean, vec3<f32>(0.35), vec3<f32>(1.7));
-
-    // Lighter and darker beds, whatever the minerals.
-    detail *= 1.0 + 0.22 * clamp(prov, -1.0, 1.0);
-    // Iron tint in broad bands and patches: ochre to rust, zero-mean.
-    let fe_ox = b.z * b.w;
-    if (fe_ox > 0.02) {
-        let n = tnoise(up * 12.0 * GN_FREQ + seed).x * GN_GAIN * 1.3;
-        detail *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 0.85, 0.62), clamp(fe_ox * 1.8 * n, -0.8, 0.9));
-    }
-    // Organic carbon darkens along the clay's swells.
-    detail *= 1.0 - 0.3 * c.x * hc;
-    // Coarse grain: scree clasts and a gravel lag, up close.
-    if (b_close > 0.0 && c.w > 0.3) {
-        let clasts = tnoise(up * 30000.0 * GN_FREQ + seed).x * GN_GAIN;
-        detail *= 1.0 + b_close * 0.25 * (c.w - 0.3) * clasts;
-    }
-    // Stronger close up, where it carries the view (close_up).
-    detail = clamp(vec3<f32>(1.0) + (detail - vec3<f32>(1.0)) * (1.0 + 0.8 * close_up(footprint)), vec3<f32>(0.3), vec3<f32>(1.8));
-    return mix(vec3<f32>(1.0), detail, b_reg);
-}
-
 // Coastline noise (value noise; see fbm_v): domain-warped (so it curls into bays and headlands
 // rather than wobbling) with a slow amplitude falloff (rough at every
 // scale). Roughly −1 … 1.
@@ -698,6 +531,31 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
 
 // ------------------------------------------------------------ shading
 
+// ---------------------------------------------------------------- ground textures
+// The baked ground textures (`groundtex.rs`, docs/ground-textures-plan.md step 1):
+// three surfaces (rock, loose, snow) in three bands (hand, room, field), each one
+// layer of `gt_tex`: r, g the true slope along the layer's two axes, b the height,
+// a the brightness factor (mean 1). The bands fade only through their mips.
+fn gt_band(layer: i32, size: f32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    let t = gt_sample(layer, uv / size, gx / size, gy / size);
+    return vec4<f32>((t.rg * 255.0 - vec2<f32>(128.0)) / 64.0, (t.b * 255.0 - 128.0) / 127.0, t.a * 255.0 / 128.0);
+}
+// One surface, all three bands: x, y slope (sum), z height (sum, hand and room), w brightness (product).
+fn gt_surface(surface: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    let a = gt_band(surface * 3, GT_HAND_M, uv, gx, gy);
+    let b = gt_band(surface * 3 + 1, GT_ROOM_M, uv, gx, gy);
+    let c = gt_band(surface * 3 + 2, GT_FIELD_M, uv, gx, gy);
+    return vec4<f32>(a.xy + b.xy + c.xy, 0.5 * (a.z + b.z), a.w * b.w * c.w);
+}
+// The mix of the three surfaces `w` (rock, loose, snow; sums to 1) on one plane.
+fn gt_plane(w: vec3<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    var acc = vec4<f32>(0.0);
+    if (w.x > 0.02) { acc += w.x * gt_surface(0, uv, gx, gy); }
+    if (w.y > 0.02) { acc += w.y * gt_surface(1, uv, gx, gy); }
+    if (w.z > 0.02) { acc += w.z * gt_surface(2, uv, gx, gy); }
+    return acc / max(w.x + w.y + w.z, 1e-3);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = in.world_position.xyz;
@@ -714,6 +572,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v = normalize(cam_world - p);
     let footprint = length(fwidth(p));
     let map = g.relief.y;
+    // Ground textures: metres per pixel on the ground, and the texture coordinates' derivatives, taken in
+    // uniform flow. `tw`: how much of the textured path this pixel gets (1 below `GT_USE_BELOW_M`, 0 above
+    // `GT_BLEND_TO_M`; the old path covers the rest).
+    let gt_dx = dpdx(in.tex_m);
+    let gt_dy = dpdy(in.tex_m);
+    var tw = 0.0;
+    if (GROUND_TEX && in.lod_info.w > 0.5 && map < 0.5) {
+        let px_m = max(length(gt_dx), length(gt_dy));
+        tw = 1.0 - smoothstep(GT_USE_BELOW_M, GT_BLEND_TO_M, px_m);
+        tw = select(tw, 1.0, tw > 0.999);
+    }
     // The sun, except on the flat map without day and night: there, light
     // from the north-west at every point, like a shaded relief map.
     let east = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up) + vec3<f32>(1e-5, 0.0, 0.0));
@@ -820,7 +689,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Bench ablation (`BENCH_NO_BUMP`, as above): the bump noise off,
         // to price what phase 2 of docs/deprecated/lod-optimization.md moves to vertices.
         var hd = vec4<f32>(0.0);
-        if (!BENCH_NO_BUMP) {
+        if (!BENCH_NO_BUMP && tw < 1.0) {
             hd = fbm_recipe_split(up, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
         }
         let h0 = in.lod_info.y + hd.x;
@@ -844,23 +713,74 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // from the drawn position: that moves with the relief scale and the
         // mesh's morph, and the patterns swam on cliffs (owner, 2026-12-13).
         var q = up;
-        if (wall > 0.01 && PIXEL_COAST && g.cells.z == 1u) {
+        if (wall > 0.01 && tw < 1.0 && PIXEL_COAST && g.cells.z == 1u) {
             // The cells' code, interpolated from the vertices (smooth over
             // leaves, so it does not move with the mesh or the morph).
             let code_m = max(in.coast_fd.z - 0.5, 0.0) * 2.0 * 6000.0;
             q = up * (1.0 + code_m * g.relief.x);
         }
-        if (wall > 0.01 && !BENCH_NO_BUMP) {
+        if (wall > 0.01 && tw < 1.0 && !BENCH_NO_BUMP) {
             let hw = fbm_recipe_split(q, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
             let gw = hw.yzw - n0 * dot(hw.yzw, n0);
             slope_vec = mix(slope_vec, gw * rough * 0.004, wall);
         }
+        // The fine bump may roughen the ground but not turn it from the sun: its slope is capped smoothly
+        // (`bump_slope_cap`, relief.toml), so a low sun no longer flips whole stripes between lit and shaded.
+        let bump_len2 = dot(slope_vec, slope_vec);
+        slope_vec *= BUMP_SLOPE_CAP * inverseSqrt(BUMP_SLOPE_CAP * BUMP_SLOPE_CAP + bump_len2);
+        // The baked ground textures (`groundtex.rs`): the surface by loose cover, slope and height, on at
+        // most two planes (gravity, and the wall's own for steep ground, so nothing streaks down a face),
+        // their slope tilting the normal in place of the bump above.
+        var tex_b = 1.0;
+        var tex_h = 0.0;
+        if (tw > 0.0) {
+            let geo_t = clamp(geo, 0.0, 1.0);
+            let snow_t = smoothstep(0.62, 0.67, height) * (1.0 - 0.6 * clamp(geo_t * 1.5, 0.0, 1.0));
+            let loose_t = clamp(in.ground_c.y, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, geo_t)) * (1.0 - snow_t);
+            let w3 = vec3<f32>(max(1.0 - snow_t - loose_t, 0.0), loose_t, snow_t);
+            // Tangents along the cube face's own axes: the textures' (u, v).
+            let fuv = sphere_to_cube_uv(up);
+            let ff = cube_face_frame(u32(fuv.x + 0.5));
+            let tu = normalize(ff[1] - up * dot(ff[1], up));
+            let tv = normalize(ff[2] - up * dot(ff[2], up));
+            let nu = dot(n0, tu);
+            let nv = dot(n0, tv);
+            let wall_t = smoothstep(0.35, 0.75, sqrt(nu * nu + nv * nv));
+            var pa = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            if (wall_t < 0.98) {
+                pa = gt_plane(w3, in.tex_m.xy, gt_dx.xy, gt_dy.xy);
+            }
+            var grad_t = tu * pa.x + tv * pa.y;
+            var bright_t = pa.w;
+            var height_t = pa.z;
+            if (wall_t > 0.02) {
+                // The axis the face looks along decides which way the wall plane runs.
+                let along_u = abs(nu) < abs(nv);
+                let wc = select(in.tex_m.y, in.tex_m.x, along_u);
+                let wdx = select(vec2<f32>(gt_dx.y, gt_dx.z), vec2<f32>(gt_dx.x, gt_dx.z), along_u);
+                let wdy = select(vec2<f32>(gt_dy.y, gt_dy.z), vec2<f32>(gt_dy.x, gt_dy.z), along_u);
+                let pb = gt_plane(w3, vec2<f32>(wc, in.tex_m.z), wdx, wdy);
+                let tw_axis = select(tv, tu, along_u);
+                let grad_b = tw_axis * pb.x + up * pb.y;
+                let gb = grad_b - n0 * dot(grad_b, n0);
+                grad_t = mix(grad_t, gb, wall_t);
+                bright_t = mix(bright_t, pb.w, wall_t);
+                height_t = mix(height_t, pb.z, wall_t);
+            }
+            // Under plants the rock and loose bands fade (soft plain ground until vegetation has its own).
+            let bare_f = 1.0 - 0.85 * clamp(in.life.x, 0.0, 1.0);
+            grad_t *= bare_f;
+            bright_t = mix(1.0, bright_t, bare_f);
+            slope_vec = mix(slope_vec, grad_t, tw);
+            tex_b = mix(1.0, bright_t, tw);
+            tex_h = height_t * tw;
+        }
         n = normalize(n0 - slope_vec);
         // Steep by the bump, and close up also by the ground's own slope:
         // rock shows on the faces the low sun picks out. ~30° is bare.
-        let steep = clamp(max(length(slope_vec) * 2.5, geo * 1.5 * close_up(footprint)), 0.0, 1.0);
+        let steep = clamp(geo * 1.5, 0.0, 1.0);
         // Hollows of the relief catch less sky.
-        cavity = clamp(0.85 + 0.35 * h0, 0.6, 1.0);
+        cavity = clamp(0.85 + 0.35 * (h0 + tex_h), 0.6, 1.0);
         // Relief finer than the pixel widens the highlight (Toksvig).
         extra_a2 = 0.15 * clamp(rough, 0.0, 2.0) * (1.0 - band(6000.0, footprint));
 
@@ -878,41 +798,30 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             } else if (hc0 <= 0.5) {
                 base = vec3<f32>(0.24, 0.22, 0.14);
             }
-            // What the ground is made of, where it is bare (plants own
-            // the colour where they cover it).
-            let wind_s = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
             // Plants grow in patches: denser and sparser than the cell's
             // cover over tens of km (soil shows through the thin places).
             let cover = clamp(in.life.x, 0.0, 1.0);
             let forest = clamp(in.life.y, 0.0, 1.0);
             var thick = cover;
-            if (cover > 0.01 && !BENCH_NO_LOOKS) {
+            if (cover > 0.01 && !BENCH_NO_LOOKS && tw < 1.0) {
                 let seed = vec3<f32>(g.params.w + 21.7);
                 let patches = (tnoise(up * 60.0 * GN_FREQ + seed).x
                     + 0.7 * band(500.0, footprint) * tnoise(up * 500.0 * GN_FREQ + seed).x) * GN_GAIN;
                 thick = clamp(cover * (1.0 + 1.6 * patches * band(60.0, footprint)), 0.0, 1.0);
             }
             let bare = 1.0 - 0.85 * thick;
-            var ground = vec3<f32>(1.0);
-            if (!BENCH_NO_GROUND) {
-                ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
-            }
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
             var looks = vec3<f32>(0.0);
-            if (!BENCH_NO_LOOKS) {
+            if (!BENCH_NO_LOOKS && tw < 1.0) {
                 looks = fbm_looks(up, footprint);
             }
-            // Steep faces: the colour patterns too (`wall` above).
+            // Steep faces: the vegetation looks too (`wall` above).
             if (wall > 0.01) {
-                if (!BENCH_NO_GROUND) {
-                    ground = mix(ground, ground_detail(q, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s), wall);
-                }
-                if (!BENCH_NO_LOOKS) {
+                if (!BENCH_NO_LOOKS && tw < 1.0) {
                     looks = mix(looks, fbm_looks(q, footprint), wall);
                 }
             }
-            base *= mix(vec3<f32>(1.0), ground, bare * g.params.z);
             // What grows there, by wetness and wood: straw on dry ground,
             // fresh green on wet, deep blue-green forest. Thin places turn
             // toward soil.
@@ -938,10 +847,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let mafic = in.ground_b.x;
             let crag = mix(in.color.rgb * 0.55, vec3<f32>(0.04, 0.04, 0.045), mafic * 0.7) + vec3<f32>(0.03);
             base = mix(base, crag, smoothstep(0.25, 0.75, steep) * 0.8);
-            // Patchy snow on high ground, more on gentle slopes.
-            let snow_line = 0.62 + 0.08 * looks.x;
-            let snow = smoothstep(snow_line, snow_line + 0.05, height + 0.04 * h0) * (1.0 - 0.6 * steep);
+            // Snow by climate, height and the drawn relief's own slope (not the bump noise, which striped
+            // every mountainside with snow and rock): it lies where the cell is cold (below about -2 C
+            // fully from -8 C) or high (the old line), and slides off faces steeper than ~25 degrees (all
+            // gone by ~42). The noise only roughens the edge slightly.
+            let edge = 0.03 * looks.x + 0.02 * h0;
+            let cold = 1.0 - smoothstep(-8.0, -2.0, in.climate.w * 80.0 - 40.0 + edge * 40.0);
+            let high = smoothstep(0.62, 0.67, height + edge);
+            let snow = max(cold, high) * (1.0 - smoothstep(0.42, 0.68, geo + edge));
             base = mix(base, vec3<f32>(0.85, 0.87, 0.9), snow);
+            base *= tex_b;
 
             // Roughness by what the ground is made of (§3 table): sand
             // 0.9, feldspar 0.75, clay 0.85, limestone 0.65, basalt 0.7,
@@ -1256,8 +1171,6 @@ struct Waves {
     crest: f32,
 }
 
-const DUNE_TRAINS: i32 = 16;
-
 // The baked wave tile (noisetex.rs `wave_image`): one octave of trains
 // along +u, repeating in u and v, looping in w. x crest height, yz slope.
 // (`wave_tex`, `wave_samp`, `WAVE_TILE_WAVES`, and `WAVE_LOOP_CYCLES` are
@@ -1350,33 +1263,4 @@ fn wind_waves(up: vec3<f32>, dir: vec3<f32>, speed: f32, footprint: f32, time: f
     out.resolved = clamp(out.resolved / max(total, 1e-6), 0.0, 1.0);
     out.crest = out.crest / max(crest_w, 1e-6);
     return out;
-}
-
-// Still crests across `dir` (dune ripples): the same fixed-direction train
-// bank as `wind_waves`, with no time term. A train counts whichever way it
-// points along the wind (|cos θ|). `warp` (radians) bends the crests;
-// `bank` picks a different rotation of the bank. About −1 … 1.
-fn crests(up: vec3<f32>, dir: vec3<f32>, wavelength: f32, warp: f32, bank: i32) -> f32 {
-    let kw = 6.2832 / wavelength;
-    var m = OCTAVE_ROT;
-    if (bank == 1) {
-        m = transpose(OCTAVE_ROT);
-    }
-    var h = 0.0;
-    var wsq = 0.0;
-    for (var j = 0; j < DUNE_TRAINS; j = j + 1) {
-        let z = 1.0 - (2.0 * f32(j) + 1.0) / f32(DUNE_TRAINS);
-        let r = sqrt(1.0 - z * z);
-        let a = 2.39996 * f32(j);
-        let d = m * vec3<f32>(r * cos(a), z, r * sin(a));
-        let t = d - up * dot(d, up);
-        let len = length(t);
-        let c = dot(t, dir) / max(len, 1e-4);
-        let w = pow(abs(c), 8.0) * smoothstep(0.55, 0.85, len);
-        if (w > 0.02) {
-            h += w * sin(kw * dot(up, d) + 6.2832 * hash(vec3<i32>(j, bank, 91)) + warp);
-            wsq += w * w;
-        }
-    }
-    return h * inverseSqrt(max(wsq, 1e-6));
 }
