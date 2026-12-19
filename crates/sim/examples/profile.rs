@@ -70,6 +70,7 @@ fn main() {
     w.climate_grid.climate.timings = Default::default();
     w.plates.tick_seconds = Default::default();
     w.plates.gathered_nodes = 0;
+    sim::prof::enable(true);
     let t0 = Instant::now();
     let mut each = Vec::with_capacity(steps);
     for _ in 0..steps {
@@ -96,11 +97,24 @@ fn main() {
     );
     println!("  refine: wait {:.2}  plan {:.2}", ms(t.refine_wait), ms(t.refine_plan));
     println!(
-        "  step ms: min {:.1}  p50 {:.1}  p90 {:.1}  max {:.1}",
+        "  step ms: min {:.1}  p50 {:.1}  p90 {:.1}  p99 {:.1}  max {:.1}",
         each[0],
         each[each.len() / 2],
         each[each.len() * 9 / 10],
+        each[((each.len() * 99).div_ceil(100)).clamp(1, each.len()) - 1],
         each[each.len() - 1]
+    );
+    let sp = t.surface_parts;
+    println!(
+        "  surface parts: prep {:.2}  stream_power {:.2}  deposit {:.2}  dust {:.2}  diffuse {:.2}  threshold {:.2}  regolith {:.2}  impacts {:.2}",
+        ms(sp.prep),
+        ms(sp.stream_power),
+        ms(sp.deposit),
+        ms(sp.dust),
+        ms(sp.diffuse),
+        ms(sp.threshold),
+        ms(sp.regolith),
+        ms(sp.impacts)
     );
     let ts = w.plates.tick_seconds;
     let tk = |k: usize| ts[k] * 1000.0 / steps as f64;
@@ -147,4 +161,11 @@ fn main() {
         ms(cp.cryosphere),
         w.cryosphere.substeps
     );
+    sim::prof::enable(false);
+    for (name, d) in sim::prof::totals() {
+        println!("  span {name}: {:.2}", ms(d));
+    }
+    for (name, n) in sim::prof::counts() {
+        println!("  count {name}: {:.0} per step", n as f64 / steps as f64);
+    }
 }

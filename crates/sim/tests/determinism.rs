@@ -88,3 +88,24 @@ fn save_and_load_with_pending_refinement_plan_replays_identically() {
     assert_eq!(w.space.keys(), loaded.space.keys(), "trees diverged after save/load");
     assert_eq!(digest(&w), digest(&loaded), "world state diverged after save/load");
 }
+
+/// A copy saved and loaded at any tick, with a refinement pass pending (and its touching
+/// lists being built beside the tick), steps to the same state as the world that never saved.
+#[test]
+fn save_and_load_at_every_tick_equals_never_saving() {
+    let mut w = World::new_uniform(LEVEL, 7, Params::default());
+    w.set_refine_budget(None);
+    let mut refined = false;
+    for tick in 0..10 {
+        w.step(DT);
+        let bytes = w.snapshot_bytes().expect("snapshot");
+        let mut loaded = World::from_snapshot_bytes(&bytes).expect("load");
+        let before = w.space.len();
+        w.step(DT);
+        loaded.step(DT);
+        refined |= w.space.len() != before;
+        assert_eq!(w.space.keys(), loaded.space.keys(), "trees diverged, saved at tick {tick}");
+        assert_eq!(digest(&w), digest(&loaded), "state diverged, saved at tick {tick}");
+    }
+    assert!(refined, "no refinement happened, the test did not exercise a pending pass");
+}

@@ -68,6 +68,10 @@ disagree on order, this list wins.
 5. **Tick profile and savings**, before G2. After G1 the median tick is
    141.9 ms against a limit of 145 ms after W, and G2's cold phase solves
    the ice twice per tick (12.4 ms each, limit 20 ms for ice).
+   Done on `tick-savings` (worklog 2026-12-19): results-neutral, 134 → 114 ms
+   median (mean of 3 runs; the median run is 115.7). Small-drift options
+   (life or ice cadence 2, `ice_iterations` 4) measured and not taken; open
+   decisions in the worklog.
 6. **G2** (glacial erosion and record), then **W** (wetlands).
 7. **Planet age and a brightening Sun**, before any tuning (owner,
    2026-12-18): the Sun is a fixed 1361 W/m² today, so a young world gets

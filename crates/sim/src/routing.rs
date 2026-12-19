@@ -56,6 +56,9 @@ struct RouteScratch {
     touch_keys: Vec<sim_space::Key>,
     touch_start: Vec<u32>,
     touch: Vec<(u32, f64)>,
+    /// The previous pass's buffers, written over by the next one.
+    start_spare: Vec<u32>,
+    touch_spare: Vec<(u32, f64)>,
 }
 
 impl RouteScratch {
@@ -91,42 +94,91 @@ impl RouteScratch {
 
     /// Incrementally remap `touch` across a refinement pass so `touch_for`
     /// stays O(changed) instead of rebuilding all leaves' D8 stencils.
-    fn remap_touch(&mut self, remap: &sim_space::Remap, space: &Space, old_to_new: &[u32]) {
+    fn remap_touch(&mut self, remap: &sim_space::Remap, space: &Space, old_to_new: &[u32], touch_new: &[(u32, Vec<(u32, f64)>)]) {
         if self.touch_keys.as_slice() != remap.old_keys.as_slice() {
             return;
         }
         use sim_space::Origin;
         let n = space.len();
-        let pos = space.samples();
-        let mut new_start = Vec::with_capacity(n + 1);
-        let mut new_touch = Vec::with_capacity(self.touch.len() + 256);
-        new_start.push(0u32);
-        for (i, &o) in remap.origin.iter().enumerate() {
-            let reused = match o {
+        // Each leaf's list: the old one carried over when every leaf in it
+        // still exists, else the pass's (or found again). The leaves that
+        // need a list first (in parallel; they are few), then the lists laid
+        // end to end in buffers kept from the last pass.
+        let old_touch = &self.touch;
+        let old_start = &self.touch_start;
+        let old_list = |i: usize| -> Option<&[(u32, f64)]> {
+            match remap.origin[i] {
                 Origin::Same { old } => {
                     let ou = old as usize;
-                    let slice = &self.touch[self.touch_start[ou] as usize..self.touch_start[ou + 1] as usize];
-                    if slice.iter().all(|&(j, _)| old_to_new[j as usize] != u32::MAX) {
-                        for &(j, d) in slice {
-                            new_touch.push((old_to_new[j as usize], d));
-                        }
-                        true
+                    Some(&old_touch[old_start[ou] as usize..old_start[ou + 1] as usize])
+                }
+                Origin::Child { .. } | Origin::Merged { .. } => None,
+            }
+        };
+        // Length of each leaf's list; `MISSING` where it needs a new one.
+        const MISSING: u32 = u32::MAX;
+        let mut start = std::mem::take(&mut self.start_spare);
+        start.clear();
+        start.resize(n + 1, 0);
+        start[..n].par_iter_mut().enumerate().for_each(|(i, len)| {
+            *len = match old_list(i) {
+                Some(l) if l.iter().all(|&(j, _)| old_to_new[j as usize] != u32::MAX) => l.len() as u32,
+                _ => MISSING,
+            };
+        });
+        let missing: Vec<u32> = (0..n as u32).into_par_iter().filter(|&i| start[i as usize] == MISSING).collect();
+        let lists: Vec<Vec<(u32, f64)>> = missing
+            .par_iter()
+            .map(|&i| match touch_new.binary_search_by_key(&i, |t| t.0) {
+                Ok(at) => touch_new[at].1.clone(),
+                Err(_) => touching_list(space, i as usize),
+            })
+            .collect();
+        for (&i, l) in missing.iter().zip(&lists) {
+            start[i as usize] = l.len() as u32;
+        }
+        // Lengths to offsets.
+        let mut total = 0u32;
+        for len in start[..n].iter_mut() {
+            let l = *len;
+            *len = total;
+            total += l;
+        }
+        start[n] = total;
+        let mut new_touch = std::mem::take(&mut self.touch_spare);
+        new_touch.clear();
+        new_touch.resize(total as usize, (0u32, 0.0f64));
+        {
+            const BLOCK: usize = 1024;
+            let mut rest: &mut [(u32, f64)] = &mut new_touch;
+            let mut blocks = Vec::with_capacity(n / BLOCK + 1);
+            for b in (0..n).step_by(BLOCK) {
+                let e = (b + BLOCK).min(n);
+                let (mine, tail) = std::mem::take(&mut rest).split_at_mut((start[e] - start[b]) as usize);
+                rest = tail;
+                blocks.push((b, e, mine));
+            }
+            let (start, missing, lists) = (&start, &missing, &lists);
+            blocks.into_par_iter().for_each(|(b, e, mine)| {
+                let base = start[b] as usize;
+                // This block's share of the leaves that need a new list.
+                let mut m = missing.partition_point(|&i| (i as usize) < b);
+                for i in b..e {
+                    let at = start[i] as usize - base;
+                    let out = &mut mine[at..start[i + 1] as usize - base];
+                    if m < missing.len() && missing[m] as usize == i {
+                        out.copy_from_slice(&lists[m]);
+                        m += 1;
                     } else {
-                        false
+                        for (o, &(j, d)) in out.iter_mut().zip(old_list(i).expect("a carried list")) {
+                            *o = (old_to_new[j as usize], d);
+                        }
                     }
                 }
-                Origin::Child { .. } | Origin::Merged { .. } => false,
-            };
-            if !reused {
-                for j in space.touching(i) {
-                    let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
-                    new_touch.push((j, 2.0 * (d * 0.5).min(1.0).asin_d()));
-                }
-            }
-            new_start.push(new_touch.len() as u32);
+            });
         }
-        self.touch_start = new_start;
-        self.touch = new_touch;
+        self.start_spare = std::mem::replace(&mut self.touch_start, start);
+        self.touch_spare = std::mem::replace(&mut self.touch, new_touch);
         self.touch_keys.clear();
         self.touch_keys.extend_from_slice(space.keys());
     }
@@ -159,16 +211,21 @@ impl Flow {
 
     /// Incrementally remap `self` across a refinement pass so the current tick's
     /// erosion has valid drainage before the end-of-tick `route()` runs.
-    pub fn remap(&mut self, remap: &sim_space::Remap, space: &Space, elev: &[f64]) {
+    pub fn remap(&mut self, remap: &sim_space::Remap, space: &Space, elev: &[f64], touch_new: &[(u32, Vec<(u32, f64)>)]) {
         use sim_space::Origin;
         let n = remap.origin.len();
+        let sp = crate::prof::span("flow.remap/old_to_new");
         let mut old_to_new = vec![u32::MAX; remap.old_keys.len()];
         for (i, &o) in remap.origin.iter().enumerate() {
             if let Origin::Same { old } = o {
                 old_to_new[old as usize] = i as u32;
             }
         }
-        self.scratch.remap_touch(remap, space, &old_to_new);
+        drop(sp);
+        let sp = crate::prof::span("flow.remap/touch");
+        self.scratch.remap_touch(remap, space, &old_to_new, touch_new);
+        drop(sp);
+        let sp = crate::prof::span("flow.remap/fill");
         let mut receiver = vec![0u32; n];
         let mut receiver_dist_m = vec![1.0; n];
         let mut discharge = vec![0.0; n];
@@ -211,8 +268,11 @@ impl Flow {
                     *fl = elev[i];
                 }
             });
+        drop(sp);
+        let sp = crate::prof::span("flow.remap/sort");
         let mut stack: Vec<u32> = (0..n as u32).collect();
         stack.par_sort_unstable_by(|&a, &b| filled[a as usize].total_cmp(&filled[b as usize]).then(a.cmp(&b)));
+        drop(sp);
         self.receiver = receiver;
         self.receiver_dist_m = receiver_dist_m;
         self.discharge = discharge;
@@ -221,6 +281,32 @@ impl Flow {
         self.filled = filled;
         self.stack = stack;
     }
+}
+
+/// Leaf `i`'s touching neighbours with the great-circle distance to each.
+fn touching_list(space: &Space, i: usize) -> Vec<(u32, f64)> {
+    let pos = space.samples();
+    space
+        .touching(i)
+        .into_iter()
+        .map(|j| {
+            let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
+            (j, 2.0 * (d * 0.5).min(1.0).asin_d())
+        })
+        .collect()
+}
+
+/// The touching lists of the leaves a refinement pass makes (children and
+/// merges), by leaf: built beside the tick that precedes the pass, so
+/// `Flow::remap` finds them ready.
+pub(crate) fn new_leaf_touch(space: &Space, origin: &[sim_space::Origin]) -> Vec<(u32, Vec<(u32, f64)>)> {
+    use sim_space::Origin;
+    origin
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| !matches!(o, Origin::Same { .. }))
+        .map(|(i, _)| (i as u32, touching_list(space, i)))
+        .collect()
 }
 
 /// Lake water-balance inputs for `route`.
