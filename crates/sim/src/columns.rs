@@ -411,10 +411,41 @@ impl World {
     /// Exposed bedrock at leaf `leaf`, reading the underlying particle column
     /// at `subgrid_depth_m(leaf)` with rest-frame narrow bodies (§4.1; L1 #36, #38, #40).
     pub fn exposed_rock(&self, leaf: usize) -> ExposedRock {
-        let time_myr = self.time_yr / 1e6;
         let depth_m = self.subgrid_depth_m(leaf);
         let node = self.crust_grid.transfer_ref().map_or(leaf, |tr| tr.node_of(leaf));
-        let Some(k) = self.dominant_particle_of_node(node) else {
+        self.exposed_rock_in(leaf, depth_m, self.dominant_particle_of_node(node))
+    }
+
+    /// The rock exposed at every leaf, for callers that want the material of
+    /// all of them (the same answers as [`World::exposed_rock`] per leaf; what
+    /// is shared by the leaves of a crust node, its mean elevation and its
+    /// dominant particle, is found once per node instead of once per leaf).
+    pub(crate) fn exposed_materials(&self) -> Vec<MaterialId> {
+        use rayon::prelude::*;
+        let n = self.space.len();
+        let elev = self.elevation();
+        let tr = self.crust_grid.transfer_ref();
+        let nodes = tr.map_or(n, |t| t.nodes());
+        let dominant: Vec<Option<usize>> = (0..nodes).into_par_iter().map(|node| self.dominant_particle_of_node(node)).collect();
+        let mean: Vec<f64> = match tr {
+            Some(t) if !t.is_identity() => (0..nodes).into_par_iter().map(|node| t.restrict_node(node, elev)).collect(),
+            _ => Vec::new(),
+        };
+        (0..n)
+            .into_par_iter()
+            .map(|leaf| {
+                let node = tr.map_or(leaf, |t| t.node_of(leaf));
+                let depth_m = if mean.is_empty() { 0.0 } else { (mean[node] - elev[leaf]).max(0.0) };
+                self.exposed_rock_in(leaf, depth_m, dominant[node]).material
+            })
+            .collect()
+    }
+
+    /// [`World::exposed_rock`] with the leaf's sub-grid depth and its node's
+    /// dominant particle already known.
+    fn exposed_rock_in(&self, leaf: usize, depth_m: f64, dominant: Option<usize>) -> ExposedRock {
+        let time_myr = self.time_yr / 1e6;
+        let Some(k) = dominant else {
             let m = core_materials();
             let continental = self.crust.continental.get(leaf).copied().unwrap_or(true);
             let age = self.crust.age_myr.get(leaf).copied().unwrap_or(0.0);
@@ -512,11 +543,10 @@ impl World {
     /// `albedo_land = 0.36`, dark basalt ~0.21, bright limestone/evaporite ~0.50).
     pub fn leaf_rock_planetary_albedo(&self) -> Vec<f64> {
         use rayon::prelude::*;
-        let n = self.space.len();
-        (0..n)
+        self.exposed_materials()
             .into_par_iter()
-            .map(|i| {
-                let a_surf = self.exposed_rock(i).material.albedo();
+            .map(|m| {
+                let a_surf = m.albedo();
                 (0.16 + 0.60 * a_surf).clamp(0.05, 0.85)
             })
             .collect()
@@ -714,5 +744,28 @@ impl World {
     /// Composition of the exposed bedrock at leaf `leaf`, from the particle column.
     pub fn exposed_bedrock_comp(&self, leaf: usize) -> Composition {
         Composition::of_rock(self.exposed_rock(leaf).material)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::world::{Params, World};
+
+    /// The all-leaves batch answers what the per-leaf call does, on a tree
+    /// with leaves finer than the crust grid's nodes.
+    #[test]
+    fn exposed_materials_match_exposed_rock_per_leaf() {
+        let space = crate::grid::refined_around(5, 3, [0.3, -0.5, 0.6], 0.8, 2);
+        let p = Params::default();
+        let fields = World::noise_fields(&space, 3, &p);
+        let mut w = World::assemble(space, fields, 3, p);
+        for _ in 0..3 {
+            w.tick();
+        }
+        let batch = w.exposed_materials();
+        assert_eq!(batch.len(), w.space.len());
+        for (i, &m) in batch.iter().enumerate() {
+            assert_eq!(m, w.exposed_rock(i).material, "leaf {i}");
+        }
     }
 }

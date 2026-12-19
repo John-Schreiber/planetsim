@@ -1013,13 +1013,14 @@ impl World {
                 let w_rock = p.rock_erodibility_weight;
                 let covered: Option<Vec<f64>> = (k_reg != 1.0 || w_rock > 0.0).then(|| {
                     let d = p.regolith_depth_m.max(1e-9);
+                    let rock = if w_rock > 0.0 { self.exposed_materials() } else { Vec::new() };
                     let (erod, reg) = (self.fields.values(H.erodibility), self.fields.values(H.regolith));
                     (0..erod.len())
                         .into_par_iter()
                         .map(|i| {
                             let cover = 1.0 - (-reg[i] / d).exp_d();
                             let k_rock = if w_rock > 0.0 {
-                                self.exposed_rock(i).material.props().k.powf_d(w_rock)
+                                rock[i].props().k.powf_d(w_rock)
                             } else {
                                 1.0
                             };
