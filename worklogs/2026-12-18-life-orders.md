@@ -166,24 +166,24 @@ passed in the final run. I did not check it on a clean baseline.
   set it to 0 to switch both off.
 - **`slots_scale` 0.7**: 1.0 left seeds at the 240 limit from 200 Myr; 0.4
   kept seed 2 at 142 but cut ways of life below the baseline early. 0.7
-  meets ways of life and still hits the limit late on two seeds. A better
-  fix is a way-of-life-aware cap or less innovation churn; not found.
+  met ways of life and still hit the limit late on two seeds. Those runs
+  were before family-rank gains went in place; since then neither 0.7 nor
+  1.0 reaches the limit (follow-up round below).
 - **Slots per region, variety = 1**: `varied_by` is not read and energy
   reaching a tier is not used; slots are `slots_base * slots_scale` per
   (realm, tier) per region. Side tiers (decomposers, parasites) are always
-  open. Realm of a kind in a region: the most specific one that admits it.
+  open. Realm of a kind in a region: air if it can fly, else the most
+  specific one that admits it.
 - **Realm fields**: `water_depth`, `elevation_above_sea`,
   `hydrothermal_flux` (the region's vent value, not the file's units),
   `temperature`; five realms stay closed (tests/realms.rs).
 - **Innovation pace**: chance scales with species^0.3 (`innovation_species_exp`)
   so fewer kinds do not stall the world; early game is still slower than
-  before. Milestones "a hundred lineages" and "a thousand lineages" count
-  kinds and should be redefined on species.
+  before. Milestones "a hundred" and "a thousand" now count
+  species alive.
 - **Credits** pay `ln(1 + ways)` (about the same at 200 ways). `alive` is
   kept in the rules table.
-- **Not done**: app LIFE panel, tree, field guide and event wording for
-  orders (O4 UI); `Lineage` not renamed to `Order`; docs/data-schemas.md not
-  updated for `rules.World.ways`.
+- **Not done**: `Lineage` not renamed to `Order`.
 - One commit holds O0 to O4 sim code; the worklog and credits are separate.
 
 

@@ -120,10 +120,18 @@ L1-8 come after, in an order still to be set. Beside it:
 port `ui-rules`' seven commits by reapplying them, not by finishing its
 half-done merge.
 
-**Life by orders** (owner, 2026-12-18, "less granular and samey"; in
-progress beside the list on branch `life-orders`): simulate orders instead
-of near-identical species, with realms and tiers. Pulled forward from
-layer 4: [plan](life-orders-plan.md).
+**Life by orders** (owner, 2026-12-18, "less granular and samey"): **first
+part done, merged 2026-12-19** ([plan](life-orders-plan.md),
+[worklog](../worklogs/2026-12-18-life-orders.md)). The simulation now keeps
+orders, with species as numbers below them, drawn by name on demand. At
+500 Myr on seeds 1–3: near-copies 2–9 % (were 61–68 %), 60–87 distinct
+orders (were 32–37), 106–137 kinds alive (were at the limit of 240). Left:
+- No grazers: the trait that makes a consumer is `predation`, so every
+  consumer counts as a predator and the pyramid skips a level.
+- Own way of life is 74–82 % of kinds; the target is 90 %.
+- `deep_sea` is hidden by `sunlit_sea`; shore, fresh water, ice, brine and
+  subsurface stay closed until the regions carry their fields.
+- Rename `Lineage` to `Order` in the code, as its own commit.
 
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
@@ -222,6 +230,23 @@ fit (owner, 2026-12-11). The rest wait for the review.
       step literal `1e5` in tests and examples instead of
       `numerics.step_yr`. (The WGSL cube face table is generated since
       e237cae.)
+- **Decisions taken while the owner slept, 2026-12-18/19** (each is in
+  force; how to reverse it is in the worklog):
+  1. *Pace of life:* the early game is slower. Forests come at 80–120 Myr
+     (were 11–21) and fliers at 36–44 (were 10–23). Tool users come at
+     359 Myr on seed 3 and not at all by 500 Myr on seeds 1 and 2 (were
+     116–405). Is that too late? The knob is
+     `life.innovation_species_exp`
+     ([life-orders](../worklogs/2026-12-18-life-orders.md)).
+  2. *What makes a new order:* only big innovations and changes of habitat
+     or energy; small ones change the order in place, and orders that
+     became copies merge (`life.merge_dt`). Credits pay for ways of life.
+     Saves from before this don't load (format 43).
+  3. *Ground triangles of 12 px* instead of 8 (`tile_px` in
+     `app/assets/graphics.toml`), steep-face blend narrowed
+     ([ground-view-speed](../worklogs/2026-12-18-ground-view-speed.md)).
+  4. *Panels start rolled up* except the main ones (`rolled_at_start` in
+     `app/assets/layout.toml`).
 - Decisions from 0.1 still awaiting review are listed in the
   [previous roadmap](deprecated/roadmap-2026-12-06.md#open-questions-and-decisions-for-the-owner).
 
