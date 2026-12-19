@@ -79,18 +79,46 @@ pub(crate) fn choose(list: &[Mon], screen: Screen) -> usize {
 pub(crate) fn window_rect(mon: &Mon, want: (u32, u32), frame: (u32, u32)) -> ((u32, u32), (i32, i32)) {
     let (fw, fh) = fit_size(want, mon.size);
     let (ow, oh) = (fw + frame.0, fh + frame.1);
-    let x = mon.pos.0 + (mon.size.0 as i32 - ow as i32) / 2;
-    let y = mon.pos.1 + (mon.size.1 as i32 - oh as i32) / 2;
-    ((fw, fh), (x, y))
+    ((fw, fh), centre(mon, (ow, oh)))
+}
+
+/// The top-left corner that centres an outer window of `outer` size on `mon`.
+fn centre(mon: &Mon, outer: (u32, u32)) -> (i32, i32) {
+    (mon.pos.0 + (mon.size.0 as i32 - outer.0 as i32) / 2, mon.pos.1 + (mon.size.1 as i32 - outer.1 as i32) / 2)
+}
+
+/// The frame around the client area (outer minus client size), physical px.
+fn frame_of(win_entity: Entity) -> (u32, u32) {
+    bevy::winit::WINIT_WINDOWS.with_borrow(|ww| {
+        ww.get_window(win_entity).map_or((0, 0), |win| {
+            let (o, c) = (win.outer_size(), win.inner_size());
+            (o.width.saturating_sub(c.width), o.height.saturating_sub(c.height))
+        })
+    })
 }
 
 pub(crate) fn place_window(
+    // Winit's window table is thread-local: run on the main thread.
+    _main: bevy::ecs::system::NonSendMarker,
     mut done: Local<bool>,
+    mut again: Local<Option<(u32, Mon, (u32, u32))>>,
     cfg: Res<AppConfig>,
     monitors: Query<(Entity, &Monitor, Has<PrimaryMonitor>)>,
     mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
 ) {
     if *done {
+        // Winit reports the frame (title bar, borders) only a few frames
+        // after the window exists: centre again with the real one.
+        if let Some((n, mon, size)) = again.take() {
+            if n > 0 {
+                *again = Some((n - 1, mon, size));
+            } else if let Ok((e, mut window)) = windows.single_mut() {
+                let frame = frame_of(e);
+                let (x, y) = centre(&mon, (size.0 + frame.0, size.1 + frame.1));
+                window.position = WindowPosition::At(IVec2::new(x, y));
+                info!("window: re-centred with frame {}x{} at ({x}, {y})", frame.0, frame.1);
+            }
+        }
         return;
     }
     // The owner's own start (no run name, demo or bench, no size) is left to
@@ -123,15 +151,11 @@ pub(crate) fn place_window(
         ((w as f64 * monitor.scale_factor) as u32, (h as f64 * monitor.scale_factor) as u32)
     });
     // The frame around the client area, from the live window.
-    let frame = bevy::winit::WINIT_WINDOWS.with_borrow(|ww| {
-        ww.get_window(win_entity).map_or((0, 0), |win| {
-            let (o, c) = (win.outer_size(), win.inner_size());
-            (o.width.saturating_sub(c.width), o.height.saturating_sub(c.height))
-        })
-    });
+    let frame = frame_of(win_entity);
     let ((fw, fh), (x, y)) = window_rect(&mon, want, frame);
     window.resolution.set_physical_resolution(fw, fh);
     window.position = WindowPosition::At(IVec2::new(x, y));
+    *again = Some((10, mon, (fw, fh)));
     info!("window: {fw}x{fh} (wanted {}x{}) frame {}x{} at ({x}, {y}) on {:?} {}x{}", want.0, want.1, frame.0, frame.1, monitor.name, mon.size.0, mon.size.1);
 }
 
