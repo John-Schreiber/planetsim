@@ -86,6 +86,43 @@ const GROUND_DEMO: &[(f32, &str)] = &[
     (8.5, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=topo`: the contour overlay (T) over the highest land (or
+/// `PLANETSIM_DEMO_SITE=coast`) from the whole globe down to eye level, on
+/// Temperature, on the flat map, and on the night side.
+const TOPO_DEMO: &[(f32, &str)] = &[
+    (5.0, "rugged"),
+    (5.1, "uninspect"),
+    (5.2, "bare"),
+    (5.25, "zoom"),
+    (5.3, "topo"),
+    (5.4, "alt=3.0"),
+    (10.0, "shot"),
+    (10.1, "alt=0.235"),
+    (15.0, "shot"),
+    (15.1, "alt=0.055"),
+    (20.0, "shot"),
+    (20.1, "alt=0.006"),
+    (25.0, "shot"),
+    (25.1, "alt=0.0003"),
+    (30.0, "shot"),
+    (30.1, "alt=0.00031"),
+    (33.0, "shot"),
+    (33.1, "eye"),
+    (36.0, "shot"),
+    (36.1, "alt=0.055"),
+    (37.0, "layer3"),
+    (41.0, "shot"),
+    (41.1, "layer1"),
+    (41.2, "lit"),
+    (41.3, "real"),
+    (41.4, "sunaz=0,-30"),
+    (45.0, "shot"),
+    (45.1, "alt=0.006"),
+    (49.0, "shot"),
+    (49.1, "mapkey"),
+    (52.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.
 const FOCUS_DEMO: &[(f32, &str)] = &[
     (5.0, "rugged"),
@@ -462,6 +499,7 @@ pub(crate) fn demo(
         Some("ui") => UI_DEMO,
         Some("spaceview") => SPACEVIEW_DEMO,
         Some("ground") => GROUND_DEMO,
+        Some("topo") => TOPO_DEMO,
         _ => DEMO,
     };
     while let Some(&(at, what)) = script.get(*step) {
@@ -726,6 +764,10 @@ pub(crate) fn demo(
                 }
             }),
             "spaceview" => crate::input::keys::press(crate::input::keys::Action::SpaceView, false),
+            "topo" => crate::input::keys::press(crate::input::keys::Action::Topo, false),
+            "layer3" => crate::input::keys::press(crate::input::keys::Action::LayerTemperature, false),
+            "layer1" => crate::input::keys::press(crate::input::keys::Action::LayerTerrain, false),
+            "mapkey" => crate::input::keys::press(crate::input::keys::Action::Map, false),
             "fans" => commands.queue(|w: &mut World| w.resource_mut::<crate::ui::ForecastFans>().0 = true),
             "species" => {
                 let _ = link.tx.send(Command::Page(sim_lore::encyclopedia::Topic::Species));

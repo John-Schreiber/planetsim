@@ -21,6 +21,7 @@ pub(crate) mod skylut;
 pub(crate) mod aurora;
 pub(crate) mod spaceview;
 pub(crate) mod tiles;
+pub(crate) mod topo;
 pub(crate) mod topology;
 
 use bevy::prelude::*;
@@ -39,6 +40,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<flow::FlowField>()
             .init_resource::<skylut::SkyTableState>()
             .init_resource::<aurora::AuroraDebug>()
+            .init_resource::<topo::Topo>()
             .insert_resource(antialiasing::AntialiasingSetting::from_config())
             .add_plugins((
                 MaterialPlugin::<effects::AtmosphereMaterial>::default(),
@@ -86,6 +88,7 @@ impl Plugin for RenderPlugin {
                     )
                         .chain()
                         .after(crate::input::interact::update_shader),
+                    (topo::toggle, topo::update).chain().before(effects::update_globe_material),
                     rivers::draw_rivers,
                     moon::update_moon,
                     flow::update_flow,

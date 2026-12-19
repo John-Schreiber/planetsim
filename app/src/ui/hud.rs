@@ -31,6 +31,9 @@ const TRACK_X: f32 = 66.0;
 const BAR_PX: f32 = 140.0;
 /// Room for the scale bar's longest label ("10000 km at centre"), pixels.
 const SCALE_LABEL_PX: f32 = 136.0;
+/// Room for the contour readout's longest text ("0.8 m, heavy 4 m"), pixels:
+/// fixed, so the panel keeps its size while the spacing changes.
+const CONTOUR_TEXT_PX: f32 = 140.0;
 /// Length of a legend's colour scales, pixels: a whole number of pixels
 /// per slice (`sim::render` uses 48), or rounding leaves seams.
 const SCALE_PX: f32 = 384.0;
@@ -50,6 +53,12 @@ pub(crate) struct AltLabel;
 /// The relief exaggeration's readout, under the altitude.
 #[derive(Component)]
 pub(crate) struct ReliefLabel;
+/// The contour overlay's line spacing, under the relief readout: a row that
+/// shows only while the overlay is on, and its text.
+#[derive(Component)]
+pub(crate) struct ContourRow;
+#[derive(Component)]
+pub(crate) struct ContourLabel;
 /// The ladder's ticks, rebuilt when the planet's size changes.
 #[derive(Component)]
 pub(crate) struct AltMarks;
@@ -124,6 +133,12 @@ pub(crate) fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui::UiFonts>) 
                 row.spawn((Text::new("RELIEF"), fonts.bold(11.0), TextColor(dim())));
                 row.spawn((ReliefLabel, Text::new(""), fonts.regular(12.0), TextColor(bright())));
             });
+            p.spawn((ContourRow, Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::Baseline, display: Display::None, ..default() })).with_children(|row| {
+                row.spawn((Text::new("CONTOURS"), fonts.bold(11.0), TextColor(dim())));
+                row.spawn(Node { width: Val::Px(CONTOUR_TEXT_PX), flex_shrink: 0.0, ..default() }).with_children(|slot| {
+                    slot.spawn((ContourLabel, Text::new(""), TextLayout::no_wrap(), fonts.regular(12.0), TextColor(bright())));
+                });
+            });
             p.spawn(Node { width: Val::Px(LADDER_W), height: Val::Px(LADDER_PX), ..default() }).with_children(|ladder| {
                 // The line, then the marks (filled in by `update_altimeter`),
                 // then the markers on top.
@@ -197,8 +212,24 @@ pub(crate) fn update_altimeter(
     mut label: Query<&mut Text, With<AltLabel>>,
     mut relief: Query<&mut Text, (With<ReliefLabel>, Without<AltLabel>)>,
     exaggeration: Res<crate::Exaggeration>,
+    topo: Res<crate::render::topo::Topo>,
+    mut contour_row: Query<&mut Node, (With<ContourRow>, Without<AltNow>, Without<AltTarget>)>,
+    mut contour: Query<&mut Text, (With<ContourLabel>, Without<AltLabel>, Without<ReliefLabel>)>,
 ) {
     use crate::input::camera::{MAX_ALTITUDE, MIN_ALTITUDE};
+    // The contour spacing in use, from the same numbers the shader draws by.
+    if let Ok(mut n) = contour_row.single_mut() {
+        let d = if topo.on { Display::Flex } else { Display::None };
+        if n.display != d {
+            n.display = d;
+        }
+    }
+    if let Ok(mut t) = contour.single_mut() {
+        let s = if topo.on { topo.spacing.text() } else { String::new() };
+        if t.0 != s {
+            t.0 = s;
+        }
+    }
     let radius_km = globe.radius_m / 1000.0;
     if let Ok(mut n) = now.single_mut() {
         let top = Val::Px(ladder_y(orbit.altitude as f32) - 1.0);

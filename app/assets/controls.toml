@@ -268,6 +268,11 @@ keys = ["KeyF"]
 label = "wind, then ocean currents"
 help = "wind/currents"
 [[key]]
+action = "topo"
+keys = ["KeyT"]
+label = "contour lines over the layer"
+help = "contours"
+[[key]]
 action = "animals"
 keys = ["KeyL"]
 label = "animals"

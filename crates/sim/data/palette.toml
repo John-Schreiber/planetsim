@@ -96,6 +96,15 @@ subduction = "#e63228"
 collision = "#e63cdc"
 island_arc = "#fa8c28"
 
+# Contour lines drawn over any layer (the topographic overlay, `topo.toml`):
+# the ink is picked from the colour under it, smoothly, between a dark ink for
+# light ground and a light one for dark ground (and the night side).
+[contour]
+land_dark = "#5c3a1a"   # brown ink on light land
+land_light = "#e8cfa4"  # pale sepia ink on dark land and at night
+sea_dark = "#1d4a86"    # blue ink on light sea
+sea_light = "#a6cdf0"   # pale blue ink on dark sea and at night
+
 [[coast]]
 id = "beach"
 colour = "#ebd796"

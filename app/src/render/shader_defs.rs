@@ -49,6 +49,7 @@ pub(crate) fn cell_words_wgsl() -> String {
 
 /// Shared `struct Globe` matching `effects::GlobeUniform` field-for-field.
 pub(crate) fn globe_struct_wgsl() -> String {
+    let rungs = crate::render::topo::RUNG_SLOTS;
     format!(
         "\
 const IMPACT_SLOTS: i32 = {IMPACT_SLOTS};
@@ -71,6 +72,8 @@ struct Globe {{
     air: vec4<f32>,
     air_color: vec4<f32>,
     origin: vec4<f32>,
+    topo: vec4<f32>,
+    rungs: array<vec4<f32>, {rungs}>,
 }};
 "
     )

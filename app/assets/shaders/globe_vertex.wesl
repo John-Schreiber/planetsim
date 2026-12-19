@@ -585,6 +585,10 @@ fn vertex(v: Vertex) -> VertexOutput {
         // z: the drawn height above the reference sphere, metres (the live relief scale included).
         out.tex_m = vec3<f32>(tile_tex_uv, k * land * tile_m_frac.w);
     }
+    @if(!GLOBE_TILES) {
+        // The drawn height, as on the tiles, for the contour overlay (`topo.wgsl`).
+        out.tex_m = vec3<f32>(0.0, 0.0, g.topo.y * land);
+    }
     out.position = position_world_to_clip(out.world_position.xyz);
     // Tilt the radial normal by the height gradient at this relief scale.
     let along = grad - up * dot(grad, up);
