@@ -73,6 +73,27 @@ disagree on order, this list wins.
      Thin beds and joints are sized as drawn on screen; thick formations
      stretch with the relief. Review this when the relief scale is tuned
      again as the terrain improves.
+   - **Shadows filled by the air** (owner): more ambient light on the
+     ground, scaled by air density and haze. Near-vacuum gives hard lunar
+     shadows, Earth soft blue ones, thick haze a dim, almost shadowless
+     Venus. Goes after the snow fix and first textures (same shader).
+     The skylight table (`render/skylut.rs`) already has single and
+     multiple scattering, but its inputs flatten the extremes
+     (`effects.rs`, `update_atmosphere`): the air column goes as the root
+     of pressure and stops at 16 bar, so 0.01 bar looks like 0.1 and
+     90 bar like 16.
+     1. Feed the ground's light the true column; keep the exaggerated
+        one for the glow seen from orbit. Check the table stays stable
+        and bright enough at 90 bar.
+     2. Skylight strength as a knob (`SKY_FILL` is a constant 1), with
+        Earth set by eye to fill more than today.
+     3. Scale the fixed ambient floor (0.1 to 0.3 with day and night off)
+        by the air, down to starlight without any.
+     4. Haze from the sim's chemistry (sulphuric clouds, organic haze)
+        beside dust. If the sim has no such stock, derive one or wait.
+     5. Exposure that adapts slowly, or thick air is only dark.
+     Check with pictures of one slope at 0, 0.01, 1, 10 and 90 bar, at
+     noon and low sun.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
