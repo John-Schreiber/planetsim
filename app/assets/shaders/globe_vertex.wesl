@@ -39,6 +39,9 @@ struct TileGpu {
     tile_m_int: vec4<i32>,
     // xyz: sub-metre fractional tile centre, w: planet radius_m.
     tile_m_frac: vec4<f32>,
+    // xyz: anchor centre, w: its 1 / |Q0|; xy: its (s0, t0), zw: tile - anchor centre in face uv.
+    anchor_p0: vec4<f32>,
+    anchor_st: vec4<f32>,
 };
 
 @if(GLOBE_TILES)
@@ -395,7 +398,10 @@ fn vertex(v: Vertex) -> VertexOutput {
         tile_p0 = p0;
         tile_m_int = tile.tile_m_int.xyz;
         tile_m_frac = tile.tile_m_frac;
-        up = normalize(p0 + tile_delta_up);
+        // The height inputs are sampled at a direction every tile under one
+        // anchor computes alike for a shared vertex (`tile_sample_up`), so
+        // neighbouring tiles' heights meet at their edges.
+        up = tile_sample_up(face, tile.anchor_p0, tile.anchor_st, duv0, vec2<f32>(dx, dy) * (morph * step));
         // Continuous vertex angular spacing (radians): smoothly doubles from
         // fine tile spacing to parent spacing across morph ∈ [0, 1], matching
         // across all 12 cube seams and 2:1 LOD transitions.
@@ -456,8 +462,9 @@ fn vertex(v: Vertex) -> VertexOutput {
     var lod_info = vec4<f32>(0.0);
     // For the fragment shader's per-pixel coast (coast.wgsl): the cells'
     // height floored at sea level, and what the surface adds to the coast
-    // surface (sub-cell detail, the patch), m.
-    var coast_fd = vec2<f32>(0.0);
+    // surface (sub-cell detail, the patch), m, then the cells' code and coast
+    // noise amplitude (the fragment's local coast band).
+    var coast_fd = vec4<f32>(0.0);
     @if(GLOBE_TILES) {
         // Unified coastal shaping (`shore.rs`): evaluate `coast_fbm_s` down to
         // 2 * v_spacing only near coastlines (skipped inland and deep ocean).
@@ -538,7 +545,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         }
         land = coast_draw(f_h, s);
         shown_code = coast_code(f_h, s);
-        coast_fd = vec2<f32>(floored, f_h - coast_base(floored, s));
+        coast_fd = vec4<f32>(floored, f_h - coast_base(floored, s), acc.code, acc.amp);
     }
 
     let k = g.relief.x;

@@ -52,21 +52,14 @@ pub(crate) enum Ablate {
     NoLooks,
     /// The aerial perspective (haze march) off.
     NoHaze,
-    ExpTight,
-    ExpSame,
-    ExpEarly,
-    ExpWallSkip,
-    ExpAll,
-    ExpNoCoastNoise,
-    ExpAll2,
-    ExpWallBump,
+    /// The pixel coast's noise off (the cell lookup stays).
+    NoCoastNoise,
 }
 
 impl Ablate {
-    pub(crate) const ALL: [Ablate; 15] = [
+    pub(crate) const ALL: [Ablate; 8] = [
         Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoGround, Ablate::NoLooks, Ablate::NoHaze,
-        Ablate::ExpTight, Ablate::ExpSame, Ablate::ExpEarly, Ablate::ExpWallSkip, Ablate::ExpAll,
-        Ablate::ExpNoCoastNoise, Ablate::ExpAll2, Ablate::ExpWallBump,
+        Ablate::NoCoastNoise,
     ];
 
     /// The switches as WGSL constants, prepended to globe.wgsl
@@ -81,18 +74,7 @@ impl Ablate {
             self == Ablate::NoGround,
             self == Ablate::NoLooks,
             self == Ablate::NoHaze
-        ) + &format!(
-            "const EXP_TIGHT: bool = {};\nconst EXP_SAME: bool = {};\nconst EXP_EARLY: bool = {};\nconst EXP_WALLSKIP: bool = {};\n",
-            matches!(self, Ablate::ExpTight | Ablate::ExpAll | Ablate::ExpAll2),
-            matches!(self, Ablate::ExpSame | Ablate::ExpAll),
-            matches!(self, Ablate::ExpEarly | Ablate::ExpAll | Ablate::ExpAll2),
-            matches!(self, Ablate::ExpWallSkip | Ablate::ExpAll)
-        ) + &format!(
-            "const EXP_NO_COAST_NOISE: bool = {};\nconst EXP_BAKED_WARP: bool = {};\nconst EXP_WALL_BUMP: bool = {};\n",
-            self == Ablate::ExpNoCoastNoise,
-            self == Ablate::ExpAll2,
-            self == Ablate::ExpWallBump
-        )
+        ) + &format!("const BENCH_NO_COAST_NOISE: bool = {};\n", self == Ablate::NoCoastNoise)
     }
 
     pub(super) fn index(self) -> u8 {
