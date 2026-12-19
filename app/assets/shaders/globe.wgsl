@@ -205,12 +205,6 @@ fn fbm3(p: vec3<f32>, base: f32, footprint: f32, y_from: i32, z_from: i32, z_rid
     return sum;
 }
 
-// The ground's colour noises: x the snow line (~90), y mottle (~180). (z is
-// unused: tree crowns come from the baked life tile, `life_tile`.)
-fn fbm_looks(p: vec3<f32>, footprint: f32) -> vec3<f32> {
-    return fbm3(p, 88.7, footprint, 1, 99, 0.0);
-}
-
 // The baked life tiles (noisetex.rs `life_image`): r plankton bloom swirls,
 // g tree crowns, each about 0.5 on average, with a full mip chain. Their
 // bindings come from `shader_defs.rs` and layout constants from `noisetex.rs`.
@@ -798,30 +792,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             } else if (hc0 <= 0.5) {
                 base = vec3<f32>(0.24, 0.22, 0.14);
             }
-            // Plants grow in patches: denser and sparser than the cell's
-            // cover over tens of km (soil shows through the thin places).
+            // The cell's own plant cover and wood, as the simulation gives them: no noise lifts or thins them,
+            // so the colour is the same at every distance and whether or not the ground textures are in use
+            // (owner, 2026-12-19: the mottled look from high up was an artefact).
             let cover = clamp(in.life.x, 0.0, 1.0);
             let forest = clamp(in.life.y, 0.0, 1.0);
-            var thick = cover;
-            if (cover > 0.01 && !BENCH_NO_LOOKS && tw < 1.0) {
-                let seed = vec3<f32>(g.params.w + 21.7);
-                let patches = (tnoise(up * 60.0 * GN_FREQ + seed).x
-                    + 0.7 * band(500.0, footprint) * tnoise(up * 500.0 * GN_FREQ + seed).x) * GN_GAIN;
-                thick = clamp(cover * (1.0 + 1.6 * patches * band(60.0, footprint)), 0.0, 1.0);
-            }
+            let thick = cover;
             let bare = 1.0 - 0.85 * thick;
-            // Mottled vegetation and soil. Forest canopy is a finer, deeper
-            // texture: crowns and the shade between them.
-            var looks = vec3<f32>(0.0);
-            if (!BENCH_NO_LOOKS && tw < 1.0) {
-                looks = fbm_looks(up, footprint);
-            }
-            // Steep faces: the vegetation looks too (`wall` above).
-            if (wall > 0.01) {
-                if (!BENCH_NO_LOOKS && tw < 1.0) {
-                    looks = mix(looks, fbm_looks(q, footprint), wall);
-                }
-            }
             // What grows there, by wetness and wood: straw on dry ground,
             // fresh green on wet, deep blue-green forest. Thin places turn
             // toward soil.
@@ -830,8 +807,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let plant = mix(herbs, vec3<f32>(0.52, 0.74, 0.55), forest);
             base *= mix(vec3<f32>(1.0), plant, thick * g.params.z);
             base *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 1.0, 0.75), max(cover - thick, 0.0) * g.params.z);
-            let mottle = looks.y;
-            base *= 1.0 + g.params.z * (0.35 - 0.2 * bare) * (1.0 + 0.5 * close_up(footprint)) * mottle;
             let canopy = in.life.y * in.life.x;
             // Groves and the gaps between them, and finer, single crowns
             // (two scales of the baked crown tile, the fine one turned so
@@ -851,7 +826,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // every mountainside with snow and rock): it lies where the cell is cold (below about -2 C
             // fully from -8 C) or high (the old line), and slides off faces steeper than ~25 degrees (all
             // gone by ~42). The noise only roughens the edge slightly.
-            let edge = 0.03 * looks.x + 0.02 * h0;
+            let edge = 0.02 * h0;
             let cold = 1.0 - smoothstep(-8.0, -2.0, in.climate.w * 80.0 - 40.0 + edge * 40.0);
             let high = smoothstep(0.62, 0.67, height + edge);
             let snow = max(cold, high) * (1.0 - smoothstep(0.42, 0.68, geo + edge));

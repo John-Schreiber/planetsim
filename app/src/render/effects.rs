@@ -775,7 +775,7 @@ pub struct GlobeMaterial {
     #[sampler(4)]
     pub noise: Handle<Image>,
     /// Four independent noises (`noisetex.rs`), read by globe.wgsl's
-    /// `fbm_looks` (mottle and snow line in one octave loop).
+    /// `fbm3` (the sea's depth warp and bloom swirls).
     #[texture(10, dimension = "3d")]
     pub noise4: Handle<Image>,
     /// The baked wind waves (`noisetex.rs`), read by globe.wgsl's `wind_waves`.
