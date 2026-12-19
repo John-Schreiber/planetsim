@@ -54,7 +54,7 @@ impl FloatingOrigin {
     /// Where a planet-centred point (planet radii, Bevy axes) is drawn:
     /// shifted by the floating origin. Every gizmo on the planet goes
     /// through this, or it floats off into the sky as the camera moves.
-    pub(crate) fn to_drawn(&self, planet: Vec3) -> Vec3 {
+    pub(crate) fn to_drawn(self, planet: Vec3) -> Vec3 {
         (planet.as_dvec3() - self.origin).as_vec3()
     }
 }

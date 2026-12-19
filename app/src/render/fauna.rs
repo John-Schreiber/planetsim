@@ -316,6 +316,10 @@ pub(crate) fn update_fauna(
         let fade = (s.age / 0.6).min(1.0) * ((s.life - s.age) / 0.8).clamp(0.0, 1.0);
         let up = to_bevy(s.pos);
         let ground = up * r;
+        let fade = fade * crate::util::math::horizon_fade(orbit.altitude as f32, lift, ground.distance(eye));
+        if fade <= 0.0 {
+            continue;
+        }
         let h = 0.5 * (GLYPH_ANGLE * ground.distance(eye)).clamp(GLYPH_MIN, GLYPH_MAX) * s.size;
         // The heading as seen on screen (straight up the screen if it
         // points at the camera), and the sprite's axes from it.

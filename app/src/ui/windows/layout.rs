@@ -15,6 +15,14 @@ pub(crate) struct Layout {
     pub(crate) life_tab: crate::ui::LifeTab,
     pub(crate) status_line: bool,
     pub(crate) forecast_fans: bool,
+    pub(crate) rolled_at_start: Vec<String>,
+}
+
+impl Layout {
+    /// Whether the window `key` starts rolled up to its title.
+    pub(crate) fn starts_rolled(&self, key: &str) -> bool {
+        self.rolled_at_start.iter().any(|k| k == key)
+    }
 }
 
 pub(crate) fn layout() -> &'static Layout {
@@ -165,7 +173,7 @@ pub(super) fn window_actions(keys: Res<ButtonInput<KeyCode>>, mut wins: Query<&m
             w.remembered = None;
             w.size = None;
             w.remembered_size = None;
-            w.shade = false;
+            w.shade = layout().starts_rolled(w.key);
             w.pinned = false;
             w.shut = false;
         }
@@ -543,6 +551,17 @@ pub(super) fn arrange(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every window rolled at start exists: its key is spelled as in the
+    /// code that makes it.
+    #[test]
+    fn windows_rolled_at_start_exist() {
+        let sources = [include_str!("../hud.rs"), include_str!("../panel.rs"), include_str!("../../input/interact.rs")];
+        for k in &layout().rolled_at_start {
+            let made = [format!("Win::new(\"{k}\""), format!("window(\"{k}\"")];
+            assert!(sources.iter().any(|s| made.iter().any(|m| s.contains(m))), "layout.toml: rolled_at_start names no window {k:?}");
+        }
+    }
 
     #[test]
     fn free_spot_avoids_and_stays_near() {

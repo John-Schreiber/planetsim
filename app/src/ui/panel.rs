@@ -148,13 +148,16 @@ pub struct LifeTabBody(LifeTab);
 /// Show the chosen LIFE tab, and mark its button.
 pub fn life_tabs(
     shown: Res<LifeTab>,
-    mut bodies: Query<(&LifeTabBody, &mut Node)>,
+    mut bodies: Query<(&LifeTabBody, &ChildOf, &mut Node)>,
+    wins: Query<&crate::ui::windows::Win>,
     buttons: Query<(Entity, &LifeTabButton, &bevy::picking::hover::Hovered, &Children)>,
     mut borders: Query<&mut BorderColor, With<LifeTabButton>>,
     mut colours: Query<&mut TextColor>,
 ) {
-    for (b, mut n) in &mut bodies {
-        let want = if b.0 == *shown { Display::Flex } else { Display::None };
+    for (b, parent, mut n) in &mut bodies {
+        // Rolled up, the window shows only its title.
+        let rolled = wins.get(parent.parent()).is_ok_and(|w| w.is_rolled());
+        let want = if b.0 == *shown && !rolled { Display::Flex } else { Display::None };
         if n.display != want {
             n.display = want;
         }
@@ -455,9 +458,11 @@ fn planet_table(f: &Frame, altitude_km: f32, relief: f32) -> [Vec<(&'static str,
 }
 
 /// Show FORECAST's chosen view: the sparklines or the fans.
-pub fn forecast_view(fans: Res<ForecastFans>, mut views: Query<(&ForecastView, &mut Node)>) {
-    for (v, mut n) in &mut views {
-        let want = if v.0 == fans.0 { Display::Flex } else { Display::None };
+pub fn forecast_view(fans: Res<ForecastFans>, mut views: Query<(&ForecastView, &ChildOf, &mut Node)>, wins: Query<&crate::ui::windows::Win>) {
+    for (v, parent, mut n) in &mut views {
+        // Rolled up, the window shows only its title.
+        let rolled = wins.get(parent.parent()).is_ok_and(|w| w.is_rolled());
+        let want = if v.0 == fans.0 && !rolled { Display::Flex } else { Display::None };
         if n.display != want {
             n.display = want;
         }

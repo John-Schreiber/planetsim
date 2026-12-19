@@ -39,8 +39,11 @@ The order to take work in. The steps' detail and checkpoints are in the
 disagree on order, this list wins.
 
 1. **Housekeeping:** `0.2` becomes `master`; this list. Done 2026-12-18.
-2. **`ground-clip-fix`:** run the checks its worklog lacks, make a play
-   build, owner judges the 3× relief default (was 15×), then merge.
+2. **`ground-clip-fix`:** done and merged 2026-12-18. The owner accepted the
+   3× relief default (was 15×) and asked for the follow-ups in its
+   [worklog](../worklogs/2026-12-17-ground-clip-fix.md): the view tilts to
+   the zenith, rivers and animals stay out of the sky, the scale panel
+   keeps its size, and panels start rolled up.
 3. **Make the ground view fast** (widened from "close-view shader cuts",
    owner, 2026-12-18). At 4K a frame takes about 21 ms at 38 km, 53 ms at
    100 m and 70 ms at eye height
@@ -69,6 +72,14 @@ disagree on order, this list wins.
    (tuning) and **V** (verification).
 8. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing), with boulders
    and glacial erratics: their rock comes from G2's till source record.
+   **The ground must give a sense of scale** (owner, 2026-12-18, after
+   flying the 3× relief build: decent, but boring, and the octave noise
+   gives no sense of scale). Noise summed over octaves looks alike at
+   every size. So the look has to come from things with a real size that
+   change with distance: pebbles and boulders, sand ripples, cracks,
+   talus, rock layers, channels, dunes, valleys. Noise only varies those.
+   Check: from screenshots alone, taken at 1.7 m, 100 m, 10 km and
+   200 km, a viewer can tell which is which.
 9. **Retire the focus patch** (L1-9), once L1-4 has taken over its rivers,
    rock and colour. Anything that still needs it (its plants) is dropped
    or waits for the next step.
@@ -80,11 +91,40 @@ disagree on order, this list wins.
     boulder placement and pulls forward the parts of L1-6 it needs
     ([life roles](life-roles-spec.md)); animals stay with L1-6.
 
+11. **Modular design, library use and interfaces** (owner, 2026-12-18),
+    once the steps above have settled what the parts need from each other:
+    - **Modules:** one clear job per crate and module. Start with the
+      largest: `crates/sim` (about 40,000 lines) and `app` (about
+      26,000), and the later crate splits the
+      [replan](replan-human-scale.md) leaves to the end of a layer.
+    - **Libraries:** list what we wrote ourselves that a maintained
+      library does as well. Swap only where it keeps results the same on
+      every machine (the sim's own maths is there for that), costs no
+      speed, and has a suitable licence. Look for unused dependencies too.
+    - **Interfaces:** small, documented public surfaces between crates,
+      with everything else private, and dependencies that run one way. The
+      viewer should read the sim through a few defined types.
+    - **How:** review first, as a short ranked list for the owner, then
+      one small change at a time. Behaviour stays the same: world hashes
+      and tests before and after, and frame, tick and build times no worse.
+
 Steps 8 and 10 are there to make the close views richer with "plants" and
 erratics, without rushing (owner, 2026-12-18). F and the rest of L1-5 to
 L1-8 come after, in an order still to be set. Beside it:
 port `ui-rules`' seven commits by reapplying them, not by finishing its
 half-done merge.
+
+**Unsafe code check** (owner, 2026-12-18; small, any time no other branch
+is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
+and it should stay in libraries. Only `crates/audio` enforces that today.
+- Set `unsafe_code = "forbid"` once under `[workspace.lints.rust]`, with
+  `[lints] workspace = true` in every crate, and drop audio's own line.
+- If a library's macro needs an exception (`forbid` allows none), use
+  `deny` for that crate and say why next to it.
+- Add a test that fails when a workspace crate doesn't inherit the lints,
+  so a new crate can't slip past.
+- If we ever need `unsafe`, look for a library first, and otherwise ask
+  the owner.
 
 ## Work order (from 2026-12-11)
 
@@ -155,7 +195,7 @@ fit (owner, 2026-12-11). The rest wait for the review.
   9. *App until layer 1:* the flat map and the globe↔map blend draw
      `refine.rs` over a render-only icosphere (33), lookup texels keep
      three leaves (32), the map keeps the vertex coast.
-  10. *Look:* relief one fixed scale, 15× (71); steep faces read texture
+  10. *Look:* relief one fixed scale, 3× (71; was 15× until 2026-12-18); steep faces read texture
       at the displaced point (63); overhead contrast 1.5 (64); coasts per
       pixel on the tiles (65; at 4K it costs 1.6 ms at the globe and
       6.6–7.3 ms at 38 km and lower: 0c worklog, C5 bench); ground
