@@ -27,7 +27,8 @@
 #                 height, between `width_scale_min` and `width_scale_max`).
 #   thin_alpha, heavy_alpha  ink opacity of a thin and of a heavy line
 #                 (before `strength`).
-#   coast_px, coast_alpha  the coastline, the zero line, drawn crisp.
+#   coast_px, coast_alpha  the coastline, the zero line: the edge of the land as
+#                 drawn, coast_px wide.
 #   strength      the ink's overall opacity, 0 … 1.
 #   crowd_lo_px, crowd_hi_px  where lines would be closer than this on the
 #                 screen, pixels (steep ground, the horizon), they thin to a
@@ -56,5 +57,5 @@ strength = 0.85
 crowd_lo_px = 3.0
 crowd_hi_px = 9.0
 crowd_mean_cap = 0.2
-ink_dark_lum = 0.03
-ink_light_lum = 0.16
+ink_dark_lum = 0.015
+ink_light_lum = 0.045
