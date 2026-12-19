@@ -137,6 +137,10 @@ pub(crate) struct ReliefConfig {
     pub(crate) overhead_slope_contrast: f32,
     /// The most the fragment bump tilts a normal (rise over run, smooth cap); `globe.wgsl`.
     pub(crate) bump_slope_cap: f32,
+    /// Drawn bedrock colour: mix with land cells within this many km (0: off).
+    pub(crate) bedrock_blend_km: f64,
+    /// Drawn bedrock colour: width of the ramp at each rock threshold (0: hard).
+    pub(crate) bedrock_softness: f64,
 }
 
 /// The relief settings, read once.
@@ -147,7 +151,9 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
         let cfg: ReliefConfig = sim_core::data::load_core_table(&file).unwrap_or_else(|e| panic!("relief.toml: {e}"));
         let range = cfg.min >= 1.0 && cfg.min <= cfg.default && cfg.default <= cfg.max;
         assert!(
-            cfg.format == 2 && cfg.step > 1.0 && range && cfg.overhead_slope_contrast >= 0.0 && cfg.bump_slope_cap > 0.0,
+            cfg.format == 2 && cfg.step > 1.0 && range && cfg.overhead_slope_contrast >= 0.0 && cfg.bump_slope_cap > 0.0
+                && cfg.bedrock_blend_km >= 0.0
+                && cfg.bedrock_softness >= 0.0,
             "relief.toml: format 2, step > 1, 1 <= min <= default <= max"
         );
         cfg

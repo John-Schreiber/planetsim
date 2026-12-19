@@ -158,8 +158,17 @@ pub fn weathering_factor(temp_c: f64, rain_m_yr: f64) -> f64 {
 
 /// The ground at cell `c`.
 pub fn cell_ground(world: &World, c: usize) -> CellGround {
+    cell_ground_in(world, c, None)
+}
+
+/// [`cell_ground`] with the bedrock's composition given (the drawn blend of
+/// [`ground_cells_blended`]); grain and diffusivity stay those of the cell's own rock.
+fn cell_ground_in(world: &World, c: usize, rock_override: Option<Composition>) -> CellGround {
     let setting = crate::patch::landscape::setting_at(world, c);
-    let (rock, rock_grain, kappa) = bedrock(world, c, setting);
+    let (mut rock, rock_grain, kappa) = bedrock(world, c, setting);
+    if let Some(r) = rock_override {
+        rock = r;
+    }
     let cl = &world.climate;
     let temp = cl.temperature_c[c];
     let rain = cl.precip_m_yr[c];
@@ -278,12 +287,95 @@ pub fn cell_ground(world: &World, c: usize) -> CellGround {
 /// Every land cell's ground, in parallel; sea cells get the default (all
 /// zero) until something draws the sea bed.
 pub fn ground_cells(world: &World) -> Vec<CellGround> {
+    ground_cells_blended(world, &BedrockBlend::OFF)
+}
+
+/// How the drawn bedrock colour is softened (the look only: the sim, soil
+/// fertility, climate and [`describe`] keep the single rock of each cell).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BedrockBlend {
+    /// Mix each land cell's bedrock with its land neighbours within this
+    /// many km (weight falling smoothly to 0 at the radius). 0: no mixing.
+    /// In km, not rings, so fine and coarse parts of the adaptive grid match.
+    pub radius_km: f64,
+    /// Width of the ramp at each rock threshold (granite pluton, quartzite
+    /// ridge), in field units (the fields run 0–1). 0: hard edge.
+    pub softness: f64,
+}
+
+impl BedrockBlend {
+    /// The single rock of each cell, as the sim has it.
+    pub const OFF: BedrockBlend = BedrockBlend { radius_km: 0.0, softness: 0.0 };
+}
+
+/// [`ground_cells`] with the bedrock colour softened (see [`BedrockBlend`]):
+/// each cell's rock becomes shares across the thresholds, then the shares of
+/// the land cells around it are mixed by distance. Regolith, plants, snow,
+/// lakes and the coast keep their own edges, and land never mixes with sea.
+/// Deterministic (the mix order is the neighbour order).
+pub fn ground_cells_blended(world: &World, blend: &BedrockBlend) -> Vec<CellGround> {
     use rayon::prelude::*;
     let sea = world.params.sea_level_m;
-    (0..world.space.len())
+    let n = world.space.len();
+    let land: Vec<bool> = world.elevation().iter().map(|&h| h > sea).collect();
+    if blend.radius_km <= 0.0 && blend.softness <= 0.0 {
+        return (0..n).into_par_iter().map(|c| if land[c] { cell_ground(world, c) } else { CellGround::default() }).collect();
+    }
+    // Each land cell's own rock, as a soft mix of compositions.
+    let own: Vec<Composition> = (0..n)
         .into_par_iter()
-        .map(|c| if world.elevation()[c] > sea { cell_ground(world, c) } else { CellGround::default() })
+        .map(|c| {
+            if !land[c] {
+                return Composition::default();
+            }
+            if world.plates.particles.is_empty() {
+                return bedrock(world, c, crate::patch::landscape::setting_at(world, c)).0;
+            }
+            let shares = world.exposed_rock_shares(c, blend.softness);
+            Composition::mix(&shares.iter().map(|&(r, w)| (Composition::of_rock(r), w)).collect::<Vec<_>>())
+        })
+        .collect();
+    let radius_rad = blend.radius_km * 1000.0 / world.params.radius_m;
+    (0..n)
+        .into_par_iter()
+        .map(|c| {
+            if !land[c] {
+                return CellGround::default();
+            }
+            let rock = if radius_rad > 0.0 { mix_near(world, &land, &own, c, radius_rad) } else { own[c] };
+            cell_ground_in(world, c, Some(rock))
+        })
         .collect()
+}
+
+/// The weighted mean of the compositions of land cells within `radius_rad`
+/// of `c` (reached through land neighbours), weight `(1 - (d/R)²)²`, `c`
+/// itself weight 1.
+fn mix_near(world: &World, land: &[bool], own: &[Composition], c: usize, radius_rad: f64) -> Composition {
+    let here = world.space.sample_pos(c);
+    let mut seen: Vec<u32> = vec![c as u32];
+    let mut parts: Vec<(Composition, f64)> = vec![(own[c], 1.0)];
+    let mut i = 0;
+    while i < seen.len() {
+        let at = seen[i] as usize;
+        i += 1;
+        for nb in world.space.neighbours(at) {
+            let j = nb.leaf as usize;
+            if !land[j] || seen.contains(&nb.leaf) {
+                continue;
+            }
+            let p = world.space.sample_pos(j);
+            let d = crate::geom::dot(here, p).clamp(-1.0, 1.0).acos_d();
+            if d >= radius_rad {
+                continue;
+            }
+            let t = d / radius_rad;
+            let w = (1.0 - t * t) * (1.0 - t * t);
+            seen.push(nb.leaf);
+            parts.push((own[j], w));
+        }
+    }
+    Composition::mix(&parts)
 }
 
 /// The four packed words per cell for the globe shader (0–1 each):

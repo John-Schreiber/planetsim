@@ -21,6 +21,14 @@
 #                  the light and the ground reads as zebra stripes. 0.25 is
 #                  about 14 degrees. Owner/coordinator, 2026-12-19.
 #
+#   bedrock_blend_km, bedrock_softness   the drawn bedrock colour only (the sim
+#                  keeps one rock per cell). Where a rock is chosen by a
+#                  threshold (granite, quartzite) the edge is a ramp this wide
+#                  in the field's units (0-1; 0 = hard), and each land cell's
+#                  rock is mixed with the land around it within this many km
+#                  (0 = off). Without them a single odd cell is a spot with a
+#                  hard edge. Owner/coordinator, 2026-12-19.
+#
 # Owner, 2026-12-13: a scale that changes with height made everything feel
 # wiggly and fake, so it is one number.
 # 2026-12-17: lowered default from 15.0 to 3.0 now that band 3->0 detail uses
@@ -34,3 +42,5 @@ max = 100.0
 step = 1.5
 overhead_slope_contrast = 1.5
 bump_slope_cap = 0.25
+bedrock_blend_km = 300.0
+bedrock_softness = 0.1

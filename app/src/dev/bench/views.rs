@@ -173,6 +173,12 @@ const EXTRA_VIEWS: &[View] = &[
     // Ground pictures away from the snow: a bare, dry site and a green one.
     View { name: "green-eye-no-bump", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ablate: Ablate::NoBump, settle: 6.0, ..STILL },
     View { name: "dry-38km-no-bump", site: Site::Dry, altitude: 0.006, ablate: Ablate::NoBump, settle: 6.0, ..STILL },
+    // The owner's picture: ~1500 km over land, where single odd rock cells show as spots.
+    View { name: "land-1500km", site: Site::Rugged, altitude: 0.233, ..STILL },
+    View { name: "land-350km", site: Site::Rugged, altitude: 0.055, ..STILL },
+    View { name: "land-1500km-no-bump", site: Site::Rugged, altitude: 0.233, ablate: Ablate::NoBump, settle: 6.0, ..STILL },
+    View { name: "dry-hover-no-bump", site: Site::Dry, altitude: HOVER_ALTITUDE, look_up: 0.15, ablate: Ablate::NoBump, settle: 6.0, ..STILL },
+    View { name: "green-hover-no-bump", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ablate: Ablate::NoBump, settle: 6.0, ..STILL },
     View { name: "dry-38km", site: Site::Dry, altitude: 0.006, ..STILL },
     View { name: "dry-hover", site: Site::Dry, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "dry-eye", site: Site::Dry, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
