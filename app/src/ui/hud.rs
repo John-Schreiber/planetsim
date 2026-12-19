@@ -2,7 +2,8 @@
 //! scales as gradient bars with ticks, categories as swatches), and the
 //! altimeter, bottom right: a log ladder of camera altitude from the
 //! farthest zoom to the lowest, and a
-//! scale bar under it.
+//! scale bar under it. Its readout gives the height above sea level (ASL)
+//! and above the ground or water below the camera (AGL); the ladder is AGL.
 //!
 //! The legend comes from `sim::render::legend`, built from the same colour
 //! tables the layer paints with, so the key can't drift from the colours.
@@ -170,12 +171,23 @@ fn km_text(km: f32) -> String {
     }
 }
 
+/// The camera's height above sea level and above the ground, km, from its
+/// radius and the drawn ground's under it (globe radii). The ground counts at
+/// its real height, not the exaggerated one it is drawn at, so ASL less AGL is
+/// the elevation the inspector and the bottom bar give.
+fn heights_km(eye_r: f64, surface_r: f64, exaggeration: f32, radius_km: f32) -> (f32, f32) {
+    let agl = (eye_r - surface_r).max(0.0);
+    let ground = (surface_r - 1.0) / f64::from(exaggeration.max(1e-3));
+    (((ground + agl) * f64::from(radius_km)) as f32, (agl * f64::from(radius_km)) as f32)
+}
+
 /// Move the altimeter's markers; rebuild its ticks when the
 /// planet's size changes (ticks are round kilometres).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_altimeter(
     mut commands: Commands,
     orbit: Res<crate::input::camera::Orbit>,
+    floating_origin: Res<crate::input::camera::FloatingOrigin>,
     globe: Res<crate::render::globe::Globe>,
     fonts: Res<crate::ui::UiFonts>,
     mut built_for: Local<f32>,
@@ -201,7 +213,8 @@ pub(crate) fn update_altimeter(
         }
     }
     if let Ok(mut t) = label.single_mut() {
-        let s = km_text(orbit.altitude as f32 * radius_km);
+        let (asl, agl) = heights_km(floating_origin.cam_pos.length(), floating_origin.surface_r, globe.shown_exaggeration, radius_km);
+        let s = format!("{} ASL  {} AGL", km_text(asl), km_text(agl));
         if t.0 != s {
             t.0 = s;
         }
@@ -369,6 +382,19 @@ pub(crate) fn update_scale(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Eye height on a 2 km mountain drawn three times too tall.
+    #[test]
+    fn heights_use_the_real_ground_not_the_exaggerated_one() {
+        let radius_km = 6371.0;
+        let surface_r = 1.0 + 3.0 * 2.0 / 6371.0;
+        let (asl, agl) = heights_km(surface_r + 0.0017 / 6371.0, surface_r, 3.0, radius_km);
+        assert!((agl - 0.0017).abs() < 1e-6, "{agl}");
+        assert!((asl - 2.0017).abs() < 1e-5, "{asl}");
+        // Over the sea the two agree.
+        let (asl, agl) = heights_km(1.05, 1.0, 3.0, radius_km);
+        assert_eq!(asl, agl);
+    }
 
     /// The bar never outgrows its slot, or the panel would change size.
     #[test]
