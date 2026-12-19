@@ -558,7 +558,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // effects.rs and false outside the bench, so this folds away): the
     // ground at its vertex colour, unlit, so vertex and raster cost can be
     // told from shading.
-    if (BENCH_FLAT) {
+    if (BENCH_FLAT || DEBUG_ID != 0u) {
         return vec4<f32>(in.color.rgb, 1.0);
     }
     let n0 = normalize(in.world_normal);

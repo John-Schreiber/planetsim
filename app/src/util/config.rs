@@ -72,6 +72,9 @@ pub(crate) struct AppConfig {
     pub(crate) aa: Option<String>,
     /// `PLANETSIM_SMAA_QUALITY`: SMAA's quality (low, medium, high, ultra).
     pub(crate) smaa_quality: Option<String>,
+    /// `PLANETSIM_DEBUG_ID`: `face`, `tile` or `leaf`: the ground drawn flat in a colour per cube face, per tile or
+    /// per adaptive leaf (to see where a seam or crease follows one).
+    pub(crate) debug_id: Option<String>,
     /// `PLANETSIM_SCREEN`: which screen the window opens on (`primary`, `other`,
     /// or a number); default `other` for demos, benches and named runs, else
     /// `primary`; see `util::placement`.
@@ -144,6 +147,7 @@ impl AppConfig {
             ground_tex: get("PLANETSIM_GROUND_TEX").map(|v| is_truthy(Some(v.as_str()))),
             aa: get("PLANETSIM_AA").filter(|v| !v.trim().is_empty()),
             smaa_quality: get("PLANETSIM_SMAA_QUALITY").filter(|v| !v.trim().is_empty()),
+            debug_id: get("PLANETSIM_DEBUG_ID").filter(|v| !v.trim().is_empty()),
             tile_px: get("PLANETSIM_TILE_PX").and_then(|v| v.trim().parse::<f32>().ok()).filter(|&v| v >= 1.0),
         }
     }
