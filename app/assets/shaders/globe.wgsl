@@ -724,6 +724,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let gw = hw.yzw - n0 * dot(hw.yzw, n0);
             slope_vec = mix(slope_vec, gw * rough * 0.004, wall);
         }
+        // The fine bump may roughen the ground but not turn it from the sun: its slope is capped smoothly
+        // (`bump_slope_cap`, relief.toml), so a low sun no longer flips whole stripes between lit and shaded.
+        let bump_len2 = dot(slope_vec, slope_vec);
+        slope_vec *= BUMP_SLOPE_CAP * inverseSqrt(BUMP_SLOPE_CAP * BUMP_SLOPE_CAP + bump_len2);
         // The baked ground textures (`groundtex.rs`): the surface by loose cover, slope and height, on at
         // most two planes (gravity, and the wall's own for steep ground, so nothing streaks down a face),
         // their slope tilting the normal in place of the bump above.
@@ -763,6 +767,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 bright_t = mix(bright_t, pb.w, wall_t);
                 height_t = mix(height_t, pb.z, wall_t);
             }
+            // Under plants the rock and loose bands fade (soft plain ground until vegetation has its own).
+            let bare_f = 1.0 - 0.85 * clamp(in.life.x, 0.0, 1.0);
+            grad_t *= bare_f;
+            bright_t = mix(1.0, bright_t, bare_f);
             slope_vec = mix(slope_vec, grad_t, tw);
             tex_b = mix(1.0, bright_t, tw);
             tex_h = height_t * tw;
@@ -770,7 +778,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         n = normalize(n0 - slope_vec);
         // Steep by the bump, and close up also by the ground's own slope:
         // rock shows on the faces the low sun picks out. ~30° is bare.
-        let steep = clamp(max(length(slope_vec) * 2.5, geo * 1.5 * close_up(footprint)), 0.0, 1.0);
+        let steep = clamp(geo * 1.5, 0.0, 1.0);
         // Hollows of the relief catch less sky.
         cavity = clamp(0.85 + 0.35 * (h0 + tex_h), 0.6, 1.0);
         // Relief finer than the pixel widens the highlight (Toksvig).

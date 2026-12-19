@@ -171,6 +171,8 @@ const VIEWS: &[View] = &[
 /// ground shader, for pricing its parts (worklogs/2026-12-13-frame-time.md).
 const EXTRA_VIEWS: &[View] = &[
     // Ground pictures away from the snow: a bare, dry site and a green one.
+    View { name: "green-eye-no-bump", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ablate: Ablate::NoBump, settle: 6.0, ..STILL },
+    View { name: "dry-38km-no-bump", site: Site::Dry, altitude: 0.006, ablate: Ablate::NoBump, settle: 6.0, ..STILL },
     View { name: "dry-38km", site: Site::Dry, altitude: 0.006, ..STILL },
     View { name: "dry-hover", site: Site::Dry, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "dry-eye", site: Site::Dry, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },

@@ -14,6 +14,13 @@
 #                  sun's height to none at the horizon. 0 = physical
 #                  (Burley diffuse only). Owner, 2026-12-13 (part D).
 #
+#   bump_slope_cap the finest relief (the fragment shader's bump, below what the
+#                  mesh draws) tilts the normal by at most about this much, as
+#                  a smooth cap on its slope (rise over run). Without it, at a
+#                  low sun, the bump turns whole stripes of a slope away from
+#                  the light and the ground reads as zebra stripes. 0.25 is
+#                  about 14 degrees. Owner/coordinator, 2026-12-19.
+#
 # Owner, 2026-12-13: a scale that changes with height made everything feel
 # wiggly and fake, so it is one number.
 # 2026-12-17: lowered default from 15.0 to 3.0 now that band 3->0 detail uses
@@ -26,3 +33,4 @@ min = 1.0
 max = 100.0
 step = 1.5
 overhead_slope_contrast = 1.5
+bump_slope_cap = 0.25
