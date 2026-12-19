@@ -70,6 +70,9 @@ disagree on order, this list wins.
      after the first real-size textures. The sim already has layers, dip
      and strike. Strike must first turn to follow mountain belts: today it
      is random per ~900 km province.
+     Thin beds and joints are sized as drawn on screen; thick formations
+     stretch with the relief. Review this when the relief scale is tuned
+     again as the terrain improves.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
