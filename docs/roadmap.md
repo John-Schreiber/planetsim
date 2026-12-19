@@ -59,6 +59,60 @@ disagree on order, this list wins.
    vertex gather (~-8 ms) or hidden-tile culling (~-4 ms); all in the
    worklog's options list. Also open: partial keyframe upload while the sim
    runs.
+   **Second part merged 2026-12-19** (worklog
+   [2026-12-19](../worklogs/2026-12-19-ground-hidden-tiles.md), plan
+   [real-size textures](ground-textures-plan.md)): the old ground patterns
+   are gone, snow follows climate, height and the real slope, and a cap on
+   the bump's slope (`bump_slope_cap` in `relief.toml`) ends the zebra
+   stripes. Frame at 4K, paused, before and after the pattern removal:
+   eye 36.4 to 26.8 ms, 100 m 27.8 to 18.7, 38 km 12.3 to 9.3 (target 16.7).
+   Edge smoothing is a setting (`antialiasing`, default `msaa4`; tuning it
+   waits, owner). The first real-size textures are in but off
+   (`ground_textures`). Open: colour jumps where they begin, dotted lines on
+   green ground, rock walls still blank, saw-toothed shadow edges and a thin
+   crease on the terrain, and the speed of rocky ground up close.
+   Owner, 2026-12-19, added to this step:
+   - **Drop the old ground patterns entirely** (dunes, mud cracks, salt
+     polygons, limestone pits, lava lobes, mineral provinces): a relic of
+     the focus patch. They were placed by the minerals in the rock, so
+     granite grew dunes, at sizes far too large (dunes 1.6 and 16 km apart).
+     Goes before the real-size textures. Any that return do so as features
+     with real sizes, placed by loose cover and climate.
+   - **Exposed rock layers with dip** on steep slopes, for scale, right
+     after the first real-size textures. The sim already has layers, dip
+     and strike. Strike must first turn to follow mountain belts: today it
+     is random per ~900 km province.
+     Thin beds and joints are sized as drawn on screen; thick formations
+     stretch with the relief. Review this when the relief scale is tuned
+     again as the terrain improves.
+   - **Shadows filled by the air** (owner): more ambient light on the
+     ground, scaled by air density and haze. Near-vacuum gives hard lunar
+     shadows, Earth soft blue ones, thick haze a dim, almost shadowless
+     Venus. Goes after the snow fix and first textures (same shader).
+     The skylight table (`render/skylut.rs`) already has single and
+     multiple scattering, but its inputs flatten the extremes
+     (`effects.rs`, `update_atmosphere`): the air column goes as the root
+     of pressure and stops at 16 bar, so 0.01 bar looks like 0.1 and
+     90 bar like 16.
+     1. Feed the ground's light the true column; keep the exaggerated
+        one for the glow seen from orbit. Check the table stays stable
+        and bright enough at 90 bar.
+     2. Skylight strength as a knob (`SKY_FILL` is a constant 1), with
+        Earth set by eye to fill more than today.
+     3. Scale the fixed ambient floor (0.1 to 0.3 with day and night off)
+        by the air, down to starlight without any.
+     4. Haze beside dust: see "Haze materials" below.
+     5. Exposure that adapts slowly, or thick air is only dark.
+     Check with pictures of one slope at 0, 0.01, 1, 10 and 90 bar, at
+     noon and low sun.
+   - **Mountain shadows from horizons** (owner, 2026-12-19), with the item
+     above: slopes only darken by facing today, so peaks cast nothing. Work
+     out from the terrain how high the horizon stands in each direction,
+     and shade where the sun is below it, softly. No ray tracing, so it
+     runs on any card. The horizons also say how much sky a spot sees,
+     which the skylight can use. Start from phase 1 of the
+     [older light plan](deprecated/light-weather-water.md), checked against
+     the adaptive grid and the 3x relief. It must not pop as tiles change.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
@@ -137,6 +191,60 @@ orders (were 32–37), 106–137 kinds alive (were at the limit of 240). Left:
 - `deep_sea` is hidden by `sunlit_sea`; shore, fresh water, ice, brine and
   subsurface stay closed until the regions carry their fields.
 - Rename `Lineage` to `Order` in the code, as its own commit.
+
+**Graphics settings in one config, then a menu and a launcher** (owner,
+2026-12-19). Today `app/assets/graphics.toml` holds only `tile_px`. The
+rest is fixed in code (edge smoothing and bloom in `render/globe.rs`) or
+reachable only through `PLANETSIM_*` variables (window size, screen,
+fullscreen, vsync, frame limits).
+1. **Config**, once the ground view branch is merged: it adds the first two
+   new settings, `antialiasing` and the ground textures switch. Move the
+   rest into `graphics.toml`, through one settings type that states each
+   setting's choices, range, default and whether it needs a restart.
+   Variables stay as overrides for one run. Content such as `aurora.toml`
+   and `theme.toml` stays where it is.
+2. **The player's choices** go in a separate file outside the shipped
+   assets, so a new build never overwrites them (proposed). Order: shipped
+   default, player's file, variable.
+3. **Menu** in the app, later: built from the settings type, not from a
+   second list, and applied live where that is possible.
+4. **Launcher**, after the menu: reads the same type and writes the same
+   file. Open: its own program, or a first screen in the app.
+
+**DLSS as a graphics setting** (owner, 2026-12-19; after the ground is
+fast enough without it, with the graphics config): draws at about two
+thirds of the resolution and scales up, RTX cards only, off by default.
+Bevy has it behind its `dlss` feature. Before starting, check what the
+build needs (NVIDIA's SDK), its licence for shipped builds, that it works
+on our Vulkan setup, and that it needs MSAA off. Judge trails behind
+animals, rivers and the aurora, and the sharpness of the panels. The speed
+target (16.7 ms at 4K) must be met without it.
+
+**Haze materials** (owner, 2026-12-19; future, after "Shadows filled by
+the air"): dust, smoke, sulphur and water vapour each look different.
+Today only dust has its own optics, as constants in `render/skylut.rs`.
+- **One table** (TOML), a row per material: scattering and absorption per
+  channel, how strongly it scatters forward, layer height, and how it
+  swells in humid air. The sky table, the sky, the ground haze and the
+  shadows' fill all read that table, so a mod can add a haze.
+
+| Haze | Look | Source in the sim |
+|---|---|---|
+| Dust | ochre, wide glow round the sun, low | dust field, exists |
+| Smoke | brown-grey, darkens, bluish when thin, red sun | wildfires exist; needs a smoke amount that drifts and rains out |
+| Sulphate | milky white, high up, vivid sunsets; pale yellow when thick | volcanism exists; needs a sulphur stock |
+| Water | white to grey, low, whitens distance in humid air | air moisture, exists |
+| Organic | orange, high up | methane and CO2 exist; forms when methane is high against CO2 |
+
+- Sulphur dioxide itself is nearly clear: the haze is the sulphate
+  droplets it turns into.
+- **Local or global:** today's dust is one value for the whole planet.
+  Smoke, dust and fog need a coarse map; sulphate and organic haze can
+  stay global or by latitude.
+- **Cost:** mix the materials into one set of optics per place before the
+  haze march, so the pixel cost stays about what it is now.
+- Once the amounts are stocks, they can feed back on climate (volcanic
+  winter, smoke cooling), as a separate sim decision.
 
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),

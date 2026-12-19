@@ -374,7 +374,7 @@ Each step ships alone and has a setting to turn it off.
 Beds are not a projected texture. They are a 1D pattern along the bed's normal (from dip and strike), so one read
 serves any face and needs no triplanar: cliffs show lines, dip slopes show broad planes.
 - **Two scales.** Formations (which rock) come from the sim's column layers, tens to hundreds of metres thick, placed by
-  the sim's own height so they match the relief. Beds inside them (0.1–1 m, in groups of 5–30 m) take spacing per
+  the sim's own height so they match the relief. Beds inside them (0.1â€“1 m, in groups of 5â€“30 m) take spacing per
   material from a TOML table, sized in *drawn* metres. Dip is defined in drawn space too, since 3x relief steepens it.
   Both are proposals for decision 2 below.
 - **Look.** Hard beds stand out pale or dark with a shaded underside; weak ones recess; soil and scree sit on ledges.
