@@ -809,7 +809,7 @@ pub(crate) fn setup(
         last_active: 0,
         scratch: Vec::with_capacity(INITIAL_POOL),
         last_gpu: Vec::with_capacity(INITIAL_POOL),
-        target_px_at_4k: TARGET_PX_AT_4K,
+        target_px_at_4k: crate::util::config::AppConfig::get().tile_px.unwrap_or(TARGET_PX_AT_4K),
         ctx_cache: sim_detail::ctx::TileCtxCache::new(
             sim_detail::ctx::DEFAULT_CACHE_CAPACITY,
             sim_detail::ctx::CTX_BUDGET_MS,
@@ -965,6 +965,14 @@ pub(crate) fn update_tiles(
     };
     let mut scratch = std::mem::take(&mut state.scratch);
     select_tiles(&input, &mut scratch);
+    if cfg.tile_sort {
+        let cam_rel = (origin.cam_pos - origin.origin).as_vec3();
+        scratch.sort_by(|a, b| {
+            let da = (a.gpu.origin_rel.truncate() - cam_rel).length_squared();
+            let db = (b.gpu.origin_rel.truncate() - cam_rel).length_squared();
+            da.total_cmp(&db)
+        });
+    }
     let elapsed = t0.elapsed();
     let count = scratch.len() as u32;
     crate::dev::bench::record_tiles(count, elapsed);

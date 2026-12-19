@@ -91,7 +91,12 @@ Environment:
   PLANETSIM_WINDOW=WxH  open the window at this size (e.g. 2560x1440)
   PLANETSIM_RUN=NAME    show NAME in the window title (test runs; dev builds
                         show their checkout's folder name without it)
-  PLANETSIM_FULLSCREEN=1  start borderless fullscreen on the main screen (F11 toggles)
+  PLANETSIM_FULLSCREEN=1  start borderless fullscreen on the chosen screen (F11 toggles)
+  PLANETSIM_SCREEN=primary|other|N  the screen to open on: the primary (default),
+                        one that is not the primary (if any), or the N-th from
+                        the left (from 0). Default: other for demos, benches and
+                        runs with PLANETSIM_RUN, else primary. A window too big shrinks
+                        to fit and is centred there
   PLANETSIM_MENU=NAME   open a window at start: scenarios, save or discard
   PLANETSIM_COMPANION=1|PORT  start local web companion (1 → 7373, 0/unset → off)
   PLANETSIM_NO_AUDIO=1  run without hardware audio output (silent headless mode)
@@ -188,6 +193,8 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: window_title(),
+                // A bench run must not take the keyboard from the owner.
+                focused: !cfg.is_bench(),
                 resolution: cfg
                     .window
                     .map_or_else(Default::default, |(w, h)| bevy::window::WindowResolution::new(w, h)),
@@ -197,9 +204,10 @@ fn main() {
                 } else {
                     bevy::window::PresentMode::AutoVsync
                 },
-                // PLANETSIM_FULLSCREEN=1 starts borderless on the main screen,
+                // PLANETSIM_FULLSCREEN=1 starts borderless on the chosen screen (util::placement moves it
+                // there when that is not the primary),
                 // at that screen's own size (F11 toggles it).
-                mode: if cfg.fullscreen {
+                mode: if cfg.fullscreen && cfg.screen == util::placement::Screen::Primary {
                     bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Primary)
                 } else {
                     bevy::window::WindowMode::Windowed
@@ -225,6 +233,7 @@ fn main() {
         .insert_resource(FrameCap::from_env())
         .insert_resource(winit_settings())
         .add_systems(Last, cap_frame_rate)
+        .add_systems(Update, util::placement::place_window)
         .add_plugins((
             sim_bridge::SimBridgePlugin { start, level },
             input::InputPlugin,

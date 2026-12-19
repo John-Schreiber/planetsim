@@ -9,6 +9,17 @@ triangle counts per part (from the render world), `PLANETSIM_BENCH_VIEWS`
 to pick views, and hiding that holds. Results and what they led to are in
 `docs/frame-4k.md`. The history below is kept for reference.
 
+## Where the window opens (2026-12-18)
+
+`scripts/bench-frame.ps1` now runs borderless fullscreen, at the chosen
+screen's own size, on a screen that is not the primary if there is one
+(the owner works on the primary). `-Screen other|primary|N` sets
+`PLANETSIM_SCREEN`, detected at run time by `util::placement`. `-Size WxH`
+still gives a decorated window; the app shrinks it to fit and centres it
+(frame included), and the script warns when it does not fit a work area.
+Bench windows do not take keyboard focus. Fullscreen and windowed runs
+may present differently: compare only rows with the same `window` field.
+
 ## What it is for
 
 Comparing two builds on the same pictures. Today's `PLANETSIM_DEMO=focus`

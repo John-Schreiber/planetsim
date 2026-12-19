@@ -2,11 +2,17 @@
 # fixed list of camera views, and print frame times, GPU pass times and
 # triangle counts per view.
 #
-#   pwsh scripts/bench-frame.ps1                 # release, 3840x2160
+#   pwsh scripts/bench-frame.ps1                 # release, borderless fullscreen on a screen that is not
+#                                                # the primary (if there is one), at that screen's own size
 #   pwsh scripts/bench-frame.ps1 -Fast           # fast profile (checking the script, GPU passes)
 #   pwsh scripts/bench-frame.ps1 -Size 2560x1440 -Label before
 #   pwsh scripts/bench-frame.ps1 -Size 3840x2160,2560x1440
-#   pwsh scripts/bench-frame.ps1 -Fullscreen     # borderless on the main screen at its own size
+#   pwsh scripts/bench-frame.ps1 -Screen primary # the screen to use: other (default), primary or a number
+#                                                # (PLANETSIM_SCREEN; detected at run time)
+#   pwsh scripts/bench-frame.ps1 -Size 2560x1440 # a decorated window instead; it is shrunk and centred to
+#                                                # fit the screen, and the script warns when the size
+#                                                # does not fit the work area. Never compare fullscreen
+#                                                # and windowed numbers: the `window` column must match.
 #   pwsh scripts/bench-frame.ps1 -Views globe,limb,zoom-sweep   # some views only (names in app/src/bench.rs)
 #   pwsh scripts/bench-frame.ps1 -Repeat 3       # three runs in one hold; also prints the minimum per view
 #
@@ -21,7 +27,8 @@
 # build runs and skews the timings; it waits for running builds first.
 param(
     [string]$Label = "run",
-    [string[]]$Size = @("3840x2160"),
+    [string[]]$Size = @(),
+    [string]$Screen = "other",
     [switch]$Fast,
     [switch]$Fullscreen,
     [switch]$Vsync,
@@ -59,7 +66,18 @@ $env:PLANETSIM_UNFOCUSED_FPS = "full"
 if ($Views.Count -gt 0) { $env:PLANETSIM_BENCH_VIEWS = ($Views -join ",") } else { Remove-Item Env:PLANETSIM_BENCH_VIEWS -ErrorAction SilentlyContinue }
 if (-not $env:PLANETSIM_RUN) { $env:PLANETSIM_RUN = "bench $Label" }
 if ($Vsync) { Remove-Item Env:PLANETSIM_NOVSYNC -ErrorAction SilentlyContinue } else { $env:PLANETSIM_NOVSYNC = "1" }
-$sizes = if ($Fullscreen) { @("fullscreen") } else { $Size }
+$env:PLANETSIM_SCREEN = $Screen
+$sizes = if ($Fullscreen -or $Size.Count -eq 0) { @("fullscreen") } else { $Size }
+if ($sizes -notcontains "fullscreen") {
+    Add-Type -AssemblyName System.Windows.Forms
+    $areas = [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { $_.WorkingArea }
+    foreach ($s in $sizes) {
+        $w, $h = $s -split 'x' | ForEach-Object { [int]$_ }
+        if (-not ($areas | Where-Object { $_.Width -ge $w -and $_.Height -ge $h })) {
+            Write-Warning "$s does not fit any screen's work area ($(($areas | ForEach-Object { "$($_.Width)x$($_.Height)" }) -join ', ')): the app shrinks it to fit, so the recorded window differs"
+        }
+    }
+}
 $hold = $null
 try {
     $hold = Enter-QueueHold -Label "bench-frame $Label" -Command "bench-frame.ps1 $($sizes -join ',')"
@@ -69,7 +87,7 @@ try {
             $env:PLANETSIM_FULLSCREEN = "1"
         } else {
             $env:PLANETSIM_WINDOW = $s
-            Remove-Item Env:PLANETSIM_FULLSCREEN -ErrorAction SilentlyContinue
+            Remove-Item Env:PLANETSIM_FULLSCREEN, Env:PLANETSIM_SCREEN -ErrorAction SilentlyContinue
         }
         Write-Host "bench '$Label' at $s (run $r of $Repeat)"
         if ($Fast) {
