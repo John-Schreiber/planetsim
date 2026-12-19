@@ -74,6 +74,35 @@ pub(crate) struct GraphicsConfig {
     /// scaled by the runtime viewport height so 1440p and 4K keep the same
     /// angular detail (`LD3`).
     pub(crate) tile_px: f32,
+    /// The ground cache (`ground_cache.rs`, docs/ground-cache-plan.md): the
+    /// ground's colour and normal painted once per tile into pages and
+    /// looked up per pixel. Off by default (prototype).
+    #[serde(default)]
+    #[allow(dead_code)] // prototype paused (worklog 2026-12-19)
+    pub(crate) ground_cache: bool,
+    /// Page size in texels, border included.
+    #[serde(default = "default_page")]
+    #[allow(dead_code)]
+    pub(crate) ground_cache_page: u32,
+    /// Side of the square page atlas in texels (a power of two; memory is
+    /// 3 cells of 4 bytes a page, a third more for mips).
+    #[serde(default = "default_atlas")]
+    #[allow(dead_code)]
+    pub(crate) ground_cache_atlas: u32,
+    /// Most pages painted in one frame.
+    #[serde(default = "default_per_frame")]
+    #[allow(dead_code)]
+    pub(crate) ground_cache_per_frame: u32,
+}
+
+fn default_page() -> u32 {
+    256
+}
+fn default_atlas() -> u32 {
+    16384
+}
+fn default_per_frame() -> u32 {
+    24
 }
 
 /// The graphics settings, read once.

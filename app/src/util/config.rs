@@ -65,6 +65,13 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_TILE_PX`: ground tile edge target in pixels at 4K (default
     /// `assets/graphics.toml`); for pricing larger tiles.
     pub(crate) tile_px: Option<f32>,
+    /// `PLANETSIM_GROUND_CACHE` (`1`/`0`): the ground cache on or off for this
+    /// run (default `assets/graphics.toml`, `ground_cache`).
+    #[allow(dead_code)]
+    pub(crate) ground_cache: Option<bool>,
+    /// `PLANETSIM_GROUND_PAGE`: the ground cache's page size in texels.
+    #[allow(dead_code)]
+    pub(crate) ground_page: Option<u32>,
     /// `PLANETSIM_SCREEN`: which screen the window opens on (`primary`, `other`,
     /// or a number); default `other` for demos, benches and named runs, else
     /// `primary`; see `util::placement`.
@@ -134,6 +141,8 @@ impl AppConfig {
                 // Automated runs open away from the owner's screen.
                 if demo_or_run { crate::util::placement::Screen::Other } else { crate::util::placement::Screen::Primary },
             ),
+            ground_cache: get("PLANETSIM_GROUND_CACHE").map(|v| is_truthy(Some(v.as_str()))),
+            ground_page: get("PLANETSIM_GROUND_PAGE").and_then(|v| v.trim().parse::<u32>().ok()),
             tile_px: get("PLANETSIM_TILE_PX").and_then(|v| v.trim().parse::<f32>().ok()).filter(|&v| v >= 1.0),
         }
     }

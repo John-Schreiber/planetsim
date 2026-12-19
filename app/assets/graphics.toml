@@ -9,5 +9,17 @@
 #             close to the ground (docs/frame-time-plan.md, "Ground view,
 #             2026-12-18"). `PLANETSIM_TILE_PX` overrides it for one run.
 
+#   ground_cache  the ground cache (docs/ground-cache-plan.md): the ground's
+#             colour and normal painted once per tile into pages, looked up
+#             per pixel. Off by default while it is a prototype.
+#             `PLANETSIM_GROUND_CACHE=1` switches it on for one run.
+#   ground_cache_page   page size in texels, border included (`PLANETSIM_GROUND_PAGE`).
+#   ground_cache_atlas  side of the square page atlas in texels (power of two).
+#   ground_cache_per_frame  most pages painted in one frame.
+
 format = 1
 tile_px = 12.0
+ground_cache = false
+ground_cache_page = 256
+ground_cache_atlas = 16384
+ground_cache_per_frame = 24
