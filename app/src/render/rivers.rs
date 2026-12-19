@@ -6,6 +6,7 @@
 
 use bevy::prelude::*;
 
+use crate::input::camera::FloatingOrigin;
 use crate::render::globe::Globe;
 use crate::input::mapview::MapView;
 
@@ -17,6 +18,7 @@ pub(crate) fn draw_rivers(
     latest: Res<crate::ui::Latest>,
     globe: Res<Globe>,
     map: Res<MapView>,
+    origin: Res<FloatingOrigin>,
     mut gizmos: Gizmos,
 ) {
     let Some(frame) = &latest.0 else { return };
@@ -43,7 +45,7 @@ pub(crate) fn draw_rivers(
         let ((pa, lon_a), (pb, lon_b)) = (place(a), place(b));
         let colour = Color::linear_rgba(0.10 + 0.25 * strength, 0.30 + 0.45 * strength, 0.9 + 0.6 * strength, 0.55 + 0.45 * strength);
         if t <= 0.0 {
-            gizmos.line(pa, pb, colour);
+            gizmos.line(origin.to_drawn(pa), origin.to_drawn(pb), colour);
             continue;
         }
         // On the map: (longitude, latitude, relief), as the globe's vertex
@@ -56,6 +58,10 @@ pub(crate) fn draw_rivers(
             let lat = (p.y / r).clamp(-1.0, 1.0).asin();
             Vec3::new(lon, lat, (r - 1.0).max(0.0))
         };
-        gizmos.line(pa.lerp(on_map(pa, lon_a), t), pb.lerp(on_map(pb, lon_b), t), colour);
+        gizmos.line(
+            origin.to_drawn(pa.lerp(on_map(pa, lon_a), t)),
+            origin.to_drawn(pb.lerp(on_map(pb, lon_b), t)),
+            colour,
+        );
     }
 }

@@ -50,6 +50,15 @@ impl Default for FloatingOrigin {
     }
 }
 
+impl FloatingOrigin {
+    /// Where a planet-centred point (planet radii, Bevy axes) is drawn:
+    /// shifted by the floating origin. Every gizmo on the planet goes
+    /// through this, or it floats off into the sky as the camera moves.
+    pub(crate) fn to_drawn(&self, planet: Vec3) -> Vec3 {
+        (planet.as_dvec3() - self.origin).as_vec3()
+    }
+}
+
 /// Camera around the globe (radius 1). Zoom is in altitude above the surface
 /// and eases toward its target in log space, so each scroll notch moves the
 /// same fraction of the way down whether in orbit or skimming the surface.
@@ -187,6 +196,13 @@ fn closeness_at(altitude: f64) -> f32 {
 /// The automatic tilt toward the horizon at this altitude, radians.
 fn auto_tilt(altitude: f64) -> f32 {
     1.2 * closeness_at(altitude).powf(1.5)
+}
+
+/// How far the view tilts up from straight down, radians: to the zenith on
+/// the globe, at any height; short of horizontal on the flat map (`map_t` >
+/// 0), which has no sky.
+fn max_tilt(map_t: f32) -> f32 {
+    if map_t > 0.0 { 1.55 } else { std::f32::consts::PI }
 }
 
 /// An angle in −π..π.
@@ -478,7 +494,10 @@ pub(crate) fn orbit_camera(
     if (dragging || looking) && look_share > 0.0 {
         let y = if feel.invert_y { -1.0 } else { 1.0 };
         orbit.heading += motion.delta.x * feel.look_sensitivity * look_share;
-        orbit.look_pitch = (orbit.look_pitch + y * -motion.delta.y * feel.look_sensitivity * look_share).clamp(-1.2, 1.2);
+        // Limited by where the view ends up, so dragging past the end
+        // doesn't wind up an angle that must be dragged back first.
+        let auto = auto_tilt(orbit.altitude);
+        orbit.look_pitch = (orbit.look_pitch + y * -motion.delta.y * feel.look_sensitivity * look_share).clamp(-auto, max_tilt(map.t) - auto);
     }
     let radius_m = (globe.radius_m as f64).max(1e5);
     let min_alt = feel.crouch_height_m as f64 / radius_m;
@@ -591,10 +610,9 @@ pub(crate) fn orbit_camera(
     floating_origin.surface_r = surface_r;
     floating_origin.origin = if use_floating { eye64 } else { bevy::math::DVec3::ZERO };
 
-    // Close to the ground the view tilts up toward the horizon (and can look
-    // above the horizon at mountains/sky from eye height), facing `heading`.
-    let max_tilt = if orbit.altitude * radius_m < 500.0 { 2.6 } else { 1.55 };
-    let tilt = (auto_tilt(orbit.altitude) + orbit.look_pitch).clamp(0.0, max_tilt);
+    // Close to the ground the view tilts up toward the horizon by itself,
+    // facing `heading`; looking around goes on up to the zenith at any height.
+    let tilt = (auto_tilt(orbit.altitude) + orbit.look_pitch).clamp(0.0, max_tilt(map.t));
     let look = -out * tilt.cos() + ahead * tilt.sin();
     let up = Quat::from_axis_angle(look, orbit.roll) * (ahead * tilt.cos() + out * tilt.sin());
     if let Ok((mut t, mut projection)) = camera.single_mut() {
@@ -712,6 +730,58 @@ pub(crate) fn advance_day(mut day: ResMut<DayNight>, time: Res<Time>, mut ambien
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The view reaches the zenith from orbit and from the ground, and stays
+    /// below horizontal on the flat map.
+    #[test]
+    fn the_view_tilts_above_horizontal_at_any_height() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        for altitude in [HOME_ALTITUDE, 0.03, 1e-4, 1.7 / 6.371e6] {
+            let auto = auto_tilt(altitude);
+            let highest = auto + (max_tilt(0.0) - auto);
+            assert!((highest - PI).abs() < 1e-5, "{altitude}: {highest}");
+            assert!(auto < max_tilt(1.0));
+        }
+        assert!(max_tilt(1.0) < FRAC_PI_2);
+    }
+
+    /// A point on the ground is drawn where it is seen from the camera, at
+    /// the globe view (origin zero) and with the origin at the eye.
+    #[test]
+    fn drawn_points_follow_the_floating_origin() {
+        let p = Vec3::new(0.0, 0.6, 0.8);
+        let mut o = FloatingOrigin::default();
+        assert_eq!(o.to_drawn(p), p);
+        o.origin = bevy::math::DVec3::new(0.0, 0.0, 1.03);
+        assert!((o.to_drawn(p) - Vec3::new(0.0, 0.6, -0.23)).length() < 1e-6);
+    }
+
+    /// Every file that draws gizmos handles the floating origin; rivers and
+    /// the inspect and range rings once didn't, and hung in the sky.
+    #[test]
+    fn gizmo_drawing_handles_the_floating_origin() {
+        fn walk(dir: &std::path::Path, missing: &mut Vec<String>, found: &mut usize) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, missing, found);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    // Spelled in two parts so this file doesn't match itself.
+                    if text.contains(concat!("gizmos", ".")) {
+                        *found += 1;
+                        if !text.contains("to_drawn(") && !text.contains("floating_origin.origin") {
+                            missing.push(path.display().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let (mut missing, mut found) = (Vec::new(), 0);
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut missing, &mut found);
+        assert!(found >= 4, "found only {found} files drawing gizmos");
+        assert!(missing.is_empty(), "gizmos drawn without the floating origin: {missing:?}");
+    }
 
     /// Where the middle of the screen meets the globe for a view (ignoring
     /// relief), as `orbit_camera` places the camera.

@@ -22,6 +22,7 @@ pub(crate) fn draw_range(
     map: Res<crate::input::mapview::MapView>,
     globe: Res<crate::render::globe::Globe>,
     mailbox: Res<SimMailbox>,
+    origin: Res<crate::input::camera::FloatingOrigin>,
     mut gizmos: Gizmos,
     mut cache: Local<RangeCache>,
 ) {
@@ -51,6 +52,6 @@ pub(crate) fn draw_range(
     for &(at, w) in &cache.1 {
         let rot = Quat::from_rotation_arc(Vec3::Z, at.normalize());
         let colour = Color::linear_rgba(0.7, 1.5, 0.6, 0.25 + 0.75 * w);
-        gizmos.circle(Isometry3d::new(at, rot), cache.2 * (0.5 + 0.5 * w), colour);
+        gizmos.circle(Isometry3d::new(origin.to_drawn(at), rot), cache.2 * (0.5 + 0.5 * w), colour);
     }
 }
