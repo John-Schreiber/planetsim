@@ -495,7 +495,7 @@ mod tests {
             let n = 64usize;
             for i in 0..n {
                 let a = i as f64 * 0.137;
-                let dir = [a.cos() * 0.7, a.sin() * 0.7, (1.0 - 0.49f64).sqrt()];
+                let dir = [a.cos_d() * 0.7, a.sin_d() * 0.7, (1.0 - 0.49f64).sqrt()];
                 let pos = SplitPos::from_dir_radius(dir, radius_m);
                 let h = limit_height(pos, params);
                 let g = h.grad_m;
@@ -512,12 +512,12 @@ mod tests {
         assert!(
             mountain_rms > 0.15,
             "1x mountain RMS slope too flat: {mountain_rms:.3} ({:.1} deg)",
-            mountain_rms.atan().to_degrees()
+            mountain_rms.atan_d().to_degrees()
         );
         assert!(
             plain_rms < 0.05,
             "1x plain RMS slope too steep: {plain_rms:.3} ({:.1} deg)",
-            plain_rms.atan().to_degrees()
+            plain_rms.atan_d().to_degrees()
         );
     }
 
