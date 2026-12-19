@@ -380,6 +380,7 @@ pub(crate) fn draw_marker(
     inspecting: Res<Inspecting>,
     map: Res<crate::input::mapview::MapView>,
     globe: Res<crate::render::globe::Globe>,
+    origin: Res<crate::input::camera::FloatingOrigin>,
     mut gizmos: Gizmos,
 ) {
     let Some(dir) = inspecting.0 else { return };
@@ -387,7 +388,7 @@ pub(crate) fn draw_marker(
         return;
     }
     let cell = globe.topology.nearest_fast(crate::input::pick::to_sim(dir)) as usize;
-    let at = dir * (globe.surface_radius(cell) + 0.002);
+    let at = origin.to_drawn(dir * (globe.surface_radius(cell) + 0.002));
     let rot = Quat::from_rotation_arc(Vec3::Z, dir);
     gizmos.circle(Isometry3d::new(at, rot), 0.012, Color::linear_rgb(0.9, 1.6, 1.0));
     gizmos.circle(Isometry3d::new(at, rot), 0.004, Color::linear_rgb(0.9, 1.6, 1.0));

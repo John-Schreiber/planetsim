@@ -86,6 +86,19 @@ pub(crate) fn lat_lon_aligned(lat_deg: f64, lon_deg: f64) -> String {
     format!("{:>4.1}°{ns} {:>5.1}°{ew}", lat_deg.abs(), lon_deg.abs())
 }
 
+/// Symbols drawn on the planet (rivers, animals) fade out towards the
+/// horizon: no haze tints them, and one drawn `lift` above the ground stands
+/// against the sky from where the line of sight that touches the ground
+/// passes under it. 0 from there on, and from 85 % of the way to the horizon
+/// at most. `altitude` is the eye's, `distance` from the eye to the symbol;
+/// all in planet radii.
+pub(crate) fn horizon_fade(altitude: f32, lift: f32, distance: f32) -> f32 {
+    let tangent = |height: f32| (height * (height + 2.0)).max(0.0).sqrt();
+    let horizon = tangent(altitude);
+    let end = (horizon - tangent(lift)).min(0.85 * horizon);
+    if end <= 0.0 || distance >= end { 0.0 } else { 1.0 - smoothstep(0.6, 1.0, distance / end) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

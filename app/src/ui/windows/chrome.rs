@@ -67,6 +67,8 @@ fn on_title_click(ev: On<PointerClick>, mut drag: ResMut<WinDrag>, mut wins: Que
     let stamp = drag.tick();
     if let Ok(mut win) = wins.get_mut(w) {
         win.focus = stamp;
+        // A click on a rolled-up title opens the window; some have no + button.
+        win.shade = false;
         if ev.count >= 2 {
             win.placed = None;
             win.size = None;

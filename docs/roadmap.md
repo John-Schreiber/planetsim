@@ -39,8 +39,11 @@ The order to take work in. The steps' detail and checkpoints are in the
 disagree on order, this list wins.
 
 1. **Housekeeping:** `0.2` becomes `master`; this list. Done 2026-12-18.
-2. **`ground-clip-fix`:** run the checks its worklog lacks, make a play
-   build, owner judges the 3× relief default (was 15×), then merge.
+2. **`ground-clip-fix`:** done and merged 2026-12-18. The owner accepted the
+   3× relief default (was 15×) and asked for the follow-ups in its
+   [worklog](../worklogs/2026-12-17-ground-clip-fix.md): the view tilts to
+   the zenith, rivers and animals stay out of the sky, the scale panel
+   keeps its size, and panels start rolled up.
 3. **Close-view shader cuts:** items 1–3 of the
    [frame-time plan](frame-time-plan.md#candidate-wins-in-order-of-expected-gain).
    Measure again first: its figures are from before H1 and L1-2.
@@ -186,7 +189,7 @@ fit (owner, 2026-12-11). The rest wait for the review.
   9. *App until layer 1:* the flat map and the globe↔map blend draw
      `refine.rs` over a render-only icosphere (33), lookup texels keep
      three leaves (32), the map keeps the vertex coast.
-  10. *Look:* relief one fixed scale, 15× (71); steep faces read texture
+  10. *Look:* relief one fixed scale, 3× (71; was 15× until 2026-12-18); steep faces read texture
       at the displaced point (63); overhead contrast 1.5 (64); coasts per
       pixel on the tiles (65; at 4K it costs 1.6 ms at the globe and
       6.6–7.3 ms at 38 km and lower: 0c worklog, C5 bench); ground

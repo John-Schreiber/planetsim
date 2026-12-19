@@ -55,6 +55,7 @@ pub(crate) const GPU_BUCKETS_PER_FACE: usize = 1 << (2 * GPU_BUCKET_LEVEL as usi
 pub(crate) struct GpuSpaceData {
     pub(crate) space_gen: u64,
     pub(crate) space: Arc<Space>,
+    pub(crate) topology: Arc<Topology>,
     pub(crate) tree: Vec<u32>,
     pub(crate) samples: Vec<Vec4>,
 }
@@ -258,7 +259,7 @@ impl Topology {
             })
             .collect();
 
-        GpuSpaceData { space_gen, space: self.space.clone(), tree, samples }
+        GpuSpaceData { space_gen, space: self.space.clone(), topology: Arc::new(self.clone()), tree, samples }
     }
 
     pub(crate) fn len(&self) -> usize {

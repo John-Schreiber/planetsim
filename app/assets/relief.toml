@@ -16,9 +16,12 @@
 #
 # Owner, 2026-12-13: a scale that changes with height made everything feel
 # wiggly and fake, so it is one number.
+# 2026-12-17: lowered default from 15.0 to 3.0 now that band 3->0 detail uses
+# self-affine Hurst scaling (`docs/slopes-at-true-scale.md`), giving realistic
+# 15-35 deg slopes at 1x-3x without stretching continents into 45 km cliffs.
 
 format = 2
-default = 15.0
+default = 3.0
 min = 1.0
 max = 100.0
 step = 1.5
