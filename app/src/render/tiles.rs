@@ -965,14 +965,11 @@ pub(crate) fn update_tiles(
     };
     let mut scratch = std::mem::take(&mut state.scratch);
     select_tiles(&input, &mut scratch);
-    if cfg.tile_sort {
-        let cam_rel = (origin.cam_pos - origin.origin).as_vec3();
-        scratch.sort_by(|a, b| {
-            let da = (a.gpu.origin_rel.truncate() - cam_rel).length_squared();
-            let db = (b.gpu.origin_rel.truncate() - cam_rel).length_squared();
-            da.total_cmp(&db)
-        });
-    }
+    // Nearest first: tiles draw in this order (one instanced draw, instance =
+    // pool slot), so early-Z rejects the ground hidden behind nearer ground
+    // instead of shading it (docs/frame-time-plan.md, overdraw).
+    let cam_rel = (origin.cam_pos - origin.origin).as_vec3();
+    scratch.sort_by_cached_key(|t| (t.gpu.origin_rel.truncate() - cam_rel).length_squared().to_bits());
     let elapsed = t0.elapsed();
     let count = scratch.len() as u32;
     crate::dev::bench::record_tiles(count, elapsed);

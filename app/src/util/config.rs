@@ -59,8 +59,6 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_TILE_PX`: ground tile edge target in pixels at 4K (default
     /// `tiles::TARGET_PX_AT_4K`); for pricing larger tiles.
     pub(crate) tile_px: Option<f32>,
-    /// `PLANETSIM_TILE_SORT`: order tiles nearest first (pricing overdraw).
-    pub(crate) tile_sort: bool,
     /// `PLANETSIM_SCREEN`: which screen the window opens on (`primary`, `other`,
     /// or a number); default `other` for demos, benches and named runs, else
     /// `primary`; see `util::placement`.
@@ -128,7 +126,6 @@ impl AppConfig {
                 // Automated runs open away from the owner's screen.
                 if demo_or_run { crate::util::placement::Screen::Other } else { crate::util::placement::Screen::Primary },
             ),
-            tile_sort: is_truthy(get("PLANETSIM_TILE_SORT").as_deref()),
             tile_px: get("PLANETSIM_TILE_PX").and_then(|v| v.trim().parse::<f32>().ok()).filter(|&v| v >= 1.0),
         }
     }
