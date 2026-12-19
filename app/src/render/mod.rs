@@ -16,6 +16,7 @@ pub(crate) mod shader_defs;
 pub(crate) mod shore;
 pub(crate) mod sky;
 pub(crate) mod skylut;
+pub(crate) mod aurora;
 pub(crate) mod spaceview;
 pub(crate) mod tiles;
 pub(crate) mod topology;
@@ -35,8 +36,10 @@ impl Plugin for RenderPlugin {
             .init_resource::<fauna::Fauna>()
             .init_resource::<flow::FlowField>()
             .init_resource::<skylut::SkyTableState>()
+            .init_resource::<aurora::AuroraDebug>()
             .add_plugins((
                 MaterialPlugin::<effects::AtmosphereMaterial>::default(),
+                MaterialPlugin::<aurora::AuroraMaterial>::default(),
                 MaterialPlugin::<effects::GlobeMaterial>::default(),
                 MaterialPlugin::<moon::MoonMaterial>::default(),
                 MaterialPlugin::<tiles::TileMaterial>::default(),
@@ -49,10 +52,12 @@ impl Plugin for RenderPlugin {
                     effects::register_shaders,
                     noisetex::register,
                     skylut::register,
+                    aurora::register,
                     globe::setup,
                     tiles::setup.after(globe::setup),
                     moon::spawn_moon,
                     effects::spawn_atmosphere,
+                    aurora::spawn,
                     fauna::spawn_glyphs,
                     flow::spawn_streaks,
                 ),
@@ -67,6 +72,7 @@ impl Plugin for RenderPlugin {
                 Update,
                 (
                     (effects::update_atmosphere, skylut::update, effects::update_globe_material).chain(),
+                    aurora::update.after(effects::update_atmosphere),
                     // Preserve GlobeMaterial::data update order:
                     // update_globe_material -> interact::update_shader -> patchview::update_patch -> tiles::update_tiles
                     (

@@ -182,6 +182,7 @@ pub(crate) fn run(
     camera: Query<&Transform, With<Camera3d>>,
     mut flow: ResMut<crate::render::flow::FlowField>,
     mut pixel_coast: ResMut<crate::render::effects::PixelCoast>,
+    mut aurora: ResMut<crate::render::aurora::AuroraDebug>,
     drawn: Drawn,
     mut state: Local<State>,
 ) {
@@ -219,7 +220,15 @@ pub(crate) fn run(
 
     // The light: lit mode, or day and night with the sun held relative to
     // the camera (set every frame, since the camera settles).
+    let pole = view.pole.map(|d| crate::render::aurora::pole_view(crate::render::aurora::config(), d, view.pole_tip));
+    aurora.off = !view.aurora;
+    // A moderate storm, held, so repeats price the same light.
+    aurora.storm = view.pole.map(|_| 0.3);
     match (view.sun, camera.single()) {
+        _ if pole.is_some() => {
+            day.on = true;
+            day.fixed = pole.map(|p| p.sun);
+        }
         (Some((el, az)), Ok(cam)) => {
             let up = floating_origin.cam_pos.as_vec3().normalize_or_zero();
             let fwd = cam.forward().as_vec3();
@@ -255,6 +264,11 @@ pub(crate) fn run(
     orbit.target_altitude = altitude;
     orbit.altitude = altitude;
     orbit.look_pitch = view.look_up;
+    if let Some(p) = pole {
+        orbit.pitch = p.pitch;
+        orbit.yaw = p.yaw;
+        orbit.heading = p.heading;
+    }
     if view.pan != 0.0 {
         orbit.yaw += (view.pan * dt) as f64;
     }

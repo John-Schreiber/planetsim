@@ -147,6 +147,8 @@ pub(crate) struct Frame {
     /// Comet water as a global-equivalent layer, m.
     pub(crate) comet_water_m: f64,
     pub(crate) pressure_bar: f64,
+    /// Nitrogen's partial pressure, bar (the aurora's colour; `life.o2_bar` is oxygen's).
+    pub(crate) n2_bar: f64,
     /// Dust in the air column, g/m² (wind-blown and impact).
     pub(crate) dust_g_m2: f64,
     pub(crate) wind: Vec<[f32; 2]>,

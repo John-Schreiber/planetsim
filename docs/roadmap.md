@@ -63,7 +63,8 @@ disagree on order, this list wins.
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
    No sim changes. Budget: under 0.3 ms at 4K. The field as a sim stock
-   and the story hooks come later.
+   and the story hooks come later. **Built on branch `aurora-v1`**
+   ([worklog](../worklogs/2026-12-19-aurora-v1.md)): drawn as geometry (strip mesh, no marching): orbit +0.09, limb +0.11, pole +0.24, ground +0.33 and over the oval +0.34 ms at 4K. Ground and over miss the 0.3 budget by a little; open: trim those.
 5. **Tick profile and savings**, before G2. After G1 the median tick is
    141.9 ms against a limit of 145 ms after W, and G2's cold phase solves
    the ice twice per tick (12.4 ms each, limit 20 ms for ice).
