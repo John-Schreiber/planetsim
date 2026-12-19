@@ -29,8 +29,7 @@ use std::time::{Duration, Instant};
 
 use sim::render::Layer;
 
-use crate::render::bounds::{BoundData, CellIndex};
-use crate::render::topology::{GpuSpaceData, Topology};
+use crate::render::topology::GpuSpaceData;
 use crate::sim_bridge::prep::{CELL_WORDS, Prepared};
 
 /// Keyframe slots in the GPU buffer: the four a segment blends, plus one
@@ -52,10 +51,6 @@ pub(crate) struct Upload {
     /// Slots of keyframes j − 2 … j + 1 and their weights.
     pub(crate) slots: [u32; 4],
     pub(crate) weights: [f32; 4],
-    /// Height bounds for the keyframes in `cells` (`render/bounds.rs`), built
-    /// with them and delivered with them; `None` with `cells`, or when the
-    /// topology isn't known yet.
-    pub(crate) bounds: Option<Arc<BoundData>>,
 }
 
 /// Remap packed cell records from `old_keys` to `new_keys` across a tree
@@ -92,7 +87,7 @@ pub(crate) fn remap_packed_cells(old_keys: &[sim_space::Key], old_cells: &[u32],
 /// and they look only backwards, so the segment needs nothing beyond `j + 1`.
 /// Without the earlier keyframes (just after a restart) speed or
 /// acceleration there is taken as zero.
-pub(crate) fn min_jerk_weights(s: f32, has_prev: bool, has_prev2: bool) -> [f32; 4] {
+fn min_jerk_weights(s: f32, has_prev: bool, has_prev2: bool) -> [f32; 4] {
     let (s3, s4, s5) = (s * s * s, s * s * s * s, s * s * s * s * s);
     // Quintic Hermite basis: start position, speed, acceleration; end
     // acceleration, speed, position.
@@ -178,9 +173,6 @@ struct Playback {
     ticked: Option<Instant>,
     /// The keyframes changed since the last upload (the buffer must go up).
     keys_changed: bool,
-    /// The tree the keyframes are on, and the bounds' cell index over it.
-    topology: Option<(u64, Arc<Topology>)>,
-    index: Option<Arc<CellIndex>>,
 }
 
 impl Playback {
@@ -243,8 +235,6 @@ impl Playback {
                 clock: t,
                 newest: t,
                 next_id: self.next_id,
-                topology: self.topology.take(),
-                index: self.index.take(),
                 ..Playback::default()
             };
             self.add_key(t, cells);
@@ -323,10 +313,6 @@ impl Playback {
             let at = |d: usize| if j >= d { slot(&self.keys[j - d]) } else { slot(k0) };
             ([at(2), at(1), slot(k0), slot(k1)], w)
         };
-        if let Some(gs) = &self.pending_gpu_space {
-            self.topology = Some((gs.space_gen, gs.topology.clone()));
-            self.index = None;
-        }
         let cells = std::mem::take(&mut self.keys_changed).then(|| {
             let per = self.n_cells * CELL_WORDS;
             let mut buf = vec![0u32; SLOTS * per];
@@ -336,19 +322,8 @@ impl Playback {
             }
             buf
         });
-        let bounds = cells.as_ref().and_then(|buf| {
-            let (tree_gen, topo) = self.topology.as_ref()?;
-            if topo.len() != self.n_cells {
-                return None;
-            }
-            if self.index.as_ref().is_none_or(|i| i.space_gen != *tree_gen) {
-                self.index = Some(Arc::new(CellIndex::build(topo, *tree_gen)));
-            }
-            let used: Vec<bool> = (0..SLOTS).map(|s| self.keys.iter().any(|k| (k.id % SLOTS as u64) as usize == s)).collect();
-            Some(crate::render::bounds::build_for_buffer(self.index.as_ref()?, buf, &used, crate::render::globe::PLANET_RADIUS_M))
-        });
         let gpu_space = self.pending_gpu_space.take();
-        Some(Upload { cells, gpu_space, space_gen: self.space_gen, n_cells: self.n_cells as u32, slots, weights, bounds })
+        Some(Upload { cells, gpu_space, space_gen: self.space_gen, n_cells: self.n_cells as u32, slots, weights })
     }
 }
 
@@ -413,7 +388,6 @@ pub(crate) fn spawn(input: Arc<Mutex<Option<Prepared>>>, forward: Arc<Mutex<Opti
                 if let Some(old) = slot.take() {
                     if up.cells.is_none() && old.space_gen == up.space_gen {
                         up.cells = old.cells;
-                        up.bounds = old.bounds;
                     }
                     if up.gpu_space.is_none() && old.space_gen == up.space_gen {
                         up.gpu_space = old.gpu_space;

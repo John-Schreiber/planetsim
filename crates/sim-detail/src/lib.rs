@@ -5,7 +5,6 @@
 //! the headless checker and contact-sheet examples run the same loaders and
 //! Rust twin without compiling the app.
 
-pub mod bound;
 pub mod ctx;
 pub mod detail;
 pub mod geology;

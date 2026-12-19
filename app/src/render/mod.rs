@@ -2,7 +2,6 @@
 //! sky LUT, moon, atmospheric/ocean flow, fauna, rivers, coastal noise, and
 //! focus patch overlay.
 
-pub(crate) mod bounds;
 pub(crate) mod effects;
 pub(crate) mod fauna;
 pub(crate) mod flow;
