@@ -179,3 +179,32 @@ no long waves) and the speckle cause, the 1500 km bump on/off comparison reading
 - Blend radius 300 km and softness 0.1: chosen from the 350 km and 1500 km pictures; reverse in relief.toml
   (`bedrock_blend_km = 0` and `bedrock_softness = 0` give today's single rock).
 - Sea ice edge is 2 degrees wide and its threshold is the default knob value (see known gap).
+
+## Open list, to start cold from (round 3 hand-over)
+
+1. Crease and saw-toothed shadows: tile edge. In `dbg-tile-green-eye.png` a long straight tile boundary runs through the
+   foreground exactly where the crease is; `dbg-leaf-green-eye.png` shows the whole foreground is one leaf, so it is not
+   cell data. The normal is made in `app/assets/shaders/globe_vertex.wesl` around line 603 (`out.world_normal =
+   normalize(up - k_n * along)`, the radial normal tilted by the height gradient at the tile's relief scale). Suggested
+   fix: take the gradient across a tile edge from one shared sample (the height gradient computed with central
+   differences that reach into the neighbour tile's heights, or from the same global function of position, not the
+   tile's own vertex grid), so both tiles agree on the edge. Reproduce: `PLANETSIM_DEBUG_ID=tile`, bench view `green-eye`.
+2. Dotted/beaded lines on green ground with textures on (`tex1-green-eye`): not looked at. Suspects: the rock-joint band
+   read on the wall plane, or the switch between the gravity and wall planes (`wall_t`).
+3. Rock contrast at eye level with textures on (land-eye shows a plain grey wall): not done; raise joint and stain
+   brightness contrast in the rock recipes (`rock_hand`, `rock_room` in `groundtex.rs`), keeping the owner's bar: only
+   recognisable features with real sizes, plain ground between, no speckle.
+4. Bump variant behind a switch: strength scaled by plant cover and no bump with wavelength over a few hundred metres;
+   pictures off / today / variant at 1500 km, 38 km, green-hover, dry-hover, land-hover. Not done. The no-bump views
+   exist (`land-1500km-no-bump`, `dry-hover-no-bump`, `green-hover-no-bump`, `land-hover-no-bump`, `land-38km-no-bump`);
+   the `blend-before-*` pictures include off and today.
+5. Sand speckle along the dark edges (green-hover-like picture): cause not found. Suspects: finest bump octaves, the
+   noise texture's texel precision, the slope cap's knee.
+6. Live ice knob: `sea_ice_wgsl()` (shader_defs.rs) uses `Params::default().climate.ice_temp_c`.
+7. Rock colours part 2 (patchy edges inside the soft zone): approved at one extra cell word (second rock colour plus
+   share); design with the bands' words together.
+8. Bands (Painted Desert): approved in three stages with the coordinator's design changes (key the strip by the material
+   sequence from the basement up; datum = height above basement; 16-bit height; fade to blended colour where
+   neighbouring strips differ); stage 1 is a sim example of sequence counts, neighbour agreement and how often drawn
+   relief crosses a boundary.
+9. `PLANETSIM_DEMO=ground` was not rerun this round.
