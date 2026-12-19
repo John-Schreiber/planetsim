@@ -19,6 +19,9 @@ use crate::render::topology::Topology;
 use crate::sim_bridge::prep::PrepLink;
 use crate::{Exaggeration, Sun, ui};
 
+/// The planet's radius (m) the viewer draws.
+pub(crate) const PLANET_RADIUS_M: f32 = 6.371e6;
+
 #[derive(Resource)]
 pub(crate) struct Globe {
     pub(crate) mesh: Handle<Mesh>,
@@ -61,6 +64,8 @@ pub(crate) struct Globe {
     pub(crate) cells: Handle<ShaderBuffer>,
     pub(crate) shown_cells: Vec<u32>,
     pub(crate) blend: Blend,
+    /// Height bounds over `shown_cells` (`render/bounds.rs`), from the smoother.
+    pub(crate) bounds: Option<Arc<crate::render::bounds::BoundData>>,
 }
 
 impl Globe {
@@ -365,6 +370,7 @@ pub(crate) fn reshape_globe(
     if let Some(cells) = up.cells {
         use bevy::asset::RenderAssetUsages;
         globe.shown_cells = cells.clone();
+        globe.bounds = up.bounds;
         // Render-world only, so the data moves to the GPU side uncopied.
         let _ = buffers.insert(&globe.cells, ShaderBuffer::new(cells, RenderAssetUsages::RENDER_WORLD));
         telemetry.reshapes += 1;
@@ -483,7 +489,7 @@ pub(crate) fn setup(
         gpu_space,
         gpu_topology,
         legacy_space_gen: 0,
-        radius_m: 6.371e6,
+        radius_m: PLANET_RADIUS_M,
         elevation: Vec::new(),
         sea_level: 0.0,
         roughness: Vec::new(),
@@ -500,6 +506,7 @@ pub(crate) fn setup(
         cells,
         shown_cells: Vec::new(),
         blend: Blend::default(),
+        bounds: None,
     });
 
     // 4× MSAA smooths geometry edges (the limb, relief, flow streaks).
@@ -546,7 +553,7 @@ mod tests {
         let gpu_topology = Arc::new(topology.clone());
         let globe = Globe {
             mesh: Handle::default(),
-            radius_m: 6.371e6,
+            radius_m: PLANET_RADIUS_M,
             elevation,
             sea_level,
             roughness,
@@ -569,6 +576,7 @@ mod tests {
             cells: Handle::default(),
             shown_cells: Vec::new(),
             blend: Blend::default(),
+            bounds: None,
         };
 
         // Deep south pole is ocean (height == 0).

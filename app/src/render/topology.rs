@@ -194,6 +194,12 @@ impl Topology {
         Topology { space: Arc::new(space), pos, nbr_off, nbr, cand_off, cand, spacing }
     }
 
+    /// The leaves within two edge hops of leaf `i` (itself included): every
+    /// sample whose kernel can weigh at a point inside it.
+    pub(crate) fn candidates(&self, i: usize) -> &[u32] {
+        &self.cand[self.cand_off[i] as usize..self.cand_off[i + 1] as usize]
+    }
+
     /// Key of leaf `i`.
     #[inline]
     pub(crate) fn key(&self, i: usize) -> Key {

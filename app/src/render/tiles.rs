@@ -463,7 +463,7 @@ impl FrustumPlanes {
 
 /// Inputs for one frame of CDLOD tile selection (f64 camera & floating origin).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SelectInput {
+pub(crate) struct SelectInput<'a> {
     /// Camera position in planet-centred coordinates (planet radii, Bevy axes, f64).
     pub(crate) cam_pos: bevy::math::DVec3,
     /// Floating origin subtracted from world-space positions (planet radii, Bevy axes, f64).
@@ -478,6 +478,11 @@ pub(crate) struct SelectInput {
     pub(crate) target_px_at_4k: f32,
     /// Conservative upper bound on terrain relief height above unit sphere (planet radii).
     pub(crate) max_relief_radii: f32,
+    /// Per-patch height bounds (`bounds.rs`) that replace `max_relief_radii`
+    /// where given, and the drawn height's radii per metre (the relief
+    /// scale `k`). `None`: the one planet-wide bound for every tile.
+    pub(crate) bounds: Option<&'a crate::render::bounds::BoundData>,
+    pub(crate) relief_k: f64,
     /// Planet radius in metres (for split-domain world-metre noise origins).
     pub(crate) radius_m: f64,
     /// Maximum quadtree subdivision depth for this planet radius.
@@ -537,8 +542,12 @@ pub(crate) fn split_distance(level: u32, fov_y: f32, viewport_height_px: f32, ta
     edge_l * (proj_k / target_px)
 }
 
+/// Added to the angle at which a tile's top stops being visible past the
+/// horizon, for rounding only (radians, about 130 m on Earth).
+const HORIZON_SLACK: f64 = 2e-5;
+
 /// Select visible CDLOD leaf tiles across all 6 cube faces for `input`.
-pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
+pub(crate) fn select_tiles(input: &SelectInput<'_>, out: &mut Vec<SelectedTile>) {
     out.clear();
     let cam_r = input.cam_pos.length().max(1e-6);
     let cam_dir = input.cam_pos / cam_r;
@@ -555,11 +564,12 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
     }
 
     struct Ctx<'a> {
-        input: &'a SelectInput,
+        input: &'a SelectInput<'a>,
         cam_r: f64,
         cam_dir: bevy::math::DVec3,
         r_ref: f64,
         horizon_angle: f64,
+        horizon_unit: f64,
         r_max: f64,
         max_vis_angle: f64,
         splits: [f64; (MAX_LEVEL as usize) + 2],
@@ -571,6 +581,7 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         cam_dir,
         r_ref,
         horizon_angle,
+        horizon_unit,
         r_max,
         max_vis_angle,
         splits,
@@ -600,8 +611,24 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         let min_dot = (1.0 - 0.5 * max_c2).clamp(-1.0, 1.0);
         let pc_angle = 2.0 * (0.5 * (pc - ctx.cam_dir).length()).clamp(0.0, 1.0).asin();
 
+        // The highest and lowest the drawn ground can be over this tile: its
+        // own bounds when there are some, else the planet-wide one.
+        let (r_lo, r_hi, max_vis_angle) = match ctx.input.bounds {
+            Some(b) => {
+                let (lo, hi) = b.node(face, level, ix, iy);
+                let r_hi = 1.0 + ctx.input.relief_k * hi as f64;
+                let r_lo = 1.0 + ctx.input.relief_k * (lo as f64).min(0.0);
+                // A point at `r_hi` is seen from the camera out to the
+                // tangent over the sea-level sphere and on to it (`acos`),
+                // a hair more for rounding.
+                let dip = (1.0 / r_hi.max(1.0)).clamp(-1.0, 1.0).acos();
+                (r_lo, r_hi.max(ctx.r_ref), ctx.horizon_angle.max(ctx.horizon_unit) + dip + HORIZON_SLACK)
+            }
+            None => (1.0, ctx.r_max, ctx.max_vis_angle),
+        };
+
         // Horizon / backface culling.
-        if pc_angle - alpha > ctx.max_vis_angle {
+        if pc_angle - alpha > max_vis_angle {
             return;
         }
 
@@ -611,16 +638,16 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         // so behind-camera tiles cull cleanly even at 1.7 m eye height.
         let fo = ctx.input.floating_origin;
         let corners = [
-            (c00 - fo).as_vec3(),
-            (c10 - fo).as_vec3(),
-            (c01 - fo).as_vec3(),
-            (c11 - fo).as_vec3(),
-            (c00 * ctx.r_max - fo).as_vec3(),
-            (c10 * ctx.r_max - fo).as_vec3(),
-            (c01 * ctx.r_max - fo).as_vec3(),
-            (c11 * ctx.r_max - fo).as_vec3(),
+            (c00 * r_lo - fo).as_vec3(),
+            (c10 * r_lo - fo).as_vec3(),
+            (c01 * r_lo - fo).as_vec3(),
+            (c11 * r_lo - fo).as_vec3(),
+            (c00 * r_hi - fo).as_vec3(),
+            (c10 * r_hi - fo).as_vec3(),
+            (c01 * r_hi - fo).as_vec3(),
+            (c11 * r_hi - fo).as_vec3(),
         ];
-        let bulge_pad = (ctx.r_max * (1.0 - min_dot)) as f32;
+        let bulge_pad = (r_hi * (1.0 - min_dot)) as f32;
         if ctx.input.frustum.culls_corners(&corners, bulge_pad) {
             return;
         }
@@ -801,6 +828,8 @@ pub(crate) struct TileState {
     pub(crate) pool_size: u32,
     pub(crate) last_active: u32,
     pub(crate) scratch: Vec<SelectedTile>,
+    /// Debug: select with the one planet-wide height bound (`PLANETSIM_NO_TILE_CULL`).
+    pub(crate) no_cull: bool,
     pub(crate) last_gpu: Vec<TileGpu>,
     pub(crate) target_px_at_4k: f32,
     /// Shared band 0/1 context-tile cache built on a worker thread (<= 2 ms/frame, L1-2e).
@@ -884,6 +913,7 @@ pub(crate) fn setup(
         pool_size: INITIAL_POOL as u32,
         last_active: 0,
         scratch: Vec::with_capacity(INITIAL_POOL),
+        no_cull: crate::util::config::AppConfig::get().no_tile_cull,
         last_gpu: Vec::with_capacity(INITIAL_POOL),
         target_px_at_4k: target_px_at_4k_setting(),
         ctx_cache: sim_detail::ctx::TileCtxCache::new(
@@ -1027,6 +1057,23 @@ pub(crate) fn update_tiles(
         .max(6_000.0);
     // Add generous margin for Phase 2 vertex displacement + Phase 6 focus patch relief.
     let max_relief_radii = ((max_elev_m + 3_500.0) * globe.shown_exaggeration.max(1.0) / globe.radius_m).clamp(0.002, 0.14);
+    // Per-patch height bounds, when they match what is on the GPU and nothing
+    // else moves the ground (a focus patch, a different displacement scale).
+    let uniform = tile_materials.get(&state.material).map(|m| (m.data.relief.x, m.data.params.y, m.data.focus.w, m.data.patch_lod.y));
+    let bounds = match (&globe.bounds, uniform) {
+        (Some(b), Some((k, strength, focus, patch)))
+            if !state.no_cull
+                && b.space_gen == globe.gpu_space_gen
+                && b.n_cells == globe.blend.n_cells as usize
+                && strength == crate::render::bounds::DISPLACEMENT_STRENGTH
+                && !(focus > 0.0 && patch > 0.0)
+                && k > 0.0 =>
+        {
+            Some(&**b)
+        }
+        _ => None,
+    };
+    let relief_k = uniform.map_or(0.0, |u| u.0 as f64);
     let input = SelectInput {
         cam_pos: origin.cam_pos,
         floating_origin: origin.origin,
@@ -1036,6 +1083,8 @@ pub(crate) fn update_tiles(
         viewport_height_px: viewport_h,
         target_px_at_4k: state.target_px_at_4k,
         max_relief_radii,
+        bounds,
+        relief_k,
         radius_m: globe.radius_m as f64,
         max_level: max_level_for_radius(globe.radius_m),
     };
@@ -1139,7 +1188,7 @@ mod tests {
         fov_y: f32,
         viewport_h: f32,
         aspect: f32,
-    ) -> SelectInput {
+    ) -> SelectInput<'static> {
         let cam_pos = bevy::math::DVec3::new(0.0, 0.0, 1.0 + altitude);
         // Look straight down at planet center when tilt_rad == 0; pitch up
         // toward +Y horizon by `tilt_rad`.
@@ -1167,6 +1216,8 @@ mod tests {
             viewport_height_px: viewport_h,
             target_px_at_4k: graphics_config().tile_px,
             max_relief_radii,
+            bounds: None,
+            relief_k: 0.0,
             radius_m: 6.371e6,
             max_level: max_level_for_radius(6.371e6),
         }
@@ -1484,6 +1535,8 @@ mod tests {
             viewport_height_px: 2160.0,
             target_px_at_4k: graphics_config().tile_px,
             max_relief_radii: 0.02,
+            bounds: None,
+            relief_k: 0.0,
             radius_m: 6.371e6,
             max_level: MAX_LEVEL,
         };
@@ -1648,6 +1701,7 @@ mod tests {
             pool_size: INITIAL_POOL as u32,
             last_active: 0,
             scratch: Vec::new(),
+            no_cull: false,
             last_gpu: Vec::new(),
             target_px_at_4k: graphics_config().tile_px,
             ctx_cache: sim_detail::ctx::TileCtxCache::new(32, sim_detail::ctx::CTX_BUDGET_MS),
