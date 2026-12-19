@@ -86,3 +86,92 @@ Surface (the biggest process): 36.7 → 24.3 ms.
   `save_and_load_at_every_tick_equals_never_saving` (saves and loads at each of 10 ticks with
   a pass pending, steps both one tick, compares tree keys and digest; asserts a refinement did
   happen).
+
+## 3. Final measurement (HEAD after 0d6a662, release, `profile -- 7 30`, queue held, 3 runs)
+
+| Run | mean | p50 | p90 | p99 = max |
+|---|---:|---:|---:|---:|
+| 1 | 110.6 | 109.7 | 122.0 | 131.0 |
+| 2 | 119.0 | 117.7 | 135.0 | 157.3 |
+| 3 | 114.3 | 115.7 | 125.1 | 133.2 |
+| mean of runs | 114.6 | 114.4 | 127.4 | 140.5 |
+| baseline (section 1) | 133.9 | 133.8 | 155.1 | 161.8 |
+
+Per process, ms per step (runs 1 / 2 / 3; baseline in brackets):
+crust 2.15 / 1.93 / 1.89 [1.90]; surface 21.7 / 23.2 / 22.3 [36.7]; isostasy 2.75 / 2.95 / 2.94
+[2.77]; tectonics 22.8 / 24.4 / 23.9 [26.7]; climate 29.9 / 32.5 / 31.2 [32.8]; life 5.8 / 6.2 /
+6.0 [6.1]; routing 4.3 / 4.8 / 4.3 [4.4]; refine_apply 16.0 / 17.8 / 16.7 [17.5]; refine plan
+about 4.7 [4.9].
+
+**Result: about 19 ms (14%) off the median; mean of the three runs' p50 is 114.4 ms, the
+median of them 115.7 ms. The 115 ms aim is met on the average and missed on the median of runs,
+with no room to spare (run-to-run spread of p50 is 8 ms on the same binary, as in the baseline,
+because the machine is shared).** The stop rule ("under 115 with a few ms to spare") is not
+reached; I stopped because the remaining candidates all either change results or are large.
+
+## 4. Small-drift options (level 6, 500 Myr, 3 seeds, `tick_drift`)
+
+"mean" is the mean over the last fifth of the run (every 10 ticks); "end" the final tick.
+Single runs of this system are chaotic: any change moves kinds and orders a lot, so only
+temperature, O2, ice and land share are a fair comparison. Variants run off the same code:
+base; life cadence 2 (`phase = 1`, `schedule.toml`); cryosphere cadence 2 (phase 0);
+`numerics.ice_iterations=4` (knob, default 8). No yardstick run of a trivial perturbation
+(ice_iterations=7) was finished: it was stopped when the machine became busy.
+
+| Seed | Variant | T °C (mean) | O2 bar | ice sea-level m | ice area % | land % | kinds | orders |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | base | 12.50 | 0.297 | 107.1 | 5.14 | 15.67 | 173.7 | 107.4 |
+| 1 | life 2 | 12.26 | 0.281 | 112.0 | 5.39 | 15.66 | 74.1 | 29.0 |
+| 1 | cryo 2 | 12.83 | 0.278 | 109.2 | 5.20 | 15.66 | 92.4 | 43.5 |
+| 1 | ice iter 4 | 14.01 | 0.282 | 88.7 | 4.41 | 15.79 | 62.1 | 27.6 |
+| 2 | base | 9.94 | 0.375 | 158.0 | 6.72 | 18.22 | 107.0 | 65.3 |
+| 2 | life 2 | 9.67 | 0.373 | 156.0 | 6.73 | 18.21 | 112.8 | 66.0 |
+| 2 | cryo 2 | 13.79 | 0.456 | 115.8 | 5.00 | 18.04 | 106.9 | 64.4 |
+| 2 | ice iter 4 | 11.55 | 0.410 | 134.2 | 5.79 | 18.23 | 107.2 | 59.7 |
+| 3 | base | 15.38 | 0.392 | 41.1 | 2.18 | 19.01 | 88.4 | 49.4 |
+| 3 | life 2 | 17.16 | 0.403 | 31.4 | 1.72 | 19.03 | 58.8 | 32.3 |
+| 3 | cryo 2 | 14.52 | 0.353 | 49.5 | 2.56 | 18.98 | 86.0 | 61.7 |
+| 3 | ice iter 4 | 14.54 | 0.355 | 47.4 | 2.47 | 18.95 | 58.2 | 34.7 |
+
+Readings: life cadence 2 holds T, O2, ice and land within seed-to-seed scatter in seeds 1
+and 2 and warms seed 3 by 1.8 K; but kinds and orders fall to 40-70% of base in seeds 1 and
+3 (a coarser life tick evolves fewer lineages). Cryosphere cadence 2 and ice_iterations 4
+both move ice by 10-30% and, through it, T and O2 (seed 2: +3.9 K for cadence 2). Both are
+visible in the world's character, not just noise. Time saved if taken: life cadence 2 about
+3 ms; ice_iterations 4 about 3.5 ms (cryosphere 12.1 → 8.2-8.5, measured); cryosphere cadence 2 about
+6 ms but as a period-2 spike unless spread.
+
+## 5. Decisions for review
+
+1. **No small-drift saving taken.** The target is met on average and missed by under 1 ms on
+   the median of runs; the drift options visibly change life (life 2) or ice, T and O2 (cryo
+   2, ice_iterations 4). Reverse/choose: set `life` `cadence = 2, phase = 1` in
+   `crates/sim/data/schedule.toml` (about -3 ms; check `ex baseline -- pulse 6 360`), or set
+   `numerics.ice_iterations = 4` (about -3.5 ms, no beat).
+2. **Cryosphere cadence 2 and G2.** G2 solves ice twice per tick (present climate and a cold
+   phase, `glacial_swing_k` 5 K, `glacial_fraction` 0.8). Recommendation: do not slow the
+   present-climate solve; if G2 needs savings, slow or shorten the cold-phase solve (it feeds
+   only a fraction of the ice state and is slower-changing). A cadence-2 direct write of the
+   solver output spikes every second tick (the solver is serial: 8 iterations over a heap
+   routing); `ice_iterations` is the beat-free knob. Decide when G2 is built.
+3. **Scratch buffers kept between ticks** (`RegolithScratch`, `TecScratch`, `RouteScratch`
+   spares, `per_face`): fresh per-tick allocations cost page faults on Windows (plan phase
+   17-23 ms → 4.8). They are `#[serde(skip)]` and rebuilt on load; reverting means allocating
+   per tick (slower, same results).
+4. **`sim::prof` module and `tick_drift` example** are kept as tools (spans cost one atomic
+   check when off). Remove with the `prof::span` calls if the owner wants the code smaller.
+
+## 6. Ranked cost list left (release, ms/step, current)
+
+| Item | ms | Estimate if done | Notes |
+|---|---:|---:|---|
+| `tp/plates_tick` (gather 9.4, scatter 2.7, uplift 1.7) | 15 | 4-6 | gather is the particle→leaf pass; parallel with counting sort as for regolith; needs care for sum order |
+| cryosphere | 12 | 3-6 | serial balance-flux solver; knobs above or colouring; G2 doubles it |
+| refine apply: flow.remap 5.4 + remap_fields 8 + coast 4.5 + tendency 4 | 17 | 3-5 | remap_fields per field parallel; coast distance Dijkstra |
+| regolith columns | 7 | 1-2 | plan 4.4 is still serial |
+| `deposit` | 3.5 | 1-2 | stack dependency, serial |
+| plan signals + Dijkstra | 4.7 | 1-2 | |
+
+Rejected: plates gather (complex, sum-order risk, left for its own task), `deposit`
+(serial dependency), routing flood and ice solver internals (serial by nature); shrinking
+the surface prep further (gain under 1 ms).
