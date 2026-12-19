@@ -63,6 +63,14 @@ disagree on order, this list wins.
    (tuning) and **V** (verification).
 8. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing), with boulders
    and glacial erratics: their rock comes from G2's till source record.
+   **The ground must give a sense of scale** (owner, 2026-12-18, after
+   flying the 3× relief build: decent, but boring, and the octave noise
+   gives no sense of scale). Noise summed over octaves looks alike at
+   every size. So the look has to come from things with a real size that
+   change with distance: pebbles and boulders, sand ripples, cracks,
+   talus, rock layers, channels, dunes, valleys. Noise only varies those.
+   Check: from screenshots alone, taken at 1.7 m, 100 m, 10 km and
+   200 km, a viewer can tell which is which.
 9. **Retire the focus patch** (L1-9), once L1-4 has taken over its rivers,
    rock and colour. Anything that still needs it (its plants) is dropped
    or waits for the next step.
