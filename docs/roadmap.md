@@ -211,6 +211,19 @@ fullscreen, vsync, frame limits).
 4. **Launcher**, after the menu: reads the same type and writes the same
    file. Open: its own program, or a first screen in the app.
 
+**Small fixes seen from space** (owner, 2026-12-19, from a night-side
+screenshot at 18,476 km, 4K; none touches the ground shader):
+- [ ] **Aurora ends:** the southern ring stops at full height at both ends
+  instead of thinning out as it curves behind the planet, and the northern
+  one shows some red past the rim at its left end. Check it together with
+  the small crumpled end left open when the aurora was merged.
+- [ ] **Stars** look like soft, blurry squares at 4K. They should be sharp
+  points, sized by brightness, without flicker as the camera moves.
+- [ ] **Panels:** Altitude and Forecast float over space at the lower left,
+  with a tiny empty box below them, and the bottom bar is empty when the
+  pointer is off the planet. Give rolled-up panels a tidy home at the
+  edges and hide the empty ones.
+
 **DLSS as a graphics setting** (owner, 2026-12-19; after the ground is
 fast enough without it, with the graphics config): draws at about two
 thirds of the resolution and scales up, RTX cards only, off by default.
