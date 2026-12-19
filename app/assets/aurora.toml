@@ -1,0 +1,32 @@
+# The aurora: curtains of light round the magnetic poles, drawn in the sky
+# shader (app/assets/shaders/aurora.wgsl, app/src/render/aurora.rs). Read once
+# at start (restart to change). Phase 1 of docs/deprecated/aurora.md: the
+# field and the star are settings here, not sim state, until the field becomes
+# a stock. Only seen with the real sun (not lit mode) and on the globe (not the
+# flat map), and only where the air has something to glow: oxygen gives green
+# curtains with red tops, nitrogen blue-violet, other air (CO2) a faint haze,
+# none no light.
+#
+#   format          schema version (1).
+#   enabled         false = no aurora at all.
+#   field           magnetic field strength, × Earth's. 0 = no field = no
+#                   aurora; a weak field gives a dimmer, wider oval.
+#   activity        star activity, × the Sun's. Brightens the curtains and,
+#                   with storms, widens the oval.
+#   tilt_deg        angle of the magnetic axis from the spin axis (Earth ~10).
+#   tilt_lon_deg    east longitude the axis leans toward (Earth's north
+#                   magnetic pole lies toward 72° W: -72).
+#   storm_level     -1 = the storm level wanders by itself (a slow random
+#                   walk, mostly quiet, now and then lively). 0 … 1 holds it
+#                   there: for tuning, and the demo's forced storm.
+#   brightness      overall gain on the light, for taste (1 = the look chosen
+#                   in docs/deprecated/aurora.md's phase 1 pictures).
+
+format = 1
+enabled = true
+field = 1.0
+activity = 1.0
+tilt_deg = 10.0
+tilt_lon_deg = -72.0
+storm_level = -1.0
+brightness = 1.0

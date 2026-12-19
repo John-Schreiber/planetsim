@@ -427,6 +427,7 @@ impl SimLoopState {
             }),
             comet_water_m: world.delivered_water_m3 / world.area_m2.iter().sum::<f64>(),
             pressure_bar: world.params.climate.surface_pressure_bar(),
+            n2_bar: world.params.climate.n2_bar.get(),
             dust_g_m2: world.climate_grid.climate.dust_column_g_m2,
             wind,
             current,

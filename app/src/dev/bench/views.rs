@@ -60,6 +60,12 @@ pub(super) struct View {
     /// Land and sea decided per pixel on the tiles (`PixelCoast`, the
     /// default); off draws the vertex coast, to price it.
     pub(super) pixel_coast: bool,
+    /// The aurora's pictures: the camera this many degrees from the magnetic
+    /// pole on the midnight side, facing it, the sun held opposite
+    /// (`aurora::pole_view`); the site and `sun` are ignored.
+    pub(super) pole: Option<f64>,
+    /// With `pole`: whether the aurora is drawn (off prices it by difference).
+    pub(super) aurora: bool,
 }
 
 /// A still view over the rugged site at 38 km: what the views below differ
@@ -77,6 +83,8 @@ const STILL: View = View {
     sweep: false,
     sweep_lo: MIN_ALTITUDE,
     pixel_coast: true,
+    pole: None,
+    aurora: true,
 };
 
 // ANCHOR: views
@@ -127,6 +135,15 @@ const VIEWS: &[View] = &[
     View { name: "coast-38km-vertex", site: Site::Coast, altitude: 0.006, pixel_coast: false, ..STILL },
     View { name: "coast-lowest", site: Site::Coast, altitude: MIN_ALTITUDE, ..STILL },
     View { name: "coast-lowest-vertex", site: Site::Coast, altitude: MIN_ALTITUDE, pixel_coast: false, ..STILL },
+    // The aurora (aurora.rs), each view with and without it, for its cost:
+    // the oval over the limb from orbit, the limb edge-on, and the ground
+    // under it looking up.
+    View { name: "aurora-orbit", altitude: 0.6, look_up: 0.70, pole: Some(62.0), ..STILL },
+    View { name: "aurora-orbit-off", altitude: 0.6, look_up: 0.70, pole: Some(62.0), aurora: false, ..STILL },
+    View { name: "aurora-limb", altitude: 0.15, look_up: 0.62, pole: Some(55.0), ..STILL },
+    View { name: "aurora-limb-off", altitude: 0.15, look_up: 0.62, pole: Some(55.0), aurora: false, ..STILL },
+    View { name: "aurora-ground", altitude: EYE_ALTITUDE, look_up: 0.85, pole: Some(30.0), ..STILL },
+    View { name: "aurora-ground-off", altitude: EYE_ALTITUDE, look_up: 0.85, pole: Some(30.0), aurora: false, ..STILL },
     // Ablations (`Ablate`): the ground shader cut to flat colour, and the bump
     // noise off. Last and grouped, since each change of ablation recompiles
     // the ground shader (a longer settle covers it).

@@ -88,9 +88,11 @@ pub(crate) fn register_globe_shaders(shaders: &mut Assets<bevy::shader::Shader>,
 /// atmosphere.wgsl with sky/air constants (`skylut.rs`) and `air.wgsl` prepended, as registered.
 fn atmosphere_wgsl() -> String {
     format!(
-        "{}\n{AIR_WGSL}\n{}",
+        "{}\n{AIR_WGSL}\n{}\n{}\n{}",
         crate::render::skylut::wgsl_consts(),
         include_str!("../../assets/shaders/atmosphere.wgsl"),
+        crate::render::aurora::wgsl_consts(),
+        include_str!("../../assets/shaders/aurora.wgsl"),
     )
 }
 
@@ -535,6 +537,71 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         }
     }
 
+    /// The atmosphere's uniform (the sky and the aurora's inputs) has the
+    /// fields, order and size of WGSL's `Atmosphere`.
+    #[test]
+    fn atmosphere_uniform_matches_wgsl_layout() {
+        use bevy::render::render_resource::encase::UniformBuffer;
+
+        let module = validate("atmosphere.wgsl", &super::atmosphere_wgsl());
+        let (members, span) = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match (&ty.name, &ty.inner) {
+                (Some(name), naga::TypeInner::Struct { members, span }) if name == "Atmosphere" => Some((members, *span)),
+                _ => None,
+            })
+            .expect("struct Atmosphere in atmosphere.wgsl");
+        assert_eq!(span as u64, super::AtmosphereUniform::SHADER_SIZE.get(), "WGSL struct Atmosphere differs from AtmosphereUniform");
+
+        let v = |x: f32| Vec4::splat(x);
+        let sentinel = super::AtmosphereUniform {
+            color: v(1.0),
+            camera: v(2.0),
+            params: v(3.0),
+            sun: v(4.0),
+            origin: v(5.0),
+            aurora_axis: v(6.0),
+            aurora_air: v(7.0),
+            aurora_geo: v(8.0),
+            aurora_time: v(9.0),
+            aurora_north: v(10.0),
+            aurora_south: v(11.0),
+        };
+        let mut buf = UniformBuffer::new(Vec::<u8>::new());
+        buf.write(&sentinel).expect("encode AtmosphereUniform");
+        let bytes = buf.into_inner();
+        assert_eq!(bytes.len(), span as usize);
+        let expected = [
+            "color", "camera", "params", "sun", "origin", "aurora_axis", "aurora_air", "aurora_geo", "aurora_time", "aurora_north",
+            "aurora_south",
+        ];
+        assert_eq!(members.len(), expected.len(), "AtmosphereUniform field count mismatch");
+        for (n, (m, name)) in members.iter().zip(expected).enumerate() {
+            assert_eq!(m.name.as_deref(), Some(name), "field name mismatch");
+            let off = m.offset as usize;
+            assert_eq!(&bytes[off..off + 4], &((n + 1) as f32).to_le_bytes(), "field {name} at offset {off} mismatch");
+        }
+    }
+
+    /// The aurora's constants and waves come from `aurora.rs` only: each
+    /// appears once in the atmosphere shader.
+    #[test]
+    fn atmosphere_shader_has_the_aurora_constants_once() {
+        let generated = crate::render::aurora::wgsl_consts();
+        let names: Vec<&str> = generated
+            .lines()
+            .filter_map(|l| l.strip_prefix("const ").or_else(|| l.strip_prefix("fn ")))
+            .map(|l| l.split([':', '(']).next().unwrap())
+            .collect();
+        assert!(names.len() >= 14, "{names:?}");
+        let src = super::atmosphere_wgsl();
+        for name in &names {
+            let one = src.matches(&format!("const {name}:")).count() + src.matches(&format!("fn {name}(")).count();
+            assert_eq!(one, 1, "{name}");
+        }
+    }
+
     /// The sky table's layout and Mie constants come from `skylut` only:
     /// each appears once in both the globe and atmosphere shaders.
     #[test]
@@ -561,12 +628,26 @@ pub struct AtmosphereUniform {
     pub color: Vec4,
     /// Camera position (planet-centred); w = shell radius.
     pub camera: Vec4,
-    /// x strength, y limb sharpness, z sun-side bias, w twilight strength.
+    /// x air strength (column), y dust optical depth, z sun-side bias, w
+    /// twilight strength.
     pub params: Vec4,
     /// Toward the sun; w = haze scale height (planet radii).
     pub sun: Vec4,
     /// Floating origin offset (planet radii, Bevy axes); w unused.
     pub origin: Vec4,
+    /// The aurora (`aurora.rs` sets these): the magnetic axis, w overall
+    /// brightness (0 = none).
+    pub aurora_axis: Vec4,
+    /// Colour mix from the air: x oxygen, y nitrogen, z other; w storm level.
+    pub aurora_air: Vec4,
+    /// x planet radius km, y layer height shift km, z layer bottom and w top
+    /// (planet radii).
+    pub aurora_geo: Vec4,
+    /// x app time s, y oval shift rad.
+    pub aurora_time: Vec4,
+    /// Substorm of the north and south: x local-time centre, y width, z extra brightness.
+    pub aurora_north: Vec4,
+    pub aurora_south: Vec4,
 }
 
 /// Marker on the sky atmosphere shell entity so its transform follows the floating origin.
@@ -590,6 +671,10 @@ pub struct AtmosphereMaterial {
     #[texture(11, dimension = "3d")]
     #[sampler(12)]
     pub sky: Handle<Image>,
+    /// The aurora's fine-ray texture (`aurora.rs`).
+    #[texture(13)]
+    #[sampler(14)]
+    pub aurora_rays: Handle<Image>,
 }
 
 impl Material for AtmosphereMaterial {
@@ -621,6 +706,10 @@ pub struct AtmosphereShell {
     pub day_night: bool,
     /// Dust in the air column, g/m² (set from each sim frame).
     pub dust_g_m2: f32,
+    /// Oxygen's and nitrogen's partial pressures, bar (set from each sim
+    /// frame): the aurora's colour.
+    pub o2_bar: f32,
+    pub n2_bar: f32,
 }
 
 pub fn spawn_atmosphere(
@@ -635,8 +724,15 @@ pub fn spawn_atmosphere(
             params: Vec4::new(1.0, 5.0, 0.7, 0.0),
             sun: Vec4::new(1.0, 1.0, 1.0, 0.0),
             origin: Vec4::ZERO,
+            aurora_axis: Vec4::ZERO,
+            aurora_air: Vec4::ZERO,
+            aurora_geo: Vec4::new(6371.0, 0.0, 1.0133, 1.0534),
+            aurora_time: Vec4::ZERO,
+            aurora_north: Vec4::ZERO,
+            aurora_south: Vec4::ZERO,
         },
         sky: crate::render::skylut::SKY_TABLE,
+        aurora_rays: crate::render::aurora::AURORA_RAYS,
     });
     commands.spawn((
         AtmosphereMesh,
@@ -645,7 +741,7 @@ pub fn spawn_atmosphere(
         Transform::from_scale(Vec3::splat(SKY_MESH_RADIUS)),
         crate::input::mapview::HideOnMap,
     ));
-    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true, dust_g_m2: 0.0 });
+    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true, dust_g_m2: 0.0, o2_bar: 0.21, n2_bar: 0.78 });
 }
 
 /// Optical depth per g/m² of dust in the column (mass extinction of mineral
@@ -659,6 +755,9 @@ pub fn update_atmosphere(
     mut globes: ResMut<Assets<GlobeMaterial>>,
     mut atmo_mesh: Query<&mut Transform, (With<AtmosphereMesh>, Without<Sun>)>,
     sun: Query<&Transform, (With<Sun>, Without<AtmosphereMesh>)>,
+    globe: Res<crate::render::globe::Globe>,
+    real_time: Res<Time<Real>>,
+    debug: Res<crate::render::aurora::AuroraDebug>,
 ) {
     let Ok(sun) = sun.single() else { return };
     let origin_f32 = origin.origin.as_vec3();
@@ -680,6 +779,26 @@ pub fn update_atmosphere(
         m.data.params.w = if shell.day_night { 0.3 * thickness } else { 0.0 };
         // Dust thickens the haze and tints it ochre (air.wgsl).
         m.data.params.y = (DUST_DEPTH_PER_G_M2 * shell.dust_g_m2.max(0.0)).min(4.0);
+        // The aurora: settings, the air's colours, and the clock.
+        let a = crate::render::aurora::uniforms(
+            crate::render::aurora::config(),
+            &debug,
+            &crate::render::aurora::Inputs {
+                o2_bar: shell.o2_bar,
+                n2_bar: shell.n2_bar,
+                pressure_bar: shell.pressure_bar,
+                radius_km: globe.radius_m * 1e-3,
+                shell: SHELL_RADIUS,
+                day_night: shell.day_night,
+                time_s: real_time.elapsed_secs_f64(),
+            },
+        );
+        m.data.aurora_axis = a.axis;
+        m.data.aurora_air = a.air;
+        m.data.aurora_geo = a.geo;
+        m.data.aurora_time = a.time;
+        m.data.aurora_north = a.north;
+        m.data.aurora_south = a.south;
         // The ground's haze uses the same air.
         let air = Vec4::new(m.data.params.x, m.data.params.y, height, SHELL_RADIUS);
         let color = m.data.color.truncate().extend(m.data.params.w);

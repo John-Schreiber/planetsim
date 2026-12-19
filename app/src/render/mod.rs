@@ -16,6 +16,7 @@ pub(crate) mod shader_defs;
 pub(crate) mod shore;
 pub(crate) mod sky;
 pub(crate) mod skylut;
+pub(crate) mod aurora;
 pub(crate) mod spaceview;
 pub(crate) mod tiles;
 pub(crate) mod topology;
@@ -35,6 +36,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<fauna::Fauna>()
             .init_resource::<flow::FlowField>()
             .init_resource::<skylut::SkyTableState>()
+            .init_resource::<aurora::AuroraDebug>()
             .add_plugins((
                 MaterialPlugin::<effects::AtmosphereMaterial>::default(),
                 MaterialPlugin::<effects::GlobeMaterial>::default(),
@@ -49,6 +51,7 @@ impl Plugin for RenderPlugin {
                     effects::register_shaders,
                     noisetex::register,
                     skylut::register,
+                    aurora::register,
                     globe::setup,
                     tiles::setup.after(globe::setup),
                     moon::spawn_moon,

@@ -250,6 +250,42 @@ const AURORA_DEMO: &[(f32, &str)] = &[
     (9.0, "shot"),
     (9.1, "sunaz=0,40"),
     (11.0, "shot"),
+    // Night, from the ground 7° equatorward of the midnight oval: looking
+    // north and up at the curtains, and straight overhead.
+    (11.1, "viewpole=30,eye"),
+    (11.2, "aurora=time:600"),
+    (11.3, "look=0.85"),
+    (14.0, "shot"),
+    (14.1, "look=1.25"),
+    (16.0, "shot"),
+    (16.1, "look=2.3"),
+    (18.0, "shot"),
+    // The same view in lit mode: no aurora.
+    (18.1, "look=1.25"),
+    (18.2, "lit"),
+    (20.0, "shot"),
+    (20.1, "real"),
+    // From orbit, the oval over the limb, and the limb edge-on.
+    (20.2, "viewpole=62,0.6"),
+    (20.3, "look=0.70"),
+    (22.5, "shot"),
+    (22.6, "look=0.85"),
+    (24.0, "shot"),
+    (24.1, "viewpole=55,0.15"),
+    (24.2, "look=0.62"),
+    (26.0, "shot"),
+    (26.05, "look=0.72"),
+    (27.5, "shot"),
+    (27.6, "aurora=storm:0.9"),
+    (27.7, "aurora=sub:14"),
+    (29.5, "shot"),
+    (29.6, "aurora=reset"),
+    // Without oxygen, and with air that is mostly CO2.
+    (29.7, "aurora=air:0,0.8,0.82"),
+    (31.5, "shot"),
+    (31.6, "aurora=air:0,0,0.04"),
+    (33.5, "shot"),
+    (33.6, "aurora=reset"),
 ];
 
 /// `PLANETSIM_DEMO=overhead`: the same spot looking straight down from 100
@@ -457,6 +493,8 @@ pub(crate) fn demo(
                 };
                 let best = (0..n).filter(|&i| e[i] > sea && warm(i)).max_by(|&a, &b| score(a).total_cmp(&score(b)));
                 if let Some(i) = best {
+                    let p = crate::to_bevy(t.pos[i]).normalize();
+                    eprintln!("demo: site at {:.1}° N, yaw {:.1}°", p.y.asin().to_degrees(), p.x.atan2(p.z).to_degrees());
                     *inspected = Some(crate::to_bevy(t.pos[i]).normalize());
                 }
             }
@@ -498,6 +536,26 @@ pub(crate) fn demo(
                 // centre, which may be sea).
                 let at = mailbox.fire_peak().unwrap_or(h.dir);
                 let _ = link.tx.send(Command::Ignite(at, state.brush_radians() * 2.0));
+            }
+            "lit" => day.on = false,
+            "real" => day.on = true,
+            _ if what.starts_with("aurora=") => {
+                // `aurora=storm:x`, `air:o2,n2,bar`, `time:s`, `sub:age`,
+                // `off`, `reset`: the aurora's debug overrides.
+                let what = what[7..].to_string();
+                commands.queue(move |w: &mut World| {
+                    let mut d = w.resource_mut::<crate::render::aurora::AuroraDebug>();
+                    let (key, val) = what.split_once(':').unwrap_or((what.as_str(), ""));
+                    let nums: Vec<f32> = val.split(',').filter_map(|v| v.parse().ok()).collect();
+                    match key {
+                        "storm" => d.storm = nums.first().copied(),
+                        "air" if nums.len() == 3 => d.air = Some((nums[0], nums[1], nums[2])),
+                        "time" => d.time = nums.first().copied(),
+                        "sub" => d.substorm_age = nums.first().copied(),
+                        "off" => d.off = true,
+                        _ => *d = Default::default(),
+                    }
+                });
             }
             "pause" => {
                 let _ = link.tx.send(Command::TogglePause);
@@ -553,6 +611,28 @@ pub(crate) fn demo(
                 orbit.target_altitude = alt;
                 orbit.heading = f.get(3).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).to_radians();
                 orbit.look_pitch = 0.0;
+            }
+            _ if what.starts_with("viewpole=") => {
+                // `viewpole=D,alt`: the camera `D`° from the magnetic pole on
+                // the midnight side (the sun held opposite), facing the pole,
+                // so the oval lies ahead whatever the land below.
+                let f: Vec<f64> = what[9..].split(',').filter_map(|v| v.parse().ok()).collect();
+                let v = crate::render::aurora::pole_view(crate::render::aurora::config(), f.first().copied().unwrap_or(30.0));
+                orbit.spin = false;
+                orbit.flying = None;
+                orbit.pitch = v.pitch;
+                orbit.yaw = v.yaw;
+                orbit.heading = v.heading;
+                let alt = if what.ends_with("eye") {
+                    crate::input::camera::eye_altitude_radii(globe.radius_m as f64)
+                } else {
+                    f.get(1).copied().unwrap_or(0.1)
+                };
+                orbit.altitude = alt;
+                orbit.target_altitude = alt;
+                orbit.look_pitch = 0.0;
+                day.on = true;
+                day.fixed = Some(v.sun);
             }
             _ if what.starts_with("sunaz=") => {
                 // `sunaz=az,el`: a held sun, `az` degrees clockwise from
