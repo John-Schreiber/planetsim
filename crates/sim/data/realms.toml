@@ -3,9 +3,18 @@
 # trophic pyramid (docs/growth-directions.md §1h; docs/data-schemas.md,
 # "realms.toml").
 #
-# DRAFT (2026-12-11, branch data-schemas): not read yet; for layer 4 (and
-# layer 1 placeholders). Realms replace the two-valued `Habitat` (sea,
-# land) when orders replace lineages.
+# READ by `src/realms.rs` since the life-orders work (2026-12-18). Fields
+# the simulation answers per region: water_depth, elevation_above_sea,
+# hydrothermal_flux (the region's vent value, 0-1), temperature,
+# water_temperature. A realm whose bounds name any other field stays
+# closed (`Realm::closed_by`): shore (coast_distance), fresh_water
+# (lake_level), ice (ice_m), brine (salinity), subsurface (regolith_m);
+# `tests/realms.rs` lists them. Not read: `varied_by`, `bounds_rule`,
+# `milestone`, `open_at_start` (every open realm is open to kinds that meet
+# `opened_by`), `visibility`, `writable`, `grant`.
+#
+# Realms replace the two-valued `Habitat` (sea, land) when orders replace
+# lineages; `Habitat` is kept for the climate and geology.
 #
 # A leaf belongs to every realm whose bounds it meets (a coast leaf is in
 # the shore and the sunlit sea). Bounds are AND-ed ranges over fields, so

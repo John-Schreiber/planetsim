@@ -62,11 +62,17 @@ rules.ui.inspect = function(ctx: any)
 		local era = if ctx.era and ctx.era ~= "" then string.format(", %s era", ctx.era) else ""
 		table.insert(
 			nodes,
-			text(string.format("%d species here%s (click one for its field guide)", total, era), { size = 12, role = "dim" })
+			text(
+				string.format("%d species in %d orders here%s (click an order for its field guide)", total, ctx.total_orders or #species, era),
+				{ size = 12, role = "dim" }
+			)
 		)
 		local list: { any } = {}
 		for _, sp in species do
-			local label = string.format("%3.0f %%  %s (%s)", sp.share_pct or 0, sp.name or "", sp.kind or "")
+			local label = string.format("%3.0f %%  %s (%s) · %d species", sp.share_pct or 0, sp.name or "", sp.kind or "", sp.species_here or 1)
+			if sp.drawn and sp.drawn ~= "" then
+				label = label .. ", e.g. " .. sp.drawn
+			end
 			table.insert(list, {
 				kind = "button",
 				label = label,
@@ -78,8 +84,8 @@ rules.ui.inspect = function(ctx: any)
 			table.insert(nodes, { kind = "divider" })
 			table.insert(nodes, kv(ctx.lead_genus, ctx.lead_etymology, "dim"))
 		end
-		if total > #species then
-			table.insert(nodes, text(string.format("… and %d more", total - #species), { size = 12, role = "dim" }))
+		if (ctx.total_orders or #species) > #species then
+			table.insert(nodes, text(string.format("… and %d more orders", (ctx.total_orders or #species) - #species), { size = 12, role = "dim" }))
 		end
 	end
 

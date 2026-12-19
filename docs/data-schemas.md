@@ -607,7 +607,9 @@ export type Marks = {
 }
 
 export type WorldStats = {                         -- today's rules::World, read-only
-    myr: number, biomass: number, alive: number, complex: number,
+    myr: number, biomass: number, alive: number, ways: number, complex: number,
+    -- alive: orders alive; ways: distinct (habitat, energy, tier, trait set) among them;
+    -- income pays for ways (rules/credits.luau).
     temperature_c: number, o2_bar: number, co2_ppm: number,
     land_biomass: number, fire: number, tool_users: number,
     oxygenic_share: number, multicellular_share: number, flight_share: number,

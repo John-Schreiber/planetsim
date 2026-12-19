@@ -1565,14 +1565,15 @@ mod tests {
         // Verify limb refinement at globe view: silhouette tiles refine finer than nadir.
         let globe_in = test_camera_input(2.9, 0.0, 0.70, 2160.0, 16.0 / 9.0);
         select_tiles(&globe_in, &mut out);
+        // (The tile whose centre is nearest the nadir: a fixed cap around it
+        // holds no tile centre when tiles are large.)
         let nadir_lvl = out
             .iter()
-            .filter(|t| {
-                let pc = bevy::math::DVec3::from_array(cube_to_sphere_f64(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size));
-                pc.dot(bevy::math::DVec3::Z) > 0.95
+            .max_by(|a, b| {
+                let up = |t: &SelectedTile| bevy::math::DVec3::from_array(cube_to_sphere_f64(t.face as usize, t.u0 + 0.5 * t.size, t.v0 + 0.5 * t.size)).z;
+                up(a).total_cmp(&up(b))
             })
             .map(|t| t.level)
-            .min()
             .unwrap();
         let limb_lvl = out
             .iter()

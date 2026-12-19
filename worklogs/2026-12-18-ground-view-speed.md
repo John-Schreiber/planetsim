@@ -154,6 +154,12 @@ are only known after startup).
 
 ## Decisions for review
 
+0. **Ground triangles 12 px instead of 8** (`tile_px` in
+   `app/assets/graphics.toml`; chosen by the coordinator, 2026-12-19, owner
+   asleep). Side by side at full 4K size, 8 and 12 look equally detailed;
+   16 is coarser. Saves 16 ms at eye height and 10 ms at 100 m. Reverse:
+   set it back to 8.
+
 1. **Tiles nearest first by tile centre** (always on). Reverse: delete the sort in `tiles.rs::update_tiles`.
 2. **Wall blend 0.62-0.72 of sin(slope)** (was 0.5-0.85) and its height lift from the interpolated cell code. Visible difference only on slopes between about 38 and 46 degrees (6.5 % of pixels differ by more than 8/255 in the hover view; none visible at 38 km or eye in side-by-side). Reverse: `WALL_LO`/`WALL_HI` in `globe.wgsl`.
 3. **Interpolated cell code and amplitude replace the per-pixel leaf lookup** (`coast_tiles.wgsl` deleted; bindings 15 and 17 are vertex-only). The cells' blend is smooth over leaves; the coast noise still runs per pixel. Reverse: git revert `9f857cc`.

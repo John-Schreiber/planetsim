@@ -15,6 +15,11 @@ pub struct InspectedSpecies {
     pub share: f32,
     pub genus_name: String,
     pub genus_etymology: String,
+    /// The kind is an order: species it holds in this region, and a few
+    /// drawn from its statistics here (`Evolution::species_draw`).
+    pub order_name: String,
+    pub species_here: u32,
+    pub drawn: Vec<String>,
 }
 
 /// Structured summary of a single space cell for UI inspection panels and status lines.
@@ -42,6 +47,8 @@ pub struct RulesWorldSnapshot {
     pub myr: f64,
     pub biomass: f64,
     pub alive: usize,
+    /// Distinct ways of life and species (`LifeTotals`).
+    pub ways: usize,
     pub complex: usize,
     pub temperature_c: f64,
     pub o2_bar: f64,
@@ -113,6 +120,9 @@ impl World {
                     share: pop / total,
                     genus_name,
                     genus_etymology,
+                    order_name: life.taxa[life.taxon_at(l.genus, crate::evolution::Rank::Order) as usize].name.clone(),
+                    species_here: life.species_in(k, region, &self.params.evolution) as u32,
+                    drawn: (1..4).filter_map(|rank| life.species_draw(k, region, rank, &self.params.evolution)).map(|d| d.name).collect(),
                 }
             })
             .collect();
@@ -163,6 +173,7 @@ impl World {
             myr: self.time_yr / 1e6,
             biomass: t.biomass,
             alive: t.alive,
+            ways: t.ways as usize,
             complex,
             temperature_c: self.climate.global_mean_c,
             o2_bar: self.params.climate.o2_bar.get(),

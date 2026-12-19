@@ -14,6 +14,7 @@
 - [Microclimate spec: local climate from the leaves down to a metre](microclimate-spec.md)
 - [Pace spec: smooth time from the sim to the screen](pace-spec.md)
 - [Life roles spec: placeholder life by role, before procedural bodies](life-roles-spec.md)
+- [Life by orders: fewer, more distinct kinds](life-orders-plan.md)
 - [Layer 1 build plan: human scale, from the specs to code](layer1-plan.md)
 - [Data schemas and the mod format](data-schemas.md)
 - [Port plan for 0c: the sim and the app onto sim-space](port-plan-0c.md)
