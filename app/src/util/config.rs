@@ -42,9 +42,6 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_BENCH_VISIBLE`: after each still view, count which of the
     /// drawn tiles can be seen (`bench/visible.rs`; slow, off by default).
     pub(crate) bench_visible: bool,
-    /// `PLANETSIM_NO_TILE_CULL`: select tiles against the one planet-wide height
-    /// bound instead of per-patch bounds (to compare pictures: they must match).
-    pub(crate) no_tile_cull: bool,
     /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
     /// CDLOD globe tiles (A/B comparison escape hatch).
     pub(crate) legacy_globe: bool,
@@ -125,7 +122,6 @@ impl AppConfig {
             bench_views,
             bench_live: is_truthy(get("PLANETSIM_BENCH_LIVE").as_deref()),
             bench_visible: is_truthy(get("PLANETSIM_BENCH_VISIBLE").as_deref()),
-            no_tile_cull: is_truthy(get("PLANETSIM_NO_TILE_CULL").as_deref()),
             legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
             patch_enabled: is_truthy(get("PLANETSIM_PATCH").as_deref()),
             patch_km,
