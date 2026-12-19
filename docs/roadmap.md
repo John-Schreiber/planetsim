@@ -113,6 +113,13 @@ disagree on order, this list wins.
      cell the sim says is lake. Shores then follow the terrain and are
      crisp, as the sea coast is, with the sea's water look. They must not
      move with zoom. Dried basins get the same shore around salt flats.
+     Two kinds of blue show today: those soft lakes above sea level, and
+     crisp-edged pools inland where the ground lies below sea level, drawn
+     as sea. Both should look like one kind of lake. Decide whether a
+     closed basin below sea level fills to sea level at all, or only as far
+     as its rain and rivers allow (Death Valley, the Dead Sea). Rivers
+     should reach the shores, and not run in straight lines from cell to
+     cell.
      Wetlands (W) use it later: a ragged, half-wet fringe where water and
      plants mix, darker and greener than open water.
    - **Mountain shadows from horizons** (owner, 2026-12-19), with the item
