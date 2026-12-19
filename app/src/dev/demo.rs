@@ -230,6 +230,28 @@ const SKY_DEMO: &[(f32, &str)] = &[
     (19.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=aurora` (with `PLANETSIM_DEMO_SITE=polar`: the highest
+/// land north of 57°): the aurora from orbit, at the limb and from the ground
+/// (docs/deprecated/aurora.md, phase 1 and 4), at a held hour with the sun on
+/// the far side of the planet; then a sunset from the same spot, for
+/// comparing the sky with and without the aurora, and the air variants.
+/// `view=lat,lon,alt[,heading]` places the camera (degrees; longitude from
+/// the site, altitude in radii), `sunaz=az,el` the sun (degrees, from the
+/// site).
+const AURORA_DEMO: &[(f32, &str)] = &[
+    (4.0, "rugged"),
+    (4.1, "uninspect"),
+    (4.2, "bare"),
+    (4.3, "pause"),
+    // A sunset: the sun a degree above the horizon, same camera as the next.
+    (4.4, "sunaz=0,1.5"),
+    (4.5, "view=site,0,eye,0"),
+    (4.6, "look=0.45"),
+    (9.0, "shot"),
+    (9.1, "sunaz=0,40"),
+    (11.0, "shot"),
+];
+
 /// `PLANETSIM_DEMO=overhead`: the same spot looking straight down from 100
 /// and 500 km, at noon (overhead slope contrast off, then the default) and
 /// at dusk, the sim paused (relief under a high sun; owner feedback
@@ -356,6 +378,7 @@ pub(crate) fn demo(
         Some("relief") => RELIEF_DEMO,
         Some("sky") => SKY_DEMO,
         Some("overhead") => OVERHEAD_DEMO,
+        Some("aurora") => AURORA_DEMO,
         Some("coastab") => COASTAB_DEMO,
         Some("ui") => UI_DEMO,
         Some("spaceview") => SPACEVIEW_DEMO,
@@ -412,7 +435,9 @@ pub(crate) fn demo(
                 // PLANETSIM_DEMO_SITE=tropics: the highest land within 25°
                 // of the equator, mostly below the snow, to see rock colours.
                 let tropics = cfg.demo_site.as_deref().is_some_and(|x| x.contains("tropics"));
-                let warm = |i: usize| !tropics || crate::to_bevy(t.pos[i]).normalize().y.abs() < 0.42;
+                // PLANETSIM_DEMO_SITE=polar: the highest land north of 57°.
+                let polar = cfg.demo_site.as_deref().is_some_and(|x| x.contains("polar"));
+                let warm = |i: usize| (!tropics || crate::to_bevy(t.pos[i]).normalize().y.abs() < 0.42) && (!polar || crate::to_bevy(t.pos[i]).normalize().y > 0.84);
                 // PLANETSIM_DEMO_SITE=coast: a low shore cell (land with sea
                 // beside it) under the highest land, to see the coast.
                 // Both combine: `tropics-coast`.
@@ -507,6 +532,41 @@ pub(crate) fn demo(
                 day.season = 0.0;
                 day.day_seconds = 1e9;
                 day.hour_angle = ((d[1].atan2(d[0])) as f32 + past).rem_euclid(std::f32::consts::TAU);
+            }
+            _ if what.starts_with("view=") => {
+                // `view=lat,lon,alt[,heading]`: degrees (`site` = the site's
+                // latitude), longitude from the site's, altitude in radii or
+                // `eye`, heading clockwise from north.
+                let f: Vec<&str> = what[5..].split(',').collect();
+                let site = inspected.unwrap_or(h.bevy_dir);
+                let (site_lat, site_lon) = ((site.y as f64).clamp(-1.0, 1.0).asin(), (site.x as f64).atan2(site.z as f64));
+                orbit.spin = false;
+                orbit.flying = None;
+                orbit.pitch = if f[0] == "site" { site_lat } else { f[0].parse::<f64>().unwrap_or(0.0).to_radians() };
+                orbit.yaw = site_lon + f.get(1).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0).to_radians();
+                let alt = match f.get(2) {
+                    Some(&"eye") => crate::input::camera::eye_altitude_radii(globe.radius_m as f64),
+                    Some(v) => v.parse().unwrap_or(orbit.altitude),
+                    None => orbit.altitude,
+                };
+                orbit.altitude = alt;
+                orbit.target_altitude = alt;
+                orbit.heading = f.get(3).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).to_radians();
+                orbit.look_pitch = 0.0;
+            }
+            _ if what.starts_with("sunaz=") => {
+                // `sunaz=az,el`: a held sun, `az` degrees clockwise from
+                // north and `el` above the horizon, as seen from the site.
+                let f: Vec<f64> = what[6..].split(',').filter_map(|v| v.parse().ok()).collect();
+                let site = inspected.unwrap_or(h.bevy_dir);
+                let (out, north, east) = crate::input::camera::frame_f64(
+                    (site.x as f64).atan2(site.z as f64),
+                    (site.y as f64).clamp(-1.0, 1.0).asin(),
+                );
+                let (az, el) = (f.first().copied().unwrap_or(0.0).to_radians(), f.get(1).copied().unwrap_or(0.0).to_radians());
+                let d = out * el.sin() + (north * az.cos() + east * az.sin()) * el.cos();
+                day.on = true;
+                day.fixed = Some(d.as_vec3().normalize());
             }
             _ if what.starts_with("look=") => {
                 orbit.look_pitch = what[5..].parse().unwrap_or(orbit.look_pitch);
