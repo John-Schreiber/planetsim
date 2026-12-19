@@ -106,6 +106,13 @@ disagree on order, this list wins.
      (`ground.rs`), so this needs a link to oxygen (sim branch).
      The gullies must be real ground or a fixed baked shape, not noise, and
      not move with zoom.
+   - **Fine relief on low ground** (owner, 2026-12-19: the base feels
+     stronger, but low elevations need more fine detail). Mountains carry
+     the shape today and plains are nearly smooth. Give lowlands forms with
+     real sizes, not more noise: small stream valleys that join up, low
+     divides, terraces and floodplains along rivers, gentle hills. Glacial
+     forms (drumlins, eskers, kettles) come with G2. First find out how the
+     drawn height fades its detail with elevation.
    - **Shadows filled by the air** (owner): more ambient light on the
      ground, scaled by air density and haze. Near-vacuum gives hard lunar
      shadows, Earth soft blue ones, thick haze a dim, almost shadowless
@@ -288,6 +295,14 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
   instead of thinning out as it curves behind the planet, and the northern
   one shows some red past the rim at its left end. Check it together with
   the small crumpled end left open when the aurora was merged.
+- [ ] **Blue step in a circle** (owner, 2026-12-19, build
+  `2026-12-19-1434-ground`, polar sea ice, low sun, day and night on): outside
+  a large arc, ground and ice are bluer by about (2, 5, 8) of 255, over a
+  band some 25 to 50 pixels wide. Not a moon shadow (no such code), and the
+  haze's single scattering is smooth there (computed along a line of
+  ground points). Not checked: the multiple-scattering table, the skylight
+  row lookup, the aurora mesh. First see whether it moves with the camera or
+  stays on the planet.
 - [ ] **Stars** look like soft, blurry squares at 4K. They should be sharp
   points, sized by brightness, without flicker as the camera moves.
 - [ ] **Panels:** Altitude and Forecast float over space at the lower left,
