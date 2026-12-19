@@ -668,3 +668,23 @@ fn crowded_groups_compete_harder() {
     let (calm, harsh) = (run(0.0), run(2.0));
     assert!(harsh < calm, "slots press: {calm} → {harsh}");
 }
+
+/// A family-rank gain that changes neither habitat nor energy source
+/// changes the kind itself.
+#[test]
+fn family_rank_gains_stay_in_the_kind() {
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    assert!(evo.spec(innov::ANTIFREEZE).founds > Rank::Order, "antifreeze is a family-rank gain");
+    let mut l = lineage(&mut evo, Habitat::Sea, Energy::Photo, bit(innov::PHOTOSYNTHESIS) | bit(innov::MULTICELLULAR));
+    l.pop[3] = 0.5;
+    let tol = l.t_tol;
+    evo.lineages.push(l);
+    evo.found_with(&p, 0, innov::ANTIFREEZE, p.t_max_c);
+    assert_eq!(evo.lineages.len(), 1, "no new kind");
+    assert!(evo.lineages[0].has(innov::ANTIFREEZE));
+    assert!((evo.lineages[0].t_tol - tol * evo.spec(innov::ANTIFREEZE).gain.tolerance_mul).abs() < 1e-9);
+    assert_eq!(evo.origins[innov::ANTIFREEZE], 1);
+    assert!(evo.discovered & bit(innov::ANTIFREEZE) != 0);
+    assert!(evo.lineages[0].radiation >= 1.0);
+}
