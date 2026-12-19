@@ -309,6 +309,24 @@ pub struct Timings {
     /// grid's update (regridding plus `Climate::update`, whose own phases
     /// are in `Climate::timings`); fine-space water fields; fertility.
     pub climate_parts: ClimateParts,
+    /// Parts of `surface` (wall time, accumulated).
+    pub surface_parts: SurfaceParts,
+}
+
+/// See `Timings::surface_parts`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SurfaceParts {
+    /// Pre-incision copy and the erodibility with regolith cover.
+    pub prep: Duration,
+    pub stream_power: Duration,
+    pub deposit: Duration,
+    /// Wind deflation and dust fall.
+    pub dust: Duration,
+    pub diffuse: Duration,
+    pub threshold: Duration,
+    /// `update_regolith`.
+    pub regolith: Duration,
+    pub impacts: Duration,
 }
 
 /// See `Timings::climate_parts`.
@@ -349,6 +367,16 @@ impl Timings {
                 fertility: d(self.climate_parts.fertility, before.climate_parts.fertility),
                 cryosphere: d(self.climate_parts.cryosphere, before.climate_parts.cryosphere),
                 seasons: d(self.climate_parts.seasons, before.climate_parts.seasons),
+            },
+            surface_parts: SurfaceParts {
+                prep: d(self.surface_parts.prep, before.surface_parts.prep),
+                stream_power: d(self.surface_parts.stream_power, before.surface_parts.stream_power),
+                deposit: d(self.surface_parts.deposit, before.surface_parts.deposit),
+                dust: d(self.surface_parts.dust, before.surface_parts.dust),
+                diffuse: d(self.surface_parts.diffuse, before.surface_parts.diffuse),
+                threshold: d(self.surface_parts.threshold, before.surface_parts.threshold),
+                regolith: d(self.surface_parts.regolith, before.surface_parts.regolith),
+                impacts: d(self.surface_parts.impacts, before.surface_parts.impacts),
             },
         }
     }
@@ -909,6 +937,7 @@ impl World {
             let p = &self.params;
             let sea = p.sea_level_m;
             if opts.erosion {
+                let mut t_part = Instant::now();
                 self.pre_incision.copy_from_slice(self.fields.values(H.elevation));
                 // Loose cover erodes more easily than bedrock
                 // (`surface.regolith_erodibility`; 1 = no difference); exposed
@@ -933,7 +962,11 @@ impl World {
                 });
                 let (elev, erod) = self.fields.values_mut2(H.elevation, H.erodibility);
                 let erod: &[f64] = covered.as_deref().unwrap_or(erod);
+                timings.surface_parts.prep += t_part.elapsed();
+                t_part = Instant::now();
                 erosion::stream_power(elev, &self.flow, sea, p.k_fluvial, erod, p.m_exp, dt);
+                timings.surface_parts.stream_power += t_part.elapsed();
+                t_part = Instant::now();
                 let dep = erosion::Deposition {
                     g: p.deposition_g,
                     alluvial_slope: p.alluvial_slope,
@@ -957,6 +990,8 @@ impl World {
                 );
                 self.sediment_to_deep_ocean_m3 += deep_lost;
                 self.rock_budget.deep_ocean_m3 += deep_lost;
+                timings.surface_parts.deposit += t_part.elapsed();
+                t_part = Instant::now();
                 // Wind: deflation of bare dry ground, dust fall downwind and in basins.
                 {
                     let (src, fall) = (&self.climate.dust_source_m_yr, &self.climate.dust_deposition_m_yr);
@@ -971,6 +1006,8 @@ impl World {
                     self.rock_budget.dust_lifted_m3 += lifted;
                     self.rock_budget.dust_deposited_m3 += dropped;
                 }
+                timings.surface_parts.dust += t_part.elapsed();
+                t_part = Instant::now();
                 erosion::diffuse(
                     &self.space,
                     self.fields.values_mut(H.elevation),
@@ -984,6 +1021,8 @@ impl World {
                     dt,
                     &mut self.scratch,
                 );
+                timings.surface_parts.diffuse += t_part.elapsed();
+                t_part = Instant::now();
                 erosion::threshold_slopes(
                     &self.space,
                     self.fields.values_mut(H.elevation),
@@ -994,12 +1033,16 @@ impl World {
                     p.reference_spacing_km,
                     p.threshold_slope_scale_exp,
                 );
+                timings.surface_parts.threshold += t_part.elapsed();
             }
         }
+        let t_part = Instant::now();
         // Update regolith, regolith_mix, lithification, and strip eroded bedrock
         // from particle columns before craters so crater excavation is accounted
         // once in `apply_crater_columns` without double-counting.
         self.update_regolith(dt);
+        timings.surface_parts.regolith += t_part.elapsed();
+        let t_part = Instant::now();
         if opts.impacts {
             let pressure = self.params.climate.surface_pressure_bar();
             let mut arrived = impacts::sample(&self.params.impacts, &mut self.rng, dt, self.time_yr, pressure);
@@ -1018,6 +1061,7 @@ impl World {
             }
             self.impacts.extend(arrived);
         }
+        timings.surface_parts.impacts += t_part.elapsed();
         lap(&mut timings.surface);
 
         self.relax_isostasy(dt);
