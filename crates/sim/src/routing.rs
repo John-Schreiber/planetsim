@@ -98,32 +98,73 @@ impl RouteScratch {
         use sim_space::Origin;
         let n = space.len();
         let pos = space.samples();
-        let mut new_start = Vec::with_capacity(n + 1);
-        let mut new_touch = Vec::with_capacity(self.touch.len() + 256);
-        new_start.push(0u32);
-        for (i, &o) in remap.origin.iter().enumerate() {
-            let reused = match o {
+        // Each leaf's list: the old one carried over when every leaf in it
+        // still exists, else found again. The found ones first (in
+        // parallel; they are few), then the lists laid end to end.
+        let old_touch = &self.touch;
+        let old_start = &self.touch_start;
+        let carried = |i: usize| -> Option<&[(u32, f64)]> {
+            match remap.origin[i] {
                 Origin::Same { old } => {
                     let ou = old as usize;
-                    let slice = &self.touch[self.touch_start[ou] as usize..self.touch_start[ou + 1] as usize];
-                    if slice.iter().all(|&(j, _)| old_to_new[j as usize] != u32::MAX) {
-                        for &(j, d) in slice {
-                            new_touch.push((old_to_new[j as usize], d));
+                    let slice = &old_touch[old_start[ou] as usize..old_start[ou + 1] as usize];
+                    slice.iter().all(|&(j, _)| old_to_new[j as usize] != u32::MAX).then_some(slice)
+                }
+                Origin::Child { .. } | Origin::Merged { .. } => None,
+            }
+        };
+        let fresh: Vec<Option<Vec<(u32, f64)>>> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                carried(i).is_none().then(|| {
+                    space
+                        .touching(i)
+                        .into_iter()
+                        .map(|j| {
+                            let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
+                            (j, 2.0 * (d * 0.5).min(1.0).asin_d())
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        let mut new_start = Vec::with_capacity(n + 1);
+        new_start.push(0u32);
+        let mut total = 0u32;
+        for (i, f) in fresh.iter().enumerate() {
+            total += match f {
+                Some(list) => list.len() as u32,
+                None => carried(i).map_or(0, |s| s.len() as u32),
+            };
+            new_start.push(total);
+        }
+        let mut new_touch = vec![(0u32, 0.0f64); total as usize];
+        {
+            const BLOCK: usize = 1024;
+            let mut rest: &mut [(u32, f64)] = &mut new_touch;
+            let mut blocks = Vec::with_capacity(n / BLOCK + 1);
+            for b in (0..n).step_by(BLOCK) {
+                let e = (b + BLOCK).min(n);
+                let (mine, tail) = std::mem::take(&mut rest).split_at_mut((new_start[e] - new_start[b]) as usize);
+                rest = tail;
+                blocks.push((b, e, mine));
+            }
+            let (new_start, fresh) = (&new_start, &fresh);
+            blocks.into_par_iter().for_each(|(b, e, mine)| {
+                let base = new_start[b] as usize;
+                for i in b..e {
+                    let at = new_start[i] as usize - base;
+                    let out = &mut mine[at..new_start[i + 1] as usize - base];
+                    match &fresh[i] {
+                        Some(list) => out.copy_from_slice(list),
+                        None => {
+                            for (o, &(j, d)) in out.iter_mut().zip(carried(i).expect("a carried list")) {
+                                *o = (old_to_new[j as usize], d);
+                            }
                         }
-                        true
-                    } else {
-                        false
                     }
                 }
-                Origin::Child { .. } | Origin::Merged { .. } => false,
-            };
-            if !reused {
-                for j in space.touching(i) {
-                    let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
-                    new_touch.push((j, 2.0 * (d * 0.5).min(1.0).asin_d()));
-                }
-            }
-            new_start.push(new_touch.len() as u32);
+            });
         }
         self.touch_start = new_start;
         self.touch = new_touch;
@@ -162,13 +203,18 @@ impl Flow {
     pub fn remap(&mut self, remap: &sim_space::Remap, space: &Space, elev: &[f64]) {
         use sim_space::Origin;
         let n = remap.origin.len();
+        let sp = crate::prof::span("flow.remap/old_to_new");
         let mut old_to_new = vec![u32::MAX; remap.old_keys.len()];
         for (i, &o) in remap.origin.iter().enumerate() {
             if let Origin::Same { old } = o {
                 old_to_new[old as usize] = i as u32;
             }
         }
+        drop(sp);
+        let sp = crate::prof::span("flow.remap/touch");
         self.scratch.remap_touch(remap, space, &old_to_new);
+        drop(sp);
+        let sp = crate::prof::span("flow.remap/fill");
         let mut receiver = vec![0u32; n];
         let mut receiver_dist_m = vec![1.0; n];
         let mut discharge = vec![0.0; n];
@@ -211,8 +257,11 @@ impl Flow {
                     *fl = elev[i];
                 }
             });
+        drop(sp);
+        let sp = crate::prof::span("flow.remap/sort");
         let mut stack: Vec<u32> = (0..n as u32).collect();
         stack.par_sort_unstable_by(|&a, &b| filled[a as usize].total_cmp(&filled[b as usize]).then(a.cmp(&b)));
+        drop(sp);
         self.receiver = receiver;
         self.receiver_dist_m = receiver_dist_m;
         self.discharge = discharge;
