@@ -45,14 +45,19 @@ disagree on order, this list wins.
    the zenith, rivers and animals stay out of the sky, the scale panel
    keeps its size, and panels start rolled up.
 3. **Make the ground view fast** (widened from "close-view shader cuts",
-   owner, 2026-12-18). At 4K a frame takes about 21 ms at 38 km, 53 ms at
-   100 m and 70 ms at eye height
-   ([measurements](../worklogs/2026-12-17-ground-clip-fix.md)); the target
-   is 16.7 ms. First measure what the time is spent on, then fix the
-   biggest cause, then the planned cuts (items 1–3 of the
-   [frame-time plan](frame-time-plan.md#candidate-wins-in-order-of-expected-gain)).
-   Also the hairline cracks at tile edges near the camera, and the jumps
-   seen on the flight down from orbit.
+   owner, 2026-12-18). **Partly done on `ground-view-speed`** (worklog
+   [2026-12-18](../worklogs/2026-12-18-ground-view-speed.md)): tiles draw
+   nearest first, the coast band and early stop, interpolated cell code and a
+   narrow steep-face blend are in, the tile-edge cracks are fixed (anchor
+   direction, GPU test), and the 30 ms stalls every 100 ms from a paused
+   world (the flight-down "pops") are gone. 4K opaque ms at eye height /
+   100 m / 38 km: 72 / 52 / 16.5 before, 58 / 36 / 11.6 now (fast profile;
+   target 16.7 per frame). Left: 38 km and orbit meet the target; eye and
+   hover do not (about 58 and 36 ms) without coarser tiles (owner's choice:
+   12 px -27 ms, 16 px -37 ms), baked mineral patterns (~-9 ms), a per-tile
+   vertex gather (~-8 ms) or hidden-tile culling (~-4 ms); all in the
+   worklog's options list. Also open: partial keyframe upload while the sim
+   runs.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
