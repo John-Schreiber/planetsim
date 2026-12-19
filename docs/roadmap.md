@@ -105,6 +105,14 @@ disagree on order, this list wins.
      5. Exposure that adapts slowly, or thick air is only dark.
      Check with pictures of one slope at 0, 0.01, 1, 10 and 90 bar, at
      noon and low sun.
+   - **Mountain shadows from horizons** (owner, 2026-12-19), with the item
+     above: slopes only darken by facing today, so peaks cast nothing. Work
+     out from the terrain how high the horizon stands in each direction,
+     and shade where the sun is below it, softly. No ray tracing, so it
+     runs on any card. The horizons also say how much sky a spot sees,
+     which the skylight can use. Start from phase 1 of the
+     [older light plan](deprecated/light-weather-water.md), checked against
+     the adaptive grid and the 3x relief. It must not pop as tiles change.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
@@ -202,6 +210,15 @@ fullscreen, vsync, frame limits).
    second list, and applied live where that is possible.
 4. **Launcher**, after the menu: reads the same type and writes the same
    file. Open: its own program, or a first screen in the app.
+
+**DLSS as a graphics setting** (owner, 2026-12-19; after the ground is
+fast enough without it, with the graphics config): draws at about two
+thirds of the resolution and scales up, RTX cards only, off by default.
+Bevy has it behind its `dlss` feature. Before starting, check what the
+build needs (NVIDIA's SDK), its licence for shipped builds, that it works
+on our Vulkan setup, and that it needs MSAA off. Judge trails behind
+animals, rivers and the aurora, and the sharpness of the panels. The speed
+target (16.7 ms at 4K) must be met without it.
 
 **Haze materials** (owner, 2026-12-19; future, after "Shadows filled by
 the air"): dust, smoke, sulphur and water vapour each look different.
