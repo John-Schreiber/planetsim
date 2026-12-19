@@ -138,6 +138,25 @@ orders (were 32–37), 106–137 kinds alive (were at the limit of 240). Left:
   subsurface stay closed until the regions carry their fields.
 - Rename `Lineage` to `Order` in the code, as its own commit.
 
+**Graphics settings in one config, then a menu and a launcher** (owner,
+2026-12-19). Today `app/assets/graphics.toml` holds only `tile_px`. The
+rest is fixed in code (edge smoothing and bloom in `render/globe.rs`) or
+reachable only through `PLANETSIM_*` variables (window size, screen,
+fullscreen, vsync, frame limits).
+1. **Config**, once the ground view branch is merged: it adds the first two
+   new settings, `antialiasing` and the ground textures switch. Move the
+   rest into `graphics.toml`, through one settings type that states each
+   setting's choices, range, default and whether it needs a restart.
+   Variables stay as overrides for one run. Content such as `aurora.toml`
+   and `theme.toml` stays where it is.
+2. **The player's choices** go in a separate file outside the shipped
+   assets, so a new build never overwrites them (proposed). Order: shipped
+   default, player's file, variable.
+3. **Menu** in the app, later: built from the settings type, not from a
+   second list, and applied live where that is possible.
+4. **Launcher**, after the menu: reads the same type and writes the same
+   file. Open: its own program, or a first screen in the app.
+
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
 and it should stay in libraries. Only `crates/audio` enforces that today.
