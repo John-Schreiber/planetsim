@@ -96,6 +96,8 @@ disagree on order, this list wins.
         Soft rock only (shale, mudstone, ash); hard rock keeps cliffs.
      3. **Colour washed downhill** in streaks, and pale flat wash between
         the hills.
+     Order (owner, 2026-12-19): the bands (1) come next after the rock
+     colours, before the lake shores; gullies and wash later.
      Plants hold soil, so all three fade as cover grows.
      Colour by era: rust needs oxygen. Before it, grey, blue-green, buff
      and near-black; red bands only in layers laid down after oxygen rose,
