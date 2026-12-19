@@ -131,8 +131,15 @@ species kept by name, adopted clades, and procedural evolution phases 2–4
 On seeds 1, 2 and 3 at 200 and 500 Myr, compared with O0:
 
 - near-copies: under 10 % of kinds;
-- distinct ways of life: no fewer than today;
-- alive: tens, well below the limit, and never stuck at it;
+- distinct orders: no fewer than today (O0 baseline), and at least 90 % of
+  kinds with a way of life of their own (no other kind with the same habitat,
+  energy, tier and trait set). *Changed 2026-12-18 by the plan's author, not
+  because a run missed it:* the first target was "distinct ways of life: no
+  fewer than today", but O2 puts the variation inside the order (family-rank
+  gains change the kind in place), so distinct trait sets must drop. The
+  `ways` number is still reported next to the new ones;
+- alive: tens, up to roughly 120, well below the limit, and never stuck at it
+  at 500 Myr on any of the three seeds;
 - producers outweigh consumers in each realm, and tiers appear bottom up;
 - biomass, oxygen and temperature stay physically sensible. They may differ
   from today's: the world is untuned, and tuning is a later step;

@@ -2,7 +2,13 @@
 # Trophic tiers: the levels of each realm's pyramid
 # (docs/growth-directions.md §1h; docs/data-schemas.md, "tiers.toml").
 #
-# DRAFT (2026-12-11, branch data-schemas): not read yet; for layer 4.
+# READ by `src/realms.rs` since the life-orders work (2026-12-18): `match`,
+# `rank`, `level`, `opens_after` (as the share of potential biomass the tier
+# below must hold, in `Evolution::tier_open`, for new kinds only) and
+# `slots_base` (kinds a region holds per realm and tier, times the knob
+# `life.slots_scale`). Not read: `feeds_on`, `efficiency_scale` beyond
+# `tier_open`, side tiers' `opens_after` (they are always open), and
+# `visibility`, `writable`, `grant`.
 #
 # An order sits in exactly one tier, chosen once at its birth by the first
 # tier (in `rank` order, highest first) whose `match` it meets. Energy
