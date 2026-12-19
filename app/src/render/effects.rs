@@ -621,6 +621,10 @@ pub struct AtmosphereShell {
     pub day_night: bool,
     /// Dust in the air column, g/m² (set from each sim frame).
     pub dust_g_m2: f32,
+    /// Oxygen's and nitrogen's partial pressures, bar (set from each sim
+    /// frame): the aurora's colour (`aurora.rs`).
+    pub o2_bar: f32,
+    pub n2_bar: f32,
 }
 
 pub fn spawn_atmosphere(
@@ -645,7 +649,7 @@ pub fn spawn_atmosphere(
         Transform::from_scale(Vec3::splat(SKY_MESH_RADIUS)),
         crate::input::mapview::HideOnMap,
     ));
-    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true, dust_g_m2: 0.0 });
+    commands.insert_resource(AtmosphereShell { material, pressure_bar: 1.0, day_night: true, dust_g_m2: 0.0, o2_bar: 0.21, n2_bar: 0.78 });
 }
 
 /// Optical depth per g/m² of dust in the column (mass extinction of mineral

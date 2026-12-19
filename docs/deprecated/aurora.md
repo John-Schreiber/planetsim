@@ -1,6 +1,8 @@
 # Plan: aurora, when the planet earns it
 
-> **Now (2026-12-05):** Open: plan only, nothing built. Decisions A1–A4 are in the roadmap. See the [roadmap](../roadmap.md) for order and open decisions.
+> **Now (2026-12-19):** Phase 1 is built on branch `aurora-v1` (strip geometry with its own shader, `app/assets/aurora.toml`, `app/src/render/aurora.rs`); see its worklog. The rest is still plan only.
+>
+> (Earlier note, 2026-12-05:) Open: plan only, nothing built. Decisions A1–A4 are in the roadmap. See the [roadmap](../roadmap.md) for order and open decisions.
 
 Status: plan only, no code (2026-12-03). Owner decisions are at the end (decided 2026-12-05).
 
