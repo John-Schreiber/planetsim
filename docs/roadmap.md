@@ -41,9 +41,15 @@ disagree on order, this list wins.
 1. **Housekeeping:** `0.2` becomes `master`; this list. Done 2026-12-18.
 2. **`ground-clip-fix`:** run the checks its worklog lacks, make a play
    build, owner judges the 3× relief default (was 15×), then merge.
-3. **Close-view shader cuts:** items 1–3 of the
-   [frame-time plan](frame-time-plan.md#candidate-wins-in-order-of-expected-gain).
-   Measure again first: its figures are from before H1 and L1-2.
+3. **Make the ground view fast** (widened from "close-view shader cuts",
+   owner, 2026-12-18). At 4K a frame takes about 21 ms at 38 km, 53 ms at
+   100 m and 70 ms at eye height
+   ([measurements](../worklogs/2026-12-17-ground-clip-fix.md)); the target
+   is 16.7 ms. First measure what the time is spent on, then fix the
+   biggest cause, then the planned cuts (items 1–3 of the
+   [frame-time plan](frame-time-plan.md#candidate-wins-in-order-of-expected-gain)).
+   Also the hairline cracks at tile edges near the camera, and the jumps
+   seen on the flight down from orbit.
 4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
