@@ -20,8 +20,8 @@
 #   storm_level     -1 = the storm level wanders by itself (a slow random
 #                   walk, mostly quiet, now and then lively). 0 … 1 holds it
 #                   there: for tuning, and the demo's forced storm.
-#   brightness      overall gain on the light, for taste (1 = the look chosen
-#                   in docs/deprecated/aurora.md's phase 1 pictures).
+#   brightness      overall gain on the light, for taste. 0.85 reads as light
+#                   in a dark sky; 1 is the geometry version's raw level.
 
 format = 1
 enabled = true
@@ -30,4 +30,4 @@ activity = 1.0
 tilt_deg = 10.0
 tilt_lon_deg = -72.0
 storm_level = -1.0
-brightness = 1.0
+brightness = 0.85
