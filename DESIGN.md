@@ -1880,7 +1880,8 @@ carry all three layers of the concept (planet, life, history).
   slow.
 - **No rhythmic loops.** The owner notices pulses: beds are continuous,
   slowly evolving textures that crossfade smoothly ("lag over beats", as
-  for the camera).
+  for the camera). This is about the ambience. The music layer below has a
+  steady pulse on purpose, but never a loop.
 
 **Planet layer, through time**
 - Climate as an evolving pad: warmth brightens the tone, ice ages darken
@@ -1905,6 +1906,71 @@ carry all three layers of the concept (planet, life, history).
 - Paper-and-ink interface sounds matching the engraved plates: pen
   scratch, page turn, press stamp.
 
+**Music layer** (owner, 2026-12-19; planned, nothing built): arpeggios in
+the manner of Philip Glass, with walks on an elliptic curve deciding what
+changes and when. Own volume and mute, beside master, ambience and events.
+
+*The arpeggio: three small state machines, not random notes from a scale.*
+1. **Harmony:** a walk over triads that share two notes, not V7 to I.
+   Three moves:
+   - P: major and minor on the same root (C minor, C major);
+   - L: a major triad's root down a semitone, or a minor triad's fifth up
+     one (C minor, A♭ major);
+   - R: relative major and minor (A♭ major, F minor).
+
+   Use 3 to 4 chords per walk, and hold each for 2 to 8 additive cycles.
+2. **Figure:** index patterns over a sorted four-note voicing (root, third,
+   fifth, octave): rising `[0,1,2]`, pendulum `[0,2,1,2]`, arch
+   `[0,1,2,3,2,1]`. On a chord change take the inversion closest to the
+   last one, so the top note never jumps.
+3. **Meter:** constant eighth notes at 112 to 138 a minute, in groups that
+   grow and shrink. Start with a cell of k steps (say 3), repeat it 2 to 4
+   times, then add one step from the figure: 3+3+4+4+5, and back 5+4+3.
+   Accent only the first step of each group (velocity 105 against 68).
+   Under it, a bass on its own timer, every 4 or 6 eighths, on the root or
+   alternating root and fifth, so the upper cells drift against a steady
+   floor.
+
+*The walks: many voices that never line up the same way twice.*
+- The rank of an elliptic curve over the rationals is how many independent
+  points of infinite order it has under chord-and-tangent addition. In
+  August 2026 Levent Alpöge and Ava Howell, working with Claude, found
+  curves of rank at least 30 and then at least 31
+  ([Epoch AI](https://epoch.ai/frontiermath/open-problems/elliptic-curve-rank));
+  one of rank at least 32 has been reported since. We use a curve with
+  many known independent points; it need not be the record.
+- **What we hear:** the curve's real points form one or two circles, and
+  adding a fixed point turns the circle by a fixed angle. Because the
+  points are independent, no whole-number mix of their angles ever adds up
+  to whole turns. So each voice is a steady rotation, none repeats, and no
+  set of them falls back into step. That is proven, not luck.
+- **Why it has structure:** a voice that sounds when its angle falls in a
+  chosen arc has at most three different gaps between its notes (the
+  three-gap theorem). The ear gets a pattern, not noise.
+- **Use:** each voice takes one point. The walks choose when a voice
+  enters, which group gets a step added or removed, and which of P, L and R
+  comes next. The arpeggio keeps the pulse and the harmony, so the result
+  stays consonant.
+- **How:** don't add the points exactly while playing: their fractions grow
+  by the square of the step count. Work out each angle once, offline
+  (elliptic logarithm over the real period), and store it as a 64-bit
+  fraction of a turn. Each step is then one wrapping addition, the same on
+  every machine. The curve and its points are data, with their source and
+  licence, and a test that recomputes the angles from them.
+
+*The planet plays it (proposal):* diversity sets how many voices play, a
+mass extinction cuts them to the bass, climate sets brightness as it does
+for the pad, and an era change moves to a new chord walk. The world's seed
+picks the starting points, so each world has its own piece. The music runs
+on real time, not simulation steps, so it doesn't speed up or stop with
+the game.
+
+*Open for the owner:* when it plays (always and quiet, only from orbit, or
+at milestones), and its sound (organ, soft synth, or piano-like).
+
+*First step:* an offline render to a WAV file through
+`AudioEngine::render_block`, to listen to before anything goes in the app.
+
 **Technical shape (open)**
 - Bevy's built-in audio plays files with simple spatial sound, but has no
   synthesis or data-driven mixing.
@@ -1916,7 +1982,7 @@ carry all three layers of the concept (planet, life, history).
   falls short (surf, wind).
 - The audio thread must never block the sim or the renderer: frame pacing
   is already sensitive.
-- Master, ambience and event volume, and mute.
+- Master, ambience, music and event volume, and mute.
 
 **Order:** after the cheap camera and background cues; lineage voices go
 with the discovery loop, since they are the same feature heard.

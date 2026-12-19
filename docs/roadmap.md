@@ -397,6 +397,11 @@ Suggested: yes near the water, barely from space.
   ice, which may show more often than the reflection.
 - After the real lake shores, so that still lakes mirror it too.
 
+**Music layer** (owner, 2026-12-19; not placed in the order yet): Philip
+Glass-style arpeggios steered by walks on a high-rank elliptic curve. See
+"Music layer" under sound design in [DESIGN](DESIGN.md). It needs little
+from the rest: the first step is a rendered sound file to judge by ear.
+
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),
 and it should stay in libraries. Only `crates/audio` enforces that today.
