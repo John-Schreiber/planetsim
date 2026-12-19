@@ -240,6 +240,9 @@ pub(crate) struct BuiltPass {
     pub(crate) climate_geo: GridGeometry,
     pub(crate) life_owner: Vec<u32>,
     pub(crate) coast_view: Option<CoarseView>,
+    /// The touching-neighbour lists of the pass's new leaves (`Flow::remap`
+    /// would otherwise find them on the tick's critical path), by leaf.
+    pub(crate) touch: Vec<(u32, Vec<(u32, f64)>)>,
 }
 
 /// Build all geometry for `plan` incrementally and serially on the calling
@@ -269,7 +272,8 @@ pub(crate) fn build_pass_serial(
     } else {
         None
     };
-    BuiltPass { plan, space, transfer, climate_geo, life_owner, coast_view }
+    let touch = crate::routing::new_leaf_touch(&space, &plan.origin);
+    BuiltPass { plan, space, transfer, climate_geo, life_owner, coast_view, touch }
 }
 
 /// Handle to the single dedicated background thread building the next tick's
@@ -570,6 +574,7 @@ impl World {
         let clim_tend = &mut self.climate_tendency;
         let coast = &mut self.coast;
         let flow = &mut self.flow;
+        let touch_new = &built.touch[..];
         let (new_climate, _) = rayon::join(
             || {
                 let _sp = crate::prof::span("refine/climate/remap_fields");
@@ -589,7 +594,7 @@ impl World {
                             },
                             || {
                                 let _sp = crate::prof::span("refine/climate/flow");
-                                flow.remap(&remap, space, elev)
+                                flow.remap(&remap, space, elev, touch_new)
                             },
                         )
                     },

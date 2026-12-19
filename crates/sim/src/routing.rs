@@ -91,13 +91,12 @@ impl RouteScratch {
 
     /// Incrementally remap `touch` across a refinement pass so `touch_for`
     /// stays O(changed) instead of rebuilding all leaves' D8 stencils.
-    fn remap_touch(&mut self, remap: &sim_space::Remap, space: &Space, old_to_new: &[u32]) {
+    fn remap_touch(&mut self, remap: &sim_space::Remap, space: &Space, old_to_new: &[u32], touch_new: &[(u32, Vec<(u32, f64)>)]) {
         if self.touch_keys.as_slice() != remap.old_keys.as_slice() {
             return;
         }
         use sim_space::Origin;
         let n = space.len();
-        let pos = space.samples();
         // Each leaf's list: the old one carried over when every leaf in it
         // still exists, else found again. The found ones first (in
         // parallel; they are few), then the lists laid end to end.
@@ -116,15 +115,9 @@ impl RouteScratch {
         let fresh: Vec<Option<Vec<(u32, f64)>>> = (0..n)
             .into_par_iter()
             .map(|i| {
-                carried(i).is_none().then(|| {
-                    space
-                        .touching(i)
-                        .into_iter()
-                        .map(|j| {
-                            let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
-                            (j, 2.0 * (d * 0.5).min(1.0).asin_d())
-                        })
-                        .collect()
+                carried(i).is_none().then(|| match touch_new.binary_search_by_key(&(i as u32), |t| t.0) {
+                    Ok(at) => touch_new[at].1.clone(),
+                    Err(_) => touching_list(space, i),
                 })
             })
             .collect();
@@ -200,7 +193,7 @@ impl Flow {
 
     /// Incrementally remap `self` across a refinement pass so the current tick's
     /// erosion has valid drainage before the end-of-tick `route()` runs.
-    pub fn remap(&mut self, remap: &sim_space::Remap, space: &Space, elev: &[f64]) {
+    pub fn remap(&mut self, remap: &sim_space::Remap, space: &Space, elev: &[f64], touch_new: &[(u32, Vec<(u32, f64)>)]) {
         use sim_space::Origin;
         let n = remap.origin.len();
         let sp = crate::prof::span("flow.remap/old_to_new");
@@ -212,7 +205,7 @@ impl Flow {
         }
         drop(sp);
         let sp = crate::prof::span("flow.remap/touch");
-        self.scratch.remap_touch(remap, space, &old_to_new);
+        self.scratch.remap_touch(remap, space, &old_to_new, touch_new);
         drop(sp);
         let sp = crate::prof::span("flow.remap/fill");
         let mut receiver = vec![0u32; n];
@@ -270,6 +263,32 @@ impl Flow {
         self.filled = filled;
         self.stack = stack;
     }
+}
+
+/// Leaf `i`'s touching neighbours with the great-circle distance to each.
+fn touching_list(space: &Space, i: usize) -> Vec<(u32, f64)> {
+    let pos = space.samples();
+    space
+        .touching(i)
+        .into_iter()
+        .map(|j| {
+            let d = crate::geom::length(crate::geom::sub(pos[i], pos[j as usize]));
+            (j, 2.0 * (d * 0.5).min(1.0).asin_d())
+        })
+        .collect()
+}
+
+/// The touching lists of the leaves a refinement pass makes (children and
+/// merges), by leaf: built beside the tick that precedes the pass, so
+/// `Flow::remap` finds them ready.
+pub(crate) fn new_leaf_touch(space: &Space, origin: &[sim_space::Origin]) -> Vec<(u32, Vec<(u32, f64)>)> {
+    use sim_space::Origin;
+    origin
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| !matches!(o, Origin::Same { .. }))
+        .map(|(i, _)| (i as u32, touching_list(space, i)))
+        .collect()
 }
 
 /// Lake water-balance inputs for `route`.
