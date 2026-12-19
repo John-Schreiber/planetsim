@@ -250,44 +250,64 @@ const AURORA_DEMO: &[(f32, &str)] = &[
     (9.0, "shot"),
     (9.1, "sunaz=0,40"),
     (11.0, "shot"),
-    // Night, from the ground 7° equatorward of the midnight oval: looking
-    // north and up at the curtains, and straight overhead.
+    // Night, from the ground 7° equatorward of the midnight oval: low and up at the
+    // curtains, four frames 3 s apart on the live clock, straight overhead, lit mode,
+    // then orbit, above the pole, the limb, a storm, no oxygen, CO2 air.
     (11.1, "viewpole=30,eye"),
     (11.2, "aurora=time:600"),
-    (11.3, "look=0.85"),
-    (14.0, "shot"),
-    (14.1, "look=1.25"),
-    (15.0, "shot"),
-    (15.1, "look=0.4"),
-    (16.0, "shot"),
-    (16.1, "look=2.3"),
-    (18.0, "shot"),
-    // The same view in lit mode: no aurora.
-    (18.1, "look=1.25"),
-    (18.2, "lit"),
-    (20.0, "shot"),
-    (20.1, "real"),
-    // From orbit, the oval over the limb, and the limb edge-on.
-    (20.2, "viewpole=62,0.6"),
-    (20.3, "look=0.70"),
-    (22.5, "shot"),
-    (22.6, "look=0.85"),
-    (24.0, "shot"),
-    (24.1, "viewpole=55,0.15"),
-    (24.2, "look=0.62"),
-    (26.0, "shot"),
-    (26.05, "look=0.72"),
-    (27.5, "shot"),
-    (27.6, "aurora=storm:0.9"),
-    (27.7, "aurora=sub:14"),
-    (29.5, "shot"),
-    (29.6, "aurora=reset"),
-    // Without oxygen, and with air that is mostly CO2.
-    (29.7, "aurora=air:0,0.8,0.82"),
-    (31.5, "shot"),
-    (31.6, "aurora=air:0,0,0.04"),
-    (33.5, "shot"),
-    (33.6, "aurora=reset"),
+    (11.3, "look=1.0"),
+    (13.8, "shot"),
+    (13.9, "look=1.25"),
+    (15.9, "shot"),
+    (16.1, "aurora=reset"),
+    (18.1, "shot"),
+    (21.1, "shot"),
+    (24.1, "shot"),
+    (27.1, "shot"),
+    (27.2, "aurora=time:600"),
+    (27.3, "aurora=storm:0"),
+    (27.35, "viewpole=24.5,eye"),
+    (27.4, "look=3.0"),
+    (29.4, "shot"),
+    (29.5, "look=2.5"),
+    (31.0, "shot"),
+    (31.05, "aurora=reset"),
+    (31.1, "viewpole=30,eye"),
+    (31.2, "look=1.25"),
+    (31.3, "lit"),
+    (33.3, "shot"),
+    (33.4, "real"),
+    (33.5, "viewpole=62,0.6"),
+    (33.6, "look=0.70"),
+    (35.6, "shot"),
+    (35.7, "viewpole=4,1.0,30"),
+    (35.8, "look=0.0"),
+    (37.8, "shot"),
+    (37.85, "viewpole=23,0.5,30"),
+    (37.86, "look=0.0"),
+    (39.0, "shot"),
+    (37.9, "viewpole=55,0.15"),
+    (38.0, "look=0.62"),
+    (40.0, "shot"),
+    (40.1, "look=0.72"),
+    (41.6, "shot"),
+    (41.7, "aurora=storm:0.9"),
+    (41.8, "aurora=sub:14"),
+    (43.8, "shot"),
+    (43.9, "aurora=reset"),
+    (44.0, "aurora=air:0,0.8,0.82"),
+    (46.0, "shot"),
+    (46.1, "aurora=air:0,0,0.04"),
+    (48.1, "shot"),
+    (48.2, "aurora=reset"),
+    // The same sky with the aurora off, to see that the dark sky is as dark.
+    (48.5, "viewpole=30,eye"),
+    (48.6, "look=0.75"),
+    (48.7, "aurora=time:600"),
+    (50.5, "shot"),
+    (50.6, "aurora=off"),
+    (52.5, "shot"),
+    (52.6, "aurora=reset"),
 ];
 
 /// `PLANETSIM_DEMO=overhead`: the same spot looking straight down from 100
@@ -615,11 +635,11 @@ pub(crate) fn demo(
                 orbit.look_pitch = 0.0;
             }
             _ if what.starts_with("viewpole=") => {
-                // `viewpole=D,alt`: the camera `D`° from the magnetic pole on
+                // `viewpole=D,alt[,tip]`: the camera `D`° from the magnetic pole on
                 // the midnight side (the sun held opposite), facing the pole,
                 // so the oval lies ahead whatever the land below.
                 let f: Vec<f64> = what[9..].split(',').filter_map(|v| v.parse().ok()).collect();
-                let v = crate::render::aurora::pole_view(crate::render::aurora::config(), f.first().copied().unwrap_or(30.0));
+                let v = crate::render::aurora::pole_view(crate::render::aurora::config(), f.first().copied().unwrap_or(30.0), f.get(2).copied().unwrap_or(0.0));
                 orbit.spin = false;
                 orbit.flying = None;
                 orbit.pitch = v.pitch;
@@ -634,6 +654,8 @@ pub(crate) fn demo(
                 orbit.target_altitude = alt;
                 orbit.look_pitch = 0.0;
                 day.on = true;
+                // A third number tips the sun that many degrees below the pole's
+                // horizon (polar night: the whole oval in the dark).
                 day.fixed = Some(v.sun);
             }
             _ if what.starts_with("sunaz=") => {

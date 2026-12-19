@@ -1,34 +1,46 @@
 //! The aurora, phase 1 (docs/deprecated/aurora.md): curtains of light round
-//! the magnetic poles, drawn in the sky shader (`aurora.wgsl`, called from
-//! `atmosphere.wgsl`) at their true height, 85 to 340 km over the ground.
+//! the magnetic poles, drawn as geometry: strips of light standing on
+//! the oval (two thin sheets in each hemisphere, 70 to 340 km over the ground)
+//! and a wide faint ribbon lying along it, in their own additive material (`aurora.wesl`). The vertex shader places each
+//! strip from a per-frame table of the oval and its folds; the fragment
+//! shader gives each pixel its colour by height, rays and brightness, dimmed
+//! by the air between. Terrain and the planet hide it by the depth test; it
+//! shows over the dark disc from above.
 //!
 //! This file is the CPU side and the one source of truth for the aurora's
 //! numbers: the settings (`app/assets/aurora.toml`), the colour mix from the
 //! air, the storm level and the substorm schedule (functions of app time),
-//! the fold and brightness waves (generated into the shader as well, so
-//! the shader's copy cannot differ), and the small baked texture of fine
-//! rays. Motion is smooth by construction: everything is a function of app
-//! time, nothing is faster than a few seconds, and the waves' wavenumbers are
-//! whole numbers, so their sum over the oval is constant: no global pulse.
+//! the fold and brightness waves (worked out here, a table a frame, so the
+//! shader holds no copy), and the small baked texture of fine rays. Motion is
+//! smooth by construction: everything is a function of app time, nothing is
+//! faster than a few seconds, and the waves' wavenumbers are whole numbers,
+//! so their sum over the oval is constant: no global pulse.
 //!
 //! Viewer only: the field and the star are settings, not sim state.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::shader::ShaderRef;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use serde::Deserialize;
 
-/// The fine-ray texture, bound at 13 (sampler 14) on the atmosphere material.
+/// The fine-ray texture, bound at 1 (sampler 2) on the aurora's material.
 pub const AURORA_RAYS: Handle<Image> = bevy::asset::uuid_handle!("4b8d2e71-9c3a-4f06-a5d1-6e0b7c9f2a34");
 
-/// Bottom and top of the layer where the curtains glow, km above the ground
-/// (Earth: 100–150 km for green, up to 300 km for red; a little more room
-/// for the lower hem and the red tops).
-pub const LAYER_LO_KM: f32 = 85.0;
+/// The strips stand from `STRIP_LO_KM` to `LAYER_HI_KM` over the ground
+/// (Earth: 100–150 km for green, up to 300 km for red); the colours fade out
+/// well inside both ends, and the denser or thinner air shifts the whole
+/// layer (`height_shift_km`).
+pub const STRIP_LO_KM: f32 = 70.0;
 pub const LAYER_HI_KM: f32 = 340.0;
-/// Most samples along the ray inside the layer a setting may ask for.
-pub const SAMPLES_MAX: u32 = 24;
+/// Segments of a strip along the oval and up its height. Along the oval
+/// they are about 7 km long on Earth; up the height a vertical sheet is
+/// straight, so two do.
+pub const STRIP_COLS: usize = 2048;
+pub const STRIP_ROWS: usize = 2;
 /// Thickness the summed light is measured against, km.
 pub const ANCHOR_KM: f32 = 100.0;
 /// Overall gain on the summed light (the look; tuned by eye).
@@ -48,15 +60,26 @@ pub const SHEET_WIDTH_STORM: f32 = 0.0012;
 pub const SHEET_GAP: f32 = 0.025;
 /// Brightness of a sheet's light (the look; tuned by eye).
 pub const SHEET_GAIN: f32 = 2.2;
-/// The longest stretch of ray along a sheet that counts, planet radii
-/// (about 760 km on Earth): a ray along a sheet sees a bright streak, not
-/// an endless one.
-pub const STREAK_MAX: f32 = 0.12;
-/// The broad faint glow round the oval: half-width at rest and in a storm
-/// (rad) and its share of the light.
-pub const HALO_WIDTH: f32 = 0.04;
-pub const HALO_WIDTH_STORM: f32 = 0.03;
-pub const HALO_GAIN: f32 = 0.04;
+/// A thin sheet seen along its plane looks brighter by 1/|cos| of the angle
+/// between the line of sight and its normal; this is the smallest |cos|
+/// that counts (softly), so a sheet seen edge-on is a bright line, never an
+/// endless one.
+pub const GRAZE_SOFT: f32 = 0.25;
+/// The diffuse glow round the oval: one wide ribbon lying flat at `RIBBON_KM`,
+/// `RIBBON_HALF` rad of colatitude each side of the main sheet, a layer
+/// `RIBBON_THICK_KM` thick, fading to nothing at its edges, with `RIBBON_ROWS`
+/// segments across. Seen from above it makes the oval a band of light; its
+/// brightness against a sheet's is `RIBBON_GAIN`.
+pub const RIBBON_KM: f32 = 105.0;
+pub const RIBBON_HALF: f32 = 0.07;
+pub const RIBBON_THICK_KM: f32 = 10.0;
+pub const RIBBON_GAIN: f32 = 0.10;
+pub const RIBBON_ROWS: usize = 8;
+/// Optical depth of the air straight up at 1 bar for red, green and blue,
+/// and its scale height, km: what dims and reddens a curtain seen through
+/// a long slant of air (the horizon).
+pub const AIR_TAU: [f32; 3] = [0.045, 0.11, 0.32];
+pub const AIR_H_KM: f32 = 8.5;
 /// Emission colours, linear RGB: atomic oxygen's 557.7 nm green and 630 nm
 /// red, N₂⁺'s blue-violet, N₂'s pink, and the grey-violet haze of other air.
 pub const GREEN: [f32; 3] = [0.10, 1.00, 0.22];
@@ -64,12 +87,8 @@ pub const RED: [f32; 3] = [1.00, 0.045, 0.02];
 pub const VIOLET: [f32; 3] = [0.30, 0.12, 1.00];
 pub const PINK: [f32; 3] = [1.00, 0.12, 0.55];
 pub const HAZE: [f32; 3] = [0.30, 0.22, 0.55];
-/// Entries of the per-frame table round the oval (local-time angle −π … π),
-/// and of the broad glow's colour by height.
+/// Entries of the per-frame table round the oval (local-time angle −π … π).
 pub const TABLE_BINS: usize = 128;
-pub const LUT_BINS: usize = 16;
-pub const LUT_LO_KM: f32 = 60.0;
-pub const LUT_STEP_KM: f32 = 20.0;
 /// Length along the curtain of one tile of the ray texture, km.
 pub const RAY_TILE_KM: f32 = 240.0;
 /// Texels on a side of the ray texture.
@@ -89,7 +108,6 @@ pub(crate) struct AuroraConfig {
     pub(crate) tilt_lon_deg: f32,
     pub(crate) storm_level: f32,
     pub(crate) brightness: f32,
-    pub(crate) samples: u32,
 }
 
 impl AuroraConfig {
@@ -99,9 +117,8 @@ impl AuroraConfig {
             && self.activity >= 0.0
             && (0.0..=90.0).contains(&self.tilt_deg)
             && self.storm_level <= 1.0
-            && self.brightness >= 0.0
-            && (4..=SAMPLES_MAX).contains(&self.samples);
-        if ok { Ok(()) } else { Err("format 1, field >= 0, activity >= 0, 0 <= tilt_deg <= 90, storm_level <= 1, brightness >= 0, 4 <= samples <= 24".into()) }
+            && self.brightness >= 0.0;
+        if ok { Ok(()) } else { Err("format 1, field >= 0, activity >= 0, 0 <= tilt_deg <= 90, storm_level <= 1, brightness >= 0".into()) }
     }
 }
 
@@ -170,13 +187,6 @@ pub fn height_shift_km(pressure_bar: f32) -> f32 {
     (45.0 * pressure_bar.max(1e-3).ln()).clamp(-35.0, 45.0)
 }
 
-/// The layer's bottom and top as radii of the planet, the top held inside
-/// the sky shell.
-pub fn layer_radii(radius_km: f32, shell: f32) -> (f32, f32) {
-    let r = radius_km.max(1.0);
-    ((1.0 + LAYER_LO_KM / r).min(shell - 1e-3), (1.0 + LAYER_HI_KM / r).min(shell))
-}
-
 // ------------------------------------------------------------ the waves
 
 /// One travelling wave round the oval: `amp · sin(k·ψ − 2π·t/period + phase)`
@@ -220,64 +230,61 @@ pub fn fold(psi: f64, t: f64) -> f64 {
     wave_sum(&FOLDS, psi, t)
 }
 
+/// The fold's slope along the oval, rad per rad of local time.
+pub fn fold_slope(psi: f64, t: f64) -> f64 {
+    FOLDS
+        .iter()
+        .map(|w| {
+            w.amp as f64 * w.k as f64 * (w.k as f64 * psi - std::f64::consts::TAU * t / w.period_s as f64 + w.phase as f64).cos()
+        })
+        .sum()
+}
+
 /// The brightness factor along the oval.
 pub fn glow(psi: f64, t: f64) -> f64 {
     1.0 + wave_sum(&GLOWS, psi, t)
 }
 
-/// The sizes of the uniform's arrays, which `atmosphere.wgsl`'s struct needs
-/// whether or not the aurora's code is built in.
-pub fn table_consts() -> String {
-    format!("const AURORA_TABLE_N: u32 = {TABLE_BINS}u;\nconst AURORA_LUT_N: u32 = {LUT_BINS}u;\n")
-}
-
-/// The aurora's constants for `aurora.wgsl`, from the definitions above (the
+/// The aurora's constants for `aurora.wesl`, from the definitions above (the
 /// shader holds no copy). The waves are not among them: they are worked out
 /// here, once a frame, into the table the shader reads (`line_table`).
 pub fn wgsl_consts() -> String {
     format!(
-        "const AURORA_LO_KM: f32 = {:?};
+        "const AURORA_STRIP_LO_KM: f32 = {:?};
 const AURORA_HI_KM: f32 = {:?};
+const AURORA_STRIP_ROWS: f32 = {STRIP_ROWS}.0;
 const AURORA_ANCHOR_KM: f32 = {:?};
 const AURORA_GAIN: f32 = {:?};
-const AURORA_OVAL_MID: f32 = {:?};
-const AURORA_OVAL_SWING: f32 = {:?};
-const AURORA_STORM_SHIFT: f32 = {:?};
 const AURORA_SHEET_WIDTH: f32 = {:?};
 const AURORA_SHEET_WIDTH_STORM: f32 = {:?};
-const AURORA_SHEET_GAP: f32 = {:?};
 const AURORA_SHEET_GAIN: f32 = {:?};
-const AURORA_STREAK_MAX: f32 = {:?};
-const AURORA_HALO_WIDTH: f32 = {:?};
-const AURORA_HALO_WIDTH_STORM: f32 = {:?};
-const AURORA_HALO_GAIN: f32 = {:?};
-const AURORA_RAY_TILE_KM: f32 = {:?};
-const AURORA_RAY_TEXELS: i32 = {RAY_TEXELS};
+const AURORA_GRAZE_SOFT: f32 = {:?};
+const AURORA_RIBBON_KM: f32 = {:?};
+const AURORA_RIBBON_HALF: f32 = {:?};
+const AURORA_RIBBON_THICK_KM: f32 = {:?};
+const AURORA_RIBBON_GAIN: f32 = {:?};
+const AURORA_AIR_H_KM: f32 = {:?};
+const AURORA_TABLE_N: u32 = {TABLE_BINS}u;
 const AURORA_TABLE_BINS: f32 = {TABLE_BINS}.0;
-const AURORA_LUT_LO_KM: f32 = {LUT_LO_KM:?};
-const AURORA_LUT_STEP_KM: f32 = {LUT_STEP_KM:?};
 const AURORA_GREEN: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
 const AURORA_RED: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
 const AURORA_VIOLET: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
 const AURORA_PINK: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
 const AURORA_HAZE: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
 ",
-        LAYER_LO_KM,
+        STRIP_LO_KM,
         LAYER_HI_KM,
         ANCHOR_KM,
         GAIN,
-        0.5 * (OVAL_MIDNIGHT + OVAL_NOON),
-        0.5 * (OVAL_MIDNIGHT - OVAL_NOON),
-        STORM_SHIFT,
         SHEET_WIDTH,
         SHEET_WIDTH_STORM,
-        SHEET_GAP,
         SHEET_GAIN,
-        STREAK_MAX,
-        HALO_WIDTH,
-        HALO_WIDTH_STORM,
-        HALO_GAIN,
-        RAY_TILE_KM,
+        GRAZE_SOFT,
+        RIBBON_KM,
+        RIBBON_HALF,
+        RIBBON_THICK_KM,
+        RIBBON_GAIN,
+        AIR_H_KM,
         GREEN[0], GREEN[1], GREEN[2],
         RED[0], RED[1], RED[2],
         VIOLET[0], VIOLET[1], VIOLET[2],
@@ -381,19 +388,58 @@ pub struct Inputs {
     pub n2_bar: f32,
     pub pressure_bar: f32,
     pub radius_km: f32,
-    /// Shell radius, planet radii (the layer's top stays inside it).
-    pub shell: f32,
     /// A real sun (not lit mode).
     pub day_night: bool,
     pub time_s: f64,
 }
 
-/// The six `Vec4`s of `AtmosphereUniform` that the aurora fills:
-/// axis (xyz, w overall brightness, 0 = none), air (oxygen, nitrogen, other,
-/// storm), geo (radius km, height shift km, layer bottom, layer top, radii),
-/// time (app time s, oval shift rad, samples, 0), north and south substorms (psi,
-/// width, amp, 0), the table round the oval (`line_table`) and the broad glow's
-/// colours by height (`halo_lut`).
+/// The material's uniform (`aurora.wesl`'s `Aurora`).
+#[derive(Clone, Debug, ShaderType)]
+pub struct AuroraUniform {
+    /// Camera position (planet-centred, radii).
+    pub camera: Vec4,
+    /// Floating origin offset (radii, Bevy axes).
+    pub origin: Vec4,
+    /// Toward the sun.
+    pub sun: Vec4,
+    /// The magnetic axis; w overall brightness (0 = none: the strips collapse).
+    pub axis: Vec4,
+    /// Colour mix from the air: x oxygen, y nitrogen, z other; w storm level.
+    pub air: Vec4,
+    /// x planet radius km, y layer height shift km, z tiles of the ray texture
+    /// round the oval (a whole number, so it meets itself).
+    pub geo: Vec4,
+    /// x app time s.
+    pub time: Vec4,
+    /// Substorm of the north and south: x local-time centre, y width, z extra brightness.
+    pub north: Vec4,
+    pub south: Vec4,
+    /// Air's optical depth straight up (rgb) and its scale height (radii).
+    pub tau: Vec4,
+    /// The oval by local time (`line_table`).
+    pub tab: [Vec4; 2 * TABLE_BINS],
+}
+
+impl AuroraUniform {
+    fn new() -> Self {
+        Self {
+            camera: Vec4::ZERO,
+            origin: Vec4::ZERO,
+            sun: Vec4::X,
+            axis: Vec4::Y,
+            air: Vec4::ZERO,
+            geo: Vec4::new(6371.0, 0.0, 6.0, 0.0),
+            time: Vec4::ZERO,
+            north: Vec4::ZERO,
+            south: Vec4::ZERO,
+            tau: Vec4::new(AIR_TAU[0], AIR_TAU[1], AIR_TAU[2], AIR_H_KM / 6371.0),
+            tab: [Vec4::ZERO; 2 * TABLE_BINS],
+        }
+    }
+}
+
+/// What `uniforms` works out each frame (the camera, origin and sun are the
+/// caller's).
 pub struct Uniforms {
     pub axis: Vec4,
     pub air: Vec4,
@@ -401,8 +447,8 @@ pub struct Uniforms {
     pub time: Vec4,
     pub north: Vec4,
     pub south: Vec4,
+    pub tau: Vec4,
     pub table: Vec<Vec4>,
-    pub lut: Vec<Vec4>,
 }
 
 /// The magnetic axis in Bevy axes: tilted `tilt_deg` from the spin axis
@@ -412,50 +458,38 @@ pub fn magnetic_axis(tilt_deg: f32, lon_deg: f32) -> Vec3 {
     crate::to_bevy([(t.sin() * l.cos()) as f64, (t.sin() * l.sin()) as f64, t.cos() as f64]).normalize()
 }
 
-/// The oval round the pole, once a frame, in bins of the local-time angle
-/// ψ from −π (x: cos of the main sheet's colatitude there, y: of the second
-/// sheet's, z: sin of the first's, w: the brightness factor). The sheets lie
-/// at the oval's line plus the folds; the shader looks up, interpolates and
-/// compares cosines (no angle, no waves per sample).
-pub fn line_table(t: f64, storm: f32, oval_shift: f32) -> Vec<Vec4> {
-    (0..TABLE_BINS)
-        .map(|i| {
-            let psi = std::f64::consts::TAU * i as f64 / TABLE_BINS as f64 - std::f64::consts::PI;
-            let centre = 0.5 * (OVAL_MIDNIGHT + OVAL_NOON) as f64
-                + 0.5 * (OVAL_MIDNIGHT - OVAL_NOON) as f64 * psi.cos()
-                + (STORM_SHIFT * storm + oval_shift) as f64;
-            let f = fold(psi, t);
-            let (a, b) = (centre + f, centre - SHEET_GAP as f64 + 1.3 * f);
-            Vec4::new(a.cos() as f32, b.cos() as f32, a.sin() as f32, glow(psi, t) as f32)
-        })
-        .collect()
+/// Tiles of the ray texture round the oval: a whole number and a multiple
+/// of six (the texture is also read at a sixth of its rate), so it meets
+/// itself where the strip's ends do.
+pub fn ray_tiles(radius_km: f32) -> f32 {
+    let circle = std::f32::consts::TAU * radius_km * (0.5 * (OVAL_MIDNIGHT + OVAL_NOON)).sin();
+    6.0 * (circle / (6.0 * RAY_TILE_KM)).round().max(1.0)
 }
 
-/// The broad glow's colour by height (km over the ground with the layer's
-/// shift taken out), `LUT_BINS` steps from `LUT_LO_KM`: green with red tops
-/// for oxygen, violet for nitrogen, a haze for other air; nothing finer.
-pub fn halo_lut(mix: &AirMix, storm: f32) -> Vec<Vec4> {
-    let smooth = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let col = |c: [f32; 3]| Vec3::from(c);
-    (0..LUT_BINS)
-        .map(|i| {
-            let h = LUT_LO_KM + LUT_STEP_KM * i as f32;
-            let up = smooth(94.0, 106.0, h) * (-(h - 112.0).max(0.0) / 60.0).exp();
-            let red = smooth(135.0, 215.0, h) * (0.10 + 0.45 * storm) * (1.0 - smooth(250.0, 340.0, h));
-            let c = mix.oxygen * (col(GREEN) * up + col(RED) * red)
-                + mix.nitrogen * col(VIOLET) * up * (1.0 - 0.85 * mix.oxygen) * 0.55
-                + mix.other * col(HAZE) * up * 0.6;
-            c.extend(0.0)
-        })
-        .collect()
+/// The oval round the pole, once a frame, in bins of the local-time angle ψ
+/// from −π, two `Vec4`s each: (colatitude of the main sheet, of the second,
+/// and their slopes along ψ), then (brightness factor, 0, 0, 0). The sheets
+/// lie at the oval's line plus the folds; the shader interpolates with a
+/// cubic through the slopes, so the sheet and its normal are smooth.
+pub fn line_table(t: f64, storm: f32, oval_shift: f32) -> Vec<Vec4> {
+    let mut table = Vec::with_capacity(2 * TABLE_BINS);
+    for i in 0..TABLE_BINS {
+        let psi = std::f64::consts::TAU * i as f64 / TABLE_BINS as f64 - std::f64::consts::PI;
+        let swing = 0.5 * (OVAL_MIDNIGHT - OVAL_NOON) as f64;
+        let centre = 0.5 * (OVAL_MIDNIGHT + OVAL_NOON) as f64 + swing * psi.cos() + (STORM_SHIFT * storm + oval_shift) as f64;
+        let (f, df) = (fold(psi, t), fold_slope(psi, t));
+        let dc = -swing * psi.sin();
+        let (a, b) = (centre + f, centre - SHEET_GAP as f64 + 1.3 * f);
+        table.push(Vec4::new(a as f32, b as f32, (dc + df) as f32, (dc + 1.3 * df) as f32));
+        table.push(Vec4::new(glow(psi, t) as f32, 0.0, 0.0, 0.0));
+    }
+    table
 }
 
 /// A camera `dist_deg` from the magnetic pole on the midnight side, facing
-/// the pole, with the sun held opposite: the oval lies ahead whatever the
-/// land below (the demo and the bench views).
+/// the pole, with the sun held opposite, tipped `tip_deg` below the pole's
+/// horizon (polar night: 30° puts the whole oval in the dark): the oval lies
+/// ahead whatever the land below (the demo and the bench views).
 #[derive(Clone, Copy, Debug)]
 pub struct PoleView {
     pub pitch: f64,
@@ -466,16 +500,17 @@ pub struct PoleView {
     pub sun: Vec3,
 }
 
-pub fn pole_view(cfg: &AuroraConfig, dist_deg: f64) -> PoleView {
+pub fn pole_view(cfg: &AuroraConfig, dist_deg: f64, tip_deg: f64) -> PoleView {
     let a = magnetic_axis(cfg.tilt_deg, cfg.tilt_lon_deg).as_dvec3();
     let z = if a.z.abs() < 0.9 { bevy::math::DVec3::Z } else { bevy::math::DVec3::X };
     let m = (z - a * a.dot(z)).normalize();
     let d = dist_deg.to_radians();
+    let tip = tip_deg.to_radians();
     let p = a * d.cos() + m * d.sin();
     let (pitch, yaw) = (p.y.clamp(-1.0, 1.0).asin(), p.x.atan2(p.z));
     let (out, north, east) = crate::input::camera::frame_f64(yaw, pitch);
     let toward = a - out * a.dot(out);
-    PoleView { pitch, yaw, heading: toward.dot(east).atan2(toward.dot(north)) as f32, sun: (-m).as_vec3() }
+    PoleView { pitch, yaw, heading: toward.dot(east).atan2(toward.dot(north)) as f32, sun: (-m * tip.cos() - a * tip.sin()).as_vec3() }
 }
 
 pub fn uniforms(cfg: &AuroraConfig, debug: &AuroraDebug, i: &Inputs) -> Uniforms {
@@ -489,7 +524,6 @@ pub fn uniforms(cfg: &AuroraConfig, debug: &AuroraDebug, i: &Inputs) -> Uniforms
     let on = cfg.enabled && !debug.off && i.day_night && mix.oxygen + mix.nitrogen + mix.other > 1e-4 && field_gate > 0.0;
     let brightness = if on { cfg.brightness * field_gate * (0.6 + 0.4 * cfg.activity.max(0.0).sqrt()) } else { 0.0 };
     let storm = storm_level(t, cfg, debug.storm);
-    let (lo, hi) = layer_radii(i.radius_km, i.shell);
     let axis = magnetic_axis(cfg.tilt_deg, cfg.tilt_lon_deg);
     // A weaker field pushes the oval toward the equator (1/√field), a
     // stronger one pulls it in a little.
@@ -508,13 +542,164 @@ pub fn uniforms(cfg: &AuroraConfig, debug: &AuroraDebug, i: &Inputs) -> Uniforms
     Uniforms {
         axis: axis.extend(brightness),
         air: Vec4::new(mix.oxygen, mix.nitrogen, mix.other, storm),
-        geo: Vec4::new(i.radius_km, height_shift_km(p), lo, hi),
-        time: Vec4::new(t as f32, oval_shift, cfg.samples as f32, 0.0),
+        geo: Vec4::new(i.radius_km, height_shift_km(p), ray_tiles(i.radius_km), 0.0),
+        time: Vec4::new(t as f32, oval_shift, 0.0, 0.0),
         north: sub(0),
         south: sub(1),
+        tau: Vec4::new(AIR_TAU[0] * p, AIR_TAU[1] * p, AIR_TAU[2] * p, AIR_H_KM / i.radius_km.max(1.0)),
         table: line_table(t, storm, oval_shift),
-        lut: halo_lut(&mix, storm),
     }
+}
+
+// ------------------------------------------------------------ the material
+
+/// The aurora's shader (vertex and fragment in one file).
+pub const AURORA_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("a3c91e50-27b4-4d68-b1f9-0e5d8a6c4b17");
+
+/// `aurora.wesl` with its constants put in.
+pub fn aurora_wesl() -> String {
+    let src = include_str!("../../assets/shaders/aurora.wesl");
+    assert!(src.contains("// @aurora-consts"), "aurora.wesl lost its constants marker");
+    src.replace("// @aurora-consts", &wgsl_consts())
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct AuroraMaterial {
+    #[uniform(0)]
+    pub data: AuroraUniform,
+    #[texture(1)]
+    #[sampler(2)]
+    pub rays: Handle<Image>,
+}
+
+impl Material for AuroraMaterial {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Handle(AURORA_SHADER)
+    }
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Handle(AURORA_SHADER)
+    }
+    // Light adds to what lies behind; depth is tested, not written.
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+    // The curtains are emission in front of the sky: sort them after it
+    // (they share the planet's centre as their position).
+    fn depth_bias(&self) -> f32 {
+        1.0
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    // Both faces draw; the vertices are positions in the strip's own
+    // coordinates (along the oval, up the height, which strip).
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_POSITION.at_shader_location(0)])?];
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+pub struct AuroraMesh;
+
+#[derive(Resource)]
+pub struct AuroraHandle(pub Handle<AuroraMaterial>);
+
+/// Six strips: two sheets in each hemisphere (0 … 3, hemisphere · 2 + sheet),
+/// then each hemisphere's ribbon (4, 5). `x` is the fraction along the
+/// oval, `y` up the sheet or across the ribbon, `z` which strip, all carried
+/// in the position attribute and placed by the vertex shader.
+pub fn strip_mesh() -> Mesh {
+    let mut pos: Vec<[f32; 3]> = Vec::new();
+    let mut idx: Vec<u32> = Vec::new();
+    for strip in 0..6u32 {
+        let rows_n = if strip < 4 { STRIP_ROWS } else { RIBBON_ROWS };
+        let cols = STRIP_COLS + 1;
+        let base = pos.len() as u32;
+        for r in 0..=rows_n {
+            for c in 0..cols {
+                pos.push([c as f32 / STRIP_COLS as f32, r as f32 / rows_n as f32, strip as f32]);
+            }
+        }
+        for r in 0..rows_n as u32 {
+            for c in 0..STRIP_COLS as u32 {
+                let a = base + r * cols as u32 + c;
+                let b = a + cols as u32;
+                idx.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
+            }
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+pub fn spawn(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<AuroraMaterial>>) {
+    let material = materials.add(AuroraMaterial { data: AuroraUniform::new(), rays: AURORA_RAYS });
+    commands.spawn((
+        AuroraMesh,
+        Mesh3d(meshes.add(strip_mesh())),
+        MeshMaterial3d(material.clone()),
+        Transform::default(),
+        // The vertex shader places the strips; the mesh's own box means nothing.
+        bevy::camera::visibility::NoFrustumCulling,
+        crate::input::mapview::HideOnMap,
+    ));
+    commands.insert_resource(AuroraHandle(material));
+}
+
+/// Once a frame: the clock, the air, the camera and the oval's table.
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    handle: Res<AuroraHandle>,
+    shell: Res<crate::render::effects::AtmosphereShell>,
+    origin: Res<crate::input::camera::FloatingOrigin>,
+    globe: Res<crate::render::globe::Globe>,
+    real_time: Res<Time<Real>>,
+    debug: Res<AuroraDebug>,
+    mut materials: ResMut<Assets<AuroraMaterial>>,
+    mut mesh: Query<&mut Transform, (With<AuroraMesh>, Without<crate::Sun>)>,
+    sun: Query<&Transform, (With<crate::Sun>, Without<AuroraMesh>)>,
+) {
+    let Ok(sun) = sun.single() else { return };
+    let origin_f32 = origin.origin.as_vec3();
+    for mut tf in &mut mesh {
+        tf.translation = -origin_f32;
+    }
+    let Some(mut m) = materials.get_mut(&handle.0) else { return };
+    let a = uniforms(
+        config(),
+        &debug,
+        &Inputs {
+            o2_bar: shell.o2_bar,
+            n2_bar: shell.n2_bar,
+            pressure_bar: shell.pressure_bar,
+            radius_km: globe.radius_m * 1e-3,
+            day_night: shell.day_night,
+            time_s: real_time.elapsed_secs_f64(),
+        },
+    );
+    let d = &mut m.data;
+    d.camera = origin.cam_pos.as_vec3().extend(0.0);
+    d.origin = origin_f32.extend(0.0);
+    d.sun = sun.translation.normalize_or_zero().extend(0.0);
+    d.axis = a.axis;
+    d.air = a.air;
+    d.geo = a.geo;
+    d.time = a.time;
+    d.north = a.north;
+    d.south = a.south;
+    d.tau = a.tau;
+    d.tab.copy_from_slice(&a.table);
 }
 
 // ------------------------------------------------------------- the texture
@@ -572,8 +757,9 @@ fn ray_image() -> Image {
 }
 
 /// Bake the ray texture at startup.
-pub fn register(mut images: ResMut<Assets<Image>>) {
+pub fn register(mut images: ResMut<Assets<Image>>, mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
     let _ = images.insert(&AURORA_RAYS, ray_image());
+    let _ = shaders.insert(&AURORA_SHADER, bevy::shader::Shader::from_wesl(aurora_wesl(), "shaders/aurora.wesl"));
 }
 
 #[cfg(test)]
@@ -610,16 +796,15 @@ mod tests {
     }
 
     #[test]
-    fn layer_scales_with_the_planet() {
-        let (lo, hi) = layer_radii(6371.0, 1.06);
-        assert!((lo - 1.0133).abs() < 1e-3 && (hi - 1.0534).abs() < 1e-3, "{lo} {hi}");
-        // A small planet's layer is a thicker fraction, held inside the shell.
-        let (lo, hi) = layer_radii(1700.0, 1.06);
-        assert!(lo < hi && hi <= 1.06);
-        let (lo2, hi2) = layer_radii(12000.0, 1.06);
-        assert!(hi2 - lo2 < 0.04 && lo2 > 1.0);
-        // Denser air lifts the layer, thinner lowers it.
+    fn denser_air_lifts_the_layer() {
         assert!(height_shift_km(5.0) > 0.0 && height_shift_km(0.2) < 0.0 && height_shift_km(1.0) == 0.0);
+        // The strips stand between the ground and the layer's top, whatever the shift.
+        assert!(STRIP_LO_KM + height_shift_km(0.001) > 30.0);
+        // The ray texture meets itself round the oval: whole tiles, a multiple of six.
+        for r in [1700.0f32, 6371.0, 12000.0] {
+            let n = ray_tiles(r);
+            assert!(n >= 6.0 && n % 6.0 == 0.0, "{n} for {r}");
+        }
     }
 
     #[test]
@@ -634,7 +819,7 @@ mod tests {
     }
 
     fn inputs() -> Inputs {
-        Inputs { o2_bar: 0.21, n2_bar: 0.78, pressure_bar: 1.0, radius_km: 6371.0, shell: 1.06, day_night: true, time_s: 100.0 }
+        Inputs { o2_bar: 0.21, n2_bar: 0.78, pressure_bar: 1.0, radius_km: 6371.0, day_night: true, time_s: 100.0 }
     }
 
     #[test]
@@ -746,48 +931,45 @@ mod tests {
         assert!(fast < 0.001 * total, "fast energy {fast} of {total}");
     }
 
-    /// The table the shader reads holds the sheets where the waves put them.
+    /// The table the shader reads holds the sheets where the waves put them,
+    /// with slopes that match, and the cubic through them is close.
     #[test]
     fn the_table_follows_the_waves() {
         let (t, storm) = (321.0, 0.25);
         let tab = line_table(t, storm, 0.0);
-        assert_eq!(tab.len(), TABLE_BINS);
+        assert_eq!(tab.len(), 2 * TABLE_BINS);
+        let centre = |psi: f64| {
+            0.5 * (OVAL_MIDNIGHT + OVAL_NOON) as f64 + 0.5 * (OVAL_MIDNIGHT - OVAL_NOON) as f64 * psi.cos() + (STORM_SHIFT * storm) as f64
+        };
         for i in [0usize, 17, 64, 100, 127] {
             let psi = std::f64::consts::TAU * i as f64 / TABLE_BINS as f64 - std::f64::consts::PI;
-            let centre = 0.5 * (OVAL_MIDNIGHT + OVAL_NOON) as f64 + 0.5 * (OVAL_MIDNIGHT - OVAL_NOON) as f64 * psi.cos() + (STORM_SHIFT * storm) as f64;
-            let a = (tab[i].x as f64).acos();
-            assert!((a - centre - fold(psi, t)).abs() < 1e-5, "bin {i}");
-            assert!((tab[i].z as f64 - a.sin()).abs() < 1e-5);
-            assert!((tab[i].w as f64 - glow(psi, t)).abs() < 1e-5);
+            let a = tab[2 * i].x as f64;
+            assert!((a - centre(psi) - fold(psi, t)).abs() < 1e-5, "bin {i}");
+            assert!((tab[2 * i + 1].x as f64 - glow(psi, t)).abs() < 1e-5);
             // The second sheet lies poleward of the first.
-            assert!((tab[i].y as f64).acos() < a - 0.005);
+            assert!((tab[2 * i].y as f64) < a - 0.005);
+            // The slope is the slope.
+            let h = 1e-5;
+            let num = (centre(psi + h) + fold(psi + h, t) - centre(psi - h) - fold(psi - h, t)) / (2.0 * h);
+            assert!((tab[2 * i].z as f64 - num).abs() < 1e-3, "slope at bin {i}: {} vs {num}", tab[2 * i].z);
         }
-        // Oval at midnight (bin 64 is ψ = 0) lies farther from the pole than at noon (bin 0 is ψ = −π).
-        assert!(tab[64].x < tab[0].x);
-        // The linear lookup between bins stays within a fraction of the smallest fold.
+        // The oval lies farther from the pole at midnight (bin 64 is ψ = 0) than at noon (bin 0 is ψ = −π).
+        assert!(tab[2 * 64].x > tab[0].x);
+        // The cubic between bins (the shader's) stays within a hair of the truth.
         let mut worst = 0.0f64;
         for j in 0..TABLE_BINS * 4 {
             let psi = std::f64::consts::TAU * (j as f64 + 0.37) / (TABLE_BINS * 4) as f64 - std::f64::consts::PI;
             let f = (psi + std::f64::consts::PI) / std::f64::consts::TAU * TABLE_BINS as f64;
             let (i0, w) = (f.floor() as usize % TABLE_BINS, f.fract());
             let i1 = (i0 + 1) % TABLE_BINS;
-            let lerp = tab[i0].x as f64 * (1.0 - w) + tab[i1].x as f64 * w;
-            let centre = 0.5 * (OVAL_MIDNIGHT + OVAL_NOON) as f64 + 0.5 * (OVAL_MIDNIGHT - OVAL_NOON) as f64 * psi.cos() + (STORM_SHIFT * storm) as f64;
-            worst = worst.max((lerp.acos() - centre - fold(psi, t)).abs());
+            let h = std::f64::consts::TAU / TABLE_BINS as f64;
+            let (p0, p1) = (tab[2 * i0].x as f64, tab[2 * i1].x as f64);
+            let (m0, m1) = (tab[2 * i0].z as f64 * h, tab[2 * i1].z as f64 * h);
+            let (w2, w3) = (w * w, w * w * w);
+            let v = (2.0 * w3 - 3.0 * w2 + 1.0) * p0 + (w3 - 2.0 * w2 + w) * m0 + (-2.0 * w3 + 3.0 * w2) * p1 + (w3 - w2) * m1;
+            worst = worst.max((v - centre(psi) - fold(psi, t)).abs());
         }
-        assert!(worst < 0.0008, "interpolation error {worst} rad");
-    }
-
-    #[test]
-    fn halo_colours_follow_the_air() {
-        let earth = halo_lut(&air_mix(0.21, 0.78, 1.0), 0.2);
-        let young = halo_lut(&air_mix(0.0, 0.8, 0.82), 0.2);
-        let bin = |h: f32| ((h - LUT_LO_KM) / LUT_STEP_KM).round() as usize;
-        let (e, y) = (earth[bin(120.0)], young[bin(120.0)]);
-        assert!(e.y > e.x && e.y > e.z, "green at 120 km: {e:?}");
-        assert!(y.z > y.y && y.z > y.x, "blue-violet without oxygen: {y:?}");
-        assert!(earth[bin(280.0)].x > earth[bin(280.0)].y, "red tops");
-        assert!(earth[bin(60.0)].max_element() == 0.0, "nothing under the layer");
+        assert!(worst < 2e-5, "interpolation error {worst} rad");
     }
 
     #[test]
@@ -805,8 +987,79 @@ mod tests {
     #[test]
     fn shader_constants_are_complete() {
         let s = wgsl_consts();
-        assert!(s.contains("const AURORA_GREEN:") && s.contains("const AURORA_TABLE_BINS:"));
-        assert!(!s.contains("AURORA_SAMPLES"));
+        assert!(s.contains("const AURORA_GREEN:") && s.contains("const AURORA_TABLE_N:"));
+        assert!(!s.contains("SAMPLES") && !s.contains("HALO"));
+    }
+
+    fn shader_module() -> naga::Module {
+        let src = aurora_wesl().replace(
+            "import bevy_pbr::render::view_transformations::position_world_to_clip;",
+            "fn position_world_to_clip(p: vec3<f32>) -> vec4<f32> { return vec4<f32>(p, 1.0); }",
+        );
+        assert_eq!(src.matches("const AURORA_GREEN:").count(), 1);
+        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("aurora.wesl: parse error\n{}", e.emit_to_string(&src)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("aurora.wesl: validation error\n{}", e.emit_to_string(&src)));
+        module
+    }
+
+    #[test]
+    fn shader_validates_and_has_both_entry_points() {
+        let m = shader_module();
+        let names: Vec<&str> = m.entry_points.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"vertex") && names.contains(&"fragment"), "{names:?}");
+    }
+
+    #[test]
+    fn uniform_matches_wgsl_layout() {
+        use bevy::render::render_resource::encase::UniformBuffer;
+        let module = shader_module();
+        let (members, span) = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match (&ty.name, &ty.inner) {
+                (Some(name), naga::TypeInner::Struct { members, span }) if name == "Aurora" => Some((members, *span)),
+                _ => None,
+            })
+            .expect("struct Aurora in aurora.wesl");
+        assert_eq!(span as u64, AuroraUniform::SHADER_SIZE.get(), "WGSL struct Aurora differs from AuroraUniform");
+        let mut u = AuroraUniform::new();
+        let tags = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        u.camera = Vec4::splat(tags[0]);
+        u.origin = Vec4::splat(tags[1]);
+        u.sun = Vec4::splat(tags[2]);
+        u.axis = Vec4::splat(tags[3]);
+        u.air = Vec4::splat(tags[4]);
+        u.geo = Vec4::splat(tags[5]);
+        u.time = Vec4::splat(tags[6]);
+        u.north = Vec4::splat(tags[7]);
+        u.south = Vec4::splat(tags[8]);
+        u.tau = Vec4::splat(tags[9]);
+        u.tab[2 * TABLE_BINS - 1] = Vec4::splat(11.0);
+        let mut buf = UniformBuffer::new(Vec::<u8>::new());
+        buf.write(&u).expect("encode");
+        let bytes = buf.into_inner();
+        assert_eq!(bytes.len(), span as usize);
+        let names = ["camera", "origin", "sun", "axis", "air", "geo", "time", "north", "south", "tau"];
+        assert_eq!(members.len(), names.len() + 1, "field count");
+        for (i, (m, name)) in members.iter().zip(names).enumerate() {
+            assert_eq!(m.name.as_deref(), Some(name));
+            let off = m.offset as usize;
+            assert_eq!(&bytes[off..off + 4], &tags[i].to_le_bytes(), "field {name} at {off}");
+        }
+        let tab = &members[names.len()];
+        assert_eq!(tab.name.as_deref(), Some("tab"));
+        let last = tab.offset as usize + (2 * TABLE_BINS - 1) * 16;
+        assert_eq!(&bytes[last..last + 4], &11.0f32.to_le_bytes());
+    }
+
+    #[test]
+    fn strip_mesh_has_six_strips() {
+        let mesh = strip_mesh();
+        let n = mesh.count_vertices();
+        assert_eq!(n, (STRIP_COLS + 1) * (4 * (STRIP_ROWS + 1) + 2 * (RIBBON_ROWS + 1)));
+        assert_eq!(mesh.indices().unwrap().len(), STRIP_COLS * (4 * STRIP_ROWS + 2 * RIBBON_ROWS) * 6);
     }
 
     #[test]

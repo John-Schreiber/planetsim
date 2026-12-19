@@ -220,7 +220,7 @@ pub(crate) fn run(
 
     // The light: lit mode, or day and night with the sun held relative to
     // the camera (set every frame, since the camera settles).
-    let pole = view.pole.map(|d| crate::render::aurora::pole_view(crate::render::aurora::config(), d));
+    let pole = view.pole.map(|d| crate::render::aurora::pole_view(crate::render::aurora::config(), d, view.pole_tip));
     aurora.off = !view.aurora;
     // A moderate storm, held, so repeats price the same light.
     aurora.storm = view.pole.map(|_| 0.3);

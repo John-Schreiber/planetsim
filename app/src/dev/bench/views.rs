@@ -64,6 +64,8 @@ pub(super) struct View {
     /// pole on the midnight side, facing it, the sun held opposite
     /// (`aurora::pole_view`); the site and `sun` are ignored.
     pub(super) pole: Option<f64>,
+    /// With `pole`: degrees the sun is tipped below the pole's horizon.
+    pub(super) pole_tip: f64,
     /// With `pole`: whether the aurora is drawn (off prices it by difference).
     pub(super) aurora: bool,
 }
@@ -84,6 +86,7 @@ const STILL: View = View {
     sweep_lo: MIN_ALTITUDE,
     pixel_coast: true,
     pole: None,
+    pole_tip: 0.0,
     aurora: true,
 };
 
@@ -144,6 +147,12 @@ const VIEWS: &[View] = &[
     View { name: "aurora-limb-off", altitude: 0.15, look_up: 0.62, pole: Some(55.0), aurora: false, ..STILL },
     View { name: "aurora-ground", altitude: EYE_ALTITUDE, look_up: 0.85, pole: Some(30.0), ..STILL },
     View { name: "aurora-ground-off", altitude: EYE_ALTITUDE, look_up: 0.85, pole: Some(30.0), aurora: false, ..STILL },
+    // From above the night pole (polar night), looking straight down at the
+    // dark disc and the oval round it, and from over the oval's midnight side.
+    View { name: "aurora-pole", altitude: 1.0, look_up: 0.0, pole: Some(4.0), pole_tip: 30.0, ..STILL },
+    View { name: "aurora-pole-off", altitude: 1.0, look_up: 0.0, pole: Some(4.0), pole_tip: 30.0, aurora: false, ..STILL },
+    View { name: "aurora-over", altitude: 0.5, look_up: 0.0, pole: Some(23.0), pole_tip: 30.0, ..STILL },
+    View { name: "aurora-over-off", altitude: 0.5, look_up: 0.0, pole: Some(23.0), pole_tip: 30.0, aurora: false, ..STILL },
     // Ablations (`Ablate`): the ground shader cut to flat colour, and the bump
     // noise off. Last and grouped, since each change of ablation recompiles
     // the ground shader (a longer settle covers it).

@@ -1,5 +1,6 @@
-# The aurora: curtains of light round the magnetic poles, drawn in the sky
-# shader (app/assets/shaders/aurora.wgsl, app/src/render/aurora.rs). Read once
+# The aurora: curtains of light round the magnetic poles, drawn as thin
+# strips of light at their true height (app/assets/shaders/aurora.wesl,
+# app/src/render/aurora.rs). Read once
 # at start (restart to change). Phase 1 of docs/deprecated/aurora.md: the
 # field and the star are settings here, not sim state, until the field becomes
 # a stock. Only seen with the real sun (not lit mode) and on the globe (not the
@@ -19,11 +20,6 @@
 #   storm_level     -1 = the storm level wanders by itself (a slow random
 #                   walk, mostly quiet, now and then lively). 0 … 1 holds it
 #                   there: for tuning, and the demo's forced storm.
-#   samples         steps along each line of sight through the aurora's
-#                   layer (4 … 24): the cost, since the rays and sheets are
-#                   found between steps. Under the oval from the ground a
-#                   4K frame pays about 0.1 ms per step from the ground under the oval at 4K, less elsewhere (measured
-#                   2026-12-19: worklogs/2026-12-19-aurora-v1.md).
 #   brightness      overall gain on the light, for taste (1 = the look chosen
 #                   in docs/deprecated/aurora.md's phase 1 pictures).
 
@@ -35,4 +31,3 @@ tilt_deg = 10.0
 tilt_lon_deg = -72.0
 storm_level = -1.0
 brightness = 1.0
-samples = 8

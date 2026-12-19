@@ -34,19 +34,6 @@ struct Atmosphere {
     sun: vec4<f32>,
     // Floating origin offset (planet radii, Bevy axes); w unused.
     origin: vec4<f32>,
-    // The aurora (aurora.rs, aurora.wgsl): magnetic axis and overall
-    // brightness; oxygen, nitrogen, other and storm level; planet radius km,
-    // height shift km, layer bottom and top (radii); app time and oval shift;
-    // north and south substorms; the oval's table and glow's colours.
-    aurora_axis: vec4<f32>,
-    aurora_air: vec4<f32>,
-    aurora_geo: vec4<f32>,
-    aurora_time: vec4<f32>,
-    aurora_north: vec4<f32>,
-    aurora_south: vec4<f32>,
-    // The oval's table by local time and the broad glow's colours by height.
-    aurora_tab: array<vec4<f32>, AURORA_TABLE_N>,
-    aurora_lut: array<vec4<f32>, AURORA_LUT_N>,
 };
 
 @group(3) @binding(0) var<uniform> atmo: Atmosphere;
@@ -57,8 +44,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let cam = atmo.camera.xyz;
     let cam_world = cam - atmo.origin.xyz;
     let ray = normalize(in.world_position.xyz - cam_world);
-    // A pixel's angle, for the aurora's rays (derivatives need uniform flow).
-    let pixel_angle = length(dpdx(ray)) + length(dpdy(ray));
     let shell = atmo.camera.w;
     // Only the far side of the sky's mesh, which lies beyond all terrain
     // (effects.rs): the depth test then hides the sky behind the ground, and
@@ -104,12 +89,5 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let low = length(cam + ray * along);
     let fade = 1.0 - smoothstep(1.0, shell, low);
     let soft = fade * fade * (3.0 - 2.0 * fade);
-    var out = vec4<f32>(rgb, clamp(a, 0.0, 1.0)) * soft;
-    // The aurora is emission: added after the shell's edge fade (its curtains
-    // lie inside the shell but near its limb they would be faded away), dimmed
-    // by the air in between. Rays that reach the ground are the globe's.
-    if (!hits_ground) {
-        out = vec4<f32>(out.rgb + aurora_light(cam, ray, pixel_angle) * sc.transmit, out.a);
-    }
-    return out;
+    return vec4<f32>(rgb, clamp(a, 0.0, 1.0)) * soft;
 }
