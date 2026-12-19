@@ -101,3 +101,10 @@ at planet-centred positions, but since L1-2 the world is drawn relative to
 the camera. All three now go through `FloatingOrigin::to_drawn`. Two tests:
 the shift itself, and a scan that fails when a file draws gizmos without it.
 App tests: 88 passed. Not yet looked at in the running app.
+
+### Looking above the horizon (2026-12-18)
+
+Owner: the camera can't tilt above horizontal. Above 500 m the tilt was
+capped at 1.55 rad, and the look angle at ±1.2. The view now goes from
+straight down to the zenith at any height (`max_tilt`); the flat map keeps
+its old limit. App tests: 89 passed. Not yet looked at in the running app.
