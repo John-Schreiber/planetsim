@@ -438,7 +438,7 @@ country on a real seed.
 
 ## 5. Steps and checkpoints
 
-Each step is its own branch from `0.2`, merged when its checkpoint passes,
+Each step is its own branch from `master`, merged when its checkpoint passes,
 in this order. This table is the joint order of 0d, 0e and
 [layer 1](layer1-plan.md#2-steps-and-checkpoints); `L1-n` is its step n,
 `L1 #n` row n of

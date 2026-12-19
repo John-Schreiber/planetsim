@@ -1,13 +1,13 @@
 # Roadmap: plans, work queue and open decisions
 
 The one place to look for what is planned, what comes next, and what waits
-on the owner. Version **0.2** (branch `0.2`; master as it stood is tagged
-`0.1-alpha`). Detail stays in the linked docs. This page holds the status,
+on the owner. Version **0.2** (on `master` since 2026-12-18; master before
+that is tagged `0.1-alpha`). Detail stays in the linked docs. This page holds the status,
 the order and the open questions, and no other page repeats them.
 
 To update: when a step lands, change its row here and in the replan's
 status line. When a decision is taken, move it to "Settled" with the date.
-Task branches start from `0.2` and merge back into `0.2`.
+Task branches start from `master` and merge back into `master`.
 
 ## Plans
 
@@ -17,6 +17,36 @@ Task branches start from `0.2` and merge back into `0.2`.
 | Growth directions | ideas | The owner's notes (2026-12-11) sorted and filled out: life with stakes (orders, realms, pyramids), energy-priced and roguelike actions, events, map modes, look. Feeds layers 1–5. | [growth-directions.md](growth-directions.md) |
 | Close-view frame time | plan only (bench prototypes on `0.2`) | Where the 4K close-view fragment time goes after 0c and cuts to bring it under 16.7 ms. | [frame-time-plan.md](frame-time-plan.md) |
 | Previous plans | deprecated, for review | Every plan from 0.1, with the previous roadmap (packages, open decisions, settled list). Reviewed after layers 0–1; valid items are pulled into the queue as they fit. | [deprecated/](deprecated/roadmap-2026-12-06.md) |
+
+## Next steps (owner, 2026-12-18)
+
+The order to take work in. The steps' detail and checkpoints are in the
+[joint order](port-plan-0d0e.md#5-steps-and-checkpoints) and the
+[layer 1 plan](layer1-plan.md#2-steps-and-checkpoints); where those
+disagree on order, this list wins.
+
+1. **Housekeeping:** `0.2` becomes `master`; this list. Done 2026-12-18.
+2. **`ground-clip-fix`:** run the checks its worklog lacks, make a play
+   build, owner judges the 3× relief default (was 15×), then merge.
+3. **Close-view shader cuts:** items 1–3 of the
+   [frame-time plan](frame-time-plan.md#candidate-wins-in-order-of-expected-gain).
+   Measure again first: its figures are from before H1 and L1-2.
+4. **Tick profile and savings**, before G2. After G1 the median tick is
+   141.9 ms against a limit of 145 ms after W, and G2's cold phase solves
+   the ice twice per tick (12.4 ms each, limit 20 ms for ice).
+5. **G2** (glacial erosion and record), then **W** (wetlands).
+6. **T** (tuning), then **V** (verification).
+7. **L1-3** (pace), then **L1-4** (band 0 and 1 drawing).
+8. **Procedural primary producers in 3D**, last: plant, reef and mat
+   bodies built from each lineage's frame and marks
+   ([3D organisms plan](deprecated/procedural-3d-organisms.md)), producers
+   only. It needs the placement and level-of-detail parts of L1-6
+   ([life roles](life-roles-spec.md)); animals stay with L1-6's
+   placeholders.
+
+Not placed in this list yet: F and the rest of L1-5 to L1-9. Beside it:
+port `ui-rules`' seven commits by reapplying them, not by finishing its
+half-done merge.
 
 ## Work order (from 2026-12-11)
 
@@ -123,6 +153,10 @@ Outward-facing, so agents don't do them:
   [units status](units-as-types-status.md#left-to-do)
 
 ## Settled
+
+- 2026-12-18: `0.2` is the main branch: `master` is fast-forwarded to it and
+  the `0.2` branch is no longer used. The order is under "Next steps",
+  with procedural 3D primary producers last.
 
 - 2026-12-13: 0c merges into `0.2` as "port done, physics untuned" with
   `world_matches_baseline` failing (0c decision 1); tuning comes later.
