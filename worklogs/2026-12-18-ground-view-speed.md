@@ -80,7 +80,23 @@ Opaque ms (frame mean / p99 ms in brackets where measured), 3840x2160 fullscreen
 * `fly-in-eye`: 25 pops / 104 hitches -> 0 pops / 1 hitch (windowed baseline
   from the ground-clip-fix worklog: 11-15 pops, 30-43 hitches).
 
-RELEASE_TABLE_PLACEHOLDER
+## Release headline (commit `f970018`, 3840x2160 fullscreen, release build)
+
+| view | frame mean | p99 | opaque | triangles |
+|---|---|---|---|---|
+| globe | 4.0 | 6.0 | 2.5 | 247 k |
+| land-38km | 14.0 | 17.7 | 11.8 | 1.05 M |
+| land-lowest | 16.1 | 17.8 | 14.0 | 1.12 M |
+| sea-lowest | 12.3 | 13.9 | 10.4 | 1.19 M |
+| coast-38km | 13.9 | 16.1 | 12.0 | 1.03 M |
+| land-hover | 39.2 | 41.7 | 37.3 | 5.84 M |
+| land-eye | 60.9 | 72.2 | 59.5 | 9.98 M |
+| fly-in-eye | 19.0 | 68.9 | 16.9 | 0 pops, hitches see run |
+
+(`fly-in-eye` p99 is the eye-height end of the sweep.) The release 38 km p99 of
+17.7 is above 16.7 (fast run: 16.2); no release baseline was measured, the
+before column above is the fast profile.
+
 
 ## Cracks: cause and fix
 
