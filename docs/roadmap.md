@@ -298,11 +298,13 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
 - [ ] **Blue step in a circle** (owner, 2026-12-19, build
   `2026-12-19-1434-ground`, polar sea ice, low sun, day and night on): outside
   a large arc, ground and ice are bluer by about (2, 5, 8) of 255, over a
-  band some 25 to 50 pixels wide. Not a moon shadow (no such code), and the
-  haze's single scattering is smooth there (computed along a line of
-  ground points). Not checked: the multiple-scattering table, the skylight
-  row lookup, the aurora mesh. First see whether it moves with the camera or
-  stays on the planet.
+  band some 25 to 50 pixels wide. It moves with the
+  camera and grows with height (owner). Ruled out: a moon shadow (no such
+  code) and the haze's single scattering (computed for six heights and six
+  sun angles, no kink). Left: the haze's multiple-scattering lookup
+  (`sky_ms` in `air.wgsl`), the sky shell drawn over the ground, the aurora
+  mesh, and the terrain's level-of-detail rings. Find it by switching each
+  off in the same view.
 - [ ] **Stars** look like soft, blurry squares at 4K. They should be sharp
   points, sized by brightness, without flicker as the camera moves.
 - [ ] **Panels:** Altitude and Forecast float over space at the lower left,
