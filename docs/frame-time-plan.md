@@ -1,10 +1,33 @@
 # Close-view frame time: where it goes and a plan to bring it down
 
-> **Now (2026-12-13):** Plan only (owner: "plan, not build"). Measured on
-> branch `frame-time` (from `0.2` at 1f910de); nothing here is built into the
-> normal shader. Bench-only switches that price the parts and prototype the
-> first wins are on the branch (below). Worklog:
-> `worklogs/2026-12-13-frame-time.md`.
+> **Now (2026-12-18):** Items 1 (early stop, local band) and 3 (narrow wall
+> blend) are built into the normal shader, together with a front-to-back tile
+> order and a fix for periodic 30 ms stalls; the baked warp (item 1's second
+> half), baked patterns (5) and the keyframe-blend (4) are not. At eye height
+> a 4K frame is still about 50 ms: see "Ground view, 2026-12-18" below and
+> `worklogs/2026-12-18-ground-view-speed.md` for the split and what is left.
+> The 2026-12-13 text below is kept as written (measured on branch
+> `frame-time`, from `0.2` at 1f910de, before the tiles went down to eye
+> height).
+
+## Ground view, 2026-12-18 (branch `ground-view-speed`)
+
+Measured at eye height (1.7 m), 100 m and 38 km over the rugged site,
+3840x2160 borderless fullscreen, `fast` profile, GPU opaque pass:
+
+| | land-eye | land-hover | land-38km |
+|---|---|---|---|
+| before | 72.4 ms (10.0 M triangles) | 52.2 (5.8 M) | 16.5 (1.0 M) |
+| tiles nearest first | 63.7 | 45.5 | 16.5 |
+| local coast band, early stop, interpolated cell code, narrow wall blend | 53.7 | 37.4 | 11.3 |
+
+Where the rest goes at eye height (53.7 ms): vertices and raster 14.9 (the
+flat shader), steep-face second read 9.5, mineral patterns 13.6 (both reads),
+bump 2.7, colour noises 1.5, remaining coast 3.3; half-resolution runs at
+the same tiles show about 19 ms of the shading follow the triangle count (2x2
+quads of tiny triangles), not the pixels. What is not done: baked coast warp,
+baked patterns, a cheaper vertex gather, hidden-tile culling; options and
+estimates are in the worklog.
 
 ## The problem
 

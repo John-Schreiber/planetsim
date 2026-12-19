@@ -155,7 +155,23 @@ fn cube_to_sphere_delta(face: u32, p0: vec3<f32>, st0: vec2<f32>, inv_l0: f32, d
 // offset from the tile centre in face uv and `morph_shift` its morph move.
 fn tile_sample_up(face: u32, anchor_p0: vec4<f32>, anchor_st: vec4<f32>, duv0: vec2<f32>, morph_shift: vec2<f32>) -> vec3<f32> {{
     let duv = (anchor_st.zw + duv0) + morph_shift;
-    return normalize(anchor_p0.xyz + cube_to_sphere_delta(face, anchor_p0.xyz, anchor_st.xy, anchor_p0.w, duv));
+    // `cube_to_sphere_delta` with `tan` as a series where the offset from the
+    // anchor is small (every tile of level 6 and finer: |a| < 0.025, the next
+    // term is below 1e-12; no SFU `tan`), and `tan` for the few coarse tiles.
+    let m = cube_face_frame(face);
+    let a = duv * (2.0 * TILE_FRAC_PI_4);
+    let a2 = a * a;
+    var ta = a + a * a2 * (1.0 / 3.0 + a2 * (2.0 / 15.0));
+    if (any(abs(a) > vec2<f32>(0.03))) {{
+        ta = tan(a);
+    }}
+    let ds = ta.x * (1.0 + anchor_st.x * anchor_st.x) / (1.0 - anchor_st.x * ta.x);
+    let dt = ta.y * (1.0 + anchor_st.y * anchor_st.y) / (1.0 - anchor_st.y * ta.y);
+    let q_rel = (m[1] * ds + m[2] * dt) * anchor_p0.w;
+    let e = 2.0 * dot(anchor_p0.xyz, q_rel) + dot(q_rel, q_rel);
+    let s1 = sqrt(max(1.0 + e, 1e-12));
+    let inv_minus_1 = -e / (s1 * (1.0 + s1));
+    return normalize(anchor_p0.xyz + (q_rel / s1 + anchor_p0.xyz * inv_minus_1));
 }}
 fn sphere_to_cube_uv(d: vec3<f32>) -> vec3<f32> {{
     let a = abs(d);
