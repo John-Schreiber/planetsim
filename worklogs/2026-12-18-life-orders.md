@@ -151,9 +151,12 @@ passed in the final run. I did not check it on a clean baseline.
 
 ## Decisions for review
 
-- **Innovations stay new kinds** (not in place) since 24 of 25 shipped traits
-  found an order or class; only the rare family-rank gain would differ.
-  Reverse: make `found_with` apply the gain in place for `founds` family.
+- **Family-rank gains change the kind in place** (plan O2.1), the mirror of
+  `lose_in_place`. traits.toml has 87 traits (5 class, 19 order, 63 family;
+  family is the default). Class and order gains, and anything changing habitat
+  or energy, still found a kind. (An earlier note here said 24 of 25 traits
+  founded an order; wrong.) Reverse: drop the `gain_in_place` branch in
+  `found_with`.
 - **Smaller trait losses are in place**; only a return to the sea founds a
   daughter. Reverse: drop the `!back` branch in `found_without`.
 - **`bud` removed**, `counters.bud` stays 0 for the report's comparison.
@@ -182,3 +185,46 @@ passed in the final run. I did not check it on a clean baseline.
   orders (O4 UI); `Lineage` not renamed to `Order`; docs/data-schemas.md not
   updated for `rules.World.ways`.
 - One commit holds O0 to O4 sim code; the worklog and credits are separate.
+
+
+## Follow-up round: in-place gains, new targets, realms, pace, app
+
+Plan targets changed by the coordinator (reason in the plan): distinct orders
+not below the O0 baseline; at least 90 % of kinds with a way of life of their
+own; alive tens up to ~120, not at the limit at 500 Myr. Old `ways` is still
+reported: V0 at 500 Myr 90 / 118 / 106 (baseline 92 / 111 / 92).
+
+| 500 Myr, seeds 1/2/3 | V0 (defaults) |
+|---|---|
+| kinds | 106 / 137 / 117 |
+| orders | 60 / 87 / 68 (baseline 35 / 37 / 32: met) |
+| own way of life | 74-82 % (target 90 %: MISSED) |
+| near-copies | 9.4 / 4.4 / 1.7 % |
+
+At 200 Myr kinds 56 / 66 / 40, orders 28 / 41 / 17 (baseline 37 / 34 / 31):
+orders at 200 Myr miss on seeds 1 and 3. Seed 2 alive (137) is a little over ~120.
+
+Variants (500 Myr): V1 `slots_scale` 1.0: 114-145 kinds, 70-95 orders, own way
+72-79 %, not much different. V2 `merge_dt`=0: own way 54-63 %, near-copies
+10-24 %, so the twin rule and `merge_copies` are still needed. V3 merge_dt 12:
+fewer orders (54-63). V4 slower isolation/divergence: 60/82/105 kinds, own way
+76-92 % (only seed 3 reaches 90) but fewer orders on seeds 1-2. Kept V0.
+
+Realms: `realm_of` prefers air (no bounds) then the most specific; deep_sea is
+inside sunlit_sea by bounds so it is rarely chosen. The grazer tier never
+appears (all consumers carry predation). Tier first alive: producer, predator
+0 Myr; decomposer 77-144 Myr; parasite 183-387 Myr (seeds 2, 3); apex 356 Myr
+(seed 1). Full per-realm lines are in the `life` example SAMENESS report.
+
+Pace (Myr, baseline -> now): photosynthesis, oxygen, many-celled, land 0 -> 0
+(starting biosphere has them). Forests: never / 11 / 21 -> never / 81.5 / 118.5.
+Fliers: 10.3 / 16.9 / 22.7 -> 36.0 / 35.5 / 43.9. Tool users: 405 / 280 / 116
+-> none / none / 359. Slower, as the coordinator accepted for the early game.
+
+App: PLACE panel (rules/ui.luau), LIFE panel, field guide, events and the
+Species milestones speak of orders with species counts; drawn species are named
+in the field guide (uses `EvolutionParams::default()`). Milestone titles are
+now "a hundred / a thousand species alive at once". `Lineage` not renamed.
+`docs/data-schemas.md` has `ways`; the DRAFT notes in realms/tiers.toml now
+name the fields read and not read. `PLANETSIM_DEMO=ui` picture checked: PLACE
+reads "8 species in 6 orders here ... (click an order ...)".

@@ -29,6 +29,9 @@ struct InspectSpeciesCtx {
     kind: &'static str,
     share_pct: f64,
     lineage_id: u32,
+    /// Species this order holds here, and a few drawn from it.
+    species_here: u32,
+    drawn: String,
 }
 
 #[derive(serde::Serialize)]
@@ -43,12 +46,13 @@ struct InspectCtx {
     vegetation_pct: f64,
     era: String,
     total_species: usize,
+    total_orders: usize,
     lead_genus: String,
     lead_etymology: String,
     species: Vec<InspectSpeciesCtx>,
 }
 
-/// Lineages listed for a place.
+/// Orders listed for a place.
 const SHOWN: usize = 6;
 
 /// Describe the place in direction `pos` (simulation coordinates), using
@@ -86,6 +90,8 @@ pub(crate) fn describe_place_with_rules(
             },
             share_pct: 100.0 * sp.share as f64,
             lineage_id: sp.node,
+            species_here: sp.species_here,
+            drawn: sp.drawn.join(", "),
         })
         .collect();
     let (lead_genus, lead_etymology) = info
@@ -106,6 +112,7 @@ pub(crate) fn describe_place_with_rules(
             vegetation_pct: info.vegetation * 100.0,
             era: info.era.to_string(),
             total_species: info.species.iter().map(|sp| sp.species_here as usize).sum(),
+            total_orders: info.species.len(),
             lead_genus,
             lead_etymology,
             species: species_ctx,
