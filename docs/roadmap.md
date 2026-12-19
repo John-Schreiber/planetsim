@@ -60,12 +60,12 @@ disagree on order, this list wins.
    worklog's options list. Also open: partial keyframe upload while the sim
    runs.
    Owner, 2026-12-19, added to this step:
-   - **Patterns follow loose cover and climate, not minerals.** The shader
-     gets rock and regolith mixed into one composition, so the quartz in
-     granite draws dunes, and clay in shale draws mud cracks. Each large
-     pattern gets its own rule (dunes: loose sand, dry, windy, gentle, few
-     plants; lava lobes: young volcanic rock; karst: carbonate bedrock and
-     rain). Goes before the real-size textures.
+   - **Drop the old ground patterns entirely** (dunes, mud cracks, salt
+     polygons, limestone pits, lava lobes, mineral provinces): a relic of
+     the focus patch. They were placed by the minerals in the rock, so
+     granite grew dunes, at sizes far too large (dunes 1.6 and 16 km apart).
+     Goes before the real-size textures. Any that return do so as features
+     with real sizes, placed by loose cover and climate.
    - **Exposed rock layers with dip** on steep slopes, for scale, right
      after the first real-size textures. The sim already has layers, dip
      and strike. Strike must first turn to follow mountain belts: today it
