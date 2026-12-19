@@ -19,6 +19,7 @@
 - [Port plan for 0c: the sim and the app onto sim-space](port-plan-0c.md)
 - [Plan for 0d and 0e: adaptive refinement, rock, ice and wetlands](port-plan-0d0e.md)
 - [Close-view frame time: where it goes and a plan](frame-time-plan.md)
+- [Review of the deprecated 0.1 docs: what is still worth pulling in](deprecated-review.md)
 
 # Status and handovers
 
