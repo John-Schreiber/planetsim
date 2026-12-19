@@ -134,7 +134,7 @@ pub(crate) struct State {
     phase: Phase,
     view: usize,
     /// (pitch, yaw) of each site, found once.
-    sites: Option<[(f32, f32); 5]>,
+    sites: Option<[(f32, f32); super::views::SITES]>,
     frame_ms: Vec<f32>,
     /// GPU (and CPU) ms per pass, one sample per new measurement.
     passes: BTreeMap<String, Vec<f64>>,
@@ -319,7 +319,7 @@ pub(crate) fn run(
                 // must have reached the GPU: a bench of open sea is not a
                 // ground bench (2026-12-19: a panic in the smoother left the
                 // cell buffer empty and every view was blue).
-                if matches!(view.site, super::views::Site::Rugged | super::views::Site::Green) && view.pole.is_none() && view.altitude < 0.05 {
+                if matches!(view.site, super::views::Site::Rugged | super::views::Site::Green | super::views::Site::Dry) && view.pole.is_none() && view.altitude < 0.05 {
                     let dir = floating_origin.cam_pos.normalize();
                     let h = globe.surface_height_m_at_f64(dir, 1e-4);
                     if globe.shown_cells.is_empty() || h <= 0.0 {
@@ -459,7 +459,7 @@ fn finish(
     write_line(state, view, &tris, window, adapter, &extra);
 }
 
-fn next(state: &mut State, sites: &[(f32, f32); 5], orbit: &mut Orbit) {
+fn next(state: &mut State, sites: &[(f32, f32); super::views::SITES], orbit: &mut Orbit) {
     state.view += 1;
     if state.view >= state.views.len() {
         eprintln!("bench: done, results in out/bench.jsonl");
@@ -472,7 +472,7 @@ fn next(state: &mut State, sites: &[(f32, f32); 5], orbit: &mut Orbit) {
 
 /// Move the camera to a view's site (changing site drops any focus patch:
 /// the trigger follows the camera).
-fn enter(view: &View, sites: &[(f32, f32); 5], orbit: &mut Orbit, state: &mut State) {
+fn enter(view: &View, sites: &[(f32, f32); super::views::SITES], orbit: &mut Orbit, state: &mut State) {
     let (pitch, yaw) = sites[site_index(view.site)];
     orbit.pitch = pitch as f64;
     orbit.yaw = yaw as f64;

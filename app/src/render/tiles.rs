@@ -84,6 +84,10 @@ pub(crate) struct GraphicsConfig {
     /// SMAA's quality: "low", "medium", "high" (default) or "ultra".
     #[serde(default)]
     pub(crate) smaa_quality: crate::render::antialiasing::SmaaQuality,
+    /// The baked ground textures at close range (`groundtex.rs`, `assets/ground_textures.toml`): off until the
+    /// owner has seen them.
+    #[serde(default)]
+    pub(crate) ground_textures: bool,
     #[serde(default)]
     #[allow(dead_code)] // prototype paused (worklog 2026-12-19)
     pub(crate) ground_cache: bool,
@@ -403,6 +407,9 @@ pub(crate) struct TileGpu {
     /// `xy`: the anchor's `(s0, t0)`; `zw`: tile centre minus anchor centre in
     /// face `(u, v)` (exact: both are multiples of `2^-(level + 1)`).
     pub(crate) anchor_st: Vec4,
+    /// The ground textures' coordinates (`groundtex.rs`): `xy`: the tile centre's face `(u, v)` in metres modulo
+    /// `ORIGIN_PERIOD_M`; `z`: metres per face-`uv` unit (`pi/2 * radius`); `w`: 0.
+    pub(crate) tex_origin: Vec4,
 }
 
 /// Tiles sample the height inputs at a direction computed from their anchor
@@ -414,7 +421,7 @@ pub(crate) struct TileGpu {
 pub(crate) const ANCHOR_LEVEL: u32 = 6;
 
 /// `vec4`s per tile in the storage buffer (`TileGpu`'s fields).
-const TILE_VEC4S: usize = 9;
+const TILE_VEC4S: usize = 10;
 
 /// Shared 33×33 tile grid mesh: `POSITION` holds `(gx, gy, 0.0)` for
 /// `gx, gy ∈ 0..=TILE_QUADS`, triangulated with consistent BL→TR diagonals so
@@ -714,6 +721,11 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
         let gpu = TileGpu {
             anchor_p0: a_pc.as_vec3().extend(a_inv as f32),
             anchor_st: Vec4::new(a_s0 as f32, a_t0 as f32, (uc - a_uc) as f32, (vc - a_vc) as f32),
+            tex_origin: {
+                let l = std::f64::consts::FRAC_PI_2 * ctx.input.radius_m;
+                let m = crate::render::groundtex::ORIGIN_PERIOD_M;
+                Vec4::new((uc * l).rem_euclid(m) as f32, (vc * l).rem_euclid(m) as f32, l as f32, 0.0)
+            },
             origin_rel: origin_rel.extend(face as f32),
             p0_span: pc.as_vec3().extend(size as f32),
             uv_st: Vec4::new(uc as f32, vc as f32, s0 as f32, t0 as f32),
@@ -791,6 +803,10 @@ pub(crate) struct TileMaterial {
     /// radii (`GpuSpaceData::samples`).
     #[storage(17, read_only, visibility(vertex))]
     pub(crate) space_samples: Handle<ShaderBuffer>,
+    /// The ground's baked textures (`groundtex.rs`), 9 layers (a neutral 1x1 array while they are off).
+    #[texture(18, dimension = "2d_array")]
+    #[sampler(19)]
+    pub(crate) ground_tex: Handle<Image>,
 }
 
 impl Material for TileMaterial {
@@ -903,6 +919,11 @@ pub(crate) fn setup(
         space_tree: space_tree.clone(),
         tiles: tile_buffer.clone(),
         space_samples: space_samples.clone(),
+        ground_tex: images.add(if crate::render::groundtex::enabled() {
+            crate::render::groundtex::image()
+        } else {
+            crate::render::groundtex::dummy_image()
+        }),
     });
 
     for slot in 0..INITIAL_POOL as u32 {
@@ -1111,6 +1132,7 @@ pub(crate) fn update_tiles(
             packed.push(f4(t.tile_m_frac));
             packed.push(f4(t.anchor_p0));
             packed.push(f4(t.anchor_st));
+            packed.push(f4(t.tex_origin));
         }
         let _ = buffers.insert(&state.tile_buffer, ShaderBuffer::new(packed, RenderAssetUsages::RENDER_WORLD));
     }

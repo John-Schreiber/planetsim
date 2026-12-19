@@ -67,6 +67,9 @@ pub(crate) struct AppConfig {
     pub(crate) tile_px: Option<f32>,
     /// `PLANETSIM_GROUND_CACHE` (`1`/`0`): the ground cache on or off for this
     /// run (default `assets/graphics.toml`, `ground_cache`).
+    /// `PLANETSIM_GROUND_TEX` (`1`/`0`): the baked ground textures on or off for this run (default
+    /// `assets/graphics.toml`, `ground_textures`).
+    pub(crate) ground_tex: Option<bool>,
     #[allow(dead_code)]
     pub(crate) ground_cache: Option<bool>,
     /// `PLANETSIM_AA`: edge smoothing for this run (msaa4, msaa2, smaa, fxaa, off); wins over `graphics.toml`.
@@ -145,6 +148,7 @@ impl AppConfig {
                 // Automated runs open away from the owner's screen.
                 if demo_or_run { crate::util::placement::Screen::Other } else { crate::util::placement::Screen::Primary },
             ),
+            ground_tex: get("PLANETSIM_GROUND_TEX").map(|v| is_truthy(Some(v.as_str()))),
             ground_cache: get("PLANETSIM_GROUND_CACHE").map(|v| is_truthy(Some(v.as_str()))),
             ground_page: get("PLANETSIM_GROUND_PAGE").and_then(|v| v.trim().parse::<u32>().ok()),
             aa: get("PLANETSIM_AA").filter(|v| !v.trim().is_empty()),

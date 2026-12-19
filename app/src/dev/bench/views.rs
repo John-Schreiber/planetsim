@@ -26,6 +26,8 @@ pub(super) enum Site {
     Sea,
     /// The greenest land: forest canopy (the crown tile only runs there).
     Green,
+    /// The barest, driest land that is not under ice: rock and loose ground without plants or snow.
+    Dry,
     /// A coast with land and sea in about equal parts around it: where the
     /// per-pixel coast (`PixelCoast`) works.
     Coast,
@@ -168,6 +170,12 @@ const VIEWS: &[View] = &[
 /// -Views`): the land views with the vertex coast, and more cuts of the
 /// ground shader, for pricing its parts (worklogs/2026-12-13-frame-time.md).
 const EXTRA_VIEWS: &[View] = &[
+    // Ground pictures away from the snow: a bare, dry site and a green one.
+    View { name: "dry-38km", site: Site::Dry, altitude: 0.006, ..STILL },
+    View { name: "dry-hover", site: Site::Dry, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "dry-eye", site: Site::Dry, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "green-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
+    View { name: "green-eye", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
     View { name: "globe-vertex", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, pixel_coast: false, ..STILL },
     View { name: "land-38km-vertex", pixel_coast: false, ..STILL },
     View { name: "land-lowest-vertex", altitude: MIN_ALTITUDE, pixel_coast: false, ..STILL },
@@ -238,6 +246,9 @@ pub(super) fn views() -> Vec<&'static View> {
     }
 }
 
+/// How many sites `find_sites` returns (`Site` and `site_index`).
+pub(super) const SITES: usize = 6;
+
 pub(super) fn site_index(s: Site) -> usize {
     match s {
         Site::Home => 0,
@@ -245,6 +256,7 @@ pub(super) fn site_index(s: Site) -> usize {
         Site::Sea => 2,
         Site::Green => 3,
         Site::Coast => 4,
+        Site::Dry => 5,
     }
 }
 
@@ -255,7 +267,7 @@ fn aim(d: Vec3) -> (f32, f32) {
 
 /// The sites, from the world's elevations: the highest land, the sea
 /// cell farthest from any land, the greenest land and a coast (sampled, so it costs a few ms once).
-pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f32); 5]> {
+pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f32); SITES]> {
     let t = &globe.topology;
     let n = t.len().min(globe.elevation.len());
     // The green site needs the shown colours (sent with every terrain frame).
@@ -311,5 +323,22 @@ pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f
         .filter(|&i| is_land(i) && t.neighbors(i).iter().any(|&j| !is_land(j as usize)))
         .min_by_key(|&i| balance(i))
         .unwrap_or(high);
-    Some([(crate::input::camera::HOME_PITCH as f32, 0.0), aim(dir(high)), aim(dir(far)), aim(dir(lush)), aim(dir(shore))])
+    // The barest land: the least green country (summed as for `lush`) that is not white (ice, snow) and not
+    // a sliver of coast.
+    let plain = |i: usize| match globe.terrain_colors.get(i) {
+        Some(c) => globe.elevation[i] > sea && c[0] > c[2] && c[0] + c[1] + c[2] < 2.0,
+        None => false,
+    };
+    let bare = (0..n)
+        .filter(|&i| plain(i) && t.neighbors(i).iter().all(|&j| plain(j as usize)))
+        .min_by(|&a, &b| country(a).total_cmp(&country(b)))
+        .unwrap_or(high);
+    Some([
+        (crate::input::camera::HOME_PITCH as f32, 0.0),
+        aim(dir(high)),
+        aim(dir(far)),
+        aim(dir(lush)),
+        aim(dir(shore)),
+        aim(dir(bare)),
+    ])
 }

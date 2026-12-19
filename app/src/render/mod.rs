@@ -7,6 +7,7 @@ pub(crate) mod effects;
 pub(crate) mod fauna;
 pub(crate) mod flow;
 pub(crate) mod globe;
+pub(crate) mod groundtex;
 pub(crate) mod moon;
 pub(crate) mod noisetex;
 pub(crate) mod patchtex;

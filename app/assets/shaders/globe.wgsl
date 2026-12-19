@@ -531,6 +531,31 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
 
 // ------------------------------------------------------------ shading
 
+// ---------------------------------------------------------------- ground textures
+// The baked ground textures (`groundtex.rs`, docs/ground-textures-plan.md step 1):
+// three surfaces (rock, loose, snow) in three bands (hand, room, field), each one
+// layer of `gt_tex`: r, g the true slope along the layer's two axes, b the height,
+// a the brightness factor (mean 1). The bands fade only through their mips.
+fn gt_band(layer: i32, size: f32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    let t = gt_sample(layer, uv / size, gx / size, gy / size);
+    return vec4<f32>((t.rg * 255.0 - vec2<f32>(128.0)) / 64.0, (t.b * 255.0 - 128.0) / 127.0, t.a * 255.0 / 128.0);
+}
+// One surface, all three bands: x, y slope (sum), z height (sum, hand and room), w brightness (product).
+fn gt_surface(surface: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    let a = gt_band(surface * 3, GT_HAND_M, uv, gx, gy);
+    let b = gt_band(surface * 3 + 1, GT_ROOM_M, uv, gx, gy);
+    let c = gt_band(surface * 3 + 2, GT_FIELD_M, uv, gx, gy);
+    return vec4<f32>(a.xy + b.xy + c.xy, 0.5 * (a.z + b.z), a.w * b.w * c.w);
+}
+// The mix of the three surfaces `w` (rock, loose, snow; sums to 1) on one plane.
+fn gt_plane(w: vec3<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    var acc = vec4<f32>(0.0);
+    if (w.x > 0.02) { acc += w.x * gt_surface(0, uv, gx, gy); }
+    if (w.y > 0.02) { acc += w.y * gt_surface(1, uv, gx, gy); }
+    if (w.z > 0.02) { acc += w.z * gt_surface(2, uv, gx, gy); }
+    return acc / max(w.x + w.y + w.z, 1e-3);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = in.world_position.xyz;
@@ -547,6 +572,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v = normalize(cam_world - p);
     let footprint = length(fwidth(p));
     let map = g.relief.y;
+    // Ground textures: metres per pixel on the ground, and the texture coordinates' derivatives, taken in
+    // uniform flow. `tw`: how much of the textured path this pixel gets (1 below `GT_USE_BELOW_M`, 0 above
+    // `GT_BLEND_TO_M`; the old path covers the rest).
+    let gt_dx = dpdx(in.tex_m);
+    let gt_dy = dpdy(in.tex_m);
+    var tw = 0.0;
+    if (GROUND_TEX && in.lod_info.w > 0.5 && map < 0.5) {
+        let px_m = max(length(gt_dx), length(gt_dy));
+        tw = 1.0 - smoothstep(GT_USE_BELOW_M, GT_BLEND_TO_M, px_m);
+        tw = select(tw, 1.0, tw > 0.999);
+    }
     // The sun, except on the flat map without day and night: there, light
     // from the north-west at every point, like a shaded relief map.
     let east = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), up) + vec3<f32>(1e-5, 0.0, 0.0));
@@ -653,7 +689,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Bench ablation (`BENCH_NO_BUMP`, as above): the bump noise off,
         // to price what phase 2 of docs/deprecated/lod-optimization.md moves to vertices.
         var hd = vec4<f32>(0.0);
-        if (!BENCH_NO_BUMP) {
+        if (!BENCH_NO_BUMP && tw < 1.0) {
             hd = fbm_recipe_split(up, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
         }
         let h0 = in.lod_info.y + hd.x;
@@ -677,23 +713,66 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // from the drawn position: that moves with the relief scale and the
         // mesh's morph, and the patterns swam on cliffs (owner, 2026-12-13).
         var q = up;
-        if (wall > 0.01 && PIXEL_COAST && g.cells.z == 1u) {
+        if (wall > 0.01 && tw < 1.0 && PIXEL_COAST && g.cells.z == 1u) {
             // The cells' code, interpolated from the vertices (smooth over
             // leaves, so it does not move with the mesh or the morph).
             let code_m = max(in.coast_fd.z - 0.5, 0.0) * 2.0 * 6000.0;
             q = up * (1.0 + code_m * g.relief.x);
         }
-        if (wall > 0.01 && !BENCH_NO_BUMP) {
+        if (wall > 0.01 && tw < 1.0 && !BENCH_NO_BUMP) {
             let hw = fbm_recipe_split(q, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
             let gw = hw.yzw - n0 * dot(hw.yzw, n0);
             slope_vec = mix(slope_vec, gw * rough * 0.004, wall);
+        }
+        // The baked ground textures (`groundtex.rs`): the surface by loose cover, slope and height, on at
+        // most two planes (gravity, and the wall's own for steep ground, so nothing streaks down a face),
+        // their slope tilting the normal in place of the bump above.
+        var tex_b = 1.0;
+        var tex_h = 0.0;
+        if (tw > 0.0) {
+            let geo_t = clamp(geo, 0.0, 1.0);
+            let snow_t = smoothstep(0.62, 0.67, height) * (1.0 - 0.6 * clamp(geo_t * 1.5, 0.0, 1.0));
+            let loose_t = clamp(in.ground_c.y, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, geo_t)) * (1.0 - snow_t);
+            let w3 = vec3<f32>(max(1.0 - snow_t - loose_t, 0.0), loose_t, snow_t);
+            // Tangents along the cube face's own axes: the textures' (u, v).
+            let fuv = sphere_to_cube_uv(up);
+            let ff = cube_face_frame(u32(fuv.x + 0.5));
+            let tu = normalize(ff[1] - up * dot(ff[1], up));
+            let tv = normalize(ff[2] - up * dot(ff[2], up));
+            let nu = dot(n0, tu);
+            let nv = dot(n0, tv);
+            let wall_t = smoothstep(0.35, 0.75, sqrt(nu * nu + nv * nv));
+            var pa = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            if (wall_t < 0.98) {
+                pa = gt_plane(w3, in.tex_m.xy, gt_dx.xy, gt_dy.xy);
+            }
+            var grad_t = tu * pa.x + tv * pa.y;
+            var bright_t = pa.w;
+            var height_t = pa.z;
+            if (wall_t > 0.02) {
+                // The axis the face looks along decides which way the wall plane runs.
+                let along_u = abs(nu) < abs(nv);
+                let wc = select(in.tex_m.y, in.tex_m.x, along_u);
+                let wdx = select(vec2<f32>(gt_dx.y, gt_dx.z), vec2<f32>(gt_dx.x, gt_dx.z), along_u);
+                let wdy = select(vec2<f32>(gt_dy.y, gt_dy.z), vec2<f32>(gt_dy.x, gt_dy.z), along_u);
+                let pb = gt_plane(w3, vec2<f32>(wc, in.tex_m.z), wdx, wdy);
+                let tw_axis = select(tv, tu, along_u);
+                let grad_b = tw_axis * pb.x + up * pb.y;
+                let gb = grad_b - n0 * dot(grad_b, n0);
+                grad_t = mix(grad_t, gb, wall_t);
+                bright_t = mix(bright_t, pb.w, wall_t);
+                height_t = mix(height_t, pb.z, wall_t);
+            }
+            slope_vec = mix(slope_vec, grad_t, tw);
+            tex_b = mix(1.0, bright_t, tw);
+            tex_h = height_t * tw;
         }
         n = normalize(n0 - slope_vec);
         // Steep by the bump, and close up also by the ground's own slope:
         // rock shows on the faces the low sun picks out. ~30° is bare.
         let steep = clamp(max(length(slope_vec) * 2.5, geo * 1.5 * close_up(footprint)), 0.0, 1.0);
         // Hollows of the relief catch less sky.
-        cavity = clamp(0.85 + 0.35 * h0, 0.6, 1.0);
+        cavity = clamp(0.85 + 0.35 * (h0 + tex_h), 0.6, 1.0);
         // Relief finer than the pixel widens the highlight (Toksvig).
         extra_a2 = 0.15 * clamp(rough, 0.0, 2.0) * (1.0 - band(6000.0, footprint));
 
@@ -716,7 +795,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let cover = clamp(in.life.x, 0.0, 1.0);
             let forest = clamp(in.life.y, 0.0, 1.0);
             var thick = cover;
-            if (cover > 0.01 && !BENCH_NO_LOOKS) {
+            if (cover > 0.01 && !BENCH_NO_LOOKS && tw < 1.0) {
                 let seed = vec3<f32>(g.params.w + 21.7);
                 let patches = (tnoise(up * 60.0 * GN_FREQ + seed).x
                     + 0.7 * band(500.0, footprint) * tnoise(up * 500.0 * GN_FREQ + seed).x) * GN_GAIN;
@@ -726,12 +805,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
             var looks = vec3<f32>(0.0);
-            if (!BENCH_NO_LOOKS) {
+            if (!BENCH_NO_LOOKS && tw < 1.0) {
                 looks = fbm_looks(up, footprint);
             }
             // Steep faces: the vegetation looks too (`wall` above).
             if (wall > 0.01) {
-                if (!BENCH_NO_LOOKS) {
+                if (!BENCH_NO_LOOKS && tw < 1.0) {
                     looks = mix(looks, fbm_looks(q, footprint), wall);
                 }
             }
@@ -769,6 +848,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let high = smoothstep(0.62, 0.67, height + edge);
             let snow = max(cold, high) * (1.0 - smoothstep(0.42, 0.68, geo + edge));
             base = mix(base, vec3<f32>(0.85, 0.87, 0.9), snow);
+            base *= tex_b;
 
             // Roughness by what the ground is made of (§3 table): sand
             // 0.9, feldspar 0.75, clay 0.85, limestone 0.65, basalt 0.7,

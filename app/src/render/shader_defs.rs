@@ -98,6 +98,8 @@ struct VertexOutput {
     // x: cells' height floored at sea level, y: what the surface adds to the coast
     // surface (m), z: the cells' height code, w: the cells' coast noise amplitude.
     @location(14) coast_fd: vec4<f32>,
+    // x, y: the ground textures' face coordinates (m), z: the drawn height (m).
+    @location(15) tex_m: vec3<f32>,
 };
 "
     .to_string()

@@ -46,7 +46,7 @@ fn globe_wgsl(ablate: crate::dev::bench::Ablate, tiles: bool) -> String {
     // shared structs/bindings/mineral/wave/rim constants come from `shader_defs.rs`
     // and noise tables from `sim::detail`.
     format!(
-        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}",
+        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}\n{}\n{}",
         sim_detail::wgsl_consts(),
         crate::render::skylut::wgsl_consts(),
         crate::render::noisetex::life_wgsl_consts(),
@@ -56,6 +56,8 @@ fn globe_wgsl(ablate: crate::dev::bench::Ablate, tiles: bool) -> String {
         crate::render::shader_defs::globe_fragment_header(),
         ablate.wgsl_consts(),
         if tiles { COAST_TILES_WGSL } else { COAST_LEGACY_WGSL },
+        crate::render::groundtex::wgsl_consts(tiles),
+        crate::render::groundtex::fragment_wgsl(tiles),
         include_str!("../../assets/shaders/globe.wgsl"),
     )
 }
@@ -319,6 +321,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             tile_m_frac: Vec4::splat(6.5),
             anchor_p0: Vec4::splat(8.5),
             anchor_st: Vec4::splat(9.5),
+            tex_origin: Vec4::splat(10.5),
         };
         let mut buf = StorageBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode TileGpu");
@@ -334,6 +337,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("tile_m_frac", 6.5f32.to_le_bytes()),
             ("anchor_p0", 8.5f32.to_le_bytes()),
             ("anchor_st", 9.5f32.to_le_bytes()),
+            ("tex_origin", 10.5f32.to_le_bytes()),
         ];
         assert_eq!(members.len(), expected.len());
         for (m, &(name, tag)) in members.iter().zip(expected) {

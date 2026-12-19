@@ -13,6 +13,9 @@
 #             "smaa", "fxaa" or "off". `PLANETSIM_AA` overrides it for one run.
 #   smaa_quality  with "smaa": "low", "medium", "high" (default) or "ultra"
 #             (`PLANETSIM_SMAA_QUALITY`).
+#   ground_textures  the baked ground textures at close range (app/assets/ground_textures.toml,
+#             docs/ground-textures-plan.md): off until the owner has seen them;
+#             `PLANETSIM_GROUND_TEX=1` switches them on for one run.
 #   ground_cache  the ground cache (docs/ground-cache-plan.md): the ground's
 #             colour and normal painted once per tile into pages, looked up
 #             per pixel. Off by default while it is a prototype.
@@ -25,6 +28,7 @@ format = 1
 tile_px = 12.0
 antialiasing = "msaa4"
 smaa_quality = "high"
+ground_textures = false
 ground_cache = false
 ground_cache_page = 256
 ground_cache_atlas = 16384
