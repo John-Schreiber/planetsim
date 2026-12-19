@@ -1808,32 +1808,32 @@ impl Tectonics {
 
     /// Each particle's crust age, Myr (parallel to `particles`).
     pub fn particle_age_myr(&self) -> &[f64] {
-        self.particles.attr(self.handles().age)
+        self.attr_named(3)
     }
 
     /// Each particle's bedding dip angle, radians (parallel to `particles`).
     pub fn particle_bedding_dip_rad(&self) -> &[f64] {
-        self.particles.attr(self.handles().bedding_dip)
+        self.attr_named(8)
     }
 
     /// Each particle's bedding strike in the plate's rest frame, radians.
     pub fn particle_bedding_strike_rad(&self) -> &[f64] {
-        self.particles.attr(self.handles().bedding_strike)
+        self.attr_named(9)
     }
 
     /// Each particle's dominant joint strike in the plate's rest frame, radians.
     pub fn particle_joint_strike_rad(&self) -> &[f64] {
-        self.particles.attr(self.handles().joint_strike)
+        self.attr_named(10)
     }
 
     /// Each particle's granite pluton area share at depth, 0–1 (0e E2).
     pub fn particle_pluton_share(&self) -> &[f64] {
-        self.particles.attr(self.handles().pluton_share)
+        self.attr_named(11)
     }
 
     /// Each particle's depth below surface to the pluton roof, m (0e E2).
     pub fn particle_pluton_depth_m(&self) -> &[f64] {
-        self.particles.attr(self.handles().pluton_depth)
+        self.attr_named(12)
     }
 
     /// Set pluton share (0–1) and roof depth (m) on particle `k`.
@@ -1841,6 +1841,12 @@ impl Tectonics {
         let h = self.handles();
         self.particles.attr_mut(h.pluton_share)[k] = share.clamp(0.0, 1.0);
         self.particles.attr_mut(h.pluton_depth)[k] = depth_m.max(0.0);
+    }
+
+    /// One tectonic attribute's values, by its place in `ATTRS` (looking up
+    /// that one name, not all of `handles()`).
+    fn attr_named(&self, k: usize) -> &[f64] {
+        self.particles.attr(self.particles.attr_handle::<One>(ATTRS[k]).expect("tectonic particle attribute"))
     }
 
     pub(crate) fn particle_handles_public(&self) -> Handles {
