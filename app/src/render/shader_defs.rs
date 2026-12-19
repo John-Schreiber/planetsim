@@ -134,9 +134,10 @@ pub(crate) fn globe_bindings_wgsl(include_sky: bool) -> String {
 /// Header injected into `globe.wgsl` (`AIR_*` and `sky_tex`/`sky_samp` come
 /// from `skylut::wgsl_consts()` + `air.wgsl`).
 pub(crate) fn globe_fragment_header() -> String {
+    let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
-        format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap)),
+        bump_cap,
         wave_consts_wgsl(),
         rim_consts_wgsl(),
         vertex_output_wgsl(),

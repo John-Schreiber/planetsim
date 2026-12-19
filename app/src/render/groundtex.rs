@@ -180,9 +180,10 @@ fn worley(x: f32, y: f32, per: i32, seed: u32) -> Cell {
 type Recipe = fn(f32, f32) -> (f32, f32);
 
 /// A stone in the nearest cell of a cellular grid: `per` cells across the tile, a stone in `prob` of the cells,
-/// semi-minor radius `rmin … rmax` (cell units), stretched up to `aspect` along a random direction. Returns the
+/// semi-minor radius `radius.0 … radius.1` (cell units), stretched up to `aspect` along a random direction. Returns the
 /// dome height 0 … 1 (0 outside a stone or in a cell with none) and the stone's own random number.
-fn stone(u: f32, v: f32, per: i32, seed: u32, prob: f32, rmin: f32, rmax: f32, aspect: f32) -> (f32, f32) {
+fn stone(u: f32, v: f32, per: i32, seed: u32, prob: f32, radius: (f32, f32), aspect: f32) -> (f32, f32) {
+    let (rmin, rmax) = radius;
     let w = worley(u * per as f32, v * per as f32, per, seed);
     let (cx, cy) = w.id;
     if rnd(cx, cy, seed + 1) >= prob {
@@ -302,9 +303,9 @@ fn loose_hand(u: f32, v: f32) -> (f32, f32) {
     // Mixed rounded stones 4–64 mm, long axes at random, in sand: the biggest on top. Low contrast.
     let mut h = 0.0f32;
     let mut b = 0.94 + 0.04 * vnoise(u * 200.0, v * 200.0, 200, 200, 60); // sand
-    let sizes = [(28, 0.6, 0.28, 0.42, 1.5, 0.011, 61u32), (70, 0.7, 0.28, 0.42, 1.5, 0.006, 65), (150, 0.8, 0.28, 0.42, 1.4, 0.003, 69)];
-    for (per, prob, rmin, rmax, asp, amp, seed) in sizes {
-        let (d, r) = stone(u, v, per, seed, prob, rmin, rmax, asp);
+    let sizes = [(28, 0.6, 1.5, 0.011, 61u32), (70, 0.7, 1.5, 0.006, 65), (150, 0.8, 1.4, 0.003, 69)];
+    for (per, prob, asp, amp, seed) in sizes {
+        let (d, r) = stone(u, v, per, seed, prob, (0.28, 0.42), asp);
         let top = amp * d;
         if top > h {
             h = top;
@@ -319,8 +320,8 @@ fn loose_room(u: f32, v: f32) -> (f32, f32) {
     let density = smooth(((vnoise(u * 5.0, v * 5.0, 5, 5, 71) + 0.5) / 1.2).clamp(0.0, 1.0));
     let mut h = 0.0f32;
     let mut b = 0.93 + 0.05 * vnoise(u * 60.0, v * 60.0, 60, 60, 72);
-    let (d1, r1) = stone(u, v, 48, 73, 0.2 + 0.55 * density, 0.28, 0.42, 1.6);
-    let (d2, r2) = stone(u, v, 130, 77, 0.3 + 0.5 * density, 0.28, 0.42, 1.4);
+    let (d1, r1) = stone(u, v, 48, 73, 0.2 + 0.55 * density, (0.28, 0.42), 1.6);
+    let (d2, r2) = stone(u, v, 130, 77, 0.3 + 0.5 * density, (0.28, 0.42), 1.4);
     let (t1, t2) = (0.15 * d1, 0.06 * d2);
     if t1 >= t2 && t1 > 0.0 {
         h = t1;
