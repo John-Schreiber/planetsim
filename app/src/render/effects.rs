@@ -763,6 +763,7 @@ pub fn spawn_atmosphere(
 /// dust, ~0.6 m²/g).
 const DUST_DEPTH_PER_G_M2: f32 = 0.6;
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_atmosphere(
     shell: Res<AtmosphereShell>,
     origin: Res<crate::input::camera::FloatingOrigin>,
