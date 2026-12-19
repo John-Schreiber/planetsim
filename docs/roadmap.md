@@ -9,6 +9,19 @@ To update: when a step lands, change its row here and in the replan's
 status line. When a decision is taken, move it to "Settled" with the date.
 Task branches start from `master` and merge back into `master`.
 
+## What 0.2 changed (owner, 2026-12-18)
+
+1. **A sampled grid instead of regular hex cells.** The sim runs on
+   irregular sample points whose density adapts to the world
+   ([sim-space](sim-space.md)). New work must not count in cells, rings or
+   equal neighbours: use km, areas and sampling, and give the same result
+   where samples are dense or sparse.
+2. **One world, zoomed smoothly down to human scale, instead of a detail
+   patch.** Everything seen close up belongs to the same world seen from
+   orbit: fixed to the ground, with no separate close-up mesh, sim or
+   switch-over. The old patch is off by default; its code goes in
+   [layer 1 step 9](layer1-plan.md#step-9-retire-the-focus-patch).
+
 ## Plans
 
 | Plan | Status | In one line | Doc |
