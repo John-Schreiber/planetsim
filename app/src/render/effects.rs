@@ -87,12 +87,17 @@ pub(crate) fn register_globe_shaders(shaders: &mut Assets<bevy::shader::Shader>,
 
 /// atmosphere.wgsl with sky/air constants (`skylut.rs`) and `air.wgsl` prepended, as registered.
 fn atmosphere_wgsl() -> String {
+    // The aurora's code, or (for the bench's baseline) nothing of it.
+    let aurora = if crate::util::config::AppConfig::get().no_aurora_shader {
+        "fn aurora_light(cam: vec3<f32>, ray: vec3<f32>, px: f32) -> vec3<f32> {\n    return vec3<f32>(0.0) * (cam + ray * px);\n}\n".to_string()
+    } else {
+        format!("{}\n{}", crate::render::aurora::wgsl_consts(), include_str!("../../assets/shaders/aurora.wgsl"))
+    };
     format!(
-        "{}\n{AIR_WGSL}\n{}\n{}\n{}",
+        "{}\n{}\n{AIR_WGSL}\n{}\n{aurora}",
+        crate::render::aurora::table_consts(),
         crate::render::skylut::wgsl_consts(),
         include_str!("../../assets/shaders/atmosphere.wgsl"),
-        crate::render::aurora::wgsl_consts(),
-        include_str!("../../assets/shaders/aurora.wgsl"),
     )
 }
 
@@ -592,7 +597,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     /// appears once in the atmosphere shader.
     #[test]
     fn atmosphere_shader_has_the_aurora_constants_once() {
-        let generated = crate::render::aurora::wgsl_consts();
+        let generated = crate::render::aurora::wgsl_consts() + &crate::render::aurora::table_consts();
         let names: Vec<&str> = generated
             .lines()
             .filter_map(|l| l.strip_prefix("const ").or_else(|| l.strip_prefix("fn ")))

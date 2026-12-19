@@ -225,6 +225,12 @@ pub fn glow(psi: f64, t: f64) -> f64 {
     1.0 + wave_sum(&GLOWS, psi, t)
 }
 
+/// The sizes of the uniform's arrays, which `atmosphere.wgsl`'s struct needs
+/// whether or not the aurora's code is built in.
+pub fn table_consts() -> String {
+    format!("const AURORA_TABLE_N: u32 = {TABLE_BINS}u;\nconst AURORA_LUT_N: u32 = {LUT_BINS}u;\n")
+}
+
 /// The aurora's constants for `aurora.wgsl`, from the definitions above (the
 /// shader holds no copy). The waves are not among them: they are worked out
 /// here, once a frame, into the table the shader reads (`line_table`).
@@ -247,9 +253,7 @@ const AURORA_HALO_WIDTH_STORM: f32 = {:?};
 const AURORA_HALO_GAIN: f32 = {:?};
 const AURORA_RAY_TILE_KM: f32 = {:?};
 const AURORA_RAY_TEXELS: i32 = {RAY_TEXELS};
-const AURORA_TABLE_N: u32 = {TABLE_BINS}u;
 const AURORA_TABLE_BINS: f32 = {TABLE_BINS}.0;
-const AURORA_LUT_N: u32 = {LUT_BINS}u;
 const AURORA_LUT_LO_KM: f32 = {LUT_LO_KM:?};
 const AURORA_LUT_STEP_KM: f32 = {LUT_STEP_KM:?};
 const AURORA_GREEN: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});

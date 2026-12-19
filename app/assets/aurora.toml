@@ -22,7 +22,7 @@
 #   samples         steps along each line of sight through the aurora's
 #                   layer (4 … 24): the cost, since the rays and sheets are
 #                   found between steps. Under the oval from the ground a
-#                   4K frame pays about 0.2 ms per 4 steps (measured
+#                   4K frame pays about 0.1 ms per step from the ground under the oval at 4K, less elsewhere (measured
 #                   2026-12-19: worklogs/2026-12-19-aurora-v1.md).
 #   brightness      overall gain on the light, for taste (1 = the look chosen
 #                   in docs/deprecated/aurora.md's phase 1 pictures).

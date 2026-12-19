@@ -56,6 +56,9 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_NO_FORECAST`: never run the forecast ensemble (frame-rate
     /// and step-cost measurements, slow machines).
     pub(crate) no_forecast: bool,
+    /// `PLANETSIM_NO_AURORA_SHADER`: build the sky shader without the aurora's
+    /// code at all (the frame bench's baseline for its cost).
+    pub(crate) no_aurora_shader: bool,
     /// `PLANETSIM_TILE_PX`: ground tile edge target in pixels at 4K (default
     /// `assets/graphics.toml`); for pricing larger tiles.
     pub(crate) tile_px: Option<f32>,
@@ -122,6 +125,7 @@ impl AppConfig {
             no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),
             mute: is_truthy(get("PLANETSIM_MUTE").as_deref()),
             no_forecast: is_truthy(get("PLANETSIM_NO_FORECAST").as_deref()),
+            no_aurora_shader: is_truthy(get("PLANETSIM_NO_AURORA_SHADER").as_deref()),
             screen: get("PLANETSIM_SCREEN").and_then(|v| crate::util::placement::Screen::parse(&v)).unwrap_or(
                 // Automated runs open away from the owner's screen.
                 if demo_or_run { crate::util::placement::Screen::Other } else { crate::util::placement::Screen::Primary },
