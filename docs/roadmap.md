@@ -224,6 +224,27 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
   pointer is off the planet. Give rolled-up panels a tidy home at the
   edges and hide the empty ones.
 
+**Stars** (owner, 2026-12-19: start with invented, then consider the
+rest). Today about 9,000 invented stars are painted into a cubemap
+(`render/sky.rs`), which stretches into squares at 4K.
+1. **Invented, realistic, per seed:** each star its own point, with the
+   real naked-eye mix of brightness and colour and the band of the galaxy.
+   Includes the "Stars" fix above. No real constellations.
+2. **Drift** (consider). Nearby stars pass at about 40 km/s, 40 parsecs per
+   Myr, so most of the naked-eye sky is replaced within some 10 Myr. At
+   0.25 Myr a step, true drift would make stars jump 5 to 20 degrees a
+   step: a swarm. So slow it down as a knob, smooth between steps, or let
+   stars fade in and out.
+3. **Supernovae** (consider). Ordinary ones shine for months, thousands per
+   step across the galaxy, so they can't be shown one by one. Close ones
+   can be events: within about 10 parsecs perhaps one or a few per Gyr,
+   with ozone loss and harm to surface life as a sim decision. Show a
+   flash that outshines the stars, then a fading nebula.
+4. **Slow change over 4.5 Gyr** (consider, small): about 20 trips round the
+   galaxy. The mix of stars hardly changes; passing through star-forming
+   regions gives spells with more bright blue stars and nebulae.
+The rates are from general knowledge: check them against sources first.
+
 **DLSS as a graphics setting** (owner, 2026-12-19; after the ground is
 fast enough without it, with the graphics config): draws at about two
 thirds of the resolution and scales up, RTX cards only, off by default.
