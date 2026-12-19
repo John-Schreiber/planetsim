@@ -117,7 +117,9 @@ struct VertexOutput {
     @location(11) ground_c: vec4<f32>,
     @location(12) ground_d: vec4<f32>,
     @location(13) fire: f32,
-    @location(14) coast_fd: vec2<f32>,
+    // x: cells' height floored at sea level, y: what the surface adds to the coast
+    // surface (m), z: the cells' height code, w: the cells' coast noise amplitude.
+    @location(14) coast_fd: vec4<f32>,
 };
 "
     .to_string()

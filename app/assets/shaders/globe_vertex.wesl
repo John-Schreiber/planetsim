@@ -456,8 +456,9 @@ fn vertex(v: Vertex) -> VertexOutput {
     var lod_info = vec4<f32>(0.0);
     // For the fragment shader's per-pixel coast (coast.wgsl): the cells'
     // height floored at sea level, and what the surface adds to the coast
-    // surface (sub-cell detail, the patch), m.
-    var coast_fd = vec2<f32>(0.0);
+    // surface (sub-cell detail, the patch), m, then the cells' code and coast
+    // noise amplitude (the fragment's local coast band).
+    var coast_fd = vec4<f32>(0.0);
     @if(GLOBE_TILES) {
         // Unified coastal shaping (`shore.rs`): evaluate `coast_fbm_s` down to
         // 2 * v_spacing only near coastlines (skipped inland and deep ocean).
@@ -538,7 +539,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         }
         land = coast_draw(f_h, s);
         shown_code = coast_code(f_h, s);
-        coast_fd = vec2<f32>(floored, f_h - coast_base(floored, s));
+        coast_fd = vec4<f32>(floored, f_h - coast_base(floored, s), acc.code, acc.amp);
     }
 
     let k = g.relief.x;

@@ -670,14 +670,14 @@ pub(crate) struct TileMaterial {
     #[sampler(14)]
     pub(crate) life: Handle<Image>,
     /// Adaptive quadtree index + 2-hop candidate lists (`GpuSpaceData::tree`).
-    #[storage(15, read_only, visibility(vertex, fragment))]
+    #[storage(15, read_only, visibility(vertex))]
     pub(crate) space_tree: Handle<ShaderBuffer>,
     /// Per-tile descriptors indexed by `mesh_functions::get_tag(instance_index)`.
     #[storage(16, read_only, visibility(vertex))]
     pub(crate) tiles: Handle<ShaderBuffer>,
     /// Per-leaf jittered sample positions (Bevy axes) and inverted Wendland
     /// radii (`GpuSpaceData::samples`).
-    #[storage(17, read_only, visibility(vertex, fragment))]
+    #[storage(17, read_only, visibility(vertex))]
     pub(crate) space_samples: Handle<ShaderBuffer>,
 }
 

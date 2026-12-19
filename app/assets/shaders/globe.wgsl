@@ -54,6 +54,12 @@ const SUN_REFRACT: f32 = 0.01;
 // Trim on the sky's light on the ground (1 = as the table has it).
 const SKY_FILL: f32 = 1.0;
 
+// Steep faces read the colour patterns a second time (triplanar-like) between
+// these sines of the ground's slope (about 38° … 46°); a narrow blend keeps
+// the second read to a thin band of pixels.
+const WALL_LO: f32 = 0.62;
+const WALL_HI: f32 = 0.72;
+
 // Directional sky irradiance on a surface with normal `n` and sky openness
 // `cavity`, reusing `nu = dot(n, up)`, `su = dot(up, s)`, `nds = dot(n, s)`,
 // the pre-fetched level-ground irradiance `e_up` (`x = 0`), and sun `row`:
@@ -539,7 +545,7 @@ fn coast_fbm(p: vec3<f32>, footprint: f32) -> f32 {
     return coast_fbm_s(p, footprint, g.params.w);
 }
 
-// Pricing experiment: `coast_fbm` that stops adding octaves once the rest
+// `coast_fbm` that stops adding octaves once the rest
 // (at most `amp` times their amplitudes' sum) can't bring the coast height
 // into the window where it changes what is drawn: 600 m above sea (the
 // coast's easing), 300 m below (the shallows' colours); and skips the
@@ -553,21 +559,10 @@ fn coast_fbm_early(p: vec3<f32>, footprint: f32, code: f32, amp: f32) -> f32 {
     }
     let seed = g.params.w;
     let fw = max(footprint, COAST_WARP_FOOTPRINT);
-    var q = p;
-    if (EXP_BAKED_WARP) {
-        // Stand-in for a baked warp: one read of the four-noise texture
-        // (the real thing would bake the three fbm_v sums at the warp's
-        // fixed footprint into a texture).
-        let size = TN_PERIOD * TN_TEXELS;
-        let wq = p * COAST_WARP_BASE * GN_FREQ + vec3<f32>(seed);
-        let w3 = textureSampleLevel(noise4_tex, noise_samp, (wq * TN_TEXELS + vec3<f32>(0.5)) / size, 0.0).xyz * GN_GAIN;
-        q = p + COAST_WARP * w3;
-    } else {
-        q = p + COAST_WARP * vec3<f32>(
-            fbm_v_s(p, COAST_WARP_BASE, fw, seed),
-            fbm_v_s(p + COAST_WARP_OFFSET1, COAST_WARP_BASE, fw, seed),
-            fbm_v_s(p + COAST_WARP_OFFSET2, COAST_WARP_BASE, fw, seed));
-    }
+    let q = p + COAST_WARP * vec3<f32>(
+        fbm_v_s(p, COAST_WARP_BASE, fw, seed),
+        fbm_v_s(p + COAST_WARP_OFFSET1, COAST_WARP_BASE, fw, seed),
+        fbm_v_s(p + COAST_WARP_OFFSET2, COAST_WARP_BASE, fw, seed));
     var sum = 0.0;
     var a = COAST_AMP;
     var freq = COAST_BASE;
@@ -755,7 +750,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         coast_noise = coast_fbm(up, footprint);
     }
     var hc = hc0 + select(0.0, coast_shift * coast_noise, terrain);
-    // CDLOD tiles near the shore: land or sea per pixel (coast_tiles.wgsl).
+    // CDLOD tiles near the shore: land or sea per pixel (`globe.wgsl`, from the vertices' cell code and amplitude).
     // The vertex coast is the cells' code plus noise down to the vertex
     // spacing, interpolated linearly across triangles, so the shore followed
     // triangle edges and moved as the tiles' sizes changed with the camera
@@ -766,17 +761,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // at every level of detail. Blended into the vertex code across the
     // band's outer half, so colours by height have no seam.
     if (PIXEL_COAST && g.cells.z == 1u && has_vert_lod && terrain) {
-        let band = select(COAST_NOISE_AMP_MAX, coast_amp, EXP_TIGHT) * COAST_MAX + 0.06;
-        let dist = abs(hc0 - 0.5);
+        // The band is local: the cells' own noise amplitude (interpolated from
+        // the vertices), not its maximum, so only pixels the noise can bring
+        // across the coast pay for it.
+        let band = in.coast_fd.w * COAST_MAX + 0.06;
+        let dist = abs(in.coast_fd.z - 0.5);
         if (dist < band) {
-            let ca = pixel_cells(up);
+            // The cells' code and amplitude, interpolated from the vertices
+            // (smooth over leaves; the noise below carries the detail).
+            let ca = in.coast_fd.zw;
             var cn = 0.0;
-            if (EXP_NO_COAST_NOISE) {
-                cn = 0.0;
-            } else if (EXP_EARLY) {
+            if (!BENCH_NO_COAST_NOISE) {
                 cn = coast_fbm_early(up, footprint, ca.x - 0.5, ca.y);
-            } else {
-                cn = coast_fbm(up, footprint);
             }
             let s_px = coast_height(ca.x, ca.y, cn);
             let f_px = coast_base(in.coast_fd.x, s_px) + in.coast_fd.y;
@@ -824,10 +820,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Bench ablation (`BENCH_NO_BUMP`, as above): the bump noise off,
         // to price what phase 2 of docs/deprecated/lod-optimization.md moves to vertices.
         var hd = vec4<f32>(0.0);
-        let geo0 = length(n0 - up * dot(n0, up));
-        let wall0 = select(smoothstep(0.5, 0.85, geo0) * (1.0 - map), 0.0, BENCH_NO_WALL);
-        let skip_up = EXP_WALLSKIP && wall0 >= 0.999;
-        if (!BENCH_NO_BUMP && !skip_up) {
+        if (!BENCH_NO_BUMP) {
             hd = fbm_recipe_split(up, DISP_BASE, footprint, in.lod_info.x, r, rec.y, rec.z, rec.w, in.lod_info.z);
         }
         let h0 = in.lod_info.y + hd.x;
@@ -846,13 +839,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // 2026-12-13). Gentle ground keeps the sphere direction, so its
         // texture doesn't drift when heights or the relief scale change.
         // Globe only.
-        let wall = select(smoothstep(0.5, 0.85, geo) * (1.0 - map), 0.0, BENCH_NO_WALL);
+        let wall = select(smoothstep(WALL_LO, WALL_HI, geo) * (1.0 - map), 0.0, BENCH_NO_WALL);
         // The lift comes from the cell lookup, a function of `up` alone, not
         // from the drawn position: that moves with the relief scale and the
         // mesh's morph, and the patterns swam on cliffs (owner, 2026-12-13).
         var q = up;
         if (wall > 0.01 && PIXEL_COAST && g.cells.z == 1u) {
-            let code_m = max(pixel_cells(up).x - 0.5, 0.0) * 2.0 * 6000.0;
+            // The cells' code, interpolated from the vertices (smooth over
+            // leaves, so it does not move with the mesh or the morph).
+            let code_m = max(in.coast_fd.z - 0.5, 0.0) * 2.0 * 6000.0;
             q = up * (1.0 + code_m * g.relief.x);
         }
         if (wall > 0.01 && !BENCH_NO_BUMP) {
@@ -899,21 +894,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             }
             let bare = 1.0 - 0.85 * thick;
             var ground = vec3<f32>(1.0);
-            if (!BENCH_NO_GROUND && !skip_up) {
+            if (!BENCH_NO_GROUND) {
                 ground = ground_detail(up, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s);
             }
             // Mottled vegetation and soil. Forest canopy is a finer, deeper
             // texture: crowns and the shade between them.
             var looks = vec3<f32>(0.0);
-            if (!BENCH_NO_LOOKS && !skip_up) {
+            if (!BENCH_NO_LOOKS) {
                 looks = fbm_looks(up, footprint);
             }
             // Steep faces: the colour patterns too (`wall` above).
             if (wall > 0.01) {
-                if (!BENCH_NO_GROUND && !EXP_WALL_BUMP) {
+                if (!BENCH_NO_GROUND) {
                     ground = mix(ground, ground_detail(q, footprint, in.ground_a, in.ground_b, in.ground_c, in.ground_d, wind_s), wall);
                 }
-                if (!BENCH_NO_LOOKS && !EXP_WALL_BUMP) {
+                if (!BENCH_NO_LOOKS) {
                     looks = mix(looks, fbm_looks(q, footprint), wall);
                 }
             }
