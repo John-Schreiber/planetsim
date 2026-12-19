@@ -529,6 +529,9 @@ pub struct World {
     /// Minimum runoff for erosion only (flash floods), m³/yr per cell.
     pub(crate) erosive_floor: Vec<f64>,
     pub(crate) scratch: Vec<f64>,
+    /// A value per face (`Space::all_neighbours`), for the surface passes.
+    #[serde(skip)]
+    pub(crate) per_face: Vec<f64>,
     #[serde(skip)]
     pub(crate) regolith_scratch: RegolithScratch,
     #[serde(skip)]
@@ -1088,6 +1091,7 @@ impl World {
                     p.kappa_scale_exp,
                     dt,
                     &mut self.scratch,
+                    &mut self.per_face,
                 );
                 timings.surface_parts.diffuse += t_part.elapsed();
                 t_part = Instant::now();
@@ -1100,6 +1104,7 @@ impl World {
                     p.threshold_slope,
                     p.reference_spacing_km,
                     p.threshold_slope_scale_exp,
+                    &mut self.per_face,
                 );
                 timings.surface_parts.threshold += t_part.elapsed();
             }
