@@ -155,7 +155,8 @@ the climate uses.
 
 **Coordinates.**
 - Level ground: cube-face (u, v) in metres. Steep ground: (u, height) or (v, height). These follow gravity, so
-  beds are level and stains run down. World axes would not.
+  stains run down and joints hang the right way. Beds are *not* in these textures: a projected texture on a gravity
+  plane always comes out level, and real beds are tilted (see step 2).
 - Computed from `tile_m_int` / `tile_m_frac`-style exact offsets: the CPU sends the tile's origin modulo 8,192 m.
   `sphere_up` cannot be used: its last bit is about 0.4 m.
 - The cube projection varies size by up to about ±17 % and shears near the 8 cube corners. Accepted.
@@ -178,7 +179,7 @@ ranges were checked against sources. The rest is general field knowledge and sho
 
 | Surface | hand, seen at 1–10 m | room, at 10–150 m | field, at 150 m – 3 km | slope, at 3–40 km |
 |---|---|---|---|---|
-| **Granite, gneiss** | crystals 3–10 mm; lichen discs 2–15 cm with crisp rims; hairline cracks | two joint sets about 2 m* apart, 1–5 cm dark gaps; stains 0.1–0.5 m wide running 2–10 m down; stepped slab edges | ledges and benches 5–20 m; soil and plants in hollows; long fractures 20–60 m apart | gullies and debris chutes 100–500 m apart, running downhill |
+| **Granite, gneiss** | crystals 3–10 mm; lichen discs 2–15 cm with crisp rims; hairline cracks | two joint sets about 2 m* apart, 1–5 cm dark gaps; stains 0.1–0.5 m wide running 2–10 m down; stepped slab edges | joint-bounded blocks and benches 5–20 m; soil and plants in hollows; long fractures 20–60 m apart | gullies and debris chutes 100–500 m apart, running downhill |
 | **Bedded rock** (sandstone, limestone, shale) | sand grain, thin laminae 2–20 mm; flutes 2 cm* on limestone | beds 0.1–1 m; joints at right angles, spaced 0.3–2.5 m*, roughly with bed thickness | groups of beds 5–30 m as pale and dark bands, hard ones standing out | level banding with the true dip; scarps |
 | **Basalt** | bubbles 1–10 mm; ropes 6 cm* | cooling polygons 0.35 m*, columns 0.3–1 m | flow lobes 10–50 m; flow fronts | flow units 3–20 m thick as steps |
 | **Sand** | ripples 5–15 cm, crests across the wind, forked; grain only as tone | ripple fields fading to a mean; coarse ripples 0.5–3 m | dunes 30–150 m apart, one steep side | dune trains 0.3–1.5 km, star or linear by wind |
@@ -355,7 +356,7 @@ Each step ships alone and has a setting to turn it off.
 
 **Step 1. Real-size textures (the first visible change).**
 - Bake 9 layers: bare rock, loose stony ground and snow, in hand, room and field. 50 MB.
-  - Rock: crystals and lichen; joints at 2 m with stains; ledges at 5–20 m.
+  - Rock: crystals and lichen; joints at 2 m with stains; joint-bounded blocks at 5–20 m (no horizontal ledges: beds come in step 2).
   - Loose: mixed pebbles 4–64 mm; cobbles with rills; frost polygons and stripes.
   - Snow: wind crust; wind ridges 0.5–3 m; drifts 10–60 m.
 - In `globe.wgsl`, where the pixel is under about 0.5 m: read these (two planes at most), and skip `ground_detail`,
@@ -364,21 +365,39 @@ Each step ships alone and has a setting to turn it off.
 - Expected: 20–24 / 13–16 ms.
 - **Checks:** (a) *picture test*: shots at 1.7 m, 100 m, 10 km and 200 km, at two sites, cropped to remove the horizon
   and shuffled; someone who has not seen them must sort them. For step 1 the 1.7 m and 100 m shots must be picked out;
-  all four by step 4. (b) the contrast peak stays at the same *metres* between two heights. (c) no shimmer in a slow pan,
+  all four by step 5. (b) the contrast peak stays at the same *metres* between two heights. (c) no shimmer in a slow pan,
   no streaks on cliffs. (d) bench.
 - **No:** if the two shots can't be told from the far ones, or the repeat shows at 100 m, stop and fix the textures
   before any engine work.
 
-**Step 2. Extend up.** Slope band and field band to 40 km; remove the bump sum, `close_up` and the noise snow line everywhere.
+**Step 2. Exposed beds (owner, 2026-12-19: rock layers need dip; exposed stratigraphy on steep slopes gives scale).**
+Beds are not a projected texture. They are a 1D pattern along the bed's normal (from dip and strike), so one read
+serves any face and needs no triplanar: cliffs show lines, dip slopes show broad planes.
+- **Two scales.** Formations (which rock) come from the sim's column layers, tens to hundreds of metres thick, placed by
+  the sim's own height so they match the relief. Beds inside them (0.1�1 m, in groups of 5�30 m) take spacing per
+  material from a TOML table, sized in *drawn* metres. Dip is defined in drawn space too, since 3x relief steepens it.
+  Both are proposals for decision 2 below.
+- **Look.** Hard beds stand out pale or dark with a shaded underside; weak ones recess; soil and scree sit on ledges.
+  Only on bare steep rock and only for bedded materials; granite keeps joints.
+- **Data.** The app already receives `top_material`, `sub_material` and `bedding_dip_deg` on the CPU (`runner.rs`,
+  `prep.rs`); strike is not sent. Never interpolate strike as an angle: send or blend the bed normal. A varying normal
+  times position stretches beds, so use a few fixed directions with two blended, as `wave_plane` does.
+- **Known sim flaw (separate change, own branch):** strike is random per ~900 km province (`strata.rs`
+  `generate_particle`) and orogeny raises dip (`columns.rs`, up to ~60 degrees) without turning strike. It should turn
+  to run along the mountain belt.
+- **Check:** pictures of one tilted and one near-level site at 1.7 m, 100 m and 10 km; bands keep their size in metres,
+  don't swim with zoom or tile morph, don't break at cell edges.
+
+**Step 3. Extend up.** Slope band and field band to 40 km; remove the bump sum, `close_up` and the noise snow line everywhere.
 Full picture test.
 
-**Step 3. Tile bake (part B).** First vertices, then materials, then the two-moment blend. Check paused, running and flying
+**Step 4. Tile bake (part B).** First vertices, then materials, then the two-moment blend. Check paused, running and flying
 down: no pulse, p99.
 
-**Step 4. Surfaces from the rock record.** Two new cell words (rock ids, dip, strike, exposure age); all 8 surfaces; beds with
+**Step 5. Surfaces from the rock record.** Two new cell words (rock ids, dip, strike, exposure age); all 8 surfaces; beds with
 dip; joint spacing from `materials.toml`.
 
-**Step 5. MSAA off with SMAA, then part C only if eye is still over ~14 ms opaque.**
+**Step 6. MSAA off with SMAA, then part C only if eye is still over ~14 ms opaque.**
 
 **Later:** pebble and boulder meshes; scratches and erratics once G2 lands.
 
