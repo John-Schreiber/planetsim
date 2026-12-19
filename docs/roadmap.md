@@ -105,6 +105,16 @@ disagree on order, this list wins.
      5. Exposure that adapts slowly, or thick air is only dark.
      Check with pictures of one slope at 0, 0.01, 1, 10 and 90 bar, at
      noon and low sun.
+   - **Lakes with real shores** (owner, 2026-12-19, from a screenshot at
+     349 km): a lake is drawn by tinting its whole cell blue, or the colour
+     of salt where it has dried (`render/colors.rs`), and cells blend, so
+     lakes are soft blue smudges. Instead, take water out of the ground
+     colour and fill the lowest drawn ground first, up to the share of the
+     cell the sim says is lake. Shores then follow the terrain and are
+     crisp, as the sea coast is, with the sea's water look. They must not
+     move with zoom. Dried basins get the same shore around salt flats.
+     Wetlands (W) use it later: a ragged, half-wet fringe where water and
+     plants mix, darker and greener than open water.
    - **Mountain shadows from horizons** (owner, 2026-12-19), with the item
      above: slopes only darken by facing today, so peaks cast nothing. Work
      out from the terrain how high the horizon stands in each direction,
