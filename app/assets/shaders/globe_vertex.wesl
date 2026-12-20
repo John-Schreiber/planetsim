@@ -258,9 +258,9 @@ fn vertex(v: Vertex) -> VertexOutput {
 
         // Continuous distance+limb morph over the outer 30% of each LOD range,
         // measured in floating-origin world space against the reference surface sphere.
-        let cam_world = g.camera.xyz - g.origin.xyz;
+        let cam_w = world_from_pc(g.camera.xyz, g.origin.xyz);
         let surf_r = 1.0 + g.origin.w;
-        let to_cam = cam_world - (tile.origin_rel.xyz + delta_up0 * surf_r);
+        let to_cam = cam_w - (tile.origin_rel.xyz + delta_up0 * surf_r);
         let dist = length(to_cam);
         let abs_ndotv = abs(dot(up0, to_cam / max(dist, 1e-12)));
         let limb_t = smoothstep(0.0, tile.morph.w, abs_ndotv);

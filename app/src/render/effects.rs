@@ -1,6 +1,7 @@
 //! Visual effects: the atmosphere shell and the globe material (wind and
 //! current streaks are in `flow.rs`).
 
+use crate::render::shader_defs::FRAMES_WGSL;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
@@ -46,7 +47,7 @@ fn globe_wgsl(ablate: crate::dev::bench::Ablate, tiles: bool) -> String {
     // shared structs/bindings/mineral/wave/rim constants come from `shader_defs.rs`
     // and noise tables from `sim::detail`.
     format!(
-        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}\n{}\n{}\n{}",
+        "{FRAMES_WGSL}\n{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}\n{}\n{}\n{}",
         sim_detail::wgsl_consts(),
         crate::render::skylut::wgsl_consts(),
         crate::render::noisetex::life_wgsl_consts(),
@@ -69,7 +70,7 @@ fn globe_vertex_wesl() -> String {
     let src = include_str!("../../assets/shaders/globe_vertex.wesl");
     assert!(src.contains("// @globe-vertex-header"), "globe_vertex.wesl lost its header marker");
     let header = format!(
-        "{}\n{NOISE_WGSL}\n{HEIGHT_WGSL}\n{}\n{COAST_WGSL}",
+        "{FRAMES_WGSL}\n{}\n{NOISE_WGSL}\n{HEIGHT_WGSL}\n{}\n{COAST_WGSL}",
         sim_detail::wgsl_consts(),
         crate::render::shader_defs::globe_vertex_header(),
     );
@@ -91,7 +92,7 @@ pub(crate) fn register_globe_shaders(shaders: &mut Assets<bevy::shader::Shader>,
 /// atmosphere.wgsl with sky/air constants (`skylut.rs`) and `air.wgsl` prepended, as registered.
 fn atmosphere_wgsl() -> String {
     format!(
-        "{}\n{AIR_WGSL}\n{}",
+        "{FRAMES_WGSL}\n{}\n{AIR_WGSL}\n{}",
         crate::render::skylut::wgsl_consts(),
         include_str!("../../assets/shaders/atmosphere.wgsl"),
     )
@@ -283,13 +284,93 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         }
     }
 
-    /// `p` in globe.wgsl counts from the floating origin, which is the
-    /// camera: its length is a distance to the camera, never a height. Used
-    /// as one, it drew a blue step in a circle around the camera.
+    /// Positions in the shaders are named by frame (`shader_defs::FRAMES_WGSL`). The floating origin
+    /// enters only as the second argument of `world_from_pc`/`pc_from_world`, and nothing takes the
+    /// length of a world-frame position (`_w`, `in.world_position`): that length is the distance to
+    /// the camera, and read as a height it drew a blue circle around the camera.
     #[test]
-    fn globe_never_takes_camera_distance_for_height() {
+    fn shaders_change_frames_only_through_the_frame_functions() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders");
+        let mut files = 0;
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            let src = std::fs::read_to_string(&path).unwrap();
+            files += 1;
+            for (i, line) in src.lines().enumerate() {
+                let code = line.split("//").next().unwrap();
+                let at = format!("{}:{}: {line}", path.display(), i + 1);
+                for (k, _) in code.match_indices("origin.xyz") {
+                    let receiver = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+                    let call = code[..k].trim_end_matches(receiver).trim_end().ends_with(',') && (code.contains("world_from_pc(") || code.contains("pc_from_world("));
+                    assert!(call, "{at}\nadd or take away the floating origin only with world_from_pc / pc_from_world");
+                }
+                for (k, _) in code.match_indices("length(") {
+                    let arg: String = code[k + 7..].chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.').collect();
+                    let world = arg.ends_with("_w") || arg.starts_with("in.world_position");
+                    assert!(!world, "{at}\nthe length of a world-frame position is the distance to the camera; convert with pc_from_world first");
+                }
+            }
+        }
+        assert!(files > 3);
         let src = include_str!("../../assets/shaders/globe.wgsl");
-        assert!(!src.contains("length(p)"), "length(p) is the distance to the camera; add g.origin.xyz first");
+        assert!(!src.contains("length(p)"), "length(p) in globe.wgsl: name the frame (p_w or p_pc)");
+        assert!(super::FRAMES_WGSL.contains("{ return p_pc - origin_pc; }") && super::FRAMES_WGSL.contains("{ return p_w + origin_pc; }"));
+    }
+
+    /// No world-frame position (`_w`, `in.world_position`) is passed where a function takes a
+    /// planet-centred one (a parameter named `_pc`): the blue circle was `sun_light(p, s)` with `p`
+    /// counted from the camera.
+    #[test]
+    fn no_world_position_for_a_planet_centred_parameter() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders");
+        let mut srcs = vec![super::FRAMES_WGSL.to_string()];
+        for file in std::fs::read_dir(dir).unwrap() {
+            srcs.push(std::fs::read_to_string(file.unwrap().path()).unwrap());
+        }
+        let code = srcs.join("\n").lines().map(|l| l.split("//").next().unwrap()).collect::<Vec<_>>().join("\n");
+        let ident = |c: char| c.is_alphanumeric() || c == '_';
+        let mut takes_pc = Vec::new();
+        for (k, _) in code.match_indices("fn ") {
+            let rest = &code[k + 3..];
+            let Some(open) = rest.find('(') else { continue };
+            let name = rest[..open].trim();
+            if name.is_empty() || !name.chars().all(ident) {
+                continue;
+            }
+            let close = rest[open..].find(')').map_or(open, |c| open + c);
+            for (i, param) in rest[open + 1..close].split(',').enumerate() {
+                if param.split(':').next().unwrap().trim().ends_with("_pc") {
+                    takes_pc.push((name.to_string(), i));
+                }
+            }
+        }
+        assert!(takes_pc.iter().any(|(n, i)| n == "sun_light" && *i == 0), "{takes_pc:?}");
+        for (name, i) in &takes_pc {
+            let call = format!("{name}(");
+            for (k, _) in code.match_indices(&call) {
+                if code[..k].ends_with("fn ") || code[..k].chars().last().is_some_and(ident) {
+                    continue;
+                }
+                let mut depth = 0;
+                let mut args = vec![String::new()];
+                for c in code[k + call.len()..].chars() {
+                    match c {
+                        '(' => depth += 1,
+                        ')' if depth == 0 => break,
+                        ')' => depth -= 1,
+                        ',' if depth == 0 => {
+                            args.push(String::new());
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    args.last_mut().unwrap().push(c);
+                }
+                let arg = args.get(*i).map_or("", |a| a.trim());
+                let world = arg.ends_with("_w") || arg.starts_with("in.world_position");
+                assert!(!world, "{name}(.. {arg} ..): a world-frame position for a planet-centred parameter; use pc_from_world");
+            }
+        }
     }
 
     #[test]

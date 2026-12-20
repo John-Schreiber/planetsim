@@ -605,7 +605,7 @@ pub const AURORA_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle
 pub fn aurora_wesl() -> String {
     let src = include_str!("../../assets/shaders/aurora.wesl");
     assert!(src.contains("// @aurora-consts"), "aurora.wesl lost its constants marker");
-    src.replace("// @aurora-consts", &wgsl_consts())
+    src.replace("// @aurora-consts", &format!("{}\n{}", crate::render::shader_defs::FRAMES_WGSL, wgsl_consts()))
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
