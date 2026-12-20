@@ -39,7 +39,7 @@ items = [
     "layer_terrain", "layer_precipitation", "layer_temperature", "layer_plates",
     "layer_fertility", "layer_life", "layer_coast", "-",
     "map", { action = "map", shift = true, label = "relief on the map" }, "relief_down", "relief_up", "-",
-    "day_night", "flow", "animals",
+    "day_night", "flow", "animals", "topo",
     "space_view", { action = "space_view", shift = true, label = "sim-space inspector with LoD tiles" }, "-",
     "spin", "home_view", "focus", "walk_eye", "crouch", "-",
     "view_1", "view_2", "view_3", "view_4",

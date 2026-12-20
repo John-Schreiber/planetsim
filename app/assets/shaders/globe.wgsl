@@ -1063,6 +1063,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         rgb += wildfire(in.fire, in.climate, up, east, north, footprint) * g.detail.y * night;
     }
     rgb = player_effects(rgb, up, footprint);
+    if (g.topo.x > 0.0) {
+        rgb = topo_overlay(rgb, in.tex_m.z, land, in.color.rgb);
+    }
     // Aerial perspective: the air between the camera and this point dims it
     // and adds the light it scatters (air.wgsl), so distant ground fades
     // into the sky's colour, bluer by day, warmer toward the sun, ochre

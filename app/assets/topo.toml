@@ -1,0 +1,61 @@
+# The contour overlay (T): lines of equal height drawn over any layer, like a
+# printed topographic map. Read by app/src/render/topo.rs; the shader's
+# constants are injected from this file (nothing is copied by hand), and its
+# colours are palette.toml's `[contour]`.
+#
+# Lines are drawn on land only: none over the sea, and they fade out over
+# lakes; the coastline is the zero line.
+#
+# Heights are the real ones, metres above sea level, not the drawn (exaggerated)
+# ones. Lines sit at multiples of a "rung" spacing, base_m * 5^k for k from
+# rung_min to rung_max. Zooming in adds the next finer rung between the old
+# lines and none move: every fifth line of a finer rung is a line of the next
+# coarser one, and that one is drawn heavy.
+#
+#   format        schema version (1).
+#   base_m        the spacing of rung 0, metres. 20 m gives ... 0.8, 4, 20,
+#                 100, 500, 2500 m (so "lines every 100 m, heavy every 500 m").
+#   rung_min/max  the finest and coarsest rung. The overlay stops adding finer
+#                 lines at 0.8 m and keeps 2500 m lines from far out.
+#   px_per_line   the on-screen gap wanted between the finest lines, pixels
+#                 (4K), on ground of slope `ref_slope`; together they set the
+#                 spacing for a zoom: spacing = ground metres per pixel x
+#                 px_per_line x ref_slope.
+#   fade          zoom range over which a finer set of lines fades in, in
+#                 rungs (one rung is a factor of 5 of zoom). Below 1.
+#   thin_px, heavy_px  line widths in pixels at 4K (scaled with the window's
+#                 height, between `width_scale_min` and `width_scale_max`).
+#   thin_alpha, heavy_alpha  ink opacity of a thin and of a heavy line
+#                 (before `strength`).
+#   coast_px, coast_alpha  the coastline, the zero line: the edge of the land as
+#                 drawn, coast_px wide.
+#   strength      the ink's overall opacity, 0 … 1.
+#   crowd_lo_px, crowd_hi_px  where lines would be closer than this on the
+#                 screen, pixels (steep ground, the horizon), they thin to a
+#                 faint tint (`crowd_mean_cap` at most) and vanish below
+#                 `crowd_lo_px` / 2 ... no moiré, no solid brown.
+#   ink_dark_lum, ink_light_lum  the ink is chosen from the colour under it:
+#                 pale below the first luminance (dark ground, the night
+#                 side), dark above the second, mixed smoothly between.
+
+format = 1
+base_m = 20.0
+rung_min = -2
+rung_max = 3
+px_per_line = 20.0
+ref_slope = 0.1
+fade = 0.6
+thin_px = 1.0
+heavy_px = 2.0
+width_scale_min = 0.75
+width_scale_max = 1.5
+thin_alpha = 0.8
+heavy_alpha = 0.95
+coast_px = 2.0
+coast_alpha = 1.0
+strength = 0.85
+crowd_lo_px = 3.0
+crowd_hi_px = 9.0
+crowd_mean_cap = 0.2
+ink_dark_lum = 0.015
+ink_light_lum = 0.045

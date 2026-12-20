@@ -47,6 +47,14 @@ pub struct Boundaries {
     pub island_arc: Rgb,
 }
 
+/// Contour-line inks (the topographic overlay, land only): a dark one for
+/// light ground and a light one for dark ground.
+#[derive(Clone, Debug)]
+pub struct Contour {
+    pub land_dark: Rgb,
+    pub land_light: Rgb,
+}
+
 /// Land plant colours by kind and pigment.
 #[derive(Clone, Debug)]
 pub struct Plants {
@@ -73,6 +81,7 @@ pub struct Palette {
     /// also has the legend labels), in file order.
     pub coast: Vec<(String, Rgb)>,
     pub plants: Plants,
+    pub contour: Contour,
 }
 
 /// `"#rrggbb"` to 0–255 floats.
@@ -96,6 +105,7 @@ mod raw {
         pub boundary: BTreeMap<String, String>,
         pub coast: Vec<Coast>,
         pub plants: BTreeMap<String, String>,
+        pub contour: BTreeMap<String, String>,
     }
 
     #[derive(serde::Deserialize)]
@@ -180,11 +190,17 @@ pub fn parse(text: &str) -> Result<Palette, String> {
         straw: take(&mut p, "plants", "straw")?,
     };
     done(&p, "plants")?;
+    let mut k = f.contour;
+    let contour = Contour {
+        land_dark: take(&mut k, "contour", "land_dark")?,
+        land_light: take(&mut k, "contour", "land_light")?,
+    };
+    done(&k, "contour")?;
     let coast = f.coast.into_iter().map(|c| Ok((c.id, hex(&c.colour)?))).collect::<Result<Vec<_>, String>>()?;
     if coast.is_empty() {
         return Err("no [[coast]] colours".into());
     }
-    Ok(Palette { ocean, land, precip, temp, soil, sea, colour, boundary, coast, plants })
+    Ok(Palette { ocean, land, precip, temp, soil, sea, colour, boundary, coast, plants, contour })
 }
 
 /// The compiled-in palette.

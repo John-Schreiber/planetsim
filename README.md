@@ -128,6 +128,7 @@ The tables below are generated from that file (a test checks them).
 | = | more relief |
 | D | day and night |
 | F | wind, then ocean currents |
+| T | contour lines over the layer |
 | L | animals |
 | B | sim-space inspector: quadtree leaves, samples, seams (Shift: with LoD tiles) |
 | F11 | fullscreen |

@@ -275,19 +275,26 @@ fullscreen, vsync, frame limits).
    file. Open: its own program, or a first screen in the app.
 
 **Topographic map view** (owner, 2026-12-19: bumped up; now, beside the
-ground work, on its own branch). A new map layer, from
+ground work, on its own branch). From
 [growth directions §5](growth-directions.md#5-readable-maps-and-modes).
-1. **First version:** flat height tints in steps, brown contour lines with
-   every fifth one heavier, blue water with depth lines, rivers as clean
-   lines, light hill shading, no ground texture. On the globe, the flat
-   map and down to the ground.
-   - Heights are the real ones, not the exaggerated drawn ones.
-   - The spacing of the lines follows the zoom, as map scales do, in steps
-     that nest, so lines are added between the old ones and none move. The
-     legend names the spacing in use.
-   - Lines keep the same width on screen, with no shimmer or moiré.
-2. **Later:** heights written on the heavy lines, names of peaks and seas,
-   watersheds, the fully schematic mode with plate symbols.
+1. **First version: a contour overlay** (T, View menu; off by default),
+   drawn over whatever layer is showing, on the globe, the flat map and
+   down to eye level. Settings in `app/assets/topo.toml`, inks in
+   `palette.toml`'s `[contour]`.
+   - Heights are the real ones, not the exaggerated drawn ones; lines come
+     from the drawn ground's height.
+   - Spacing follows the zoom in nested steps (x5: a heavy line every fifth),
+     lines are added between old ones and none move; the altimeter names
+     the spacing in use.
+   - Constant width on screen, faded where crowded (no moiré), the coastline
+     as the zero line; land only: no lines over the sea (owner: they
+     outlined waves) and none over lakes; ink picked from the ground under
+     it, with a floor so the night side reads.
+2. **Later:** a map *layer* of its own: height tints in steps, light hill
+   shading without textures, clean rivers, ice and lakes; heights written on
+   the heavy lines, names of peaks and seas, watersheds, the fully
+   schematic mode with plate symbols. Contours that follow the ground
+   textures' fine relief at eye level (today they follow the drawn mesh).
 
 **Small fixes seen from space** (owner, 2026-12-19, from a night-side
 screenshot at 18,476 km, 4K; none touches the ground shader):

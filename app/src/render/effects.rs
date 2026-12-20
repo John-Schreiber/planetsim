@@ -46,7 +46,7 @@ fn globe_wgsl(ablate: crate::dev::bench::Ablate, tiles: bool) -> String {
     // shared structs/bindings/mineral/wave/rim constants come from `shader_defs.rs`
     // and noise tables from `sim::detail`.
     format!(
-        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}\n{}\n{}",
+        "{}\n{NOISE_WGSL}\n{BRDF_WGSL}\n{}\n{AIR_WGSL}\n{}\n{}\n{}\n{}\n{}\n{}\n{COAST_WGSL}\n{}\n{}\n{}\n{}\n{}",
         sim_detail::wgsl_consts(),
         crate::render::skylut::wgsl_consts(),
         crate::render::noisetex::life_wgsl_consts(),
@@ -58,6 +58,7 @@ fn globe_wgsl(ablate: crate::dev::bench::Ablate, tiles: bool) -> String {
         if tiles { COAST_TILES_WGSL } else { COAST_LEGACY_WGSL },
         crate::render::groundtex::wgsl_consts(tiles),
         crate::render::groundtex::fragment_wgsl(tiles),
+        crate::render::topo::wgsl(),
         include_str!("../../assets/shaders/globe.wgsl"),
     )
 }
@@ -393,6 +394,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             air: Vec4::splat(16.0),
             air_color: Vec4::splat(17.0),
             origin: Vec4::splat(18.0),
+            topo: Vec4::splat(19.0),
+            rungs: [Vec4::splat(20.0); crate::render::topo::RUNG_SLOTS],
         };
         let mut buf = UniformBuffer::new(Vec::<u8>::new());
         buf.write(&sentinel).expect("encode GlobeUniform");
@@ -417,6 +420,8 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("air", 16.0f32.to_le_bytes()),
             ("air_color", 17.0f32.to_le_bytes()),
             ("origin", 18.0f32.to_le_bytes()),
+            ("topo", 19.0f32.to_le_bytes()),
+            ("rungs", 20.0f32.to_le_bytes()),
         ];
         assert_eq!(members.len(), expected.len(), "field count mismatch");
         for (m, &(name, tag)) in members.iter().zip(expected) {
@@ -746,6 +751,11 @@ pub struct GlobeUniform {
     pub air_color: Vec4,
     /// Floating origin offset (planet radii, Bevy axes); w = reference surface height `(surface_r - 1.0)`.
     pub origin: Vec4,
+    /// The contour overlay (`topo.rs`): x ink strength (0 = off), y relief
+    /// scale (drawn metres per real metre), z line width scale.
+    pub topo: Vec4,
+    /// The overlay's line sets: x spacing (m), y opacity, z heaviness.
+    pub rungs: [Vec4; crate::render::topo::RUNG_SLOTS],
 }
 
 pub use crate::render::shader_defs::IMPACT_SLOTS;
@@ -815,6 +825,8 @@ impl GlobeMaterial {
                 air: Vec4::ZERO,
                 air_color: Vec4::ZERO,
                 origin: Vec4::ZERO,
+                topo: Vec4::ZERO,
+                rungs: [Vec4::ZERO; crate::render::topo::RUNG_SLOTS],
             },
             noise: crate::render::noisetex::NOISE_TEXTURE,
             noise4: crate::render::noisetex::NOISE4_TEXTURE,
@@ -871,6 +883,7 @@ pub fn update_globe_material(
     orbit: Res<crate::input::camera::Orbit>,
     relief: Res<crate::Exaggeration>,
     pixel_coast: Res<PixelCoast>,
+    topo: Res<crate::render::topo::Topo>,
 ) {
     let (Ok(cam), Ok(sun)) = (camera.single(), sun.single()) else { return };
     let ambient = if day.on { 0.025 } else { crate::input::camera::lit_ambient(&orbit) };
@@ -891,6 +904,7 @@ pub fn update_globe_material(
             m.data.detail.x = s;
         }
         if let Some(g) = &globe {
+            (m.data.topo, m.data.rungs) = topo.uniform(g.shown_exaggeration);
             let b = &g.blend;
             m.data.slots = UVec4::from_array(b.slots);
             m.data.weights = Vec4::from_array(b.weights);
