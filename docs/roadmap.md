@@ -346,8 +346,11 @@ disagree on order, this list wins.
     [cleanup review](cleanup-review.md), 15 ranked changes; numbers below are
     its own. First batch (owner, 2026-12-20: on the roadmap), one small change
     at a time, each with the same worlds and pictures before and after:
-    - [ ] **1** Remove the focus patch from the viewer. It can go now, without
-      waiting for L1-4 (this replaces step 9).
+    - [x] **1** Remove the focus patch from the viewer: done, merged
+      2026-12-20 ([worklog](../worklogs/2026-12-20-cleanup-patch-viewer.md)),
+      -1,644 lines, 4 textures and 2 uniforms fewer, same pictures and frame
+      times. The bench still writes empty patch fields (item 2 can drop
+      them).
     - [ ] **3** Name positions and heights by what they are measured from.
     - [x] **4** Describe the cell record once, for Rust and the shaders: done,
       merged 2026-12-20 ([worklog](../worklogs/2026-12-20-cell-record.md)).
