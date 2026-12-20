@@ -51,8 +51,6 @@ pub(crate) const PLAIN_MAX_M: f64 = 150.0;
 pub(crate) const NOISE_PER_SLOPE: f64 = 2.4;
 pub(crate) const NOISE_AMP_MIN: f64 = 0.003;
 pub(crate) const NOISE_AMP_MAX: f64 = 0.6;
-/// Packed per cell as 16 bits of 0 … `NOISE_AMP_MAX` (prep.rs word 13).
-pub(crate) const NOISE_AMP_BITS: u32 = 16;
 /// Below the vertices, the fragment shader wiggles the coast by up to this
 /// many vertex spacings (finer octaves of the coast noise), so the shore
 /// isn't a polygon yet stays on the geometry's.
@@ -71,7 +69,6 @@ const COAST_PLAIN_MAX_M: f32 = {};
 const COAST_NOISE_PER_SLOPE: f32 = {};
 const COAST_NOISE_AMP_MIN: f32 = {};
 const COAST_NOISE_AMP_MAX: f32 = {};
-const COAST_NOISE_AMP_SCALE: f32 = {};
 const COAST_FINE_SPACINGS: f32 = {};
 ",
         f(EASE_M),
@@ -81,7 +78,6 @@ const COAST_FINE_SPACINGS: f32 = {};
         f(NOISE_PER_SLOPE),
         f(NOISE_AMP_MIN),
         f(NOISE_AMP_MAX),
-        f(NOISE_AMP_MAX / ((1u64 << NOISE_AMP_BITS) - 1) as f64),
         f(FINE_SPACINGS)
     )
 }

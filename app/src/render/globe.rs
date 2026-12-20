@@ -90,8 +90,9 @@ impl Globe {
     /// Double-precision variant of [`Self::surface_height_m_at`], preserving
     /// sub-millimetre split-domain precision at eye height (L1-2c/2d).
     pub(crate) fn surface_height_m_at_f64(&self, bevy_dir: bevy::math::DVec3, v_spacing: f32) -> f32 {
+        use crate::sim_bridge::cell_record::{CellField, get};
         let n_blend = self.blend.n_cells as usize;
-        let cw = crate::sim_bridge::prep::CELL_WORDS;
+        let cw = crate::sim_bridge::cell_record::CELL_WORDS;
         let use_shown = n_blend > 0
             && n_blend == self.gpu_topology.len()
             && !self.shown_cells.is_empty()
@@ -115,14 +116,6 @@ impl Globe {
         // and unorm8 quantization match bit-for-bit.
         let weights = topo.accum_weights(sim_d);
         let q8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0;
-        let unpack4x8 = |w: u32| -> [f32; 4] {
-            [
-                (w & 0xff) as f32 / 255.0,
-                ((w >> 8) & 0xff) as f32 / 255.0,
-                ((w >> 16) & 0xff) as f32 / 255.0,
-                ((w >> 24) & 0xff) as f32 / 255.0,
-            ]
-        };
         let mut floored = 0.0f64;
         let mut code = 0.0f64;
         let mut amp = 0.0f64;
@@ -140,18 +133,15 @@ impl Globe {
                     let w = wf * sw;
                     let w_f64 = w64 * sw as f64;
                     let base = (self.blend.slots[s] as usize * n_blend + c) * cw;
-                    let e = f32::from_bits(self.shown_cells[base]);
+                    let cell = &self.shown_cells[base..base + cw];
+                    let e = get(cell, CellField::elevation, 0) as f32;
                     floored += w_f64 * (e.max(0.0) as f64);
                     code += w_f64 * (0.5 + 0.5 * (e / 6000.0).clamp(-1.0, 1.0) as f64);
-                    let gd = unpack4x8(self.shown_cells[base + 12]);
-                    for j in 0..4 {
-                        rec[j] += w * gd[j];
+                    for (j, r) in rec.iter_mut().enumerate() {
+                        *r += w * get(cell, CellField::ground_d, j) as f32;
                     }
-                    let w13 = self.shown_cells[base + 13];
-                    let w13_f = unpack4x8(w13);
-                    let rn = w13_f[1];
-                    rough += w * (rn * rn * sim_detail::detail::ROUGH_MAX_M);
-                    amp += w_f64 * ((w13 >> 16) as f64 * (crate::render::shore::NOISE_AMP_MAX / ((1u32 << crate::render::shore::NOISE_AMP_BITS) - 1) as f64));
+                    rough += w * get(cell, CellField::rough, 0) as f32;
+                    amp += w_f64 * get(cell, CellField::coast_amp, 0);
                 }
             } else {
                 let above = (self.elevation[c] - self.sea_level) as f64;
@@ -447,7 +437,7 @@ pub(crate) fn setup(
     let handle = meshes.add(static_mesh(&refined));
     // Per-cell keyframes, filled in by the smoother (see smooth.rs).
     let cells = buffers.add(ShaderBuffer::new(
-        vec![0u32; crate::sim_bridge::prep::CELL_WORDS],
+        vec![0u32; crate::sim_bridge::cell_record::CELL_WORDS],
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     ));
     // The globe's mesh is swapped for a render-world-only one on every

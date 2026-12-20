@@ -455,8 +455,8 @@ patch ships without a snapshot format change.
   colours walls by height exactly as the example's 3D view does, so cliffs
   show the real strata.
 - **Shared code:** the GPU field path (item 14) landed in 45d3eb6. The
-  per-cell record is 9 u32 words, documented on `prep::pack_cells`
-  (`app/src/prep.rs`). Keyframes sit in 5 slots of one `ShaderBuffer`
+  per-cell record is described by the table in
+  `app/src/sim_bridge/cell_record.rs`. Keyframes sit in 5 slots of one `ShaderBuffer`
   (`Globe::cells`), and the blend slots and weights are in `GlobeUniform`.
   The vertex shader is `app/assets/shaders/globe_vertex.wesl`. The patch
   tile can bind the same buffer and uniform for its edge blend, and adds
