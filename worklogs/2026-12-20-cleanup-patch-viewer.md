@@ -92,3 +92,10 @@ the `sim` example plate_soup), `test --profile fast -p app --features dev`:
 - **Dead patch-only helpers removed** (`shore::is_land` with its test,
   `vertex_noise`, `surface`, `AsyncJob::clear`) rather than kept with
   `allow(dead_code)`. Git keeps them.
+
+## Globe and orbit differences: noise (coordinator)
+
+Master 9b19e3b rendered twice with the same world and views differs from
+itself more than this branch differs from master: globe 88,047 pixels
+changed (max 122), orbit-150km 3,035 (max 64), forest-38km 5,927 (max 6).
+So the differences in the table above are run-to-run, not the removal.
