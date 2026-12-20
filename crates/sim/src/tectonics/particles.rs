@@ -13,6 +13,7 @@ use sim_core::units::{M, Myr, One};
 use sim_space::{ShellId, ShellsConfig, Space};
 use sim_space::particles::{Attr, CrustType, NewParticle, Particles, State, orthonormalise, to_rest};
 
+use crate::bedding::{Bedding, BeddingMut};
 use crate::dmath::DetMath;
 use crate::geom::{Mat3, V3, add, dot, length, mat3_apply, mat3_apply_t, mat3_mul, normalize, scale, sub};
 
@@ -21,7 +22,7 @@ use super::{Boundary, TectonicParams, Tectonics};
 
 /// Particle attribute names, in declaration order (one list: `declare`
 /// and `handles` both read it).
-const ATTRS: [&str; 13] = [
+const ATTRS: [&str; 15] = [
     "thickness_m",
     "tectonic_m",
     "surface_load_m",
@@ -35,6 +36,8 @@ const ATTRS: [&str; 13] = [
     "joint_strike_rad",
     "pluton_share",
     "pluton_depth_m",
+    "cover_m",
+    "cover_dip_rad",
 ];
 
 /// Rotations are re-orthonormalised every this many ticks (port plan §4.2).
@@ -61,7 +64,8 @@ pub(crate) struct Handles {
     /// without a break, and the tick it was last seen hidden.
     pub hidden_myr: Attr<Myr>,
     pub hidden_tick: Attr<One>,
-    /// Bedding dip angle (0 = flat, π/2 = vertical), radians.
+    /// Bedding dip of the rock under the cover (0 = flat, π/2 = vertical),
+    /// radians; see [`crate::bedding`].
     pub bedding_dip: Attr<One>,
     /// Bedding strike azimuth in the plate's rest frame, radians.
     pub bedding_strike: Attr<One>,
@@ -71,26 +75,49 @@ pub(crate) struct Handles {
     pub pluton_share: Attr<One>,
     /// Depth below surface to the pluton roof, m (0e E2).
     pub pluton_depth: Attr<M>,
+    /// Thickness of the cover above the unconformity, m, and its dip, radians.
+    pub cover: Attr<M>,
+    pub cover_dip: Attr<One>,
+}
+
+impl Handles {
+    /// The attributes of [`crate::bedding::BeddingMut`], in its order.
+    pub fn bedding(&self) -> [usize; 3] {
+        [self.bedding_dip.index(), self.cover.index(), self.cover_dip.index()]
+    }
 }
 
 /// A particle store with the tectonic attributes and rock column sizing from `shells.toml`.
 pub(super) fn new_store() -> Particles {
     let (cap, keep_top, keep_top_m) = ShellsConfig::load().unwrap_or_default().spec(ShellId::Rock);
     let mut p = Particles::with_keep_top_m(cap, keep_top, keep_top_m);
-    p.declare::<M>(ATTRS[0], 0.0);
-    p.declare::<M>(ATTRS[1], 0.0);
-    p.declare::<M>(ATTRS[2], 0.0);
-    p.declare::<Myr>(ATTRS[3], 0.0);
-    p.declare::<M>(ATTRS[4], 0.0);
-    p.declare::<Myr>(ATTRS[5], 0.0);
-    p.declare::<Myr>(ATTRS[6], 0.0);
-    p.declare::<One>(ATTRS[7], -1.0);
-    p.declare::<One>(ATTRS[8], 0.0);
-    p.declare::<One>(ATTRS[9], 0.0);
-    p.declare::<One>(ATTRS[10], 0.0);
-    p.declare::<One>(ATTRS[11], 0.0);
-    p.declare::<M>(ATTRS[12], 4000.0);
+    declare_attrs(&mut p);
     p
+}
+
+/// Declare the attributes a store lacks: all of a new one's, and in an old
+/// save those that came later.
+fn declare_attrs(p: &mut Particles) {
+    fn one<U: sim_core::units::SimUnit>(p: &mut Particles, k: usize, default: f64) {
+        if p.attr_handle::<U>(ATTRS[k]).is_none() {
+            p.declare::<U>(ATTRS[k], default);
+        }
+    }
+    one::<M>(p, 0, 0.0);
+    one::<M>(p, 1, 0.0);
+    one::<M>(p, 2, 0.0);
+    one::<Myr>(p, 3, 0.0);
+    one::<M>(p, 4, 0.0);
+    one::<Myr>(p, 5, 0.0);
+    one::<Myr>(p, 6, 0.0);
+    one::<One>(p, 7, -1.0);
+    one::<One>(p, 8, 0.0);
+    one::<One>(p, 9, 0.0);
+    one::<One>(p, 10, 0.0);
+    one::<One>(p, 11, 0.0);
+    one::<M>(p, 12, 4000.0);
+    one::<M>(p, 13, 0.0);
+    one::<One>(p, 14, 0.0);
 }
 
 /// Attribute values for a new particle, in `ATTRS` order.
@@ -1374,8 +1401,9 @@ impl Tectonics {
                             if pa <= 0.0 {
                                 continue;
                             }
-                            let (cols, pdepth) = self.particles.columns_and_attr_mut(h.pluton_depth);
-                            let rem = crate::columns::strip_particle_column(cols, pdepth, k, cut * share_sr / pa);
+                            let [d, m, c] = h.bedding();
+                            let (cols, [pdepth, d, m, c]) = self.particles.columns_and_attrs_mut([h.pluton_depth.index(), d, m, c]);
+                            let rem = crate::columns::strip_particle_column(cols, pdepth, &mut BeddingMut::new([d, m, c]), k, cut * share_sr / pa);
                             self.col_subduction_erosion_sr_m += rem * pa;
                         }
                     }
@@ -1449,6 +1477,7 @@ impl Tectonics {
     /// attributes are area-weighted (crust volume conserved), the position
     /// is the area-weighted centroid. `b` is removed.
     pub(super) fn merge(&mut self, space: &Space, h: &Handles, a: usize, b: usize) {
+        let (bed_a, bed_b) = (self.particle_bedding(a), self.particle_bedding(b));
         let parts = &mut self.particles;
         let (wa, wb) = (parts.areas()[a], parts.areas()[b]);
         let sum = wa + wb;
@@ -1458,13 +1487,13 @@ impl Tectonics {
             h.tectonic.index(),
             h.load.index(),
             h.age.index(),
-            h.bedding_dip.index(),
             h.pluton_share.index(),
             h.pluton_depth.index(),
         ] {
             let [col] = parts.attrs_mut([attr]);
             col[a] = (col[a] * wa + col[b] * wb) / sum;
         }
+        BeddingMut::new(parts.attrs_mut(h.bedding())).with(a, |x| *x = Bedding::merged(bed_a, wa, bed_b, wb));
         // Conserve rock-column volume: scale `a`'s layers by wa/sum and stack
         // `b`'s layers scaled by wb/sum.
         let mut a_layers: Vec<sim_space::columns::RockLayer> = parts.columns().get(a).to_vec();
@@ -1498,6 +1527,8 @@ impl Tectonics {
         let (a, b) = (self.plate[i] as usize, self.particles.plates()[k] as usize);
         let area = self.particles.areas()[k];
         let col_vol_sr_m = self.particles.columns().depth(k) as f64 * area;
+        let bedding = &sim_detail::tables::strata().bedding;
+        let loser_dip = self.particle_bedding(k).dip_at(0.0, bedding);
         self.crust_events.push((false, i as u32, b as u16));
         if self.particles.crust(k) == CrustType::Continental {
             let vol = p.collision_thickening * self.particles.attr(h.tectonic)[k] * area;
@@ -1528,6 +1559,7 @@ impl Tectonics {
                         }
                         let scale_f = p.collision_thickening * share * area / wa;
                         let added = crate::columns::stack_layers_onto(self.particles.columns_mut(), &loser_layers, w, scale_f);
+                        BeddingMut::new(self.particles.attrs_mut(h.bedding())).with(w, |x| x.bury(added, loser_dip, bedding));
                         stacked_sr_m += added * wa;
                     }
                 }
@@ -1811,7 +1843,24 @@ impl Tectonics {
         self.attr_named(3)
     }
 
-    /// Each particle's bedding dip angle, radians (parallel to `particles`).
+    /// The beds of particle `k`.
+    pub fn particle_bedding(&self, k: usize) -> Bedding {
+        Bedding { old_dip: self.attr_named(8)[k], cover_m: self.attr_named(13)[k], cover_dip: self.attr_named(14)[k] }
+    }
+
+    /// Give the particles of an old save the attributes it lacks.
+    pub(crate) fn restore_attrs(&mut self) {
+        declare_attrs(&mut self.particles);
+    }
+
+    /// The particles as a save from before the cover has them.
+    #[cfg(test)]
+    pub(crate) fn forget_cover(&mut self) {
+        self.particles.truncate_attrs(13);
+    }
+
+    /// Dip of each particle's beds under the cover, radians; what shows is
+    /// [`Bedding::dip_at`].
     pub fn particle_bedding_dip_rad(&self) -> &[f64] {
         self.attr_named(8)
     }
@@ -1882,7 +1931,7 @@ impl Tectonics {
     }
 
     /// Convergence tectonic uplift rate at crust-grid node `node`, m/yr.
-    pub(crate) fn tectonic_uplift_at(&self, node: usize) -> f64 {
+    pub fn tectonic_uplift_at(&self, node: usize) -> f64 {
         self.tectonic_uplift.get(node).copied().unwrap_or(0.0)
     }
 
@@ -1975,6 +2024,8 @@ fn handles_of(parts: &Particles) -> Handles {
         joint_strike: parts.attr_handle::<One>(ATTRS[10]).expect("tectonic particle attribute"),
         pluton_share: parts.attr_handle::<One>(ATTRS[11]).expect("tectonic particle attribute"),
         pluton_depth: get(12),
+        cover: get(13),
+        cover_dip: parts.attr_handle::<One>(ATTRS[14]).expect("tectonic particle attribute"),
     }
 }
 

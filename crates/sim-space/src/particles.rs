@@ -219,6 +219,14 @@ impl Particles {
         self.attr_names.iter().position(|n| n == name).map(|k| Attr { idx: k as u16, _u: PhantomData })
     }
 
+    /// Drop the attributes declared after the first `n`, as a save from
+    /// before they existed has them.
+    pub fn truncate_attrs(&mut self, n: usize) {
+        self.attr_names.truncate(n);
+        self.attr_default.truncate(n);
+        self.attrs.truncate(n);
+    }
+
     /// The attribute names, in handle order.
     pub fn attr_names(&self) -> &[String] {
         &self.attr_names

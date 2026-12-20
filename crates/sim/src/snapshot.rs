@@ -193,6 +193,7 @@ impl World {
     /// Inverse of `snapshot_bytes`.
     pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<World, SnapshotError> {
         let mut world: World = postcard::from_bytes(bytes).map_err(SnapshotError::Decode)?;
+        world.plates.restore_attrs();
         world.restore_fields().map_err(SnapshotError::Fields)?;
         world.restore_materials().map_err(SnapshotError::Fields)?;
         world.climate_grid.restore_geometry(&world.space);

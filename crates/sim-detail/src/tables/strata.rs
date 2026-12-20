@@ -134,6 +134,37 @@ pub struct StratumRuleRow {
     pub dip_deg: Option<[f64; 2]>,
 }
 
+/// How beds tilt (`[bedding]`).
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeddingConfig {
+    pub tilt_deg_per_km: f64,
+    pub max_dip_deg: f64,
+    pub unconformity_deg: f64,
+    pub blend_m: f64,
+    pub show_m: f64,
+}
+
+impl BeddingConfig {
+    fn check(&self) -> Result<(), String> {
+        for (name, v, max) in [
+            ("tilt_deg_per_km", self.tilt_deg_per_km, f64::MAX),
+            ("max_dip_deg", self.max_dip_deg, 90.0),
+            ("unconformity_deg", self.unconformity_deg, 90.0),
+            ("blend_m", self.blend_m, f64::MAX),
+            ("show_m", self.show_m, f64::MAX),
+        ] {
+            if !(0.0..=max).contains(&v) {
+                return Err(format!("bedding.{name} must be finite, >= 0 and <= {max}"));
+            }
+        }
+        if self.blend_m == 0.0 {
+            return Err("bedding.blend_m must be > 0".into());
+        }
+        Ok(())
+    }
+}
+
 /// How loose sediment turns to rock (`[sediment]`).
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +203,7 @@ struct StrataFile {
     regions: Option<RegionsConfig>,
     #[serde(default)]
     sediment: Option<SedimentConfig>,
+    bedding: Option<BeddingConfig>,
     #[serde(default)]
     column: Vec<NamedColumnRow>,
     #[serde(default)]
@@ -182,6 +214,7 @@ struct StrataFile {
 pub struct StrataTable {
     pub regions: RegionsConfig,
     pub sediment: SedimentConfig,
+    pub bedding: BeddingConfig,
     pub columns: Vec<NamedColumnRow>,
     column_index: BTreeMap<String, usize>,
     /// Rules sorted by `(order, id)` for deterministic bottom-to-top stacking.
@@ -264,6 +297,7 @@ impl StrataTable {
         let layers = data_layers_in(roots, &file)?;
         let mut regions = RegionsConfig::default();
         let mut sediment = None;
+        let mut bedding = None;
         let mut columns_by_id: BTreeMap<String, NamedColumnRow> = BTreeMap::new();
         let mut rules_by_id: BTreeMap<String, StratumRuleRow> = BTreeMap::new();
 
@@ -276,6 +310,10 @@ impl StrataTable {
             if let Some(s) = raw.sediment {
                 s.check().map_err(|m| DataError::new(file.name, layer.source.clone(), m))?;
                 sediment = Some(s);
+            }
+            if let Some(s) = raw.bedding {
+                s.check().map_err(|m| DataError::new(file.name, layer.source.clone(), m))?;
+                bedding = Some(s);
             }
             if let Some(r) = raw.regions {
                 if !r.scale_km.is_finite() || r.scale_km <= 0.0 {
@@ -370,7 +408,10 @@ impl StrataTable {
         let column_index = columns.iter().enumerate().map(|(i, c)| (c.id.clone(), i)).collect();
         let mut rules: Vec<StratumRuleRow> = rules_by_id.into_values().collect();
         rules.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
-        Ok(Self { regions, sediment: sediment.ok_or_else(|| DataError::new(file.name, layers[0].source.clone(), "no [sediment] table"))?, columns, column_index, rules })
+        let missing = |m: &str| DataError::new(file.name, layers[0].source.clone(), m);
+        let sediment = sediment.ok_or_else(|| missing("no [sediment] table"))?;
+        let bedding = bedding.ok_or_else(|| missing("no [bedding] table"))?;
+        Ok(Self { regions, sediment, bedding, columns, column_index, rules })
     }
 
     pub fn column(&self, qualified: &str) -> Option<&NamedColumnRow> {
