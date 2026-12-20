@@ -1882,7 +1882,7 @@ impl Tectonics {
     }
 
     /// Convergence tectonic uplift rate at crust-grid node `node`, m/yr.
-    pub(crate) fn tectonic_uplift_at(&self, node: usize) -> f64 {
+    pub fn tectonic_uplift_at(&self, node: usize) -> f64 {
         self.tectonic_uplift.get(node).copied().unwrap_or(0.0)
     }
 

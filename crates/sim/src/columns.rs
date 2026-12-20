@@ -542,7 +542,7 @@ impl World {
     }
 
     /// Dominant surface particle index for crust grid node `node`, if any.
-    pub(crate) fn dominant_particle_of_node(&self, node: usize) -> Option<usize> {
+    pub fn dominant_particle_of_node(&self, node: usize) -> Option<usize> {
         self.plates.dominant_particle_of_node(node)
     }
 

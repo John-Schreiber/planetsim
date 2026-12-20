@@ -5,7 +5,10 @@
 //! boundaries jump between cells, and how different the layers' colours are.
 //! Method and results: worklogs/2026-12-20-rock-bands.md.
 //!
-//!   cargo ex rock_bands -- [level=7] [seed=1] [myr=300,600]
+//!   cargo ex rock_bands -- [level=7] [seed=1] [myr=300,600] [hillside]
+//!
+//! `hillside` prints only the table of the top few hundred metres, for belts
+//! and quiet interiors apart (worklogs/2026-12-20-rock-tilt.md).
 //!
 //! Everything is weighted by area, never by cell count. A cell's column is
 //! the one the drawing reads (`World::column_layers_at`: the dominant crust
@@ -27,6 +30,15 @@ const DE_CLEAR: f64 = 10.0;
 const THIN_M: f64 = 10.0;
 /// A colour counts as showing in a cell from this share of its area.
 const SHOW_SHARE: f64 = 0.05;
+/// What a hillside shows: this much of the column, m down from the surface.
+const HILLSIDE_M: f64 = 300.0;
+/// A cell is in a belt from this much recorded collision uplift, m ...
+const BELT_UPLIFT_M: f64 = 2000.0;
+/// ... read back from the pluton share, which each metre of it raises by this
+/// (`World::update_tectonic_columns`; capped, and never lowered).
+const PLUTON_PER_M: f64 = 0.15 / 1500.0;
+/// Cells this many steps from an active collision or subduction are in it.
+const ACTIVE_RINGS: usize = 2;
 /// Height samples along one side of a cell.
 const SIDE: usize = 10;
 /// Vertical exaggeration as drawn (`app/assets/relief.toml`, `default`).
@@ -600,6 +612,117 @@ fn report(w: &World) {
     }
 }
 
+/// The top [`HILLSIDE_M`] of the land: how steep its beds are, how far the
+/// rocks go on into the next cells, and how much could show level bands, for
+/// active belts, worn belts and quiet interiors apart.
+fn hillside(w: &World) {
+    use sim::tectonics::Boundary;
+    let (space, n) = (&w.space, w.space.len());
+    let area: Vec<f64> = (0..n).map(|c| space.area(c)).collect();
+    let elev = w.elevation();
+    let land: Vec<bool> = (0..n).map(|c| elev[c] > w.params.sea_level_m).collect();
+    let node = |c: usize| w.crust_grid.transfer_ref().map_or(c, |t| t.node_of(c));
+    let mut active: Vec<bool> = (0..n)
+        .map(|c| {
+            let k = node(c);
+            matches!(w.plates.boundary[k], Boundary::Collision | Boundary::Subduction | Boundary::IslandArc) && w.plates.tectonic_uplift_at(k) > 0.0
+        })
+        .collect();
+    for _ in 0..ACTIVE_RINGS {
+        active = (0..n).map(|c| active[c] || space.adjacent(c).any(|j| active[j])).collect();
+    }
+    let pluton = w.plates.particle_pluton_share();
+    let worn: Vec<bool> =
+        (0..n).map(|c| w.dominant_particle_of_node(node(c)).is_some_and(|k| pluton[k] >= BELT_UPLIFT_M * PLUTON_PER_M)).collect();
+    let dip: Vec<f64> = (0..n).map(|c| w.exposed_rock(c).bedding_dip_rad.to_degrees()).collect();
+    let basement = |c: usize| if w.crust.continental[c] { 0u16 } else { 1u16 };
+    // Rocks from the top down to HILLSIDE_M, layers of THIN_M or more; the
+    // basement (by kind, above every material id) where the column is shorter.
+    let top: Vec<Vec<u16>> = (0..n)
+        .into_par_iter()
+        .map(|c| {
+            if !land[c] {
+                return Vec::new();
+            }
+            let mut left = HILLSIDE_M;
+            let mut down = Vec::new();
+            let mut raw = w.column_layers_at(c, 64);
+            // An empty column answers with the basement as one 100 m layer.
+            if raw.len() == 1 && raw[0].1 == 100.0 && w.exposed_rock(c).is_basement {
+                raw.clear();
+            }
+            for (m, t) in raw {
+                let t = (t as f64).min(left);
+                down.push((m.0, t));
+                left -= t;
+                if left <= 0.0 {
+                    break;
+                }
+            }
+            down.push((u16::MAX - basement(c), left));
+            Column::new(down).without_thin(THIN_M).key()
+        })
+        .collect();
+    let lab_of = |m: u16| {
+        let id = |s: &str| w.material_names.iter().position(|x| x.strip_prefix("core:") == Some(s)).expect("core material") as u16;
+        let m = if m >= u16::MAX - 1 { id(if m == u16::MAX { "schist" } else { "tilted_basalt" }) } else { m };
+        to_lab(Composition::of_rock(MaterialId(m)).colour())
+    };
+    let colours: Vec<usize> = top.par_iter().map(|k| count_colours(&k.iter().map(|&m| (lab_of(m), 1.0)).collect::<Vec<_>>())).collect();
+    let half = |c: usize, f: &dyn Fn(usize) -> bool| {
+        let nb: Vec<usize> = space.adjacent(c).filter(|&j| land[j]).collect();
+        2 * nb.iter().filter(|&&j| f(j)).count() >= nb.len().max(1)
+    };
+    println!("\n0. HILLSIDE seed {} {:.0} Myr: top {HILLSIDE_M} m; belt = uplift >= {BELT_UPLIFT_M} m; % of the group's area", w.seed, w.time_yr / 1e6);
+    println!(
+        "  {:<9} {:>6} | {:>5} {:>5} {:>5} | {:>5} {:>5} {:>5} {:>6} | {:>5} {:>6} | {:>5} {:>6} {:>6} {:>6}",
+        "group", "% land", "dip50", "dip75", "dip90", "<=2", "<=5", "<=10", "nb<=2", "same", "baseonly", "2+col", "&<=10", "&half", "&<=3"
+    );
+    let a_land: f64 = (0..n).filter(|&c| land[c]).map(|c| area[c]).sum();
+    let groups: [(&str, &dyn Fn(usize) -> bool); 4] = [
+        ("active", &|c| active[c]),
+        ("worn", &|c| !active[c] && worn[c]),
+        ("interior", &|c| !active[c] && !worn[c]),
+        ("all", &|_| true),
+    ];
+    for (name, f) in groups {
+        let cs: Vec<usize> = (0..n).filter(|&c| land[c] && f(c)).collect();
+        let a: f64 = cs.iter().map(|&c| area[c]).sum();
+        let pc = |g: &dyn Fn(usize) -> bool| 100.0 * cs.iter().filter(|&&c| g(c)).map(|&c| area[c]).sum::<f64>() / a;
+        // Share of neighbours, averaged over the group's area.
+        let nb = |g: &dyn Fn(usize, usize) -> bool| {
+            let v = cs.iter().map(|&c| {
+                let (mut all, mut yes) = (0.0, 0.0);
+                for j in space.adjacent(c).filter(|&j| land[j]) {
+                    all += 1.0;
+                    yes += if g(c, j) { 1.0 } else { 0.0 };
+                }
+                (if all > 0.0 { yes / all } else { 0.0 }) * area[c]
+            });
+            100.0 * v.sum::<f64>() / a
+        };
+        let q = quantiles(&cs.iter().map(|&c| (dip[c], area[c])).collect::<Vec<_>>(), &[0.5, 0.75, 0.9]);
+        let goes_on = |c: usize| half(c, &|j| top[j] == top[c]);
+        println!(
+            "  {name:<9} {:>6.1} | {:>5.1} {:>5.1} {:>5.1} | {:>5.1} {:>5.1} {:>5.1} {:>6.1} | {:>5.1} {:>6.1} | {:>5.1} {:>6.1} {:>6.1} {:>6.1}",
+            100.0 * a / a_land,
+            q[0],
+            q[1],
+            q[2],
+            pc(&|c| dip[c] <= 2.0),
+            pc(&|c| dip[c] <= 5.0),
+            pc(&|c| dip[c] <= 10.0),
+            nb(&|c, j| (dip[c] - dip[j]).abs() <= 2.0),
+            nb(&|c, j| top[c] == top[j]),
+            pc(&|c| top[c].len() == 1 && top[c][0] >= u16::MAX - 1),
+            pc(&|c| colours[c] >= 2),
+            pc(&|c| colours[c] >= 2 && dip[c] <= 10.0),
+            pc(&|c| colours[c] >= 2 && dip[c] <= 10.0 && goes_on(c)),
+            pc(&|c| colours[c] >= 2 && dip[c] <= 3.0 && goes_on(c)),
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(7);
@@ -612,6 +735,9 @@ fn main() {
         while w.time_yr < myr * 1e6 - 0.5 * dt {
             w.step(dt);
         }
-        report(&w);
+        hillside(&w);
+        if args.get(3).map(String::as_str) != Some("hillside") {
+            report(&w);
+        }
     }
 }
