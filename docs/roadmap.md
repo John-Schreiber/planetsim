@@ -264,8 +264,10 @@ disagree on order, this list wins.
       today `interact.rs` assumes Earth's. Changes pictures on other planet
       sizes, on purpose.
 
-    1, 3 and 4 edit the ground shaders, so not beside a ground look job. The
-    other changes wait for the owner's pick. The aims:
+    Order (owner, 2026-12-20): **4 first**, before the patchy rock edges
+    (step 3), which add a value to every cell. **5 before G2.** The rest in a
+    quiet moment. 1, 3 and 4 edit the ground shaders, so not beside a ground
+    look job. The review's other changes wait for the owner's pick. The aims:
     - **Modules:** one clear job per crate and module. Start with the
       largest: `crates/sim` (about 40,000 lines) and `app` (about
       26,000), and the later crate splits the
