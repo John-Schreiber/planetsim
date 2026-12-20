@@ -147,8 +147,15 @@ disagree on order, this list wins.
         horst and graben (tilted blocks, basin fill), rivers (following soft
         beds, cutting gaps through hard ones), other erosion landforms, and
         maybe back-arc basins.
-     b. **Beds from how each layer was laid down** (owner, 2026-12-20: do
-        it if not too expensive). A layer is about 160 m against 25 to 47 m
+     b. **Beds from how each layer was laid down: sim part done, merged
+        2026-12-20** ([worklog](../worklogs/2026-12-20-rock-beds.md)):
+        rhythm, oxidation, ash and pauses in `RockLayer::beds`, knobs in
+        `[beds]` of `strata.toml`; world unchanged (hash). With a first
+        guess at when a layer shows beds, hillsides with two or more colours
+        in their top 300 m go from about 20 % to 63-68 % of land (seeds
+        1-3). Open: ash reaches only lava, since sediment doesn't know its
+        distance to volcanoes; step time not measured. Planned as (owner,
+        2026-12-20: do it if not too expensive). A layer is about 160 m against 25 to 47 m
         of relief, so a hill shows one colour. The causes are physical, not
         a seed: cycles shorter than a step (orbital rhythms of 20, 41 and
         100 kyr, floods, seasons), colour inside one rock (iron oxidised or
