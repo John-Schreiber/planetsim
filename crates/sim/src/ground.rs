@@ -158,12 +158,18 @@ pub fn weathering_factor(temp_c: f64, rain_m_yr: f64) -> f64 {
 
 /// The ground at cell `c`.
 pub fn cell_ground(world: &World, c: usize) -> CellGround {
-    cell_ground_in(world, c, None)
+    cell_ground_in(world, c, None, None).0
 }
 
 /// [`cell_ground`] with the bedrock's composition given (the drawn blend of
-/// [`ground_cells_blended`]); grain and diffusivity stay those of the cell's own rock.
-fn cell_ground_in(world: &World, c: usize, rock_override: Option<Composition>) -> CellGround {
+/// [`ground_cells_blended`]); grain and diffusivity stay those of the cell's own rock. Also the colours (sRGB, 0–255)
+/// the same ground would have over each of the `pair` of rocks: soil, climate and cover as here, only the rock differs.
+fn cell_ground_in(
+    world: &World,
+    c: usize,
+    rock_override: Option<Composition>,
+    pair: Option<[Composition; 2]>,
+) -> (CellGround, Option<[[f64; 3]; 2]>) {
     let setting = crate::patch::landscape::setting_at(world, c);
     let (mut rock, rock_grain, kappa) = bedrock(world, c, setting);
     if let Some(r) = rock_override {
@@ -217,15 +223,14 @@ fn cell_ground_in(world: &World, c: usize, rock_override: Option<Composition>) -
     let _ = (&mut clay, &mut sand, &mut coarse, &mut salt);
     // Cold ground weathers mechanically (frost, till), not chemically.
     let reg_w = weathering * (1.0 - cold);
-    let mut regolith = Composition::of_regolith(&rock, [clay, sand, coarse, salt], reg_w);
-
     // Organic carbon: dark soils under plants and in wet ground; peat where
     // it is cold, wet and flat.
     let wetness = wet_rain.max(lake);
     let plants = cl.vegetation[c].clamp(0.0, 1.0);
-    let peat = smoothstep(-15.0, 0.0, temp) * (1.0 - smoothstep(2.0, 10.0, temp)) * wetness * (1.0 - steep);
-    regolith.corg = (regolith.corg + 0.25 * plants * (0.5 + 0.5 * wetness) + 0.5 * peat).min(1.0);
-
+    let peat = smoothstep(-15.0, 0.0, temp)
+        * (1.0 - smoothstep(2.0, 10.0, temp))
+        * wetness
+        * (1.0 - steep);
     // Leaching: rain beyond what the ground holds washes out the bases.
     // - Warm: laterite. Feldspar, mafic minerals and carbonate go;
     //   kaolinite clay and iron oxides stay, deep red.
@@ -237,32 +242,45 @@ fn cell_ground_in(world: &World, c: usize, rock_override: Option<Composition>) -
     let warmth = smoothstep(12.0, 24.0, temp);
     let laterite = leaching * warmth;
     let podzol = leaching * (1.0 - warmth) * (1.0 - cold);
-    let lost = regolith.feldspar * laterite + regolith.mafic * laterite + regolith.carbonate * leaching;
-    regolith.feldspar *= 1.0 - laterite;
-    regolith.mafic *= 1.0 - laterite;
-    regolith.carbonate *= 1.0 - leaching;
-    regolith.clay += 0.8 * lost * warmth;
-    let washed = regolith.clay * 0.5 * podzol;
-    regolith.clay -= washed;
-    regolith.quartz += washed + 0.2 * lost * (1.0 - warmth);
-    regolith.fe = ((regolith.fe + 0.4 * laterite).min(1.0)) * (1.0 - 0.7 * podzol);
-    regolith.ox += (1.0 - regolith.ox) * laterite;
-    regolith.p *= 1.0 - leaching;
     // Gley needs standing water (lakes, mires), not just rain: rainforest
     // soils drain and stay red.
     let gley = lake.max(peat) * (1.0 - steep);
-    regolith.ox *= 1.0 - 0.8 * gley;
-    let regolith = regolith.normalised();
+    // The soil this ground makes of a rock.
+    let soil_of = |rock: &Composition| {
+        let mut regolith = Composition::of_regolith(rock, [clay, sand, coarse, salt], reg_w);
+        regolith.corg =
+            (regolith.corg + 0.25 * plants * (0.5 + 0.5 * wetness) + 0.5 * peat).min(1.0);
+        let lost = regolith.feldspar * laterite
+            + regolith.mafic * laterite
+            + regolith.carbonate * leaching;
+        regolith.feldspar *= 1.0 - laterite;
+        regolith.mafic *= 1.0 - laterite;
+        regolith.carbonate *= 1.0 - leaching;
+        regolith.clay += 0.8 * lost * warmth;
+        let washed = regolith.clay * 0.5 * podzol;
+        regolith.clay -= washed;
+        regolith.quartz += washed + 0.2 * lost * (1.0 - warmth);
+        regolith.fe = ((regolith.fe + 0.4 * laterite).min(1.0)) * (1.0 - 0.7 * podzol);
+        regolith.ox += (1.0 - regolith.ox) * laterite;
+        regolith.p *= 1.0 - leaching;
+        regolith.ox *= 1.0 - 0.8 * gley;
+        regolith.normalised()
+    };
 
     // Cover: from the regolith stock (`core:regolith`), ~63 % at the
     // production depth.
     let depth = world.params.regolith_depth_m.max(1e-9);
     let cover = (1.0 - (-world.regolith()[c] / depth).exp_d()).clamp(0.0, 1.0);
-    let mut comp = Composition::mix(&[(rock, 1.0 - cover), (regolith, cover)]);
-    // Blends of values at 1 can land a rounding step above it.
-    for v in [&mut comp.fe, &mut comp.ox, &mut comp.corg, &mut comp.p] {
-        *v = v.clamp(0.0, 1.0);
-    }
+    let over = |rock: &Composition| {
+        let mut comp = Composition::mix(&[(*rock, 1.0 - cover), (soil_of(rock), cover)]);
+        // Blends of values at 1 can land a rounding step above it.
+        for v in [&mut comp.fe, &mut comp.ox, &mut comp.corg, &mut comp.p] {
+            *v = v.clamp(0.0, 1.0);
+        }
+        comp
+    };
+    let comp = over(&rock);
+    let pair = pair.map(|p| p.map(|r| over(&r).colour()));
     let grain = (cover * (0.4 * sand + coarse) + (1.0 - cover) * 1.0).clamp(0.0, 1.0);
 
     // Terrain recipe controls.
@@ -281,7 +299,20 @@ fn cell_ground_in(world: &World, c: usize, rock_override: Option<Composition>) -
     let age = (quiet * (0.5 + 0.5 * (kappa / 10.0).min(1.0))).clamp(0.0, 1.0);
     let erosion = (wet_rain * smoothstep(0.002, 0.02, s)).clamp(0.0, 1.0);
 
-    CellGround { comp, cover, wetness, grain, ridge, rockiness, age, erosion, leaching }
+    (
+        CellGround {
+            comp,
+            cover,
+            wetness,
+            grain,
+            ridge,
+            rockiness,
+            age,
+            erosion,
+            leaching,
+        },
+        pair,
+    )
 }
 
 /// Every land cell's ground, in parallel; sea cells get the default (all
@@ -308,31 +339,67 @@ impl BedrockBlend {
     pub const OFF: BedrockBlend = BedrockBlend { radius_km: 0.0, softness: 0.0 };
 }
 
+/// The two rocks that meet around a cell, for drawing them apart: every rock within the blend's reach, in two groups,
+/// those darker and those lighter than their mean.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RockPair {
+    /// The light group's part of the blend, 0–1 (the dark group has the rest).
+    pub light_share: f64,
+    /// The colour (sRGB, 0–255) of this cell's ground over the dark group and over the light one.
+    pub colours: [[f64; 3]; 2],
+}
+
 /// [`ground_cells`] with the bedrock colour softened (see [`BedrockBlend`]):
 /// each cell's rock becomes shares across the thresholds, then the shares of
 /// the land cells around it are mixed by distance. Regolith, plants, snow,
 /// lakes and the coast keep their own edges, and land never mixes with sea.
 /// Deterministic (the mix order is the neighbour order).
 pub fn ground_cells_blended(world: &World, blend: &BedrockBlend) -> Vec<CellGround> {
+    ground_cells_drawn(world, blend).0
+}
+
+/// [`ground_cells_blended`], and for each cell where rocks meet the two that do (no pairs at all without a blend
+/// radius: then each cell has one rock).
+pub fn ground_cells_drawn(
+    world: &World,
+    blend: &BedrockBlend,
+) -> (Vec<CellGround>, Vec<Option<RockPair>>) {
     use rayon::prelude::*;
     let sea = world.params.sea_level_m;
     let n = world.space.len();
     let land: Vec<bool> = world.elevation().iter().map(|&h| h > sea).collect();
     if blend.radius_km <= 0.0 && blend.softness <= 0.0 {
-        return (0..n).into_par_iter().map(|c| if land[c] { cell_ground(world, c) } else { CellGround::default() }).collect();
+        let cells = (0..n)
+            .into_par_iter()
+            .map(|c| {
+                if land[c] {
+                    cell_ground(world, c)
+                } else {
+                    CellGround::default()
+                }
+            })
+            .collect();
+        return (cells, vec![None; n]);
     }
-    // Each land cell's own rock, as a soft mix of compositions.
-    let own: Vec<Composition> = (0..n)
+    // Each land cell's own rock, as a soft mix of compositions, and how light it is.
+    let own: Vec<(Composition, f64)> = (0..n)
         .into_par_iter()
         .map(|c| {
             if !land[c] {
-                return Composition::default();
+                return Default::default();
             }
-            if world.plates.particles.is_empty() {
-                return bedrock(world, c, crate::patch::landscape::setting_at(world, c)).0;
-            }
-            let shares = world.exposed_rock_shares(c, blend.softness);
-            Composition::mix(&shares.iter().map(|&(r, w)| (Composition::of_rock(r), w)).collect::<Vec<_>>())
+            let rock = if world.plates.particles.is_empty() {
+                bedrock(world, c, crate::patch::landscape::setting_at(world, c)).0
+            } else {
+                let shares = world.exposed_rock_shares(c, blend.softness);
+                Composition::mix(
+                    &shares
+                        .iter()
+                        .map(|&(r, w)| (Composition::of_rock(r), w))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            (rock, rock.colour().iter().sum::<f64>() / 3.0)
         })
         .collect();
     let radius_rad = blend.radius_km * 1000.0 / world.params.radius_m;
@@ -340,42 +407,122 @@ pub fn ground_cells_blended(world: &World, blend: &BedrockBlend) -> Vec<CellGrou
         .into_par_iter()
         .map(|c| {
             if !land[c] {
-                return CellGround::default();
+                return (CellGround::default(), None);
             }
-            let rock = if radius_rad > 0.0 { mix_near(world, &land, &own, c, radius_rad) } else { own[c] };
-            cell_ground_in(world, c, Some(rock))
+            if radius_rad <= 0.0 {
+                return (cell_ground_in(world, c, Some(own[c].0), None).0, None);
+            }
+            let (rock, split) = mix_near(world, &land, &own, c, radius_rad);
+            let (ground, colours) = cell_ground_in(world, c, Some(rock), split.map(|s| s.1));
+            (
+                ground,
+                split
+                    .zip(colours)
+                    .map(|((light_share, _), colours)| RockPair {
+                        light_share,
+                        colours,
+                    }),
+            )
         })
-        .collect()
+        .unzip()
 }
+
+/// What [`mix_near`] reuses from cell to cell on a thread, so it neither allocates nor searches.
+#[derive(Default)]
+struct Near {
+    /// Per cell, the last search that met it.
+    met: Vec<u32>,
+    search: u32,
+    found: Vec<u32>,
+    parts: Vec<(Composition, f64)>,
+    lights: Vec<(Composition, f64)>,
+    light: Vec<f64>,
+}
+
+/// Rocks closer in lightness than this (sRGB steps, 0–255) are drawn as one.
+const SAME_ROCK: f64 = 4.0;
 
 /// The weighted mean of the compositions of land cells within `radius_rad`
 /// of `c` (reached through land neighbours), weight `(1 - (d/R)²)²`, `c`
-/// itself weight 1.
-fn mix_near(world: &World, land: &[bool], own: &[Composition], c: usize, radius_rad: f64) -> Composition {
-    let here = world.space.sample_pos(c);
-    let mut seen: Vec<u32> = vec![c as u32];
-    let mut parts: Vec<(Composition, f64)> = vec![(own[c], 1.0)];
-    let mut i = 0;
-    while i < seen.len() {
-        let at = seen[i] as usize;
-        i += 1;
-        for nb in world.space.neighbours(at) {
-            let j = nb.leaf as usize;
-            if !land[j] || seen.contains(&nb.leaf) {
-                continue;
-            }
-            let p = world.space.sample_pos(j);
-            let d = crate::geom::dot(here, p).clamp(-1.0, 1.0).acos_d();
-            if d >= radius_rad {
-                continue;
-            }
-            let t = d / radius_rad;
-            let w = (1.0 - t * t) * (1.0 - t * t);
-            seen.push(nb.leaf);
-            parts.push((own[j], w));
+/// itself weight 1; and, unless they are all alike, the light rocks' share of it
+/// with the means of the dark and of the light ones.
+fn mix_near(
+    world: &World,
+    land: &[bool],
+    own: &[(Composition, f64)],
+    c: usize,
+    radius_rad: f64,
+) -> (Composition, Option<(f64, [Composition; 2])>) {
+    thread_local!(static NEAR: std::cell::RefCell<Near> = std::cell::RefCell::default());
+    NEAR.with_borrow_mut(|near| {
+        let Near {
+            met,
+            search,
+            found,
+            parts,
+            lights,
+            light,
+        } = near;
+        if met.len() != land.len() || *search == u32::MAX {
+            met.clear();
+            met.resize(land.len(), 0);
+            *search = 0;
         }
-    }
-    Composition::mix(&parts)
+        *search += 1;
+        let here = world.space.sample_pos(c);
+        met[c] = *search;
+        found.clear();
+        found.push(c as u32);
+        parts.clear();
+        parts.push((own[c].0, 1.0));
+        light.clear();
+        light.push(own[c].1);
+        let per_r2 = 1.0 / (radius_rad * radius_rad);
+        let mut i = 0;
+        while i < found.len() {
+            let at = found[i] as usize;
+            i += 1;
+            for nb in world.space.neighbours(at) {
+                let j = nb.leaf as usize;
+                if met[j] == *search || !land[j] {
+                    continue;
+                }
+                met[j] = *search;
+                let p = world.space.sample_pos(j);
+                let chord2 = (0..3)
+                    .map(|k| (p[k] - here[k]) * (p[k] - here[k]))
+                    .sum::<f64>();
+                // The arc squared from the chord squared: one part in 10^6 off at 1000 km on an Earth.
+                let t2 = chord2 * (1.0 + chord2 / 12.0) * per_r2;
+                if t2 >= 1.0 {
+                    continue;
+                }
+                found.push(nb.leaf);
+                parts.push((own[j].0, (1.0 - t2) * (1.0 - t2)));
+                light.push(own[j].1);
+            }
+        }
+        let (lo, hi) = light.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &l| (lo.min(l), hi.max(l)));
+        if hi - lo < SAME_ROCK {
+            return (Composition::mix(parts), None);
+        }
+        let total: f64 = parts.iter().map(|p| p.1).sum();
+        let middle = parts.iter().zip(&*light).map(|(p, l)| p.1 * l).sum::<f64>() / total;
+        // Each rock goes into one group's mean, and the two means into the whole, so this costs one mix, not three.
+        lights.clear();
+        let mut k = 0;
+        parts.retain(|p| {
+            k += 1;
+            let dark = light[k - 1] <= middle;
+            if !dark {
+                lights.push(*p);
+            }
+            dark
+        });
+        let share = lights.iter().map(|p| p.1).sum::<f64>() / total;
+        let pair = [Composition::mix(parts), Composition::mix(lights)];
+        (Composition::mix(&[(pair[0], 1.0 - share), (pair[1], share)]), Some((share, pair)))
+    })
 }
 
 /// The four packed words per cell for the globe shader (0–1 each):

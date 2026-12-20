@@ -133,10 +133,12 @@ impl Composition {
             (self.mafic, [44.0, 44.0, 46.0]),
             (self.evaporite, [246.0, 246.0, 242.0]),
         ];
+        // Their linear light, worked out once (the powers cost more than the rest of this).
+        static LINEAR: std::sync::OnceLock<[[f64; 3]; 6]> = std::sync::OnceLock::new();
+        let linear = LINEAR.get_or_init(|| minerals.map(|m| to_linear(m.1)));
         let total: f64 = minerals.iter().map(|m| m.0).sum::<f64>().max(1e-9);
         let mut lin = [0.0; 3];
-        for (f, c) in minerals {
-            let l = to_linear(c);
+        for ((f, _), l) in minerals.into_iter().zip(linear) {
             for k in 0..3 {
                 lin[k] += f / total * l[k];
             }
