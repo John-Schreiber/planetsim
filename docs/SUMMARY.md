@@ -27,6 +27,7 @@
 
 # Status and handovers
 
+- [Cleanup review: what to tidy, in what order](cleanup-review.md)
 - [4K frame](frame-4k.md)
 - [Frame bench](bench-frame.md)
 - [Performance baseline](perf-baseline.md)
