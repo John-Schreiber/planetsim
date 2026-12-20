@@ -117,6 +117,15 @@ disagree on order, this list wins.
         (`lithify_material`), then the volume of arc lava: it piles up in
         collisions to columns over 20 km, one of them 568 km. Also, a full
         column's compaction turns thin layers into their neighbour's rock.
+        **Take the column's base away with the crust's root** (from the
+        owner's question, 2026-12-20). The crust's thickness already loses
+        its root: past 45 km it drips into the mantle, and above the
+        maximum it flows sideways (`tectonics/crust.rs`, `isostasy.rs`).
+        The rock columns never hear of it, so they only grow. Remove the
+        same depth from the bottom of the column (flow: move it to the
+        neighbours), count it in `RockMassBudget`, and never let a column
+        be thicker than its crust. Check first that nothing else already
+        ties the two together.
      b. Finer beds inside thick layers: at the start a layer is about 160 m
         against 25 to 47 m of relief, so a hill shows one colour.
      Then the shader work.
