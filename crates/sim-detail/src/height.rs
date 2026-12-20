@@ -66,6 +66,14 @@ pub const HEIGHT_RIDGE_SOFT: f32 = 0.03;
 pub const HEIGHT_RIDGE_SOFT_AGE: f32 = 0.06;
 pub const HEIGHT_RIDGE_MEAN: f32 = 0.65;
 
+/// Least half-width of a drawn ridge crest, in vertex spacings. The crest's own
+/// softness is a share of its wavelength (3 % and up), so in the octaves near
+/// the mesh's limit the slope turned over within a fraction of one quad: the
+/// crest showed as a thin kinked crease and the shadow edge beside it as saw
+/// teeth. Widening it in step with `v_spacing_m` keeps it wide enough for the
+/// mesh to carry; the limit surface (`v_spacing_m = 0`) is unchanged.
+pub const HEIGHT_CREST_SPACINGS: f32 = 1.5;
+
 /// Erosion damping weight on accumulated slope.
 pub const HEIGHT_ERODE_WEIGHT: f32 = 0.35;
 
@@ -86,6 +94,7 @@ pub fn wgsl_consts() -> String {
         ("HEIGHT_RIDGE_SOFT", HEIGHT_RIDGE_SOFT),
         ("HEIGHT_RIDGE_SOFT_AGE", HEIGHT_RIDGE_SOFT_AGE),
         ("HEIGHT_RIDGE_MEAN", HEIGHT_RIDGE_MEAN),
+        ("HEIGHT_CREST_SPACINGS", HEIGHT_CREST_SPACINGS),
         ("HEIGHT_ERODE_WEIGHT", HEIGHT_ERODE_WEIGHT),
     ] {
         s += &format!("const {name}: f32 = {};\n", f(val));
@@ -368,7 +377,8 @@ pub fn eval_height(pos: SplitPos, params: HeightParams, v_spacing_m: f32) -> Hei
             let nd = gnoise_cell(cell, frac, salt);
             let inv_lambda = 1.0 / lambda;
             let dn = [nd[1] * inv_lambda, nd[2] * inv_lambda, nd[3] * inv_lambda];
-            let an = (nd[0] * nd[0] + soft * soft).sqrt();
+            let crest = HEIGHT_CREST_SPACINGS * v_spacing_m * inv_lambda;
+            let an = (nd[0] * nd[0] + soft * soft + crest * crest).sqrt();
             let v = mix(nd[0], HEIGHT_RIDGE_MEAN - 2.0 * an, params.ridge);
             let dv_scale = mix(1.0, -2.0 * (nd[0] / an), params.ridge);
             let dv = [dn[0] * dv_scale, dn[1] * dv_scale, dn[2] * dv_scale];
@@ -441,6 +451,10 @@ mod tests {
                 ref_h.h_m,
                 h.h_m
             );
+            // The slope too, or two tiles would shade their shared edge differently.
+            for (g, r) in h.grad_m.iter().zip(ref_h.grad_m) {
+                assert!((g - r).abs() < 2e-3, "slope drift at shift {shift_m} m: {g} vs {r}");
+            }
         }
     }
 
@@ -457,9 +471,12 @@ mod tests {
             seed: 42,
         };
         let lim = limit_height(pos, params);
-        // At 0.05 m spacing, all octaves >= 0.5 m have lambda/spacing >= 10 > 8 -> exact limit surface.
-        let fine = eval_height(pos, params, 0.05);
-        assert!((fine.h_m - lim.h_m).abs() < 1e-6, "fine {} != limit {}", fine.h_m, lim.h_m);
+        // Every octave is at full weight by 0.05 m spacing; crests there are still a little wider (lower) than
+        // the limit's (`HEIGHT_CREST_SPACINGS`), by less and less as the spacing shrinks.
+        for spacing in [0.05f32, 0.005] {
+            let fine = eval_height(pos, params, spacing);
+            assert!((fine.h_m - lim.h_m).abs() < spacing, "fine {} != limit {} at {spacing} m", fine.h_m, lim.h_m);
+        }
 
         // Sweeping spacing down from 10 km to 0.05 m has no sudden pop
         // (step bound scales with spacing so coarse 150 m vertices and 0.3 m
@@ -475,6 +492,43 @@ mod tests {
                 "height pop at spacing {sp} m: {prev} -> {cur} (limit {max_step} m)"
             );
             prev = cur;
+        }
+    }
+
+    /// The mesh draws the slope linearly between vertices. Midway along an edge it must stay close to the
+    /// surface's own slope, or crests show as creases and shadow edges as saw teeth.
+    #[test]
+    fn ridge_crests_are_wide_enough_for_the_mesh() {
+        let params = HeightParams { leaf_spacing_m: 1200.0, roughness_m: 150.0, ridge: 0.85, rock: 0.5, age: 0.0, erode: 0.2, seed: 1 };
+        let e1 = [0.8f64, 0.0, -0.6];
+        let e2 = [0.0f64, 1.0, 0.0];
+        for spacing in [0.3f32, 2.4, 19.2] {
+            let slope = |i: f64, j: f64| {
+                let (a, b) = (i * spacing as f64, j * spacing as f64);
+                let p = [0, 1, 2].map(|k| 3_000_000.0 + e1[k] * a + e2[k] * b);
+                let fl = p.map(f64::floor);
+                let pos = SplitPos { int_m: fl.map(|x| x as i32), frac_m: [0, 1, 2].map(|k| (p[k] - fl[k]) as f32) };
+                let g = eval_height(pos, params, spacing).grad_m;
+                [e1, e2].map(|e| (0..3).map(|k| g[k] as f64 * e[k]).sum::<f64>())
+            };
+            let (mut sum2, mut errs) = (0.0, Vec::new());
+            for i in 0..150 {
+                for j in 0..150 {
+                    let (i, j) = (i as f64, j as f64);
+                    let (a, b, m) = (slope(i, j), slope(i + 1.0, j), slope(i + 0.5, j));
+                    sum2 += m[0] * m[0] + m[1] * m[1];
+                    errs.push((m[0] - 0.5 * (a[0] + b[0])).hypot(m[1] - 0.5 * (a[1] + b[1])));
+                }
+            }
+            let rms = (sum2 / errs.len() as f64).sqrt();
+            errs.sort_by(f64::total_cmp);
+            let p99 = errs[errs.len() * 99 / 100] / rms;
+            let max = errs[errs.len() - 1] / rms;
+            // Without the widening: 0.53-0.69 and 0.97-1.36.
+            assert!(
+                p99 < 0.2 && max < 0.5,
+                "spacing {spacing} m: slope midway along an edge is off by {p99:.3} (99th) and {max:.3} (max) of the rms slope {rms:.3}"
+            );
         }
     }
 
