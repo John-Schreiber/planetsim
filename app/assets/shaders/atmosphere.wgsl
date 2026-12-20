@@ -41,9 +41,9 @@ struct Atmosphere {
 const STEPS: i32 = 16;
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let cam = atmo.camera.xyz;
-    let cam_world = cam - atmo.origin.xyz;
-    let ray = normalize(in.world_position.xyz - cam_world);
+    let cam_pc = atmo.camera.xyz;
+    let cam_w = world_from_pc(cam_pc, atmo.origin.xyz);
+    let ray = normalize(in.world_position.xyz - cam_w);
     let shell = atmo.camera.w;
     // Only the far side of the sky's mesh, which lies beyond all terrain
     // (effects.rs): the depth test then hides the sky behind the ground, and
@@ -54,11 +54,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     let air = air_make(normalize(atmo.sun.xyz), atmo.sun.w, shell, atmo.color.rgb, atmo.params.x, atmo.params.y);
     // The ray's stretch of air: inside the shell and in front of the
     // camera; rays that reach the ground are the globe's.
-    let span = air_sphere(cam, ray, shell);
+    let span = air_sphere(cam_pc, ray, shell);
     if (span.x > span.y || span.y < 0.0) {
         discard;
     }
-    let ground = air_sphere(cam, ray, 1.0);
+    let ground = air_sphere(cam_pc, ray, 1.0);
     let t0 = max(span.x, 0.0);
     var t1 = span.y;
     let hits_ground = ground.x <= ground.y && ground.x > 0.0;
@@ -68,7 +68,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     if (t1 <= t0) {
         discard;
     }
-    let sc = air_scatter(air, cam, ray, t0, t1, STEPS);
+    let sc = air_scatter(air, cam_pc, ray, t0, t1, STEPS);
     let rgb = air_tint(sc, atmo.color.rgb, atmo.params.z, atmo.params.w, atmo.params.z);
     var a = 1.0 - dot(sc.transmit, vec3<f32>(0.2126, 0.7152, 0.0722));
     // A bright sky hides the stars behind it (the eye adapts to it): the
@@ -85,8 +85,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     // Fade out to space: the air is still dense enough at the shell's top to
     // end in a visible edge. By the lowest point the ray reaches, so it is
     // whole over the ground and gone at the top, from inside or outside.
-    let along = max(-dot(cam, ray), 0.0);
-    let low = length(cam + ray * along);
+    let along = max(-dot(cam_pc, ray), 0.0);
+    let low = length(cam_pc + ray * along);
     let fade = 1.0 - smoothstep(1.0, shell, low);
     let soft = fade * fade * (3.0 - 2.0 * fade);
     return vec4<f32>(rgb, clamp(a, 0.0, 1.0)) * soft;

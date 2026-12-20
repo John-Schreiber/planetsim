@@ -107,9 +107,9 @@ fn sky_radiance(sun_sin_el: f32, view_sin_el: f32, cos_az: f32) -> vec3<f32> {
 // overhead air at sea level (`ext_clear * zenith`), so clear noon colours
 // are unchanged while low suns turn gold/red and dust dims the direct beam
 // at every elevation (shifting energy into diffuse skylight).
-fn sun_light(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
-    let r = max(length(pos), 1.0);
-    let up = pos / max(length(pos), 1e-6);
+fn sun_light(pos_pc: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+    let r = max(length(pos_pc), 1.0);
+    let up = pos_pc / max(length(pos_pc), 1e-6);
     let dip = acos(clamp(1.0 / r, 0.0, 1.0));
     let el = asin(clamp(dot(up, sun), -1.0, 1.0));
     let col_air = max(g.air.x, 0.0);
@@ -619,7 +619,7 @@ fn gt_plane(w: vec3<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let p = in.world_position.xyz;
+    let p_w = in.world_position.xyz;
     let up = normalize(in.sphere_up);
     // Bench ablation (bench.rs `Ablate`; the constant is prepended by
     // effects.rs and false outside the bench, so this folds away): the
@@ -629,9 +629,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(in.color.rgb, 1.0);
     }
     let n0 = normalize(in.world_normal);
-    let cam_world = g.camera.xyz - g.origin.xyz;
-    let v = normalize(cam_world - p);
-    let footprint = length(fwidth(p));
+    let cam_w = world_from_pc(g.camera.xyz, g.origin.xyz);
+    let v = normalize(cam_w - p_w);
+    let footprint = length(fwidth(p_w));
     let map = g.relief.y;
     // Ground textures: metres per pixel on the ground, and the texture coordinates' derivatives, taken in
     // uniform flow. `tw`: how much of the textured path this pixel gets (1 below `GT_USE_BELOW_M`, 0 above
@@ -1040,11 +1040,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let wrap = clamp((su + 0.08) / 1.08, 0.0, 1.0);
     var sun_rgb = vec3<f32>(smoothstep(0.0, 0.15, wrap));
     if (real_sky) {
-        // At the shown height, so peaks keep the sun after the valleys. `p`
+        // At the shown height, so peaks keep the sun after the valleys. `p_w`
         // alone counts from the floating origin (the camera): its length
         // read ground more than a radius away as high above the air, and
         // white unreddened sunlight began there in a circle.
-        sun_rgb = sun_light(p + g.origin.xyz, s);
+        sun_rgb = sun_light(pc_from_world(p_w, g.origin.xyz), s);
     }
     var diffuse = ndl;
     if (land && terrain) {
@@ -1167,7 +1167,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // shell) leaves the ground to this, so haze isn't counted twice.
     if (g.air.w > 0.0 && map < 0.5 && !BENCH_NO_HAZE) {
         let cam = g.camera.xyz;
-        let to = p - cam_world;
+        let to = p_w - cam_w;
         let dist = length(to);
         let ray = to / max(dist, 1e-9);
         let span = air_sphere(cam, ray, g.air.w);

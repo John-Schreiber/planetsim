@@ -183,14 +183,14 @@ fn vertex(v: Vertex) -> VertexOutput {
     let ct = cos(theta);
     let dir = hs * axis * ct + q * st;
     let tangent = (-hs * axis * st + q * ct) * slope + dq * st;
-    let p = dir * r;
-    out.position = position_world_to_clip(p - aur.origin.xyz);
-    out.world = p;
+    let p_pc = dir * r;
+    out.position = position_world_to_clip(world_from_pc(p_pc, aur.origin.xyz));
+    out.world = p_pc;
     out.normal = select(normalize(cross(tangent, dir)), dir, ribbon);
     out.foot = dir;
     out.coord = vec3<f32>(psi, h_km, select(0.0, v.pos.y * 2.0 - 1.0, ribbon));
     out.kind = vec2<f32>(hs, select(f32(sheet), 2.0, ribbon));
-    let to = p - aur.camera.xyz;
+    let to = p_pc - aur.camera.xyz;
     let dist = length(to);
     out.transmit = aurora_transmit(aur.camera.xyz, to / max(dist, 1e-6), dist);
     return out;

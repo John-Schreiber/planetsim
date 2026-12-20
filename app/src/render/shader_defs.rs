@@ -6,6 +6,24 @@
 //! and Rust never drift apart.
 
 
+/// Frames of positions in the shaders, and the only two functions that move between them. Prepended to
+/// every shader that converts (`effects.rs`, `aurora.rs`); `effects.rs` tests that the floating origin
+/// is added or taken away nowhere else, and that no world-frame position's length is read as a radius.
+pub(crate) const FRAMES_WGSL: &str = "\
+// Frames. A position's name says what it is measured from:
+//   _w   floating-origin world: Bevy's world space, where the camera sits near zero (planet radii).
+//        Mesh positions, `in.world_position`, `tile.origin_rel` are in it. Its length is a
+//        distance to the camera, never a radius or a height.
+//   _pc  planet-centred (planet radii): length is a radius, length - 1 a height. The uniforms'
+//        `camera.xyz` and `origin.xyz` (where the floating origin sits) are in it.
+//   _up  unit direction from the planet's centre (`sphere_up`).
+// Heights: _m true metres; drawn heights carry the relief exaggeration (`g.relief.x`).
+// Why: a _w position read as _pc drew a blue circle around the camera (fixed 2026-12-20).
+// Move between _w and _pc only with these two functions; `origin_pc` is the uniform's `origin.xyz`.
+fn world_from_pc(p_pc: vec3<f32>, origin_pc: vec3<f32>) -> vec3<f32> { return p_pc - origin_pc; }
+fn pc_from_world(p_w: vec3<f32>, origin_pc: vec3<f32>) -> vec3<f32> { return p_w + origin_pc; }
+";
+
 /// Player effects the globe shader animates at once (`GlobeUniform::impacts`).
 pub const IMPACT_SLOTS: usize = 8;
 
