@@ -6,6 +6,7 @@
 //! lives on leaves. The basement below the stored layers is implicit
 //! (`thickness_m - sum(layers)`).
 
+use crate::bedding::BeddingMut;
 use serde::{Deserialize, Serialize};
 use sim_detail::geology::{Composition, core_materials};
 use sim_detail::tables::MaterialId;
@@ -237,15 +238,22 @@ pub fn trim_column_base(cols: &mut impl ColumnAccess<RockLayer>, k: usize, crust
 /// `pluton_depth[k]` by the full stripped thickness. Returns the thickness
 /// actually removed from stored layers (m); any remainder came from the
 /// implicit basement.
-pub fn strip_particle_column(cols: &mut impl ColumnAccess<RockLayer>, pluton_depth: &mut [f64], k: usize, depth_m: f64) -> f64 {
-    strip_particle_column_at(cols, pluton_depth, k, k, depth_m)
+pub fn strip_particle_column(
+    cols: &mut impl ColumnAccess<RockLayer>,
+    pluton_depth: &mut [f64],
+    beds: &mut BeddingMut,
+    k: usize,
+    depth_m: f64,
+) -> f64 {
+    strip_particle_column_at(cols, pluton_depth, beds, k, k, depth_m)
 }
 
-/// [`strip_particle_column`] with the particle's `pluton_depth` at index `pd`
-/// of the slice (a run of the particles' values, for a run of their columns).
+/// [`strip_particle_column`] with the particle's `pluton_depth` and beds at
+/// index `pd` of the slice (a run of the particles' values, for a run of their columns).
 pub fn strip_particle_column_at(
     cols: &mut impl ColumnAccess<RockLayer>,
     pluton_depth: &mut [f64],
+    beds: &mut BeddingMut,
     pd: usize,
     k: usize,
     depth_m: f64,
@@ -254,6 +262,7 @@ pub fn strip_particle_column_at(
         return 0.0;
     }
     let removed = cols.erode_column(k, depth_m as f32, |_| {}) as f64;
+    beds.with(pd, |b| b.strip(depth_m));
     if let Some(p) = pluton_depth.get_mut(pd) {
         *p = (*p - depth_m).max(0.0);
     }
@@ -628,7 +637,7 @@ impl World {
         let parts = &self.plates.particles;
         let continental = parts.crust(k) == sim_space::particles::CrustType::Continental;
         let crust_age = self.plates.particle_age_myr()[k];
-        let dip = self.plates.particle_bedding_dip_rad()[k];
+        let dip = self.plates.particle_bedding(k).dip_at(depth_m, &sim_detail::tables::strata().bedding);
         let strike = self.plates.particle_bedding_strike_rad()[k];
         let joint = self.plates.particle_joint_strike_rad()[k];
         let pluton_share = self.plates.particle_pluton_share()[k];
@@ -826,6 +835,7 @@ impl World {
         drop(sp);
         let sp = crate::prof::span("tcols/apply");
         let formation_m = sim_detail::tables::strata().sediment.formation_m as f32;
+        let bedding = &sim_detail::tables::strata().bedding;
         let n_part = self.plates.particles.columns().len();
         start.clear();
         start.resize(n_part + 1, 0);
@@ -848,26 +858,28 @@ impl World {
         {
             const CHUNK: usize = 2048;
             let h = self.plates.particle_handles_public();
-            let (cols, [dip, share, depth]) =
-                self.plates.particles.columns_and_attrs_mut([h.bedding_dip.index(), h.pluton_share.index(), h.pluton_depth.index()]);
+            let [d, m, c] = h.bedding();
+            let (cols, [share, depth, d, m, c]) =
+                self.plates.particles.columns_and_attrs_mut([h.pluton_share.index(), h.pluton_depth.index(), d, m, c]);
+            let beds = BeddingMut::new([d, m, c]);
             let items: Vec<_> = cols
                 .chunks_mut(CHUNK)
-                .zip(dip.chunks_mut(CHUNK).zip(share.chunks_mut(CHUNK)).zip(depth.chunks_mut(CHUNK)))
+                .zip(beds.chunks(CHUNK).zip(share.chunks_mut(CHUNK)).zip(depth.chunks_mut(CHUNK)))
                 .enumerate()
-                .map(|(c, (view, ((dip, share), depth)))| (c * CHUNK, view, dip, share, depth))
+                .map(|(c, (view, ((beds, share), depth)))| (c * CHUNK, view, beds, share, depth))
                 .collect();
             let (sorted, start) = (&*sorted, &*start);
-            items.into_par_iter().for_each(|(first, mut view, dip, share, depth)| {
+            items.into_par_iter().for_each(|(first, mut view, mut beds, share, depth)| {
                 for k in first..(first + CHUNK).min(n_part) {
                     for q in &sorted[start[k] as usize..start[k + 1] as usize] {
                         if q.volc > 0.0 {
                             deposit_layer(&mut view, k, RockLayer { material: q.material, thickness: q.volc, age: age_myr }, formation_m);
+                            beds.with(k - first, |b| b.deposit(q.volc as f64, bedding));
                         }
                         if q.orogen > 0.0 {
                             let thick_orog = q.orogen;
                             let j = k - first;
-                            // Tilt bedding steeper during orogeny (up to ~60°).
-                            dip[j] = (dip[j] + (thick_orog / 4000.0) * 0.35).min(1.05);
+                            beds.with(j, |b| b.tilt(thick_orog, bedding));
                             // Grow granite pluton share at depth; intrude roof at ~1200 m
                             // if not already intruded shallower.
                             let had_pluton = share[j] > 0.01;
@@ -896,12 +908,17 @@ impl World {
         use rayon::prelude::*;
         const CHUNK: usize = 2048;
         let h = self.plates.particle_handles_public();
-        let (cols, crust) = self.plates.particles.columns_and_attr_mut(h.thickness);
+        let [d, m, c] = h.bedding();
+        let (cols, [crust, d, m, c]) = self.plates.particles.columns_and_attrs_mut([h.thickness.index(), d, m, c]);
+        let beds = BeddingMut::new([d, m, c]);
         let mut lost = vec![0.0f64; crust.len()];
-        let items: Vec<_> = cols.chunks_mut(CHUNK).zip(crust.chunks(CHUNK)).zip(lost.chunks_mut(CHUNK)).enumerate().collect();
-        items.into_par_iter().for_each(|(c, ((mut view, crust), lost))| {
+        let items: Vec<_> = cols.chunks_mut(CHUNK).zip(crust.chunks(CHUNK)).zip(lost.chunks_mut(CHUNK)).zip(beds.chunks(CHUNK)).enumerate().collect();
+        items.into_par_iter().for_each(|(c, (((mut view, crust), lost), mut beds))| {
             for (j, (&t, l)) in crust.iter().zip(lost).enumerate() {
                 *l = trim_column_base(&mut view, c * CHUNK + j, t);
+                if *l > 0.0 {
+                    beds.with(j, |b| b.limit(t));
+                }
             }
         });
         let parts = &self.plates.particles;
@@ -919,6 +936,7 @@ impl World {
         let depth = p.depth_coefficient_km * crater_km.powf_d(p.depth_exponent) * 1000.0;
         let rim_angle = crater_km * 500.0 / radius_m;
         let ejecta = 0.375 * depth;
+        let bedding = &sim_detail::tables::strata().bedding;
         let age_myr = (self.time_yr / 1e6) as f32;
         let m = core_materials();
 
@@ -989,13 +1007,16 @@ impl World {
                     continue;
                 }
                 let f = share_sr / pa;
-                let (cols, pluton_depth) = self.plates.particles.columns_and_attr_mut(h.pluton_depth);
-                let rem = strip_particle_column(cols, pluton_depth, k, exc_m * f);
+                let [d, m2, c] = h.bedding();
+                let (cols, [pluton_depth, d, m2, c]) = self.plates.particles.columns_and_attrs_mut([h.pluton_depth.index(), d, m2, c]);
+                let mut beds = BeddingMut::new([d, m2, c]);
+                let rem = strip_particle_column(cols, pluton_depth, &mut beds, k, exc_m * f);
                 col_excavated_m3 += rem * pa * r2;
                 if melt_m > 0.0 {
                     let t = (melt_m * f) as f32;
                     if t > 1e-6 {
                         push_rock_layer(cols, k, RockLayer { material: m.impact_melt.0, thickness: t, age: age_myr });
+                        beds.with(k, |b| b.deposit(t as f64, bedding));
                         col_added_m3 += t as f64 * pa * r2;
                     }
                 }
@@ -1003,6 +1024,7 @@ impl World {
                     let t = (brec_m * f) as f32;
                     if t > 1e-6 {
                         push_rock_layer(cols, k, RockLayer { material: m.breccia.0, thickness: t, age: age_myr });
+                        beds.with(k, |b| b.deposit(t as f64, bedding));
                         col_added_m3 += t as f64 * pa * r2;
                     }
                 }

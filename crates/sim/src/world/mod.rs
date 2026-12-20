@@ -1735,34 +1735,38 @@ impl World {
         let formation_m = sim_detail::tables::strata().sediment.formation_m as f32;
         {
             const CHUNK: usize = 2048;
-            let (cols, pdepth) = self.plates.particles.columns_and_attr_mut(h.pluton_depth);
+            let bedding = &sim_detail::tables::strata().bedding;
+            let [d, m, c] = h.bedding();
+            let (cols, [pdepth, d, m, c]) = self.plates.particles.columns_and_attrs_mut([h.pluton_depth.index(), d, m, c]);
+            let beds = crate::bedding::BeddingMut::new([d, m, c]);
             // One work item per run of CHUNK particles: its columns, its
-            // pluton depths and its slice of `done` (grouped order).
+            // pluton depths, its beds and its slice of `done` (grouped order).
             let mut rest: &mut [RegolithDone] = &mut done[..];
             let mut items = Vec::new();
             let mut taken = 0usize;
-            for (c, (view, pd)) in cols.chunks_mut(CHUNK).zip(pdepth.chunks_mut(CHUNK)).enumerate() {
+            for (c, ((view, pd), beds)) in cols.chunks_mut(CHUNK).zip(pdepth.chunks_mut(CHUNK)).zip(beds.chunks(CHUNK)).enumerate() {
                 let end = ((c + 1) * CHUNK).min(n_part);
                 let upto = start[end] as usize;
                 let (mine, tail) = std::mem::take(&mut rest).split_at_mut(upto - taken);
                 rest = tail;
-                items.push((c * CHUNK, view, pd, mine, taken));
+                items.push((c * CHUNK, view, pd, beds, mine, taken));
                 taken = upto;
             }
             let (reqs, order, start) = (&*reqs, &*order, &*start);
-            items.into_par_iter().for_each(|(first, mut view, pd, out, out0)| {
+            items.into_par_iter().for_each(|(first, mut view, pd, mut beds, out, out0)| {
                 for k in first..(first + CHUNK).min(n_part) {
                     for p in start[k] as usize..start[k + 1] as usize {
                         let q = &reqs[order[p] as usize];
                         let d = &mut out[p - out0];
                         if q.weath > 0.0 {
-                            d.weath_col = crate::columns::strip_particle_column_at(&mut view, pd, k - first, k, q.weath);
+                            d.weath_col = crate::columns::strip_particle_column_at(&mut view, pd, &mut beds, k - first, k, q.weath);
                         }
                         if q.erode > 0.0 {
-                            d.erode_col = crate::columns::strip_particle_column_at(&mut view, pd, k - first, k, q.erode);
+                            d.erode_col = crate::columns::strip_particle_column_at(&mut view, pd, &mut beds, k - first, k, q.erode);
                         }
                         if q.lith > 1e-6 {
                             crate::columns::deposit_layer(&mut view, k, RockLayer { material: q.lith_mat, thickness: q.lith, age: age_myr }, formation_m);
+                            beds.with(k - first, |b| b.deposit(q.lith as f64, bedding));
                             d.lith_pushed = true;
                         }
                     }

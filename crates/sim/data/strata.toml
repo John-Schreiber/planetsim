@@ -12,6 +12,17 @@
 #   max_cover_frac  cap on initial cover thickness as a share of particle
 #                   thickness_m (0–1), keeping the implicit basement dominant.
 #
+# [bedding]         how beds tilt. A column has one unconformity: flat cover
+#                   on older rock, each with its own dip.
+#   tilt_deg_per_km collision uplift tilts all the beds by this much per km.
+#   max_dip_deg     no bed gets steeper than this by collision (degrees).
+#   unconformity_deg  cover steeper than this is old rock to the next deposit,
+#                   which starts a new flat cover on it. Less tilted, the
+#                   cover goes on and its dip is the mean of its beds.
+#   blend_m         the older rock's dip is that of about this much rock under
+#                   the unconformity (m).
+#   show_m          cover thinner than this shows the older rock's dip (m).
+#
 # [sediment]        how loose sediment turns to rock, and when a layer starts.
 #   formation_m     a deposit joins a layer of its own rock lying under less
 #                   than this much other rock (m), so a new rock ends the old
@@ -48,6 +59,13 @@ format = 1
 [regions]
 scale_km = 900.0
 max_cover_frac = 0.25
+
+[bedding]
+tilt_deg_per_km = 5.0    # 12 km of uplift stands the beds at the limit; TUNE
+max_dip_deg = 60.0
+unconformity_deg = 5.0   # about the least angle mapped as an unconformity; TUNE
+blend_m = 300.0          # what a hillside shows; TUNE
+show_m = 10.0            # the thinnest bed that reads from afar; TUNE
 
 [sediment]
 formation_m = 100.0  # a mapped formation is tens to hundreds of metres; TUNE

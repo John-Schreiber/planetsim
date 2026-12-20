@@ -2,6 +2,7 @@
 //! sub-grid depth exposure in canyons, exposed plutons in eroded orogens,
 //! and erodibility/albedo sensitivity (`docs/port-plan-0d0e.md` §4.1 & §5 E2).
 
+use sim::bedding::BeddingMut;
 use sim::columns::{metamorphose_deep_layers, pluton_field, strip_particle_column};
 use sim::{Params, World};
 use sim_detail::geology::{Composition, core_materials};
@@ -188,8 +189,10 @@ fn old_mountain_range_exposes_pluton_and_metamorphic_rock() {
 
     // Strip 1000 m of bedrock from the old range (exposing deep metamorphic rock + pluton roof).
     let mut pd = w.plates.particle_pluton_depth_m().to_vec();
+    let mut beds = [(); 3].map(|_| vec![0.0; pd.len()]);
     for &leaf in &cont_leaves {
-        strip_particle_column(w.plates.particles.columns_mut(), &mut pd, leaf, 1000.0);
+        let mut beds = BeddingMut::new(beds.each_mut().map(|b| &mut b[..]));
+        strip_particle_column(w.plates.particles.columns_mut(), &mut pd, &mut beds, leaf, 1000.0);
         w.plates.set_particle_pluton(leaf, 0.55, pd[leaf]);
         // Confirm pluton roof reached the surface.
         assert_eq!(w.plates.particle_pluton_depth_m()[leaf], 0.0);

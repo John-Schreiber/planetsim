@@ -25,7 +25,7 @@ pub use materials::{MaterialClass, MaterialId, MaterialRow, MaterialTint, Materi
 pub use microclimate::{MU_CLIMATOLOGY_OUTPUTS, MU_OUTPUTS, MicroclimateTable};
 pub use pace::{EaseRow, EraRow, PaceTable};
 pub use roles::{BudgetRow, FigurePart, FigureRow, RoleRow, RolesTable};
-pub use strata::{GeneratedColumn, NamedColumnRow, NamedLayerRow, ParticleStrataInput, RegionsConfig, StrataCrust, StrataSetting, StrataTable, StratumRuleRow};
+pub use strata::{BeddingConfig, GeneratedColumn, NamedColumnRow, NamedLayerRow, ParticleStrataInput, RegionsConfig, StrataCrust, StrataSetting, StrataTable, StratumRuleRow};
 
 /// Process-wide loaded [`MaterialsTable`], used by [`MaterialId::props`].
 pub fn materials() -> &'static MaterialsTable {

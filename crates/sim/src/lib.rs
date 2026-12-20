@@ -11,6 +11,7 @@ pub mod bodies;
 pub mod changes;
 pub mod climate;
 pub mod coast;
+pub mod bedding;
 pub mod columns;
 pub mod crust;
 pub mod cryosphere;
