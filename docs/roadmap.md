@@ -147,8 +147,20 @@ disagree on order, this list wins.
         horst and graben (tilted blocks, basin fill), rivers (following soft
         beds, cutting gaps through hard ones), other erosion landforms, and
         maybe back-arc basins.
-     b. Finer beds inside thick layers: at the start a layer is about 160 m
-        against 25 to 47 m of relief, so a hill shows one colour.
+     b. **Beds from how each layer was laid down** (owner, 2026-12-20: do
+        it if not too expensive). A layer is about 160 m against 25 to 47 m
+        of relief, so a hill shows one colour. The causes are physical, not
+        a seed: cycles shorter than a step (orbital rhythms of 20, 41 and
+        100 kyr, floods, seasons), colour inside one rock (iron oxidised or
+        not, old soils in pauses, ash falls), and breaks where deposition
+        paused. Don't store thin beds: each layer keeps four small numbers
+        set while it is laid down: how much climate and sea level swung,
+        how oxidising the setting was (oxygen and dryness), ash from
+        volcanoes near by, and how often deposition paused. They fit the
+        layer's two spare bytes (4 bits each), so memory doesn't grow. The
+        ground detail draws thin beds from them when seen close, with the
+        bands' shader work. Measure in `ex rock_bands` how many hills would
+        then show two or more colours.
      Then the shader work.
      Order (owner, 2026-12-19): the bands (1) come next after the rock
      colours, before the lake shores; gullies and wash later.
