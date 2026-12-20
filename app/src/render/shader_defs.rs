@@ -162,24 +162,37 @@ fn snow_wgsl() -> String {
     )
 }
 
-/// The land sheen of `relief.toml`, as consts.
+/// The land and sea ice sheen and the plants' muting of `relief.toml`, as consts. Plants are muted toward the
+/// palette's `straw` (dead grass and litter), scaled to luminance 1.
 fn sheen_wgsl() -> String {
     let r = crate::input::camera::relief_config();
+    let litter = palette_linear(sim::palette::get().plants.straw);
+    let y = bevy::color::Luminance::luminance(&litter);
     format!(
-        "const SHEEN_PLANT: f32 = {};\nconst SHEEN_DRY: f32 = {};\nconst SHEEN_WET: f32 = {};\nconst SHEEN_WET_FROM: f32 = {};\nconst SHEEN_SNOW: f32 = {};",
+        "const SHEEN_PLANT: f32 = {};\nconst SHEEN_DRY: f32 = {};\nconst SHEEN_WET: f32 = {};\nconst SHEEN_WET_FROM: f32 = {};\nconst SHEEN_SNOW: f32 = {};\nconst SHEEN_SEA_ICE: f32 = {};\nconst PLANT_MUTE: f32 = {};\nconst PLANT_MUTE_WET: f32 = {};\nconst PLANT_LITTER: vec3<f32> = vec3<f32>({}, {}, {});",
         wgsl_f32(r.sheen_plant),
         wgsl_f32(r.sheen_dry),
         wgsl_f32(r.sheen_wet),
         wgsl_f32(r.sheen_wet_from),
         wgsl_f32(r.sheen_snow),
+        wgsl_f32(r.sheen_sea_ice),
+        wgsl_f32(r.plant_mute),
+        wgsl_f32(r.plant_mute_wet),
+        wgsl_f32(litter.red / y),
+        wgsl_f32(litter.green / y),
+        wgsl_f32(litter.blue / y),
     )
+}
+
+/// A palette colour (sRGB, 0-255) as linear light.
+fn palette_linear(c: [f64; 3]) -> bevy::prelude::LinearRgba {
+    bevy::prelude::Color::srgb(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0).to_linear()
 }
 
 /// The sea ice's colour (the palette's `sea_ice`, linear) and the temperature
 /// under which the sea freezes (`climate.ice_temp_c`, as the map draws it).
 fn sea_ice_wgsl() -> String {
-    let c = sim::palette::get().colour.sea_ice;
-    let lin = bevy::prelude::Color::srgb(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0).to_linear();
+    let lin = palette_linear(sim::palette::get().colour.sea_ice);
     format!(
         "const SEA_ICE_RGB: vec3<f32> = vec3<f32>({}, {}, {});\nconst SEA_ICE_TEMP_C: f32 = {};",
         wgsl_f32(lin.red),

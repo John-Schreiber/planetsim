@@ -46,8 +46,17 @@
 #                  wetness of sheen_wet_from and 1 (wetness 0-1, from rain and
 #                  lakes); tidal silt counts as wet. sheen_snow: snow and shore
 #                  ice. Hollows show less (the same occlusion as the skylight).
-#                  Water and the snow and mica glints don't use these.
+#                  sheen_sea_ice: the frozen sea, in place of the water's sun
+#                  glint and sky reflection, by how much of it is ice.
+#                  Open water and the snow and mica glints don't use these.
 #                  Owner, 2026-12-20: a matte, realistic, muted look.
+#
+#   plant_mute     how far plant cover is muted at the same lightness: 0 is the
+#                  simulation's full colour, 1 the palette's straw (dead leaves
+#                  and litter among the live ones). It works on any pigment.
+#                  plant_mute_wet: the share of it on wet or wooded ground, so
+#                  dry grass stays apart from green. The globe only: the map image and the field
+#                  guide keep the palette's plant colours.
 #
 # Owner, 2026-12-13: a scale that changes with height made everything feel
 # wiggly and fake, so it is one number.
@@ -75,4 +84,7 @@ sheen_plant = 0.0
 sheen_dry = 0.05
 sheen_wet = 0.5
 sheen_wet_from = 0.5
-sheen_snow = 1.0
+sheen_snow = 0.1
+sheen_sea_ice = 0.15
+plant_mute = 0.65
+plant_mute_wet = 0.75

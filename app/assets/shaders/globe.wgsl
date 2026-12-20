@@ -54,6 +54,13 @@ const SUN_SOFT_MAX: f32 = 0.08;
 const SUN_REFRACT: f32 = 0.01;
 // Trim on the sky's light on the ground (1 = as the table has it).
 const SKY_FILL: f32 = 1.0;
+// Perceptual roughness of snow and sea ice.
+const ROUGH_SNOW: f32 = 0.55;
+
+// A linear colour moved toward `to` (a colour of luminance 1) at its own luminance.
+fn muted(c: vec3<f32>, to: vec3<f32>, amount: f32) -> vec3<f32> {
+    return mix(c, to * dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), amount);
+}
 
 // Steep faces read the colour patterns a second time (triplanar-like) between
 // these sines of the ground's slope (about 38° … 46°); a narrow blend keeps
@@ -660,6 +667,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var rough_l = 0.85;
     // Share of the sun's specular the land shows (`sheen_*`, relief.toml).
     var sheen = 0.0;
+    // Share of the sea that is frozen.
+    var sea_ice = 0.0;
     var extra_a2 = 0.0;
     var cavity = 1.0;
     var surge = 0.0;
@@ -809,6 +818,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let plant = mix(herbs, vec3<f32>(0.52, 0.74, 0.55), forest);
             base *= mix(vec3<f32>(1.0), plant, thick * g.params.z);
             base *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 1.0, 0.75), max(cover - thick, 0.0) * g.params.z);
+            // Muted at the same lightness, whatever the pigment (`plant_mute`, relief.toml): toward the dead
+            // leaves and litter that show among the live ones, less on wet or wooded ground.
+            base = muted(base, PLANT_LITTER, PLANT_MUTE * mix(1.0, PLANT_MUTE_WET, max(wet, forest)) * thick);
             let canopy = in.life.y * in.life.x;
             // Groves and the gaps between them, and finer, single crowns
             // (two scales of the baked crown tile, the fine one turned so
@@ -845,7 +857,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let fs = ga.x + ga.y + ga.z + ga.w + gb.x + gb.y;
             let mr = select(0.85, (0.9 * ga.x + 0.75 * ga.y + 0.85 * ga.z + 0.65 * ga.w + 0.7 * gb.x + 0.7 * gb.y) / max(fs, 1e-3), fs > 0.1);
             rough_l = mix(mr - 0.15 * gc.z + 0.1 * gc.w, 0.9, clamp(in.life.x, 0.0, 1.0));
-            rough_l = max(mix(rough_l, 0.55, snow), 0.5);
+            rough_l = max(mix(rough_l, ROUGH_SNOW, snow), 0.5);
             // Plants and dry soil are matte; wet ground, tidal silt, shore ice and snow keep a gloss.
             // Both ground paths (baked textures or not) get their sheen here. Hollows show less.
             sheen = mix(SHEEN_DRY, SHEEN_WET, max(smoothstep(SHEEN_WET_FROM, 1.0, gc.z), near * min(mud, 1.0)));
@@ -897,8 +909,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // colour: offshore that colour blends from warm land to blue sea
             // and passes through neutral grey. Two degrees of soft edge.
             let sea_c = in.climate.w * 80.0 - 40.0;
-            let ice = 1.0 - smoothstep(SEA_ICE_TEMP_C - 1.0, SEA_ICE_TEMP_C + 1.0, sea_c);
-            base = mix(sea, SEA_ICE_RGB, ice);
+            sea_ice = 1.0 - smoothstep(SEA_ICE_TEMP_C - 1.0, SEA_ICE_TEMP_C + 1.0, sea_c);
+            base = mix(sea, SEA_ICE_RGB, sea_ice);
         }
         // Waves: trains of crests lying across the simulation's wind,
         // each octave shown only where its wavelength spans several
@@ -910,14 +922,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let waves = wind_waves(up, dir, speed, footprint, globals.time);
         let rough = 1.0 - waves.resolved;
         n = normalize(n0 - waves.slope);
-        let fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        // Ice has no mirror: its sky reflection goes with the water.
+        let fres = (1.0 - sea_ice) * (0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0));
         // Calm water: a tight bright glint; from afar: a broad, dimmer
         // patch, like sunglint in photos from orbit. GGX (brdf.wgsl) with
         // F0 0.02; waves too small for the pixel widen the lobe.
         let choppy = rough * clamp(speed / 10.0, 0.15, 1.0);
         let rough_w = mix(0.18, 0.5, choppy);
         let sea_state = clamp(0.25 + speed / 12.0, 0.25, 2.0);
-        spec = 0.25 * brdf_specular(n, v, s, rough_w, 0.02, 0.02 * rough * sea_state) + fres * 0.12 * max(dot(up, s), 0.0);
+        spec = (1.0 - sea_ice) * 0.25 * brdf_specular(n, v, s, rough_w, 0.02, 0.02 * rough * sea_state) + fres * 0.12 * max(dot(up, s), 0.0);
+        // Sea ice: its own low sheen, on the level surface, not the waves.
+        if (sea_ice > 0.0) {
+            spec += sea_ice * SHEEN_SEA_ICE * brdf_specular(n0, v, s, ROUGH_SNOW, 0.04, 0.0);
+        }
         // Whitecaps in strong wind: up close, foam breaking on the crests
         // and trailing downwind in streaks (static noise smeared along
         // the wind, three taps; the crests carry the motion); from afar,
