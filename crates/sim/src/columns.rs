@@ -173,6 +173,41 @@ pub fn push_rock_layer(cols: &mut impl ColumnAccess<RockLayer>, k: usize, layer:
     cols.push_layer(k, layer);
 }
 
+/// Deposit sediment or lava on particle `k`. It joins a layer of its own rock
+/// that lies under less than `formation_m` of other rock, so a short change of
+/// setting, or two sources taking turns, leaves one bed of each rock and not a
+/// stack of films. A new rock ends the old formation once it is `formation_m`
+/// thick. The measure is metres of rock, so the step length doesn't matter.
+pub fn deposit_layer(cols: &mut impl ColumnAccess<RockLayer>, k: usize, layer: RockLayer, formation_m: f32) {
+    if layer.thickness <= 1e-6 || !layer.thickness.is_finite() {
+        return;
+    }
+    let col = cols.column(k);
+    let mut over = 0.0f32;
+    let mut like = None;
+    for (j, l) in col.iter().enumerate().rev() {
+        if over >= formation_m {
+            break;
+        }
+        if l.material == layer.material {
+            like = Some(j);
+            break;
+        }
+        over += l.thickness;
+    }
+    match like {
+        Some(j) if j + 1 < col.len() => {
+            let mut out = col.to_vec();
+            let l = &mut out[j];
+            let t = l.thickness + layer.thickness;
+            l.age = (l.age * l.thickness + layer.age * layer.thickness) / t;
+            l.thickness = t;
+            cols.set_layers(k, &out);
+        }
+        _ => push_rock_layer(cols, k, layer),
+    }
+}
+
 /// Strip `depth_m` of bedrock from the top of particle `k`'s column, lowering
 /// `pluton_depth[k]` by the full stripped thickness. Returns the thickness
 /// actually removed from stored layers (m); any remainder came from the
@@ -273,11 +308,12 @@ pub fn lithify_material(
     if is_till {
         return m.tillite;
     }
-    if mix[3] > 0.25 || (basin && rain_m_yr < 0.35 && elev_m > sea_m) {
+    let s = &sim_detail::tables::strata().sediment;
+    if mix[3] > s.evaporite_salt || (basin && rain_m_yr < s.evaporite_rain_m_yr && elev_m > sea_m) {
         return m.evaporite;
     }
     if elev_m <= sea_m {
-        if elev_m > sea_m - 250.0 && temp_c > 16.0 {
+        if elev_m > sea_m - s.shelf_depth_m && temp_c > s.limestone_temp_c {
             return m.massive_limestone;
         }
         return m.mudstone;
@@ -764,6 +800,7 @@ impl World {
         }
         drop(sp);
         let sp = crate::prof::span("tcols/apply");
+        let formation_m = sim_detail::tables::strata().sediment.formation_m as f32;
         let n_part = self.plates.particles.columns().len();
         start.clear();
         start.resize(n_part + 1, 0);
@@ -799,7 +836,7 @@ impl World {
                 for k in first..(first + CHUNK).min(n_part) {
                     for q in &sorted[start[k] as usize..start[k + 1] as usize] {
                         if q.volc > 0.0 {
-                            push_rock_layer(&mut view, k, RockLayer { material: q.material, thickness: q.volc, age: age_myr });
+                            deposit_layer(&mut view, k, RockLayer { material: q.material, thickness: q.volc, age: age_myr }, formation_m);
                         }
                         if q.orogen > 0.0 {
                             let thick_orog = q.orogen;
@@ -940,7 +977,53 @@ impl World {
 
 #[cfg(test)]
 mod tests {
+    use super::{Columns, RockLayer, deposit_layer};
     use crate::world::{Params, World};
+
+    /// Deposit `(material, m per Myr, Myr)` runs in steps of `dt` Myr.
+    fn lay(runs: &[(u16, f32, f32)], dt: f32) -> Vec<RockLayer> {
+        let mut c = Columns::new(1, 24, 4).with_keep_top_m(100.0);
+        let mut t = 0.0;
+        for &(material, rate, myr) in runs {
+            for _ in 0..(myr / dt).round() as usize {
+                t += dt;
+                deposit_layer(&mut c, 0, RockLayer { material, thickness: rate * dt, age: t }, 100.0);
+            }
+        }
+        let sum: f32 = runs.iter().map(|r| r.1 * r.2).sum();
+        assert!((c.depth(0) - sum).abs() < 1e-3 * sum, "volume kept");
+        c.get(0).to_vec()
+    }
+
+    /// The rocks in order, neighbours of one rock read as one layer.
+    fn rocks(c: &[RockLayer]) -> Vec<(u16, f32)> {
+        let mut out: Vec<(u16, f32)> = Vec::new();
+        for l in c {
+            match out.last_mut() {
+                Some(o) if o.0 == l.material => o.1 += l.thickness,
+                _ => out.push((l.material, l.thickness)),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_flicker_of_setting_leaves_no_stack_of_films() {
+        let flicker: Vec<_> = (0..20).flat_map(|_| [(1, 10.0, 2.0), (2, 10.0, 0.5)]).collect();
+        let r = rocks(&lay(&flicker, 0.5));
+        assert_eq!(r.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn a_lasting_change_starts_a_layer_at_any_step_length() {
+        let runs = [(1, 20.0, 20.0), (2, 20.0, 20.0), (1, 20.0, 20.0)];
+        let (a, b) = (rocks(&lay(&runs, 0.5)), rocks(&lay(&runs, 0.25)));
+        assert_eq!(a.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 1]);
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert!(x.0 == y.0 && (x.1 - y.1).abs() < 0.01 * x.1, "{a:?} {b:?}");
+        }
+    }
 
     /// The all-leaves batch answers what the per-leaf call does, on a tree
     /// with leaves finer than the crust grid's nodes.

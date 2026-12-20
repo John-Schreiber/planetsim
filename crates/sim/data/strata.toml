@@ -12,6 +12,15 @@
 #   max_cover_frac  cap on initial cover thickness as a share of particle
 #                   thickness_m (0–1), keeping the implicit basement dominant.
 #
+# [sediment]        how loose sediment turns to rock, and when a layer starts.
+#   formation_m     a deposit joins a layer of its own rock lying under less
+#                   than this much other rock (m), so a new rock ends the old
+#                   formation only once it is this thick. 0 = always a new layer.
+#   shelf_depth_m   limestone forms down to this depth below the sea (m) ...
+#   limestone_temp_c  ... where the mean temperature is above this (°C).
+#   evaporite_rain_m_yr  closed basins drier than this leave evaporite (m/yr).
+#   evaporite_salt  so does sediment with more than this share of salt (0–1).
+#
 # [[column]]        fixed named column (e.g. `core:canyon` for the canyon plateau).
 #   id              bare id (resolved to the layer's namespace).
 #   layers          top-down list of `{ material, thickness_m }`.
@@ -39,6 +48,13 @@ format = 1
 [regions]
 scale_km = 900.0
 max_cover_frac = 0.25
+
+[sediment]
+formation_m = 100.0  # a mapped formation is tens to hundreds of metres; TUNE
+shelf_depth_m = 250.0
+limestone_temp_c = 16.0
+evaporite_rain_m_yr = 0.35
+evaporite_salt = 0.25
 
 # --- Named columns ----------------------------------------------------------
 
