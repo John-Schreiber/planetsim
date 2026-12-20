@@ -257,8 +257,12 @@ disagree on order, this list wins.
    median (mean of 3 runs; the median run is 115.7). Small-drift options
    (life or ice cadence 2, `ice_iterations` 4) measured and not taken; open
    decisions in the worklog.
-6. First the cleanup pass, step 11 (moved up, owner, 2026-12-20). Then
-   **G2** (glacial erosion and record), then **W** (wetlands).
+6. **Order (owner, 2026-12-20):** procedural plants (step 10), then the
+   cleanup pass (step 11), then rock hardness (10a.1), then glacial and
+   river erosion (**G2**, with hardness), then procedural rock faces and
+   erratics (10a.2 and the boulders of step 8). Then **W** (wetlands).
+   Step 10 so comes before L1-4, whose boulder placement it was to reuse:
+   it brings forward only the placement it needs.
    - **With W: barrier beaches and spits** (owner, 2026-12-19; New England
      is the target: Cape Cod, Plum Island). The sim already scores each
      shore for barrier islands from sand, waves, gentle slope, a wide shelf
@@ -306,15 +310,16 @@ disagree on order, this list wins.
     boulder placement and pulls forward the parts of L1-6 it needs
     ([life roles](life-roles-spec.md)); animals stay with L1-6.
 
-10a. **Erosion by rock hardness** (owner, 2026-12-20: after the procedural
-    plants and boulders of step 10 and G2's glacial erosion). Erosion
+10a. **Erosion by rock hardness** (owner, 2026-12-20; order in step 6:
+    part 1 after the cleanup and before G2, part 2 after G2). Erosion
     ignores the rock today: granite and mudstone wear at one rate, and
     nothing in the sim reads the beds' tilt; only plants and burrowers
     change erodibility (`update_erodibility`, `erosion.rs`). Two parts:
     1. **In the sim:** each rock type gets a hardness, and river erosion
-       uses the exposed rock's. Cheap, but it changes worlds (hard
-       regions stand higher).
-    2. **In the close-up drawing:** hard and soft beds wear apart below a
+       uses the exposed rock's; G2's ice uses the same value (plucking of
+       hard jointed rock, scour of soft rock into basins). Cheap, but it
+       changes worlds (hard regions stand higher).
+    2. **In the close-up drawing (rock faces):** hard and soft beds wear apart below a
        cell, from the layers, tilt and hardness: mesas, cliffs and benches
        in flat beds, hogbacks and cuestas in tilted ones, ridge and valley
        in folds (with a3 above). The fine water flow went with the focus
