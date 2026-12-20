@@ -72,6 +72,20 @@ Speed, release, queue held, `bench_world 7 1 100` (whole run, world creation
 included), alternating: 161.4, 157.2, 169.6 s before; 166.1, 164.5, 175.3 s
 after: about 4 % slower. Not profiled by part.
 
+### Land biomass, checked again by the coordinator
+
+Level 6, seeds 1-6, to 500 Myr (`baseline check`, fast profile, values per
+seed printed by a temporary edit).
+
+| Land biomass, seeds 1-6 | before | after |
+|---|---|---|
+| 300 Myr | 0.29 0.40 0.62 0.33 0.22 0.59 (mean 0.41) | 0.21 0.19 0.44 0.37 0.30 0.54 (0.34) |
+| 500 Myr | 0.29 0.65 0.81 0.58 0.24 0.69 (mean 0.54) | 0.20 0.56 0.61 0.60 0.28 0.70 (0.49) |
+
+Seeds 1-3 end lower, 4-6 slightly higher: the fall by a third was mostly the
+choice of seeds. The mean change at 500 Myr (-0.05) is about 1.4 standard
+errors, so a small real loss is neither shown nor ruled out.
+
 ## Checks
 
 `lint` exit 0; `ftest-all` exit 0, pulse included, first run. New unit
