@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
 
-use super::views::{PATCH_ALTITUDE, View, find_sites, site_index, views};
+use super::views::{View, find_sites, site_index, views};
 use super::{SIM_MYR_BITS, ABLATE, Ablate, MESH_TRIANGLES, TILE_SELECT_NS, TILES, active, frame_diff};
 use crate::input::camera::{DayNight, MIN_ALTITUDE, Orbit};
 
@@ -103,7 +103,6 @@ struct SweepFrame {
     transparent_ms: f64,
     gpu_ms: f64,
     tris: [usize; 5],
-    patch: bool,
     tiles: u32,
     /// Index of this frame among those drawn since capture started.
     capture: usize,
@@ -112,9 +111,6 @@ struct SweepFrame {
 /// Seconds each view is measured for, after skipping the first `SKIP_S`.
 const MEASURE_S: f32 = 6.0;
 const SKIP_S: f32 = 0.25;
-
-/// Longest wait for a focus patch to appear before measuring anyway.
-const PATCH_WAIT_S: f32 = 30.0;
 
 #[derive(Default)]
 enum Phase {
@@ -138,7 +134,6 @@ pub(crate) struct State {
     frame_ms: Vec<f32>,
     /// GPU (and CPU) ms per pass, one sample per new measurement.
     passes: BTreeMap<String, Vec<f64>>,
-    patch_seen: bool,
     views: Vec<&'static View>,
     /// This run's id in the output (`<label>@<unix seconds>`).
     run_id: String,
@@ -300,7 +295,6 @@ pub(crate) fn run(
         orbit.yaw += (view.pan * dt) as f64;
     }
     ABLATE.store(view.ablate.index(), Ordering::Relaxed);
-    let patch_shown = crate::render::patchview::on_screen().is_some();
     if view.sweep {
         state.captured += 1;
     }
@@ -309,10 +303,7 @@ pub(crate) fn run(
         Phase::Start => {}
         Phase::Settle(t) => {
             let t = t + dt;
-            let wants_patch = crate::util::config::AppConfig::get().patch_enabled
-                && view.altitude < PATCH_ALTITUDE
-                && view.pan == 0.0;
-            let ready = t >= view.settle && (!wants_patch || patch_shown || t >= PATCH_WAIT_S);
+            let ready = t >= view.settle;
             state.phase = if ready { Phase::Measure(0.0) } else { Phase::Settle(t) };
             if ready {
                 // A land view must have land under the camera, and the cells
@@ -347,7 +338,6 @@ pub(crate) fn run(
                 state.sweep.clear();
                 state.tiles = (0, 0.0);
                 state.sim_myr_start = f64::from_bits(SIM_MYR_BITS.load(Ordering::Relaxed));
-                state.patch_seen = patch_shown;
             }
         }
         Phase::Measure(t) if t < SKIP_S => {
@@ -378,7 +368,6 @@ pub(crate) fn run(
             let select_ms = TILE_SELECT_NS.load(Ordering::Relaxed) as f32 * 1e-6;
             state.tiles.0 += tiles as u64;
             state.tiles.1 += select_ms;
-            state.patch_seen &= patch_shown;
             if view.sweep {
                 let capture = state.captured;
                 state.sweep.push(SweepFrame {
@@ -390,7 +379,6 @@ pub(crate) fn run(
                     transparent_ms: transparent,
                     gpu_ms: gpu,
                     tris: triangles(&drawn),
-                    patch: patch_shown,
                     tiles,
                     capture,
                 });
@@ -445,10 +433,11 @@ fn finish(
 ) {
     let tris = triangles(drawn);
     let near_half_km = 0.0f32;
-    let (patch_n, patch_km) = crate::render::patchview::on_screen().map_or((0, 0.0), |p| (p.n, p.n as f64 * p.dx * 1e-3));
+    // `patch_n`, `patch_km` and `patch` stay in the output (always none) so old lines compare;
+    // the focus patch was removed 2026-12-20.
     let frames = state.frame_ms.len().max(1);
     let lod = format!(
-        "\"lod\":{{\"globe_tris\":{},\"near_tris\":{},\"near_half_km\":{near_half_km:.1},\"overlay_tris\":{},\"patch_n\":{patch_n},\"patch_km\":{patch_km:.1},\"tiles\":{},\"tile_select_ms\":{:.3}}}",
+        "\"lod\":{{\"globe_tris\":{},\"near_tris\":{},\"near_half_km\":{near_half_km:.1},\"overlay_tris\":{},\"patch_n\":0,\"patch_km\":0.0,\"tiles\":{},\"tile_select_ms\":{:.3}}}",
         tris[3],
         tris[0],
         tris[1],
@@ -544,7 +533,7 @@ fn write_sweep(state: &State, view: &View, globe: &crate::render::globe::Globe) 
             f.tris[3],
             f.tris[4],
             f.tiles,
-            f.patch,
+            false,
         ));
     }
     let path = crate::sim_bridge::simthread::repo_dir("out").join("bench-sweep.jsonl");
@@ -635,7 +624,7 @@ fn write_line(
         f64::from_bits(SIM_MYR_BITS.load(Ordering::Relaxed)),
         percentile(&sorted, 0.5),
         percentile(&sorted, 0.99),
-        state.patch_seen,
+        false,
         tris[0],
         tris[1],
         tris[2],

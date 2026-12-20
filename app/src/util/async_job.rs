@@ -81,16 +81,6 @@ impl<K: PartialEq + Clone + Send + 'static, V: Send + 'static> AsyncJob<K, V> {
         lock.lock().is_ok_and(|s| s.running.is_some() || s.queued.is_some())
     }
 
-    /// Discard any queued unstarted job, any uncollected result, and any
-    /// currently in-flight job's eventual output.
-    pub(crate) fn clear(&mut self) {
-        let (lock, _) = &*self.shared;
-        if let Ok(mut s) = lock.lock() {
-            s.generation = s.generation.wrapping_add(1);
-            s.queued = None;
-            s.done = None;
-        }
-    }
 }
 
 impl<K, V> Drop for AsyncJob<K, V> {

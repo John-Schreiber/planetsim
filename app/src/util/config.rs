@@ -45,12 +45,6 @@ pub(crate) struct AppConfig {
     /// `PLANETSIM_LEGACY_GLOBE`: use the static refined globe mesh instead of
     /// CDLOD globe tiles (A/B comparison escape hatch).
     pub(crate) legacy_globe: bool,
-    /// `PLANETSIM_PATCH`: enable the legacy focus patch (off by default since
-    /// L1-2f; kept for A/B comparison until Layer 1 Step 9).
-    pub(crate) patch_enabled: bool,
-    /// `PLANETSIM_PATCH_KM`: optional focus-patch width override in km (default
-    /// 102.4 km = 512² × 200 m; smaller values like 51 keep 256²).
-    pub(crate) patch_km: Option<f64>,
     /// `PLANETSIM_CREDITS`: optional starting credits override.
     pub(crate) credits: Option<f64>,
     /// `PLANETSIM_COMPANION`: optional HTTP companion server port (`"1"` → 7373).
@@ -114,7 +108,6 @@ impl AppConfig {
         });
         let demo_or_run = get("PLANETSIM_DEMO").is_some() || get("PLANETSIM_BENCH").is_some() || run_label.is_some();
         let credits = get("PLANETSIM_CREDITS").and_then(|v| v.parse::<f64>().ok());
-        let patch_km = get("PLANETSIM_PATCH_KM").and_then(|v| v.trim().parse::<f64>().ok()).filter(|&v| v > 0.0);
         let companion_port = get("PLANETSIM_COMPANION").and_then(|v| parse_companion_port(&v));
         AppConfig {
             run_label,
@@ -133,8 +126,6 @@ impl AppConfig {
             bench_live: is_truthy(get("PLANETSIM_BENCH_LIVE").as_deref()),
             bench_visible: is_truthy(get("PLANETSIM_BENCH_VISIBLE").as_deref()),
             legacy_globe: get("PLANETSIM_LEGACY_GLOBE").is_some(),
-            patch_enabled: is_truthy(get("PLANETSIM_PATCH").as_deref()),
-            patch_km,
             credits,
             companion_port,
             no_audio: is_truthy(get("PLANETSIM_NO_AUDIO").as_deref()),
@@ -272,7 +263,6 @@ mod tests {
         assert!(!cfg.is_demo());
         assert!(!cfg.is_bench());
         assert!(!cfg.legacy_globe);
-        assert!(!cfg.patch_enabled);
         assert_eq!(cfg.credits, None);
         assert_eq!(cfg.companion_port, None);
     }

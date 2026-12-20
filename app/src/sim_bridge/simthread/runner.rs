@@ -227,7 +227,6 @@ impl SimLoopState {
                     }
                 }
             },
-            Command::FocusPatch(at) => crate::render::patchview::request(Some(&self.world), at),
             Command::FieldGuide(_) | Command::Page(_) => {
                 let topic = match cmd {
                     Command::FieldGuide(node) => sim_lore::encyclopedia::Topic::Lineage(node),

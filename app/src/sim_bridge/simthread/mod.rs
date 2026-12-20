@@ -14,7 +14,7 @@ use crate::sim_bridge::mailbox::SimMailbox;
 
 pub(crate) use io::{repo_dir, scenario_dirs};
 pub(crate) use protocol::{
-    Background, Command, Frame, KnobOp, Link, Start, VIEW_TIME, background_pool, cores, lower_priority, view_time,
+    Background, Command, Frame, KnobOp, Link, Start, VIEW_TIME, background_pool, lower_priority, view_time,
 };
 pub(crate) use runner::run_sim;
 
