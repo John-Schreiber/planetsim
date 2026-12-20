@@ -198,7 +198,8 @@ disagree on order, this list wins.
    median (mean of 3 runs; the median run is 115.7). Small-drift options
    (life or ice cadence 2, `ice_iterations` 4) measured and not taken; open
    decisions in the worklog.
-6. **G2** (glacial erosion and record), then **W** (wetlands).
+6. First the cleanup pass, step 11 (moved up, owner, 2026-12-20). Then
+   **G2** (glacial erosion and record), then **W** (wetlands).
    - **With W: barrier beaches and spits** (owner, 2026-12-19; New England
      is the target: Cape Cod, Plum Island). The sim already scores each
      shore for barrier islands from sand, waves, gentle slope, a wide shelf
@@ -246,8 +247,11 @@ disagree on order, this list wins.
     boulder placement and pulls forward the parts of L1-6 it needs
     ([life roles](life-roles-spec.md)); animals stay with L1-6.
 
-11. **Modular design, library use and interfaces** (owner, 2026-12-18),
-    once the steps above have settled what the parts need from each other:
+11. **Modular design, library use and interfaces** (owner, 2026-12-18).
+    **Moved up** (owner, 2026-12-20): the review runs now; the changes come
+    after the rock layer fix and before G2 (step 6), one small change at a
+    time from the list the owner picks. Check first whether the focus patch
+    (step 9) can go early, so nobody tidies code that will be deleted.
     - **Modules:** one clear job per crate and module. Start with the
       largest: `crates/sim` (about 40,000 lines) and `app` (about
       26,000), and the later crate splits the
