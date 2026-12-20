@@ -102,6 +102,18 @@ disagree on order, this list wins.
         Soft rock only (shale, mudstone, ash); hard rock keeps cliffs.
      3. **Colour washed downhill** in streaks, and pale flat wash between
         the hills.
+     **Measured 2026-12-20: the layers can't carry the bands yet**
+     ([worklog](../worklogs/2026-12-20-rock-bands.md), `ex rock_bands`).
+     Neighbouring cells share a layer sequence 84 % of the time at the start
+     and about 30 % at 300 to 600 Myr, and only about 1 % of land would show
+     level bands. First, in the sim:
+     a. Merging crust particles stacks one column on the other
+        (`Tectonics::merge`), which shuffles the layers. Merge like with
+        like, join thin films, then run the example again. Look at columns
+        over 20 km thick too.
+     b. Finer beds inside thick layers: at the start a layer is about 160 m
+        against 25 to 47 m of relief, so a hill shows one colour.
+     Then the shader work.
      Order (owner, 2026-12-19): the bands (1) come next after the rock
      colours, before the lake shores; gullies and wash later.
      Plants hold soil, so all three fade as cover grows.
