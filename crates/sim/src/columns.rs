@@ -61,6 +61,10 @@ pub struct RockMassBudget {
     pub subduction_erosion_m3: f64,
     /// Column volume removed when particles subduct or die, m³.
     pub removed_slab_m3: f64,
+    /// Column volume lost to the mantle at the base, where the crust became
+    /// thinner than the column (delamination, lower-crustal flow), m³.
+    #[serde(default)]
+    pub base_lost_m3: f64,
     /// Glacial till deposited (0 until G2), m³.
     pub till_m3: f64,
     /// Glacial outwash deposited (0 until G2), m³.
@@ -91,6 +95,7 @@ impl RockMassBudget {
             - self.impact_excavated_m3
             - self.subduction_erosion_m3
             - self.removed_slab_m3
+            - self.base_lost_m3
             - self.calving_m3
     }
 
@@ -206,6 +211,26 @@ pub fn deposit_layer(cols: &mut impl ColumnAccess<RockLayer>, k: usize, layer: R
         }
         _ => push_rock_layer(cols, k, layer),
     }
+}
+
+/// Take what is over `crust_m` off the bottom of particle `k`'s column: the
+/// crust loses its root from below, first the implicit basement, then the
+/// lowest layers. Returns the thickness lost, m.
+pub fn trim_column_base(cols: &mut impl ColumnAccess<RockLayer>, k: usize, crust_m: f64) -> f64 {
+    let col = cols.column(k);
+    let depth: f32 = col.iter().map(|l| l.thickness).sum();
+    let mut over = depth - crust_m.max(0.0) as f32;
+    if over <= 0.0 || !over.is_finite() {
+        return 0.0;
+    }
+    let whole = col.iter().take_while(|l| { let gone = l.thickness <= over; if gone { over -= l.thickness; } gone }).count();
+    let mut out = col[whole..].to_vec();
+    if let Some(l) = out.first_mut() {
+        l.thickness -= over;
+    }
+    let left: f32 = out.iter().map(|l| l.thickness).sum();
+    cols.set_layers(k, &out);
+    (depth - left) as f64
 }
 
 /// Strip `depth_m` of bedrock from the top of particle `k`'s column, lowering
@@ -864,6 +889,25 @@ impl World {
         self.rock_budget.volcanism_m3 += volc_added_m3;
     }
 
+    /// Keep every column within its particle's crust (see [`trim_column_base`]).
+    /// The crust itself thins in `tectonics::crust` and `step_crust_airy`; the
+    /// particles carry the result, so this runs after the plates' tick.
+    pub(crate) fn trim_column_bases(&mut self) {
+        use rayon::prelude::*;
+        const CHUNK: usize = 2048;
+        let h = self.plates.particle_handles_public();
+        let (cols, crust) = self.plates.particles.columns_and_attr_mut(h.thickness);
+        let mut lost = vec![0.0f64; crust.len()];
+        let items: Vec<_> = cols.chunks_mut(CHUNK).zip(crust.chunks(CHUNK)).zip(lost.chunks_mut(CHUNK)).enumerate().collect();
+        items.into_par_iter().for_each(|(c, ((mut view, crust), lost))| {
+            for (j, (&t, l)) in crust.iter().zip(lost).enumerate() {
+                *l = trim_column_base(&mut view, c * CHUNK + j, t);
+            }
+        });
+        let parts = &self.plates.particles;
+        let sum: f64 = (0..lost.len()).filter(|&k| parts.states()[k] == State::Surface).map(|k| lost[k] * parts.areas()[k]).sum();
+        self.rock_budget.base_lost_m3 += sum * self.params.radius_m * self.params.radius_m;
+    }
 
     /// Apply impact crater excavation (stripping regolith + column layers) and
     /// impact melt / breccia deposition onto underlying particle columns (L1 #39).
@@ -977,7 +1021,7 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use super::{Columns, RockLayer, deposit_layer};
+    use super::{Columns, RockLayer, deposit_layer, trim_column_base};
     use crate::world::{Params, World};
 
     /// Deposit `(material, m per Myr, Myr)` runs in steps of `dt` Myr.
@@ -1005,6 +1049,40 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_column_loses_its_base_with_the_crust() {
+        let mut c = Columns::new(1, 24, 4);
+        for (material, thickness) in [(1, 500.0), (2, 300.0), (3, 200.0)] {
+            c.push_top(0, RockLayer { material, thickness, age: 0.0 });
+        }
+        assert_eq!(trim_column_base(&mut c, 0, 1000.0), 0.0, "the basement goes first");
+        assert_eq!(trim_column_base(&mut c, 0, 400.0), 600.0);
+        assert_eq!(rocks(c.get(0)), [(2, 200.0), (3, 200.0)]);
+        assert_eq!(trim_column_base(&mut c, 0, 0.0), 400.0);
+        assert!(c.get(0).is_empty());
+    }
+
+    #[test]
+    fn no_column_is_thicker_than_its_crust() {
+        let mut w = World::new_uniform(4, 1, Params { climate_level: 3, ..Params::default() });
+        // A pile of lava far thicker than any crust.
+        let k = (0..w.plates.particles.len()).find(|&k| w.plates.particles.states()[k] == super::State::Surface).expect("surface");
+        let h = w.plates.particle_handles_public();
+        w.plates.particles.columns_and_attr_mut(h.thickness).0.push_top(k, RockLayer { material: 1, thickness: 2e5, age: 0.0 });
+        w.init_rock_budget();
+        for _ in 0..10 {
+            w.step(5e5);
+            let thick = w.plates.particle_thickness_m();
+            for (j, &t) in thick.iter().enumerate() {
+                assert!(w.plates.particles.columns().depth(j) as f64 <= t + 0.1, "particle {j}");
+            }
+        }
+        let b = &w.rock_budget;
+        assert!(b.base_lost_m3 > 0.0);
+        let actual = w.total_column_volume_m3() + w.total_regolith_volume_m3();
+        assert!((actual - b.expected_total_m3()).abs() / b.scale_m3() < 1e-5, "{b:?}");
     }
 
     #[test]

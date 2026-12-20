@@ -1163,6 +1163,7 @@ impl World {
             self.rock_budget.subduction_erosion_m3 += self.plates.col_subduction_erosion_sr_m * r2;
             self.rock_budget.remap_delta_m3 += self.plates.col_merge_delta_sr_m * r2;
             self.update_tectonic_columns(dt);
+            self.trim_column_bases();
             drop(sp);
             let sp = crate::prof::span("tect/events");
             use crate::changes::{Change, Ease};
