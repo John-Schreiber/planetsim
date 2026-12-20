@@ -72,8 +72,11 @@ disagree on order, this list wins.
    Edge smoothing is a setting (`antialiasing`, default `msaa4`; tuning it
    waits, owner). The first real-size textures are in but off
    (`ground_textures`). Open: colour jumps where they begin, dotted lines on
-   green ground, rock walls still blank, saw-toothed shadow edges and a thin
-   crease on the terrain, and the speed of rocky ground up close.
+   green ground, rock walls still blank, and the speed of rocky ground up close.
+   The crease and saw-toothed shadows are fixed (merged 2026-12-20,
+   [worklog](../worklogs/2026-12-20-ground-faults.md)); the planet-scale
+   relief (`disp_recipe`) has equally narrow crests, not yet checked from
+   high up.
    Owner, 2026-12-19, added to this step:
    - **Drop the old ground patterns entirely: done, merged 2026-12-19** (dunes, mud cracks, salt
      polygons, limestone pits, lava lobes, mineral provinces): a relic of

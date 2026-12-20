@@ -28,5 +28,6 @@ a 99th percentile step of at most 1.5 times the median.
 
 ## Decisions for review
 
-- `ground-faults` (3f8d1b5) is held back: it fixes the crease, but small relief
-  gets 12 to 22 % gentler at the mesh's limit. Waits for the owner's look.
+- None open. `ground-faults` (3f8d1b5) fixes the crease and makes small relief
+  12 to 22 % gentler at the mesh's limit; merged on the owner's word. To
+  reverse: `HEIGHT_CREST_SPACINGS = 0` in `crates/sim-detail/src/height.rs`.
