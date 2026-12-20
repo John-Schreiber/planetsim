@@ -721,7 +721,82 @@ fn hillside(w: &World) {
             pc(&|c| colours[c] >= 2 && dip[c] <= 3.0 && goes_on(c)),
         );
     }
+    beds_table(w, &land, &area, &colours, &groups);
 }
+
+/// A layer shows thin beds of two colours when drawn, for the first estimate
+/// (a guess for the drawing job): strong rhythm, mixed oxidation (red and
+/// grey mottled), an ash fall, or frequent pauses (old soils).
+fn shows_beds(b: &Beds) -> bool {
+    b.rhythm >= 0.5 || (0.25..=0.75).contains(&b.ox) || b.ash >= 0.3 || b.pause >= 0.5
+}
+
+/// 0b. BEDS: how each layer in a hillside's top HILLSIDE_M was laid down,
+/// weighted by area and thickness, and how many hillsides would show two or
+/// more colours once thin beds are drawn. Reads the dominant particle's
+/// column from its top (ignores the sub-grid depth: a near-surface sketch).
+fn beds_table(w: &World, land: &[bool], area: &[f64], colours: &[usize], groups: &[(&str, &dyn Fn(usize) -> bool)]) {
+    let n = w.space.len();
+    let cols = w.plates.particles.columns();
+    let top: Vec<Vec<(f32, u16)>> = (0..n)
+        .map(|c| {
+            let node = w.crust_grid.transfer_ref().map_or(c, |t| t.node_of(c));
+            let mut left = HILLSIDE_M as f32;
+            let mut out = Vec::new();
+            if land[c] && let Some(k) = w.dominant_particle_of_node(node) {
+                for l in cols.get(k).iter().rev() {
+                    let t = l.thickness.min(left);
+                    out.push((t, l.beds));
+                    left -= t;
+                    if left <= 0.0 {
+                        break;
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    println!("\n0b. BEDS seed {} {:.0} Myr: top {HILLSIDE_M} m of stored layers, p10/p50/p90 by area x thickness", w.seed, w.time_yr / 1e6);
+    println!("  {:<9} {:>7} | {:>14} | {:>14} | {:>14} | {:>14} | {:>6} {:>6}", "group", "unknown", "rhythm", "ox", "ash", "pause", "2+now", "2+beds");
+    for (name, f) in groups {
+        let cs: Vec<usize> = (0..n).filter(|&c| land[c] && f(c)).collect();
+        let a: f64 = cs.iter().map(|&c| area[c]).sum();
+        let mut v: [Vec<(f64, f64)>; 4] = Default::default();
+        let (mut unk, mut all) = (0.0, 0.0);
+        for &c in &cs {
+            for &(t, b) in &top[c] {
+                let wt = area[c] * t as f64;
+                all += wt;
+                match Beds::unpack(b) {
+                    None => unk += wt,
+                    Some(x) => {
+                        for (i, y) in [x.rhythm, x.ox, x.ash, x.pause].into_iter().enumerate() {
+                            v[i].push((y as f64, wt));
+                        }
+                    }
+                }
+            }
+        }
+        let q = |i: usize| {
+            let q = quantiles(&v[i], &[0.1, 0.5, 0.9]);
+            format!("{:.2}/{:.2}/{:.2}", q[0], q[1], q[2])
+        };
+        let pc = |g: &dyn Fn(usize) -> bool| 100.0 * cs.iter().filter(|&&c| g(c)).map(|&c| area[c]).sum::<f64>() / a.max(1e-30);
+        let bedded = |c: usize| top[c].iter().any(|&(t, b)| t as f64 >= THIN_M && Beds::unpack(b).is_some_and(|x| shows_beds(&x)));
+        println!(
+            "  {name:<9} {:>6.1}% | {:>14} | {:>14} | {:>14} | {:>14} | {:>6.1} {:>6.1}",
+            100.0 * unk / all.max(1e-30),
+            q(0),
+            q(1),
+            q(2),
+            q(3),
+            pc(&|c| colours[c] >= 2),
+            pc(&|c| colours[c] >= 2 || bedded(c)),
+        );
+    }
+}
+
+use sim_space::columns::Beds;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

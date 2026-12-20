@@ -67,6 +67,22 @@ unconformity_deg = 5.0   # about the least angle mapped as an unconformity; TUNE
 blend_m = 300.0          # what a hillside shows; TUNE
 show_m = 10.0            # the thinnest bed that reads from afar; TUNE
 
+[beds]
+# Four numbers each layer keeps of how it was laid down (0-1; thin beds).
+rhythm_floor = 0.25      # orbital couplets even in open sea; TUNE
+rhythm_coast_m = 60.0    # glacial sea-level swings are ~120 m; TUNE
+rhythm_lake = 0.35       # lake levels follow wet and dry spells; TUNE
+rhythm_cold = 0.25       # glacial cycles; TUNE
+ox_o2_bar = 0.02         # ~10% of today's oxygen reddens dry ground; TUNE
+ox_marine = 0.1          # sea-floor mud stays reduced; TUNE
+ox_wet_rain_m_yr = 1.0   # waterlogged half the time at 1 m/yr; TUNE
+ash_vent = 0.8           # tuffs between flows in a lava pile; TUNE
+ash_km = 300.0           # thick falls within a few hundred km; TUNE
+pause_rate_m_myr = 30.0  # shelves lay 10-100 m/Myr; TUNE
+pause_land = 0.3         # floodplains and dunes stop between events; TUNE
+pause_vent = 0.5         # weathered flow tops; TUNE
+strata_o2_bar = 0.21     # named and ruled strata of world creation; TUNE
+
 [sediment]
 formation_m = 100.0  # a mapped formation is tens to hundreds of metres; TUNE
 shelf_depth_m = 250.0

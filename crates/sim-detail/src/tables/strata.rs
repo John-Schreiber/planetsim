@@ -165,6 +165,110 @@ impl BeddingConfig {
     }
 }
 
+/// How each rock layer's thin beds are set while it is laid down (`[beds]`).
+/// Each function gives 0–1 from the setting; none depends on the step
+/// length (rates are m per Myr, distances km). They are stored as
+/// `sim_space::columns::Beds` and drawn as thin beds when seen close.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BedsConfig {
+    /// Rhythm everywhere: orbital (20/41/100 kyr) cycles show even in open
+    /// sea as carbonate–marl couplets.
+    pub rhythm_floor: f64,
+    /// m: sea-level swings move the shore across ground within about this
+    /// height of sea level, so shelf and coast record them most.
+    pub rhythm_coast_m: f64,
+    /// Added in a lake: lake levels follow orbital wet and dry spells.
+    pub rhythm_lake: f64,
+    /// Added in a cold climate: glacial cycles swing sea level and supply most.
+    pub rhythm_cold: f64,
+    /// bar: oxygen at which dry ground reaches 1 − 1/e of full oxidation.
+    pub ox_o2_bar: f64,
+    /// Oxidation under water as a share of dry land's (marine mud is reduced).
+    pub ox_marine: f64,
+    /// m/yr: rain at which ground is waterlogged half the time.
+    pub ox_wet_rain_m_yr: f64,
+    /// Ash in a lava pile itself: tuffs between flows.
+    pub ash_vent: f64,
+    /// km: e-folding distance of ash fall from a vent.
+    pub ash_km: f64,
+    /// m/Myr: deposition rate at which half the time is breaks.
+    pub pause_rate_m_myr: f64,
+    /// Added above sea level: land deposition stops between floods.
+    pub pause_land: f64,
+    /// Pauses in a lava pile (flow tops weathered between eruptions).
+    pub pause_vent: f64,
+    /// bar: oxygen assumed for the named and ruled strata of world creation.
+    pub strata_o2_bar: f64,
+}
+
+impl BedsConfig {
+    fn check(&self) -> Result<(), String> {
+        for (name, v) in [
+            ("rhythm_coast_m", self.rhythm_coast_m),
+            ("ox_o2_bar", self.ox_o2_bar),
+            ("ox_wet_rain_m_yr", self.ox_wet_rain_m_yr),
+            ("ash_km", self.ash_km),
+            ("pause_rate_m_myr", self.pause_rate_m_myr),
+        ] {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(format!("beds.{name} must be finite and > 0"));
+            }
+        }
+        for (name, v) in [
+            ("rhythm_floor", self.rhythm_floor),
+            ("rhythm_lake", self.rhythm_lake),
+            ("rhythm_cold", self.rhythm_cold),
+            ("ox_marine", self.ox_marine),
+            ("ash_vent", self.ash_vent),
+            ("pause_land", self.pause_land),
+            ("pause_vent", self.pause_vent),
+            ("strata_o2_bar", self.strata_o2_bar),
+        ] {
+            if !(v.is_finite() && v >= 0.0) {
+                return Err(format!("beds.{name} must be finite and >= 0"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Climate and sea-level swing recorded within a layer laid down `h_m`
+    /// above (+) or below (−) sea level, in a lake share `lake` (0–1) and a
+    /// cold share `cold` (0–1). Near sea level a 10–100 m swing moves the
+    /// shore and the facies over the spot; far from it only the orbital
+    /// floor shows.
+    pub fn rhythm(&self, h_m: f64, lake: f64, cold: f64) -> f64 {
+        let coast = (-h_m.abs() / self.rhythm_coast_m).exp();
+        (self.rhythm_floor + (1.0 - self.rhythm_floor) * coast + self.rhythm_lake * lake + self.rhythm_cold * cold).clamp(0.0, 1.0)
+    }
+
+    /// Iron oxidation on `Composition::ox`'s scale: needs oxygen in the air,
+    /// and ground that dries out. Under water, in lakes and in wet ground the
+    /// iron stays reduced.
+    pub fn ox(&self, o2_bar: f64, h_m: f64, rain_m_yr: f64, lake: f64) -> f64 {
+        let air = 1.0 - (-o2_bar.max(0.0) / self.ox_o2_bar).exp();
+        let dry = if h_m < 0.0 {
+            self.ox_marine
+        } else {
+            (1.0 - lake.clamp(0.0, 1.0)) * self.ox_wet_rain_m_yr / (self.ox_wet_rain_m_yr + rain_m_yr.max(0.0))
+        };
+        (air * dry).clamp(0.0, 1.0)
+    }
+
+    /// Ash falls from a vent `dist_km` away erupting at `share` of a lava
+    /// pile's rate (0–1); thin layers far off, thick near.
+    pub fn ash(&self, dist_km: f64, share: f64) -> f64 {
+        (self.ash_vent * share.clamp(0.0, 1.0) * (-dist_km.max(0.0) / self.ash_km).exp()).clamp(0.0, 1.0)
+    }
+
+    /// How often deposition stopped: slow deposition is mostly breaks
+    /// (hardgrounds, old soils), and land deposition stops between floods.
+    pub fn pause(&self, rate_m_myr: f64, h_m: f64) -> f64 {
+        let slow = self.pause_rate_m_myr / (self.pause_rate_m_myr + rate_m_myr.max(0.0));
+        (slow + if h_m > 0.0 { self.pause_land } else { 0.0 }).clamp(0.0, 1.0)
+    }
+}
+
 /// How loose sediment turns to rock (`[sediment]`).
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -203,6 +307,8 @@ struct StrataFile {
     regions: Option<RegionsConfig>,
     #[serde(default)]
     sediment: Option<SedimentConfig>,
+    #[serde(default)]
+    beds: Option<BedsConfig>,
     bedding: Option<BeddingConfig>,
     #[serde(default)]
     column: Vec<NamedColumnRow>,
@@ -214,6 +320,7 @@ struct StrataFile {
 pub struct StrataTable {
     pub regions: RegionsConfig,
     pub sediment: SedimentConfig,
+    pub beds: BedsConfig,
     pub bedding: BeddingConfig,
     pub columns: Vec<NamedColumnRow>,
     column_index: BTreeMap<String, usize>,
@@ -297,6 +404,7 @@ impl StrataTable {
         let layers = data_layers_in(roots, &file)?;
         let mut regions = RegionsConfig::default();
         let mut sediment = None;
+        let mut beds = None;
         let mut bedding = None;
         let mut columns_by_id: BTreeMap<String, NamedColumnRow> = BTreeMap::new();
         let mut rules_by_id: BTreeMap<String, StratumRuleRow> = BTreeMap::new();
@@ -310,6 +418,10 @@ impl StrataTable {
             if let Some(s) = raw.sediment {
                 s.check().map_err(|m| DataError::new(file.name, layer.source.clone(), m))?;
                 sediment = Some(s);
+            }
+            if let Some(s) = raw.beds {
+                s.check().map_err(|m| DataError::new(file.name, layer.source.clone(), m))?;
+                beds = Some(s);
             }
             if let Some(s) = raw.bedding {
                 s.check().map_err(|m| DataError::new(file.name, layer.source.clone(), m))?;
@@ -410,8 +522,9 @@ impl StrataTable {
         rules.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
         let missing = |m: &str| DataError::new(file.name, layers[0].source.clone(), m);
         let sediment = sediment.ok_or_else(|| missing("no [sediment] table"))?;
+        let beds = beds.ok_or_else(|| missing("no [beds] table"))?;
         let bedding = bedding.ok_or_else(|| missing("no [bedding] table"))?;
-        Ok(Self { regions, sediment, bedding, columns, column_index, rules })
+        Ok(Self { regions, sediment, beds, bedding, columns, column_index, rules })
     }
 
     pub fn column(&self, qualified: &str) -> Option<&NamedColumnRow> {
@@ -510,7 +623,17 @@ impl StrataTable {
             let age_frac = r.age_frac[0] + (r.age_frac[1] - r.age_frac[0]) * a_u;
             let age = (inp.age_myr * age_frac).max(0.0);
 
-            layers.push(RockLayer { material: mat_id.0, thickness: thickness as f32, age: age as f32 });
+            let b = &self.beds;
+            let h_sea = inp.elev_above_sea_m;
+            let cold = if inp.temperature_c < 0.0 { 1.0 } else { 0.0 };
+            let beds = sim_space::columns::Beds {
+                rhythm: b.rhythm(h_sea, 0.0, cold) as f32,
+                ox: b.ox(b.strata_o2_bar, h_sea, inp.precip_m_yr, 0.0) as f32,
+                ash: 0.0,
+                pause: b.pause(thickness / (inp.age_myr * (r.age_frac[1] - r.age_frac[0])).max(1.0), h_sea) as f32,
+            }
+            .pack();
+            layers.push(RockLayer { material: mat_id.0, beds, thickness: thickness as f32, age: age as f32 });
 
             if let Some(dip) = r.dip_deg {
                 let d_u = (u01(mix64(h ^ 0x03)) * 0.65 + (0.5 + 0.5 * n_val) * 0.35).clamp(0.0, 1.0);
