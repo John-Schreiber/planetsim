@@ -306,6 +306,21 @@ disagree on order, this list wins.
     boulder placement and pulls forward the parts of L1-6 it needs
     ([life roles](life-roles-spec.md)); animals stay with L1-6.
 
+10a. **Erosion by rock hardness** (owner, 2026-12-20: after the procedural
+    plants and boulders of step 10 and G2's glacial erosion). Erosion
+    ignores the rock today: granite and mudstone wear at one rate, and
+    nothing in the sim reads the beds' tilt; only plants and burrowers
+    change erodibility (`update_erodibility`, `erosion.rs`). Two parts:
+    1. **In the sim:** each rock type gets a hardness, and river erosion
+       uses the exposed rock's. Cheap, but it changes worlds (hard
+       regions stand higher).
+    2. **In the close-up drawing:** hard and soft beds wear apart below a
+       cell, from the layers, tilt and hardness: mesas, cliffs and benches
+       in flat beds, hogbacks and cuestas in tilted ones, ridge and valley
+       in folds (with a3 above). The fine water flow went with the focus
+       patch (`patch/landscape/hydrology.rs`, off); close-up rivers are
+       still L1-4's to build.
+
 11. **Modular design, library use and interfaces** (owner, 2026-12-18).
     **Moved up** (owner, 2026-12-20), before G2 (step 6). The review is done:
     [cleanup review](cleanup-review.md), 15 ranked changes; numbers below are
