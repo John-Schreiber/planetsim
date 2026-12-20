@@ -41,9 +41,9 @@ terminator.
 
 ## Decisions for review
 
-- **Sea level instead of the true shown height.** The comment on `sun_light`
-  wants peaks to keep the sun after the valleys. That has not worked near the
-  camera since the floating origin came in. Restoring it
-  (`sun_light(p + g.origin.xyz, s)`) also removes the step, but shifts
-  approved views by 1 to 2 of 255 on average and up to 7, because the heights
-  are exaggerated. Kept the approved look. To reverse, use that line.
+- **True shown height, not sea level** (owner's choice, 2026-12-20, from
+  `compare3.png`). The first fix (beb59db) lit everything as at sea level;
+  the merged one uses `sun_light(p + g.origin.xyz, s)`, so peaks keep the sun
+  a little after the valleys. Against sea level it shifts the low-sun views by
+  about 1 of 255 or less on average. Both remove most of the white specks far into
+  the night side, which came from the fault. To reverse: `sun_light(up, s)`.
