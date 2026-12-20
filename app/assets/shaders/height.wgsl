@@ -143,7 +143,9 @@ fn eval_height_split(
             let nd = gnoise_cell(cell, frac, salt);
             let inv_lambda = 1.0 / lambda;
             let dn = nd.yzw * inv_lambda;
-            let an = sqrt(nd.x * nd.x + soft * soft);
+            // At least `HEIGHT_CREST_SPACINGS` vertices wide, so the mesh can carry the crest.
+            let crest = HEIGHT_CREST_SPACINGS * v_spacing_m * inv_lambda;
+            let an = sqrt(nd.x * nd.x + soft * soft + crest * crest);
             let v = mix(nd.x, HEIGHT_RIDGE_MEAN - 2.0 * an, ridge);
             let dv_scale = mix(1.0, -2.0 * (nd.x / an), ridge);
             let dv = dn * dv_scale;
