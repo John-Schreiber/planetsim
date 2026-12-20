@@ -351,7 +351,12 @@ disagree on order, this list wins.
       -1,644 lines, 4 textures and 2 uniforms fewer, same pictures and frame
       times. The bench still writes empty patch fields (item 2 can drop
       them).
-    - [ ] **3** Name positions and heights by what they are measured from.
+    - [x] **3** Name positions and heights by what they are measured from:
+      done, merged 2026-12-20 ([worklog](../worklogs/2026-12-20-cleanup-names.md)).
+      Suffixes `_w`, `_pc`, `_up`, `_m`, documented in `FRAMES_WGSL`; two
+      conversion functions; tests fail on the blue-circle mistake. Open:
+      heights (`tex_m`, `g.topo.y`) documented, not renamed; aurora's
+      `out.world` is planet-centred; the moon shader not checked.
     - [x] **4** Describe the cell record once, for Rust and the shaders: done,
       merged 2026-12-20 ([worklog](../worklogs/2026-12-20-cell-record.md)).
     - [ ] **2** Remove the patch from the simulation, after 1 and the rock
