@@ -236,9 +236,9 @@ disagree on order, this list wins.
    talus, rock layers, channels, dunes, valleys. Noise only varies those.
    Check: from screenshots alone, taken at 1.7 m, 100 m, 10 km and
    200 km, a viewer can tell which is which.
-9. **Retire the focus patch** (L1-9), once L1-4 has taken over its rivers,
-   rock and colour. Anything that still needs it (its plants) is dropped
-   or waits for the next step.
+9. **Retire the focus patch** (L1-9): moved into the cleanup pass, step 11
+   (changes 1 and 2). It no longer waits for L1-4, which still needs its own
+   rivers, rock and colour up close.
 10. **Procedural primary producers in 3D**, last, as a small first version:
     three body forms, tuft, branching stalk and cushion, shaped by each
     lineage's frame and marks, with mats drawn as ground cover
@@ -248,10 +248,24 @@ disagree on order, this list wins.
     ([life roles](life-roles-spec.md)); animals stay with L1-6.
 
 11. **Modular design, library use and interfaces** (owner, 2026-12-18).
-    **Moved up** (owner, 2026-12-20): the review runs now; the changes come
-    after the rock layer fix and before G2 (step 6), one small change at a
-    time from the list the owner picks. Check first whether the focus patch
-    (step 9) can go early, so nobody tidies code that will be deleted.
+    **Moved up** (owner, 2026-12-20), before G2 (step 6). The review is done:
+    [cleanup review](cleanup-review.md), 15 ranked changes; numbers below are
+    its own. First batch (owner, 2026-12-20: on the roadmap), one small change
+    at a time, each with the same worlds and pictures before and after:
+    - [ ] **1** Remove the focus patch from the viewer. It can go now, without
+      waiting for L1-4 (this replaces step 9).
+    - [ ] **3** Name positions and heights by what they are measured from.
+    - [ ] **4** Describe the cell record once, for Rust and the shaders.
+    - [ ] **2** Remove the patch from the simulation, after 1 and the rock
+      layer fix. Keep the fault and karst rules.
+    - [ ] **5** Split the simulation's step into one function per process,
+      after the rock layer fix.
+    - [ ] **9** Brush, crater rings and plumes use the planet's own radius;
+      today `interact.rs` assumes Earth's. Changes pictures on other planet
+      sizes, on purpose.
+
+    1, 3 and 4 edit the ground shaders, so not beside a ground look job. The
+    other changes wait for the owner's pick. The aims:
     - **Modules:** one clear job per crate and module. Start with the
       largest: `crates/sim` (about 40,000 lines) and `app` (about
       26,000), and the later crate splits the
