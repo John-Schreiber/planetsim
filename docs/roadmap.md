@@ -270,7 +270,8 @@ disagree on order, this list wins.
     - [ ] **1** Remove the focus patch from the viewer. It can go now, without
       waiting for L1-4 (this replaces step 9).
     - [ ] **3** Name positions and heights by what they are measured from.
-    - [ ] **4** Describe the cell record once, for Rust and the shaders.
+    - [x] **4** Describe the cell record once, for Rust and the shaders: done,
+      merged 2026-12-20 ([worklog](../worklogs/2026-12-20-cell-record.md)).
     - [ ] **2** Remove the patch from the simulation, after 1 and the rock
       layer fix. Keep the fault and karst rules.
     - [ ] **5** Split the simulation's step into one function per process,
