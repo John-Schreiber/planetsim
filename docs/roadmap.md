@@ -179,7 +179,13 @@ disagree on order, this list wins.
         minerals the eroded rock was), and keep it in the layer. b uses the
         layer's two spare bytes, so this grows a layer from 12 to 16 bytes
         (about a third more column memory); measure that and the step time.
-     Then the shader work.
+     Then the shader work: **started, paused 2026-12-20 for the cleanup
+     (owner)**, branch `rock-colour-bands`, not merged
+     ([worklog](../worklogs/2026-12-20-rock-colour-bands.md)). The beds reach
+     the shader and sit at the right heights, but show too faintly to see
+     (tints about +-10 %), and every bench spot so far was under plants,
+     shore colour or snow. Next try: stronger tints, coarser groups of beds,
+     a warm, dry, snow-free, bare, hilly spot seen at 1-5 km.
      Order (owner, 2026-12-19): the bands (1) come next after the rock
      colours, before the lake shores; gullies and wash later.
      Plants hold soil, so all three fade as cover grows.
@@ -353,6 +359,7 @@ disagree on order, this list wins.
       today `interact.rs` assumes Earth's. Changes pictures on other planet
       sizes, on purpose.
 
+    **Started 2026-12-20** (owner: cleanup now, the bands wait), with 1.
     Order (owner, 2026-12-20): **4 first**, before the patchy rock edges
     (step 3), which add a value to every cell. **5 before G2.** The rest in a
     quiet moment. 1, 3 and 4 edit the ground shaders, so not beside a ground
