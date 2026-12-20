@@ -149,6 +149,12 @@ pub(crate) struct ReliefConfig {
     pub(crate) snow_slope_lo: f32,
     pub(crate) snow_slope_hi: f32,
     pub(crate) snow_edge: f32,
+    /// Share of the sun's specular the land shows, by what covers it (see `relief.toml`).
+    pub(crate) sheen_plant: f32,
+    pub(crate) sheen_dry: f32,
+    pub(crate) sheen_wet: f32,
+    pub(crate) sheen_wet_from: f32,
+    pub(crate) sheen_snow: f32,
 }
 
 /// The relief settings, read once.
@@ -165,8 +171,10 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
                 && cfg.snow_cold_full_c < cfg.snow_cold_none_c
                 && cfg.snow_line_lo < cfg.snow_line_hi
                 && cfg.snow_slope_lo < cfg.snow_slope_hi
-                && cfg.snow_edge >= 0.0,
-            "relief.toml: format 2, step > 1, 1 <= min <= default <= max"
+                && cfg.snow_edge >= 0.0
+                && [cfg.sheen_plant, cfg.sheen_dry, cfg.sheen_wet, cfg.sheen_snow].iter().all(|s| (0.0..=1.0).contains(s))
+                && (0.0..1.0).contains(&cfg.sheen_wet_from),
+            "relief.toml: format 2, step > 1, 1 <= min <= default <= max, sheens 0-1"
         );
         cfg
     })

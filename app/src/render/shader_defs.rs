@@ -162,6 +162,19 @@ fn snow_wgsl() -> String {
     )
 }
 
+/// The land sheen of `relief.toml`, as consts.
+fn sheen_wgsl() -> String {
+    let r = crate::input::camera::relief_config();
+    format!(
+        "const SHEEN_PLANT: f32 = {};\nconst SHEEN_DRY: f32 = {};\nconst SHEEN_WET: f32 = {};\nconst SHEEN_WET_FROM: f32 = {};\nconst SHEEN_SNOW: f32 = {};",
+        wgsl_f32(r.sheen_plant),
+        wgsl_f32(r.sheen_dry),
+        wgsl_f32(r.sheen_wet),
+        wgsl_f32(r.sheen_wet_from),
+        wgsl_f32(r.sheen_snow),
+    )
+}
+
 /// The sea ice's colour (the palette's `sea_ice`, linear) and the temperature
 /// under which the sea freezes (`climate.ice_temp_c`, as the map draws it).
 fn sea_ice_wgsl() -> String {
@@ -181,9 +194,10 @@ fn sea_ice_wgsl() -> String {
 pub(crate) fn globe_fragment_header() -> String {
     let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         bump_cap,
         snow_wgsl(),
+        sheen_wgsl(),
         sea_ice_wgsl(),
         debug_id_wgsl(),
         wave_consts_wgsl(),

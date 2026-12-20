@@ -38,6 +38,17 @@
 #                  degrees, 0.68 about 42). snow_edge roughens the edges with the
 #                  fine relief (0 = clean). Coordinator, 2026-12-19.
 #
+#   sheen_*        how much white sun reflection (specular) the land shows: 0 is
+#                  matte, 1 a smooth mineral surface's full reflection. Leaves
+#                  and loose dry soil scatter light in all directions, so they
+#                  are near 0. sheen_plant: full plant cover. sheen_dry and
+#                  sheen_wet: bare ground, going from dry to wet between a
+#                  wetness of sheen_wet_from and 1 (wetness 0-1, from rain and
+#                  lakes); tidal silt counts as wet. sheen_snow: snow and shore
+#                  ice. Hollows show less (the same occlusion as the skylight).
+#                  Water and the snow and mica glints don't use these.
+#                  Owner, 2026-12-20: a matte, realistic, muted look.
+#
 # Owner, 2026-12-13: a scale that changes with height made everything feel
 # wiggly and fake, so it is one number.
 # 2026-12-17: lowered default from 15.0 to 3.0 now that band 3->0 detail uses
@@ -60,3 +71,8 @@ snow_line_hi = 0.67
 snow_slope_lo = 0.42
 snow_slope_hi = 0.68
 snow_edge = 0.02
+sheen_plant = 0.0
+sheen_dry = 0.05
+sheen_wet = 0.5
+sheen_wet_from = 0.5
+sheen_snow = 1.0
