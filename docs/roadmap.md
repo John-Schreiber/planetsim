@@ -161,6 +161,17 @@ disagree on order, this list wins.
         ground detail draws thin beds from them when seen close, with the
         bands' shader work. Measure in `ex rock_bands` how many hills would
         then show two or more colours.
+     c. **Where the grains came from** (owner, 2026-12-20), after b. Loose
+        sediment tracks clay, sand, coarse and salt shares, but when it turns
+        to rock only the rock's type is kept; its minerals come from a fixed
+        table per type (`Composition` in `sim-detail/src/geology.rs`), so
+        every sandstone is alike. Real sediment carries its source: sand from
+        granite is rich in feldspar and pinkish, sand from basalt dark, mud
+        from tropical weathering red. Carry a source signature with the
+        sediment as it moves (for example how rich in feldspar and in dark
+        minerals the eroded rock was), and keep it in the layer. b uses the
+        layer's two spare bytes, so this grows a layer from 12 to 16 bytes
+        (about a third more column memory); measure that and the step time.
      Then the shader work.
      Order (owner, 2026-12-19): the bands (1) come next after the rock
      colours, before the lake shores; gullies and wash later.
