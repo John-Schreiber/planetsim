@@ -454,8 +454,12 @@ Suggested: yes near the water, barely from space.
 
 **Music layer** (owner, 2026-12-19; not placed in the order yet): Philip
 Glass-style arpeggios steered by walks on a high-rank elliptic curve. See
-"Music layer" under sound design in [DESIGN](DESIGN.md). It needs little
-from the rest: the first step is a rendered sound file to judge by ear.
+"Music layer" under sound design in [DESIGN](DESIGN.md). The owner's project
+[Infinite Glass](https://github.com/John-Schreiber/infinite-glass) already
+plays this music (owner, 2026-12-20), so start from it. First step: a small
+bridge that lets the planet steer it over its control port, to judge the
+mapping by ear. Then port its composer to `crates/audio`. It needs little
+from the rest.
 
 **Unsafe code check** (owner, 2026-12-18; small, any time no other branch
 is mid-build): no crate of ours has `unsafe` code (searched 2026-12-18),

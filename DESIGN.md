@@ -1906,7 +1906,8 @@ carry all three layers of the concept (planet, life, history).
 - Paper-and-ink interface sounds matching the engraved plates: pen
   scratch, page turn, press stamp.
 
-**Music layer** (owner, 2026-12-19; planned, nothing built): arpeggios in
+**Music layer** (owner, 2026-12-19; not in planetsim yet, but see Infinite
+Glass below): arpeggios in
 the manner of Philip Glass, with walks on an elliptic curve deciding what
 changes and when. Own volume and mute, beside master, ambience and events.
 
@@ -1968,8 +1969,30 @@ the game.
 *Open for the owner:* when it plays (always and quiet, only from orbit, or
 at milestones), and its sound (organ, soft synth, or piano-like).
 
-*First step:* an offline render to a WAV file through
-`AudioEngine::render_block`, to listen to before anything goes in the app.
+*Start from Infinite Glass* (owner, 2026-12-20): the owner's own project
+([code](https://github.com/John-Schreiber/infinite-glass), MIT;
+[play it](https://john-schreiber.github.io/infinite-glass/)) already makes
+most of this music. It is the reference for the notes; don't design them again.
+- It has the P, L and R chord walk, additive cells, loops of unequal length
+  (7, 8, 11 and 12 steps), and an elliptic curve walk with points kept as
+  angles. Its curve is y² + y = x³ − 7x + 6, of rank 3, with one point each
+  for beats of 3, 4 and 5. Three voices need no higher rank.
+- `glass/composer.py` and `glass/sources.py` write notes and make no sound,
+  so they can be ported to Rust on their own. `docs/music-theory.md` explains
+  each choice, and the browser version is already a port to compare with.
+- Its sounds come from Surge XT (GPL-3.0, a separate program), so planetsim
+  needs its own voices in `crates/audio`.
+
+*First step:* let the planet play it as it is. Infinite Glass takes control
+messages on this computer (`--udp`, port 9123): intensity, chord moves,
+extra percussion hits, style and volumes. A small bridge sends diversity as
+intensity, an extinction as a low intensity and a drum hit, and an era change
+as a chord move. That tests the mapping by ear before any port. It must be
+off by default and send to this computer only.
+
+*Then:* port the composer, with a test that the same settings and seed give
+the same notes as the original, and render to a WAV file through
+`AudioEngine::render_block` before it goes in the app.
 
 **Technical shape (open)**
 - Bevy's built-in audio plays files with simple spatial sound, but has no
