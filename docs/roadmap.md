@@ -116,12 +116,10 @@ disagree on order, this list wins.
      ([worklog](../worklogs/2026-12-20-matte-ground.md)). The owner wants
      the land matte, realistic and muted. The white sheen now depends on the
      cover (`sheen_*` in `relief.toml`), with none on plants.
-   - **Muted greens, less shine on snow and ice** (owner, 2026-12-20; next
-     after the blue circle). Without the white film the greens are more
-     saturated (0.34 to 0.46 in `green-hover`): tone them towards olive and
-     grey-green. Snow and ice still have the full sheen (`sheen_snow = 1`),
-     which the owner finds maybe too high; look at sea ice too. Pictures for
-     the owner before merging.
+   - **Muted greens, matte snow and ice: done, merged 2026-12-20**
+     ([worklog](../worklogs/2026-12-20-muted-ground.md)). The owner chose the
+     clear muting (`plant_mute = 0.65`) and `sheen_snow = 0.1`; sea ice lost
+     the water's shine.
    - **Fine relief on low ground** (owner, 2026-12-19: the base feels
      stronger, but low elevations need more fine detail). Mountains carry
      the shape today and plains are nearly smooth. Give lowlands forms with
@@ -334,6 +332,8 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
   size), and whether the shore ice and depth tints add to it. Do it with the
   ice threshold that ignores a changed knob (same lines). The edge should
   look like ice: ragged floes and leads, fixed to the ground.
+  Also: ice is still shaded by the moving water waves and can get whitecaps
+  in strong wind.
 - [ ] **Stars** look like soft, blurry squares at 4K. They should be sharp
   points, sized by brightness, without flicker as the camera moves.
 - [ ] **Panels:** Altitude and Forecast float over space at the lower left,

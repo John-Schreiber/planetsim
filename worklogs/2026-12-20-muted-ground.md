@@ -85,6 +85,8 @@ With the committed values: `fast-build` and `lint` exit 0; app tests 127 passed,
 
 ## Decisions for review
 
+The owner chose the first and third from the pictures, 2026-12-20.
+
 - `plant_mute = 0.65`: the clear option looks closest to temperate land from
   the air. Use 0.4 for a greener look, 0 for the old one.
 - `plant_mute_wet = 0.75`: dry ground shows more litter, which keeps dry grass
