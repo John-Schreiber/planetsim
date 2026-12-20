@@ -123,11 +123,20 @@ disagree on order, this list wins.
         layers. Judge only the top few hundred metres, belts and interiors
         apart. Crust that flows sideways counts as lost, not moved.
         Branch `rock-merge` (5a2faa0) changed nothing and stays aside.
-     a2. **Tilt** (next). Beds dip over 10 degrees on most land. Each column
-        has one tilt, collisions only add to it (`columns.rs`), and new
-        layers inherit it. Young cover starts flat on the older, tilted rock
-        (an unconformity); erosion uncovers the old tilt; only collisions
-        tilt, in their belts.
+     a2. **Tilt: done, merged 2026-12-20**
+        ([worklog](../worklogs/2026-12-20-rock-tilt.md)). One unconformity per
+        particle (`bedding.rs`, knobs in `[bedding]` of `strata.toml`): young
+        cover lies flat, erosion uncovers the old tilt, uplift tilts both.
+        Worn belts went from a median of 60 degrees to 17-19; land able to
+        show level bands from about 0.8 % to 2.1-2.6 % at 600 Myr. Changes
+        no world (hash identical); nothing draws tilt yet. Open: what blocks
+        the rest is the layers: only 12-29 % of land has two colours in its
+        top 300 m, and neighbours share their top rocks 30-43 % of the time.
+        Belts as measured cover 64-82 % of land, too much, because the
+        pluton share used for "worn" never falls with erosion. Interiors
+        went from 0-1 % to 5-8 % over 10 degrees (thrust sheets? untested).
+        Dips shown after loading a save differ from before saving (older
+        fault).
      a3. **Folds**, after a2 and after strike follows the belts. Folds are
         smaller than a cell, so the sim keeps only how much the rock was
         squeezed, from where, and which layers were there; the ground detail
