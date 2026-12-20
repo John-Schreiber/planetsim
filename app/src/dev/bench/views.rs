@@ -182,6 +182,9 @@ const EXTRA_VIEWS: &[View] = &[
     View { name: "dry-38km", site: Site::Dry, altitude: 0.006, ..STILL },
     View { name: "dry-hover", site: Site::Dry, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "dry-eye", site: Site::Dry, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    // The sea ice by day, from the magnetic pole's far side toward a sun 20 degrees up at the pole.
+    View { name: "sea-ice-orbit", altitude: 0.5, look_up: 0.2, pole: Some(12.0), pole_tip: -20.0, aurora: false, ..STILL },
+    View { name: "sea-ice-38km", altitude: 0.006, look_up: 0.3, pole: Some(8.0), pole_tip: -20.0, aurora: false, ..STILL },
     View { name: "green-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "green-eye", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
     View { name: "globe-vertex", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, pixel_coast: false, ..STILL },
