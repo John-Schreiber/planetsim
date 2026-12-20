@@ -33,6 +33,9 @@ Task branches start from `master` and merge back into `master`.
 
 ## Next steps (owner, 2026-12-18)
 
+Checked against the code on 2026-12-20: steps 1, 2, 4 and 5 are done, step 3
+is in progress, and of steps 6 and 7 nothing was found in the sim yet.
+
 The order to take work in. The steps' detail and checkpoints are in the
 [joint order](port-plan-0d0e.md#5-steps-and-checkpoints) and the
 [layer 1 plan](layer1-plan.md#2-steps-and-checkpoints); where those
@@ -72,7 +75,7 @@ disagree on order, this list wins.
    green ground, rock walls still blank, saw-toothed shadow edges and a thin
    crease on the terrain, and the speed of rocky ground up close.
    Owner, 2026-12-19, added to this step:
-   - **Drop the old ground patterns entirely** (dunes, mud cracks, salt
+   - **Drop the old ground patterns entirely: done, merged 2026-12-19** (dunes, mud cracks, salt
      polygons, limestone pits, lava lobes, mineral provinces): a relic of
      the focus patch. They were placed by the minerals in the rock, so
      granite grew dunes, at sizes far too large (dunes 1.6 and 16 km apart).
@@ -158,13 +161,14 @@ disagree on order, this list wins.
      which the skylight can use. Start from phase 1 of the
      [older light plan](deprecated/light-weather-water.md), checked against
      the adaptive grid and the 3x relief. It must not pop as tiles change.
-4. **Aurora, first version** (owner, 2026-12-18: soon, as spice): phase 1
+4. **Aurora, first version: done, merged 2026-12-19** (cf12b5a; owner,
+   2026-12-18: soon, as spice): phase 1
    of the [aurora plan](deprecated/aurora.md#phases), driven by knobs, plus
    the view from the ground, since there is one world to zoom through now.
    No sim changes. Budget: under 0.3 ms at 4K. The field as a sim stock
-   and the story hooks come later. **Built on branch `aurora-v1`**
+   and the story hooks come later. Details
    ([worklog](../worklogs/2026-12-19-aurora-v1.md)): drawn as geometry (strip mesh, no marching): orbit +0.09, limb +0.11, pole +0.24, ground +0.33 and over the oval +0.34 ms at 4K. Ground and over miss the 0.3 budget by a little; open: trim those.
-5. **Tick profile and savings**, before G2. After G1 the median tick is
+5. **Tick profile and savings: done, merged 2026-12-19** (b16ac65). After G1 the median tick is
    141.9 ms against a limit of 145 ms after W, and G2's cold phase solves
    the ice twice per tick (12.4 ms each, limit 20 ms for ice).
    Done on `tick-savings` (worklog 2026-12-19): results-neutral, 134 → 114 ms
@@ -277,7 +281,8 @@ fullscreen, vsync, frame limits).
 **Topographic map view** (owner, 2026-12-19: bumped up; now, beside the
 ground work, on its own branch). From
 [growth directions §5](growth-directions.md#5-readable-maps-and-modes).
-1. **First version: a contour overlay** (T, View menu; off by default),
+1. **First version: a contour overlay: done, merged 2026-12-20** (4afd68d;
+   T, View menu; off by default),
    drawn over whatever layer is showing, on the globe, the flat map and
    down to eye level. Settings in `app/assets/topo.toml`, inks in
    `palette.toml`'s `[contour]`.
@@ -458,7 +463,7 @@ fit (owner, 2026-12-11). The rest wait for the review.
 | **Mod perms** | Mod permissions pass: which core fields and rows mods may write, `write_policy` default, grants (owner: after the sim core works) | data-schemas decision 9 | after 0d |
 | **Review** | Re-evaluate the rest of the previous queue in the new context; rewrite layers 2–5 | everything not pulled in | after 1 |
 | 2–5 | Bands outward, game, life, graphics (provisional) | see the replan's layer lists | provisional |
-| Parallel | U1 (UI style, in progress); Early Earth phases 0–4 and 6 as box models (S2/S3, grid-independent); life measurements; owner actions B1–B6 | U1, S2/S3 box-model parts | as available |
+| Parallel | U1 (UI style: `ui-rules`' seven commits still to reapply); Early Earth phases 0–4 and 6 as box models (S2/S3, grid-independent); life measurements; owner actions B1–B6 | U1, S2/S3 box-model parts | as available |
 
 ## Open questions for the owner
 
@@ -488,9 +493,9 @@ fit (owner, 2026-12-11). The rest wait for the review.
   3. *Crust balance knobs* holding land near 0.22–0.24: subduction erosion
      0.0065 (59), hidden crust folds after 1 Myr (27), 1 Myr accretion
      pool (16), rates by node width (15). Default: tuning.
-  4. *Rock columns and `materials.toml` handles* deferred to 0e (20).
-  5. *The crust grid is the leaf space* (11): it must become a fixed
-     `CoarseView` (`interior.crust_level`) before 0d refines.
+  4. *Rock columns and `materials.toml` handles* (20): done in 0e, E1.
+  5. *The crust grid is the leaf space* (11): done in 0d, D1 (plates have
+     their own crust grid).
   6. *Milestones and traits saved as indices and a `u128` mask*, not by
      id: with the data-schemas work.
   7. *Baseline level:* `world_matches_baseline` runs level 6, decision 1
