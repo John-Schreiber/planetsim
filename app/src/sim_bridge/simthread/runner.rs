@@ -446,6 +446,7 @@ impl SimLoopState {
             life_cells,
             fire_cells,
             climate_cells,
+            ice_temp_c: world.params.climate.ice_temp_c,
             audio_cells: Vec::new(),
             ground_cells,
             regolith_m,

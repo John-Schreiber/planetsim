@@ -171,6 +171,8 @@ pub(crate) struct Frame {
     /// Climate per cell for the weather and waves: wind east, wind north
     /// (m/s), precipitation (m/yr), temperature (°C).
     pub(crate) climate_cells: Vec<[f32; 4]>,
+    /// The live temperature under which the sea freezes, °C (`climate.ice_temp_c`).
+    pub(crate) ice_temp_c: f64,
     /// Compact per-cell surface cues packed on the prep thread for the audio
     /// engine: `[forest_canopy, precip_norm, ice_cover, volcanic_glow]` (`0..=255`).
     pub(crate) audio_cells: Vec<[u8; 4]>,

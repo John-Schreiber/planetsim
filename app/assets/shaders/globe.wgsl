@@ -213,8 +213,38 @@ fn fbm3(p: vec3<f32>, base: f32, footprint: f32, y_from: i32, z_from: i32, z_rid
 }
 
 // The baked life tiles (noisetex.rs `life_image`): r plankton bloom swirls,
-// g tree crowns, each about 0.5 on average, with a full mip chain. Their
+// g tree crowns, b ice plates, each about 0.5 on average, with a full mip chain. Their
 // bindings come from `shader_defs.rs` and layout constants from `noisetex.rs`.
+
+// One size of ice plates: the part of a sea with this much ice `cover` (0-1)
+// that is frozen at `p`. The tile's blue channel holds the cover at which each
+// spot freezes, every value equally common, so the frozen share of an area is
+// its cover. `soft`: the width of a plate's edge, in cover. Plates smaller
+// than a pixel fade to the plain cover.
+fn ice_plates(p: vec3<f32>, cover: f32, plate_m: f32, soft: f32, footprint: f32) -> f32 {
+    let period = plate_m * ICE_PLATES / bitcast<f32>(g.cells.w);
+    let lod = max(log2(max(footprint * LIFE_TEXELS / period, 1e-6)), 0.0);
+    let fade = smoothstep(2.0, 4.5, lod);
+    if (fade >= 1.0) {
+        return cover;
+    }
+    let s = min(soft * exp2(lod), 1.0);
+    let t = life_tile(p, period, footprint).b;
+    return mix(clamp((cover * (1.0 + s) - t) / s, 0.0, 1.0), cover, fade);
+}
+
+// The sea ice's shape: large plates of pack, broken into floes with narrow
+// leads between them. Fixed to the ground, in real kilometres (relief.toml).
+fn ice_floes(up: vec3<f32>, cover: f32, footprint: f32) -> f32 {
+    if (cover <= 0.0 || cover >= 1.0) {
+        return clamp(cover, 0.0, 1.0);
+    }
+    let pack = ice_plates(up, cover, SEA_ICE_PACK_M, 0.35, footprint);
+    if (pack <= 0.0 || pack >= 1.0) {
+        return pack;
+    }
+    return ice_plates(OCTAVE_ROT * up, pack, SEA_ICE_FLOE_M, 0.06, footprint);
+}
 
 // A life tile laid on the sphere, `period` radii a tile: projected along the
 // axis `p` points most nearly along (one read; two or three blended near the
@@ -904,12 +934,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             }
             let bloom = in.life.z * swirl * (1.0 - 0.5 * smoothstep(1000.0, 5000.0, depth_m));
             sea = mix(sea, vec3<f32>(0.05, 0.22, 0.20), clamp(bloom, 0.0, 1.0) * 0.55);
-            // Sea ice is where the sea's temperature is under the ice
-            // threshold (as the map draws it), not guessed from the cell
-            // colour: offshore that colour blends from warm land to blue sea
-            // and passes through neutral grey. Two degrees of soft edge.
-            let sea_c = in.climate.w * 80.0 - 40.0;
-            sea_ice = 1.0 - smoothstep(SEA_ICE_TEMP_C - 1.0, SEA_ICE_TEMP_C + 1.0, sea_c);
+            // How much of the sea is frozen here comes from the simulation's
+            // sea temperatures (prep.rs `sea_ice_cover`); floes and leads
+            // give that share its shape.
+            sea_ice = ice_floes(up, in.fire_ice.y, footprint);
             base = mix(sea, SEA_ICE_RGB, sea_ice);
         }
         // Waves: trains of crests lying across the simulation's wind,
@@ -921,7 +949,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let dir = select(east, wind / max(speed, 1e-3), speed > 0.3);
         let waves = wind_waves(up, dir, speed, footprint, globals.time);
         let rough = 1.0 - waves.resolved;
-        n = normalize(n0 - waves.slope);
+        // Frozen sea lies still: no waves here, and no whitecaps below.
+        n = normalize(n0 - waves.slope * (1.0 - sea_ice));
         // Ice has no mirror: its sky reflection goes with the water.
         let fres = (1.0 - sea_ice) * (0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0));
         // Calm water: a tight bright glint; from afar: a broad, dimmer
@@ -939,7 +968,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // and trailing downwind in streaks (static noise smeared along
         // the wind, three taps; the crests carry the motion); from afar,
         // a paler sea.
-        let gale = smoothstep(9.0, 18.0, speed);
+        let gale = smoothstep(9.0, 18.0, speed) * (1.0 - sea_ice);
         if (gale > 0.0) {
             let fq = up * 2600.0;
             let streak = (vnoise(fq - dir * 1.6) + vnoise(fq) + vnoise(fq + dir * 1.6)) / 3.0;
@@ -1088,9 +1117,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         rgb += vec3<f32>(1.0, 0.72, 0.38) * lit * 1.6 * night;
     }
     // Wildfires on the night side: thin fire fronts drifting downwind.
-    if (land && in.fire > 0.01 && g.detail.z > 0.5) {
+    if (land && in.fire_ice.x > 0.01 && g.detail.z > 0.5) {
         let night = (1.0 - smoothstep(-0.15, 0.02, dot(up, s))) * g.detail.z;
-        rgb += wildfire(in.fire, in.climate, up, east, north, footprint) * g.detail.y * night;
+        rgb += wildfire(in.fire_ice.x, in.climate, up, east, north, footprint) * g.detail.y * night;
     }
     rgb = player_effects(rgb, up, footprint);
     if (g.topo.x > 0.0) {

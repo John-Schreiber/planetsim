@@ -209,11 +209,14 @@ const GAP_CELLS: usize = 4;
 const CANOPY_PERIOD: f32 = 0.00095;
 const CANOPY_FINE: f32 = 0.000133;
 
+/// Ice: plates across the tile (their size on the globe is `sea_ice_*_km`, relief.toml).
+const ICE_PLATES: usize = 16;
+
 /// The life tiles' layout as WGSL constants, put in front of globe.wgsl
 /// (`effects::globe_wgsl`), so the shader and the bake share one source.
 pub fn life_wgsl_consts() -> String {
     format!(
-        "const LIFE_TEXELS: f32 = {LIFE_N}.0;\nconst BLOOM_PERIOD: f32 = {BLOOM_PERIOD:?};\nconst BLOOM_FINE: f32 = {BLOOM_FINE:?};\nconst CANOPY_PERIOD: f32 = {CANOPY_PERIOD:?};\nconst CANOPY_FINE: f32 = {CANOPY_FINE:?};\n"
+        "const LIFE_TEXELS: f32 = {LIFE_N}.0;\nconst BLOOM_PERIOD: f32 = {BLOOM_PERIOD:?};\nconst BLOOM_FINE: f32 = {BLOOM_FINE:?};\nconst CANOPY_PERIOD: f32 = {CANOPY_PERIOD:?};\nconst CANOPY_FINE: f32 = {CANOPY_FINE:?};\nconst ICE_PLATES: f32 = {ICE_PLATES}.0;\n"
     )
 }
 
@@ -317,18 +320,59 @@ fn canopy_tile() -> Vec<f32> {
     v
 }
 
+/// Sea ice plates: the share of ice cover at which each spot freezes. Cracked
+/// plates (the cells nearest to jittered points, their borders roughened by
+/// noise) each freeze at their own cover, neighbours at similar ones; the
+/// cracks between them freeze last, as leads. Ranked, so that every cover is
+/// equally common and a cover of c freezes the share c of the tile.
+fn ice_tile() -> Vec<f32> {
+    let n = LIFE_N;
+    let per = ICE_PLATES as i32;
+    let r01 = |x: u32| (x >> 8) as f32 / (1u32 << 24) as f32;
+    let v: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let q = [(i % n) as f32 / n as f32 * per as f32, (i / n) as f32 / n as f32 * per as f32];
+            let warp = |s: u32| 0.7 * pfbm2(q, ICE_PLATES, 4, s);
+            let p = [q[0] + warp(21), q[1] + warp(22)];
+            let (gx, gy) = (p[0].floor() as i32, p[1].floor() as i32);
+            let (mut d1, mut d2, mut own) = (f32::MAX, f32::MAX, 0.0);
+            for (dx, dy) in (-2..=2).flat_map(|dy| (-2..=2).map(move |dx| (dx, dy))) {
+                let h = pcg3([(gx + dx).rem_euclid(per) as u32, (gy + dy).rem_euclid(per) as u32, 0x1ce0]);
+                let c = [(gx + dx) as f32 + r01(h[0]), (gy + dy) as f32 + r01(h[1])];
+                let d = ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)).sqrt();
+                if d < d1 {
+                    (d1, d2, own) = (d, d1, r01(h[2]));
+                } else if d < d2 {
+                    d2 = d;
+                }
+            }
+            let patch = pfbm2([q[0] / 4.0, q[1] / 4.0], ICE_PLATES / 4, 2, 23);
+            let crack = 1.0 - ((d2 - d1) / 0.22).min(1.0);
+            0.5 * own + 0.9 * patch + 1.2 * crack
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by(|&a, &b| v[a].total_cmp(&v[b]).then(a.cmp(&b)));
+    let mut rank = vec![0.0; v.len()];
+    for (k, &i) in order.iter().enumerate() {
+        rank[i] = (k as f32 + 0.5) / v.len() as f32;
+    }
+    rank
+}
+
 /// The life tiles, RGBA8 (linear) with a full mip chain, so a pattern finer
 /// than the pixel averages to no change instead of shimmering: r the bloom
-/// swirls, g the tree crowns (both about 0.5 on average), b and a unused.
+/// swirls, g the tree crowns, b the ice plates (each about 0.5 on average), a unused.
 /// The globe shader reads each at two scales (globe.wgsl `life_tile`).
 pub fn life_image() -> Image {
-    let (bloom, canopy) = (bloom_tile(), canopy_tile());
-    let mut level: Vec<[f32; 2]> = bloom.into_iter().zip(canopy).map(|(b, c)| [b, c]).collect();
+    let (bloom, canopy, ice) = (bloom_tile(), canopy_tile(), ice_tile());
+    let mut level: Vec<[f32; 3]> = bloom.into_iter().zip(canopy).zip(ice).map(|((b, c), i)| [b, c, i]).collect();
     let mut n = LIFE_N;
     let mut bytes = Vec::new();
     let mut levels = 0;
     loop {
-        bytes.extend(level.iter().flat_map(|t| [(t[0] * 255.0).round() as u8, (t[1] * 255.0).round() as u8, 128, 255]));
+        bytes.extend(level.iter().flat_map(|t| [(t[0] * 255.0).round() as u8, (t[1] * 255.0).round() as u8, (t[2] * 255.0).round() as u8, 255]));
         levels += 1;
         if n == 1 {
             break;
@@ -339,7 +383,7 @@ pub fn life_image() -> Image {
                 let (x, y) = (2 * (i % h), 2 * (i / h));
                 let at = |x: usize, y: usize| level[y * n + x];
                 let s = [at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
-                [0, 1].map(|c| s.iter().map(|t| t[c]).sum::<f32>() / 4.0)
+                [0, 1, 2].map(|c| s.iter().map(|t| t[c]).sum::<f32>() / 4.0)
             })
             .collect();
         n = h;
@@ -427,12 +471,12 @@ mod tests {
         let texels: usize = (0..levels).map(|l| (LIFE_N >> l) * (LIFE_N >> l)).sum();
         assert_eq!(data.len(), 4 * texels);
         let last = &data[data.len() - 4..];
-        for (c, &mean) in last[..2].iter().enumerate() {
+        for (c, &mean) in last[..3].iter().enumerate() {
             assert!((mean as i32 - 128).abs() <= 2, "channel {c} averages {mean}");
         }
         // Seams: the mean step across the tile's edge is no bigger than the
         // mean step between neighbours inside it.
-        for c in 0..2 {
+        for c in 0..3 {
             let at = |x: usize, y: usize| data[4 * (y * LIFE_N + x) + c] as f32;
             let step = |a: usize, b: usize| (0..LIFE_N).map(|y| (at(a, y) - at(b, y)).abs()).sum::<f32>() / LIFE_N as f32;
             let edge = step(LIFE_N - 1, 0);

@@ -121,7 +121,7 @@ pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<
 use crate::util::math::srgb_to_linear;
 
 /// Words per cell in the packed record (see [`pack_cells`]).
-pub(crate) const CELL_WORDS: usize = 14;
+pub(crate) const CELL_WORDS: usize = 15;
 
 /// 0–1 to 16 bits (the low half of a WGSL `unpack2x16unorm` pair first).
 fn unorm16x2(a: f32, b: f32) -> u32 {
@@ -175,6 +175,8 @@ struct CellExtras {
     climate: Vec<[f32; 4]>,
     ground: Vec<[[f32; 4]; 4]>,
     fire: Vec<f32>,
+    /// Share of the sea that is frozen ([`sea_ice_cover`]).
+    sea_ice: Vec<f32>,
 }
 
 /// One record of [`CELL_WORDS`] words per cell:
@@ -193,13 +195,14 @@ struct CellExtras {
 /// | 11   | ground C: organic carbon, regolith cover, wetness, grain (unorm8 ×4) |
 /// | 12   | ground D: ridge, rockiness, age, erosion (unorm8 ×4) |
 /// | 13   | wildfire activity (unorm8), sub-cell roughness `√(rough / ROUGH_MAX_M)` (unorm8), then the coast noise amplitude (16 bits of 0 … `shore::NOISE_AMP_MAX`, `shore::cell_noise_amp`) |
+/// | 14   | share of the sea that is frozen (unorm16; carried onto the shore's land cells), unused |
 ///
 /// Words 9–12 are `sim::ground::ground_words` (docs/deprecated/globe-surface-texture.md §2).
 ///
 /// The layout is per cell, not per render vertex, so other consumers (a
 /// flat map, terrain tiles) can read the same buffer.
 fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp: &[f32], rough: &[f32], x: &CellExtras) -> Vec<u32> {
-    let CellExtras { coast, life, climate, ground, fire } = x;
+    let CellExtras { coast, life, climate, ground, fire, sea_ice } = x;
     let mut out = vec![0u32; e.len() * CELL_WORDS];
     for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
         w[0] = e[i].to_bits();
@@ -223,8 +226,49 @@ fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp:
         let a = ((amp.get(i).copied().unwrap_or(0.0) as f64 / crate::render::shore::NOISE_AMP_MAX).clamp(0.0, 1.0) * top as f64).round() as u32;
         let rn = (rough.get(i).copied().unwrap_or(0.0) / sim_detail::detail::ROUGH_MAX_M).clamp(0.0, 1.0).sqrt();
         w[13] = unorm8x4([fire.get(i).copied().unwrap_or(0.0), rn, 0.0, 0.0]) | (a << (32 - crate::render::shore::NOISE_AMP_BITS));
+        w[14] = unorm16x2(sea_ice.get(i).copied().unwrap_or(0.0), 0.0);
     }
     out
+}
+
+/// Per cell, the share of the sea that is frozen (0–1): from all ice `edge_c` below the freezing point to open
+/// water `edge_c` above it. Neighbouring cells often differ by more than that, so the cover is averaged with the
+/// sea cells around it `passes` times (which keeps its total), or the edge would trace the cells' squares. Land
+/// cells have no sea to freeze; those by the shore carry their sea neighbours' mean, so the land's own
+/// temperature does not reach into the water.
+fn sea_ice_cover(space: &sim_space::Space, above: &[f32], climate: &[[f32; 4]], freeze_c: f32, edge_c: f32, passes: u32) -> Vec<f32> {
+    if climate.len() != above.len() {
+        return Vec::new();
+    }
+    let sea = |i: usize| above[i] < 0.0;
+    let mut cover: Vec<f32> = (0..above.len())
+        .map(|i| if sea(i) { ((freeze_c + edge_c - climate[i][3]) / (2.0 * edge_c)).clamp(0.0, 1.0) } else { 0.0 })
+        .collect();
+    for _ in 0..passes {
+        // An eighth of the difference to each neighbour: symmetric, so what one cell gains the other loses.
+        cover = (0..above.len())
+            .map(|i| {
+                let flow = |j: usize| if sea(j) { (cover[j] - cover[i]) / 8.0 } else { 0.0 };
+                if sea(i) { (cover[i] + space.neighbours(i).iter().map(|n| flow(n.leaf as usize)).sum::<f32>()).clamp(0.0, 1.0) } else { 0.0 }
+            })
+            .collect();
+    }
+    // Two rings of land, so the drawing's blend between cells finds no bare land at the shore.
+    let mut known: Vec<bool> = (0..above.len()).map(sea).collect();
+    for _ in 0..2 {
+        let ring: Vec<(usize, f32)> = (0..above.len())
+            .filter(|&i| !known[i])
+            .filter_map(|i| {
+                let (sum, n) = space.neighbours(i).iter().map(|n| n.leaf as usize).filter(|&j| known[j]).fold((0.0, 0), |(s, n), j| (s + cover[j], n + 1));
+                (n > 0).then(|| (i, sum / n as f32))
+            })
+            .collect();
+        for (i, c) in ring {
+            cover[i] = c;
+            known[i] = true;
+        }
+    }
+    cover
 }
 
 fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env: &mut Vec<f32>, gap: f32) -> Prepared {
@@ -275,7 +319,10 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
     let above: Vec<f32> = elev.iter().map(|&h| h - sea).collect();
     let land: Vec<f32> = above.iter().map(|&x| x.max(0.0)).collect();
     let grad = land_gradient(&topo.space, &land);
+    let relief = crate::input::camera::relief_config();
+    let sea_ice = sea_ice_cover(&topo.space, &above, &frame.climate_cells, frame.ice_temp_c as f32, relief.sea_ice_edge_c, relief.sea_ice_smooth);
     let extras = CellExtras {
+        sea_ice,
         coast: std::mem::take(&mut frame.coast),
         life: std::mem::take(&mut frame.life_cells),
         climate: std::mem::take(&mut frame.climate_cells),
@@ -331,4 +378,27 @@ fn pack_audio_cells(n: usize, glow: &[f32], x: &CellExtras) -> Vec<[u8; 4]> {
             [q(forest), q(precip), q(ice), q(vol)]
         })
         .collect()
+}
+
+#[cfg(test)]
+mod sea_ice_tests {
+    use super::sea_ice_cover;
+
+    /// The drawn ice follows the freezing point it is given, keeps its total when smoothed, and the shore's
+    /// land takes the sea's cover, not its own temperature.
+    #[test]
+    fn cover_follows_the_freezing_point() {
+        let topo = crate::render::topology::Topology::new(4, 1);
+        let space = &topo.space;
+        let n = space.len();
+        // Sea, but for one cold land cell; colder toward one side.
+        let land = n / 2;
+        let above: Vec<f32> = (0..n).map(|i| if i == land { 100.0 } else { -100.0 }).collect();
+        let climate: Vec<[f32; 4]> = (0..n).map(|i| [0.0, 0.0, 0.0, if i == land { -60.0 } else { -20.0 + 40.0 * i as f32 / n as f32 }]).collect();
+        let total = |freeze: f32, passes: u32| sea_ice_cover(space, &above, &climate, freeze, 1.0, passes).iter().enumerate().filter(|&(i, _)| i != land).map(|(_, c)| c).sum::<f32>();
+        assert!(total(-2.0, 2) > 1.5 * total(-10.0, 2));
+        let (raw, smooth) = (total(-10.0, 0), total(-10.0, 2));
+        assert!((raw - smooth).abs() < 0.01 * raw, "smoothing changed the ice: {raw} to {smooth}");
+        assert_eq!(sea_ice_cover(space, &above, &climate, -90.0, 1.0, 2)[land], 0.0);
+    }
 }

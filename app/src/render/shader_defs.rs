@@ -97,7 +97,8 @@ struct VertexOutput {
     @location(10) ground_b: vec4<f32>,
     @location(11) ground_c: vec4<f32>,
     @location(12) ground_d: vec4<f32>,
-    @location(13) fire: f32,
+    // x: wildfire activity, y: share of the sea that is frozen.
+    @location(13) fire_ice: vec2<f32>,
     // x: cells' height floored at sea level, y: what the surface adds to the coast
     // surface (m), z: the cells' height code, w: the cells' coast noise amplitude.
     @location(14) coast_fd: vec4<f32>,
@@ -189,16 +190,18 @@ fn palette_linear(c: [f64; 3]) -> bevy::prelude::LinearRgba {
     bevy::prelude::Color::srgb(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0).to_linear()
 }
 
-/// The sea ice's colour (the palette's `sea_ice`, linear) and the temperature
-/// under which the sea freezes (`climate.ice_temp_c`, as the map draws it).
+/// The sea ice's colour (the palette's `sea_ice`, linear) and its plates' sizes (`relief.toml`).
+/// Where it lies comes with the cells (`prep::sea_ice_cover`).
 fn sea_ice_wgsl() -> String {
+    let r = crate::input::camera::relief_config();
     let lin = palette_linear(sim::palette::get().colour.sea_ice);
     format!(
-        "const SEA_ICE_RGB: vec3<f32> = vec3<f32>({}, {}, {});\nconst SEA_ICE_TEMP_C: f32 = {};",
+        "const SEA_ICE_RGB: vec3<f32> = vec3<f32>({}, {}, {});\nconst SEA_ICE_PACK_M: f32 = {};\nconst SEA_ICE_FLOE_M: f32 = {};",
         wgsl_f32(lin.red),
         wgsl_f32(lin.green),
         wgsl_f32(lin.blue),
-        wgsl_f32(sim::Params::default().climate.ice_temp_c as f32),
+        wgsl_f32(r.sea_ice_pack_km * 1000.0),
+        wgsl_f32(r.sea_ice_floe_km * 1000.0),
     )
 }
 

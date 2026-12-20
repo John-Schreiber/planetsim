@@ -51,6 +51,16 @@
 #                  Open water and the snow and mica glints don't use these.
 #                  Owner, 2026-12-20: a matte, realistic, muted look.
 #
+#   sea_ice_*      the shape of the frozen sea's edge. Where it lies follows the
+#                  simulation's sea temperature and its live freezing point
+#                  (climate.ice_temp_c). sea_ice_edge_c: degrees either side of
+#                  freezing over which a cell goes from all ice to open water.
+#                  sea_ice_smooth: how many times the cover is averaged with
+#                  the neighbouring sea cells, so the edge does not trace the
+#                  cells. sea_ice_pack_km and sea_ice_floe_km: the width of the
+#                  large plates of pack at the edge and of the floes they
+#                  break into, km on the ground.
+#
 #   plant_mute     how far plant cover is muted at the same lightness: 0 is the
 #                  simulation's full colour, 1 the palette's straw (dead leaves
 #                  and litter among the live ones). It works on any pigment.
@@ -86,5 +96,9 @@ sheen_wet = 0.5
 sheen_wet_from = 0.5
 sheen_snow = 0.1
 sheen_sea_ice = 0.15
+sea_ice_edge_c = 1.0
+sea_ice_smooth = 2
+sea_ice_pack_km = 40.0
+sea_ice_floe_km = 5.0
 plant_mute = 0.65
 plant_mute_wet = 0.75
