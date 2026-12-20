@@ -112,17 +112,16 @@ disagree on order, this list wins.
      (`ground.rs`), so this needs a link to oxygen (sim branch).
      The gullies must be real ground or a fixed baked shape, not noise, and
      not move with zoom.
-   - **Matte ground** (owner, 2026-12-20, from the green hills in the bench:
-     too much specular). The look is matte, realistic and muted. Goes right
-     after the tile-edge crease. Cause as read in `globe.wgsl`, not yet
-     tested: all land gets the same white GGX sheen (F0 0.04), also under
-     full plant cover. By hand, at roughness 0.9, it adds about 0.015 seen
-     head on and 0.2 with sun and view both 10 degrees off the surface,
-     against a dark green of roughly 0.05. Make the land sheen a knob in
-     `relief.toml`, close to none on plants and dry soil, less in hollows;
-     keep it for water, ice and wet ground. Check that the diffuse part
-     doesn't glow at grazing angles either. Pictures of the green, dry, snow
-     and coast views before and after, for the owner.
+   - **Matte ground: first part done, merged 2026-12-20**
+     ([worklog](../worklogs/2026-12-20-matte-ground.md)). The owner wants
+     the land matte, realistic and muted. The white sheen now depends on the
+     cover (`sheen_*` in `relief.toml`), with none on plants.
+   - **Muted greens, less shine on snow and ice** (owner, 2026-12-20; next
+     after the blue circle). Without the white film the greens are more
+     saturated (0.34 to 0.46 in `green-hover`): tone them towards olive and
+     grey-green. Snow and ice still have the full sheen (`sheen_snow = 1`),
+     which the owner finds maybe too high; look at sea ice too. Pictures for
+     the owner before merging.
    - **Fine relief on low ground** (owner, 2026-12-19: the base feels
      stronger, but low elevations need more fine detail). Mountains carry
      the shape today and plains are nearly smooth. Give lowlands forms with
