@@ -156,6 +156,11 @@ pub(crate) struct ReliefConfig {
     pub(crate) sheen_wet_from: f32,
     pub(crate) sheen_snow: f32,
     pub(crate) sheen_sea_ice: f32,
+    /// The sea ice's edge and plates (see `relief.toml`).
+    pub(crate) sea_ice_edge_c: f32,
+    pub(crate) sea_ice_smooth: u32,
+    pub(crate) sea_ice_pack_km: f32,
+    pub(crate) sea_ice_floe_km: f32,
     /// How far plant cover is muted toward straw at the same lightness, and the share of it on wet or wooded ground, 0-1.
     pub(crate) plant_mute: f32,
     pub(crate) plant_mute_wet: f32,
@@ -177,8 +182,12 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
                 && cfg.snow_slope_lo < cfg.snow_slope_hi
                 && cfg.snow_edge >= 0.0
                 && [cfg.sheen_plant, cfg.sheen_dry, cfg.sheen_wet, cfg.sheen_snow, cfg.sheen_sea_ice, cfg.plant_mute, cfg.plant_mute_wet].iter().all(|s| (0.0..=1.0).contains(s))
-                && (0.0..1.0).contains(&cfg.sheen_wet_from),
-            "relief.toml: format 2, step > 1, 1 <= min <= default <= max, sheens and plant_mute 0-1"
+                && (0.0..1.0).contains(&cfg.sheen_wet_from)
+                && cfg.sea_ice_edge_c > 0.0
+                && cfg.sea_ice_smooth <= 16
+                && cfg.sea_ice_floe_km > 0.0
+                && cfg.sea_ice_floe_km <= cfg.sea_ice_pack_km,
+            "relief.toml: format 2, step > 1, 1 <= min <= default <= max, sheens and plant_mute 0-1, sea_ice_edge_c > 0, sea_ice_smooth <= 16, 0 < floe <= pack km"
         );
         cfg
     })

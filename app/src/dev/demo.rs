@@ -300,6 +300,30 @@ const LOWSUN_DEMO: &[(f32, &str)] = &[
     (50.2, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=seaice`: the edge of the sea ice in a frozen channel near
+/// the pole, from afar and close up (worklogs/2026-12-20-sea-ice.md).
+const SEAICE_DEMO: &[(f32, &str)] = &[
+    (4.0, "uninspect"),
+    (4.2, "bare"),
+    (4.3, "pause"),
+    (4.4, "viewpole=12,0.7,-16"),
+    (10.0, "shot"),
+    (10.1, "viewpole=12,1.0,-16"),
+    (15.7, "shot"),
+    (15.8, "at=65.93,28.75,0.1"),
+    (21.4, "shot"),
+    (21.5, "at=69.2,24.6,0.05"),
+    (27.1, "shot"),
+    (27.2, "viewpole=12,0.5,-20"),
+    (27.3, "look=0.2"),
+    (32.9, "shot"),
+    (33.0, "viewpole=8,0.006,-20"),
+    (33.1, "look=0.3"),
+    (38.7, "shot"),
+    (38.8, "at=56.2,-46.1,0.1"),
+    (44.4, "shot"),
+];
+
 /// `PLANETSIM_DEMO=aurora` (with `PLANETSIM_DEMO_SITE=polar`: the highest
 /// land north of 57°): the aurora from orbit, at the limb and from the ground
 /// (docs/deprecated/aurora.md, phase 1 and 4), at a held hour with the sun on
@@ -529,6 +553,7 @@ pub(crate) fn demo(
         Some("overhead") => OVERHEAD_DEMO,
         Some("aurora") => AURORA_DEMO,
         Some("lowsun") => LOWSUN_DEMO,
+        Some("seaice") => SEAICE_DEMO,
         Some("coastab") => COASTAB_DEMO,
         Some("ui") => UI_DEMO,
         Some("spaceview") => SPACEVIEW_DEMO,
@@ -726,6 +751,18 @@ pub(crate) fn demo(
                 orbit.target_altitude = alt;
                 orbit.heading = f.get(3).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).to_radians();
                 orbit.look_pitch = 0.0;
+            }
+            _ if what.starts_with("at=") => {
+                // `at=lat,yaw,alt`: straight down on a place of the globe, whatever
+                // site was picked: degrees, altitude in radii; the sun stays.
+                let f: Vec<f64> = what[3..].split(',').filter_map(|v| v.parse().ok()).collect();
+                if let [lat, yaw, alt] = f[..] {
+                    orbit.spin = false;
+                    orbit.flying = None;
+                    (orbit.pitch, orbit.yaw) = (lat.to_radians(), yaw.to_radians());
+                    (orbit.altitude, orbit.target_altitude) = (alt, alt);
+                    orbit.look_pitch = 0.0;
+                }
             }
             _ if what.starts_with("viewpole=") => {
                 // `viewpole=D,alt[,tip]`: the camera `D`° from the magnetic pole on

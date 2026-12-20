@@ -208,6 +208,7 @@ struct CellSample {
     ground_c: vec4<f32>,
     ground_d: vec4<f32>,
     fire: f32,
+    sea_ice: f32,
     amp: f32,
     rough: f32,
     leaf_spacing: f32,
@@ -246,6 +247,7 @@ fn accum_leaf(cell: u32, wc: f32, acc: ptr<function, CellSample>) {
         let w13 = cell_data[base + 13u];
         let w13_f = unpack4x8unorm(w13);
         (*acc).fire += w * w13_f.x;
+        (*acc).sea_ice += w * unpack2x16unorm(cell_data[base + 14u]).x;
         @if(GLOBE_TILES) {
             let rn = w13_f.y;
             (*acc).rough += w * (rn * rn * ROUGH_MAX_M);
@@ -312,6 +314,7 @@ fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellS
         (*acc).ground_c *= inv;
         (*acc).ground_d *= inv;
         (*acc).fire *= inv;
+        (*acc).sea_ice *= inv;
         (*acc).rough *= inv;
         (*acc).amp *= inv;
         (*acc).leaf_spacing *= inv;
@@ -353,7 +356,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         0.0,
         0.0,
         0.0,
-        0.0,
+        0.0, 0.0,
     );
     var up = vec3<f32>(0.0, 1.0, 0.0);
     var v_spacing = 0.0;
@@ -618,7 +621,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.ground_b = ground_b;
     out.ground_c = ground_c;
     out.ground_d = ground_d;
-    out.fire = acc.fire;
+    out.fire_ice = vec2<f32>(acc.fire, clamp(acc.sea_ice, 0.0, 1.0));
     out.lod_info = lod_info;
     out.coast_fd = coast_fd;
     if (DEBUG_ID != 0u) {
