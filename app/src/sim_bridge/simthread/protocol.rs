@@ -179,6 +179,8 @@ pub(crate) struct Frame {
     /// What the ground is made of, per cell: words A–D of
     /// `sim::ground::ground_words` (land only; zero at sea).
     pub(crate) ground_cells: Vec<[[f32; 4]; 4]>,
+    /// Where two rocks meet, per cell (`sim::render::cell_colors_drawn`).
+    pub(crate) rock_cells: Vec<[f32; 4]>,
     /// Per-leaf rock-column & regolith fields for `TileCtx` (0e E2; L1 #36, #40).
     pub(crate) regolith_m: Vec<f32>,
     pub(crate) top_material: Vec<u16>,

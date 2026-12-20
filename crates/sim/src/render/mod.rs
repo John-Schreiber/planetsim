@@ -8,7 +8,7 @@ mod colors;
 mod equirect;
 mod fields;
 
-pub use colors::{cell_colors, cell_colors_with, lineage_hue};
+pub use colors::{cell_colors, cell_colors_drawn, cell_colors_with, lineage_hue};
 pub use equirect::equirect;
 pub use fields::{FaunaSpot, climate_cells, coast_weights, fauna, life_fields, map_nearest_regions, rivers, volcanic_glow, wildfire};
 

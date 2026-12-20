@@ -267,7 +267,27 @@ pub fn cell_colors(world: &World, layer: Layer) -> Vec<[f32; 3]> {
 
 /// [`cell_colors`] with the ground already derived
 /// ([`crate::ground::ground_cells`]; only read for [`Layer::Terrain`]).
-pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::CellGround]) -> Vec<[f32; 3]> {
+pub fn cell_colors_with(
+    world: &World,
+    layer: Layer,
+    ground: &[crate::ground::CellGround],
+) -> Vec<[f32; 3]> {
+    cell_colors_drawn(world, layer, ground, &[]).0
+}
+
+/// [`cell_colors_with`], and per cell the two rocks that meet there
+/// ([`crate::ground::ground_cells_drawn`]) as the shader draws them: the
+/// light rock's share, then how much lighter than the dark one the cell looks
+/// over it, per channel, in linear light and parts of the cell's own colour.
+/// Plants, ice and lakes cover that as they cover the rock. All zero where
+/// one rock lies alone and on every layer but Terrain.
+pub fn cell_colors_drawn(
+    world: &World,
+    layer: Layer,
+    ground: &[crate::ground::CellGround],
+    pairs: &[Option<crate::ground::RockPair>],
+) -> (Vec<[f32; 3]>, Vec<[f32; 4]>) {
+    use sim_detail::geology::to_linear;
     let c = &world.climate;
     let palette = if layer == Layer::Life { Some(life_palette(world)) } else { None };
     let plants = if layer == Layer::Terrain { Some(plant_colours(world)) } else { None };
@@ -275,22 +295,38 @@ pub fn cell_colors_with(world: &World, layer: Layer, ground: &[crate::ground::Ce
         .into_par_iter()
         .map(|i| {
             let e = world.elevation()[i];
-            let sample = ColorSample {
-                elev: e,
-                temp_c: c.temperature_c[i],
-                ice_m: world.ice()[i],
-                precip_m_yr: c.precip_m_yr[i],
-                vegetation: c.vegetation[i],
-                basin_depth: world.flow.filled[i] - e,
-                lake_fraction: world.flow.lake_fraction[i],
-                soil_fertility: world.soil_fertility()[i],
-                sea_fertility: world.sea_fertility()[i],
-                dry_rgb: if layer == Layer::Terrain { ground[i].comp.colour() } else { [0.0; 3] },
-                plant_rgb: plants.as_ref().and_then(|ps| ps[i]),
-                cell: i,
+            let colour = |dry_rgb: [f64; 3]| {
+                let sample = ColorSample {
+                    elev: e,
+                    temp_c: c.temperature_c[i],
+                    ice_m: world.ice()[i],
+                    precip_m_yr: c.precip_m_yr[i],
+                    vegetation: c.vegetation[i],
+                    basin_depth: world.flow.filled[i] - e,
+                    lake_fraction: world.flow.lake_fraction[i],
+                    soil_fertility: world.soil_fertility()[i],
+                    sea_fertility: world.sea_fertility()[i],
+                    dry_rgb,
+                    plant_rgb: plants.as_ref().and_then(|ps| ps[i]),
+                    cell: i,
+                };
+                layer_color_and_shade(world, layer, &sample, palette.as_ref(), 1.0).0
             };
-            let (rgb, _) = layer_color_and_shade(world, layer, &sample, palette.as_ref(), 1.0);
-            rgb.map(|x| (x / 255.0) as f32)
+            let rgb = colour(if layer == Layer::Terrain {
+                ground[i].comp.colour()
+            } else {
+                [0.0; 3]
+            });
+            let rocks = match pairs.get(i) {
+                Some(Some(p)) if layer == Layer::Terrain => {
+                    let [dark, light] = p.colours.map(|c| to_linear(colour(c)));
+                    let mean = to_linear(rgb);
+                    let step = [0, 1, 2].map(|k| ((light[k] - dark[k]) / mean[k].max(1e-3)) as f32);
+                    [p.light_share as f32, step[0], step[1], step[2]]
+                }
+                _ => [0.0; 4],
+            };
+            (rgb.map(|x| (x / 255.0) as f32), rocks)
         })
-        .collect()
+        .unzip()
 }

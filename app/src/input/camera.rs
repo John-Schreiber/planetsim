@@ -141,6 +141,11 @@ pub(crate) struct ReliefConfig {
     pub(crate) bedrock_blend_km: f64,
     /// Drawn bedrock colour: width of the ramp at each rock threshold (0: hard).
     pub(crate) bedrock_softness: f64,
+    /// Where two rocks meet: the width of the large patches and of the small ones at their edges, km, and how much of
+    /// the rocks' difference shows (0: the plain blend); see `relief.toml`.
+    pub(crate) rock_patch_km: f32,
+    pub(crate) rock_patch_fine_km: f32,
+    pub(crate) rock_patch_contrast: f32,
     /// Snow rules (see `relief.toml`).
     pub(crate) snow_cold_none_c: f32,
     pub(crate) snow_cold_full_c: f32,
@@ -177,6 +182,9 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
             cfg.format == 2 && cfg.step > 1.0 && range && cfg.overhead_slope_contrast >= 0.0 && cfg.bump_slope_cap > 0.0
                 && cfg.bedrock_blend_km >= 0.0
                 && cfg.bedrock_softness >= 0.0
+                && cfg.rock_patch_fine_km > 0.0
+                && cfg.rock_patch_fine_km <= cfg.rock_patch_km
+                && (0.0..=1.0).contains(&cfg.rock_patch_contrast)
                 && cfg.snow_cold_full_c < cfg.snow_cold_none_c
                 && cfg.snow_line_lo < cfg.snow_line_hi
                 && cfg.snow_slope_lo < cfg.snow_slope_hi

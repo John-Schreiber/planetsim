@@ -118,7 +118,7 @@ pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<
     link
 }
 
-use crate::sim_bridge::cell_record::{CELL_WORDS, CellField, climate_lanes, put};
+use crate::sim_bridge::cell_record::{CELL_WORDS, CellField, climate_lanes, put, rock_step_lanes};
 use crate::util::math::srgb_to_linear;
 
 /// Gradient of land height (m per radian, metres above sea; zero at sea)
@@ -163,11 +163,29 @@ struct CellExtras {
     fire: Vec<f32>,
     /// Share of the sea that is frozen ([`sea_ice_cover`]).
     sea_ice: Vec<f32>,
+    /// Where two rocks meet (`sim::render::cell_colors_drawn`).
+    rocks: Vec<[f32; 4]>,
 }
 
 /// One record of [`CELL_WORDS`] words per cell, laid out by `cell_record.rs`.
-fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp: &[f32], rough: &[f32], x: &CellExtras) -> Vec<u32> {
-    let CellExtras { coast, life, climate, ground, fire, sea_ice } = x;
+fn pack_cells(
+    e: &[f32],
+    grad: &[[f32; 3]],
+    col: &[[f32; 3]],
+    glow: &[f32],
+    amp: &[f32],
+    rough: &[f32],
+    x: &CellExtras,
+) -> Vec<u32> {
+    let CellExtras {
+        coast,
+        life,
+        climate,
+        ground,
+        fire,
+        sea_ice,
+        rocks,
+    } = x;
     let or_zero = |v: &[f32], i: usize| [v.get(i).copied().unwrap_or(0.0)];
     let mut out = Vec::with_capacity(e.len() * CELL_WORDS);
     for (i, &height) in e.iter().enumerate() {
@@ -192,6 +210,9 @@ fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp:
         put(w, CellField::rough, or_zero(rough, i));
         put(w, CellField::coast_amp, or_zero(amp, i));
         put(w, CellField::sea_ice, or_zero(sea_ice, i));
+        let [share, r, g, b] = rocks.get(i).copied().unwrap_or([0.0; 4]);
+        put(w, CellField::rock_share, [share]);
+        put(w, CellField::rock_step, rock_step_lanes([r, g, b]));
         out.extend_from_slice(&cell);
     }
     out
@@ -294,6 +315,7 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
         climate: std::mem::take(&mut frame.climate_cells),
         ground: std::mem::take(&mut frame.ground_cells),
         fire: std::mem::take(&mut frame.fire_cells),
+        rocks: std::mem::take(&mut frame.rock_cells),
     };
     // Pack compact per-cell audio cues (4 bytes/cell) on the prep thread so
     // the render thread reads live forest, rain, ice and volcanic glow with

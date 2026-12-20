@@ -3,6 +3,7 @@
 //! and a map of the derived colour.
 //!
 //!   cargo ex ground -- [level] [seed] [myr]
+//!   cargo ex ground -- world.psnap 1 0        (a saved world, as it is)
 //!
 //! Writes `out/ground/colour.png` (the composition colour, land only) and
 //! `out/ground/terrain.png` (today's Terrain map, for comparison).
@@ -31,7 +32,10 @@ fn main() {
     let level: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(6);
     let seed: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     let myr: f64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(20.0);
-    let mut world = World::new(level, seed, Params::default());
+    let mut world = match args.get(1) {
+        Some(path) if path.ends_with(".psnap") => World::load(path).expect("load the saved world"),
+        _ => World::new(level, seed, Params::default()),
+    };
     for _ in 0..(myr * 10.0) as usize {
         world.step(1e5);
     }
@@ -86,12 +90,31 @@ fn main() {
         println!("{:>6.1}%  {n}", 100.0 * *k as f64 / land.len() as f64);
     }
 
-    let t0 = std::time::Instant::now();
+    // Best of 20, as the app calls them once per world frame.
+    let best = |what: &str, f: &dyn Fn() -> usize| {
+        let ms = (0..20).map(|_| {
+            let t = std::time::Instant::now();
+            std::hint::black_box(f());
+            t.elapsed().as_secs_f64() * 1e3
+        });
+        println!(
+            "{what}: {:.2} ms, {} cells",
+            ms.fold(f64::MAX, f64::min),
+            world.space.len()
+        );
+    };
+    let blend = sim::ground::BedrockBlend {
+        radius_km: 300.0,
+        softness: 0.1,
+    };
     let all = sim::ground::ground_cells(&world);
-    println!("ground_cells: {} cells in {:.1} ms", all.len(), t0.elapsed().as_secs_f64() * 1e3);
-    let t1 = std::time::Instant::now();
-    let blended = sim::ground::ground_cells_blended(&world, &sim::ground::BedrockBlend { radius_km: 120.0, softness: 0.1 });
-    println!("ground_cells_blended (120 km, 0.1): {} cells in {:.1} ms", blended.len(), t1.elapsed().as_secs_f64() * 1e3);
+    best("ground_cells", &|| sim::ground::ground_cells(&world).len());
+    best("ground_cells_blended (300 km, 0.1)", &|| {
+        sim::ground::ground_cells_blended(&world, &blend).len()
+    });
+    best("cell_colors_with", &|| {
+        sim::render::cell_colors_with(&world, sim::render::Layer::Terrain, &all).len()
+    });
 
     // The near-field detail's inputs on land (what the app packs per cell):
     // the recipe word (ridge, rock, age, erode) and the sub-cell roughness.

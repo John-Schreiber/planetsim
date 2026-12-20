@@ -85,3 +85,25 @@ fn bedrock_blend_is_deterministic_in_range_and_smoother() {
     assert!(pairs > 0.0);
     assert!(jump[0] < jump[1], "blended {} should step less than single {}", jump[0] / pairs, jump[1] / pairs);
 }
+
+/// Where rocks meet, the cell's two colours lie either side of its blended one, so a share of each gives it back; a
+/// cell without a pair has one rock, and the sea has none.
+#[test]
+fn rock_pairs_mix_back_to_the_blend() {
+    use sim::ground::{BedrockBlend, ground_cells_drawn};
+    let w = world();
+    let (cells, pairs) = ground_cells_drawn(&w, &BedrockBlend { radius_km: 400.0, softness: 0.1 });
+    let (mut met, mut off) = (0, 0.0f64);
+    for (i, (cell, pair)) in cells.iter().zip(&pairs).enumerate() {
+        let Some(p) = pair else { continue };
+        assert!(w.elevation()[i] > w.params.sea_level_m, "sea cell {i} has rocks");
+        assert!(p.light_share > 0.0 && p.light_share < 1.0, "cell {i}: {p:?}");
+        let lin = |c: [f64; 3]| sim_detail::geology::to_linear(c)[1];
+        let (dark, light) = (lin(p.colours[0]), lin(p.colours[1]));
+        // Iron's tint is not linear in the mix, so only roughly.
+        off += (dark + (light - dark) * p.light_share - lin(cell.comp.colour())).abs();
+        met += 1;
+    }
+    assert!(met > 0, "no rocks meet");
+    assert!(off / (met as f64) < 0.01, "mean miss {}", off / met as f64);
+}

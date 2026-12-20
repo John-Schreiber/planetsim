@@ -110,6 +110,10 @@ cell_record! {
     coast_amp: Unorm16(1), Linear(crate::render::shore::NOISE_AMP_MAX);
     /// Share of the sea that is frozen (carried onto the shore's land cells).
     sea_ice: Unorm16(1), Plain;
+    /// Where two rocks meet, the light one's share.
+    rock_share: Unorm16(1), Plain;
+    /// How much lighter than the dark rock it is in red, green and blue, by [`rock_step_lanes`]. 8 bits stay free.
+    rock_step: Unorm8(3), Plain;
 }
 
 /// Where row `i` starts in the record, in bytes (the record's length for `i` = the number of rows).
@@ -188,10 +192,20 @@ pub(crate) fn climate_lanes([east, north, rain, temp]: [f32; 4]) -> [f32; 4] {
     [0.5 + east / WIND_SPAN_MS, 0.5 + north / WIND_SPAN_MS, rain, (temp - TEMP_MIN_C) / TEMP_SPAN_C]
 }
 
+/// The largest step between two rocks' colours that fits its lane, in parts of the mean colour (either sign).
+const ROCK_SPAN: f32 = 3.0;
+
+/// The rock step's lanes from the colour step of `sim::render::cell_colors_drawn`. A step too large for the lanes keeps
+/// its hue and loses contrast, never the mean.
+pub(crate) fn rock_step_lanes(step: [f32; 3]) -> [f32; 3] {
+    let fit = 0.5 / step.iter().fold(ROCK_SPAN, |top, s| top.max(s.abs()));
+    step.map(|s| 0.5 + s * fit)
+}
+
 /// The record's constants, for both ground shaders.
 pub(crate) fn consts_wgsl() -> String {
     format!(
-        "const CELL_WORDS: u32 = {CELL_WORDS}u;\nconst CELL_WIND_SPAN_MS: f32 = {WIND_SPAN_MS:?};\nconst CELL_TEMP_MIN_C: f32 = {TEMP_MIN_C:?};\nconst CELL_TEMP_SPAN_C: f32 = {TEMP_SPAN_C:?};\n"
+        "const CELL_WORDS: u32 = {CELL_WORDS}u;\nconst CELL_WIND_SPAN_MS: f32 = {WIND_SPAN_MS:?};\nconst CELL_TEMP_MIN_C: f32 = {TEMP_MIN_C:?};\nconst CELL_TEMP_SPAN_C: f32 = {TEMP_SPAN_C:?};\nconst CELL_ROCK_SPAN: f32 = {ROCK_SPAN:?};\n"
     )
 }
 
@@ -249,6 +263,8 @@ mod tests {
             (CellField::rough, &[1500.0]),
             (CellField::coast_amp, &[0.3]),
             (CellField::sea_ice, &[0.75]),
+            (CellField::rock_share, &[0.25]),
+            (CellField::rock_step, &rock_step_lanes([1.5, -1.5, 0.0])),
         ];
         let mut w = [0u32; CELL_WORDS];
         for &(field, v) in fields {
@@ -260,8 +276,9 @@ mod tests {
             }
         }
         let expected = [
-            0xc49a5000, 0x3f800000, 0xc0000000, 0x40600000, 0x80004000, 0x199abfff, 0x664d331a, 0xccb39980, 0xafbd66b3,
-            0x664d331a, 0xccb39980, 0x1a00ffe6, 0x80664d33, 0x80008040, 0x0000bfff,
+            0xc49a5000, 0x3f800000, 0xc0000000, 0x40600000, 0x80004000, 0x199abfff, 0x664d331a,
+            0xccb39980, 0xafbd66b3, 0x664d331a, 0xccb39980, 0x1a00ffe6, 0x80664d33, 0x80008040,
+            0x4000bfff, 0x008040bf,
         ];
         assert_eq!(w, expected, "{w:#010x?}");
         for &(field, v) in fields {

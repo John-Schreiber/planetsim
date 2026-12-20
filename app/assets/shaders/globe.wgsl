@@ -213,24 +213,54 @@ fn fbm3(p: vec3<f32>, base: f32, footprint: f32, y_from: i32, z_from: i32, z_rid
 }
 
 // The baked life tiles (noisetex.rs `life_image`): r plankton bloom swirls,
-// g tree crowns, b ice plates, each about 0.5 on average, with a full mip chain. Their
+// g tree crowns, b ice plates, a rock patches, each about 0.5 on average, with a full mip chain. Their
 // bindings come from `shader_defs.rs` and layout constants from `noisetex.rs`.
 
-// One size of ice plates: the part of a sea with this much ice `cover` (0-1)
-// that is frozen at `p`. The tile's blue channel holds the cover at which each
-// spot freezes, every value equally common, so the frozen share of an area is
-// its cover. `soft`: the width of a plate's edge, in cover. Plates smaller
-// than a pixel fade to the plain cover.
-fn ice_plates(p: vec3<f32>, cover: f32, plate_m: f32, soft: f32, footprint: f32) -> f32 {
-    let period = plate_m * ICE_PLATES / bitcast<f32>(g.cells.w);
+// One size of patches on the ground: whether `p` belongs to the part of an area
+// that a smooth `share` (0-1) gives it. `channel` of the life tile holds the
+// share at which each spot joins, every value equally common, so the patches
+// cover the share of the area. `width_m`: a patch, `per_tile` of them across
+// the tile. `soft`: the width of a patch's edge, in share. Patches smaller than
+// a pixel fade to the plain share. `exact`: soft edges count too, so the mean is
+// the share; without it few patches turn fewer and many more (the sea ice).
+fn patches(p: vec3<f32>, share: f32, channel: u32, per_tile: f32, width_m: f32, soft: f32, exact: bool, footprint: f32) -> f32 {
+    let period = width_m * per_tile / bitcast<f32>(g.cells.w);
     let lod = max(log2(max(footprint * LIFE_TEXELS / period, 1e-6)), 0.0);
     let fade = smoothstep(2.0, 4.5, lod);
     if (fade >= 1.0) {
-        return cover;
+        return share;
     }
     let s = min(soft * exp2(lod), 1.0);
-    let t = life_tile(p, period, footprint).b;
-    return mix(clamp((cover * (1.0 + s) - t) / s, 0.0, 1.0), cover, fade);
+    let t = life_tile(p, period, footprint)[channel];
+    var top = share * (1.0 + s);
+    if (exact) {
+        // The level whose ramp, `s` wide, averages to `share` over values 0-1.
+        let tail = min(share, 1.0 - share);
+        let reach = select(tail + 0.5 * s, sqrt(2.0 * s * tail), tail < 0.5 * s);
+        top = select(reach, 1.0 + s - reach, share > 0.5);
+    }
+    return mix(clamp((top - t) / s, 0.0, 1.0), share, fade);
+}
+
+// One size of ice plates: the part of a sea with this much ice `cover` that is frozen at `p`.
+fn ice_plates(p: vec3<f32>, cover: f32, plate_m: f32, soft: f32, footprint: f32) -> f32 {
+    return patches(p, cover, 2u, ICE_PLATES, plate_m, soft, false, footprint);
+}
+
+// Where two rocks meet, what the cells' blended colour is multiplied by to show
+// one rock or the other: large patches, their edges broken into small ones,
+// fixed to the ground in real kilometres (relief.toml). 1 on average.
+fn rock_patch(up: vec3<f32>, rocks: vec4<f32>, footprint: f32) -> vec3<f32> {
+    let share = rocks.x;
+    if (share <= 0.002 || share >= 0.998 || ROCK_PATCH_CONTRAST <= 0.0) {
+        return vec3<f32>(1.0);
+    }
+    var light = patches(up, share, 3u, ROCK_PATCHES, ROCK_PATCH_M, 0.2, true, footprint);
+    if (light > 0.0 && light < 1.0) {
+        light = patches(OCTAVE_ROT * up, light, 3u, ROCK_PATCHES, ROCK_PATCH_FINE_M, 0.1, true, footprint);
+    }
+    let step = (rocks.yzw - 0.5) * (2.0 * CELL_ROCK_SPAN * ROCK_PATCH_CONTRAST);
+    return max(1.0 + (light - share) * step, vec3<f32>(0.0));
 }
 
 // The sea ice's shape: large plates of pack, broken into floes with narrow
@@ -682,7 +712,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let land = hc > 0.5;
     let height = clamp((hc - 0.5) * 2.0, 0.0, 1.0); // 0 coast … 1 at 6 km
 
-    var base = in.color.rgb;
+    // The cells' colour, with two rocks that meet drawn apart.
+    var cell_rgb = in.color.rgb;
+    if (terrain && land) {
+        cell_rgb *= rock_patch(up, in.rocks, footprint);
+    }
+    var base = cell_rgb;
     var n = n0;
     var spec = 0.0;
     // A real sun in real air: light through the air and the sky table
@@ -704,11 +739,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var surge = 0.0;
     var glint = 0.0;
     // Coast type near the shore (simulation): sand, rock, mud and silt, ice.
-    let sand = in.coast_a.x;
-    let rock = in.coast_a.y;
-    let mud = in.coast_b.x;
-    let shore_ice = max(in.coast_b.y, 0.0);
-    let glow_raw = clamp(-in.coast_b.y, 0.0, 1.0);
+    let sand = in.coast.x;
+    let rock = in.coast.y;
+    let mud = in.coast.z;
+    let shore_ice = max(in.coast.w, 0.0);
+    let glow_raw = clamp(-in.coast.w, 0.0, 1.0);
 
     if (land) {
         // Ridged relief, rougher with height; bump the normal by its
@@ -864,7 +899,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // weathered than its soil (dark basalt, pale limestone), not a
             // fixed grey.
             let mafic = in.ground_b.x;
-            let crag = mix(in.color.rgb * 0.55, vec3<f32>(0.04, 0.04, 0.045), mafic * 0.7) + vec3<f32>(0.03);
+            let crag = mix(cell_rgb * 0.55, vec3<f32>(0.04, 0.04, 0.045), mafic * 0.7) + vec3<f32>(0.03);
             base = mix(base, crag, smoothstep(0.25, 0.75, steep) * 0.8);
             // Snow by climate, height and the drawn relief's own slope (not the bump noise, which striped
             // every mountainside with snow and rock): it lies where the cell is cold (below about -2 C
