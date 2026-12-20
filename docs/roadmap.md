@@ -107,10 +107,16 @@ disagree on order, this list wins.
      Neighbouring cells share a layer sequence 84 % of the time at the start
      and about 30 % at 300 to 600 Myr, and only about 1 % of land would show
      level bands. First, in the sim:
-     a. Merging crust particles stacks one column on the other
-        (`Tectonics::merge`), which shuffles the layers. Merge like with
-        like, join thin films, then run the example again. Look at columns
-        over 20 km thick too.
+     a. Find what breaks the sequences and fix it. Not the merging of
+        crust particles: joining layers like with like (branch `rock-merge`,
+        5a2faa0, kept aside) changed nothing measurable. Switched off one at
+        a time (seed 1, 300 Myr), the share of matching neighbours, without
+        pairs of bare basement, goes from 22 % to 43 % without sediment
+        turning to rock, 27 % without volcanic layers and 26 % without
+        collision stacking. So start with how sediment turns to rock
+        (`lithify_material`), then the volume of arc lava: it piles up in
+        collisions to columns over 20 km, one of them 568 km. Also, a full
+        column's compaction turns thin layers into their neighbour's rock.
      b. Finer beds inside thick layers: at the start a layer is about 160 m
         against 25 to 47 m of relief, so a hill shows one colour.
      Then the shader work.
