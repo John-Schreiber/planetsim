@@ -283,6 +283,15 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
         }
     }
 
+    /// `p` in globe.wgsl counts from the floating origin, which is the
+    /// camera: its length is a distance to the camera, never a height. Used
+    /// as one, it drew a blue step in a circle around the camera.
+    #[test]
+    fn globe_never_takes_camera_distance_for_height() {
+        let src = include_str!("../../assets/shaders/globe.wgsl");
+        assert!(!src.contains("length(p)"), "length(p) is the distance to the camera; add g.origin.xyz first");
+    }
+
     #[test]
     fn globe_vertex_wesl_validates_all_variants() {
         let src = super::globe_vertex_wesl();

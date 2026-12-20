@@ -273,6 +273,33 @@ const SKY_DEMO: &[(f32, &str)] = &[
     (19.0, "shot"),
 ];
 
+/// `PLANETSIM_DEMO=lowsun`: polar ice under a low sun from nine heights, to
+/// see that the sunlight's colour has no edge that follows the camera (the
+/// blue step in a circle, worklogs/2026-12-20-blue-circle.md).
+const LOWSUN_DEMO: &[(f32, &str)] = &[
+    (4.0, "uninspect"),
+    (4.2, "bare"),
+    (4.3, "pause"),
+    (4.4, "viewpole=12,0.03,-16"),
+    (9.4, "shot"),
+    (9.5, "viewpole=12,0.1,-16"),
+    (14.5, "shot"),
+    (14.6, "viewpole=12,0.3,-16"),
+    (19.6, "shot"),
+    (19.7, "viewpole=12,0.5,-16"),
+    (24.7, "shot"),
+    (24.8, "viewpole=12,0.7,-16"),
+    (29.8, "shot"),
+    (29.9, "viewpole=12,0.85,-16"),
+    (34.9, "shot"),
+    (35.0, "viewpole=12,1.0,-16"),
+    (40.0, "shot"),
+    (40.1, "viewpole=12,1.3,-16"),
+    (45.1, "shot"),
+    (45.2, "viewpole=12,2.9,-16"),
+    (50.2, "shot"),
+];
+
 /// `PLANETSIM_DEMO=aurora` (with `PLANETSIM_DEMO_SITE=polar`: the highest
 /// land north of 57°): the aurora from orbit, at the limb and from the ground
 /// (docs/deprecated/aurora.md, phase 1 and 4), at a held hour with the sun on
@@ -501,6 +528,7 @@ pub(crate) fn demo(
         Some("sky") => SKY_DEMO,
         Some("overhead") => OVERHEAD_DEMO,
         Some("aurora") => AURORA_DEMO,
+        Some("lowsun") => LOWSUN_DEMO,
         Some("coastab") => COASTAB_DEMO,
         Some("ui") => UI_DEMO,
         Some("spaceview") => SPACEVIEW_DEMO,
