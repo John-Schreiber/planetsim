@@ -257,12 +257,14 @@ disagree on order, this list wins.
    median (mean of 3 runs; the median run is 115.7). Small-drift options
    (life or ice cadence 2, `ice_iterations` 4) measured and not taken; open
    decisions in the worklog.
-6. **Order (owner, 2026-12-20):** procedural plants (step 10), then the
-   cleanup pass (step 11), then rock hardness (10a.1), then glacial and
-   river erosion (**G2**, with hardness), then procedural rock faces and
-   erratics (10a.2 and the boulders of step 8). Then **W** (wetlands).
-   Step 10 so comes before L1-4, whose boulder placement it was to reuse:
-   it brings forward only the placement it needs.
+6. **Order (owner, 2026-12-20):** the rock colour bands (step 3, "painted
+   badlands"), then the cleanup pass (step 11: it tidies the ground shaders
+   the plants will use), then procedural plants (step 10), then rock
+   hardness (10a.1), then glacial and river erosion (**G2**, with
+   hardness), then procedural rock faces and erratics (10a.2 and the
+   boulders of step 8). Then **W** (wetlands). Step 10 so comes before
+   L1-4, whose boulder placement it was to reuse: it brings forward only
+   the placement it needs, and is judged on ground that is still plain.
    - **With W: barrier beaches and spits** (owner, 2026-12-19; New England
      is the target: Cape Cod, Plum Island). The sim already scores each
      shore for barrier islands from sand, waves, gentle slope, a wide shelf
