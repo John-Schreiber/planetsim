@@ -320,16 +320,10 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
   instead of thinning out as it curves behind the planet, and the northern
   one shows some red past the rim at its left end. Check it together with
   the small crumpled end left open when the aurora was merged.
-- [ ] **Blue step in a circle** (owner, 2026-12-19, build
-  `2026-12-19-1434-ground`, polar sea ice, low sun, day and night on): outside
-  a large arc, ground and ice are bluer by about (2, 5, 8) of 255, over a
-  band some 25 to 50 pixels wide. It moves with the
-  camera and grows with height (owner). Ruled out: a moon shadow (no such
-  code) and the haze's single scattering (computed for six heights and six
-  sun angles, no kink). Left: the haze's multiple-scattering lookup
-  (`sky_ms` in `air.wgsl`), the sky shell drawn over the ground, the aurora
-  mesh, and the terrain's level-of-detail rings. Find it by switching each
-  off in the same view.
+- [x] **Blue step in a circle**: fixed, merged 2026-12-20
+  ([worklog](../worklogs/2026-12-20-blue-circle.md)). The sunlight took the
+  distance to the camera for the ground's height, so ground more than a
+  planet radius away got white light instead of low-sun gold.
 - [ ] **Square corners in thin sea ice** (owner, 2026-12-20, picture in
   `out/owner/2026-12-20-shallow-ice-angles.png`, main checkout): in a frozen
   inland channel, where ice turns to open water, the dark patches have right
