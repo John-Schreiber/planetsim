@@ -209,6 +209,7 @@ struct CellSample {
     ground_d: vec4<f32>,
     fire: f32,
     sea_ice: f32,
+    rocks: vec4<f32>,
     amp: f32,
     rough: f32,
     leaf_spacing: f32,
@@ -240,6 +241,7 @@ fn accum_leaf(cell: u32, wc: f32, acc: ptr<function, CellSample>) {
         (*acc).ground_d += w * cell_ground_d(base);
         (*acc).fire += w * cell_fire(base);
         (*acc).sea_ice += w * cell_sea_ice(base);
+        (*acc).rocks += w * vec4<f32>(cell_rock_share(base), cell_rock_step(base));
         @if(GLOBE_TILES) {
             (*acc).rough += w * cell_rough(base);
             (*acc).amp += w * cell_coast_amp(base);
@@ -306,6 +308,7 @@ fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellS
         (*acc).ground_d *= inv;
         (*acc).fire *= inv;
         (*acc).sea_ice *= inv;
+        (*acc).rocks *= inv;
         (*acc).rough *= inv;
         (*acc).amp *= inv;
         (*acc).leaf_spacing *= inv;
@@ -431,6 +434,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     acc.ground_c = clamp(acc.ground_c, vec4<f32>(0.0), vec4<f32>(1.0));
     acc.ground_d = clamp(acc.ground_d, vec4<f32>(0.0), vec4<f32>(1.0));
     acc.fire = clamp(acc.fire, 0.0, 1.0);
+    acc.rocks = clamp(acc.rocks, vec4<f32>(0.0), vec4<f32>(1.0));
     acc.rough = max(acc.rough, 0.0);
     acc.amp = max(acc.amp, 0.0);
 
@@ -585,10 +589,10 @@ fn vertex(v: Vertex) -> VertexOutput {
     let along = grad - up * dot(grad, up);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(up - k_n * along), v.instance_index);
     out.color = vec4<f32>(rgb, shown_code);
-    out.coast_a = acc.coast.xy;
     // Ice-coast weight minus volcanic glow: the fragment shader reads
     // positive as ice, negative as glow.
-    out.coast_b = vec2<f32>(acc.coast.z, max(acc.coast.w, 0.0) - clamp(acc.glow, 0.0, 1.0));
+    out.coast = vec4<f32>(acc.coast.xyz, max(acc.coast.w, 0.0) - clamp(acc.glow, 0.0, 1.0));
+    out.rocks = acc.rocks;
     out.life = clamp(life, vec4<f32>(0.0), vec4<f32>(1.0));
     out.climate = acc.climate;
     out.ground_a = ground_a;

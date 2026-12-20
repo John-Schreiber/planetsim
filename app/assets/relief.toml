@@ -29,6 +29,15 @@
 #                  (0 = off). Without them a single odd cell is a spot with a
 #                  hard edge. Owner/coordinator, 2026-12-19.
 #
+#   rock_patch_*   how two rocks meet in the drawn ground. Inside the blend above
+#                  each spot is one rock or the other, by a baked pattern
+#                  (noisetex.rs `rock_tile`), so the edge has bays, tongues and
+#                  outliers; the mean colour of an area stays the blend's.
+#                  rock_patch_km: width of the large patches, rock_patch_fine_km:
+#                  of the small ones along their edges, km on the ground.
+#                  rock_patch_contrast: how much of the rocks' difference shows,
+#                  0 (the plain blend) to 1. Coordinator, 2026-12-20.
+#
 #   snow_*         where snow lies on the drawn ground (globe.wgsl). Cold: none
 #                  warmer than snow_cold_none_c, full colder than snow_cold_full_c
 #                  (annual mean, C). High: the old line, as a fraction of the
@@ -83,6 +92,9 @@ overhead_slope_contrast = 1.5
 bump_slope_cap = 0.25
 bedrock_blend_km = 300.0
 bedrock_softness = 0.1
+rock_patch_km = 60.0
+rock_patch_fine_km = 6.0
+rock_patch_contrast = 1.0
 snow_cold_none_c = -2.0
 snow_cold_full_c = -8.0
 snow_line_lo = 0.62

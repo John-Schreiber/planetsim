@@ -28,6 +28,8 @@ pub(super) enum Site {
     Green,
     /// The barest, driest land that is not under ice: rock and loose ground without plants or snow.
     Dry,
+    /// Bare land where two rocks meet: a cell halfway between its darkest and lightest neighbours.
+    Rocks,
     /// A coast with land and sea in about equal parts around it: where the
     /// per-pixel coast (`PixelCoast`) works.
     Coast,
@@ -182,6 +184,11 @@ const EXTRA_VIEWS: &[View] = &[
     View { name: "dry-38km", site: Site::Dry, altitude: 0.006, ..STILL },
     View { name: "dry-hover", site: Site::Dry, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "dry-eye", site: Site::Dry, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "rocks-1500km", site: Site::Rocks, altitude: 0.235, ..STILL },
+    View { name: "rocks-350km", site: Site::Rocks, altitude: 0.055, ..STILL },
+    View { name: "rocks-100km", site: Site::Rocks, altitude: 0.0157, ..STILL },
+    View { name: "rocks-38km", site: Site::Rocks, altitude: 0.006, ..STILL },
+    View { name: "rocks-hover", site: Site::Rocks, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     // The sea ice by day, from the magnetic pole's far side toward a sun 20 degrees up at the pole.
     View { name: "sea-ice-orbit", altitude: 0.5, look_up: 0.2, pole: Some(12.0), pole_tip: -20.0, aurora: false, ..STILL },
     View { name: "sea-ice-38km", altitude: 0.006, look_up: 0.3, pole: Some(8.0), pole_tip: -20.0, aurora: false, ..STILL },
@@ -254,7 +261,7 @@ pub(super) fn views() -> Vec<&'static View> {
 }
 
 /// How many sites `find_sites` returns (`Site` and `site_index`).
-pub(super) const SITES: usize = 6;
+pub(super) const SITES: usize = 7;
 
 pub(super) fn site_index(s: Site) -> usize {
     match s {
@@ -264,6 +271,7 @@ pub(super) fn site_index(s: Site) -> usize {
         Site::Green => 3,
         Site::Coast => 4,
         Site::Dry => 5,
+        Site::Rocks => 6,
     }
 }
 
@@ -340,6 +348,38 @@ pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f
         .filter(|&i| plain(i) && t.neighbors(i).iter().all(|&j| plain(j as usize)))
         .min_by(|&a, &b| country(a).total_cmp(&country(b)))
         .unwrap_or(high);
+    // Where bare rocks meet: not green, all land around, and the lightness of the country (averaged over a few cells,
+    // so a lake or a salt pan does not count) halfway between the darkest and the lightest within six cells.
+    let dull = |i: usize| plain(i) && globe.terrain_colors[i][1] < globe.terrain_colors[i][0];
+    let mut light: Vec<f32> = (0..n).map(|i| globe.terrain_colors[i].iter().sum()).collect();
+    for _ in 0..4 {
+        light = (0..n)
+            .map(|i| {
+                let near: Vec<f32> = t.neighbors(i).iter().map(|&j| j as usize).filter(|&j| is_land(j)).map(|j| light[j]).collect();
+                (light[i] + near.iter().sum::<f32>()) / (1 + near.len()) as f32
+            })
+            .collect();
+    }
+    let spread = |i: usize| {
+        let (mut seen, mut from) = (vec![i], 0);
+        for ring in 0..6 {
+            let to = seen.len();
+            for k in from..to {
+                for &j in t.neighbors(seen[k]) {
+                    if !seen.contains(&(j as usize)) {
+                        if !is_land(j as usize) || (ring < 2 && !dull(j as usize)) {
+                            return -1.0;
+                        }
+                        seen.push(j as usize);
+                    }
+                }
+            }
+            from = to;
+        }
+        let (lo, hi) = seen.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &k| (lo.min(light[k]), hi.max(light[k])));
+        (hi - light[i]).min(light[i] - lo)
+    };
+    let meeting = (0..n).filter(|&i| dull(i)).max_by(|&a, &b| spread(a).total_cmp(&spread(b))).unwrap_or(bare);
     Some([
         (crate::input::camera::HOME_PITCH as f32, 0.0),
         aim(dir(high)),
@@ -347,5 +387,6 @@ pub(super) fn find_sites(globe: &crate::render::globe::Globe) -> Option<[(f32, f
         aim(dir(lush)),
         aim(dir(shore)),
         aim(dir(bare)),
+        aim(dir(meeting)),
     ])
 }

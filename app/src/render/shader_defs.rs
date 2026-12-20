@@ -81,8 +81,10 @@ struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
-    @location(2) coast_a: vec2<f32>,
-    @location(3) coast_b: vec2<f32>,
+    // Sand, rock, mud; w: ice-coast weight minus volcanic glow.
+    @location(2) coast: vec4<f32>,
+    // Where two rocks meet: the light one's share, and the step to its colour as stored (`cell_record.rs`).
+    @location(3) rocks: vec4<f32>,
     @location(4) lod_info: vec4<f32>,
     @location(5) color: vec4<f32>,
     @location(6) life: vec4<f32>,
@@ -200,13 +202,25 @@ fn sea_ice_wgsl() -> String {
     )
 }
 
+/// The patches where two rocks meet (`relief.toml`).
+fn rock_patch_wgsl() -> String {
+    let r = crate::input::camera::relief_config();
+    format!(
+        "const ROCK_PATCH_M: f32 = {};\nconst ROCK_PATCH_FINE_M: f32 = {};\nconst ROCK_PATCH_CONTRAST: f32 = {};",
+        wgsl_f32(r.rock_patch_km * 1000.0),
+        wgsl_f32(r.rock_patch_fine_km * 1000.0),
+        wgsl_f32(r.rock_patch_contrast),
+    )
+}
+
 /// Header injected into `globe.wgsl` (`AIR_*` and `sky_tex`/`sky_samp` come
 /// from `skylut::wgsl_consts()` + `air.wgsl`).
 pub(crate) fn globe_fragment_header() -> String {
     let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         bump_cap,
+        rock_patch_wgsl(),
         snow_wgsl(),
         sheen_wgsl(),
         sea_ice_wgsl(),

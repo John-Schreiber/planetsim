@@ -365,12 +365,12 @@ impl SimLoopState {
         // The ground under every land cell, once: the Terrain colour
         // and the shader's ground words both read it.
         let relief = crate::input::camera::relief_config();
-        let ground = sim::ground::ground_cells_blended(
+        let (ground, rock_pairs) = sim::ground::ground_cells_drawn(
             world,
             &sim::ground::BedrockBlend { radius_km: relief.bedrock_blend_km, softness: relief.bedrock_softness },
         );
         let elevation: Vec<f32> = world.elevation().iter().map(|&h| h as f32).collect();
-        let colors = sim::render::cell_colors_with(world, self.layer, &ground);
+        let (colors, rock_cells) = sim::render::cell_colors_drawn(world, self.layer, &ground, &rock_pairs);
         let wind: Vec<[f32; 2]> = world.climate.wind.iter().map(|w| [w[0] as f32, w[1] as f32]).collect();
         let current: Vec<[f32; 2]> = world.climate.current.iter().map(|w| [w[0] as f32, w[1] as f32]).collect();
         let glow = sim::render::volcanic_glow(world);
@@ -449,6 +449,7 @@ impl SimLoopState {
             ice_temp_c: world.params.climate.ice_temp_c,
             audio_cells: Vec::new(),
             ground_cells,
+            rock_cells,
             regolith_m,
             top_material,
             sub_material,

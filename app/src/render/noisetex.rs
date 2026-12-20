@@ -211,23 +211,33 @@ const CANOPY_FINE: f32 = 0.000133;
 
 /// Ice: plates across the tile (their size on the globe is `sea_ice_*_km`, relief.toml).
 const ICE_PLATES: usize = 16;
+/// Rock: patches across the tile (their size on the globe is `rock_patch_*_km`, relief.toml).
+const ROCK_PATCHES: usize = 8;
 
 /// The life tiles' layout as WGSL constants, put in front of globe.wgsl
 /// (`effects::globe_wgsl`), so the shader and the bake share one source.
 pub fn life_wgsl_consts() -> String {
     format!(
-        "const LIFE_TEXELS: f32 = {LIFE_N}.0;\nconst BLOOM_PERIOD: f32 = {BLOOM_PERIOD:?};\nconst BLOOM_FINE: f32 = {BLOOM_FINE:?};\nconst CANOPY_PERIOD: f32 = {CANOPY_PERIOD:?};\nconst CANOPY_FINE: f32 = {CANOPY_FINE:?};\nconst ICE_PLATES: f32 = {ICE_PLATES}.0;\n"
+        "const LIFE_TEXELS: f32 = {LIFE_N}.0;\nconst BLOOM_PERIOD: f32 = {BLOOM_PERIOD:?};\nconst BLOOM_FINE: f32 = {BLOOM_FINE:?};\nconst CANOPY_PERIOD: f32 = {CANOPY_PERIOD:?};\nconst CANOPY_FINE: f32 = {CANOPY_FINE:?};\nconst ICE_PLATES: f32 = {ICE_PLATES}.0;\nconst ROCK_PATCHES: f32 = {ROCK_PATCHES}.0;\n"
     )
 }
 
 /// Periodic 2D gradient noise, period `per` lattice cells, on lattice
 /// `salt`: about −0.7 … 0.7.
 fn pnoise2(p: [f32; 2], per: usize, salt: u32) -> f32 {
+    pnoise2_xy(p, [per; 2], salt)
+}
+
+/// [`pnoise2`] with a period for each axis.
+fn pnoise2_xy(p: [f32; 2], per: [usize; 2], salt: u32) -> f32 {
     let i = [p[0].floor() as i32, p[1].floor() as i32];
     let f = [p[0] - i[0] as f32, p[1] - i[1] as f32];
     let u = f.map(|f| f * f * f * (f * (f * 6.0 - 15.0) + 10.0));
     let corner = |dx: i32, dy: i32| {
-        let c = [(i[0] + dx).rem_euclid(per as i32) as u32, (i[1] + dy).rem_euclid(per as i32) as u32];
+        let c = [
+            (i[0] + dx).rem_euclid(per[0] as i32) as u32,
+            (i[1] + dy).rem_euclid(per[1] as i32) as u32,
+        ];
         let h = pcg3([c[0], c[1], salt.wrapping_mul(0x9e37_79b9) ^ 0x51ed])[0];
         let a = (h >> 8) as f32 / (1u32 << 24) as f32 * std::f32::consts::TAU;
         a.cos() * (f[0] - dx as f32) + a.sin() * (f[1] - dy as f32)
@@ -352,6 +362,36 @@ fn ice_tile() -> Vec<f32> {
             0.5 * own + 0.9 * patch + 1.2 * crack
         })
         .collect();
+    ranked(&v)
+}
+
+/// Rock patches: the share of the light rock at which each spot turns to it. Beds about two patches long and one
+/// across, bent in wide folds and pinched, with a little roughness on their edges; ranked like the ice.
+fn rock_tile() -> Vec<f32> {
+    let n = LIFE_N;
+    let v: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let q = [
+                (i % n) as f32 / n as f32 * ROCK_PATCHES as f32,
+                (i / n) as f32 / n as f32 * ROCK_PATCHES as f32,
+            ];
+            let half = q.map(|x| x / 2.0);
+            let fold = |s: u32| {
+                1.6 * pnoise2(half, ROCK_PATCHES / 2, s)
+                    + 0.35 * pfbm2(q.map(|x| x * 2.0), ROCK_PATCHES * 2, 2, s + 40)
+            };
+            let p = [q[0] + fold(31), q[1] + fold(32)];
+            let beds = pnoise2_xy([p[0] / 2.0, p[1]], [ROCK_PATCHES / 2, ROCK_PATCHES], 33);
+            beds + 0.5 * pnoise2(half, ROCK_PATCHES / 2, 34)
+                + 0.15 * pfbm2(p.map(|x| x * 4.0), ROCK_PATCHES * 4, 2, 35)
+        })
+        .collect();
+    ranked(&v)
+}
+
+/// Each value's rank among all, 0-1: the same pattern with every value equally common.
+fn ranked(v: &[f32]) -> Vec<f32> {
     let mut order: Vec<usize> = (0..v.len()).collect();
     order.sort_by(|&a, &b| v[a].total_cmp(&v[b]).then(a.cmp(&b)));
     let mut rank = vec![0.0; v.len()];
@@ -363,16 +403,22 @@ fn ice_tile() -> Vec<f32> {
 
 /// The life tiles, RGBA8 (linear) with a full mip chain, so a pattern finer
 /// than the pixel averages to no change instead of shimmering: r the bloom
-/// swirls, g the tree crowns, b the ice plates (each about 0.5 on average), a unused.
+/// swirls, g the tree crowns, b the ice plates, a the rock patches (each about 0.5 on average).
 /// The globe shader reads each at two scales (globe.wgsl `life_tile`).
 pub fn life_image() -> Image {
-    let (bloom, canopy, ice) = (bloom_tile(), canopy_tile(), ice_tile());
-    let mut level: Vec<[f32; 3]> = bloom.into_iter().zip(canopy).zip(ice).map(|((b, c), i)| [b, c, i]).collect();
+    let (bloom, canopy, ice, rock) = (bloom_tile(), canopy_tile(), ice_tile(), rock_tile());
+    let mut level: Vec<[f32; 4]> = (0..bloom.len())
+        .map(|i| [bloom[i], canopy[i], ice[i], rock[i]])
+        .collect();
     let mut n = LIFE_N;
     let mut bytes = Vec::new();
     let mut levels = 0;
     loop {
-        bytes.extend(level.iter().flat_map(|t| [(t[0] * 255.0).round() as u8, (t[1] * 255.0).round() as u8, (t[2] * 255.0).round() as u8, 255]));
+        bytes.extend(
+            level
+                .iter()
+                .flat_map(|t| t.map(|x| (x * 255.0).round() as u8)),
+        );
         levels += 1;
         if n == 1 {
             break;
@@ -383,7 +429,7 @@ pub fn life_image() -> Image {
                 let (x, y) = (2 * (i % h), 2 * (i / h));
                 let at = |x: usize, y: usize| level[y * n + x];
                 let s = [at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
-                [0, 1, 2].map(|c| s.iter().map(|t| t[c]).sum::<f32>() / 4.0)
+                [0, 1, 2, 3].map(|c| s.iter().map(|t| t[c]).sum::<f32>() / 4.0)
             })
             .collect();
         n = h;
@@ -471,12 +517,15 @@ mod tests {
         let texels: usize = (0..levels).map(|l| (LIFE_N >> l) * (LIFE_N >> l)).sum();
         assert_eq!(data.len(), 4 * texels);
         let last = &data[data.len() - 4..];
-        for (c, &mean) in last[..3].iter().enumerate() {
-            assert!((mean as i32 - 128).abs() <= 2, "channel {c} averages {mean}");
+        for (c, &mean) in last.iter().enumerate() {
+            assert!(
+                (mean as i32 - 128).abs() <= 2,
+                "channel {c} averages {mean}"
+            );
         }
         // Seams: the mean step across the tile's edge is no bigger than the
         // mean step between neighbours inside it.
-        for c in 0..3 {
+        for c in 0..4 {
             let at = |x: usize, y: usize| data[4 * (y * LIFE_N + x) + c] as f32;
             let step = |a: usize, b: usize| (0..LIFE_N).map(|y| (at(a, y) - at(b, y)).abs()).sum::<f32>() / LIFE_N as f32;
             let edge = step(LIFE_N - 1, 0);
