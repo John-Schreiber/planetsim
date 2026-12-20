@@ -113,25 +113,31 @@ disagree on order, this list wins.
      Neighbouring cells share a layer sequence 84 % of the time at the start
      and about 30 % at 300 to 600 Myr, and only about 1 % of land would show
      level bands. First, in the sim:
-     a. Find what breaks the sequences and fix it. Not the merging of
-        crust particles: joining layers like with like (branch `rock-merge`,
-        5a2faa0, kept aside) changed nothing measurable. Switched off one at
-        a time (seed 1, 300 Myr), the share of matching neighbours, without
-        pairs of bare basement, goes from 22 % to 43 % without sediment
-        turning to rock, 27 % without volcanic layers and 26 % without
-        collision stacking. So start with how sediment turns to rock
-        (`lithify_material`), then the volume of arc lava: it piles up in
-        collisions to columns over 20 km, one of them 568 km. Also, a full
-        column's compaction turns thin layers into their neighbour's rock.
-        **Take the column's base away with the crust's root** (from the
-        owner's question, 2026-12-20). The crust's thickness already loses
-        its root: past 45 km it drips into the mantle, and above the
-        maximum it flows sideways (`tectonics/crust.rs`, `isostasy.rs`).
-        The rock columns never hear of it, so they only grow. Remove the
-        same depth from the bottom of the column (flow: move it to the
-        neighbours), count it in `RockMassBudget`, and never let a column
-        be thicker than its crust. Check first that nothing else already
-        ties the two together.
+     a. **Columns lose their base with the crust's root, and no more films:
+        merged 2026-12-20**
+        ([worklog](../worklogs/2026-12-20-rock-layers2.md)). The thickest
+        column went from 2,910 km to 75 km. Neighbours still match about
+        30 % of the time, and that is no longer the target (owner,
+        2026-12-20: aim for plausibly physical). Mountain belts should be
+        jumbled; quiet interiors and basins should have wide, nearly flat
+        layers. Judge only the top few hundred metres, belts and interiors
+        apart. Crust that flows sideways counts as lost, not moved.
+        Branch `rock-merge` (5a2faa0) changed nothing and stays aside.
+     a2. **Tilt** (next). Beds dip over 10 degrees on most land. Each column
+        has one tilt, collisions only add to it (`columns.rs`), and new
+        layers inherit it. Young cover starts flat on the older, tilted rock
+        (an unconformity); erosion uncovers the old tilt; only collisions
+        tilt, in their belts.
+     a3. **Folds**, after a2 and after strike follows the belts. Folds are
+        smaller than a cell, so the sim keeps only how much the rock was
+        squeezed, from where, and which layers were there; the ground detail
+        bends the layers when drawn (synclines and anticlines), with ridges
+        of hard rock and valleys in soft rock, as in the Appalachian Ridge
+        and Valley. Drawing cost unknown until tried.
+        The same record of layers and tilt should serve (owner, 2026-12-20)
+        horst and graben (tilted blocks, basin fill), rivers (following soft
+        beds, cutting gaps through hard ones), other erosion landforms, and
+        maybe back-arc basins.
      b. Finer beds inside thick layers: at the start a layer is about 160 m
         against 25 to 47 m of relief, so a hill shows one colour.
      Then the shader work.
