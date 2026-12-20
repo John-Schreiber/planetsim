@@ -526,6 +526,28 @@ fn report(w: &World) {
         }
     }
     let all: f64 = thick.values().sum();
+    // Whole columns of the continental particles, as the sim keeps them.
+    {
+        use sim_space::particles::{CrustType, State};
+        let parts = &w.plates.particles;
+        let (cols, thick_m) = (parts.columns(), w.plates.particle_thickness_m());
+        let cont: Vec<usize> =
+            (0..parts.len()).filter(|&k| parts.states()[k] == State::Surface && parts.crust(k) == CrustType::Continental).collect();
+        let of = |f: &dyn Fn(usize) -> f64| cont.iter().map(|&k| (f(k), parts.areas()[k])).collect::<Vec<_>>();
+        let part = |v: Vec<(f64, f64)>| 100.0 * v.iter().map(|x| x.0 * x.1).sum::<f64>() / v.iter().map(|x| x.1).sum::<f64>();
+        let layers = quantiles(&of(&|k| cols.get(k).len() as f64), &[0.5, 0.9]);
+        let depth = of(&|k| cols.depth(k) as f64 / 1000.0);
+        println!(
+            "\nColumns of continental particles: {:.0} layers at the median, {:.0} at 90 %; thickest {:.1} km, 99 % under {:.1} km; over 20 km on {:.1} % of the area; thicker than its crust on {:.1} %",
+            layers[0],
+            layers[1],
+            depth.iter().map(|x| x.0).fold(0.0, f64::max),
+            quantiles(&depth, &[0.99])[0],
+            part(of(&|k| if cols.depth(k) > 20_000.0 { 1.0 } else { 0.0 })),
+            part(of(&|k| if cols.depth(k) as f64 > thick_m[k] + 1.0 { 1.0 } else { 0.0 })),
+        );
+    }
+
     println!("\n5. Materials in land columns (top: on top of the column, basement as schist or basalt)");
     println!("  material             % volume  % top    sRGB           L     a     b");
     let mut rows: Vec<u16> = thick.keys().chain(top.keys()).copied().collect::<BTreeSet<_>>().into_iter().collect();

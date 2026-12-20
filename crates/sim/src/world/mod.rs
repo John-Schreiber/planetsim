@@ -1163,6 +1163,7 @@ impl World {
             self.rock_budget.subduction_erosion_m3 += self.plates.col_subduction_erosion_sr_m * r2;
             self.rock_budget.remap_delta_m3 += self.plates.col_merge_delta_sr_m * r2;
             self.update_tectonic_columns(dt);
+            self.trim_column_bases();
             drop(sp);
             let sp = crate::prof::span("tect/events");
             use crate::changes::{Change, Ease};
@@ -1731,6 +1732,7 @@ impl World {
         }
         done.clear();
         done.resize(reqs.len(), RegolithDone::default());
+        let formation_m = sim_detail::tables::strata().sediment.formation_m as f32;
         {
             const CHUNK: usize = 2048;
             let (cols, pdepth) = self.plates.particles.columns_and_attr_mut(h.pluton_depth);
@@ -1760,7 +1762,7 @@ impl World {
                             d.erode_col = crate::columns::strip_particle_column_at(&mut view, pd, k - first, k, q.erode);
                         }
                         if q.lith > 1e-6 {
-                            crate::columns::push_rock_layer(&mut view, k, RockLayer { material: q.lith_mat, thickness: q.lith, age: age_myr });
+                            crate::columns::deposit_layer(&mut view, k, RockLayer { material: q.lith_mat, thickness: q.lith, age: age_myr }, formation_m);
                             d.lith_pushed = true;
                         }
                     }
