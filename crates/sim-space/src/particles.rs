@@ -500,7 +500,7 @@ mod tests {
                 area: 1e-4,
                 crust: CrustType::Oceanic,
                 attrs: vec![],
-                column: vec![RockLayer { material: 1, thickness: 7000.0, age: 0.0 }],
+                column: vec![RockLayer { material: 1, beds: 0, thickness: 7000.0, age: 0.0 }],
             });
         }
         (p, th, age)

@@ -168,6 +168,7 @@ pub fn push_rock_layer(cols: &mut impl ColumnAccess<RockLayer>, k: usize, layer:
     {
         let merged = RockLayer {
             material: top.material,
+            beds: sim_space::columns::Beds::mix(top.beds, top.thickness, layer.beds, layer.thickness),
             thickness: top.thickness + layer.thickness,
             age: (top.age * top.thickness + layer.age * layer.thickness) / (top.thickness + layer.thickness),
         };
@@ -206,6 +207,7 @@ pub fn deposit_layer(cols: &mut impl ColumnAccess<RockLayer>, k: usize, layer: R
             let mut out = col.to_vec();
             let l = &mut out[j];
             let t = l.thickness + layer.thickness;
+            l.beds = sim_space::columns::Beds::mix(l.beds, l.thickness, layer.beds, layer.thickness);
             l.age = (l.age * l.thickness + layer.age * layer.thickness) / t;
             l.thickness = t;
             cols.set_layers(k, &out);
@@ -279,7 +281,7 @@ pub fn stack_layers_onto(cols: &mut Columns<RockLayer>, src_layers: &[RockLayer]
     for &l in src_layers {
         let t = (l.thickness as f64 * scale_factor) as f32;
         if t > 1e-6 {
-            push_rock_layer(cols, dst, RockLayer { material: l.material, thickness: t, age: l.age });
+            push_rock_layer(cols, dst, RockLayer { material: l.material, beds: l.beds, thickness: t, age: l.age });
             added += t as f64;
         }
     }
@@ -764,6 +766,12 @@ impl World {
         let r2 = self.params.radius_m * self.params.radius_m;
         let age_myr = (self.time_yr / 1e6) as f32;
         let m = core_materials();
+        let vent_beds = {
+            let b = &sim_detail::tables::strata().beds;
+            let o2 = self.params.climate.o2_bar.get();
+            // A lava pile: subaerial, flow tops weathered by the air between eruptions.
+            sim_space::columns::Beds { rhythm: b.rhythm_floor as f32, ox: b.ox(o2, 1.0, b.ox_wet_rain_m_yr, 0.0) as f32, ash: b.ash(0.0, 1.0) as f32, pause: b.pause_vent as f32 }.pack()
+        };
         let n_nodes = self.crust_grid.space.len();
         let mut volc_added_m3 = 0.0f64;
         use rayon::prelude::*;
@@ -873,7 +881,7 @@ impl World {
                 for k in first..(first + CHUNK).min(n_part) {
                     for q in &sorted[start[k] as usize..start[k + 1] as usize] {
                         if q.volc > 0.0 {
-                            deposit_layer(&mut view, k, RockLayer { material: q.material, thickness: q.volc, age: age_myr }, formation_m);
+                            deposit_layer(&mut view, k, RockLayer { material: q.material, beds: vent_beds, thickness: q.volc, age: age_myr }, formation_m);
                             beds.with(k - first, |b| b.deposit(q.volc as f64, bedding));
                         }
                         if q.orogen > 0.0 {
@@ -1015,7 +1023,7 @@ impl World {
                 if melt_m > 0.0 {
                     let t = (melt_m * f) as f32;
                     if t > 1e-6 {
-                        push_rock_layer(cols, k, RockLayer { material: m.impact_melt.0, thickness: t, age: age_myr });
+                        push_rock_layer(cols, k, RockLayer { material: m.impact_melt.0, beds: 0, thickness: t, age: age_myr });
                         beds.with(k, |b| b.deposit(t as f64, bedding));
                         col_added_m3 += t as f64 * pa * r2;
                     }
@@ -1023,7 +1031,7 @@ impl World {
                 if brec_m > 0.0 {
                     let t = (brec_m * f) as f32;
                     if t > 1e-6 {
-                        push_rock_layer(cols, k, RockLayer { material: m.breccia.0, thickness: t, age: age_myr });
+                        push_rock_layer(cols, k, RockLayer { material: m.breccia.0, beds: 0, thickness: t, age: age_myr });
                         beds.with(k, |b| b.deposit(t as f64, bedding));
                         col_added_m3 += t as f64 * pa * r2;
                     }
@@ -1053,7 +1061,7 @@ mod tests {
         for &(material, rate, myr) in runs {
             for _ in 0..(myr / dt).round() as usize {
                 t += dt;
-                deposit_layer(&mut c, 0, RockLayer { material, thickness: rate * dt, age: t }, 100.0);
+                deposit_layer(&mut c, 0, RockLayer { material, beds: 0, thickness: rate * dt, age: t }, 100.0);
             }
         }
         let sum: f32 = runs.iter().map(|r| r.1 * r.2).sum();
@@ -1073,11 +1081,34 @@ mod tests {
         out
     }
 
+    /// Beds set per step join by thickness, so half the step gives the same
+    /// layer values within one code (1/14).
+    #[test]
+    fn beds_do_not_depend_on_the_step() {
+        use sim_space::columns::Beds;
+        let run = |dt: f32| {
+            let mut c = Columns::new(1, 24, 4).with_keep_top_m(100.0);
+            let (b1, b2) = (Beds { rhythm: 0.9, ox: 0.1, ash: 0.0, pause: 0.3 }, Beds { rhythm: 0.2, ox: 0.8, ash: 0.6, pause: 0.7 });
+            let mut t = 0.0;
+            for i in 0..(4.0 / dt).round() as usize {
+                t += dt;
+                let b = if i % 2 == 0 { b1 } else { b2 };
+                deposit_layer(&mut c, 0, RockLayer { material: 1, beds: b.pack(), thickness: 30.0 * dt, age: t }, 100.0);
+            }
+            Beds::unpack(c.get(0).last().unwrap().beds).unwrap()
+        };
+        let (a, b) = (run(0.1), run(0.05));
+        for (x, y) in [(a.rhythm, b.rhythm), (a.ox, b.ox), (a.ash, b.ash), (a.pause, b.pause)] {
+            assert!((x - y).abs() <= 1.0 / 14.0 + 1e-6, "{a:?} vs {b:?}");
+        }
+        assert!((a.rhythm - 0.55).abs() < 0.08, "{a:?}");
+    }
+
     #[test]
     fn a_column_loses_its_base_with_the_crust() {
         let mut c = Columns::new(1, 24, 4);
         for (material, thickness) in [(1, 500.0), (2, 300.0), (3, 200.0)] {
-            c.push_top(0, RockLayer { material, thickness, age: 0.0 });
+            c.push_top(0, RockLayer { material, beds: 0, thickness, age: 0.0 });
         }
         assert_eq!(trim_column_base(&mut c, 0, 1000.0), 0.0, "the basement goes first");
         assert_eq!(trim_column_base(&mut c, 0, 400.0), 600.0);
@@ -1092,7 +1123,7 @@ mod tests {
         // A pile of lava far thicker than any crust.
         let k = (0..w.plates.particles.len()).find(|&k| w.plates.particles.states()[k] == super::State::Surface).expect("surface");
         let h = w.plates.particle_handles_public();
-        w.plates.particles.columns_and_attr_mut(h.thickness).0.push_top(k, RockLayer { material: 1, thickness: 2e5, age: 0.0 });
+        w.plates.particles.columns_and_attr_mut(h.thickness).0.push_top(k, RockLayer { material: 1, beds: 0, thickness: 2e5, age: 0.0 });
         w.init_rock_budget();
         for _ in 0..10 {
             w.step(5e5);

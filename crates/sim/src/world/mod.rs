@@ -296,7 +296,8 @@ pub(crate) struct RegolithReq {
     weath: f64,
     erode: f64,
     lith: f32,
-    lith_mat: u16,
+    /// Material, with the layer's `Beds` in the high 16 bits.
+    lith_mat: u32,
 }
 
 /// A step of `World::update_regolith`'s budget replay.
@@ -340,7 +341,7 @@ struct LeafBufs {
     weath: Vec<f64>,
     bed: Vec<f64>,
     lith: Vec<f64>,
-    lith_mat: Vec<u16>,
+    lith_mat: Vec<u32>,
     /// Regolith eroded and deposited at each leaf, m³.
     eroded_m3: Vec<f64>,
     deposited_m3: Vec<f64>,
@@ -1457,6 +1458,7 @@ impl World {
             p.lithify_depth_m.max(1.0),
         );
         let lake_min = p.lake_min_depth_m;
+        let (beds_cfg, o2_bar) = (&sim_detail::tables::strata().beds, p.climate.o2_bar.get());
         let n = self.space.len();
         assert_eq!(self.climate.temperature_c.len(), n, "climate temperature length mismatch in update_regolith");
 
@@ -1575,7 +1577,17 @@ impl World {
                         false,
                         false,
                     );
-                    *lith_mat = mat.0;
+                    let h = elev_i - sea;
+                    let lake = lake_frac.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                    let cold = 1.0 - crate::noise::smoothstep(-8.0, 4.0, temp[i]);
+                    let beds = sim_space::columns::Beds {
+                        rhythm: beds_cfg.rhythm(h, lake, cold) as f32,
+                        ox: beds_cfg.ox(o2_bar, h, rain[i], lake) as f32,
+                        // Ash needs a distance to volcanism, which the leaves don't have yet.
+                        ash: 0.0,
+                        pause: beds_cfg.pause(lith / (dt / 1e6).max(1e-12), h) as f32,
+                    };
+                    *lith_mat = mat.0 as u32 | (beds.pack() as u32) << 16;
                 }
                 *reg = r.max(0.0);
             });
@@ -1611,7 +1623,7 @@ impl World {
         let mut node_weath = vec![0.0f64; n_nodes];
         let mut node_erode = vec![0.0f64; n_nodes];
         let mut node_lith = vec![0.0f64; n_nodes];
-        let mut node_lith_mat = vec![0u16; n_nodes];
+        let mut node_lith_mat = vec![0u32; n_nodes];
         let mut node_lith_max = vec![0.0f64; n_nodes];
         let tr = self.crust_grid.transfer_ref();
         let sp = crate::prof::span("regolith/col_accum");
@@ -1765,7 +1777,7 @@ impl World {
                             d.erode_col = crate::columns::strip_particle_column_at(&mut view, pd, &mut beds, k - first, k, q.erode);
                         }
                         if q.lith > 1e-6 {
-                            crate::columns::deposit_layer(&mut view, k, RockLayer { material: q.lith_mat, thickness: q.lith, age: age_myr }, formation_m);
+                            crate::columns::deposit_layer(&mut view, k, RockLayer { material: q.lith_mat as u16, beds: (q.lith_mat >> 16) as u16, thickness: q.lith, age: age_myr }, formation_m);
                             beds.with(k - first, |b| b.deposit(q.lith as f64, bedding));
                             d.lith_pushed = true;
                         }

@@ -91,10 +91,10 @@ fn refined_canyon_shows_layers_in_stratigraphic_order() {
     // Also set on every surface particle of that node's plate nearby so whichever
     // particle has highest gather weight gets the exact test column.
     let layers = [
-        RockLayer { material: m.massive_limestone.0, thickness: 150.0, age: 400.0 },
-        RockLayer { material: m.red_shale.0, thickness: 120.0, age: 300.0 },
-        RockLayer { material: m.cross_sandstone.0, thickness: 120.0, age: 200.0 },
-        RockLayer { material: m.cap_limestone.0, thickness: 100.0, age: 100.0 },
+        RockLayer { material: m.massive_limestone.0, beds: 0, thickness: 150.0, age: 400.0 },
+        RockLayer { material: m.red_shale.0, beds: 0, thickness: 120.0, age: 300.0 },
+        RockLayer { material: m.cross_sandstone.0, beds: 0, thickness: 120.0, age: 200.0 },
+        RockLayer { material: m.cap_limestone.0, beds: 0, thickness: 100.0, age: 100.0 },
     ];
     let _ = particle_k;
     for k in 0..w.plates.particles.len() {
@@ -174,9 +174,9 @@ fn old_mountain_range_exposes_pluton_and_metamorphic_rock() {
 
     for &leaf in &cont_leaves {
         let layers = [
-            RockLayer { material: m.mudstone.0, thickness: 400.0, age: 450.0 },
-            RockLayer { material: m.cross_sandstone.0, thickness: 400.0, age: 350.0 },
-            RockLayer { material: m.cap_limestone.0, thickness: 300.0, age: 250.0 },
+            RockLayer { material: m.mudstone.0, beds: 0, thickness: 400.0, age: 450.0 },
+            RockLayer { material: m.cross_sandstone.0, beds: 0, thickness: 400.0, age: 350.0 },
+            RockLayer { material: m.cap_limestone.0, beds: 0, thickness: 300.0, age: 250.0 },
         ];
         w.plates.particles.columns_mut().set_column(leaf, &layers);
         // Deep metamorphism (> 300 m) converts deep mudstone -> schist, sandstone -> quartzite.
@@ -233,7 +233,7 @@ fn rock_erodibility_and_albedo_matter() {
         params.evolution.region_level = 3;
         params.climate.rock_albedo_weight = 0.0;
         let mut w = World::new_uniform(4, 1, params);
-        let layer = [RockLayer { material: mat.0, thickness: 5000.0, age: 100.0 }];
+        let layer = [RockLayer { material: mat.0, beds: 0, thickness: 5000.0, age: 100.0 }];
         for k in 0..w.plates.particles.len() {
             if w.plates.particles.crust(k) == CrustType::Continental {
                 w.plates.particles.columns_mut().set_column(k, &layer);

@@ -22,12 +22,90 @@ pub trait Layer: Copy + Default + PartialEq + std::fmt::Debug {
 /// A rock layer, 12 bytes. `material` indexes the sim's materials table;
 /// sim-space doesn't read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "RockWire", into = "RockWire")]
 pub struct RockLayer {
     pub material: u16,
+    /// How the layer was laid down, four nibbles that set its thin beds when
+    /// drawn (see [`Beds`]); 0 = unknown. Fills the padding after `material`.
+    pub beds: u16,
     /// m
     pub thickness: f32,
     /// Myr at deposition.
     pub age: f32,
+}
+
+/// A rock layer as saved: `material` and `beds` in one integer. Postcard
+/// writes u16 and u32 as the same varint, so saves from before `beds`
+/// existed read with `beds` = 0 (unknown) and the format needn't change.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RockWire {
+    material: u32,
+    thickness: f32,
+    age: f32,
+}
+
+impl From<RockWire> for RockLayer {
+    fn from(w: RockWire) -> Self {
+        RockLayer { material: w.material as u16, beds: (w.material >> 16) as u16, thickness: w.thickness, age: w.age }
+    }
+}
+
+impl From<RockLayer> for RockWire {
+    fn from(l: RockLayer) -> Self {
+        RockWire { material: l.material as u32 | (l.beds as u32) << 16, thickness: l.thickness, age: l.age }
+    }
+}
+
+/// How a layer was laid down, each 0–1, packed as four 4-bit codes in
+/// [`RockLayer::beds`]. Code 0 in all four means unknown (old saves); a known
+/// value is coded 1–15, so drawing should treat unknown as plain rock: no
+/// thin beds, the material's own colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Beds {
+    /// How strongly climate and sea level swung within the layer (cycles
+    /// shorter than a step: orbital rhythms, floods, lake levels).
+    pub rhythm: f32,
+    /// Iron oxidation, on the scale of sim-detail `Composition::ox`:
+    /// 0 reduced (grey-green) … 1 oxidised (red).
+    pub ox: f32,
+    /// Volcanic ash falls within the layer.
+    pub ash: f32,
+    /// How often deposition stopped (breaks, old soils).
+    pub pause: f32,
+}
+
+impl Beds {
+    fn code(v: f32) -> u16 {
+        1 + (v.clamp(0.0, 1.0) * 14.0).round() as u16
+    }
+    fn value(c: u16) -> f32 {
+        (c.max(1) - 1) as f32 / 14.0
+    }
+    pub fn pack(self) -> u16 {
+        [self.rhythm, self.ox, self.ash, self.pause].iter().enumerate().fold(0, |a, (i, &v)| a | Self::code(v) << (4 * i))
+    }
+    /// None when unknown (0).
+    pub fn unpack(b: u16) -> Option<Beds> {
+        if b == 0 {
+            return None;
+        }
+        let v = |i: u16| Self::value((b >> (4 * i)) & 15);
+        Some(Beds { rhythm: v(0), ox: v(1), ash: v(2), pause: v(3) })
+    }
+    /// Thickness-weighted mean of two layers' codes; unknown takes the other.
+    pub fn mix(a: u16, ta: f32, b: u16, tb: f32) -> u16 {
+        if a == 0 || tb <= 0.0 {
+            return if b == 0 || ta > 0.0 && a != 0 { a } else { b };
+        }
+        if b == 0 || ta <= 0.0 {
+            return a;
+        }
+        let t = ta + tb;
+        (0..4).fold(0, |o, i| {
+            let (ca, cb) = (((a >> (4 * i)) & 15) as f32, ((b >> (4 * i)) & 15) as f32);
+            o | (((ca * ta + cb * tb) / t).round().clamp(1.0, 15.0) as u16) << (4 * i)
+        })
+    }
 }
 
 /// How much more a merge of different materials costs than one of the same.
@@ -46,7 +124,8 @@ impl Layer for RockLayer {
         let t = self.thickness + above.thickness;
         let age = if t > 0.0 { (self.age * self.thickness + above.age * above.thickness) / t } else { self.age };
         let material = if above.thickness > self.thickness { above.material } else { self.material };
-        RockLayer { material, thickness: t, age }
+        let beds = Beds::mix(self.beds, self.thickness, above.beds, above.thickness);
+        RockLayer { material, beds, thickness: t, age }
     }
     /// Thin layers and same-material neighbours merge first, so a thick
     /// sedimentary stack keeps its structure and uniform rock collapses.
@@ -476,7 +555,34 @@ mod tests {
     use crate::config::SpaceConfig;
 
     fn rock(material: u16, thickness: f32, age: f32) -> RockLayer {
-        RockLayer { material, thickness, age }
+        RockLayer { material, beds: 0, thickness, age }
+    }
+
+    #[test]
+    fn a_rock_layer_stays_twelve_bytes() {
+        assert_eq!(std::mem::size_of::<RockLayer>(), 12);
+    }
+
+    #[test]
+    fn beds_join_by_thickness_and_old_saves_read_unknown() {
+        let a = Beds { rhythm: 0.0, ox: 1.0, ash: 0.5, pause: 0.25 };
+        let b = Beds { rhythm: 1.0, ox: 0.0, ash: 0.5, pause: 0.25 };
+        let mut lo = rock(1, 300.0, 10.0);
+        lo.beds = a.pack();
+        let mut hi = rock(1, 100.0, 5.0);
+        hi.beds = b.pack();
+        let m = Beds::unpack(lo.merge(hi).beds).unwrap();
+        assert!((m.rhythm - 0.25).abs() < 0.04 && (m.ox - 0.75).abs() < 0.04, "{m:?}");
+        assert!((m.ash - 0.5).abs() < 0.04 && (m.pause - 0.25).abs() < 0.04, "{m:?}");
+        assert_eq!(rock(1, 1.0, 1.0).merge(hi).beds, hi.beds, "unknown takes the other");
+        // A layer saved before `beds`: material as u16, thickness, age.
+        #[derive(serde::Serialize)]
+        struct Old { material: u16, thickness: f32, age: f32 }
+        let old = postcard::to_allocvec(&Old { material: 300, thickness: 2.5, age: 7.0 }).unwrap();
+        let l: RockLayer = postcard::from_bytes(&old).unwrap();
+        assert_eq!(l, RockLayer { material: 300, beds: 0, thickness: 2.5, age: 7.0 });
+        let back: RockLayer = postcard::from_bytes(&postcard::to_allocvec(&lo).unwrap()).unwrap();
+        assert_eq!(back, lo);
     }
 
     #[test]
