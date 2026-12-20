@@ -952,7 +952,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let wrap = clamp((su + 0.08) / 1.08, 0.0, 1.0);
     var sun_rgb = vec3<f32>(smoothstep(0.0, 0.15, wrap));
     if (real_sky) {
-        sun_rgb = sun_light(up * length(p), s);
+        // At sea level everywhere. Not the length of `p`: that counts from
+        // the floating origin, so it is the distance to the camera. It
+        // read ground more than a radius away as high above the
+        // air, and white unreddened sunlight began there in a circle.
+        sun_rgb = sun_light(up, s);
     }
     var diffuse = ndl;
     if (land && terrain) {
