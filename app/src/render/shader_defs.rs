@@ -1,7 +1,7 @@
 //! Single-source WGSL/WESL shader constants, structs, and material bindings.
 //!
 //! Keeps shared shader declarations (`struct Globe`, `struct VertexOutput`,
-//! `@group(3)` bindings, air/wave/rim constants and `CELL_WORDS`)
+//! `@group(3)` bindings, air/wave/rim constants)
 //! in one Rust module so `globe_vertex.wesl`, `globe.wgsl`, `atmosphere.wgsl`,
 //! and Rust never drift apart.
 
@@ -40,11 +40,6 @@ pub(crate) fn rim_consts_wgsl() -> String {
         wgsl_f32(PATCH_RIM_INNER),
         wgsl_f32(RIM_FLAT as f32),
     )
-}
-
-/// Packed cell record word stride from `prep::CELL_WORDS` for `globe_vertex.wesl`.
-pub(crate) fn cell_words_wgsl() -> String {
-    format!("const CELL_WORDS: u32 = {}u;\n", crate::sim_bridge::prep::CELL_WORDS)
 }
 
 /// Shared `struct Globe` matching `effects::GlobeUniform` field-for-field.
@@ -227,11 +222,12 @@ pub(crate) fn globe_fragment_header() -> String {
 /// Header injected into `globe_vertex.wesl` (after its WESL `import` lines).
 pub(crate) fn globe_vertex_header() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         debug_id_wgsl(),
         crate::render::shore::wgsl_consts(),
         crate::render::tiles::wgsl_consts(),
-        cell_words_wgsl(),
+        crate::sim_bridge::cell_record::consts_wgsl(),
+        crate::sim_bridge::cell_record::read_wgsl(),
         rim_consts_wgsl(),
         globe_struct_wgsl(),
         globe_bindings_wgsl(true),

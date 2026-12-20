@@ -126,7 +126,7 @@ fn relief_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
 }
 
 // And its ground (patchtex.rs `Surface::ground`): per node the composition
-// words A, B, C (as the cells' words 9-11) as differences from the patch's
+// words A, B, C (as the cells' ground_a, ground_b, ground_c) as differences from the patch's
 // mean (+ 0.5), then its colour relative to the patch's mean (rgb / 2) and
 // its plant cover, each unorm8x4. With the one published before, which it
 // morphs from as the relief does.
@@ -225,33 +225,24 @@ fn accum_leaf(cell: u32, wc: f32, acc: ptr<function, CellSample>) {
             continue;
         }
         let base = (g.slots[s] * n + cell) * CELL_WORDS;
-        let e = bitcast<f32>(cell_data[base]);
+        let e = cell_elevation(base);
         (*acc).land += w * max(e, 0.0);
         (*acc).code += w * (0.5 + 0.5 * clamp(e / 6000.0, -1.0, 1.0));
-        (*acc).grad += w * vec3<f32>(
-            bitcast<f32>(cell_data[base + 1u]),
-            bitcast<f32>(cell_data[base + 2u]),
-            bitcast<f32>(cell_data[base + 3u]),
-        );
-        let rg = unpack2x16unorm(cell_data[base + 4u]);
-        let b_glow = unpack2x16unorm(cell_data[base + 5u]);
-        (*acc).rgb += w * vec3<f32>(rg, b_glow.x);
-        (*acc).glow += w * b_glow.y;
-        (*acc).coast += w * unpack4x8unorm(cell_data[base + 6u]);
-        (*acc).life += w * unpack4x8unorm(cell_data[base + 7u]);
-        (*acc).climate += w * unpack4x8unorm(cell_data[base + 8u]);
-        (*acc).ground_a += w * unpack4x8unorm(cell_data[base + 9u]);
-        (*acc).ground_b += w * unpack4x8unorm(cell_data[base + 10u]);
-        (*acc).ground_c += w * unpack4x8unorm(cell_data[base + 11u]);
-        (*acc).ground_d += w * unpack4x8unorm(cell_data[base + 12u]);
-        let w13 = cell_data[base + 13u];
-        let w13_f = unpack4x8unorm(w13);
-        (*acc).fire += w * w13_f.x;
-        (*acc).sea_ice += w * unpack2x16unorm(cell_data[base + 14u]).x;
+        (*acc).grad += w * cell_gradient(base);
+        (*acc).rgb += w * cell_rgb(base);
+        (*acc).glow += w * cell_glow(base);
+        (*acc).coast += w * cell_coast(base);
+        (*acc).life += w * cell_life(base);
+        (*acc).climate += w * cell_climate(base);
+        (*acc).ground_a += w * cell_ground_a(base);
+        (*acc).ground_b += w * cell_ground_b(base);
+        (*acc).ground_c += w * cell_ground_c(base);
+        (*acc).ground_d += w * cell_ground_d(base);
+        (*acc).fire += w * cell_fire(base);
+        (*acc).sea_ice += w * cell_sea_ice(base);
         @if(GLOBE_TILES) {
-            let rn = w13_f.y;
-            (*acc).rough += w * (rn * rn * ROUGH_MAX_M);
-            (*acc).amp += w * f32(w13 >> 16u) * COAST_NOISE_AMP_SCALE;
+            (*acc).rough += w * cell_rough(base);
+            (*acc).amp += w * cell_coast_amp(base);
         }
     }
 }
@@ -340,24 +331,7 @@ struct Vertex {
 
 @vertex
 fn vertex(v: Vertex) -> VertexOutput {
-    var acc = CellSample(
-        0.0,
-        0.0,
-        vec3<f32>(0.0),
-        vec3<f32>(0.0),
-        0.0,
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        0.0,
-        0.0,
-        0.0,
-        0.0, 0.0,
-    );
+    var acc = CellSample();
     var up = vec3<f32>(0.0, 1.0, 0.0);
     var v_spacing = 0.0;
     @if(GLOBE_TILES)

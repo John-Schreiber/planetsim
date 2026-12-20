@@ -118,22 +118,8 @@ pub(crate) fn spawn(mut topology: crate::render::topology::Topology, input: Arc<
     link
 }
 
+use crate::sim_bridge::cell_record::{CELL_WORDS, CellField, climate_lanes, put};
 use crate::util::math::srgb_to_linear;
-
-/// Words per cell in the packed record (see [`pack_cells`]).
-pub(crate) const CELL_WORDS: usize = 15;
-
-/// 0–1 to 16 bits (the low half of a WGSL `unpack2x16unorm` pair first).
-fn unorm16x2(a: f32, b: f32) -> u32 {
-    let q = |x: f32| (x.clamp(0.0, 1.0) * 65535.0).round() as u32;
-    q(a) | (q(b) << 16)
-}
-
-/// Four 0–1 values to bytes (WGSL `unpack4x8unorm`, first in the low byte).
-fn unorm8x4(v: [f32; 4]) -> u32 {
-    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
-    q(v[0]) | (q(v[1]) << 8) | (q(v[2]) << 16) | (q(v[3]) << 24)
-}
 
 /// Gradient of land height (m per radian, metres above sea; zero at sea)
 /// at each cell, along the sphere and in Bevy coordinates (y up): a least-
@@ -179,54 +165,34 @@ struct CellExtras {
     sea_ice: Vec<f32>,
 }
 
-/// One record of [`CELL_WORDS`] words per cell:
-///
-/// | word | contents |
-/// |------|----------|
-/// | 0    | elevation above sea level, m (f32; negative under water) |
-/// | 1–3  | gradient of land height, m per radian (f32 ×3, Bevy axes) |
-/// | 4    | linear colour red, green (unorm16 ×2) |
-/// | 5    | linear colour blue, volcanic glow (unorm16 ×2) |
-/// | 6    | coast weights sand, rock, mud, ice (unorm8 ×4) |
-/// | 7    | life: plant cover, canopy, sea bloom, lights (unorm8 ×4) |
-/// | 8    | climate: wind east, wind north (±25 m/s about 0.5), precipitation (log, 0.01–5 m/yr), temperature (−40…40 °C) (unorm8 ×4) |
-/// | 9    | ground A: quartz, feldspar, clay, carbonate (unorm8 ×4) |
-/// | 10   | ground B: mafic, evaporite, iron, iron oxidation (unorm8 ×4) |
-/// | 11   | ground C: organic carbon, regolith cover, wetness, grain (unorm8 ×4) |
-/// | 12   | ground D: ridge, rockiness, age, erosion (unorm8 ×4) |
-/// | 13   | wildfire activity (unorm8), sub-cell roughness `√(rough / ROUGH_MAX_M)` (unorm8), then the coast noise amplitude (16 bits of 0 … `shore::NOISE_AMP_MAX`, `shore::cell_noise_amp`) |
-/// | 14   | share of the sea that is frozen (unorm16; carried onto the shore's land cells), unused |
-///
-/// Words 9–12 are `sim::ground::ground_words` (docs/deprecated/globe-surface-texture.md §2).
-///
-/// The layout is per cell, not per render vertex, so other consumers (a
-/// flat map, terrain tiles) can read the same buffer.
+/// One record of [`CELL_WORDS`] words per cell, laid out by `cell_record.rs`.
 fn pack_cells(e: &[f32], grad: &[[f32; 3]], col: &[[f32; 3]], glow: &[f32], amp: &[f32], rough: &[f32], x: &CellExtras) -> Vec<u32> {
     let CellExtras { coast, life, climate, ground, fire, sea_ice } = x;
-    let mut out = vec![0u32; e.len() * CELL_WORDS];
-    for (i, w) in out.chunks_exact_mut(CELL_WORDS).enumerate() {
-        w[0] = e[i].to_bits();
-        w[1] = grad[i][0].to_bits();
-        w[2] = grad[i][1].to_bits();
-        w[3] = grad[i][2].to_bits();
-        w[4] = unorm16x2(col[i][0], col[i][1]);
-        w[5] = unorm16x2(col[i][2], glow.get(i).copied().unwrap_or(0.0));
-        w[6] = unorm8x4(coast.get(i).copied().unwrap_or([0.0; 4]));
-        w[7] = unorm8x4(life.get(i).copied().unwrap_or([0.0; 4]));
-        if let Some(c) = climate.get(i) {
-            let rain = ((c[2].max(0.01).log10() + 2.0) / 2.7).clamp(0.0, 1.0);
-            w[8] = unorm8x4([0.5 + c[0] / 50.0, 0.5 + c[1] / 50.0, rain, (c[3] + 40.0) / 80.0]);
+    let or_zero = |v: &[f32], i: usize| [v.get(i).copied().unwrap_or(0.0)];
+    let mut out = Vec::with_capacity(e.len() * CELL_WORDS);
+    for (i, &height) in e.iter().enumerate() {
+        let mut cell = [0u32; CELL_WORDS];
+        let w = &mut cell;
+        put(w, CellField::elevation, [height]);
+        put(w, CellField::gradient, grad[i]);
+        put(w, CellField::rgb, col[i]);
+        put(w, CellField::glow, or_zero(glow, i));
+        put(w, CellField::coast, coast.get(i).copied().unwrap_or([0.0; 4]));
+        put(w, CellField::life, life.get(i).copied().unwrap_or([0.0; 4]));
+        if let Some(&c) = climate.get(i) {
+            put(w, CellField::climate, climate_lanes(c));
         }
-        if let Some(g) = ground.get(i) {
-            for (k, v) in g.iter().enumerate() {
-                w[9 + k] = unorm8x4(*v);
-            }
+        if let Some(&[a, b, c, d]) = ground.get(i) {
+            put(w, CellField::ground_a, a);
+            put(w, CellField::ground_b, b);
+            put(w, CellField::ground_c, c);
+            put(w, CellField::ground_d, d);
         }
-        let top = (1u32 << crate::render::shore::NOISE_AMP_BITS) - 1;
-        let a = ((amp.get(i).copied().unwrap_or(0.0) as f64 / crate::render::shore::NOISE_AMP_MAX).clamp(0.0, 1.0) * top as f64).round() as u32;
-        let rn = (rough.get(i).copied().unwrap_or(0.0) / sim_detail::detail::ROUGH_MAX_M).clamp(0.0, 1.0).sqrt();
-        w[13] = unorm8x4([fire.get(i).copied().unwrap_or(0.0), rn, 0.0, 0.0]) | (a << (32 - crate::render::shore::NOISE_AMP_BITS));
-        w[14] = unorm16x2(sea_ice.get(i).copied().unwrap_or(0.0), 0.0);
+        put(w, CellField::fire, or_zero(fire, i));
+        put(w, CellField::rough, or_zero(rough, i));
+        put(w, CellField::coast_amp, or_zero(amp, i));
+        put(w, CellField::sea_ice, or_zero(sea_ice, i));
+        out.extend_from_slice(&cell);
     }
     out
 }

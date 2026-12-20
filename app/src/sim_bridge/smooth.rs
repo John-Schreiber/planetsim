@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 use sim::render::Layer;
 
 use crate::render::topology::GpuSpaceData;
-use crate::sim_bridge::prep::{CELL_WORDS, Prepared};
+use crate::sim_bridge::cell_record::CELL_WORDS;
+use crate::sim_bridge::prep::Prepared;
 
 /// Keyframe slots in the GPU buffer: the four a segment blends, plus one
 /// arriving.

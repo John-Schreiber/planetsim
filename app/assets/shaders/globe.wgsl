@@ -871,7 +871,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // fully from -8 C) or high (the old line), and slides off faces steeper than ~25 degrees (all
             // gone by ~42). The noise only roughens the edge slightly.
             let edge = SNOW_EDGE * h0;
-            let cold = 1.0 - smoothstep(SNOW_COLD_FULL_C, SNOW_COLD_NONE_C, in.climate.w * 80.0 - 40.0 + edge * 40.0);
+            let cold = 1.0 - smoothstep(SNOW_COLD_FULL_C, SNOW_COLD_NONE_C, in.climate.w * CELL_TEMP_SPAN_C + CELL_TEMP_MIN_C + edge * 40.0);
             let high = smoothstep(SNOW_LINE_LO, SNOW_LINE_HI, height + edge);
             let snow = max(cold, high) * (1.0 - smoothstep(SNOW_SLOPE_LO, SNOW_SLOPE_HI, geo + edge));
             base = mix(base, vec3<f32>(0.85, 0.87, 0.9), snow);
@@ -944,7 +944,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // each octave shown only where its wavelength spans several
         // pixels. What the pixel can't resolve becomes roughness that
         // widens the glint.
-        let wind = east * (in.climate.x - 0.5) * 50.0 + north * (in.climate.y - 0.5) * 50.0;
+        let wind = east * (in.climate.x - 0.5) * CELL_WIND_SPAN_MS + north * (in.climate.y - 0.5) * CELL_WIND_SPAN_MS;
         let speed = length(wind);
         let dir = select(east, wind / max(speed, 1e-3), speed > 0.3);
         let waves = wind_waves(up, dir, speed, footprint, globals.time);
