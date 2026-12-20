@@ -658,6 +658,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // (darkens the sky light in hollows), opposition surge strength, and
     // where faint glints may show (snow, mica in schist).
     var rough_l = 0.85;
+    // Share of the sun's specular the land shows (`sheen_*`, relief.toml).
+    var sheen = 0.0;
     var extra_a2 = 0.0;
     var cavity = 1.0;
     var surge = 0.0;
@@ -844,6 +846,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let mr = select(0.85, (0.9 * ga.x + 0.75 * ga.y + 0.85 * ga.z + 0.65 * ga.w + 0.7 * gb.x + 0.7 * gb.y) / max(fs, 1e-3), fs > 0.1);
             rough_l = mix(mr - 0.15 * gc.z + 0.1 * gc.w, 0.9, clamp(in.life.x, 0.0, 1.0));
             rough_l = max(mix(rough_l, 0.55, snow), 0.5);
+            // Plants and dry soil are matte; wet ground, tidal silt, shore ice and snow keep a gloss.
+            // Both ground paths (baked textures or not) get their sheen here. Hollows show less.
+            sheen = mix(SHEEN_DRY, SHEEN_WET, max(smoothstep(SHEEN_WET_FROM, 1.0, gc.z), near * min(mud, 1.0)));
+            sheen = mix(sheen, SHEEN_PLANT, cover);
+            sheen = cavity * mix(sheen, SHEEN_SNOW, max(snow, near * min(shore_ice, 1.0)));
             // Dry, loose regolith shows the opposition surge.
             surge = gc.y * (1.0 - gc.z) * (1.0 - snow) * bare;
             // Glints: snow crystals, and mica in schist (mountain belts on
@@ -979,8 +986,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let nup = clamp(dot(n, up), 0.0, 1.0);
         let slope_sin = sqrt(max(1.0 - nup * nup, 0.0));
         diffuse *= max(1.0 - o * 0.5 * slope_sin, 0.2) * mix(1.0, cavity * cavity, min(o, 1.0));
-        // A faint dielectric sheen (F0 0.04).
-        spec = brdf_specular(n, v, s, rough_l, 0.04, extra_a2);
+        // A faint dielectric sheen (F0 0.04), only where the ground has one.
+        if (sheen > 0.0) {
+            spec = sheen * brdf_specular(n, v, s, rough_l, 0.04, extra_a2);
+        }
         // Glints: rare, faint, fixed per ~100 m cell (never per frame, so
         // they can't flicker), and only where that cell is near the pixel.
         if (glint > 0.0) {
