@@ -37,7 +37,7 @@ pub(crate) struct Globe {
     pub(crate) bedding_dip_deg: Vec<f32>,
     pub(crate) exposure_age_yr: Vec<f64>,
     /// Latest terrain colours per cell (linear), kept while another layer
-    /// shows (the focus patch's ground colour).
+    /// shows.
     pub(crate) terrain_colors: Vec<[f32; 3]>,
     /// Relief exaggeration currently shown.
     pub(crate) shown_exaggeration: f32,
@@ -203,8 +203,7 @@ impl Globe {
         } else {
             0.0
         };
-        let patch_delta = crate::render::patchview::delta_m_at(up, self.radius_m as f64);
-        let f_h = crate::render::shore::base(floored, s) + (disp_m * on + patch_delta);
+        let f_h = crate::render::shore::base(floored, s) + disp_m * on;
         crate::render::shore::draw_height(f_h, s).max(0.0) as f32
     }
 

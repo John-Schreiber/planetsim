@@ -9,15 +9,6 @@
 /// Player effects the globe shader animates at once (`GlobeUniform::impacts`).
 pub const IMPACT_SLOTS: usize = 8;
 
-/// Share of the focus patch's width, from each edge, where amplified heights
-/// ease back to the starting surface (`patchtex.rs`).
-pub const RIM_FLAT: f64 = 0.07;
-
-/// Share of the focus patch's half width inside which patch relief is at full
-/// strength and where the outer rim cross-fade into the surrounding CDLOD
-/// tiles begins (`patchview.rs`, `globe_vertex.wesl`).
-pub const PATCH_RIM_INNER: f32 = 0.85;
-
 fn wgsl_f32(v: f32) -> String {
     debug_assert!(v.is_finite(), "non-finite WGSL constant: {v}");
     format!("{v:?}")
@@ -29,16 +20,6 @@ pub(crate) fn wave_consts_wgsl() -> String {
         "const WAVE_TILE_WAVES: f32 = {};\nconst WAVE_LOOP_CYCLES: f32 = {};\n",
         wgsl_f32(crate::render::noisetex::TILE_WAVES as f32),
         wgsl_f32(crate::render::noisetex::LOOP_CYCLES as f32),
-    )
-}
-
-/// Focus-patch rim thresholds shared between Rust, `globe_vertex.wesl`,
-/// and `globe.wgsl`.
-pub(crate) fn rim_consts_wgsl() -> String {
-    format!(
-        "const PATCH_RIM_INNER: f32 = {};\nconst RIM_FLAT: f32 = {};\n",
-        wgsl_f32(PATCH_RIM_INNER),
-        wgsl_f32(RIM_FLAT as f32),
     )
 }
 
@@ -62,8 +43,6 @@ struct Globe {{
     impact_info: array<vec4<f32>, {IMPACT_SLOTS}>,
     cursor: vec4<f32>,
     cursor_params: vec4<f32>,
-    focus: vec4<f32>,
-    patch_lod: vec4<f32>,
     air: vec4<f32>,
     air_color: vec4<f32>,
     origin: vec4<f32>,
@@ -218,7 +197,7 @@ fn rock_patch_wgsl() -> String {
 pub(crate) fn globe_fragment_header() -> String {
     let bump_cap = format!("const BUMP_SLOPE_CAP: f32 = {};", wgsl_f32(crate::input::camera::relief_config().bump_slope_cap));
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         bump_cap,
         rock_patch_wgsl(),
         snow_wgsl(),
@@ -226,7 +205,6 @@ pub(crate) fn globe_fragment_header() -> String {
         sea_ice_wgsl(),
         debug_id_wgsl(),
         wave_consts_wgsl(),
-        rim_consts_wgsl(),
         vertex_output_wgsl(),
         globe_struct_wgsl(),
         globe_bindings_wgsl(false),
@@ -236,13 +214,12 @@ pub(crate) fn globe_fragment_header() -> String {
 /// Header injected into `globe_vertex.wesl` (after its WESL `import` lines).
 pub(crate) fn globe_vertex_header() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         debug_id_wgsl(),
         crate::render::shore::wgsl_consts(),
         crate::render::tiles::wgsl_consts(),
         crate::sim_bridge::cell_record::consts_wgsl(),
         crate::sim_bridge::cell_record::read_wgsl(),
-        rim_consts_wgsl(),
         globe_struct_wgsl(),
         globe_bindings_wgsl(true),
         vertex_output_wgsl(),

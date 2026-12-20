@@ -306,13 +306,10 @@ For checking the close-up view:
 
 | Variable | Effect |
 |----------|--------|
-| `PLANETSIM_DEMO=focus` | zoom to the highest land, cut a focus patch and save screenshots to `out/demo-*.png` (`=1` tries every tool instead) |
 | `PLANETSIM_DEMO_SITE=tropics` | with the demo: the highest land near the equator, mostly below the snow |
 | `PLANETSIM_DEMO=descend` | screenshots of the most rugged land at a ladder of heights, 250 km down to 25 km, to compare the close-up look |
 | `PLANETSIM_DEMO=fire` | screenshots of wildfires and their night glow |
 | `PLANETSIM_BENCH=1` | walk fixed land and sea views, logging frame and GPU pass times to `out/bench.jsonl` (`docs/bench-frame.md`; not yet run) |
-| `PLANETSIM_PATCH_DUMP=1` | save the patch's baked textures to `out/patch-*.png` |
-| `PLANETSIM_PATCH_OLD=1` | draw the focus patch with its old separate material, for comparison |
 | `PLANETSIM_NO_NEAR=1` | no near-field rings |
 
 ## Headless tools

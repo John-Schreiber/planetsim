@@ -38,7 +38,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
+    AsBindGroup, ShaderType,
 };
 use bevy::render::storage::ShaderBuffer;
 use bevy::window::PrimaryWindow;
@@ -728,8 +728,7 @@ pub(crate) fn select_tiles(input: &SelectInput, out: &mut Vec<SelectedTile>) {
 // -------------------------------------------------------------- material
 
 /// Material for CDLOD globe tiles: shares `GlobeUniform`, cell data, noise,
-/// waves, sky LUT, and life tiles with `GlobeMaterial`, plus focus-patch
-/// delta/ground textures (bindings 2, 7, 8, 9), the adaptive quadtree index
+/// waves, sky LUT, and life tiles with `GlobeMaterial`, plus the adaptive quadtree index
 /// (15), per-tile descriptors (16), and per-leaf Wendland samples (17)
 /// (`@if(GLOBE_TILES)`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -738,18 +737,6 @@ pub(crate) struct TileMaterial {
     pub(crate) data: GlobeUniform,
     #[storage(1, read_only)]
     pub(crate) cells: Handle<ShaderBuffer>,
-    /// Active focus patch height delta & gradient (`Rgba32Float`, 1×1 zero dummy when inactive).
-    #[texture(2, sample_type = "float", filterable = false, visibility(vertex))]
-    pub(crate) patch_relief: Handle<Image>,
-    /// Previous focus patch publish for smooth cross-fading (`g.patch_lod.x`).
-    #[texture(7, sample_type = "float", filterable = false, visibility(vertex))]
-    pub(crate) patch_relief_prev: Handle<Image>,
-    /// Active focus patch ground composition/colour/cover (`Rgba32Uint`, 1×1 neutral dummy when inactive).
-    #[texture(8, sample_type = "u_int", visibility(vertex))]
-    pub(crate) patch_ground: Handle<Image>,
-    /// Previous focus patch ground publish for smooth cross-fading.
-    #[texture(9, sample_type = "u_int", visibility(vertex))]
-    pub(crate) patch_ground_prev: Handle<Image>,
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
     pub(crate) noise: Handle<Image>,
@@ -818,9 +805,6 @@ pub(crate) struct TileState {
     pub(crate) space_tree: Handle<ShaderBuffer>,
     pub(crate) space_samples: Handle<ShaderBuffer>,
     pub(crate) tile_buffer: Handle<ShaderBuffer>,
-    /// Safe 1×1 dummy focus-patch textures bound when no focus patch is active.
-    pub(crate) dummy_relief: Handle<Image>,
-    pub(crate) dummy_ground: Handle<Image>,
     pub(crate) pool_size: u32,
     pub(crate) last_active: u32,
     pub(crate) scratch: Vec<SelectedTile>,
@@ -830,31 +814,6 @@ pub(crate) struct TileState {
     pub(crate) ctx_cache: sim_detail::ctx::TileCtxCache,
     /// Cached world snapshot handed to the context-tile worker, refreshed on space/elevation update.
     pub(crate) ctx_snap: Option<(u64, std::sync::Arc<sim_detail::ctx::CtxWorldSnapshot>)>,
-}
-
-fn dummy_patch_relief() -> Image {
-    Image::new(
-        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        vec![0u8; 16],
-        TextureFormat::Rgba32Float,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-}
-
-fn dummy_patch_ground() -> Image {
-    let mid = 0x8080_8080u32.to_le_bytes();
-    let mut bytes = Vec::with_capacity(16);
-    for _ in 0..4 {
-        bytes.extend_from_slice(&mid);
-    }
-    Image::new(
-        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        bytes,
-        TextureFormat::Rgba32Uint,
-        RenderAssetUsages::RENDER_WORLD,
-    )
 }
 
 pub(crate) fn setup(
@@ -868,8 +827,6 @@ pub(crate) fn setup(
     let initial_gpu = globe.topology.gpu_space_data(0);
     let space_tree = buffers.add(ShaderBuffer::new(initial_gpu.tree, RenderAssetUsages::RENDER_WORLD));
     let space_samples = buffers.add(ShaderBuffer::new(initial_gpu.samples, RenderAssetUsages::RENDER_WORLD));
-    let dummy_relief = images.add(dummy_patch_relief());
-    let dummy_ground = images.add(dummy_patch_ground());
     let grid_mesh = meshes.add(shared_grid_mesh());
     let tile_buffer = buffers.add(ShaderBuffer::new(
         vec![UVec4::ZERO; INITIAL_POOL * TILE_VEC4S],
@@ -878,10 +835,6 @@ pub(crate) fn setup(
     let material = materials.add(TileMaterial {
         data: GlobeMaterial::new(globe.cells.clone(), 0.0).data,
         cells: globe.cells.clone(),
-        patch_relief: dummy_relief.clone(),
-        patch_relief_prev: dummy_relief.clone(),
-        patch_ground: dummy_ground.clone(),
-        patch_ground_prev: dummy_ground.clone(),
         noise: crate::render::noisetex::NOISE_TEXTURE,
         noise4: crate::render::noisetex::NOISE4_TEXTURE,
         waves: crate::render::noisetex::WAVE_TEXTURE,
@@ -907,8 +860,6 @@ pub(crate) fn setup(
         space_tree,
         space_samples,
         tile_buffer,
-        dummy_relief,
-        dummy_ground,
         pool_size: INITIAL_POOL as u32,
         last_active: 0,
         scratch: Vec::with_capacity(INITIAL_POOL),
@@ -1672,8 +1623,6 @@ mod tests {
             space_tree: Handle::default(),
             space_samples: Handle::default(),
             tile_buffer: Handle::default(),
-            dummy_relief: Handle::default(),
-            dummy_ground: Handle::default(),
             pool_size: INITIAL_POOL as u32,
             last_active: 0,
             scratch: Vec::new(),

@@ -69,8 +69,6 @@ pub(crate) enum Command {
     Search(String),
     /// Draw a living species' range on the globe, or stop (`guide.rs`).
     ShowRange(Option<u32>),
-    /// Cut a focus patch at a place (None: drop it; `patchview.rs`).
-    FocusPatch(Option<crate::render::patchview::Focus>),
     /// Show a notice (from the UI thread).
     Notice(String),
     /// Draw the tree of life into each frame.

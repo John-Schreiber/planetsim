@@ -12,9 +12,6 @@ pub(super) const EYE_ALTITUDE: f64 = EYE_HEIGHT_M / 6_371_000.0;
 /// Band 1 hover altitude on an Earth-radius planet (100 m, L1-2g).
 pub(super) const HOVER_ALTITUDE: f64 = 100.0 / 6_371_000.0;
 
-/// Below this altitude the focus patch triggers (`patchview::FOCUS_ALTITUDE`).
-pub(super) const PATCH_ALTITUDE: f64 = 0.015;
-
 /// Where a view looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Site {
@@ -42,8 +39,7 @@ pub(super) struct View {
     pub(super) altitude: f64,
     /// Camera yaw rate, radians per second: a steady pan (0 = still).
     pub(super) pan: f32,
-    /// Least settle time, seconds; views low enough for a focus patch also
-    /// wait for it (up to `PATCH_WAIT_S`).
+    /// Settle time, seconds.
     pub(super) settle: f32,
     /// With day and night on and the sun held at (elevation, azimuth from
     /// the camera's forward), degrees; `None`: lit mode, light over the
@@ -98,9 +94,8 @@ const STILL: View = View {
 const VIEWS: &[View] = &[
     View { name: "globe", site: Site::Home, altitude: crate::input::camera::HOME_ALTITUDE, ..STILL },
     View { name: "orbit-150km", site: Site::Rugged, altitude: 0.024, ..STILL },
-    // Globe tiles without a focus patch, just above the patch's trigger
-    // (0.015). A patch, once made, stays up to twice that height
-    // (patchview.rs), so this view comes before any low one.
+    // Globe tiles from 100 km (it once sat just above the focus patch's
+    // trigger, 0.015; the patch was removed 2026-12-20).
     View { name: "land-100km", altitude: 0.016, ..STILL },
     View { name: "land-38km", site: Site::Rugged, altitude: 0.006, ..STILL },
     View { name: "land-lowest", site: Site::Rugged, altitude: MIN_ALTITUDE, ..STILL },

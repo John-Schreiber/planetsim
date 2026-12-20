@@ -1,5 +1,5 @@
-//! Where land meets sea close up: one rule for the near field and the focus
-//! patch (DESIGN 28, "rough coasts"; worklogs/2026-12-05-rough-coasts.md).
+//! Where land meets sea close up: one rule for the close-up surface
+//! (DESIGN 28, "rough coasts"; worklogs/2026-12-05-rough-coasts.md).
 //!
 //! The globe draws its coast in the fragment shader: the cells' height code
 //! plus a fractal noise (`coast_fbm`) whose amplitude follows the code's
@@ -28,8 +28,9 @@
 //! - land where `f > 0`, sea at sea level elsewhere. Pits below sea level well
 //!   inland (`s` past `2 EASE_M`) stay dry land.
 //!
-//! The vertex shader (`globe_vertex.wesl`, `coast_*`) and the patch's seed
-//! (`patchview::add_near_detail`) both use these functions, and the
+//! The vertex shader (`globe_vertex.wesl`, `coast_*`) and the height probe
+//! in `globe.rs` both use these functions (the focus patch, removed
+//! 2026-12-20, used them too), and the
 //! constants go into the shaders from here (`wgsl_consts`).
 
 use bevy::prelude::*;
@@ -138,35 +139,6 @@ pub(crate) fn draw_height(f: f64, s: f64) -> f64 {
     f.max(0.0) * (1.0 - t) + f * t
 }
 
-/// Land or sea for surface height `f` at coast height `s`.
-pub(crate) fn is_land(f: f64, s: f64) -> bool {
-    let f = f + inland(s) * (f.max(1.0) - f);
-    f > 0.0
-}
-
-/// The coast noise a vertex `spacing` (radians) apart carries at Bevy
-/// direction `up`: octaves down to about twice the spacing (finer ones
-/// would alias between vertices; the fragment shader adds them).
-/// The noise is the globe shader's `coast_fbm` through its Rust twin
-/// (`sim::detail`, same f32 arithmetic), at the globe's noise seed
-/// (`params.w`), which is 0.
-pub(crate) fn vertex_noise(up: Vec3, spacing: f64) -> f32 {
-    sim_detail::detail::coast_fbm(up.to_array(), (2.0 * spacing) as f32, 0.0)
-}
-
-/// The close-up surface at one place from the cells' state: their heights
-/// above sea `above` (m) and coast noise amplitudes `amp`
-/// (`cell_noise_amp`) with barycentric weights `w`, the coast noise there
-/// `noise`, plus sub-cell detail `detail` (m, faded in at the coast) and a
-/// change `delta` (m, not faded). Returns (surface m, coast height m).
-pub(crate) fn surface(above: [f64; 3], amp: [f32; 3], w: [f32; 3], noise: f64, detail: f64, delta: f64) -> (f64, f64) {
-    let code: f64 = (0..3).map(|k| w[k] as f64 * code_of(above[k])).sum();
-    let floored: f64 = (0..3).map(|k| w[k] as f64 * above[k].max(0.0)).sum();
-    let amp: f64 = (0..3).map(|k| w[k] as f64 * amp[k] as f64).sum();
-    let s = coast_height(code, amp, noise);
-    (base(floored, s) + gate(s) * detail + delta, s)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,15 +153,5 @@ mod tests {
         // The noise's land over cells at sea rises; it isn't flat.
         assert!(base(0.0, 1000.0) > base(0.0, 200.0));
         assert!(base(0.0, 1e5) <= PLAIN_MAX_M);
-    }
-
-    #[test]
-    fn land_follows_the_surface_near_the_coast_only() {
-        // Near the coast a dip below sea level is sea (an inlet) ...
-        assert!(!is_land(-5.0, 50.0));
-        // ... well inland it is a dry pit.
-        assert!(is_land(-5.0, 3.0 * EASE_M));
-        assert!(!is_land(-1.0, -100.0));
-        assert!(is_land(1.0, -10.0));
     }
 }

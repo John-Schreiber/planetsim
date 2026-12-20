@@ -1,6 +1,5 @@
 //! Planet rendering: globe mesh & shaders, CDLOD globe tiles, atmosphere &
-//! sky LUT, moon, atmospheric/ocean flow, fauna, rivers, coastal noise, and
-//! focus patch overlay.
+//! sky LUT, moon, atmospheric/ocean flow, fauna, rivers and coastal noise.
 
 pub(crate) mod antialiasing;
 pub(crate) mod effects;
@@ -10,8 +9,6 @@ pub(crate) mod globe;
 pub(crate) mod groundtex;
 pub(crate) mod moon;
 pub(crate) mod noisetex;
-pub(crate) mod patchtex;
-pub(crate) mod patchview;
 pub(crate) mod refine;
 pub(crate) mod rivers;
 pub(crate) mod shader_defs;
@@ -26,14 +23,12 @@ pub(crate) mod topology;
 
 use bevy::prelude::*;
 
-/// Registers globe, CDLOD tiles, atmosphere, sky, moon, flow, fauna, and
-/// focus-patch rendering assets and systems in [`crate::AppSet::Render`].
+/// Registers globe, CDLOD tiles, atmosphere, sky, moon, flow and fauna
+/// rendering assets and systems in [`crate::AppSet::Render`].
 pub(crate) struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        patchview::spawn_thread();
-
         app.init_resource::<crate::Exaggeration>()
             .init_resource::<effects::PixelCoast>()
             .init_resource::<fauna::Fauna>()
@@ -79,15 +74,8 @@ impl Plugin for RenderPlugin {
                 (
                     (effects::update_atmosphere, skylut::update, effects::update_globe_material).chain(),
                     aurora::update.after(effects::update_atmosphere),
-                    // Preserve GlobeMaterial::data update order:
-                    // update_globe_material -> interact::update_shader -> patchview::update_patch -> tiles::update_tiles
-                    (
-                        patchview::focus_trigger,
-                        patchview::update_patch,
-                        tiles::update_tiles,
-                    )
-                        .chain()
-                        .after(crate::input::interact::update_shader),
+                    // GlobeMaterial::data update order: update_globe_material -> interact::update_shader -> tiles::update_tiles
+                    tiles::update_tiles.after(crate::input::interact::update_shader),
                     (topo::toggle, topo::update).chain().before(effects::update_globe_material),
                     rivers::draw_rivers,
                     moon::update_moon,

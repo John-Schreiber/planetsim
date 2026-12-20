@@ -678,9 +678,6 @@ pub(crate) fn update_tool_panel(
     {
         s += &format!("\n{m}");
     }
-    if let Some(p) = crate::render::patchview::status() {
-        s += &format!("\n{p}");
-    }
     if let Some(name) = carrying {
         let j = key_label(A::Carry);
         s += &format!("\ncarrying {name}\n  {j} plants it · Shift+{j} puts it down");

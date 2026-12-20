@@ -76,7 +76,7 @@ fn globe_vertex_wesl() -> String {
     src.replace("// @globe-vertex-header", &header)
 }
 
-/// The globe's fragment shader (globe, near field and patch overlay), with
+/// The globe's fragment shader (globe and its tiles), with
 /// the bench's switches as given; `bench.rs` re-registers it per view.
 pub(crate) fn globe_shader(ablate: crate::dev::bench::Ablate, tiles: bool) -> bevy::shader::Shader {
     bevy::shader::Shader::from_wgsl(globe_wgsl(ablate, tiles), if tiles { "shaders/globe_tiles.wgsl" } else { "shaders/globe.wgsl" })
@@ -426,8 +426,6 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             impact_info: [Vec4::splat(10.0); super::IMPACT_SLOTS],
             cursor: Vec4::splat(11.0),
             cursor_params: Vec4::splat(12.0),
-            focus: Vec4::splat(13.0),
-            patch_lod: Vec4::splat(14.0),
             air: Vec4::splat(16.0),
             air_color: Vec4::splat(17.0),
             origin: Vec4::splat(18.0),
@@ -452,8 +450,6 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             ("impact_info", 10.0f32.to_le_bytes()),
             ("cursor", 11.0f32.to_le_bytes()),
             ("cursor_params", 12.0f32.to_le_bytes()),
-            ("focus", 13.0f32.to_le_bytes()),
-            ("patch_lod", 14.0f32.to_le_bytes()),
             ("air", 16.0f32.to_le_bytes()),
             ("air_color", 17.0f32.to_le_bytes()),
             ("origin", 18.0f32.to_le_bytes()),
@@ -471,7 +467,7 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
     #[test]
     fn globe_vertex_has_the_coast_constants() {
         let src = super::globe_vertex_wesl();
-        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "PATCH_RIM_INNER", "RIM_FLAT", "TILE_QUADS", "TILE_FRAC_PI_4", "TILE_FRAC_PI_2", "DISP_BASE", "DISP_SCALE", "ROUGH_MAX_M"] {
+        for name in ["COAST_EASE_M", "COAST_GATE_M", "COAST_PLAIN_RISE", "COAST_NOISE_PER_SLOPE", "CELL_WORDS", "TILE_QUADS", "TILE_FRAC_PI_4", "TILE_FRAC_PI_2", "DISP_BASE", "DISP_SCALE", "ROUGH_MAX_M"] {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
         }
     }
@@ -495,8 +491,6 @@ fn position_world_to_clip(pos: vec3<f32>) -> vec4<f32> {
             "AIR_SUN",
             "WAVE_TILE_WAVES",
             "WAVE_LOOP_CYCLES",
-            "PATCH_RIM_INNER",
-            "RIM_FLAT",
             "IMPACT_SLOTS",
         ] {
             assert_eq!(src.matches(&format!("const {name}:")).count(), 1, "{name}");
@@ -773,13 +767,6 @@ pub struct GlobeUniform {
     /// x ring opacity, y +1 raising / −1 lowering / 0 idle, z app time (s),
     /// w ring colour (0 plain, 1 cull, 2 carry, 3 fire).
     pub cursor_params: Vec4,
-    /// The focus patch's square: xyz centre direction (Bevy), w half its
-    /// span in radians (0 = none; `patchview.rs`). Sampled directly by CDLOD
-    /// tiles in `globe_vertex.wesl`.
-    pub focus: Vec4,
-    /// Focus-patch cross-fade state (`patchview.rs`): x publish morph (0 … 1
-    /// from previous texture to latest), y patch fade-in (0 … 1), zw unused.
-    pub patch_lod: Vec4,
     /// The air, for haze over the ground (air.wgsl): x column strength, y
     /// dust optical depth, z scale height (radii), w shell radius (0 = no
     /// haze). Set with the sky's (`update_atmosphere`).
@@ -857,8 +844,6 @@ impl GlobeMaterial {
                 impact_info: [Vec4::ZERO; IMPACT_SLOTS],
                 cursor: Vec4::ZERO,
                 cursor_params: Vec4::ZERO,
-                focus: Vec4::ZERO,
-                patch_lod: Vec4::ZERO,
                 air: Vec4::ZERO,
                 air_color: Vec4::ZERO,
                 origin: Vec4::ZERO,

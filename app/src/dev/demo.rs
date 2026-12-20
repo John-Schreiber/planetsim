@@ -44,7 +44,6 @@ const DEMO: &[(f32, &str)] = &[
     (57.75, "search"),
     (57.95, "shot"),
     (58.0, "zoom"),
-    (62.0, "focus"),
     (66.0, "shot"),
     (78.0, "shot"),
     (79.0, "clades"),
@@ -129,23 +128,8 @@ const TOPO_DEMO: &[(f32, &str)] = &[
     (67.0, "shot"),
 ];
 
-/// `PLANETSIM_DEMO=focus`: only the focus patch, shot close and low.
-const FOCUS_DEMO: &[(f32, &str)] = &[
-    (5.0, "rugged"),
-    (6.0, "zoom"),
-    (7.5, "uninspect"),
-    (7.6, "bare"),
-    (8.6, "shot"),
-    (9.0, "focus"),
-    (14.0, "shot"),
-    (24.0, "shot"),
-    (25.0, "low"),
-    (30.0, "shot"),
-    (36.0, "shot"),
-];
-
 /// `PLANETSIM_DEMO=coast`: a steep shore (as `PLANETSIM_DEMO_SITE=coast`),
-/// patch and all, shot low over a minute while the land and sea move, to
+/// shot low over a minute while the land and sea move, to
 /// see the coast change (DESIGN 28, rough coasts).
 const COAST_DEMO: &[(f32, &str)] = &[
     (5.0, "rugged"),
@@ -157,7 +141,6 @@ const COAST_DEMO: &[(f32, &str)] = &[
     (9.0, "shot"),
     (9.1, "alt=0.006"),
     (12.0, "shot"),
-    (12.5, "focus"),
     (18.0, "shot"),
     (20.0, "alt=0.0045"),
     (26.0, "shot"),
@@ -543,7 +526,6 @@ pub(crate) fn demo(
     let Some(h) = *last_hit else { return };
     // Keep the brush ring up through the raise step.
     let script = match cfg.demo_name() {
-        Some("focus") => FOCUS_DEMO,
         Some("fire") => FIRE_DEMO,
         Some("descend") => DESCEND_DEMO,
         Some("coast") => COAST_DEMO,
@@ -591,7 +573,7 @@ pub(crate) fn demo(
                 let _ = link.tx.send(Command::TreeClades(!cfg.demo_rows));
             }
             "zoom" => {
-                // Down near the ground, so the focus patch is worth seeing.
+                // Down near the ground.
                 orbit.spin = false;
                 orbit.target_altitude = 0.006;
                 // Over the place inspected earlier (land, with life).
@@ -820,10 +802,6 @@ pub(crate) fn demo(
                 orbit.target_altitude = eye;
                 orbit.altitude = eye;
             }
-            "focus" => {
-                // Where the camera looks, as the real trigger does.
-                let _ = link.tx.send(Command::FocusPatch(Some(crate::render::patchview::Focus::at(h.dir, &globe))));
-            }
             "knobs" => ui_state.knobs = true,
             "small-knobs" => commands.queue(|w: &mut World| {
                 // As if the player dragged its grip: a short window that scrolls.
@@ -872,17 +850,6 @@ pub(crate) fn demo(
                 let _ = link.tx.send(Command::Carry(to_sim(there), state.brush_radians() * 2.0));
             }
             _ => {
-                if let Some(f) = crate::render::patchview::SHOWN.lock().ok().as_deref().and_then(|f| f.as_ref()) {
-                    let c = crate::to_bevy(f.center).normalize();
-                    eprintln!(
-                        "demo: patch {:.1} Myr, {:.2}° from the screen centre, h {:.0}..{:.0} m, altitude {:.4}",
-                        f.myr,
-                        c.angle_between(h.bevy_dir).to_degrees(),
-                        f.surface.mesh_h.iter().cloned().fold(f32::MAX, f32::min),
-                        f.surface.mesh_h.iter().cloned().fold(f32::MIN, f32::max),
-                        orbit.altitude
-                    );
-                }
                 let path = crate::sim_bridge::simthread::repo_dir("out").join(format!("demo-{:02}-{:.1}s.png", *shots, now));
                 *shots += 1;
                 commands
