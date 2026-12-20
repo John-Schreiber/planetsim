@@ -1,0 +1,595 @@
+//! Can the sim's rock layers carry level colour bands (the Painted Desert
+//! look)? Prints, for the land of a world at one or more ages: how far the
+//! layer sequence agrees between neighbouring cells, how many sequences there
+//! are, how many colours the drawn relief cuts inside a cell, how far layer
+//! boundaries jump between cells, and how different the layers' colours are.
+//! Method and results: worklogs/2026-12-20-rock-bands.md.
+//!
+//!   cargo ex rock_bands -- [level=7] [seed=1] [myr=300,600]
+//!
+//! Everything is weighted by area, never by cell count. A cell's column is
+//! the one the drawing reads (`World::column_layers_at`: the dominant crust
+//! particle of the cell's crust node, less what the cell has been cut down).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use rayon::prelude::*;
+use sim::dmath::DetMath;
+use sim::{Params, World};
+use sim_detail::geology::Composition;
+use sim_detail::tables::MaterialId;
+use sim_detail::{detail, height};
+
+/// Two rocks closer than this (CIE76 in Lab) count as one colour. About 2 is
+/// just visible side by side; 10 is clear at a glance.
+const DE_CLEAR: f64 = 10.0;
+/// Layers thinner than this are dropped in the "thin layers dropped" key.
+const THIN_M: f64 = 10.0;
+/// A colour counts as showing in a cell from this share of its area.
+const SHOW_SHARE: f64 = 0.05;
+/// Height samples along one side of a cell.
+const SIDE: usize = 10;
+/// Vertical exaggeration as drawn (`app/assets/relief.toml`, `default`).
+const DRAWN: f64 = 3.0;
+
+/// Rock layers from the basement up, neighbours of one material merged.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Column {
+    layers: Vec<(u16, f64)>,
+}
+
+impl Column {
+    fn new(bottom_up: impl IntoIterator<Item = (u16, f64)>) -> Self {
+        let mut layers: Vec<(u16, f64)> = Vec::new();
+        for (m, t) in bottom_up {
+            match layers.last_mut() {
+                Some(l) if l.0 == m => l.1 += t,
+                _ => layers.push((m, t)),
+            }
+        }
+        Column { layers }
+    }
+    /// Without layers thinner than `min` (what is left merges again).
+    fn without_thin(&self, min: f64) -> Self {
+        Column::new(self.layers.iter().copied().filter(|l| l.1 >= min))
+    }
+    fn key(&self) -> Vec<u16> {
+        self.layers.iter().map(|l| l.0).collect()
+    }
+    fn cover(&self) -> f64 {
+        self.layers.iter().fold(0.0, |h, l| h + l.1)
+    }
+    /// Height above the basement of each layer's top, the last one left out
+    /// (it is the ground, not a boundary between layers).
+    fn boundaries(&self) -> Vec<f64> {
+        let mut h = 0.0;
+        let n = self.layers.len().saturating_sub(1);
+        self.layers[..n].iter().map(|l| (h += l.1, h).1).collect()
+    }
+    /// Material `h` m above the basement; `None` is the basement.
+    fn at(&self, h: f64) -> Option<u16> {
+        if h < 0.0 {
+            return None;
+        }
+        let mut top = 0.0;
+        for &(m, t) in &self.layers {
+            top += t;
+            if h < top {
+                return Some(m);
+            }
+        }
+        self.layers.last().map(|l| l.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Rel {
+    Same,
+    TopMissing,
+    BottomMissing,
+    OneIsBasement,
+    Different,
+}
+
+/// How the sequences of two columns relate.
+fn relation(a: &[u16], b: &[u16]) -> Rel {
+    let (s, l) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if s == l {
+        Rel::Same
+    } else if s.is_empty() {
+        Rel::OneIsBasement
+    } else if l.starts_with(s) {
+        Rel::TopMissing
+    } else if l.ends_with(s) {
+        Rel::BottomMissing
+    } else {
+        Rel::Different
+    }
+}
+
+fn to_lab(c: [f64; 3]) -> [f64; 3] {
+    let l = c.map(|v| {
+        let v = (v / 255.0).clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf_d(2.4) }
+    });
+    let f = |t: f64| if t > 0.008856 { t.cbrt_d() } else { 7.787 * t + 16.0 / 116.0 };
+    let x = f((0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.95047);
+    let y = f(0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]);
+    let z = f((0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.08883);
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+}
+
+fn delta_e(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
+}
+
+/// How many clearly different colours show among (colour, share) parts:
+/// biggest first, each one counted if it differs from all counted before.
+fn count_colours(parts: &[([f64; 3], f64)]) -> usize {
+    let mut p: Vec<_> = parts.iter().filter(|p| p.1 >= SHOW_SHARE).collect();
+    p.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut kept: Vec<[f64; 3]> = Vec::new();
+    for (c, _) in p {
+        if kept.iter().all(|k| delta_e(*k, *c) >= DE_CLEAR) {
+            kept.push(*c);
+        }
+    }
+    kept.len()
+}
+
+/// Weighted quantiles of (value, weight).
+fn quantiles(v: &[(f64, f64)], qs: &[f64]) -> Vec<f64> {
+    let mut v = v.to_vec();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let total: f64 = v.iter().map(|x| x.1).sum();
+    qs.iter()
+        .map(|q| {
+            let mut acc = 0.0;
+            for x in &v {
+                acc += x.1;
+                if acc >= q * total {
+                    return x.0;
+                }
+            }
+            f64::NAN
+        })
+        .collect()
+}
+
+fn q_line(name: &str, v: &[(f64, f64)]) {
+    let q = quantiles(v, &[0.1, 0.25, 0.5, 0.75, 0.9]);
+    println!("  {name:<52} {:>8.1} {:>8.1} {:>8.1} {:>8.1} {:>8.1}", q[0], q[1], q[2], q[3], q[4]);
+}
+
+/// Area of the connected patches of equal key: (area, its patch's area).
+fn patches<K: PartialEq>(keys: &[Option<K>], area: &[f64], adj: impl Fn(usize) -> Vec<usize>) -> Vec<(f64, f64)> {
+    let mut seen = vec![false; keys.len()];
+    let mut out = Vec::new();
+    for s in 0..keys.len() {
+        if seen[s] || keys[s].is_none() {
+            continue;
+        }
+        seen[s] = true;
+        let (mut stack, mut a) = (vec![s], 0.0);
+        while let Some(c) = stack.pop() {
+            a += area[c];
+            for j in adj(c) {
+                if !seen[j] && keys[j] == keys[s] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        out.push((a, a));
+    }
+    out
+}
+
+/// Small made-up cases with answers worked out by hand.
+fn selftest() {
+    // 1 and 1 merge; basement up 1(30) 2(5) 3(100).
+    let a = Column::new([(1, 10.0), (1, 20.0), (2, 5.0), (3, 100.0)]);
+    assert_eq!(a.layers, vec![(1, 30.0), (2, 5.0), (3, 100.0)]);
+    assert_eq!(a.boundaries(), vec![30.0, 35.0]);
+    assert_eq!((a.at(-1.0), a.at(29.0), a.at(31.0), a.at(36.0), a.at(999.0)), (None, Some(1), Some(2), Some(3), Some(3)));
+    assert_eq!(a.without_thin(10.0).key(), vec![1, 3]);
+    assert_eq!(Column::new([(1, 50.0), (2, 5.0), (1, 50.0)]).without_thin(10.0).layers, vec![(1, 100.0)]);
+    assert_eq!(relation(&[1, 2, 3], &[1, 2, 3]), Rel::Same);
+    assert_eq!(relation(&[1, 2], &[1, 2, 3]), Rel::TopMissing);
+    assert_eq!(relation(&[1, 2, 3], &[2, 3]), Rel::BottomMissing);
+    assert_eq!(relation(&[], &[2, 3]), Rel::OneIsBasement);
+    assert_eq!(relation(&[1, 3], &[1, 2, 3]), Rel::Different);
+    // White, near-white, black; a fourth colour too small to show.
+    let (w, n, k) = (to_lab([255.0; 3]), to_lab([250.0; 3]), to_lab([0.0; 3]));
+    assert!((w[0] - 100.0).abs() < 0.1 && delta_e(w, k) > 99.0);
+    assert_eq!(count_colours(&[(w, 0.5), (n, 0.3), (k, 0.18), (to_lab([255.0, 0.0, 0.0]), 0.02)]), 2);
+    // A row of five cells, keys A A B A -: patches 2+1+1 cells.
+    let keys = [Some('a'), Some('a'), Some('b'), Some('a'), None];
+    let p = patches(&keys, &[1.0, 2.0, 4.0, 8.0, 16.0], |c| [c.wrapping_sub(1), c + 1].into_iter().filter(|&j| j < 5).collect());
+    assert_eq!(p.iter().map(|x| x.0).collect::<Vec<_>>(), vec![3.0, 4.0, 8.0]);
+    assert_eq!(quantiles(&[(3.0, 1.0), (1.0, 1.0), (2.0, 8.0)], &[0.1, 0.5, 1.0]), vec![1.0, 2.0, 3.0]);
+    println!("self-test of the counting: passed");
+}
+
+struct Cell {
+    col: Column,
+    /// Range of the drawn sub-cell relief (5th to 95th percentile), true m.
+    relief: f64,
+    /// Colours showing: [beds drape the cells' ground, beds level across the
+    /// cell, draped with the drawn 3x relief cutting beds left unstretched,
+    /// draped without layers under 10 m].
+    colours: [usize; 4],
+    /// The same four, counting materials of any colour.
+    materials: [usize; 4],
+}
+
+fn report(w: &World) {
+    let space = &w.space;
+    let n = space.len();
+    let (r_km, sea) = (w.params.radius_m / 1000.0, w.params.sea_level_m);
+    let elev = w.elevation();
+    let area: Vec<f64> = (0..n).map(|c| space.area(c) * r_km * r_km).collect();
+    let above: Vec<f32> = elev.iter().map(|&h| (h - sea) as f32).collect();
+    let rough = detail::cell_roughness(space, &above);
+    let ground = sim::ground::ground_cells(w);
+    let names = &w.material_names;
+    let name = |m: u16| names.get(m as usize).map_or("?", |s| s.strip_prefix("core:").unwrap_or(s)).to_string();
+    let lab: Vec<[f64; 3]> = (0..names.len()).map(|m| to_lab(Composition::of_rock(MaterialId(m as u16)).colour())).collect();
+    let id = |s: &str| names.iter().position(|x| x.strip_prefix("core:") == Some(s)).expect("core material") as u16;
+    let (schist, basalt) = (id("schist"), id("tilted_basalt"));
+
+    let cells: Vec<Option<Cell>> = (0..n)
+        .into_par_iter()
+        .map(|c| {
+            if above[c] <= 0.0 {
+                return None;
+            }
+            let mut raw = w.column_layers_at(c, 64);
+            // An empty column answers with the basement as one 100 m layer.
+            if raw.len() == 1 && raw[0].1 == 100.0 && w.exposed_rock(c).is_basement {
+                raw.clear();
+            }
+            let col = Column::new(raw.into_iter().rev().map(|(m, t)| (m.0, t as f64)));
+
+            // The drawn relief, as `Globe::surface_height_m_at_f64` (app)
+            // makes it at its finest, over a square of the cell's area.
+            let p0 = space.sample_pos(c);
+            let side = space.area(c).sqrt();
+            let e1 = sim_space::particles::perpendicular(p0);
+            let e2 = [p0[1] * e1[2] - p0[2] * e1[1], p0[2] * e1[0] - p0[0] * e1[2], p0[0] * e1[1] - p0[1] * e1[0]];
+            let g = &ground[c];
+            let h_norm = (above[c] / 6000.0).clamp(0.0, 1.0);
+            let ridge = (g.ridge as f32).max(0.35 + 0.5 * h_norm).clamp(0.0, 1.0);
+            let (rock, age, erode) = (g.rockiness as f32, g.age as f32, g.erosion as f32);
+            let near: Vec<usize> = std::iter::once(c).chain(space.adjacent(c)).collect();
+            let mut samples = Vec::with_capacity(SIDE * SIDE);
+            for iy in 0..SIDE {
+                for ix in 0..SIDE {
+                    let off = |i: usize| ((i as f64 + 0.5) / SIDE as f64 - 0.5) * side;
+                    let (u, v) = (off(ix), off(iy));
+                    let mut p = [0, 1, 2].map(|k| p0[k] + u * e1[k] + v * e2[k]);
+                    let l = p.iter().map(|x| x * x).sum::<f64>().sqrt();
+                    p = p.map(|x| x / l);
+                    let d = detail::disp_recipe(p.map(|x| x as f32), detail::DISP_BASE, 1e-3, ridge, rock, age, erode, 0.0).h as f64;
+                    let hp = height::HeightParams {
+                        leaf_spacing_m: (side * w.params.radius_m) as f32,
+                        roughness_m: rough[c],
+                        ridge,
+                        rock,
+                        age,
+                        erode,
+                        seed: 0,
+                    };
+                    let h = height::eval_height(height::SplitPos::from_dir_radius(p, w.params.radius_m), hp, 0.0).h_m as f64;
+                    let disp = d * rough[c] as f64 * detail::DISP_SCALE as f64 + h;
+                    // The cells' ground between their centres, smoothed.
+                    let (mut sw, mut sh) = (0.0, 0.0);
+                    for &j in &near {
+                        let q = space.sample_pos(j);
+                        let d2 = (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>() / (side * side);
+                        let wt = (-2.0 * d2).exp_d();
+                        sw += wt;
+                        sh += wt * elev[j].max(sea);
+                    }
+                    samples.push((disp, sh / sw - elev[c]));
+                }
+            }
+            let basement = if w.crust.continental[c] { schist } else { basalt };
+            let thick = col.without_thin(THIN_M);
+            let count = |col: &Column, f: &dyn Fn(&(f64, f64)) -> f64| {
+                let cover = col.cover();
+                let mut share: BTreeMap<u16, f64> = BTreeMap::new();
+                for s in &samples {
+                    *share.entry(col.at(cover + f(s)).unwrap_or(basement)).or_default() += 1.0 / samples.len() as f64;
+                }
+                let parts: Vec<_> = share.iter().map(|(&m, &s)| (lab[m as usize], s)).collect();
+                (count_colours(&parts), parts.iter().filter(|p| p.1 >= SHOW_SHARE).count())
+            };
+            let k = [count(&col, &|s| s.0), count(&col, &|s| s.0 + s.1), count(&col, &|s| DRAWN * s.0), count(&thick, &|s| s.0)];
+            let q = quantiles(&samples.iter().map(|s| (s.0, 1.0)).collect::<Vec<_>>(), &[0.05, 0.95]);
+            Some(Cell { col, relief: q[1] - q[0], colours: k.map(|x| x.0), materials: k.map(|x| x.1) })
+        })
+        .collect();
+
+    let land: Vec<usize> = (0..n).filter(|&c| cells[c].is_some()).collect();
+    let cell = |c: usize| cells[c].as_ref().expect("land cell");
+    let a_land: f64 = land.iter().map(|&c| area[c]).sum();
+    let dry = |c: usize| w.climate.precip_m_yr[c] < 0.25;
+    let bare = |c: usize| w.climate.vegetation[c] < 0.1 && ground[c].cover < 0.5;
+    let share = |f: &dyn Fn(usize) -> bool| 100.0 * land.iter().filter(|&&c| f(c)).map(|&c| area[c]).sum::<f64>() / a_land;
+    println!("\n=== seed {}, {:.0} Myr, {} cells ({} land, {:.1} Mkm2) ===", w.seed, w.time_yr / 1e6, n, land.len(), a_land / 1e6);
+    println!(
+        "land: {:.0} % dry (< 0.25 m/yr), {:.0} % bare (plants < 10 %, loose cover < 50 %), {:.0} % without layers (basement only), {:.0} % cut below its crust node's mean",
+        share(&dry),
+        share(&bare),
+        share(&|c| cell(c).col.layers.is_empty()),
+        share(&|c| w.subgrid_depth_m(c) > 0.0),
+    );
+    println!(
+        "dip of the beds: > 5 deg on {:.0} %, > 10 deg on {:.0} %, > 25 deg on {:.0} % of the land",
+        share(&|c| w.exposed_rock(c).bedding_dip_rad.to_degrees() > 5.0),
+        share(&|c| w.exposed_rock(c).bedding_dip_rad.to_degrees() > 10.0),
+        share(&|c| w.exposed_rock(c).bedding_dip_rad.to_degrees() > 25.0),
+    );
+
+    // --- 1 and 2: sequences -------------------------------------------------
+    let thin: Vec<Option<Column>> = cells.iter().map(|c| c.as_ref().map(|c| c.col.without_thin(THIN_M))).collect();
+    let keys_all: Vec<Option<Vec<u16>>> = cells.iter().map(|c| c.as_ref().map(|c| c.col.key())).collect();
+    let keys_thick: Vec<Option<Vec<u16>>> = thin.iter().map(|c| c.as_ref().map(Column::key)).collect();
+    let keys_top: Vec<Option<Vec<u16>>> = keys_thick.iter().map(|k| k.as_ref().map(|k| k[k.len().saturating_sub(3)..].to_vec())).collect();
+    // One number per clearly different colour: schist and basalt are one.
+    let mut class: Vec<u16> = Vec::new();
+    for m in 0..lab.len() {
+        let same = (0..m).find(|&k| class[k] as usize == k && delta_e(lab[k], lab[m]) < DE_CLEAR);
+        class.push(same.unwrap_or(m) as u16);
+    }
+    let keys_colour: Vec<Option<Vec<u16>>> =
+        thin.iter().map(|c| c.as_ref().map(|c| Column::new(c.layers.iter().map(|l| (class[l.0 as usize], l.1))).key())).collect();
+    println!("\n1. Neighbouring land cells by layer sequence, % of land area; 2. distinct sequences");
+    println!(
+        "  {:<26} {:>6} {:>8} {:>8} {:>8} {:>9} | {:>8} {:>8} {:>8} | {:>7} {:>9}",
+        "key", "same", "top-", "bottom-", "one is", "different", "patch km", "", "", "count", "for 90 %"
+    );
+    println!(
+        "  {:<26} {:>6} {:>8} {:>8} {:>8} {:>9} | {:>8} {:>8} {:>8} | {:>7} {:>9}",
+        "", "", "missing", "missing", "basement", "", "25 %", "median", "75 %", "", "land"
+    );
+    let adj = |c: usize| space.adjacent(c).collect::<Vec<_>>();
+    for (label, keys) in [("all layers", &keys_all), ("layers >= 10 m", &keys_thick), ("top 3 layers >= 10 m", &keys_top), ("colours, layers >= 10 m", &keys_colour)] {
+        let mut rel: BTreeMap<Rel, f64> = BTreeMap::new();
+        let mut tot = 0.0;
+        for &c in &land {
+            let nb: Vec<usize> = space.adjacent(c).filter(|&j| cells[j].is_some()).collect();
+            for &j in &nb {
+                let wt = area[c] / nb.len() as f64;
+                *rel.entry(relation(keys[c].as_ref().expect("land"), keys[j].as_ref().expect("land"))).or_default() += wt;
+                tot += wt;
+            }
+        }
+        let pc = |r: Rel| 100.0 * rel.get(&r).copied().unwrap_or(0.0) / tot;
+        let sizes: Vec<(f64, f64)> = patches(keys, &area, adj).into_iter().map(|(a, wt)| ((4.0 * a / std::f64::consts::PI).sqrt(), wt)).collect();
+        let q = quantiles(&sizes, &[0.25, 0.5, 0.75]);
+        let mut by_key: HashMap<&Vec<u16>, f64> = HashMap::new();
+        for &c in &land {
+            *by_key.entry(keys[c].as_ref().expect("land")).or_default() += area[c];
+        }
+        let mut a: Vec<f64> = by_key.values().copied().collect();
+        a.sort_by(|x, y| y.total_cmp(x));
+        let mut acc = 0.0;
+        let n90 = a.iter().take_while(|&&x| (acc < 0.9 * a_land, acc += x).0).count();
+        println!(
+            "  {label:<26} {:>6.1} {:>8.1} {:>8.1} {:>8.1} {:>9.1} | {:>8.0} {:>8.0} {:>8.0} | {:>7} {:>9}",
+            pc(Rel::Same),
+            pc(Rel::TopMissing),
+            pc(Rel::BottomMissing),
+            pc(Rel::OneIsBasement),
+            pc(Rel::Different),
+            q[0],
+            q[1],
+            q[2],
+            a.len(),
+            n90
+        );
+    }
+    // Pairs reading the same crust particle agree by construction.
+    let (mut same_col, mut both_base, mut tot) = (0.0, 0.0, 0.0);
+    for &c in &land {
+        let nb: Vec<usize> = space.adjacent(c).filter(|&j| cells[j].is_some()).collect();
+        for &j in &nb {
+            let wt = area[c] / nb.len() as f64;
+            tot += wt;
+            let (a, b) = (&cell(c).col, &cell(j).col);
+            if a.layers.is_empty() && b.layers.is_empty() {
+                both_base += wt;
+            } else if a == b {
+                same_col += wt;
+            }
+        }
+    }
+    println!(
+        "  of these pairs: {:.1} % are identical columns (one crust particle), {:.1} % are both basement only",
+        100.0 * same_col / tot,
+        100.0 * both_base / tot
+    );
+
+    let repeats = |k: &[u16]| k.iter().collect::<BTreeSet<_>>().len() < k.len();
+    println!(
+        "  on {:.0} % of the land a material comes back higher up in the sequence (layers >= 10 m); on {:.0} % the top layer is a film under 1 m",
+        share(&|c| repeats(keys_thick[c].as_ref().expect("land"))),
+        share(&|c| cell(c).col.layers.last().is_some_and(|l| l.1 < 1.0)),
+    );
+
+    // --- 3: what the relief cuts ---------------------------------------------
+    println!("\n   metres, weighted by area                              10 %     25 %     50 %     75 %     90 %");
+    let by_area = |f: &dyn Fn(usize) -> f64| land.iter().map(|&c| (f(c), area[c])).collect::<Vec<_>>();
+    q_line("cell size (km)", &by_area(&|c| area[c].sqrt()));
+    q_line("layers per cell", &by_area(&|c| cell(c).col.layers.len() as f64));
+    q_line("cover above the basement", &by_area(&|c| cell(c).col.cover()));
+    q_line("top layer's thickness", &by_area(&|c| cell(c).col.layers.last().map_or(0.0, |l| l.1)));
+    q_line("relief drawn inside a cell (5-95 %, true m)", &by_area(&|c| cell(c).relief));
+    let near_top = |lo: f64, hi: f64| {
+        let mut v = Vec::new();
+        for &c in &land {
+            let mut d = 0.0;
+            for l in cell(c).col.layers.iter().rev() {
+                if d >= lo && d < hi {
+                    v.push((l.1, area[c]));
+                }
+                d += l.1;
+            }
+        }
+        v
+    };
+    q_line("thickness of layers starting 0-100 m down", &near_top(0.0, 100.0));
+    q_line("thickness of layers starting 100-500 m down", &near_top(100.0, 500.0));
+    q_line("thickness of layers starting deeper", &near_top(500.0, 1e9));
+
+    println!("\n3. Colours showing inside a cell (>= 5 % of it, colours > {DE_CLEAR} apart), % of area      1      2     3+ | materials 2+");
+    let is_all = |_: usize| true;
+    let sets: [(&str, &dyn Fn(usize) -> bool); 3] = [("all land", &is_all), ("dry land", &dry), ("bare land", &bare)];
+    for (k, how) in ["beds follow the cells' ground", "beds level across the cell", "3x relief, beds not stretched", "follow ground, layers >= 10 m"].iter().enumerate() {
+        for (set, f) in &sets {
+            let a: f64 = land.iter().filter(|&&c| f(c)).map(|&c| area[c]).sum();
+            let pc = |g: &dyn Fn(&Cell) -> bool| 100.0 * land.iter().filter(|&&c| f(c) && g(cell(c))).map(|&c| area[c]).sum::<f64>() / a;
+            println!(
+                "  {how:<32} {set:<12} {:>38.1} {:>6.1} {:>6.1} | {:>6.1}",
+                pc(&|x| x.colours[k] <= 1),
+                pc(&|x| x.colours[k] == 2),
+                pc(&|x| x.colours[k] >= 3),
+                pc(&|x| x.materials[k] >= 2)
+            );
+        }
+    }
+
+    // Where the design would show bands that go on into the next cells.
+    let goes_on = |c: usize| {
+        let nb: Vec<usize> = space.adjacent(c).filter(|&j| cells[j].is_some()).collect();
+        let key = |c: usize| keys_thick[c].as_ref().expect("land");
+        let same = nb.iter().filter(|&&j| matches!(relation(key(c), key(j)), Rel::Same | Rel::TopMissing)).count();
+        2 * same >= nb.len().max(1)
+    };
+    let flat = |c: usize| w.exposed_rock(c).bedding_dip_rad.to_degrees() <= 10.0;
+    for (set, f) in &sets {
+        let a: f64 = land.iter().filter(|&&c| f(c)).map(|&c| area[c]).sum();
+        let pc = |g: &dyn Fn(usize) -> bool| 100.0 * land.iter().filter(|&&c| f(c) && g(c)).map(|&c| area[c]).sum::<f64>() / a;
+        println!(
+            "  {set}: 2+ colours (layers >= 10 m) {:.1} %; and dip <= 10 deg {:.1} %; and half the neighbours share the sequence {:.1} %",
+            pc(&|c| cell(c).colours[3] >= 2),
+            pc(&|c| cell(c).colours[3] >= 2 && flat(c)),
+            pc(&|c| cell(c).colours[3] >= 2 && flat(c) && goes_on(c))
+        );
+    }
+
+    // --- 4: do the boundaries line up ------------------------------------------
+    let (mut jump, mut rel_jump, mut base_jump, mut ground_jump, mut relief) = (vec![], vec![], vec![], vec![], vec![]);
+    for &c in &land {
+        let a = thin[c].as_ref().expect("land");
+        let nb: Vec<usize> = space.adjacent(c).filter(|&j| cells[j].is_some()).collect();
+        for &j in &nb {
+            let b = thin[j].as_ref().expect("land");
+            // Not pairs reading one particle: they agree by construction.
+            if a.layers.len() < 2 || a.key() != b.key() || cell(c).col == cell(j).col {
+                continue;
+            }
+            let wt = area[c] / nb.len() as f64;
+            let (ha, hb) = (a.boundaries(), b.boundaries());
+            for (i, (x, y)) in ha.iter().zip(&hb).enumerate() {
+                let each = wt / ha.len() as f64;
+                jump.push(((x - y).abs(), each));
+                let band = 0.25 * (a.layers[i].1 + a.layers[i + 1].1 + b.layers[i].1 + b.layers[i + 1].1);
+                rel_jump.push((100.0 * (x - y).abs() / band, each));
+            }
+            base_jump.push((((elev[c] - a.cover()) - (elev[j] - b.cover())).abs(), wt));
+            ground_jump.push(((elev[c] - elev[j]).abs(), wt));
+            relief.push((cell(c).relief, wt));
+        }
+    }
+    println!("\n4. Neighbours with one sequence (layers >= 10 m, two or more, other particle), true m");
+    q_line("boundary height above basement, jump", &jump);
+    q_line("  the same, % of the bands' thickness", &rel_jump);
+    q_line("basement height, jump", &base_jump);
+    q_line("ground height, jump", &ground_jump);
+    q_line("relief drawn inside the cell", &relief);
+
+    // --- 5: colours ------------------------------------------------------------
+    let mut thick: BTreeMap<u16, f64> = BTreeMap::new();
+    let mut top: BTreeMap<u16, f64> = BTreeMap::new();
+    let mut contrast = Vec::new();
+    for &c in &land {
+        let l = &cell(c).col.layers;
+        for x in l {
+            *thick.entry(x.0).or_default() += x.1 * area[c];
+        }
+        *top.entry(l.last().map_or(if w.crust.continental[c] { schist } else { basalt }, |x| x.0)).or_default() += area[c];
+        for p in l.windows(2) {
+            contrast.push((delta_e(lab[p[0].0 as usize], lab[p[1].0 as usize]), area[c]));
+        }
+    }
+    let all: f64 = thick.values().sum();
+    println!("\n5. Materials in land columns (top: on top of the column, basement as schist or basalt)");
+    println!("  material             % volume  % top    sRGB           L     a     b");
+    let mut rows: Vec<u16> = thick.keys().chain(top.keys()).copied().collect::<BTreeSet<_>>().into_iter().collect();
+    rows.sort_by(|a, b| thick.get(b).unwrap_or(&0.0).total_cmp(thick.get(a).unwrap_or(&0.0)));
+    for m in rows {
+        let c = Composition::of_rock(MaterialId(m)).colour();
+        let l = lab[m as usize];
+        println!(
+            "  {:<20} {:>8.1} {:>6.1}    {:>3.0} {:>3.0} {:>3.0}  {:>6.0} {:>5.0} {:>5.0}",
+            name(m),
+            100.0 * thick.get(&m).unwrap_or(&0.0) / all,
+            100.0 * top.get(&m).unwrap_or(&0.0) / a_land,
+            c[0],
+            c[1],
+            c[2],
+            l[0],
+            l[1],
+            l[2]
+        );
+    }
+    q_line("colour step between touching layers (Lab)", &contrast);
+
+    // --- cells to check by hand --------------------------------------------------
+    println!("\nCells to check against `ex column` (bottom up, m); particle = one with exactly these layers");
+    let parts = &w.plates.particles;
+    // `ex column`'s "platform" sample, chosen by its rule.
+    let dips = w.plates.particle_bedding_dip_rad();
+    let sample = (0..parts.len()).find(|&k| {
+        parts.state(k) == sim_space::particles::State::Surface
+            && parts.crust(k) == sim_space::particles::CrustType::Continental
+            && parts.columns().get(k).len() >= 4
+            && dips[k].to_degrees() < 15.0
+    });
+    if let Some(k) = sample {
+        let col = Column::new(parts.columns().get(k).iter().map(|l| (l.material, l.thickness as f64)));
+        let on: Vec<usize> = land.iter().copied().filter(|&c| cell(c).col == col).collect();
+        let text: Vec<String> = col.layers.iter().map(|l| format!("{} {:.0}", name(l.0), l.1)).collect();
+        println!("  platform sample p#{k}, land cells reading it {on:?}: {}", text.join(" / "));
+    }
+    let layered: Vec<usize> = land.iter().copied().filter(|&c| cell(c).col.layers.len() >= 3 && w.subgrid_depth_m(c) == 0.0).collect();
+    for &c in layered.iter().step_by((layered.len() / 4).max(1)).take(4) {
+        let k = (0..parts.len()).find(|&k| Column::new(parts.columns().get(k).iter().map(|l| (l.material, l.thickness as f64))) == cell(c).col);
+        let text: Vec<String> = cell(c).col.layers.iter().map(|l| format!("{} {:.0}", name(l.0), l.1)).collect();
+        let plate = k.map(|k| parts.plates()[k] as usize);
+        let away = k.zip(plate).map(|(k, p)| {
+            let (a, b) = (w.plates.to_rest(p, space.sample_pos(c)), parts.rest()[k]);
+            (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt() * r_km
+        });
+        println!("  cell {c} ({:.0} km), p#{} {:.0} km away: {}", area[c].sqrt(), k.unwrap_or(usize::MAX), away.unwrap_or(f64::NAN), text.join(" / "));
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let level: u32 = args.first().and_then(|s| s.parse().ok()).unwrap_or(7);
+    let seed: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let ages: Vec<f64> = args.get(2).map_or("300,600", String::as_str).split(',').filter_map(|s| s.parse().ok()).collect();
+    selftest();
+    let mut w = World::new(level, seed, Params::default());
+    let dt = 5e5; // as `ex column`
+    for myr in ages {
+        while w.time_yr < myr * 1e6 - 0.5 * dt {
+            w.step(dt);
+        }
+        report(&w);
+    }
+}
