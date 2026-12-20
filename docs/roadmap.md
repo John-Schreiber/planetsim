@@ -334,18 +334,11 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
   ([worklog](../worklogs/2026-12-20-blue-circle.md)). The sunlight took the
   distance to the camera for the ground's height, so ground more than a
   planet radius away got white light instead of low-sun gold.
-- [ ] **Square corners in thin sea ice** (owner, 2026-12-20, picture in
-  `out/owner/2026-12-20-shallow-ice-angles.png`, main checkout): in a frozen
-  inland channel, where ice turns to open water, the dark patches have right
-  angles and straight sides. Cause not known. The drawn ice follows the sea
-  temperature blended from the cells (`globe.wgsl`, `sea_c`) over a 2 degree
-  edge, so it is as coarse as the cells; check whether temperature jumps
-  between neighbouring cells there (land beside water, or cells of unequal
-  size), and whether the shore ice and depth tints add to it. Do it with the
-  ice threshold that ignores a changed knob (same lines). The edge should
-  look like ice: ragged floes and leads, fixed to the ground.
-  Also: ice is still shaded by the moving water waves and can get whitecaps
-  in strong wind.
+- [x] **Square corners in thin sea ice**: fixed, merged 2026-12-20
+  ([worklog](../worklogs/2026-12-20-sea-ice.md)). Floes and leads
+  (`sea_ice_*` in `relief.toml`), from the sea cells' own temperature and the
+  live freezing point; no waves or whitecaps on ice. Not timed yet; the bench
+  view `sea-ice-38km` shows snowy land and needs moving.
 - [ ] **Stars** look like soft, blurry squares at 4K. They should be sharp
   points, sized by brightness, without flicker as the camera moves.
 - [ ] **Panels:** Altitude and Forecast float over space at the lower left,
