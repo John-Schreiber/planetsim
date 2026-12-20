@@ -330,6 +330,16 @@ screenshot at 18,476 km, 4K; none touches the ground shader):
   (`sky_ms` in `air.wgsl`), the sky shell drawn over the ground, the aurora
   mesh, and the terrain's level-of-detail rings. Find it by switching each
   off in the same view.
+- [ ] **Square corners in thin sea ice** (owner, 2026-12-20, picture in
+  `out/owner/2026-12-20-shallow-ice-angles.png`, main checkout): in a frozen
+  inland channel, where ice turns to open water, the dark patches have right
+  angles and straight sides. Cause not known. The drawn ice follows the sea
+  temperature blended from the cells (`globe.wgsl`, `sea_c`) over a 2 degree
+  edge, so it is as coarse as the cells; check whether temperature jumps
+  between neighbouring cells there (land beside water, or cells of unequal
+  size), and whether the shore ice and depth tints add to it. Do it with the
+  ice threshold that ignores a changed knob (same lines). The edge should
+  look like ice: ragged floes and leads, fixed to the ground.
 - [ ] **Stars** look like soft, blurry squares at 4K. They should be sharp
   points, sized by brightness, without flicker as the camera moves.
 - [ ] **Panels:** Altitude and Forecast float over space at the lower left,
