@@ -109,6 +109,17 @@ disagree on order, this list wins.
      (`ground.rs`), so this needs a link to oxygen (sim branch).
      The gullies must be real ground or a fixed baked shape, not noise, and
      not move with zoom.
+   - **Matte ground** (owner, 2026-12-20, from the green hills in the bench:
+     too much specular). The look is matte, realistic and muted. Goes right
+     after the tile-edge crease. Cause as read in `globe.wgsl`, not yet
+     tested: all land gets the same white GGX sheen (F0 0.04), also under
+     full plant cover. By hand, at roughness 0.9, it adds about 0.015 seen
+     head on and 0.2 with sun and view both 10 degrees off the surface,
+     against a dark green of roughly 0.05. Make the land sheen a knob in
+     `relief.toml`, close to none on plants and dry soil, less in hollows;
+     keep it for water, ice and wet ground. Check that the diffuse part
+     doesn't glow at grazing angles either. Pictures of the green, dry, snow
+     and coast views before and after, for the owner.
    - **Fine relief on low ground** (owner, 2026-12-19: the base feels
      stronger, but low elevations need more fine detail). Mountains carry
      the shape today and plains are nearly smooth. Give lowlands forms with
