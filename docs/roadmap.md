@@ -84,6 +84,12 @@ disagree on order, this list wins.
      granite grew dunes, at sizes far too large (dunes 1.6 and 16 km apart).
      Goes before the real-size textures. Any that return do so as features
      with real sizes, placed by loose cover and climate.
+   - **Patchy rock edges: done, merged 2026-12-20**
+     ([worklog](../worklogs/2026-12-20-rock-edges.md)). Rocks meet in tongues
+     and outliers instead of a smooth fade, at half the rocks' true contrast
+     (owner's choice, `rock_patch_contrast` in `relief.toml`): at full
+     contrast dark rock looked like lakes from high up. Not yet seen: an
+     edge at hover height. Soil, salt and lakes still fade cell by cell.
    - **Exposed rock layers with dip** on steep slopes, for scale, right
      after the first real-size textures. The sim already has layers, dip
      and strike. Strike must first turn to follow mountain belts: today it
