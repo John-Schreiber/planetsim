@@ -324,7 +324,15 @@ disagree on order, this list wins.
     owner: "a start, but it feels sad" (sparse, even, all alike, flat
     ground, hard edge). Next, a "feel alive" pass pulling the cheap parts of
     steps 2, 3, 5 and 6 forward: clumped dense scatter, thinning with
-    distance, variety, ground cover between plants. Originally:
+    distance, variety, ground cover between plants. **Feel-alive pass
+    merged 2026-12-20** (same worklog): scatter fixed to the ground, up to
+    25 sites per m2 in clumps of about 3 m and 1 m, thinning to 150 m,
+    three herb variants with scale, yaw, lean and tint; ~0.25 ms GPU. Still
+    wrong: the flat olive ground between plants (next), plants greener and
+    more saturated than the ground (no haze), each tuft a thin sprig; no
+    cushion or stalk (the mesh builder makes blades only); the scatter
+    reshuffles when its anchor jumps every 2 km; Bevy warns "mesh contains
+    no vertices", source unconfirmed. Originally:
     a small first version:
     three body forms, tuft, branching stalk and cushion, shaped by each
     lineage's frame and marks, with mats drawn as ground cover
