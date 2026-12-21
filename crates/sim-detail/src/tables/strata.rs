@@ -238,7 +238,7 @@ impl BedsConfig {
     /// shore and the facies over the spot; far from it only the orbital
     /// floor shows.
     pub fn rhythm(&self, h_m: f64, lake: f64, cold: f64) -> f64 {
-        let coast = (-h_m.abs() / self.rhythm_coast_m).exp();
+        let coast = (-h_m.abs() / self.rhythm_coast_m).exp_d();
         (self.rhythm_floor + (1.0 - self.rhythm_floor) * coast + self.rhythm_lake * lake + self.rhythm_cold * cold).clamp(0.0, 1.0)
     }
 
@@ -246,7 +246,7 @@ impl BedsConfig {
     /// and ground that dries out. Under water, in lakes and in wet ground the
     /// iron stays reduced.
     pub fn ox(&self, o2_bar: f64, h_m: f64, rain_m_yr: f64, lake: f64) -> f64 {
-        let air = 1.0 - (-o2_bar.max(0.0) / self.ox_o2_bar).exp();
+        let air = 1.0 - (-o2_bar.max(0.0) / self.ox_o2_bar).exp_d();
         let dry = if h_m < 0.0 {
             self.ox_marine
         } else {
@@ -258,7 +258,7 @@ impl BedsConfig {
     /// Ash falls from a vent `dist_km` away erupting at `share` of a lava
     /// pile's rate (0–1); thin layers far off, thick near.
     pub fn ash(&self, dist_km: f64, share: f64) -> f64 {
-        (self.ash_vent * share.clamp(0.0, 1.0) * (-dist_km.max(0.0) / self.ash_km).exp()).clamp(0.0, 1.0)
+        (self.ash_vent * share.clamp(0.0, 1.0) * (-dist_km.max(0.0) / self.ash_km).exp_d()).clamp(0.0, 1.0)
     }
 
     /// How often deposition stopped: slow deposition is mostly breaks
