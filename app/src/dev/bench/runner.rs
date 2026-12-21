@@ -56,6 +56,7 @@ fn ablate_shaders(mut shaders: ResMut<Assets<bevy::shader::Shader>>, mut shown: 
     let want = Ablate::ALL[ABLATE.load(Ordering::Relaxed) as usize % Ablate::ALL.len()];
     if want != *shown {
         crate::render::effects::register_globe_shaders(&mut shaders, want);
+        crate::render::plants::BENCH_OFF.store(want == Ablate::NoPlants, Ordering::Relaxed);
         eprintln!("bench: ground shader rebuilt with {want:?}");
         *shown = want;
     }
@@ -201,6 +202,7 @@ pub(crate) fn run(
     let dt = time.delta_secs();
     if matches!(state.phase, Phase::Start) {
         let Some(sites) = find_sites(&globe) else { return };
+        super::views::set_radius_m(globe.radius_m);
         state.sites = Some(sites);
         {
             let n = globe.elevation.len().max(1);
@@ -278,8 +280,8 @@ pub(crate) fn run(
     // Hold the camera on the view (a pan turns it steadily; the sweep sets
     // the altitude from its clock, so a slow frame moves it further).
     let (altitude, leg) = match state.phase {
-        Phase::Measure(t) if view.sweep => sweep_altitude((t - SKIP_S).max(0.0), view.altitude, view.sweep_lo),
-        _ => (view.altitude, ""),
+        Phase::Measure(t) if view.sweep => sweep_altitude((t - SKIP_S).max(0.0), super::views::radii(view.altitude), super::views::radii(view.sweep_lo)),
+        _ => (super::views::radii(view.altitude), ""),
     };
     orbit.spin = false;
     orbit.flying = None;
@@ -465,8 +467,8 @@ fn enter(view: &View, sites: &[(f32, f32); super::views::SITES], orbit: &mut Orb
     let (pitch, yaw) = sites[site_index(view.site)];
     orbit.pitch = pitch as f64;
     orbit.yaw = yaw as f64;
-    orbit.altitude = view.altitude;
-    orbit.target_altitude = view.altitude;
+    orbit.altitude = super::views::radii(view.altitude);
+    orbit.target_altitude = super::views::radii(view.altitude);
     // The sweep's image change starts with its settle, so the readbacks
     // and the frames are counted from the same frame.
     frame_diff::set_capture(view.sweep);
@@ -555,7 +557,7 @@ fn write_sweep(state: &State, view: &View, globe: &crate::render::globe::Globe) 
     format!(
         "\"sweep\":{{\"leg_s\":{SWEEP_LEG_S},\"hold_s\":{SWEEP_HOLD_S},\"top\":{},\"bottom\":{MIN_ALTITUDE},\"scale\":{},\"block\":{},\"captured\":{},\"changes\":{},\
          \"diff_p50\":{:.5},\"diff_p99\":{:.5},\"block_max\":{big:.5},\"block_max_km\":{big_km:.1},\"pops\":{},\"pop_km\":[{}],\"hitches\":{},\"hitch_km\":[{}]}}",
-        view.altitude,
+        super::views::radii(view.altitude),
         frame_diff::SCALE,
         frame_diff::BLOCK,
         state.captured + 1,

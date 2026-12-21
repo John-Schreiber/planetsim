@@ -7,10 +7,31 @@ use crate::input::camera::{EYE_HEIGHT_M, LEGACY_LOW_ALTITUDE as MIN_ALTITUDE};
 use crate::render::flow::FlowMode;
 use crate::util::config::AppConfig;
 
-/// Band 0 eye-height altitude on an Earth-radius planet (1.7 m, L1-2g).
-pub(super) const EYE_ALTITUDE: f64 = EYE_HEIGHT_M / 6_371_000.0;
-/// Band 1 hover altitude on an Earth-radius planet (100 m, L1-2g).
-pub(super) const HOVER_ALTITUDE: f64 = 100.0 / 6_371_000.0;
+/// Band 0 eye height (1.7 m, L1-2g), in metres: a negative `View::altitude`
+/// is metres above ground, turned into radii of the shown planet by [`radii`].
+pub(super) const EYE_ALTITUDE: f64 = -EYE_HEIGHT_M;
+/// Band 1 hover altitude (100 m, L1-2g), in metres as [`EYE_ALTITUDE`].
+pub(super) const HOVER_ALTITUDE: f64 = -100.0;
+
+/// The shown planet's radius (m, `f32` bits), set by the runner each frame
+/// from `Globe::radius_m`; 0 until then.
+static RADIUS_M: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(super) fn set_radius_m(r: f32) {
+    RADIUS_M.store(r.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A view altitude in planet radii: positive values are radii already,
+/// negative ones metres (`EYE_ALTITUDE`, `HOVER_ALTITUDE`) over the shown
+/// planet's radius (roadmap cleanup 9; the same numbers on Earth).
+pub(super) fn radii(altitude: f64) -> f64 {
+    if altitude >= 0.0 {
+        return altitude;
+    }
+    let r = f32::from_bits(RADIUS_M.load(std::sync::atomic::Ordering::Relaxed));
+    let r = if r > 0.0 { r } else { crate::render::globe::default_radius_m() };
+    -altitude / r as f64
+}
 
 /// Where a view looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,6 +150,12 @@ const VIEWS: &[View] = &[
     View { name: "fly-in-eye", altitude: crate::input::camera::HOME_ALTITUDE, sweep: true, sweep_lo: EYE_ALTITUDE, settle: 6.0, ..STILL },
     View { name: "land-hover", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "land-eye", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    // Plants priced: each view with plants off (`Ablate::NoPlants`) beside it.
+    View { name: "forest-eye", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ..STILL },
+    View { name: "forest-eye-no-plants", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
+    View { name: "land-eye-no-plants", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
+    View { name: "land-hover-no-plants", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
+    View { name: "land-38km-no-plants", site: Site::Rugged, altitude: 0.006, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
     // The per-pixel coast (`PixelCoast`), priced against the vertex coast
     // on the same views (a uniform switch: no shader rebuild).
     View { name: "coast-globe", site: Site::Coast, altitude: crate::input::camera::HOME_ALTITUDE, ..STILL },

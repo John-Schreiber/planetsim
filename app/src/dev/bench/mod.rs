@@ -55,12 +55,14 @@ pub(crate) enum Ablate {
     /// No ground material at all (second read, looks, bump, coast
     /// noise) but full light and haze: the best a cache of the material can do.
     LitPlain,
+    /// Plants off (`render::plants`); the ground shader as `Nothing`.
+    NoPlants,
 }
 
 impl Ablate {
-    pub(crate) const ALL: [Ablate; 7] = [
+    pub(crate) const ALL: [Ablate; 8] = [
         Ablate::Nothing, Ablate::Flat, Ablate::NoBump, Ablate::NoWall, Ablate::NoHaze, Ablate::NoCoastNoise,
-        Ablate::LitPlain,
+        Ablate::LitPlain, Ablate::NoPlants,
     ];
 
     /// The switches as WGSL constants, prepended to globe.wgsl

@@ -195,6 +195,23 @@ motion = "still"
 ground = { albedo = 0.0, roughness = 0.1, erosion_protection = 0.6, binds_sediment = 0.9 }   # TUNE
 # ANCHOR_END: roles
 
+# [plants] — plants drawn in 3D near the camera (docs/plants-3d-plan.md).
+#   on               false: no plants drawn (the bench's plants-off views
+#                    switch them off for one view only).
+#   tuft_figure      the [[figure]] id drawn as the tuft (step 1: one figure,
+#                    one mesh, for every plant).
+#   tuft_inputs      the figure's inputs until lineages supply them (step 3).
+#   grid_spacing_m   step 1's placeholder grid, fixed to the ground (step 2's
+#                    scatter replaces it); range_m: how far from the eye.
+#   max_instances    most plants drawn at once (plan §3).
+[plants]
+on = true
+tuft_figure = "herb"
+tuft_inputs = { height_m = 0.3, openness = 0.5, blade = 0.7, twist = 0.2 }   # TUNE
+grid_spacing_m = 1.0       # TUNE
+range_m = 40.0             # TUNE
+max_instances = 8000
+
 # ANCHOR: draw
 [draw]
 min_role_weight = 0.25     # TUNE

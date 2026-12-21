@@ -24,7 +24,7 @@ pub use marks::{CraterConfig, MARK_FEATURES, MarkFeatureSpec, MarkKindRow, Marks
 pub use materials::{MaterialClass, MaterialId, MaterialRow, MaterialTint, MaterialsTable, PATTERN_GENERATORS, PatternRow, PatternsTable};
 pub use microclimate::{MU_CLIMATOLOGY_OUTPUTS, MU_OUTPUTS, MicroclimateTable};
 pub use pace::{EaseRow, EraRow, PaceTable};
-pub use roles::{BudgetRow, FigurePart, FigureRow, RoleRow, RolesTable};
+pub use roles::{BudgetRow, FigurePart, FigureRow, PlantsConfig, RoleRow, RolesTable};
 pub use strata::{BeddingConfig, GeneratedColumn, NamedColumnRow, NamedLayerRow, ParticleStrataInput, RegionsConfig, StrataCrust, StrataSetting, StrataTable, StratumRuleRow};
 
 /// Process-wide loaded [`MaterialsTable`], used by [`MaterialId::props`].

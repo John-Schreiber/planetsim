@@ -4,6 +4,7 @@
 pub(crate) mod antialiasing;
 pub(crate) mod effects;
 pub(crate) mod fauna;
+pub(crate) mod plants;
 pub(crate) mod flow;
 pub(crate) mod globe;
 pub(crate) mod groundtex;
@@ -59,6 +60,7 @@ impl Plugin for RenderPlugin {
                     effects::spawn_atmosphere,
                     aurora::spawn,
                     fauna::spawn_glyphs,
+                    plants::spawn_plants,
                     flow::spawn_streaks,
                 ),
             )
@@ -81,6 +83,7 @@ impl Plugin for RenderPlugin {
                     moon::update_moon,
                     flow::update_flow,
                     fauna::update_fauna,
+                    plants::update_plants,
                 )
                     .in_set(crate::AppSet::Render),
             );
