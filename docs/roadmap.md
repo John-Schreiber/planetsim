@@ -317,7 +317,10 @@ disagree on order, this list wins.
 9. **Retire the focus patch** (L1-9): moved into the cleanup pass, step 11
    (changes 1 and 2). It no longer waits for L1-4, which still needs its own
    rivers, rock and colour up close.
-10. **Procedural primary producers in 3D**, last, as a small first version:
+10. **Procedural primary producers in 3D.** Plan approved by the owner
+    2026-12-20 with its defaults ([plants in 3D](plants-3d-plan.md));
+    step 1 started. Originally:
+    a small first version:
     three body forms, tuft, branching stalk and cushion, shaped by each
     lineage's frame and marks, with mats drawn as ground cover
     ([3D organisms plan](deprecated/procedural-3d-organisms.md)). The owner
