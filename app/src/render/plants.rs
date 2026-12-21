@@ -53,6 +53,9 @@ const S_LEAN: i64 = 9;
 const S_LEAN_DIR: i64 = 10;
 const S_TINT: i64 = 11;
 const S_HUE: i64 = 12;
+const S_PATCH: i64 = 13;
+const S_DEAD: i64 = 15;
+const S_BLADE: i64 = 16;
 
 #[derive(Resource)]
 pub(crate) struct Plants {
@@ -91,6 +94,13 @@ struct Scatter {
     scale_spread: f64,
     lean_tan: f64,
     tint_spread: f64,
+    hue_spread: f64,
+    base_dark: f32,
+    tip_pale: f32,
+    dead_share: f64,
+    straw_lift: f32,
+    patch_m: f64,
+    patch_dry: f64,
     max: usize,
     /// `relief.toml`'s `plant_mute`, `plant_mute_wet`, and the colour muted toward (`shader_defs::plant_litter`).
     mute: f32,
@@ -135,6 +145,13 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             scale_spread: cfg.scale_spread,
             lean_tan: cfg.lean_max_deg.to_radians().tan(),
             tint_spread: cfg.tint_spread,
+            hue_spread: cfg.hue_spread,
+            base_dark: cfg.base_dark as f32,
+            tip_pale: cfg.tip_pale as f32,
+            dead_share: cfg.dead_share,
+            straw_lift: cfg.straw_lift as f32,
+            patch_m: cfg.patch_m,
+            patch_dry: cfg.patch_dry,
             max: cfg.max_instances as usize,
             mute: relief.plant_mute,
             mute_wet: relief.plant_mute_wet,
@@ -446,19 +463,36 @@ impl Job {
                     let wet = smoothstep(0.15, 0.65, get(words, CellField::ground_c, 2) as f32);
                     let ground = globe.terrain_colors.get(cell_i).copied().unwrap_or([0.3, 0.3, 0.2]);
                     let bright = 1.0 + c.tint_spread * (2.0 * rnd(i, j, S_TINT) - 1.0);
-                    let hue = c.tint_spread * (2.0 * rnd(i, j, S_HUE) - 1.0);
+                    let hue = c.hue_spread * (2.0 * rnd(i, j, S_HUE) - 1.0);
+                    // By place: patches greener or drier, a ground-fixed field, drier where the cell's soil is dry
+                    // (`ground_c` lane 2, the wetness the cover tint already reads).
+                    let place = 2.0 * (0.65 * value_noise(x, y, c.patch_m, S_PATCH) + 0.35 * value_noise(x, y, 0.37 * c.patch_m, S_PATCH + 1)) - 1.0;
+                    let dry = (c.patch_dry * ((1.0 - wet as f64) * 0.6 + 0.6 * place).clamp(0.0, 1.0)) as f32;
+                    let green = (c.patch_dry * 0.5 * (-place).clamp(0.0, 1.0) * (0.5 + wet as f64)) as f32;
                     let cover_col: [f32; 3] = std::array::from_fn(|k| {
                         let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
                         ground[k] * (herbs + (FOREST[k] - herbs) * forest)
                     });
                     // Muted as the ground's cover is at full cover (globe.wgsl, `plant_mute`), by the plants' share of it.
                     let cover_col = muted(cover_col, c.litter, c.mesh_mute * c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
-                    let tint: [f32; 3] = std::array::from_fn(|k| {
-                        // Brightness ±, and a yellow / blue-green shift (red against blue).
+                    // Straw: the same colour's grey toward the litter tone, paler (dead leaf).
+                    let straw = muted(cover_col, c.litter, 1.0).map(|v| v * c.straw_lift);
+                    let live: [f32; 3] = std::array::from_fn(|k| {
+                        // Brightness ±, a yellow / blue-green shift (red against blue), greener or drier by place.
                         let shift = [1.0 + hue, 1.0, 1.0 - hue][k];
-                        cover_col[k] * (bright * shift) as f32
+                        let lush = [1.0 - 0.10 * green, 1.0 + 0.08 * green, 1.0 - 0.08 * green][k];
+                        let v = cover_col[k] * (bright * shift) as f32 * lush;
+                        v + (straw[k] - v) * dry
                     });
-                    let colour = [tint[0], tint[1], tint[2], 1.0];
+                    // Within the tuft: a share of blades yellowed or dead, more on dry ground.
+                    let dead = c.dead_share * 2.0 * rnd(i, j, S_DEAD) * (0.5 + dry as f64 / c.patch_dry.max(1e-6));
+                    let blade_colour = |b: u32| -> [f32; 3] {
+                        let rb = rnd(i ^ (b as i64 + 1).wrapping_mul(0x2545_F491_4F6C_DD1D), j, S_BLADE);
+                        let to_straw = if rb < dead { 1.0 } else if rb < 1.5 * dead { 0.5 } else { 0.0 };
+                        let tone = 1.0 + 0.16 * (rnd(j, i ^ b as i64, S_BLADE) as f32 - 0.5);
+                        std::array::from_fn(|k| (live[k] + (straw[k] - live[k]) * to_straw) * tone)
+                    };
+                    let mut last = (u32::MAX, [0.0f32; 3]);
                     let rv = rnd(i, j, S_VARIANT);
                     let fig = &variants.iter().find(|v| rv < v.0).unwrap_or(variants.last().expect("a variant")).1;
                     let sc = 1.0 + c.scale_spread * (2.0 * rnd(i, j, S_SCALE) - 1.0);
@@ -470,13 +504,24 @@ impl Job {
                     let (sl, cl) = (rnd(i, j, S_LEAN_DIR) * std::f64::consts::TAU).sin_cos();
                     let lean = (e * cl + nn * sl) * (c.lean_tan * rnd(i, j, S_LEAN));
                     let v0 = self.pos.len() as u32;
-                    for (q, m) in fig.positions.iter().zip(&fig.normals) {
+                    for (n, (q, m)) in fig.positions.iter().zip(&fig.normals).enumerate() {
                         let (qx, qy, qz) = (q[0] as f64 * sc, q[1] as f64 * sc, q[2] as f64 * sc);
                         // Metres to radii; the base 2 cm into the ground (plan §4).
                         let local = ax * qx + up * (qy - 0.02) + az * qz + lean * qy;
                         self.pos.push((p + local / r_m).as_vec3().to_array());
                         self.nor.push((ax * m[0] as f64 + up * m[1] as f64 + az * m[2] as f64).as_vec3().to_array());
-                        self.col.push(colour);
+                        let (b, f) = (fig.blade.get(n).copied().unwrap_or(0), fig.along.get(n).copied().unwrap_or(0.5));
+                        if last.0 != b {
+                            last = (b, blade_colour(b));
+                        }
+                        // Along the blade: darker at the base, paler toward straw at the tip.
+                        let shade = 1.0 - c.base_dark * (1.0 - f).powf(1.5);
+                        let tip = c.tip_pale * f * f * f;
+                        let col: [f32; 3] = std::array::from_fn(|k| {
+                            let v = last.1[k] * shade;
+                            v + (straw[k] - v) * tip
+                        });
+                        self.col.push([col[0], col[1], col[2], 1.0]);
                     }
                     self.idx.extend(fig.indices.iter().map(|k| k + v0));
                     self.count += 1;

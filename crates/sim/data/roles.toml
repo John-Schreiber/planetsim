@@ -229,7 +229,25 @@ clump_gap = 0.15           # TUNE
 # Per-plant variety (plan D4): scale ±, lean up to, tint ± (share of colour).
 scale_spread = 0.2
 lean_max_deg = 8.0
-tint_spread = 0.06
+tint_spread = 0.10          # was 0.06 (plan D4); owner 2026-12-21 wanted more tone variation
+# Colour and tone within and between plants (owner 2026-12-21: "color and
+# tone variation"). All shares of the plant's colour. TUNE.
+#   hue_spread  per plant, a yellow / blue-green shift (red against blue) ±.
+#   base_dark   blades darker at the base by up to this (shade and old leaf), fading out along the blade.
+#   tip_pale    blade tips toward straw by up to this (dry tips), mostly in the top third.
+#   dead_share  the mean share of blades yellowed or dead in a tuft; each tuft draws
+#               0–2× it from its hash, more on drier ground; half again as many half-yellow.
+#   straw_lift  straw (dead leaf) is the live colour's grey toward the litter tone,
+#               this much lighter (dead grass is paler than live).
+#   patch_m     size (m) of patches greener or drier than the ground around;
+#   patch_dry   how far a dry patch goes toward straw (also scaled by the cell's soil wetness).
+hue_spread = 0.08
+base_dark = 0.35
+tip_pale = 0.35
+dead_share = 0.10
+straw_lift = 1.25
+patch_m = 9.0
+patch_dry = 0.45
 max_instances = 40000
 
 # ANCHOR: draw

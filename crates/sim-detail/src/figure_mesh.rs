@@ -21,6 +21,10 @@ pub struct FigureMesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+    /// Per vertex: how far along its blade, 0 at the base to 1 at the tip.
+    pub along: Vec<f32>,
+    /// Per vertex: its blade's number in the figure (0, 1, ...).
+    pub blade: Vec<u32>,
 }
 
 impl FigureMesh {
@@ -112,6 +116,7 @@ fn blade(mesh: &mut FigureMesh, yaw: f64, lean: f64, length: f64, width: f64, cu
     let seg = length / BLADE_SEGMENTS as f64;
     let mut p = [0.0f64; 3];
     let base = mesh.positions.len() as u32;
+    let id = mesh.blade.last().map_or(0, |b| b + 1);
     for i in 0..=BLADE_SEGMENTS {
         let t = i as f64 / BLADE_SEGMENTS as f64;
         let half = 0.5 * width * (1.0 - t);
@@ -122,6 +127,8 @@ fn blade(mesh: &mut FigureMesh, yaw: f64, lean: f64, length: f64, width: f64, cu
         for s in [-1.0, 1.0] {
             mesh.positions.push([(p[0] + s * half * side[0]) as f32, p[1] as f32, (p[2] + s * half * side[2]) as f32]);
             mesh.normals.push([n[0] as f32, n[1] as f32, n[2] as f32]);
+            mesh.along.push(t as f32);
+            mesh.blade.push(id);
         }
         let (sa, ca) = a.sin_cos_d();
         p = [p[0] + seg * sa * out[0], p[1] + seg * ca, p[2] + seg * sa * out[2]];
