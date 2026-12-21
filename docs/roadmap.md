@@ -372,12 +372,14 @@ disagree on order, this list wins.
       `step_with` 458 -> 81 lines; twelve processes in `world/step.rs`;
       world hashes identical on seeds 1-3; step time unchanged within
       noise (short bench only).
-    - [ ] **9** The viewer takes the planet's radius from the sim (widened
-      2026-12-20): not only `interact.rs` (brush, crater rings, plumes) but
-      `Globe::radius_m` itself is created at Earth's 6.371e6 m
-      (`render/globe.rs`) and never set from `params.radius_m`, so camera,
-      tiles and picking assume Earth on any planet size. Changes pictures on
-      other planet sizes, on purpose; none on Earth's.
+    - [x] **9** The viewer takes the planet's radius from the sim: done,
+      merged 2026-12-20 ([worklog](../worklogs/2026-12-20-cleanup-radius.md)).
+      `Globe::radius_m` came from no one (always Earth's); now each frame
+      carries it, and the brush, crater rings, plumes, glints and aurora
+      read it. Earth's pictures unchanged. Open: not yet seen on another
+      size (the test world came out Earth-sized: `PLANETSIM_DATA` needs
+      `--features sim-core/dev-data`, command in the worklog); the HUD
+      altitude ladder's lowest tick still uses Earth's radius.
 
     **Started 2026-12-20** (owner: cleanup now, the bands wait), with 1.
     Order (owner, 2026-12-20): **4 first**, before the patchy rock edges
