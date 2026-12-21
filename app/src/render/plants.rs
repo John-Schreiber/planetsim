@@ -209,7 +209,7 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     let relief = crate::input::camera::relief_config();
     // Matte: no specular (owner, 2026-12-20; plan §5).
     let material = materials.add(PlantMaterial {
-        base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.0, double_sided: true, cull_mode: None, ..default() },
+        base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.0, double_sided: false, cull_mode: None, ..default() },
         extension: PlantSway::default(),
     });
     commands.insert_resource(Plants {

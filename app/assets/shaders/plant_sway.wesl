@@ -26,6 +26,8 @@ struct PlantSway {
 @group(3) @binding(100) var<uniform> sway: PlantSway;
 
 const TAU: f32 = 6.2831853;
+// How far a blade's normal turns to the ground's, 0-1.
+const UP_NORMAL: f32 = 0.75;
 
 @vertex
 fn vertex(vertex_in: Vertex) -> VertexOutput {
@@ -50,7 +52,11 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(p, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex_in.instance_index);
+    // Lit mostly as the ground they stand on: a thin blade passes light through, so its far side
+    // isn't black, and a stand keeps the ground's tone. (`double_sided` is off in `plants.rs`, or
+    // blades seen from behind would have this normal turned into the ground.)
+    let n = normalize(mix(vertex.normal, sway.up.xyz, UP_NORMAL));
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(n, vertex_in.instance_index);
     out.uv = vertex.uv;
     out.color = vertex.color;
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
