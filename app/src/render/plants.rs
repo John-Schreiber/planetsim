@@ -3,15 +3,16 @@
 //! `sim_detail::figure_mesh`, scattered on the ground where the cell has
 //! plant cover (`life.x` > 0), in the cover colour.
 //!
-//! Scatter (plan step 2, first version): sites on a fine lattice fixed to
-//! the ground (a tangent frame at an anchor snapped to a planet-fixed
-//! lattice), each jittered a whole cell by a hash of its lattice index, so
-//! a spot has the same plants on every visit while the anchor holds. A site
+//! Scatter (plan step 2): sites on a fine lattice fixed to the planet
+//! (equal-angle coordinates on the cube face below the eye), each jittered a
+//! whole cell by a hash of its lattice index, so a spot has the same plants
+//! on every visit (until the eye crosses a cube face's edge). A site
 //! is kept by three fixed ranks: under the cover times a clump field with
 //! real sizes (`clump_m`), under the distance thinning (full density to
 //! `full_m`, then falling as (full_m / d)² through nested lattice levels),
 //! and under the range fade over the last `fade_share` of `range_m`. Each
-//! plant gets a variant, scale, yaw, lean and tint from its own hash (D4).
+//! plant gets a variant, scale, yaw, lean and tint from its own hash (D4),
+//! and its colour is muted as the ground's cover is (`plant_mute`).
 //! Each sits at the CPU twin of the drawn ground height
 //! (`Globe::surface_height_m_at_f64`, as the camera uses). The copies are
 //! merged into one mesh with vertex colours (one draw), rebuilt when the
@@ -32,10 +33,6 @@ use sim_detail::figure_mesh::FigureMesh;
 
 /// Set by the frame bench's plants-off views (`Ablate::NoPlants`).
 pub(crate) static BENCH_OFF: AtomicBool = AtomicBool::new(false);
-
-/// Anchor lattice: the scatter's frame moves only when the eye crosses one
-/// of these cells (metres). Larger than the range, so it rarely moves.
-const ANCHOR_CELL_M: f64 = 2_000.0;
 
 /// Herb and forest tints of the ground cover, as `globe.wgsl` multiplies them
 /// onto the ground colour (checked against the shader by a test below).
@@ -95,6 +92,10 @@ struct Scatter {
     lean_tan: f64,
     tint_spread: f64,
     max: usize,
+    /// `relief.toml`'s `plant_mute`, `plant_mute_wet`, and the colour muted toward (`shader_defs::plant_litter`).
+    mute: f32,
+    mute_wet: f32,
+    litter: [f32; 3],
 }
 
 #[derive(Component)]
@@ -119,6 +120,7 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     let tris: Vec<usize> = variants.iter().map(|v| v.1.triangles()).collect();
     eprintln!("plants: figure {:?}, variants {:?} triangles, on = {}", fig.id, tris, cfg.on);
     let placeholder = roles_tuft_mesh_placeholder(&variants[0].1);
+    let relief = crate::input::camera::relief_config();
     commands.insert_resource(Plants {
         on: cfg.on,
         cfg: Scatter {
@@ -132,6 +134,9 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             lean_tan: cfg.lean_max_deg.to_radians().tan(),
             tint_spread: cfg.tint_spread,
             max: cfg.max_instances as usize,
+            mute: relief.plant_mute,
+            mute_wet: relief.plant_mute_wet,
+            litter: crate::render::shader_defs::plant_litter(),
         },
         variants,
         built_at: None,
@@ -283,10 +288,11 @@ fn finest_spacing(globe: &Globe) -> f32 {
 struct Job {
     eye_up: DVec3,
     eye_h: f64,
-    anchor_up: DVec3,
-    east: DVec3,
-    north: DVec3,
-    /// The eye in metres in the anchor's frame.
+    /// The lattice's cube face: its normal and two axes (planet-fixed).
+    face_n: DVec3,
+    face_u: DVec3,
+    face_v: DVec3,
+    /// The eye in metres on the face's equal-angle lattice.
     ex: f64,
     ey: f64,
     anchor: DVec3,
@@ -307,21 +313,23 @@ struct Job {
 impl Job {
     fn new(c: &Scatter, globe: &Globe, eye_up: DVec3, eye_h: f64) -> Self {
         let r_m = globe.radius_m as f64;
-        // The anchor: the eye's direction snapped to a planet-fixed lattice.
-        let cell = ANCHOR_CELL_M / r_m;
-        let anchor_up = ((eye_up / cell).round() * cell).normalize_or(eye_up);
-        let (east, north) = tangent_frame(anchor_up);
-        let rel = eye_up - anchor_up;
+        // The lattice: equal-angle coordinates on the cube face the eye is over, fixed to the planet, so a
+        // spot keeps its plants however the eye comes and goes.
+        let k = (0..3).max_by(|&a, &b| eye_up[a].abs().total_cmp(&eye_up[b].abs())).unwrap_or(1);
+        let axes = [DVec3::X, DVec3::Y, DVec3::Z];
+        let (face_n, face_u, face_v) = (axes[k] * eye_up[k].signum(), axes[(k + 1) % 3], axes[(k + 2) % 3]);
+        let dn = eye_up.dot(face_n);
         let exag = globe.shown_exaggeration as f64 / r_m;
-        let anchor = anchor_up * (1.0 + exag * globe.surface_height_m_at_f64(anchor_up, finest_spacing(globe)) as f64);
+        // The mesh's origin, for precision only: the ground below the eye.
+        let anchor = eye_up * (1.0 + exag * globe.surface_height_m_at_f64(eye_up, finest_spacing(globe)) as f64);
         Job {
             eye_up,
             eye_h,
-            anchor_up,
-            east,
-            north,
-            ex: rel.dot(east) * r_m,
-            ey: rel.dot(north) * r_m,
+            face_n,
+            face_u,
+            face_v,
+            ex: (eye_up.dot(face_u) / dn).atan() * r_m,
+            ey: (eye_up.dot(face_v) / dn).atan() * r_m,
             anchor,
             lmax: (c.range_m / c.full_m).log2().ceil().max(0.0) as u32,
             l: 0,
@@ -337,11 +345,16 @@ impl Job {
         }
     }
 
-    /// The ground at a point of the anchor frame (metres): its direction,
+    /// A lattice point (metres on the face) as a direction.
+    fn dir(&self, r_m: f64, x: f64, y: f64) -> DVec3 {
+        (self.face_n + self.face_u * (x / r_m).tan() + self.face_v * (y / r_m).tan()).normalize()
+    }
+
+    /// The ground at a point of the lattice (metres): its direction,
     /// its radius (radii, exaggerated as drawn) and its cell.
     fn ground(&self, globe: &Globe, x: f64, y: f64) -> (DVec3, f64, usize) {
         let r_m = globe.radius_m as f64;
-        let up = (self.anchor_up + self.east * (x / r_m) + self.north * (y / r_m)).normalize();
+        let up = self.dir(r_m, x, y);
         let h = globe.surface_height_m_at_f64(up, finest_spacing(globe)) as f64;
         let cell = globe.gpu_topology.nearest_fast(crate::util::math::to_sim(up.as_vec3())) as usize;
         (up, 1.0 + globe.shown_exaggeration as f64 / r_m * h, cell)
@@ -350,7 +363,7 @@ impl Job {
     /// Height and cell through the corner cache: bilinear height, the nearest corner's cell.
     fn ground_cached(&mut self, globe: &Globe, x: f64, y: f64) -> (DVec3, f64, usize) {
         let r_m = globe.radius_m as f64;
-        let up = (self.anchor_up + self.east * (x / r_m) + self.north * (y / r_m)).normalize();
+        let up = self.dir(r_m, x, y);
         let (fx, fy) = (x / CACHE_M, y / CACHE_M);
         let (kx, ky) = (fx.floor() as i64, fy.floor() as i64);
         let (tx, ty) = (fx - kx as f64, fy - ky as f64);
@@ -428,12 +441,16 @@ impl Job {
                     let ground = globe.terrain_colors.get(cell_i).copied().unwrap_or([0.3, 0.3, 0.2]);
                     let bright = 1.0 + c.tint_spread * (2.0 * rnd(i, j, S_TINT) - 1.0);
                     let hue = c.tint_spread * (2.0 * rnd(i, j, S_HUE) - 1.0);
-                    let tint: [f32; 3] = std::array::from_fn(|k| {
+                    let cover_col: [f32; 3] = std::array::from_fn(|k| {
                         let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
-                        let plant = herbs + (FOREST[k] - herbs) * forest;
+                        ground[k] * (herbs + (FOREST[k] - herbs) * forest)
+                    });
+                    // Muted as the ground's cover is at full cover (globe.wgsl, `plant_mute`).
+                    let cover_col = muted(cover_col, c.litter, c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
+                    let tint: [f32; 3] = std::array::from_fn(|k| {
                         // Brightness ±, and a yellow / blue-green shift (red against blue).
                         let shift = [1.0 + hue, 1.0, 1.0 - hue][k];
-                        ground[k] * plant * (bright * shift) as f32
+                        cover_col[k] * (bright * shift) as f32
                     });
                     let colour = [tint[0], tint[1], tint[2], 1.0];
                     let rv = rnd(i, j, S_VARIANT);
@@ -467,6 +484,12 @@ impl Job {
     }
 }
 
+/// globe.wgsl's `muted`: toward `to` at the same luminance (a test checks the shader still says so).
+fn muted(c: [f32; 3], to: [f32; 3], amount: f32) -> [f32; 3] {
+    let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    std::array::from_fn(|k| c[k] + (to[k] * y - c[k]) * amount)
+}
+
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -484,5 +507,16 @@ mod tests {
             let s = format!("vec3<f32>({:.2}, {:.2}, {:.2})", t[0], t[1], t[2]);
             assert!(wgsl.contains(&s), "globe.wgsl lost {s}");
         }
+    }
+
+    /// `muted` is a copy of the ground shader's, and the ground mutes its cover with the same knobs.
+    #[test]
+    fn mute_matches_the_ground_shader() {
+        let wgsl = include_str!("../../assets/shaders/globe.wgsl");
+        assert!(wgsl.contains("return mix(c, to * dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), amount);"), "globe.wgsl `muted` changed");
+        assert!(wgsl.contains("muted(base, PLANT_LITTER, PLANT_MUTE * mix(1.0, PLANT_MUTE_WET, max(wet, forest)) * thick)"), "globe.wgsl cover muting changed");
+        let m = muted([0.2, 0.4, 0.1], [1.2, 1.0, 0.6], 0.5);
+        let y = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        assert!((y(m) - y([0.2, 0.4, 0.1]) * (0.5 + 0.5 * y([1.2, 1.0, 0.6]))).abs() < 1e-6);
     }
 }
