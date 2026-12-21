@@ -76,6 +76,9 @@
 #                  plant_mute_wet: the share of it on wet or wooded ground, so
 #                  dry grass stays apart from green. The globe only: the map image and the field
 #                  guide keep the palette's plant colours.
+#   plant_mesh_mute the share of that muting the drawn 3D plants take: 0 their
+#                  full colour (too bright, 2026-12-20), 1 as the ground (dead
+#                  tufts on green). 0.5 halfway (fix pass 2026-12-21). TUNE.
 #
 # Owner, 2026-12-13: a scale that changes with height made everything feel
 # wiggly and fake, so it is one number.
@@ -114,3 +117,4 @@ sea_ice_pack_km = 40.0
 sea_ice_floe_km = 5.0
 plant_mute = 0.65
 plant_mute_wet = 0.75
+plant_mesh_mute = 0.5

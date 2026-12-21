@@ -95,6 +95,8 @@ struct Scatter {
     /// `relief.toml`'s `plant_mute`, `plant_mute_wet`, and the colour muted toward (`shader_defs::plant_litter`).
     mute: f32,
     mute_wet: f32,
+    /// `relief.toml`'s `plant_mesh_mute`: the share of that muting the drawn plants take.
+    mesh_mute: f32,
     litter: [f32; 3],
 }
 
@@ -136,6 +138,7 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             max: cfg.max_instances as usize,
             mute: relief.plant_mute,
             mute_wet: relief.plant_mute_wet,
+            mesh_mute: relief.plant_mesh_mute,
             litter: crate::render::shader_defs::plant_litter(),
         },
         variants,
@@ -411,7 +414,10 @@ impl Job {
                     if level(i, j, self.lmax) != l {
                         continue;
                     }
-                    let (x, y) = ((i as f64 + rnd(i, j, S_JX)) * s, (j as f64 + rnd(i, j, S_JY)) * s);
+                    // Jittered over the whole level-l cell (st), not one fine cell: jittered by s only, the
+                    // coarse sites that alone survive past full_m stood in straight rows st apart (owner,
+                    // 2026-12-21: "rows in the layout").
+                    let (x, y) = ((i as f64 + rnd(i, j, S_JX) * step as f64) * s, (j as f64 + rnd(i, j, S_JY) * step as f64) * s);
                     let d = ((x - self.ex).powi(2) + (y - self.ey).powi(2) + h2).sqrt();
                     if l < self.lmax && d >= c.full_m * (l as f64 + rnd(i, j, S_THIN)).exp2() {
                         continue;
@@ -445,8 +451,8 @@ impl Job {
                         let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
                         ground[k] * (herbs + (FOREST[k] - herbs) * forest)
                     });
-                    // Muted as the ground's cover is at full cover (globe.wgsl, `plant_mute`).
-                    let cover_col = muted(cover_col, c.litter, c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
+                    // Muted as the ground's cover is at full cover (globe.wgsl, `plant_mute`), by the plants' share of it.
+                    let cover_col = muted(cover_col, c.litter, c.mesh_mute * c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
                     let tint: [f32; 3] = std::array::from_fn(|k| {
                         // Brightness ±, and a yellow / blue-green shift (red against blue).
                         let shift = [1.0 + hue, 1.0, 1.0 - hue][k];

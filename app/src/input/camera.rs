@@ -169,6 +169,7 @@ pub(crate) struct ReliefConfig {
     /// How far plant cover is muted toward straw at the same lightness, and the share of it on wet or wooded ground, 0-1.
     pub(crate) plant_mute: f32,
     pub(crate) plant_mute_wet: f32,
+    pub(crate) plant_mesh_mute: f32,
 }
 
 /// The relief settings, read once.
@@ -189,7 +190,7 @@ pub(crate) fn relief_config() -> &'static ReliefConfig {
                 && cfg.snow_line_lo < cfg.snow_line_hi
                 && cfg.snow_slope_lo < cfg.snow_slope_hi
                 && cfg.snow_edge >= 0.0
-                && [cfg.sheen_plant, cfg.sheen_dry, cfg.sheen_wet, cfg.sheen_snow, cfg.sheen_sea_ice, cfg.plant_mute, cfg.plant_mute_wet].iter().all(|s| (0.0..=1.0).contains(s))
+                && [cfg.sheen_plant, cfg.sheen_dry, cfg.sheen_wet, cfg.sheen_snow, cfg.sheen_sea_ice, cfg.plant_mute, cfg.plant_mute_wet, cfg.plant_mesh_mute].iter().all(|s| (0.0..=1.0).contains(s))
                 && (0.0..1.0).contains(&cfg.sheen_wet_from)
                 && cfg.sea_ice_edge_c > 0.0
                 && cfg.sea_ice_smooth <= 16
