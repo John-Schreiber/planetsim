@@ -228,7 +228,7 @@ mod tests {
         let steps: Vec<f64> = (0..BLADE_SEGMENTS)
             .map(|i| {
                 let (a, b) = (m.positions[2 * i], m.positions[2 * i + 2]);
-                ((b[2] - a[2]) as f64).atan2((b[1] - a[1]) as f64)
+                ((b[2] - a[2]) as f64).atan2_d((b[1] - a[1]) as f64)
             })
             .collect();
         let bends: Vec<f64> = steps.windows(2).map(|w| w[1] - w[0]).collect();
