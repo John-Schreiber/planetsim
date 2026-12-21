@@ -18,7 +18,7 @@ impl World {
     ///
     /// Reads `params`, `flow`, `space`, `area_m2`, the erodibility and
     /// regolith fields, the exposed rock (when `surface.rock_erodibility_weight`
-    /// > 0) and the climate's dust source and fall. Writes the elevation field,
+    /// is positive) and the climate's dust source and fall. Writes the elevation field,
     /// `pre_incision` (elevation before incision), `sediment_to_deep_ocean_m3`,
     /// `rock_budget` (deep ocean, dust), the scratch buffers, and
     /// `timings.surface_parts` (prep … threshold).
