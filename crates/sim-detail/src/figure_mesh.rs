@@ -23,6 +23,8 @@ pub struct FigureMesh {
     pub indices: Vec<u32>,
     /// Per vertex: how far along its blade, 0 at the base to 1 at the tip.
     pub along: Vec<f32>,
+    /// Per vertex: how far a full bend moves it (m): its blade's height at the tip, 0 at the base, by the square of `along`.
+    pub flex: Vec<f32>,
     /// Per vertex: its blade's number in the figure (0, 1, ...).
     pub blade: Vec<u32>,
 }
@@ -132,6 +134,10 @@ fn blade(mesh: &mut FigureMesh, yaw: f64, lean: f64, length: f64, width: f64, cu
         }
         let (sa, ca) = a.sin_cos_d();
         p = [p[0] + seg * sa * out[0], p[1] + seg * ca, p[2] + seg * sa * out[2]];
+    }
+    let top = mesh.positions[base as usize..].iter().fold(0.0f32, |h, q| h.max(q[1]));
+    for n in base as usize..mesh.positions.len() {
+        mesh.flex.push(mesh.along[n] * mesh.along[n] * top);
     }
     for i in 0..BLADE_SEGMENTS as u32 {
         let v = base + 2 * i;

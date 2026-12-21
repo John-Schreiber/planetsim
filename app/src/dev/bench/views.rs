@@ -70,6 +70,8 @@ pub(super) struct View {
     pub(super) flow: FlowMode,
     /// A cut in the ground shader, to price one part of it.
     pub(super) ablate: Ablate,
+    /// The plants' sway held at this time (ms), for motion frames; below 0 it runs.
+    pub(super) sway_ms: i64,
     /// Radians added to the automatic horizon tilt (`Orbit::look_pitch`):
     /// the limb view looks up to the horizon.
     pub(super) look_up: f32,
@@ -102,6 +104,7 @@ const STILL: View = View {
     sun: None,
     flow: FlowMode::Off,
     ablate: Ablate::Nothing,
+    sway_ms: -1,
     look_up: 0.0,
     sweep: false,
     sweep_lo: MIN_ALTITUDE,
@@ -157,10 +160,11 @@ const VIEWS: &[View] = &[
     View { name: "forest-10m-no-plants", site: Site::Green, altitude: -10.0, look_up: 0.2, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
     View { name: "forest-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "forest-hover-no-plants", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
-    // Wind sway: the same eye view in a short sequence, for checking there is no shared pulse.
-    View { name: "forest-eye-wind-a", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, settle: 4.0, ..STILL },
-    View { name: "forest-eye-wind-b", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, settle: 0.5, ..STILL },
-    View { name: "forest-eye-wind-c", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, settle: 0.5, ..STILL },
+    // Wind sway: the same eye view in a short sequence, half a second of wind apart,
+    // for checking there is no shared pulse.
+    View { name: "forest-eye-wind-a", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, sway_ms: 100000, ..STILL },
+    View { name: "forest-eye-wind-b", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, sway_ms: 100500, ..STILL },
+    View { name: "forest-eye-wind-c", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, sway_ms: 101000, ..STILL },
     View { name: "land-eye-no-plants", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
     View { name: "land-hover-no-plants", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
     View { name: "land-38km-no-plants", site: Site::Rugged, altitude: 0.006, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },

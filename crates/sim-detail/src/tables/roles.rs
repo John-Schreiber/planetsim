@@ -203,10 +203,12 @@ pub struct PlantsConfig {
     pub patch_dry: f64,
     /// Wind sway (`roles.toml` [plants] has the meanings).
     pub sway_on: bool,
-    pub sway_share: f64,
+    pub sway_max: f64,
+    pub sway_half_m_s: f64,
     pub wind_m_s: f64,
     pub wind_lag_s: f64,
     pub gust_m: f64,
+    pub gust_scatter_m: f64,
     pub sway_lean: f64,
     pub sway_gust: f64,
     pub sway_flutter: f64,

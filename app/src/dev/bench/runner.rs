@@ -241,6 +241,7 @@ pub(crate) fn run(
     }
     let Some(sites) = state.sites else { return };
     let view = state.views[state.view];
+    crate::render::plants::BENCH_SWAY_MS.store(view.sway_ms, Ordering::Relaxed);
 
     // The light: lit mode, or day and night with the sun held relative to
     // the camera (set every frame, since the camera settles).

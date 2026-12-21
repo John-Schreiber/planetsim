@@ -85,7 +85,7 @@ impl Plugin for RenderPlugin {
                     moon::update_moon,
                     flow::update_flow,
                     fauna::update_fauna,
-                    plants::update_plants,
+                    (plants::update_plants, plants::sway_plants).chain(),
                 )
                     .in_set(crate::AppSet::Render),
             );
