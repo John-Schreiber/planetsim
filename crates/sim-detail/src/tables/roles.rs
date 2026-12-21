@@ -193,6 +193,14 @@ pub struct PlantsConfig {
     pub scale_spread: f64,
     pub lean_max_deg: f64,
     pub tint_spread: f64,
+    /// Colour and tone (`roles.toml` [plants] has the meanings).
+    pub hue_spread: f64,
+    pub base_dark: f64,
+    pub tip_pale: f64,
+    pub dead_share: f64,
+    pub straw_lift: f64,
+    pub patch_m: f64,
+    pub patch_dry: f64,
     /// Most tufts drawn at once (plan §3's first cap).
     pub max_instances: u32,
 }
