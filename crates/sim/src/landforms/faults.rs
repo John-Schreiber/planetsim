@@ -28,6 +28,9 @@
 //! the spin-up at the cell's slip rate), and its rock frame rises with the
 //! uplift, so strata step across the faults and tilted blocks expose older
 //! rock on their crests without a separate offset.
+//!
+//! Written for the focus patch, which was removed on 2026-12-20; the rules
+//! are kept for layer 1 and layer 2, so "patch" here means any local grid.
 
 use crate::dmath::DetMath;
 use crate::landforms::{Deformation, DeformationSource, Regime};
@@ -442,8 +445,8 @@ impl PatchFaults {
 /// settings of plan B2 where the ground deforms, else the setting
 /// `setting_at` gave. The globe's ground (`setting_at`) doesn't use these
 /// yet, so globe colours are unchanged.
-pub fn patch_setting(regime: Regime, setting: super::geology::Setting) -> super::geology::Setting {
-    use super::geology::Setting;
+pub fn patch_setting(regime: Regime, setting: sim_detail::geology::Setting) -> sim_detail::geology::Setting {
+    use sim_detail::geology::Setting;
     match regime {
         Regime::Stable => setting,
         Regime::NarrowRift => Setting::Rift,

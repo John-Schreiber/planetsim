@@ -29,7 +29,6 @@ pub mod knobs;
 pub mod landforms;
 pub mod milestones;
 pub mod names;
-pub mod patch;
 pub mod prof;
 pub mod raster;
 pub mod realms;

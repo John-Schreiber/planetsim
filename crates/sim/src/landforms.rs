@@ -1,6 +1,6 @@
 //! Tectonic landforms at the super-tile scale (docs/deprecated/tectonic-landforms.md):
 //! a deformation regime per global cell, which the sub-tile fault generator
-//! (`patch::faults`) reads, and karst per cell (Part C1).
+//! ([`faults`]) reads, and karst per cell (Part C1).
 //!
 //! Nothing here is stored: like `ground`, it is derived from the world when
 //! asked, so snapshots, plates and climate don't change.
@@ -18,6 +18,10 @@
 //! [`GroundLithology`] weights `ground`'s bedrock mix (rocks.toml entries
 //! by setting) by each rock's `solubility` in rocks.toml. Tier 1 layer
 //! stacks or a carbonate stock can implement it later.
+
+pub mod faults;
+pub mod karst;
+pub mod local_grid;
 
 use crate::dmath::DetMath;
 use crate::geom::{V3, cross, dot, length, sub, tangent};
@@ -83,7 +87,7 @@ pub trait DeformationSource: Sync {
 /// **Proxy for Part A.** How long, in years, the proxy assumes a regime has
 /// been active: total strain = rate × this. One value for every cell, so a
 /// patch's faults all stop growing at the same time (the spin-up then
-/// accounts for exactly `total`; see `patch::faults`). Part A replaces it
+/// accounts for exactly `total`; see [`faults`]). Part A replaces it
 /// with each cell's recorded history.
 pub const PROXY_ACTIVE_YR: f64 = 5.0e6;
 
@@ -271,7 +275,7 @@ pub trait Lithology: Sync {
 }
 
 /// How readily a rock dissolves, 0–1, from `data/materials.toml`.
-pub fn solubility(rock: crate::patch::MaterialId) -> f64 {
+pub fn solubility(rock: sim_detail::tables::MaterialId) -> f64 {
     rock.props().solubility
 }
 
@@ -281,7 +285,7 @@ pub struct GroundLithology;
 
 impl Lithology for GroundLithology {
     fn soluble(&self, world: &World, c: usize) -> f64 {
-        let setting = crate::patch::landscape::setting_at(world, c);
+        let setting = crate::ground::setting_at(world, c);
         let parts = crate::ground::bedrock_parts(world, c, setting);
         let total: f64 = parts.iter().map(|p| p.1.max(0.0)).sum();
         if total <= 1e-12 {

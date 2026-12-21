@@ -7,11 +7,10 @@
 use std::sync::OnceLock;
 
 use sim::dmath::DetMath;
-use sim::landforms::{BoundaryProxy, Deformation, DeformationSource, GroundLithology, KARST_MIN_RUNOFF, KarstCell, KarstStyle, Lithology, Regime, karst_at};
+use sim::landforms::{BoundaryProxy, Deformation, DeformationSource, GroundLithology, KARST_MIN_RUNOFF, KarstStyle, Lithology, Regime, karst_at};
 use sim::geom::{V3, dot, normalize, tangent_frame};
-use sim::patch::faults::{FaultSet, Slip, cell_faults, current_cell};
-use sim::patch::karst::{INSOLUBLE_MAX, PatchKarst, SOLUBLE_MIN, doline_sites, rock_solubility};
-use sim::patch::{Patch, PatchParams};
+use sim::landforms::faults::{FaultSet, Slip, cell_faults, current_cell};
+use sim::landforms::karst::{SOLUBLE_MIN, doline_sites};
 use sim::{Params, World};
 
 /// One world for the whole file (level 4, a few plate steps).
@@ -35,7 +34,7 @@ fn rest_of(w: &World, c: usize) -> (u16, u32) {
 }
 
 /// Every land cell with faults, and its faults.
-fn faulted(w: &World) -> Vec<(usize, Vec<sim::patch::faults::Fault>)> {
+fn faulted(w: &World) -> Vec<(usize, Vec<sim::landforms::faults::Fault>)> {
     (0..w.space.len())
         .filter_map(|c| {
             let (k, r) = rest_of(w, c);
@@ -98,7 +97,7 @@ fn faults_repeat_exactly_and_depend_on_the_seed() {
     let w = world();
     let (c, _) = faulted(w).into_iter().next().expect("a faulted cell");
     let (k, r) = rest_of(w, c);
-    let key = |fs: &[sim::patch::faults::Fault]| fs.iter().map(|f| (f.idx, f.mid.map(f64::to_bits), f.length_m.to_bits(), f.rate.to_bits())).collect::<Vec<_>>();
+    let key = |fs: &[sim::landforms::faults::Fault]| fs.iter().map(|f| (f.idx, f.mid.map(f64::to_bits), f.length_m.to_bits(), f.rate.to_bits())).collect::<Vec<_>>();
     let a = cell_faults(w, &BoundaryProxy, 11, k, r);
     let b = cell_faults(w, &BoundaryProxy, 11, k, r);
     assert_eq!(key(&a), key(&b));
@@ -265,142 +264,10 @@ fn karst_needs_soluble_rock_and_water() {
     assert!(wet_karst > 0, "wet limestone country makes karst");
 }
 
-fn karst_plateau(fraction: f64, climate: f64, runoff: f64) -> Patch {
-    let n = 96;
-    let mut p = Patch::plateau(n, 4, PatchParams { runoff, ..PatchParams::default() });
-    let cell = KarstCell { soluble: 1.0, climate, depth_m: 200.0, fraction, style: KarstStyle::Doline, underground: 0.7 * fraction, denudation_m_yr: 0.0 };
-    p.karst = Some(PatchKarst::local(&p.g, cell, 9));
-    p
-}
-
-#[test]
-fn patch_karst_sinks_on_limestone_and_springs_below_it() {
-    // The test plateau is capped by limestone over sandstone.
-    let mut p = karst_plateau(0.8, 1.0, 0.6);
-    for _ in 0..100 {
-        p.step(2000.0);
-    }
-    let k = p.karst.as_ref().expect("karst");
-    assert!(!k.sites.is_empty(), "dolines seeded");
-    assert!(!k.active.is_empty(), "some sinks active");
-    for &s in &k.active {
-        assert!(k.sol[s] >= SOLUBLE_MIN, "a sink sits on soluble rock");
-    }
-    for &s in &k.springs {
-        assert!(k.sol[s] <= INSOLUBLE_MAX, "a spring rises on insoluble rock");
-    }
-    // Most sinks are still on soluble rock now.
-    let on = k.active.iter().filter(|&&s| rock_solubility(p.top_rock(s)) >= SOLUBLE_MIN).count();
-    assert!(2 * on >= k.active.len(), "{on} of {} sinks on soluble rock", k.active.len());
-    assert!(k.dissolved_m3.0 > 0.0 && k.dissolved_m3.1 > 0.0, "dissolution, diffuse and at sinks: {:?}", k.dissolved_m3);
-    assert!(k.swallowed > 0.0, "water goes underground");
-    // Repeats exactly.
-    let mut q = karst_plateau(0.8, 1.0, 0.6);
-    for _ in 0..100 {
-        q.step(2000.0);
-    }
-    assert_eq!(p.h.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), q.h.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
-}
-
-#[test]
-fn patch_karst_needs_water() {
-    // Dry: the regional karst is nil, so no dolines and no dissolution.
-    let mut p = karst_plateau(0.0, 0.0, 0.05);
-    for _ in 0..50 {
-        p.step(2000.0);
-    }
-    let k = p.karst.as_ref().expect("karst");
-    assert!(k.sites.is_empty() && k.active.is_empty());
-    assert_eq!(k.dissolved_m3, (0.0, 0.0));
-}
-
-#[test]
-fn faulted_patch_from_a_world() {
-    let w = world();
-    let sea = w.params.sea_level_m;
-    // A land cell whose patch gets faults, and a stable land cell.
-    let land: Vec<usize> = (0..w.space.len()).filter(|&c| w.elevation()[c] > sea + 50.0).collect();
-    // Dip-slip faults (a transform's strike-slip faults lift nothing).
-    let fc = land
-        .iter()
-        .copied()
-        .find(|&c| !matches!(BoundaryProxy.deformation(w, c).regime, Regime::Stable | Regime::Transform))
-        .expect("faulted land");
-    let stable = land.iter().copied().find(|&c| {
-        let mut near = vec![c];
-        near.extend(w.space.adjacent(c));
-        near.iter().all(|&i| BoundaryProxy.deformation(w, i).regime == Regime::Stable)
-            && w.space.adjacent(c).all(|j| w.space.adjacent(j).all(|k| BoundaryProxy.deformation(w, k).regime == Regime::Stable))
-    });
-    let make = |c: usize| {
-        let mut p = Patch::from_world(w, w.space.sample_pos(c), 64, 400.0, 7, PatchParams::default());
-        for _ in 0..25 {
-            p.step(2000.0);
-        }
-        p
-    };
-    let p = make(fc);
-    let f = p.faults.as_ref().expect("faults in a deforming cell");
-    let max = f.rate.iter().fold(0.0f64, |a, &x| a.max(x.abs()));
-    assert!(max > 1e-5, "the faults move: {max:.2e} m/yr");
-    assert!(p.h.iter().all(|h| h.is_finite()));
-    // The rock frame rises with the fault uplift: lifted varies across faults.
-    let (lo, hi) = p.lifted.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-    assert!(hi - lo > 0.0);
-    assert_eq!(p.h.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), make(fc).h.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "repeats exactly");
-    if let Some(s) = stable {
-        // Far from any deforming cell, nothing reaches it.
-        let q = Patch::from_world(w, w.space.sample_pos(s), 32, 400.0, 7, PatchParams::default());
-        assert!(q.faults.is_none(), "stable ground: no faults");
-    }
-}
-
-/// Strike-slip (kept last; a proof on the test plateau): a N–S fault
-/// across the plateau's E–W river offsets a marker trench by the slip,
-/// keeps scarps whole-cell sharp, and runs with erosion.
-#[test]
-fn strike_slip_offsets_a_trench() {
-    use sim::patch::shear::Shear;
-    let n = 96;
-    let mut p = Patch::plateau(n, 2, PatchParams::default());
-    let dx = p.g.dx;
-    let l = n as f64 * dx;
-    // A marker trench along x at y = 30 % (crossing the fault at x = l/2).
-    let y0 = (0.3 * n as f64) as usize;
-    for x in 0..n {
-        p.h[y0 * n + x] -= 200.0;
-    }
-    // Right-lateral at 1 cm/yr along +y: the east side moves −y… seen from
-    // the west, the east side moves to the right (south, −y).
-    let rate = 0.01;
-    let mut s = Shear::straight(&p, 0.5 * l, 0.5 * l, [0.0, 1.0], rate, 300.0);
-    let t = 100_000.0;
-    let mut steps = 0;
-    while s.t < t - 1.0 {
-        s.advance(&mut p, 2000.0);
-        steps += 1;
-    }
-    assert!(s.shifts > 0 && s.shifts <= steps);
-    let trench_y = |x: usize| (0..n).min_by(|&a, &b| p.h[a * n + x].total_cmp(&p.h[b * n + x])).unwrap();
-    // Each side moves half the slip: 500 m = 5 cells.
-    let (w, e) = (trench_y(n / 8), trench_y(7 * n / 8));
-    assert_eq!(w as i64 - y0 as i64, 5, "west side moves north (+y) by half the slip");
-    assert_eq!(e as i64 - y0 as i64, -5, "east side moves south by half the slip");
-    // Whole-cell shifts: the trench keeps its full depth (no smearing).
-    assert!(p.h[e * n + 7 * n / 8] < p.h[(e + 2) * n + 7 * n / 8] - 150.0);
-    // And with erosion running between shifts.
-    let mut q = Patch::plateau(n, 2, PatchParams::default());
-    let mut s2 = Shear::straight(&q, 0.5 * l, 0.5 * l, [0.0, 1.0], rate, 300.0);
-    for _ in 0..100 {
-        q.step(2000.0);
-        s2.advance(&mut q, 2000.0);
-    }
-    assert!(q.h.iter().all(|h| h.is_finite()));
-}
-
 #[test]
 fn rocks_carry_solubility_and_faulted_settings_use_the_new_rocks() {
-    use sim::patch::{Geology, MaterialId, Setting, core_materials};
+    use sim_detail::geology::{Geology, Setting, core_materials};
+    use sim_detail::tables::MaterialId;
     let m = core_materials();
     for id in sim_detail::tables::materials::REQUIRED_CORE_MATERIALS {
         let r = MaterialId::of(id);
@@ -429,7 +296,7 @@ fn rocks_carry_solubility_and_faulted_settings_use_the_new_rocks() {
     assert!(found(Setting::FoldThrust).contains("core:red_shale"));
     assert!(found(Setting::Transform).contains("core:schist"));
     // Patches pick the faulted setting by regime.
-    use sim::patch::faults::patch_setting;
+    use sim::landforms::faults::patch_setting;
     assert_eq!(patch_setting(Regime::WideRift, Setting::Orogen), Setting::BasinRange);
     assert_eq!(patch_setting(Regime::NarrowRift, Setting::Volcanic), Setting::Rift);
     assert_eq!(patch_setting(Regime::FoldThrust, Setting::Orogen), Setting::FoldThrust);
