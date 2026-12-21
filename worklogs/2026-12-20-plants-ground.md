@@ -45,3 +45,37 @@ not rerun alone (tool budget).
 - Field band of litter neutral. Reverse: give `litter_field` a recipe.
 - Face lattice reshuffles at cube-face edges (rare). Reverse: git revert of the plants.rs part.
 - Blade count/width in the shared herb figure (affects every herb drawn). Reverse: roles.toml ramps.
+
+## Fix pass (2026-12-21)
+1. **Tuft cap**: `tuft_is_real_size_finite_and_under_its_cap` failed: 26 blades x 5 triangles > the
+   plan's LOD0 cap 120. Cap kept (it is the plan's budget); blades now 8-22 (roles.toml). Test passes.
+2. **Plant colour**: new knob `plant_mesh_mute = 0.5` (relief.toml): the share of the ground's
+   `plant_mute` the 3D plants take (0 = previous bright pass, 1 = as ground). Shader formula untouched,
+   `mute_matches_the_ground_shader` holds.
+3. **Invisible litter: cause**: the whole baked ground-texture path is OFF by default
+   (`graphics.toml` `ground_textures = false`, "off until the owner has seen them"); `GROUND_TEX` is
+   false, so `tw = 0` everywhere and no layer (litter, rock, snow) is drawn. Found by tinting the litter
+   share magenta (none appeared) and then writing `tw`, cover and litter share as RGB: `tw` = 0 at
+   every pixel. Not a gate, fade or mip bug. Shots with `PLANETSIM_GROUND_TEX=1` show it: fine speckle
+   close up and strong soft hummocks (room band, 2 m, 8 cm) at 3-20 m; but no humus/moss colour - it is
+   brightness and relief only, still olive. Default NOT flipped (owner-gated).
+4. **Rows in the layout** (owner 2026-12-21): level-l sites (the only ones past full_m) were jittered by
+   one fine cell `s`, not their level cell `s*2^l`, so they stood in rows. Now jittered over the whole
+   level cell (deterministic, planet-fixed, same density). Checked by eye in fix-forest-eye/-10m shots:
+   no rows visible there (previous pass shows dotted rows at 10 m). Not checked from other angles.
+
+Numbers (fast, 1600x1000, f43; GPU mean ms on/off): ground tex on, 2 runs min: eye 9.84/8.86,
+10m 9.29/9.04, hover 8.10/8.44; ground tex off: eye 9.08/8.57, 10m 9.38/9.17, hover 8.15/8.23. Final
+(jitter, tex on, 1 run): eye 9.47/9.23, 10m 9.79/9.60, hover 8.59/8.57. Plants add 1876 ktris at eye
+(was 2197), 1465 at 10m, 172 at hover. Ground textures cost within noise (~0-0.3 ms).
+Pictures: out/plants/fix-sheet.png (prev | off | on, tex on), out/plants/fix-crop.png.
+
+Open: curved/drooping blades (owner "straight lines", item a); haze and sky light on plants
+(StandardMaterial); litter colour (humus/moss tone) - mean-neutral brightness gives no colour; room-band
+hummocks may read too lumpy.
+
+### Decisions for review
+- `ground_textures` stays false: turning it on changes all near ground (rock, snow, loose), which the
+  owner gated. Reverse/accept: `ground_textures = true` in app/assets/graphics.toml.
+- Tuft cap 120 kept, blades capped at 22. Reverse: raise cap in plan and test with a GPU measurement.
+- `plant_mesh_mute = 0.5`. Tune in relief.toml.
