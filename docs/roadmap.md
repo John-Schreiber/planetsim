@@ -27,14 +27,18 @@ Task branches start from `master` and merge back into `master`.
 | Plan | Status | In one line | Doc |
 |---|---|---|---|
 | Replan: adaptive samples, human scale first | accepted (the queue) | Layer 0: an adaptive cube-sphere quadtree with shell columns and crust particles (big bang, old saves dropped). Layer 1: human scale and retiring the focus patch. Layers 2–5 (bands outward, game, life, graphics) are provisional. Smooth pacing and the Rust / data / Luau split apply at every step. | [replan-human-scale.md](replan-human-scale.md) |
+| Plants in 3D | approved 2026-12-20, in progress | Tufts, cushions and stalks shaped by the lineages, drawn close up at real size and handing over to the cover textures. Steps 1, 2 and 7 are in; 3 is next. | [plants-3d-plan.md](plants-3d-plan.md) |
 | Growth directions | ideas | The owner's notes (2026-12-11) sorted and filled out: life with stakes (orders, realms, pyramids), energy-priced and roguelike actions, events, map modes, look. Feeds layers 1–5. | [growth-directions.md](growth-directions.md) |
 | Close-view frame time | plan only (bench prototypes on `0.2`) | Where the 4K close-view fragment time goes after 0c and cuts to bring it under 16.7 ms. | [frame-time-plan.md](frame-time-plan.md) |
 | Previous plans | deprecated, for review | Every plan from 0.1, with the previous roadmap (packages, open decisions, settled list). Reviewed after layers 0–1; valid items are pulled into the queue as they fit. | [deprecated/](deprecated/roadmap-2026-12-06.md) |
 
 ## Next steps (owner, 2026-12-18)
 
-Checked against the code on 2026-12-20: steps 1, 2, 4 and 5 are done, step 3
-is in progress, and of steps 6 and 7 nothing was found in the sim yet.
+Brought up to date 2026-12-21: steps 1, 2, 4, 5 and 9 are done, and the first
+batch of step 11. Step 3 is in progress (colour bands paused), and so is
+step 10 (first herbs in the game). Steps 6 (from rock hardness on), 7 and 8
+have not started. **Next: step 10, plan step 3** (shapes from each lineage's
+own height and form).
 
 The order to take work in. The steps' detail and checkpoints are in the
 [joint order](port-plan-0d0e.md#5-steps-and-checkpoints) and the
@@ -270,14 +274,17 @@ disagree on order, this list wins.
    median (mean of 3 runs; the median run is 115.7). Small-drift options
    (life or ice cadence 2, `ice_iterations` 4) measured and not taken; open
    decisions in the worklog.
-6. **Order (owner, 2026-12-20):** the rock colour bands (step 3, "painted
-   badlands"), then the cleanup pass (step 11: it tidies the ground shaders
-   the plants will use), then procedural plants (step 10), then rock
-   hardness (10a.1), then glacial and river erosion (**G2**, with
-   hardness), then procedural rock faces and erratics (10a.2 and the
-   boulders of step 8). Then **W** (wetlands). Step 10 so comes before
-   L1-4, whose boulder placement it was to reuse: it brings forward only
-   the placement it needs, and is judged on ground that is still plain.
+6. **Order (owner, 2026-12-20):**
+   - [ ] Rock colour bands (step 3, "painted badlands"): paused, retry noted
+     there.
+   - [x] Cleanup pass, first batch (step 11): done 2026-12-20.
+   - [ ] Procedural plants (step 10): **in progress**. They come before
+     L1-4, so they bring forward only the placement they need.
+   - [ ] Rock hardness in the sim (10a, part 1).
+   - [ ] **G2**: glacial and river erosion, using that hardness.
+   - [ ] Procedural rock faces and erratics (10a, part 2, and the boulders
+     of step 8).
+   - [ ] **W** (wetlands).
    - **With W: barrier beaches and spits** (owner, 2026-12-19; New England
      is the target: Cape Cod, Plum Island). The sim already scores each
      shore for barrier islands from sand, waves, gentle slope, a wide shelf
@@ -314,51 +321,44 @@ disagree on order, this list wins.
    talus, rock layers, channels, dunes, valleys. Noise only varies those.
    Check: from screenshots alone, taken at 1.7 m, 100 m, 10 km and
    200 km, a viewer can tell which is which.
-9. **Retire the focus patch** (L1-9): moved into the cleanup pass, step 11
-   (changes 1 and 2). It no longer waits for L1-4, which still needs its own
-   rivers, rock and colour up close.
-10. **Procedural primary producers in 3D.** Plan approved by the owner
-    2026-12-20 with its defaults ([plants in 3D](plants-3d-plan.md)).
-    Step 1 merged 2026-12-20 ([worklog](../worklogs/2026-12-20-plants-step1.md)):
-    one herb shape on a grid, off with `[plants] on` in `roles.toml`. The
-    owner: "a start, but it feels sad" (sparse, even, all alike, flat
-    ground, hard edge). Next, a "feel alive" pass pulling the cheap parts of
-    steps 2, 3, 5 and 6 forward: clumped dense scatter, thinning with
-    distance, variety, ground cover between plants. **Feel-alive pass
-    merged 2026-12-20** (same worklog): scatter fixed to the ground, up to
-    25 sites per m2 in clumps of about 3 m and 1 m, thinning to 150 m,
-    three herb variants with scale, yaw, lean and tint; ~0.25 ms GPU. Still
-    wrong: the flat olive ground between plants (next), plants greener and
-    more saturated than the ground (no haze), each tuft a thin sprig; no
-    cushion or stalk (the mesh builder makes blades only); the scatter
-    reshuffles when its anchor jumps every 2 km; Bevy warns "mesh contains
-    no vertices", source unconfirmed. **Ground and fix passes merged
-    2026-12-21** ([worklog](../worklogs/2026-12-20-plants-ground.md)): 8-22
-    blades a tuft (cap 120 triangles kept), `plant_mesh_mute` 0.5 in
-    relief.toml, scatter jittered over whole cells (no rows; owner: "rows
-    in the layout"), placement fixed to the planet, fauna and flow no longer
-    upload empty meshes. Baked ground textures (litter included) turned
-    on by default 2026-12-21 (owner). Open, in order: **motion** (owner,
-    2026-12-21: on the to-do; plan step 7, wind sway with per-plant
-    phase, no shared pulse) **merged 2026-12-21 with arching blades**
-    ([worklog](../worklogs/2026-12-21-plants-sway.md); knobs `sway_max`,
-    `sway_half_m_s`; blades lit mostly as the ground, which removed black
-    backs; not yet watched live for judder or pulses; moves while paused);
-    **colour and tone variation merged 2026-12-21**, first pass, subtle
-    (knobs in `roles.toml` `[plants]`) (owner,
-    2026-12-21): within a tuft and between plants, darker bases, paler
-    or dry tips, some yellowed or dead blades, patches greener or drier
-    with the ground's moisture; haze and sky light on
-    plants; humus and moss colour; 4K cost; low plants invisible at 100 m
-    (taller forms and lineage heights, plan step 3, carry that range).
-    Originally:
-    a small first version:
-    three body forms, tuft, branching stalk and cushion, shaped by each
-    lineage's frame and marks, with mats drawn as ground cover
-    ([3D organisms plan](deprecated/procedural-3d-organisms.md)). The owner
-    judges them up close before more forms are added. It reuses L1-4's
-    boulder placement and pulls forward the parts of L1-6 it needs
-    ([life roles](life-roles-spec.md)); animals stay with L1-6.
+9. **Retire the focus patch** (L1-9): done 2026-12-20 in the cleanup pass
+   (step 11, changes 1 and 2). L1-4 still needs its own rivers, rock and
+   colour up close.
+10. **Procedural primary producers in 3D** ([plan](plants-3d-plan.md),
+    approved by the owner 2026-12-20 with its defaults). All knobs are in
+    `roles.toml` `[plants]` unless named; `on = false` hides the plants.
+    - [x] **Plan step 1**, one tuft on screen
+      ([worklog](../worklogs/2026-12-20-plants-step1.md)). Owner: "a start,
+      but it feels sad", so cheap parts of later steps came forward.
+    - [x] **Plan step 2**, placement: fixed to the planet, in clumps of about
+      3 m and 1 m, thinning out to 150 m, no rows (owner: "rows in the
+      layout"). The planned order adapter waits for step 3.
+    - [x] **Ground under plants**: baked ground textures on by default
+      (owner, 2026-12-21; `graphics.toml` `ground_textures`)
+      ([worklog](../worklogs/2026-12-20-plants-ground.md)).
+    - [x] **Colour and tone**, first pass, subtle (owner asked,
+      2026-12-21): dark bases, pale tips, dead blades, greener and drier
+      patches ([worklog](../worklogs/2026-12-21-plants-life.md));
+      `plant_mesh_mute` in `relief.toml`.
+    - [x] **Plan step 7**, wind, with arching blades lit mostly as the
+      ground ([worklog](../worklogs/2026-12-21-plants-sway.md)).
+    - [ ] Owner to watch the motion live: pulses, judder, amount
+      (`sway_max`), and whether grass should stop while paused.
+    - [ ] **Plan step 3, next**: shapes from each lineage's own height and
+      form, adding cushions and branching stalks. Today all plants are three
+      variants of one 0.3 m herb. Taller forms are what will show at 100 m
+      and beyond.
+    - [ ] **Plan step 4**: lineage colours and marks; haze and sky light on
+      plants as on the ground.
+    - [ ] **Plan step 5**: ranges and hand-over to the far cover, whose
+      fixed palette shows a red forest as green.
+    - [ ] **Plan step 6**: mats; humus and moss colours in the litter, which
+      changes only brightness today.
+    - [ ] Cost at 4K. Measured so far at 1600x1000: about 0.4 ms at eye
+      height.
+
+    Animals stay with L1-6 ([life roles](life-roles-spec.md)). The owner
+    judges the three forms up close before more are added.
 
 10a. **Erosion by rock hardness** (owner, 2026-12-20; order in step 6:
     part 1 after the cleanup and before G2, part 2 after G2). Erosion
@@ -416,11 +416,8 @@ disagree on order, this list wins.
       `--features sim-core/dev-data`, command in the worklog); the HUD
       altitude ladder's lowest tick still uses Earth's radius.
 
-    **Started 2026-12-20** (owner: cleanup now, the bands wait), with 1.
-    Order (owner, 2026-12-20): **4 first**, before the patchy rock edges
-    (step 3), which add a value to every cell. **5 before G2.** The rest in a
-    quiet moment. 1, 3 and 4 edit the ground shaders, so not beside a ground
-    look job. The review's other changes wait for the owner's pick. The aims:
+    **First batch done 2026-12-20.** The review's other changes wait for the
+    owner's pick. The aims:
     - **Modules:** one clear job per crate and module. Start with the
       largest: `crates/sim` (about 40,000 lines) and `app` (about
       26,000), and the later crate splits the
