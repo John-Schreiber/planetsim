@@ -337,10 +337,12 @@ disagree on order, this list wins.
     blades a tuft (cap 120 triangles kept), `plant_mesh_mute` 0.5 in
     relief.toml, scatter jittered over whole cells (no rows; owner: "rows
     in the layout"), placement fixed to the planet, fauna and flow no longer
-    upload empty meshes. The baked ground textures (litter included) are
-    off by default (`graphics.toml` `ground_textures = false`, "until the
-    owner has seen them"): owner decision pending. Open: curved, drooping
-    blades; haze and sky light on plants; humus and moss colour; 4K cost.
+    upload empty meshes. Baked ground textures (litter included) turned
+    on by default 2026-12-21 (owner). Open, in order: **motion** (owner,
+    2026-12-21: on the to-do; plan step 7, wind sway with per-plant
+    phase, no shared pulse); curved, drooping blades; haze and sky light on
+    plants; humus and moss colour; 4K cost; low plants invisible at 100 m
+    (taller forms and lineage heights, plan step 3, carry that range).
     Originally:
     a small first version:
     three body forms, tuft, branching stalk and cushion, shaped by each
