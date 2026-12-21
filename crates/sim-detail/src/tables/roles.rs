@@ -176,15 +176,33 @@ pub struct PlantsConfig {
     pub on: bool,
     /// The `[[figure]]` id drawn as the tuft (step 1: one figure for all).
     pub tuft_figure: String,
-    /// Inputs the figure's part values read until lineages supply them
-    /// (step 3): `height_m`, `openness`, `blade`, `twist`, ... (`u` = 0.5).
-    pub tuft_inputs: BTreeMap<String, f64>,
-    /// Placeholder grid (step 1, replaced by step 2's scatter): spacing
-    /// between tufts, metres, and how far from the camera they reach.
-    pub grid_spacing_m: f64,
+    /// Variants drawn mixed, by share; each with the inputs the figure's
+    /// part values read until lineages supply them (step 3): `height_m`,
+    /// `openness`, `blade`, `twist`, ... (`u` = 0.5).
+    pub variants: Vec<PlantVariant>,
+    /// Scatter: finest site spacing (m), full density radius (m), range (m),
+    /// share of the range over which plants thin out.
+    pub spacing_m: f64,
+    pub full_m: f64,
     pub range_m: f64,
+    pub fade_share: f64,
+    /// Clump field cell size (m) and the share of plants left in its gaps.
+    pub clump_m: f64,
+    pub clump_gap: f64,
+    /// Per-plant variety: scale ± (share), lean up to (degrees), tint ± (share).
+    pub scale_spread: f64,
+    pub lean_max_deg: f64,
+    pub tint_spread: f64,
     /// Most tufts drawn at once (plan §3's first cap).
     pub max_instances: u32,
+}
+
+/// One `[plants] variants` entry.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantVariant {
+    pub share: f64,
+    pub inputs: BTreeMap<String, f64>,
 }
 
 #[derive(Deserialize)]
@@ -387,8 +405,8 @@ impl RolesTable {
         } else {
             return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, format!("[plants]: unknown tuft_figure {:?}", plants.tuft_figure)));
         }
-        if plants.grid_spacing_m <= 0.0 || plants.range_m <= 0.0 {
-            return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[plants]: grid_spacing_m and range_m must be positive"));
+        if [plants.spacing_m, plants.full_m, plants.range_m, plants.clump_m].iter().any(|v| *v <= 0.0) || plants.variants.is_empty() || plants.variants.iter().any(|v| v.share <= 0.0) {
+            return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[plants]: spacing_m, full_m, range_m, clump_m and variant shares must be positive, with at least one variant"));
         }
 
         Ok(Self {
