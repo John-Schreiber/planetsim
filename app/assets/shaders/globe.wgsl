@@ -1078,9 +1078,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Glints: rare, faint, fixed per ~100 m cell (never per frame, so
         // they can't flicker), and only where that cell is near the pixel.
         if (glint > 0.0) {
-            let cell = vec3<i32>(floor(up * 63710.0));
+            let cells_per_r = bitcast<f32>(g.cells.w) / 100.0;
+            let cell = vec3<i32>(floor(up * cells_per_r));
             let hsh = hash(cell);
-            let near = band(63710.0, footprint);
+            let near = band(cells_per_r, footprint);
             if (hsh > 0.996 && near > 0.0) {
                 let jitter = normalize(n + 0.25 * (vec3<f32>(hash(cell + vec3<i32>(1, 0, 0)), hash(cell + vec3<i32>(0, 1, 0)), hash(cell + vec3<i32>(0, 0, 1))) - 0.5));
                 spec += glint * near * 0.4 * pow(max(dot(jitter, normalize(s + v)), 0.0), 400.0);

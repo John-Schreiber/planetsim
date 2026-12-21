@@ -465,15 +465,17 @@ pub struct AuroraUniform {
 
 impl AuroraUniform {
     fn new() -> Self {
+        // Until the first update brings the world's radius.
+        let r_km = crate::render::globe::default_radius_m() / 1000.0;
         Self {
             camera: Vec4::ZERO,
             origin: Vec4::ZERO,
             sun: Vec4::X,
             axis: Vec4::Y,
             air: Vec4::ZERO,
-            geo: Vec4::new(6371.0, 0.0, 6.0, 0.0),
+            geo: Vec4::new(r_km, 0.0, 6.0, 0.0),
             time: Vec4::ZERO,
-            tau: Vec4::new(AIR_TAU[0], AIR_TAU[1], AIR_TAU[2], AIR_H_KM / 6371.0),
+            tau: Vec4::new(AIR_TAU[0], AIR_TAU[1], AIR_TAU[2], AIR_H_KM / r_km),
             tab: [Vec4::ZERO; 2 * TABLE_BINS],
             lut: [Vec4::ZERO; 2 * LUT_BINS],
         }

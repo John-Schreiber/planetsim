@@ -218,7 +218,7 @@ pub(crate) fn update_altimeter(
     mut contour_row: Query<&mut Node, ContourRowFilter>,
     mut contour: Query<&mut Text, ContourLabelFilter>,
 ) {
-    use crate::input::camera::{MAX_ALTITUDE, MIN_ALTITUDE};
+    use crate::input::camera::MAX_ALTITUDE;
     // The contour spacing in use, from the same numbers the shader draws by.
     if let Ok(mut n) = contour_row.single_mut() {
         let d = if topo.on { Display::Flex } else { Display::None };
@@ -268,7 +268,7 @@ pub(crate) fn update_altimeter(
     commands.entity(marks).despawn_related::<Children>();
     commands.entity(marks).with_children(|m| {
         // Ticks at whole powers of ten km, labelled to the left.
-        let lo = (MIN_ALTITUDE as f32 * radius_km).log10().ceil() as i32;
+        let lo = (crate::input::camera::CROUCH_HEIGHT_M as f32 / 1000.0).log10().ceil() as i32;
         let hi = (MAX_ALTITUDE as f32 * radius_km).log10().floor() as i32;
         for e in lo..=hi {
             let km = 10f32.powi(e);

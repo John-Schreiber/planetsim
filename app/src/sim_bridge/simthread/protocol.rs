@@ -124,6 +124,8 @@ pub(crate) struct Frame {
     /// The viewer averages over it so landforms change at an even rate.
     pub(crate) burst_myr: f64,
     pub(crate) seed: u32,
+    /// The planet's radius, m (`planet.radius`); the viewer's `Globe::radius_m`.
+    pub(crate) radius_m: f64,
     pub(crate) sea_level: f32,
     pub(crate) elevation: Vec<f32>,
     pub(crate) colors: Vec<[f32; 3]>,

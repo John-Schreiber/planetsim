@@ -239,7 +239,8 @@ fn vertex(v: Vertex) -> VertexOutput {
     @if(GLOBE_TILES)
     var tile_m_int = vec3<i32>(0);
     @if(GLOBE_TILES)
-    var tile_m_frac = vec4<f32>(0.0, 0.0, 0.0, 6371000.0);
+    // Set from the tile below; .w is the planet radius, m.
+    var tile_m_frac = vec4<f32>(0.0);
     @if(GLOBE_TILES)
     var tile_tex_uv = vec2<f32>(0.0);
 

@@ -367,6 +367,13 @@ pub(crate) fn reshape_globe(
 pub(crate) struct PrepLinkRes(pub(crate) PrepLink);
 
 /// Take the newest prepared frame, if one is ready, without ever blocking.
+/// The planet radius, m, until the first frame brings the world's own
+/// (`apply_frame`): the sim's default for `planet.radius` (Earth's). The only
+/// place the viewer takes a radius from anything but the running world.
+pub(crate) fn default_radius_m() -> f32 {
+    sim::knobs::data_defaults().radius_m as f32
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_frame(
     prep: Res<PrepLinkRes>,
@@ -398,6 +405,7 @@ pub(crate) fn apply_frame(
     flow.wind = std::mem::take(&mut frame.wind);
     flow.current = std::mem::take(&mut frame.current);
     flow.land = std::mem::take(&mut frame.land);
+    globe.radius_m = frame.radius_m as f32;
     shell.pressure_bar = frame.pressure_bar as f32;
     shell.o2_bar = frame.life.o2_bar as f32;
     shell.n2_bar = frame.n2_bar as f32;
@@ -472,7 +480,7 @@ pub(crate) fn setup(
         gpu_space,
         gpu_topology,
         legacy_space_gen: 0,
-        radius_m: 6.371e6,
+        radius_m: default_radius_m(),
         elevation: Vec::new(),
         sea_level: 0.0,
         roughness: Vec::new(),
@@ -535,7 +543,7 @@ mod tests {
         let gpu_topology = Arc::new(topology.clone());
         let globe = Globe {
             mesh: Handle::default(),
-            radius_m: 6.371e6,
+            radius_m: default_radius_m(),
             elevation,
             sea_level,
             roughness,
