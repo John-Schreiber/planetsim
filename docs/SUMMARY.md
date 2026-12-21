@@ -23,6 +23,7 @@
 - [Close-view frame time: where it goes and a plan](frame-time-plan.md)
 - [Ground cache: virtual texturing of the ground material (replaced)](ground-cache-plan.md)
 - [Ground textures: faster, and with a sense of scale](ground-textures-plan.md)
+- [Plants in 3D: procedural primary producers (plan)](plants-3d-plan.md)
 - [Review of the deprecated 0.1 docs: what is still worth pulling in](deprecated-review.md)
 
 # Status and handovers
