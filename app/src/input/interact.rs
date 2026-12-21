@@ -36,8 +36,6 @@ use crate::sim_bridge::simthread::{Command, Link};
 pub(crate) const FALL_S: f32 = 0.9;
 /// How long a strike's animation lasts after it lands, s.
 const AFTERGLOW_S: f32 = 14.0;
-/// Planet radius the effects are scaled to, km.
-const RADIUS_KM: f32 = 6371.0;
 /// Final crater diameter per impactor diameter (sim default, for sizing the
 /// animation only).
 const CRATER_RATIO: f32 = 15.0;
@@ -206,6 +204,9 @@ pub(crate) enum AudioCue {
 pub(crate) struct Interact {
     /// Brush radius, km.
     pub(crate) brush_km: f32,
+    /// The planet's radius, km (`Globe::radius_m`, copied each frame by
+    /// `interact_controls`); brush, crater and plume sizes are scaled to it.
+    pub(crate) radius_km: f32,
     /// The tool on the right mouse button.
     pub(crate) tool: Tool,
     effects: Vec<Effect>,
@@ -226,6 +227,7 @@ impl Default for Interact {
     fn default() -> Self {
         Interact {
             brush_km: DEFAULT_BRUSH_KM,
+            radius_km: crate::render::globe::default_radius_m() / 1000.0,
             tool: Tool::Impact,
             effects: Vec::new(),
             queued: Vec::new(),
@@ -265,14 +267,14 @@ impl Interact {
     }
 
     pub(crate) fn brush_radians(&self) -> f64 {
-        (self.brush_km / RADIUS_KM) as f64
+        (self.brush_km / self.radius_km) as f64
     }
 
     pub(crate) fn strike(&mut self, link: &Link, now: f32, dir: Vec3, diameter_km: f64, comet: bool, paid: bool) {
         // The sim digs the crater next step; the viewer shows it a playback
         // period later, so the bolide's fall roughly covers the delay.
         let _ = link.tx.send(Command::Strike(Some(to_sim(dir)), diameter_km, comet, paid));
-        let radius = 0.5 * diameter_km as f32 * CRATER_RATIO / RADIUS_KM;
+        let radius = 0.5 * diameter_km as f32 * CRATER_RATIO / self.radius_km;
         self.push(Effect { dir, at: now + FALL_S, radius, comet, kind: Kind::Impact });
         self.audio_cues.push(AudioCue::Impact { dir, at: now + FALL_S, diameter_km: diameter_km as f32, comet });
     }
@@ -291,7 +293,7 @@ impl Interact {
     /// Queue bolides for a salvo returned by the sim thread.
     fn enqueue_salvo(&mut self, now: f32, salvo: crate::sim_bridge::mailbox::ShowerSalvo) {
         let center = crate::to_bevy(salvo.center).normalize();
-        let spread = (salvo.brush_km / RADIUS_KM).max(0.03);
+        let spread = (salvo.brush_km / self.radius_km).max(0.03);
         for drop in salvo.drops {
             let dir = Self::scatter_at(center, spread, drop.spread_frac, drop.angle_rad);
             self.queued.push(Queued {
@@ -304,7 +306,7 @@ impl Interact {
 
     pub(crate) fn plume(&mut self, link: &Link, now: f32, h: crate::input::pick::Hit) {
         let _ = link.tx.send(Command::Plume(h.dir, PLUME_STRENGTH));
-        self.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / RADIUS_KM, comet: false, kind: Kind::Plume });
+        self.push(Effect { dir: h.bevy_dir, at: now, radius: 600.0 / self.radius_km, comet: false, kind: Kind::Plume });
         self.audio_cues.push(AudioCue::Plume { dir: h.bevy_dir, at: now, strength: PLUME_STRENGTH as f32 });
     }
 
@@ -397,8 +399,14 @@ pub(crate) fn interact_controls(
     mailbox: Res<SimMailbox>,
     hit: Res<CursorHit>,
     latest: Res<crate::ui::Latest>,
+    globe: Option<Res<crate::render::globe::Globe>>,
     mut state: ResMut<Interact>,
 ) {
+    if let Some(g) = globe
+        && state.radius_km != g.radius_m / 1000.0
+    {
+        state.radius_km = g.radius_m / 1000.0;
+    }
     let now = time.elapsed_secs();
     let credits = latest.0.as_ref().map_or(f64::INFINITY, |f| f.credits);
     let dt = time.delta_secs().min(0.1);
@@ -564,7 +572,7 @@ pub(crate) fn update_shader(
     }
     let ring = (state.ring_until - now).clamp(0.0, 0.3) / 0.3;
     let cursor = match hit.0 {
-        Some(h) if ring > 0.0 => h.bevy_dir.extend(state.brush_km / RADIUS_KM),
+        Some(h) if ring > 0.0 => h.bevy_dir.extend(state.brush_km / state.radius_km),
         _ => Vec4::ZERO,
     };
     for (_, m) in materials.iter_mut() {

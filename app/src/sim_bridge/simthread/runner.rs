@@ -406,6 +406,7 @@ impl SimLoopState {
             income_myr: self.income_myr,
             burst_myr: world.longest_beat_yr().max(dt) / 1e6,
             seed: self.seed,
+            radius_m: world.params.radius_m,
             sea_level: sea_f32,
             elevation,
             colors,
