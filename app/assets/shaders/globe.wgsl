@@ -594,7 +594,7 @@ fn player_effects(rgb_in: vec3<f32>, up: vec3<f32>, footprint: f32) -> vec3<f32>
 
 // ---------------------------------------------------------------- ground textures
 // The baked ground textures (`groundtex.rs`, docs/ground-textures-plan.md step 1):
-// three surfaces (rock, loose, snow) in three bands (hand, room, field), each one
+// four surfaces (rock, loose, snow, plant litter) in three bands (hand, room, field), each one
 // layer of `gt_tex`: r, g the true slope along the layer's two axes, b the height,
 // a the brightness factor (mean 1). The bands fade only through their mips.
 fn gt_band(layer: i32, size: f32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
@@ -608,13 +608,14 @@ fn gt_surface(surface: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4
     let c = gt_band(surface * 3 + 2, GT_FIELD_M, uv, gx, gy);
     return vec4<f32>(a.xy + b.xy + c.xy, 0.5 * (a.z + b.z), a.w * b.w * c.w);
 }
-// The mix of the three surfaces `w` (rock, loose, snow; sums to 1) on one plane.
-fn gt_plane(w: vec3<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+// The mix of the four surfaces `w` (rock, loose, snow, litter; sums to 1) on one plane.
+fn gt_plane(w: vec4<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
     var acc = vec4<f32>(0.0);
     if (w.x > 0.02) { acc += w.x * gt_surface(0, uv, gx, gy); }
     if (w.y > 0.02) { acc += w.y * gt_surface(1, uv, gx, gy); }
     if (w.z > 0.02) { acc += w.z * gt_surface(2, uv, gx, gy); }
-    return acc / max(w.x + w.y + w.z, 1e-3);
+    if (w.w > 0.02) { acc += w.w * gt_surface(3, uv, gx, gy); }
+    return acc / max(w.x + w.y + w.z + w.w, 1e-3);
 }
 
 @fragment
@@ -807,7 +808,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let geo_t = clamp(geo, 0.0, 1.0);
             let snow_t = smoothstep(0.62, 0.67, height) * (1.0 - 0.6 * clamp(geo_t * 1.5, 0.0, 1.0));
             let loose_t = clamp(in.ground_c.y, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, geo_t)) * (1.0 - snow_t);
-            let w3 = vec3<f32>(max(1.0 - snow_t - loose_t, 0.0), loose_t, snow_t);
+            // Under plant cover the ground is litter and mat (dead blades, humus, moss), in its share of
+            // the cover, except where steep ground or snow takes over. Its brightness averages 1, so the
+            // cover colour is the same at every distance.
+            let litter_t = clamp(in.life.x, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, geo_t)) * (1.0 - snow_t);
+            let w4 = vec4<f32>(max(1.0 - snow_t - loose_t, 0.0) * (1.0 - litter_t), loose_t * (1.0 - litter_t), snow_t, litter_t);
             // Tangents along the cube face's own axes: the textures' (u, v).
             let fuv = sphere_to_cube_uv(up);
             let ff = cube_face_frame(u32(fuv.x + 0.5));
@@ -818,7 +823,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let wall_t = smoothstep(0.35, 0.75, sqrt(nu * nu + nv * nv));
             var pa = vec4<f32>(0.0, 0.0, 0.0, 1.0);
             if (wall_t < 0.98) {
-                pa = gt_plane(w3, in.tex_m.xy, gt_dx.xy, gt_dy.xy);
+                pa = gt_plane(w4, in.tex_m.xy, gt_dx.xy, gt_dy.xy);
             }
             var grad_t = tu * pa.x + tv * pa.y;
             var bright_t = pa.w;
@@ -829,7 +834,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 let wc = select(in.tex_m.y, in.tex_m.x, along_u);
                 let wdx = select(vec2<f32>(gt_dx.y, gt_dx.z), vec2<f32>(gt_dx.x, gt_dx.z), along_u);
                 let wdy = select(vec2<f32>(gt_dy.y, gt_dy.z), vec2<f32>(gt_dy.x, gt_dy.z), along_u);
-                let pb = gt_plane(w3, vec2<f32>(wc, in.tex_m.z), wdx, wdy);
+                let pb = gt_plane(w4, vec2<f32>(wc, in.tex_m.z), wdx, wdy);
                 let tw_axis = select(tv, tu, along_u);
                 let grad_b = tw_axis * pb.x + up * pb.y;
                 let gb = grad_b - n0 * dot(grad_b, n0);
@@ -837,10 +842,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 bright_t = mix(bright_t, pb.w, wall_t);
                 height_t = mix(height_t, pb.z, wall_t);
             }
-            // Under plants the rock and loose bands fade (soft plain ground until vegetation has its own).
-            let bare_f = 1.0 - 0.85 * clamp(in.life.x, 0.0, 1.0);
-            grad_t *= bare_f;
-            bright_t = mix(1.0, bright_t, bare_f);
             slope_vec = mix(slope_vec, grad_t, tw);
             tex_b = mix(1.0, bright_t, tw);
             tex_h = height_t * tw;

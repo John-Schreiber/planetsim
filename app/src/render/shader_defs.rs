@@ -161,8 +161,7 @@ fn snow_wgsl() -> String {
 /// palette's `straw` (dead grass and litter), scaled to luminance 1.
 fn sheen_wgsl() -> String {
     let r = crate::input::camera::relief_config();
-    let litter = palette_linear(sim::palette::get().plants.straw);
-    let y = bevy::color::Luminance::luminance(&litter);
+    let litter = plant_litter();
     format!(
         "const SHEEN_PLANT: f32 = {};\nconst SHEEN_DRY: f32 = {};\nconst SHEEN_WET: f32 = {};\nconst SHEEN_WET_FROM: f32 = {};\nconst SHEEN_SNOW: f32 = {};\nconst SHEEN_SEA_ICE: f32 = {};\nconst PLANT_MUTE: f32 = {};\nconst PLANT_MUTE_WET: f32 = {};\nconst PLANT_LITTER: vec3<f32> = vec3<f32>({}, {}, {});",
         wgsl_f32(r.sheen_plant),
@@ -173,10 +172,18 @@ fn sheen_wgsl() -> String {
         wgsl_f32(r.sheen_sea_ice),
         wgsl_f32(r.plant_mute),
         wgsl_f32(r.plant_mute_wet),
-        wgsl_f32(litter.red / y),
-        wgsl_f32(litter.green / y),
-        wgsl_f32(litter.blue / y),
+        wgsl_f32(litter[0]),
+        wgsl_f32(litter[1]),
+        wgsl_f32(litter[2]),
     )
+}
+
+/// What plant cover is muted toward: the palette's `straw` (dead grass and litter) as linear light, scaled to
+/// luminance 1. The ground shader's `PLANT_LITTER` and the 3D plants (`plants.rs`) both read it.
+pub(crate) fn plant_litter() -> [f32; 3] {
+    let litter = palette_linear(sim::palette::get().plants.straw);
+    let y = bevy::color::Luminance::luminance(&litter);
+    [litter.red / y, litter.green / y, litter.blue / y]
 }
 
 /// A palette colour (sRGB, 0-255) as linear light.

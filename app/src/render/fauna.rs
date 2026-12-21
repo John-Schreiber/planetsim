@@ -337,7 +337,13 @@ pub(crate) fn update_fauna(
         }
         idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
     }
-    if let Some(mut mesh) = meshes.get_mut(&glyph_mesh.0) {
+    // An empty mesh makes Bevy warn every frame: hide instead.
+    if pos.is_empty() {
+        *vis = Visibility::Hidden;
+    }
+    if !pos.is_empty()
+        && let Some(mut mesh) = meshes.get_mut(&glyph_mesh.0)
+    {
         let normals: Vec<[f32; 3]> = pos.iter().map(|p| (Vec3::from_array(*p) + eye).normalize_or_zero().to_array()).collect();
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
