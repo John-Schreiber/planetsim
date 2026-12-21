@@ -367,8 +367,11 @@ disagree on order, this list wins.
       a patch went with it, so karst routing, `rock_solubility` and
       strike-slip offsets are untested (restore on a plain
       `local_grid::Grid`); the bench still writes empty patch fields.
-    - [ ] **5** Split the simulation's step into one function per process,
-      after the rock layer fix.
+    - [x] **5** Split the simulation's step into one function per process:
+      done, merged 2026-12-20 ([worklog](../worklogs/2026-12-20-cleanup-step.md)).
+      `step_with` 458 -> 81 lines; twelve processes in `world/step.rs`;
+      world hashes identical on seeds 1-3; step time unchanged within
+      noise (short bench only).
     - [ ] **9** Brush, crater rings and plumes use the planet's own radius;
       today `interact.rs` assumes Earth's. Changes pictures on other planet
       sizes, on purpose.
