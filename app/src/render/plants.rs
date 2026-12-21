@@ -1,16 +1,22 @@
-//! Plants in 3D near the camera, step 1 of `docs/plants-3d-plan.md`: one
-//! tuft figure from `roles.toml` (`[plants] tuft_figure`), built once at real
-//! size by `sim_detail::figure_mesh`, copied on a placeholder grid where the
-//! cell has plant cover (`life.x` > 0), in the cover colour.
+//! Plants in 3D near the camera (`docs/plants-3d-plan.md`): the `[plants]
+//! tuft_figure` of `roles.toml`, built once per variant at real size by
+//! `sim_detail::figure_mesh`, scattered on the ground where the cell has
+//! plant cover (`life.x` > 0), in the cover colour.
 //!
-//! The grid is fixed to the ground: a tangent frame at an anchor snapped to
-//! a planet-fixed lattice, rows `grid_spacing_m` apart, so the same spot
-//! always has the same tufts while the anchor holds. Each tuft sits at the
-//! CPU twin of the drawn ground height (`Globe::surface_height_m_at_f64`,
-//! as the camera uses). The copies are merged into one mesh with vertex
-//! colours, rebuilt when the eye has moved a set share of the range: one
-//! draw. Step 2's scatter replaces the grid; real GPU instancing with a
-//! per-instance record comes with the per-order meshes (step 3).
+//! Scatter (plan step 2, first version): sites on a fine lattice fixed to
+//! the ground (a tangent frame at an anchor snapped to a planet-fixed
+//! lattice), each jittered a whole cell by a hash of its lattice index, so
+//! a spot has the same plants on every visit while the anchor holds. A site
+//! is kept by three fixed ranks: under the cover times a clump field with
+//! real sizes (`clump_m`), under the distance thinning (full density to
+//! `full_m`, then falling as (full_m / d)² through nested lattice levels),
+//! and under the range fade over the last `fade_share` of `range_m`. Each
+//! plant gets a variant, scale, yaw, lean and tint from its own hash (D4).
+//! Each sits at the CPU twin of the drawn ground height
+//! (`Globe::surface_height_m_at_f64`, as the camera uses). The copies are
+//! merged into one mesh with vertex colours (one draw), rebuilt when the
+//! eye has moved half the full-density radius (or half its height).
+//! Real GPU instancing with a per-instance record comes with step 3.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,15 +28,14 @@ use bevy::prelude::*;
 
 use crate::render::globe::Globe;
 use crate::sim_bridge::cell_record::{CellField, get};
+use sim_detail::figure_mesh::FigureMesh;
 
 /// Set by the frame bench's plants-off views (`Ablate::NoPlants`).
 pub(crate) static BENCH_OFF: AtomicBool = AtomicBool::new(false);
 
-/// Anchor lattice: the grid's frame moves only when the eye crosses one of
-/// these cells (metres). Larger than the range, so it rarely moves.
+/// Anchor lattice: the scatter's frame moves only when the eye crosses one
+/// of these cells (metres). Larger than the range, so it rarely moves.
 const ANCHOR_CELL_M: f64 = 2_000.0;
-/// Rebuild once the eye has moved this share of the range from the last build.
-const REBUILD_SHARE: f64 = 0.15;
 
 /// Herb and forest tints of the ground cover, as `globe.wgsl` multiplies them
 /// onto the ground colour (checked against the shader by a test below).
@@ -38,19 +43,58 @@ const HERBS_DRY: [f32; 3] = [1.30, 1.08, 0.62];
 const HERBS_WET: [f32; 3] = [0.80, 1.18, 0.62];
 const FOREST: [f32; 3] = [0.52, 0.74, 0.55];
 
+/// Hash salts for a site's independent draws.
+const S_JX: i64 = 1;
+const S_JY: i64 = 2;
+const S_THIN: i64 = 3;
+const S_FADE: i64 = 4;
+const S_COVER: i64 = 5;
+const S_VARIANT: i64 = 6;
+const S_SCALE: i64 = 7;
+const S_YAW: i64 = 8;
+const S_LEAN: i64 = 9;
+const S_LEAN_DIR: i64 = 10;
+const S_TINT: i64 = 11;
+const S_HUE: i64 = 12;
+
 #[derive(Resource)]
 pub(crate) struct Plants {
     on: bool,
-    spacing_m: f64,
-    range_m: f64,
-    max: usize,
-    tuft: sim_detail::figure_mesh::FigureMesh,
-    /// Where the current mesh was built (eye ground point, planet radii) and its anchor.
+    cfg: Scatter,
+    /// Variant meshes with their cumulative share (0..1].
+    variants: Vec<(f64, FigureMesh)>,
+    /// Where the current mesh was built (eye ground point, planet radii), the
+    /// eye's height then (m), and the anchor.
     built_at: Option<DVec3>,
+    built_h: f64,
     anchor: DVec3,
-    /// Tufts in the current mesh, and the last build's CPU time (ms).
+    /// Plants and triangles in the current mesh, and the last build's CPU time (ms).
     pub(crate) count: usize,
+    pub(crate) tris: usize,
     pub(crate) build_ms: f32,
+    /// A rebuild in progress, spread over frames (`BUILD_SLICE_MS` each).
+    job: Option<Job>,
+}
+
+/// CPU time a rebuild may take per frame (ms); the old mesh stays until it ends.
+const BUILD_SLICE_MS: f32 = 3.0;
+/// Ground height and cell cached on this lattice (m) for the fine levels,
+/// whose plants share corners; plants read the height bilinearly.
+const CACHE_M: f64 = 1.0;
+
+/// The `[plants]` scatter knobs.
+#[derive(Clone, Copy)]
+struct Scatter {
+    spacing_m: f64,
+    full_m: f64,
+    range_m: f64,
+    fade_share: f64,
+    clump_m: f64,
+    clump_gap: f64,
+    scale_spread: f64,
+    lean_tan: f64,
+    tint_spread: f64,
+    max: usize,
 }
 
 #[derive(Component)]
@@ -60,26 +104,47 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     let roles = sim_detail::tables::RolesTable::load().expect("roles.toml");
     let cfg = &roles.plants;
     let fig = roles.figures.iter().find(|f| f.id == cfg.tuft_figure).expect("[plants] tuft_figure (checked at load)");
-    let mut inputs: BTreeMap<String, f64> = cfg.tuft_inputs.clone();
-    inputs.entry("u".into()).or_insert(0.5);
-    let tuft = sim_detail::figure_mesh::build(fig, &inputs);
-    let tuft_copy = tuft.clone();
-    eprintln!("plants: tuft {:?}, {} triangles, on = {}", fig.id, tuft.triangles(), cfg.on);
+    let total: f64 = cfg.variants.iter().map(|v| v.share).sum();
+    let mut acc = 0.0;
+    let variants: Vec<(f64, FigureMesh)> = cfg
+        .variants
+        .iter()
+        .map(|v| {
+            let mut inputs: BTreeMap<String, f64> = v.inputs.clone();
+            inputs.entry("u".into()).or_insert(0.5);
+            acc += v.share / total;
+            (acc, sim_detail::figure_mesh::build(fig, &inputs))
+        })
+        .collect();
+    let tris: Vec<usize> = variants.iter().map(|v| v.1.triangles()).collect();
+    eprintln!("plants: figure {:?}, variants {:?} triangles, on = {}", fig.id, tris, cfg.on);
+    let placeholder = roles_tuft_mesh_placeholder(&variants[0].1);
     commands.insert_resource(Plants {
         on: cfg.on,
-        spacing_m: cfg.grid_spacing_m,
-        range_m: cfg.range_m,
-        max: cfg.max_instances as usize,
-        tuft,
+        cfg: Scatter {
+            spacing_m: cfg.spacing_m,
+            full_m: cfg.full_m,
+            range_m: cfg.range_m,
+            fade_share: cfg.fade_share.clamp(0.0, 1.0),
+            clump_m: cfg.clump_m,
+            clump_gap: cfg.clump_gap.clamp(0.0, 1.0),
+            scale_spread: cfg.scale_spread,
+            lean_tan: cfg.lean_max_deg.to_radians().tan(),
+            tint_spread: cfg.tint_spread,
+            max: cfg.max_instances as usize,
+        },
+        variants,
         built_at: None,
+        built_h: 0.0,
         anchor: DVec3::ZERO,
         count: 0,
+        tris: 0,
         build_ms: 0.0,
+        job: None,
     });
     // Starts as one tuft (hidden), never empty: Bevy warns every frame about
-    // a mesh without vertices. A build that finds no tufts keeps the old one hidden.
-    let one = &roles_tuft_mesh_placeholder(&tuft_copy);
-    let mesh = meshes.add(one.clone());
+    // a mesh without vertices. A build that finds no plants keeps the old one hidden.
+    let mesh = meshes.add(placeholder);
     // Matte: no specular (owner, 2026-12-20; plan §5).
     let material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -92,7 +157,7 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     commands.spawn((PlantMesh(mesh.clone()), Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, bevy::camera::visibility::NoFrustumCulling));
 }
 
-fn roles_tuft_mesh_placeholder(t: &sim_detail::figure_mesh::FigureMesh) -> Mesh {
+fn roles_tuft_mesh_placeholder(t: &FigureMesh) -> Mesh {
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, t.positions.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, t.normals.clone())
@@ -110,7 +175,37 @@ fn hash(a: i64, b: i64) -> u32 {
     let mut h = (a as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (b as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     h ^= h >> 31;
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 29;
     (h >> 32) as u32
+}
+
+/// A site's draw `salt`, uniform in [0, 1).
+fn rnd(i: i64, j: i64, salt: i64) -> f64 {
+    hash(i ^ salt.wrapping_mul(0x5851_F42D_4C95_7F2D), j) as f64 / 4_294_967_296.0
+}
+
+/// Smooth value noise in [0, 1] on a lattice of `cell` metres.
+fn value_noise(x: f64, y: f64, cell: f64, salt: i64) -> f64 {
+    let (fx, fy) = (x / cell, y / cell);
+    let (ix, iy) = (fx.floor() as i64, fy.floor() as i64);
+    let (tx, ty) = (fx - ix as f64, fy - iy as f64);
+    let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+    let v = |a: i64, b: i64| rnd(a, b, salt);
+    let top = v(ix, iy) + (v(ix + 1, iy) - v(ix, iy)) * sx;
+    let bot = v(ix, iy + 1) + (v(ix + 1, iy + 1) - v(ix, iy + 1)) * sx;
+    top + (bot - top) * sy
+}
+
+/// Clump field: 1 in a clump, 0 in a gap; two scales, `cell` and a third of it.
+fn clump(x: f64, y: f64, cell: f64) -> f64 {
+    let n = 0.65 * value_noise(x, y, cell, 101) + 0.35 * value_noise(x, y, cell / 3.0, 102);
+    smoothstep(0.38, 0.62, n as f32) as f64
+}
+
+/// A lattice site's level: how many times both indices halve (capped), so
+/// level-l sites and up form a lattice 2^l times coarser.
+fn level(i: i64, j: i64, lmax: u32) -> u32 {
+    i.trailing_zeros().min(j.trailing_zeros()).min(lmax)
 }
 
 pub(crate) fn update_plants(
@@ -124,24 +219,53 @@ pub(crate) fn update_plants(
 ) {
     let Ok((pm, mut vis, mut tf)) = q.single_mut() else { return };
     let r_m = globe.radius_m as f64;
-    let range_r = plants.range_m / r_m;
+    let range_r = plants.cfg.range_m / r_m;
     let shown = plants.on && !BENCH_OFF.load(Ordering::Relaxed) && map.t <= 0.0 && orbit.altitude < 3.0 * range_r && !globe.shown_cells.is_empty();
     if !shown {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
             plants.built_at = None;
             plants.count = 0;
+            plants.job = None;
         }
         return;
     }
     let up = floating_origin.cam_pos.normalize_or(DVec3::Y);
-    let need = plants.built_at.is_none_or(|b| (b - up).length() > REBUILD_SHARE * range_r);
-    if need {
+    let finest_vs = finest_spacing(&globe);
+    let ground_r = 1.0 + globe.shown_exaggeration as f64 / r_m * globe.surface_height_m_at_f64(up, finest_vs) as f64;
+    let eye_h = ((floating_origin.cam_pos.length() - ground_r) * r_m).max(0.0);
+    let near = plants.cfg.full_m.max(eye_h);
+    let need = plants.built_at.is_none_or(|b| (b - up).length() * r_m > 0.5 * near || (eye_h - plants.built_h).abs() > 0.25 * near);
+    if need && plants.job.is_none() {
+        plants.job = Some(Job::new(&plants.cfg, &globe, up, eye_h));
+    }
+    if let Some(mut job) = plants.job.take() {
         let t0 = std::time::Instant::now();
-        build(&mut plants, &globe, up, &mut meshes, &pm.0);
-        plants.build_ms = t0.elapsed().as_secs_f32() * 1e3;
-        plants.built_at = Some(up);
-        eprintln!("plants: {} tufts, built in {:.2} ms", plants.count, plants.build_ms);
+        let done = job.run(&plants.cfg, &plants.variants, &globe, t0);
+        job.ms += t0.elapsed().as_secs_f32() * 1e3;
+        job.frames += 1;
+        if done {
+            plants.anchor = job.anchor;
+            plants.count = job.count;
+            plants.tris = job.idx.len() / 3;
+            plants.build_ms = job.ms;
+            plants.built_at = Some(job.eye_up);
+            plants.built_h = job.eye_h;
+            eprintln!(
+                "plants: {} plants, {} triangles, eye {:.1} m up, built in {:.2} ms over {} frames",
+                job.count, plants.tris, job.eye_h, job.ms, job.frames
+            );
+            if job.count > 0
+                && let Some(mut mesh) = meshes.get_mut(&pm.0)
+            {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, std::mem::take(&mut job.pos));
+                mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, std::mem::take(&mut job.nor));
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, std::mem::take(&mut job.col));
+                mesh.insert_indices(Indices::U32(std::mem::take(&mut job.idx)));
+            }
+        } else {
+            plants.job = Some(job);
+        }
     }
     tf.translation = (plants.anchor - floating_origin.origin).as_vec3();
     let want = if plants.count > 0 { Visibility::Inherited } else { Visibility::Hidden };
@@ -150,90 +274,196 @@ pub(crate) fn update_plants(
     }
 }
 
-fn build(plants: &mut Plants, globe: &Globe, eye_up: DVec3, meshes: &mut Assets<Mesh>, handle: &Handle<Mesh>) {
-    let r_m = globe.radius_m as f64;
-    // The anchor: the eye's direction snapped to a planet-fixed lattice.
-    let cell = ANCHOR_CELL_M / r_m;
-    let snapped = (eye_up / cell).round() * cell;
-    let anchor_up = snapped.normalize_or(eye_up);
-    let (east, north) = tangent_frame(anchor_up);
-    let s = plants.spacing_m / r_m;
-    // The eye's position in grid steps.
-    let rel = eye_up - anchor_up;
-    let (ci, cj) = ((rel.dot(east) / s).round() as i64, (rel.dot(north) / s).round() as i64);
-    let n = (plants.range_m / plants.spacing_m).ceil() as i64;
+fn finest_spacing(globe: &Globe) -> f32 {
     let finest = crate::render::tiles::max_level_for_radius(globe.radius_m);
-    let finest_vs = std::f32::consts::FRAC_PI_2 / ((1u64 << finest) as f32 * crate::render::tiles::TILE_QUADS as f32);
-    let exag = globe.shown_exaggeration as f64 / r_m;
-    let topo = &globe.gpu_topology;
-    let nb = globe.blend.n_cells as usize;
-    let cw = crate::sim_bridge::cell_record::CELL_WORDS;
-    // The keyframe slot weighted most this frame.
-    let slot = (0..4).max_by(|&a, &b| globe.blend.weights[a].total_cmp(&globe.blend.weights[b])).unwrap_or(0);
-    let slot_base = globe.blend.slots[slot] as usize * nb;
-    let anchor = anchor_up * (1.0 + exag * globe.surface_height_m_at_f64(anchor_up, finest_vs) as f64);
-    let tuft = &plants.tuft;
-    let (mut pos, mut nor, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut count = 0usize;
-    'grid: for di in -n..=n {
-        for dj in -n..=n {
-            if (di * di + dj * dj) as f64 > (n * n) as f64 {
-                continue;
-            }
-            if count >= plants.max {
-                break 'grid;
-            }
-            let (i, j) = (ci + di, cj + dj);
-            let h = hash(i, j);
-            // Jitter within the grid cell, so rows do not show.
-            let jx = ((h & 0xffff) as f64 / 65535.0 - 0.5) * 0.8;
-            let jy = ((h >> 16) as f64 / 65535.0 - 0.5) * 0.8;
-            let up = (anchor_up + east * ((i as f64 + jx) * s) + north * ((j as f64 + jy) * s)).normalize();
-            let c = topo.nearest_fast(crate::util::math::to_sim(up.as_vec3())) as usize;
-            let base = (slot_base + c) * cw;
-            let Some(words) = globe.shown_cells.get(base..base + cw) else { continue };
-            let cover = get(words, CellField::life, 0) as f32;
-            // Tufts thin with cover: a tuft where its rank is under the cover.
-            if cover <= 0.0 || (h % 1024) as f32 / 1024.0 >= cover {
-                continue;
-            }
-            let forest = get(words, CellField::life, 1).clamp(0.0, 1.0) as f32;
-            let wet = smoothstep(0.15, 0.65, get(words, CellField::ground_c, 2) as f32);
-            let ground = globe.terrain_colors.get(c).copied().unwrap_or([0.3, 0.3, 0.2]);
-            let tint: [f32; 3] = std::array::from_fn(|k| {
-                let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
-                let plant = herbs + (FOREST[k] - herbs) * forest;
-                ground[k] * plant
-            });
-            let colour = [tint[0], tint[1], tint[2], 1.0];
-            let ground_r = 1.0 + exag * globe.surface_height_m_at_f64(up, finest_vs) as f64;
-            let p = up * ground_r - anchor;
-            let (e, nn) = tangent_frame(up);
-            let yaw = (h >> 10) as f64 / (1u64 << 22) as f64 * std::f64::consts::TAU;
-            let (sy, cy) = yaw.sin_cos();
-            let (ex, nz) = (e * cy + nn * sy, nn * cy - e * sy);
-            let v0 = pos.len() as u32;
-            for (q, m) in tuft.positions.iter().zip(&tuft.normals) {
-                // Metres to radii; the base 2 cm into the ground (plan §4).
-                let local = ex * q[0] as f64 + up * (q[1] as f64 - 0.02) + nz * q[2] as f64;
-                pos.push((p + local / r_m).as_vec3().to_array());
-                nor.push((ex * m[0] as f64 + up * m[1] as f64 + nz * m[2] as f64).as_vec3().to_array());
-                col.push(colour);
-            }
-            idx.extend(tuft.indices.iter().map(|k| k + v0));
-            count += 1;
+    std::f32::consts::FRAC_PI_2 / ((1u64 << finest) as f32 * crate::render::tiles::TILE_QUADS as f32)
+}
+
+/// A rebuild: the scatter walked level by level, row by row, resumable.
+struct Job {
+    eye_up: DVec3,
+    eye_h: f64,
+    anchor_up: DVec3,
+    east: DVec3,
+    north: DVec3,
+    /// The eye in metres in the anchor's frame.
+    ex: f64,
+    ey: f64,
+    anchor: DVec3,
+    lmax: u32,
+    /// Cursor: level, and the next row in it (None: the level not started).
+    l: u32,
+    row: Option<i64>,
+    cache: std::collections::HashMap<(i64, i64), (f64, usize)>,
+    pos: Vec<[f32; 3]>,
+    nor: Vec<[f32; 3]>,
+    col: Vec<[f32; 4]>,
+    idx: Vec<u32>,
+    count: usize,
+    ms: f32,
+    frames: u32,
+}
+
+impl Job {
+    fn new(c: &Scatter, globe: &Globe, eye_up: DVec3, eye_h: f64) -> Self {
+        let r_m = globe.radius_m as f64;
+        // The anchor: the eye's direction snapped to a planet-fixed lattice.
+        let cell = ANCHOR_CELL_M / r_m;
+        let anchor_up = ((eye_up / cell).round() * cell).normalize_or(eye_up);
+        let (east, north) = tangent_frame(anchor_up);
+        let rel = eye_up - anchor_up;
+        let exag = globe.shown_exaggeration as f64 / r_m;
+        let anchor = anchor_up * (1.0 + exag * globe.surface_height_m_at_f64(anchor_up, finest_spacing(globe)) as f64);
+        Job {
+            eye_up,
+            eye_h,
+            anchor_up,
+            east,
+            north,
+            ex: rel.dot(east) * r_m,
+            ey: rel.dot(north) * r_m,
+            anchor,
+            lmax: (c.range_m / c.full_m).log2().ceil().max(0.0) as u32,
+            l: 0,
+            row: None,
+            cache: Default::default(),
+            pos: Vec::new(),
+            nor: Vec::new(),
+            col: Vec::new(),
+            idx: Vec::new(),
+            count: 0,
+            ms: 0.0,
+            frames: 0,
         }
     }
-    plants.anchor = anchor;
-    plants.count = count;
-    if count == 0 {
-        return;
+
+    /// The ground at a point of the anchor frame (metres): its direction,
+    /// its radius (radii, exaggerated as drawn) and its cell.
+    fn ground(&self, globe: &Globe, x: f64, y: f64) -> (DVec3, f64, usize) {
+        let r_m = globe.radius_m as f64;
+        let up = (self.anchor_up + self.east * (x / r_m) + self.north * (y / r_m)).normalize();
+        let h = globe.surface_height_m_at_f64(up, finest_spacing(globe)) as f64;
+        let cell = globe.gpu_topology.nearest_fast(crate::util::math::to_sim(up.as_vec3())) as usize;
+        (up, 1.0 + globe.shown_exaggeration as f64 / r_m * h, cell)
     }
-    if let Some(mut mesh) = meshes.get_mut(handle) {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nor);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
-        mesh.insert_indices(Indices::U32(idx));
+
+    /// Height and cell through the corner cache: bilinear height, the nearest corner's cell.
+    fn ground_cached(&mut self, globe: &Globe, x: f64, y: f64) -> (DVec3, f64, usize) {
+        let r_m = globe.radius_m as f64;
+        let up = (self.anchor_up + self.east * (x / r_m) + self.north * (y / r_m)).normalize();
+        let (fx, fy) = (x / CACHE_M, y / CACHE_M);
+        let (kx, ky) = (fx.floor() as i64, fy.floor() as i64);
+        let (tx, ty) = (fx - kx as f64, fy - ky as f64);
+        let mut corner = |a: i64, b: i64| {
+            if let Some(v) = self.cache.get(&(a, b)) {
+                return *v;
+            }
+            let (_, r, cell) = self.ground(globe, a as f64 * CACHE_M, b as f64 * CACHE_M);
+            self.cache.insert((a, b), (r, cell));
+            (r, cell)
+        };
+        let (c00, c10, c01, c11) = (corner(kx, ky), corner(kx + 1, ky), corner(kx, ky + 1), corner(kx + 1, ky + 1));
+        let r = (c00.0 * (1.0 - tx) + c10.0 * tx) * (1.0 - ty) + (c01.0 * (1.0 - tx) + c11.0 * tx) * ty;
+        let cell = [[c00.1, c10.1], [c01.1, c11.1]][(ty >= 0.5) as usize][(tx >= 0.5) as usize];
+        (up, r, cell)
+    }
+
+    /// Walks rows until the slice is spent; true when the scatter is done.
+    fn run(&mut self, c: &Scatter, variants: &[(f64, FigureMesh)], globe: &Globe, t0: std::time::Instant) -> bool {
+        let r_m = globe.radius_m as f64;
+        let nb = globe.blend.n_cells as usize;
+        let cw = crate::sim_bridge::cell_record::CELL_WORDS;
+        // The keyframe slot weighted most this frame.
+        let slot = (0..4).max_by(|&a, &b| globe.blend.weights[a].total_cmp(&globe.blend.weights[b])).unwrap_or(0);
+        let slot_base = globe.blend.slots[slot] as usize * nb;
+        let h2 = self.eye_h * self.eye_h;
+        let s = c.spacing_m;
+        while self.l <= self.lmax {
+            let l = self.l;
+            let step = 1i64 << l;
+            // Level-l sites reach full_m · 2^(l + rank) < full_m · 2^(l+1); the top level reaches the range.
+            let reach = if l == self.lmax { c.range_m } else { (c.full_m * (2u64 << l) as f64).min(c.range_m) };
+            let rh = (reach * reach - h2).max(0.0).sqrt();
+            let st = s * step as f64;
+            let (a0, a1) = (((self.ex - rh) / st).floor() as i64 - 1, ((self.ex + rh) / st).ceil() as i64 + 1);
+            let (b0, b1) = (((self.ey - rh) / st).floor() as i64 - 1, ((self.ey + rh) / st).ceil() as i64 + 1);
+            let mut a = self.row.unwrap_or(a0);
+            while rh > 0.0 && a <= a1 {
+                if t0.elapsed().as_secs_f32() * 1e3 > BUILD_SLICE_MS {
+                    self.row = Some(a);
+                    return false;
+                }
+                for b in b0..=b1 {
+                    let (i, j) = (a * step, b * step);
+                    if level(i, j, self.lmax) != l {
+                        continue;
+                    }
+                    let (x, y) = ((i as f64 + rnd(i, j, S_JX)) * s, (j as f64 + rnd(i, j, S_JY)) * s);
+                    let d = ((x - self.ex).powi(2) + (y - self.ey).powi(2) + h2).sqrt();
+                    if l < self.lmax && d >= c.full_m * (l as f64 + rnd(i, j, S_THIN)).exp2() {
+                        continue;
+                    }
+                    if d >= c.range_m * (1.0 - c.fade_share * rnd(i, j, S_FADE)) {
+                        continue;
+                    }
+                    // Clumps before the ground lookup: a site outside them at full cover is out anyway.
+                    let keep = c.clump_gap + (1.0 - c.clump_gap) * clump(x, y, c.clump_m);
+                    let rc = rnd(i, j, S_COVER);
+                    if rc >= keep {
+                        continue;
+                    }
+                    if self.count >= c.max {
+                        self.l = self.lmax + 1;
+                        return true;
+                    }
+                    let (up, ground_r, cell_i) = if st < 0.5 * CACHE_M { self.ground_cached(globe, x, y) } else { self.ground(globe, x, y) };
+                    let base = (slot_base + cell_i) * cw;
+                    let Some(words) = globe.shown_cells.get(base..base + cw) else { continue };
+                    let cover = get(words, CellField::life, 0);
+                    if cover <= 0.0 || rc >= cover * keep {
+                        continue;
+                    }
+                    let forest = get(words, CellField::life, 1).clamp(0.0, 1.0) as f32;
+                    let wet = smoothstep(0.15, 0.65, get(words, CellField::ground_c, 2) as f32);
+                    let ground = globe.terrain_colors.get(cell_i).copied().unwrap_or([0.3, 0.3, 0.2]);
+                    let bright = 1.0 + c.tint_spread * (2.0 * rnd(i, j, S_TINT) - 1.0);
+                    let hue = c.tint_spread * (2.0 * rnd(i, j, S_HUE) - 1.0);
+                    let tint: [f32; 3] = std::array::from_fn(|k| {
+                        let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
+                        let plant = herbs + (FOREST[k] - herbs) * forest;
+                        // Brightness ±, and a yellow / blue-green shift (red against blue).
+                        let shift = [1.0 + hue, 1.0, 1.0 - hue][k];
+                        ground[k] * plant * (bright * shift) as f32
+                    });
+                    let colour = [tint[0], tint[1], tint[2], 1.0];
+                    let rv = rnd(i, j, S_VARIANT);
+                    let fig = &variants.iter().find(|v| rv < v.0).unwrap_or(variants.last().expect("a variant")).1;
+                    let sc = 1.0 + c.scale_spread * (2.0 * rnd(i, j, S_SCALE) - 1.0);
+                    let p = up * ground_r - self.anchor;
+                    let (e, nn) = tangent_frame(up);
+                    let (sy, cy) = (rnd(i, j, S_YAW) * std::f64::consts::TAU).sin_cos();
+                    let (ax, az) = (e * cy + nn * sy, nn * cy - e * sy);
+                    // Lean: a shear toward a fixed direction, up to lean_max_deg.
+                    let (sl, cl) = (rnd(i, j, S_LEAN_DIR) * std::f64::consts::TAU).sin_cos();
+                    let lean = (e * cl + nn * sl) * (c.lean_tan * rnd(i, j, S_LEAN));
+                    let v0 = self.pos.len() as u32;
+                    for (q, m) in fig.positions.iter().zip(&fig.normals) {
+                        let (qx, qy, qz) = (q[0] as f64 * sc, q[1] as f64 * sc, q[2] as f64 * sc);
+                        // Metres to radii; the base 2 cm into the ground (plan §4).
+                        let local = ax * qx + up * (qy - 0.02) + az * qz + lean * qy;
+                        self.pos.push((p + local / r_m).as_vec3().to_array());
+                        self.nor.push((ax * m[0] as f64 + up * m[1] as f64 + az * m[2] as f64).as_vec3().to_array());
+                        self.col.push(colour);
+                    }
+                    self.idx.extend(fig.indices.iter().map(|k| k + v0));
+                    self.count += 1;
+                }
+                a += 1;
+            }
+            self.l += 1;
+            self.row = None;
+        }
+        true
     }
 }
 

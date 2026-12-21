@@ -207,10 +207,30 @@ ground = { albedo = 0.0, roughness = 0.1, erosion_protection = 0.6, binds_sedime
 [plants]
 on = true
 tuft_figure = "herb"
-tuft_inputs = { height_m = 0.3, openness = 0.5, blade = 0.7, twist = 0.2 }   # TUNE
-grid_spacing_m = 1.0       # TUNE
-range_m = 40.0             # TUNE
-max_instances = 8000
+# Variants of the figure drawn mixed (plan D4), each with its share of the
+# plants: a grass tuft, a taller thin tuft, a flat broad-leaved rosette. TUNE.
+variants = [
+    { share = 0.5, inputs = { height_m = 0.3, openness = 0.8, blade = 0.6, twist = 0.25 } },
+    { share = 0.3, inputs = { height_m = 0.5, openness = 0.6, blade = 0.85, twist = 0.35 } },
+    { share = 0.2, inputs = { height_m = 0.12, openness = 1.0, blade = 0.1, twist = 0.0 } },
+]
+# Scatter (plan step 2): sites on a ground-fixed lattice this fine, jittered
+# a whole cell (25 sites per m² at 0.2 m), full density out to `full_m`
+# from the eye, beyond it thinning as (full_m / d)² by each site's fixed
+# rank, so about as many plants per pixel near and far.
+spacing_m = 0.2            # TUNE
+full_m = 8.0               # TUNE
+range_m = 150.0            # plan D3: tufts and cushions to 150 m
+fade_share = 0.2           # thinning to none over the last 20 % of the range (plan §1)
+# Clumps: a two-scale value field with cells this size (metres); in its
+# gaps only `clump_gap` of the plants stand.
+clump_m = 3.0              # TUNE
+clump_gap = 0.15           # TUNE
+# Per-plant variety (plan D4): scale ±, lean up to, tint ± (share of colour).
+scale_spread = 0.2
+lean_max_deg = 8.0
+tint_spread = 0.06
+max_instances = 40000
 
 # ANCHOR: draw
 [draw]

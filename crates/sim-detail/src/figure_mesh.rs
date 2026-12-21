@@ -150,17 +150,19 @@ mod tests {
     fn tuft_is_real_size_finite_and_under_its_cap() {
         let roles = RolesTable::load().unwrap();
         let fig = roles.figures.iter().find(|f| f.id == roles.plants.tuft_figure).unwrap();
-        let inputs = &roles.plants.tuft_inputs;
-        let a = build(fig, inputs);
-        let b = build(fig, inputs);
-        assert!(a.triangles() > 0);
-        assert_eq!(a.positions, b.positions, "deterministic");
-        // The plan's tuft cap (lod_tris LOD0 for a tuft, docs/plants-3d-plan.md §3).
-        assert!(a.triangles() <= 120, "{} triangles", a.triangles());
-        assert!(a.positions.iter().chain(&a.normals).flatten().all(|v| v.is_finite()));
-        let top = a.positions.iter().map(|p| p[1]).fold(0.0f32, f32::max) as f64;
-        let h = inputs["height_m"];
-        assert!(top > 0.3 * h && top <= h, "tuft {top} m against height {h} m");
+        for v in &roles.plants.variants {
+            let inputs = &v.inputs;
+            let a = build(fig, inputs);
+            let b = build(fig, inputs);
+            assert!(a.triangles() > 0);
+            assert_eq!(a.positions, b.positions, "deterministic");
+            // The plan's tuft cap (lod_tris LOD0 for a tuft, docs/plants-3d-plan.md §3).
+            assert!(a.triangles() <= 120, "{} triangles", a.triangles());
+            assert!(a.positions.iter().chain(&a.normals).flatten().all(|v| v.is_finite()));
+            let top = a.positions.iter().map(|p| p[1]).fold(0.0f32, f32::max) as f64;
+            let h = inputs["height_m"];
+            assert!(top > 0.2 * h && top <= h, "tuft {top} m against height {h} m");
+        }
     }
 
     #[test]
