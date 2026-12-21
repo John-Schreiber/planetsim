@@ -269,7 +269,8 @@ Every number below is a knob in `roles.toml` or `bands.toml`, not code.
 - **D5. Shadows.** *Default:* none cast in the first version; ground
   darkening and baked occlusion instead. Revisit after step 5's cost.
 - **D6. Wind.** *Default:* on, sway ≤ 3 % of height at 10 m/s wind,
-  per-plant phase.
+  per-plant phase. (2026-12-21: 3 % was too little to see; now a saturating
+  bend, `sway_max` in `roles.toml` `[plants]`.)
 - **D7. Where code lives.** *Default:* generator in `sim-lore`, placement
   (`scatter`) in `sim-detail`, drawing in `app/src/render/plants.rs`.
 - **D8. Frame to form map.** *Default:* the table in §2, as `roles.toml`

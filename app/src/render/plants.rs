@@ -139,6 +139,8 @@ pub(crate) struct Plants {
     wind: Wind,
 }
 
+/// Tufts of each variant, their blades drawn differently, so neighbours are not copies.
+const VARIANT_SEEDS: u32 = 6;
 /// CPU time a rebuild may take per frame (ms); the old mesh stays until it ends.
 const BUILD_SLICE_MS: f32 = 3.0;
 /// Ground height and cell cached on this lattice (m) for the fine levels,
@@ -193,11 +195,12 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     let variants: Vec<(f64, FigureMesh)> = cfg
         .variants
         .iter()
-        .map(|v| {
+        .flat_map(|v| (0..VARIANT_SEEDS).map(move |seed| (v, seed)))
+        .map(|(v, seed)| {
             let mut inputs: BTreeMap<String, f64> = v.inputs.clone();
             inputs.entry("u".into()).or_insert(0.5);
-            acc += v.share / total;
-            (acc, sim_detail::figure_mesh::build(fig, &inputs))
+            acc += v.share / total / VARIANT_SEEDS as f64;
+            (acc, sim_detail::figure_mesh::build(fig, &inputs, seed))
         })
         .collect();
     let tris: Vec<usize> = variants.iter().map(|v| v.1.triangles()).collect();
