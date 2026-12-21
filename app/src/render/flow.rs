@@ -372,7 +372,10 @@ pub(crate) fn update_flow(
     if *vis != shown {
         *vis = shown;
     }
-    if let Some(mut mesh) = meshes.get_mut(&streak_mesh.0) {
+    // Hidden when empty; an empty mesh makes Bevy warn every frame.
+    if !idx.is_empty()
+        && let Some(mut mesh) = meshes.get_mut(&streak_mesh.0)
+    {
         let normals: Vec<[f32; 3]> = pos.iter().map(|p| (Vec3::from_array(*p) + origin).normalize_or_zero().to_array()).collect();
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
