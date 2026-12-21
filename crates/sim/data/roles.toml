@@ -488,7 +488,8 @@ name = "rosette"
 block = "blade"
 at = "base"
 # Bunchgrass tufts hold some 20–60 blades, 3–10 mm wide (2026-12-20, plants-ground: was 5–14 blades, 6–40 mm). TUNE.
-count = { from = "openness", ramp = [[0.0, 8.0], [1.0, 26.0]] }
+# At most 22: five triangles a blade keeps a tuft under the plan's LOD0 cap of 120 (plants-3d-plan §3).
+count = { from = "openness", ramp = [[0.0, 8.0], [1.0, 22.0]] }
 arrange = "radial"
 tilt_deg = { from = "blade", ramp = [[0.0, 70.0], [1.0, 15.0]] }
 length_m = { from = "height_m", scale = 0.9, jitter = 0.3 }
