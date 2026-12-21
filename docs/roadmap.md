@@ -340,16 +340,15 @@ disagree on order, this list wins.
     upload empty meshes. Baked ground textures (litter included) turned
     on by default 2026-12-21 (owner). Open, in order: **motion** (owner,
     2026-12-21: on the to-do; plan step 7, wind sway with per-plant
-    phase, no shared pulse; first try on branch `plants-life-sway-wip`
-    1c774e1, not merged: with it the plants don't draw at all, probably
-    because the material changes every frame; fix noted in
-    [the worklog](../worklogs/2026-12-21-plants-life.md); 3 % of height
-    sways a 0.3 m tuft about 4 mm, likely too little);
+    phase, no shared pulse) **merged 2026-12-21 with arching blades**
+    ([worklog](../worklogs/2026-12-21-plants-sway.md); knobs `sway_max`,
+    `sway_half_m_s`; blades lit mostly as the ground, which removed black
+    backs; not yet watched live for judder or pulses; moves while paused);
     **colour and tone variation merged 2026-12-21**, first pass, subtle
     (knobs in `roles.toml` `[plants]`) (owner,
     2026-12-21): within a tuft and between plants, darker bases, paler
     or dry tips, some yellowed or dead blades, patches greener or drier
-    with the ground's moisture; curved, drooping blades; haze and sky light on
+    with the ground's moisture; haze and sky light on
     plants; humus and moss colour; 4K cost; low plants invisible at 100 m
     (taller forms and lineage heights, plan step 3, carry that range).
     Originally:
