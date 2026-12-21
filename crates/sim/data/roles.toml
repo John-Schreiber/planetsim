@@ -487,11 +487,12 @@ cover_half_kg_m2 = 0.3     # TUNE
 name = "rosette"
 block = "blade"
 at = "base"
-count = { from = "openness", ramp = [[0.0, 5.0], [1.0, 14.0]] }
+# Bunchgrass tufts hold some 20–60 blades, 3–10 mm wide (2026-12-20, plants-ground: was 5–14 blades, 6–40 mm). TUNE.
+count = { from = "openness", ramp = [[0.0, 8.0], [1.0, 26.0]] }
 arrange = "radial"
 tilt_deg = { from = "blade", ramp = [[0.0, 70.0], [1.0, 15.0]] }
 length_m = { from = "height_m", scale = 0.9, jitter = 0.3 }
-width_m = { from = "blade", ramp = [[0.0, 0.04], [1.0, 0.006]] }
+width_m = { from = "blade", ramp = [[0.0, 0.05], [1.0, 0.009]] }
 curl = { from = "twist" }
 twist = { from = "twist", scale = 0.5 }
 colour = "primary"
