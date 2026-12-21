@@ -372,9 +372,12 @@ disagree on order, this list wins.
       `step_with` 458 -> 81 lines; twelve processes in `world/step.rs`;
       world hashes identical on seeds 1-3; step time unchanged within
       noise (short bench only).
-    - [ ] **9** Brush, crater rings and plumes use the planet's own radius;
-      today `interact.rs` assumes Earth's. Changes pictures on other planet
-      sizes, on purpose.
+    - [ ] **9** The viewer takes the planet's radius from the sim (widened
+      2026-12-20): not only `interact.rs` (brush, crater rings, plumes) but
+      `Globe::radius_m` itself is created at Earth's 6.371e6 m
+      (`render/globe.rs`) and never set from `params.radius_m`, so camera,
+      tiles and picking assume Earth on any planet size. Changes pictures on
+      other planet sizes, on purpose; none on Earth's.
 
     **Started 2026-12-20** (owner: cleanup now, the bands wait), with 1.
     Order (owner, 2026-12-20): **4 first**, before the patchy rock edges
