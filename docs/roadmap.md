@@ -332,7 +332,16 @@ disagree on order, this list wins.
     more saturated than the ground (no haze), each tuft a thin sprig; no
     cushion or stalk (the mesh builder makes blades only); the scatter
     reshuffles when its anchor jumps every 2 km; Bevy warns "mesh contains
-    no vertices", source unconfirmed. Originally:
+    no vertices", source unconfirmed. **Ground and fix passes merged
+    2026-12-21** ([worklog](../worklogs/2026-12-20-plants-ground.md)): 8-22
+    blades a tuft (cap 120 triangles kept), `plant_mesh_mute` 0.5 in
+    relief.toml, scatter jittered over whole cells (no rows; owner: "rows
+    in the layout"), placement fixed to the planet, fauna and flow no longer
+    upload empty meshes. The baked ground textures (litter included) are
+    off by default (`graphics.toml` `ground_textures = false`, "until the
+    owner has seen them"): owner decision pending. Open: curved, drooping
+    blades; haze and sky light on plants; humus and moss colour; 4K cost.
+    Originally:
     a small first version:
     three body forms, tuft, branching stalk and cushion, shaped by each
     lineage's frame and marks, with mats drawn as ground cover
