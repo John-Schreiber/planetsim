@@ -6,7 +6,7 @@
 # DRAFT (2026-12-11, branch data-schemas): not read yet. Replaces the Rust
 # enum `landforms::KarstStyle` and the style choice in
 # `landforms::karst_cell`, and the per-style relief factor in
-# `patch::karst`. How much karst forms (soluble share × climate × depth)
+# `landforms::karst`. How much karst forms (soluble share × climate × depth)
 # stays Rust; which style it takes is data.
 #
 # The first row (in file order, then mods in load order) whose `when`

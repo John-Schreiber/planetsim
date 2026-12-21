@@ -3,7 +3,7 @@
 //! was drawn with, and rock surfaces stay matte with valid permeability.
 
 use sim::dmath::DetMath;
-use sim::patch::MaterialId;
+use sim_detail::tables::MaterialId;
 
 /// The hand-picked sRGB colours the rocks had before they were derived from
 /// composition (docs/deprecated/rock-to-ground.md §1: calibration targets).
@@ -24,7 +24,7 @@ const TARGETS: [(&str, [f64; 3]); 12] = [
 
 /// CIE L*a*b* (D65) of an sRGB colour.
 fn lab(c: [f64; 3]) -> [f64; 3] {
-    let l = sim::patch::geology::to_linear(c);
+    let l = sim_detail::geology::to_linear(c);
     let x = (0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.95047;
     let y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
     let z = (0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.08883;

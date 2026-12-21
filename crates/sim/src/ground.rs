@@ -4,12 +4,13 @@
 //! the plates and climate don't read it.
 //!
 //! The [`Composition`] constructors here ([`Composition::of_rock`],
-//! [`Composition::of_regolith`], [`Composition::mix`]) are shared with the
-//! focus patch, so globe and patch name and colour the ground alike.
+//! [`Composition::of_regolith`], [`Composition::mix`]) name and colour the
+//! ground; [`setting_at`] names each cell's geological setting.
 
 use crate::dmath::DetMath;
 use crate::noise::smoothstep;
-use crate::patch::{Composition, Grain, MaterialId, Setting, core_materials};
+use sim_detail::geology::{Composition, Grain, Setting, core_materials};
+use sim_detail::tables::MaterialId;
 use crate::tectonics::Boundary;
 use crate::world::World;
 
@@ -131,7 +132,7 @@ pub(crate) fn bedrock(world: &World, c: usize, setting: Setting) -> (Composition
 /// by this (`World::update_fertility`), so young volcanic soils are rich
 /// and old sandstone and laterite country is poor.
 pub fn parent_nutrients(world: &World, c: usize) -> f64 {
-    let (rock, _, _) = bedrock(world, c, crate::patch::landscape::setting_at(world, c));
+    let (rock, _, _) = bedrock(world, c, setting_at(world, c));
     nutrients_of(&rock)
 }
 
@@ -170,7 +171,7 @@ fn cell_ground_in(
     rock_override: Option<Composition>,
     pair: Option<[Composition; 2]>,
 ) -> (CellGround, Option<[[f64; 3]; 2]>) {
-    let setting = crate::patch::landscape::setting_at(world, c);
+    let setting = setting_at(world, c);
     let (mut rock, rock_grain, kappa) = bedrock(world, c, setting);
     if let Some(r) = rock_override {
         rock = r;
@@ -389,7 +390,7 @@ pub fn ground_cells_drawn(
                 return Default::default();
             }
             let rock = if world.plates.particles.is_empty() {
-                bedrock(world, c, crate::patch::landscape::setting_at(world, c)).0
+                bedrock(world, c, setting_at(world, c)).0
             } else {
                 let shares = world.exposed_rock_shares(c, blend.softness);
                 Composition::mix(
@@ -555,7 +556,7 @@ fn rock_name(r: MaterialId) -> &'static str {
 /// patch, which names its ground the same way).
 pub fn describe(world: &World, c: usize) -> String {
     let g = cell_ground(world, c);
-    let setting = crate::patch::landscape::setting_at(world, c);
+    let setting = setting_at(world, c);
     let parts = bedrock_parts(world, c, setting);
     let rock = parts.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).map_or("rock", |(r, _)| rock_name(r));
     let m = &g.comp;
@@ -595,6 +596,25 @@ pub fn describe(world: &World, c: usize) -> String {
         "pale soil"
     };
     format!("{soil} over {rock}")
+}
+
+/// The kind of ground at global cell `c`: volcanic on ocean crust or near a
+/// mantle plume, a mountain belt at a converging boundary or on thick
+/// crust, otherwise a stable platform.
+pub fn setting_at(world: &crate::world::World, c: usize) -> sim_detail::geology::Setting {
+    use sim_detail::geology::Setting;
+    use crate::tectonics::Boundary;
+    let t = &world.crust;
+    let p = world.space.sample_pos(c);
+    let near_plume = world.plates.plumes.iter().any(|pl| crate::geom::dot(pl.pos, p) > (600e3 / world.params.radius_m).cos_d());
+    if !t.continental[c] || near_plume {
+        return Setting::Volcanic;
+    }
+    let converging = |i: usize| matches!(t.boundary[i], Boundary::Collision | Boundary::Subduction | Boundary::IslandArc);
+    if converging(c) || world.space.adjacent(c).any(converging) || t.tectonic_m[c] > 45_000.0 {
+        return Setting::Orogen;
+    }
+    Setting::Platform
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 # Tectonic landforms: status (2026-12-03)
 
+> **2026-12-20:** the focus patch, the `landforms` example and the patch tests named below were removed (cleanup 2). The fault and karst rules live on in `crates/sim/src/landforms/`.
+
 > **Now (2026-12-05):** Partly done: B and C are in master. Part A (proxy), A4, C1 feedback and D are open. Strike-slip is on hold. See the [roadmap](roadmap.md) for order and open decisions.
 
 Branch `landforms` (from master 16c6cb0), worktree
@@ -48,7 +50,7 @@ never stored, so snapshots, plates and climate don't change.
   It returns the karst fraction, style (doline or tower), underground
   share of runoff and denudation rate.
 
-**Faults (`crates/sim/src/patch/faults.rs`), B1 and B2.**
+**Faults (`crates/sim/src/landforms/faults.rs`), B1 and B2.**
 
 - Ownership: each fault is owned by (world seed, plate, rest-frame cell).
   Faults are drawn on a lattice in the cell's rest-frame tangent plane and
@@ -85,7 +87,7 @@ never stored, so snapshots, plates and climate don't change.
   WideRift → `BasinRange`, FoldThrust → `FoldThrust`, Transform →
   `Transform`. Stable ground keeps what `setting_at` gives.
 
-**Karst in the patch (`crates/sim/src/patch/karst.rs`), C2.**
+**Karst in the patch (`crates/sim/src/landforms/karst.rs`), C2.**
 
 - Dissolution:
   - Diffuse lowering is κ·runoff·solubility, with κ = 2.5e-5 m per m of

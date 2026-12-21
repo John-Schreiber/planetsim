@@ -262,13 +262,7 @@ everything a window rolls up to its title (click the title to unroll it).
 
 Zoom in toward the ground and the terrain gains detail as you descend.
 Below about 380 km up, rings of finer ground follow the camera, adding
-relief the simulation's cells are too coarse to carry. Below about 95 km,
-hold still for a moment and a *focus patch* starts: a 51 km square of
-ground at the screen centre, simulated at 200 m. Rivers carve it, carry
-sediment and drop it, rock weathers into soil, sand drifts, and plants
-follow water and soil. The tool panel shows its progress ("local landscape
-(mountain belt) 0.5 Myr"). It is drawn as part of the ground around it, so
-only what it shapes stands out. Relief is drawn taller than true scale, by the same amount at every
+relief the simulation's cells are too coarse to carry. Relief is drawn taller than true scale, by the same amount at every
 height (3× to start, `app/assets/relief.toml`); - and = change it and the
 altimeter shows it. Without day and night the sun sits low close up.
 
@@ -326,7 +320,6 @@ arguments at the top of its file in [crates/sim/examples/](crates/sim/examples/)
 | `compare` | compares land hypsometry across seeds against Earth's |
 | `scenario` | exports or loads a scenario folder |
 | `earth_import` | builds the "Earth today" scenario from ETOPO 2022 |
-| `canyon` | prototype: a canyon cut into layered rock on a local 100 m grid; writes views and cross-sections to `out/` |
 | `ground` | the ground composition per cell (minerals, regolith) and a map of its colour, to `out/ground/` |
 | `layers` | renders every map layer, the globe's cell colours and all legends, to check that palette changes are intended |
 

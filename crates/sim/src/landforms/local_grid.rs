@@ -1,4 +1,7 @@
 //! The patch's regular grid and drainage routing.
+//!
+//! Written for the focus patch, which was removed on 2026-12-20; the rules
+//! are kept for layer 1 and layer 2, so "patch" here means any local grid.
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};

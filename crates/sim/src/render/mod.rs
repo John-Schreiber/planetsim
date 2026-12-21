@@ -2,7 +2,7 @@
 //! packers. Pure Rust, no image dependency.
 
 use crate::dmath::DetMath;
-use crate::patch::{Composition, core_materials};
+use sim_detail::geology::{Composition, core_materials};
 
 mod colors;
 mod equirect;

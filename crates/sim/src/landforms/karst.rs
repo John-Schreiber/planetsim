@@ -24,10 +24,13 @@
 //! plate's rest frame, so neighbouring patches agree on them.
 //!
 //! Solubility comes from rocks.toml (`Props::solubility`).
+//!
+//! Written for the focus patch, which was removed on 2026-12-20; the rules
+//! are kept for layer 1 and layer 2, so "patch" here means any local grid.
 
 use super::faults::{FaultSet, current_cell};
-use super::MaterialId;
-use super::grid::Grid;
+use sim_detail::tables::MaterialId;
+use super::local_grid::Grid;
 use crate::landforms::{KarstCell, KarstStyle, Lithology, karst_at, solubility};
 use crate::dmath::DetMath;
 use crate::geom::{V3, dot, normalize};
