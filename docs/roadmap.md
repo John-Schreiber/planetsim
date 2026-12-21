@@ -340,7 +340,10 @@ disagree on order, this list wins.
     upload empty meshes. Baked ground textures (litter included) turned
     on by default 2026-12-21 (owner). Open, in order: **motion** (owner,
     2026-12-21: on the to-do; plan step 7, wind sway with per-plant
-    phase, no shared pulse); curved, drooping blades; haze and sky light on
+    phase, no shared pulse); **colour and tone variation** (owner,
+    2026-12-21): within a tuft and between plants, darker bases, paler
+    or dry tips, some yellowed or dead blades, patches greener or drier
+    with the ground's moisture; curved, drooping blades; haze and sky light on
     plants; humus and moss colour; 4K cost; low plants invisible at 100 m
     (taller forms and lineage heights, plan step 3, carry that range).
     Originally:
