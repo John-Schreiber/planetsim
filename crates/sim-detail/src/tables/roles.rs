@@ -168,6 +168,25 @@ pub struct BudgetRow {
     pub lod_tris: Vec<u32>,
 }
 
+/// `[plants]`: plants drawn in 3D near the camera (`docs/plants-3d-plan.md`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantsConfig {
+    /// Plants drawn at all (off: the ground cover alone, as before).
+    pub on: bool,
+    /// The `[[figure]]` id drawn as the tuft (step 1: one figure for all).
+    pub tuft_figure: String,
+    /// Inputs the figure's part values read until lineages supply them
+    /// (step 3): `height_m`, `openness`, `blade`, `twist`, ... (`u` = 0.5).
+    pub tuft_inputs: BTreeMap<String, f64>,
+    /// Placeholder grid (step 1, replaced by step 2's scatter): spacing
+    /// between tufts, metres, and how far from the camera they reach.
+    pub grid_spacing_m: f64,
+    pub range_m: f64,
+    /// Most tufts drawn at once (plan §3's first cap).
+    pub max_instances: u32,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RolesFile {
@@ -175,6 +194,7 @@ struct RolesFile {
     #[serde(default)]
     role: Vec<RoleRow>,
     draw: Option<DrawConfig>,
+    plants: Option<PlantsConfig>,
     #[serde(default)]
     motion: BTreeMap<String, MotionStyleConfig>,
     #[serde(default)]
@@ -190,6 +210,7 @@ pub struct RolesTable {
     pub motion: BTreeMap<String, MotionStyleConfig>,
     pub figures: Vec<FigureRow>,
     pub budgets: Vec<BudgetRow>,
+    pub plants: PlantsConfig,
 }
 
 impl RolesTable {
@@ -202,6 +223,7 @@ impl RolesTable {
         let layers = data_layers_in(roots, &file)?;
         let mut roles: BTreeMap<String, RoleRow> = BTreeMap::new();
         let mut draw: Option<DrawConfig> = None;
+        let mut plants: Option<PlantsConfig> = None;
         let mut motion: BTreeMap<String, MotionStyleConfig> = BTreeMap::new();
         let mut figures: BTreeMap<String, FigureRow> = BTreeMap::new();
         let mut budgets: Vec<BudgetRow> = Vec::new();
@@ -212,6 +234,9 @@ impl RolesTable {
             check_format(raw.format).map_err(|m| DataError::new(file.name, layer.source.clone(), m))?;
             if let Some(d) = raw.draw {
                 draw = Some(d);
+            }
+            if let Some(p) = raw.plants {
+                plants = Some(p);
             }
             for (k, v) in raw.motion {
                 if !ROLE_MOTIONS.contains(&k.as_str()) {
@@ -350,7 +375,24 @@ impl RolesTable {
             return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[draw]: invalid pool_max/rank_k/species_in_view"));
         }
 
+        let mut plants = plants.ok_or_else(|| DataError::new(file.name, sim_core::data::DataSource::Embedded, "missing [plants]"))?;
+        // A bare id names the figure in any namespace (first in id order);
+        // kept as the full id.
+        let full = figures
+            .keys()
+            .find(|k| **k == plants.tuft_figure || k.rsplit(':').next() == Some(plants.tuft_figure.as_str()))
+            .cloned();
+        if let Some(full) = full {
+            plants.tuft_figure = full;
+        } else {
+            return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, format!("[plants]: unknown tuft_figure {:?}", plants.tuft_figure)));
+        }
+        if plants.grid_spacing_m <= 0.0 || plants.range_m <= 0.0 {
+            return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[plants]: grid_spacing_m and range_m must be positive"));
+        }
+
         Ok(Self {
+            plants,
             roles: roles.into_values().collect(),
             draw,
             motion,

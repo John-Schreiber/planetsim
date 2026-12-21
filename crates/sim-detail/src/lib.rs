@@ -7,6 +7,7 @@
 
 pub mod ctx;
 pub mod detail;
+pub mod figure_mesh;
 pub mod geology;
 pub mod height;
 pub mod scene;
