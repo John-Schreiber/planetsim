@@ -359,8 +359,14 @@ disagree on order, this list wins.
       `out.world` is planet-centred; the moon shader not checked.
     - [x] **4** Describe the cell record once, for Rust and the shaders: done,
       merged 2026-12-20 ([worklog](../worklogs/2026-12-20-cell-record.md)).
-    - [ ] **2** Remove the patch from the simulation, after 1 and the rock
-      layer fix. Keep the fault and karst rules.
+    - [x] **2** Remove the patch from the simulation: done, merged
+      2026-12-20 ([worklog](../worklogs/2026-12-20-cleanup-patch-sim.md)),
+      -2,878 lines, world hashes identical. Faults, karst and their grid
+      now live in `landforms/`; `setting_at` in `ground.rs`; test
+      `no_patch.rs` guards against its return. Open: four tests that built
+      a patch went with it, so karst routing, `rock_solubility` and
+      strike-slip offsets are untested (restore on a plain
+      `local_grid::Grid`); the bench still writes empty patch fields.
     - [ ] **5** Split the simulation's step into one function per process,
       after the rock layer fix.
     - [ ] **9** Brush, crater rings and plumes use the planet's own radius;
