@@ -248,6 +248,22 @@ dead_share = 0.10
 straw_lift = 1.25
 patch_m = 9.0
 patch_dry = 0.45
+# Wind sway (plan step 7, D6), in the plants' vertex shader (plant_sway.wgsl).
+#   sway_share   tip sway at 10 m/s wind as a share of the plant's height, at most (D6: 0.03);
+#                scales with the wind, bending grows as height² up the blade, the root stays put.
+#   wind_m_s     the wind when the sim's (the climate wind at the cell under the eye) is missing.
+#   wind_lag_s   how slowly the drawn wind follows the sim's (owner prefers lag to jumps).
+#   gust_m       size of the gust field (m), fixed to the ground and drifting downwind at the wind's speed.
+#   sway_lean, sway_gust, sway_flutter  the bend's parts (sum 1 keeps D6's cap): a steady lean downwind,
+#                the gust field, each plant's own flutter (own phase, 0.35–0.85 Hz).
+sway_on = true
+sway_share = 0.03
+wind_m_s = 4.0
+wind_lag_s = 4.0
+gust_m = 30.0
+sway_lean = 0.4
+sway_gust = 0.4
+sway_flutter = 0.2
 max_instances = 40000
 
 # ANCHOR: draw

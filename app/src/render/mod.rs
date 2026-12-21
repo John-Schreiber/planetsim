@@ -44,6 +44,7 @@ impl Plugin for RenderPlugin {
                 MaterialPlugin::<effects::GlobeMaterial>::default(),
                 MaterialPlugin::<moon::MoonMaterial>::default(),
                 MaterialPlugin::<tiles::TileMaterial>::default(),
+                MaterialPlugin::<plants::PlantMaterial>::default(),
                 sky::SkyPlugin,
                 spaceview::SpaceViewPlugin,
             ))
@@ -60,6 +61,7 @@ impl Plugin for RenderPlugin {
                     effects::spawn_atmosphere,
                     aurora::spawn,
                     fauna::spawn_glyphs,
+                    plants::register_sway_shader,
                     plants::spawn_plants,
                     flow::spawn_streaks,
                 ),

@@ -157,6 +157,10 @@ const VIEWS: &[View] = &[
     View { name: "forest-10m-no-plants", site: Site::Green, altitude: -10.0, look_up: 0.2, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
     View { name: "forest-hover", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ..STILL },
     View { name: "forest-hover-no-plants", site: Site::Green, altitude: HOVER_ALTITUDE, look_up: 0.15, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
+    // Wind sway: the same eye view in a short sequence, for checking there is no shared pulse.
+    View { name: "forest-eye-wind-a", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, settle: 4.0, ..STILL },
+    View { name: "forest-eye-wind-b", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, settle: 0.5, ..STILL },
+    View { name: "forest-eye-wind-c", site: Site::Green, altitude: EYE_ALTITUDE, look_up: 0.25, settle: 0.5, ..STILL },
     View { name: "land-eye-no-plants", site: Site::Rugged, altitude: EYE_ALTITUDE, look_up: 0.25, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
     View { name: "land-hover-no-plants", site: Site::Rugged, altitude: HOVER_ALTITUDE, look_up: 0.15, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },
     View { name: "land-38km-no-plants", site: Site::Rugged, altitude: 0.006, ablate: Ablate::NoPlants, settle: 6.0, ..STILL },

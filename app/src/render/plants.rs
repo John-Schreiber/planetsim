@@ -26,6 +26,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::render::render_resource::AsBindGroup;
 
 use crate::render::globe::Globe;
 use crate::sim_bridge::cell_record::{CellField, get};
@@ -56,6 +57,62 @@ const S_HUE: i64 = 12;
 const S_PATCH: i64 = 13;
 const S_DEAD: i64 = 15;
 const S_BLADE: i64 = 16;
+const S_PHASE: i64 = 17;
+
+/// The gust field's period (m): its waves fit it whole, so the field's coordinates wrap without a seam.
+const GUST_PERIOD_M: f64 = 4096.0;
+/// The flutter clock wraps (s), for f32 precision: one small jump every 68 minutes.
+const SWAY_CLOCK_S: f64 = 4096.0;
+
+pub(crate) const PLANT_SWAY_SHADER: Handle<bevy::shader::Shader> = bevy::asset::uuid_handle!("7c1e5a90-3b2d-4f6e-9a81-2d4c6b8e0f17");
+
+/// The plants' material: Bevy's StandardMaterial (matte, lit like everything else), with a vertex stage
+/// that sways the blades (`plant_sway.wgsl`). An extension, not a material of our own, so the lighting
+/// stays Bevy's.
+pub(crate) type PlantMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, PlantSway>;
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub(crate) struct PlantSway {
+    #[uniform(100)]
+    pub(crate) u: SwayUniform,
+}
+
+/// `plant_sway.wgsl`'s uniform.
+#[derive(Clone, Copy, Debug, Default, Reflect, bevy::render::render_resource::ShaderType)]
+pub(crate) struct SwayUniform {
+    /// xyz: downwind (world, tangent); w: tip bend per metre of flex, sway_share · wind / 10 m/s (0: off).
+    wind: Vec4,
+    /// xyz: the field's ground axes at the anchor (world); w: the anchor's field coordinate less the drift (m, wrapped).
+    axis_u: Vec4,
+    axis_v: Vec4,
+    /// The gust waves (rad/m on the field axes): two in k01, the third in k2.xy; k2.z the clock (s), k2.w the radius (m).
+    k01: Vec4,
+    k2: Vec4,
+    /// Lean, gust and flutter shares of the bend.
+    mixes: Vec4,
+}
+
+impl bevy::pbr::MaterialExtension for PlantSway {
+    fn vertex_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Handle(PLANT_SWAY_SHADER)
+    }
+}
+
+pub(crate) fn register_sway_shader(mut shaders: ResMut<Assets<bevy::shader::Shader>>) {
+    let _ = shaders.insert(&PLANT_SWAY_SHADER, bevy::shader::Shader::from_wgsl(include_str!("../../assets/shaders/plant_sway.wgsl"), "shaders/plant_sway.wgsl"));
+}
+
+/// The wind as drawn: lagged behind the sim's, and the gusts' drift along the field axes.
+#[derive(Default)]
+struct Wind {
+    /// World, m/s.
+    v: DVec3,
+    drift: [f64; 2],
+    clock: f64,
+    /// Field axes and the anchor's field coordinates, from the last build.
+    axes: [DVec3; 2],
+    at: [f64; 2],
+}
 
 #[derive(Resource)]
 pub(crate) struct Plants {
@@ -74,6 +131,8 @@ pub(crate) struct Plants {
     pub(crate) build_ms: f32,
     /// A rebuild in progress, spread over frames (`BUILD_SLICE_MS` each).
     job: Option<Job>,
+    material: Handle<PlantMaterial>,
+    wind: Wind,
 }
 
 /// CPU time a rebuild may take per frame (ms); the old mesh stays until it ends.
@@ -102,6 +161,12 @@ struct Scatter {
     patch_m: f64,
     patch_dry: f64,
     max: usize,
+    sway_on: bool,
+    sway_share: f64,
+    wind_m_s: f64,
+    wind_lag_s: f64,
+    gust_m: f64,
+    sway_mix: [f32; 3],
     /// `relief.toml`'s `plant_mute`, `plant_mute_wet`, and the colour muted toward (`shader_defs::plant_litter`).
     mute: f32,
     mute_wet: f32,
@@ -113,7 +178,7 @@ struct Scatter {
 #[derive(Component)]
 pub(crate) struct PlantMesh(Handle<Mesh>);
 
-pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<PlantMaterial>>) {
     let roles = sim_detail::tables::RolesTable::load().expect("roles.toml");
     let cfg = &roles.plants;
     let fig = roles.figures.iter().find(|f| f.id == cfg.tuft_figure).expect("[plants] tuft_figure (checked at load)");
@@ -133,7 +198,14 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     eprintln!("plants: figure {:?}, variants {:?} triangles, on = {}", fig.id, tris, cfg.on);
     let placeholder = roles_tuft_mesh_placeholder(&variants[0].1);
     let relief = crate::input::camera::relief_config();
+    // Matte: no specular (owner, 2026-12-20; plan §5).
+    let material = materials.add(PlantMaterial {
+        base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.0, double_sided: true, cull_mode: None, ..default() },
+        extension: PlantSway::default(),
+    });
     commands.insert_resource(Plants {
+        material: material.clone(),
+        wind: Wind::default(),
         on: cfg.on,
         cfg: Scatter {
             spacing_m: cfg.spacing_m,
@@ -152,6 +224,12 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             straw_lift: cfg.straw_lift as f32,
             patch_m: cfg.patch_m,
             patch_dry: cfg.patch_dry,
+            sway_on: cfg.sway_on,
+            sway_share: cfg.sway_share,
+            wind_m_s: cfg.wind_m_s,
+            wind_lag_s: cfg.wind_lag_s,
+            gust_m: cfg.gust_m,
+            sway_mix: [cfg.sway_lean as f32, cfg.sway_gust as f32, cfg.sway_flutter as f32],
             max: cfg.max_instances as usize,
             mute: relief.plant_mute,
             mute_wet: relief.plant_mute_wet,
@@ -170,15 +248,6 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     // Starts as one tuft (hidden), never empty: Bevy warns every frame about
     // a mesh without vertices. A build that finds no plants keeps the old one hidden.
     let mesh = meshes.add(placeholder);
-    // Matte: no specular (owner, 2026-12-20; plan §5).
-    let material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 1.0,
-        reflectance: 0.0,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
     commands.spawn((PlantMesh(mesh.clone()), Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, bevy::camera::visibility::NoFrustumCulling));
 }
 
@@ -187,6 +256,7 @@ fn roles_tuft_mesh_placeholder(t: &FigureMesh) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, t.positions.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, t.normals.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32, 0.0, 0.0, 1.0]; t.positions.len()])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; t.positions.len()])
         .with_inserted_indices(Indices::U32(t.indices.clone()))
 }
 
@@ -233,6 +303,7 @@ fn level(i: i64, j: i64, lmax: u32) -> u32 {
     i.trailing_zeros().min(j.trailing_zeros()).min(lmax)
 }
 
+#[allow(clippy::too_many_arguments)] // a Bevy system: its parameters are its resources
 pub(crate) fn update_plants(
     mut plants: ResMut<Plants>,
     globe: Res<Globe>,
@@ -241,6 +312,9 @@ pub(crate) fn update_plants(
     map: Res<crate::input::mapview::MapView>,
     mut q: Query<(&PlantMesh, &mut Visibility, &mut Transform)>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<PlantMaterial>>,
+    flow: Res<crate::render::flow::FlowField>,
+    time: Res<Time<Real>>,
 ) {
     let Ok((pm, mut vis, mut tf)) = q.single_mut() else { return };
     let r_m = globe.radius_m as f64;
@@ -271,6 +345,10 @@ pub(crate) fn update_plants(
         job.frames += 1;
         if done {
             plants.anchor = job.anchor;
+            let up = job.anchor.normalize();
+            let tangent = |a: DVec3| (a - up * a.dot(up)).normalize_or(DVec3::X);
+            plants.wind.axes = [tangent(job.face_u), tangent(job.face_v)];
+            plants.wind.at = [job.ex, job.ey];
             plants.count = job.count;
             plants.tris = job.idx.len() / 3;
             plants.build_ms = job.ms;
@@ -286,6 +364,7 @@ pub(crate) fn update_plants(
                 mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, std::mem::take(&mut job.pos));
                 mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, std::mem::take(&mut job.nor));
                 mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, std::mem::take(&mut job.col));
+                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, std::mem::take(&mut job.uv));
                 mesh.insert_indices(Indices::U32(std::mem::take(&mut job.idx)));
             }
         } else {
@@ -293,6 +372,7 @@ pub(crate) fn update_plants(
         }
     }
     tf.translation = (plants.anchor - floating_origin.origin).as_vec3();
+    sway(&mut plants, &globe, &flow, up, time.delta_secs_f64(), &mut materials);
     let want = if plants.count > 0 { Visibility::Inherited } else { Visibility::Hidden };
     if *vis != want {
         *vis = want;
@@ -324,6 +404,8 @@ struct Job {
     pos: Vec<[f32; 3]>,
     nor: Vec<[f32; 3]>,
     col: Vec<[f32; 4]>,
+    /// Flex (m) and phase per vertex, for the sway.
+    uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
     count: usize,
     ms: f32,
@@ -358,6 +440,7 @@ impl Job {
             pos: Vec::new(),
             nor: Vec::new(),
             col: Vec::new(),
+            uv: Vec::new(),
             idx: Vec::new(),
             count: 0,
             ms: 0.0,
@@ -504,6 +587,9 @@ impl Job {
                     let (sl, cl) = (rnd(i, j, S_LEAN_DIR) * std::f64::consts::TAU).sin_cos();
                     let lean = (e * cl + nn * sl) * (c.lean_tan * rnd(i, j, S_LEAN));
                     let v0 = self.pos.len() as u32;
+                    // Sway: flex = height² / plant height (m), so the tip moves the plant's height and the root not at all.
+                    let fig_h = fig.positions.iter().fold(1e-3f32, |h, q| h.max(q[1])) as f64 * sc;
+                    let phase = rnd(i, j, S_PHASE) as f32;
                     for (n, (q, m)) in fig.positions.iter().zip(&fig.normals).enumerate() {
                         let (qx, qy, qz) = (q[0] as f64 * sc, q[1] as f64 * sc, q[2] as f64 * sc);
                         // Metres to radii; the base 2 cm into the ground (plan §4).
@@ -522,6 +608,7 @@ impl Job {
                             v + (straw[k] - v) * tip
                         });
                         self.col.push([col[0], col[1], col[2], 1.0]);
+                        self.uv.push([((qy.max(0.0) * qy.max(0.0)) / fig_h) as f32, phase]);
                     }
                     self.idx.extend(fig.indices.iter().map(|k| k + v0));
                     self.count += 1;
@@ -532,6 +619,47 @@ impl Job {
             self.row = None;
         }
         true
+    }
+}
+
+/// The wind at the cell under the eye (the climate's, east and north), lagged, and the sway uniform from it.
+/// On real time, not the game clock: grass sways while the world is paused.
+fn sway(plants: &mut Plants, globe: &Globe, flow: &crate::render::flow::FlowField, up: DVec3, dt: f64, materials: &mut Assets<PlantMaterial>) {
+    let c = &plants.cfg;
+    let s = crate::util::math::to_sim(up.as_vec3());
+    let east_s = [-s[1], s[0], 0.0];
+    let north_s = [s[1] * east_s[2] - s[2] * east_s[1], s[2] * east_s[0] - s[0] * east_s[2], s[0] * east_s[1] - s[1] * east_s[0]];
+    let bevy = |v: [f64; 3]| DVec3::from_array(crate::util::math::to_bevy_f64(v)).normalize_or(DVec3::X);
+    let (east, north) = (bevy(east_s), bevy(north_s));
+    let cell = globe.topology.nearest_fast(s) as usize;
+    let target = match flow.wind.get(cell) {
+        Some(w) if w[0].hypot(w[1]) > 0.01 => east * w[0] as f64 + north * w[1] as f64,
+        _ => east * c.wind_m_s,
+    };
+    let w = &mut plants.wind;
+    w.v += (target - w.v) * (1.0 - (-dt / c.wind_lag_s.max(1e-3)).exp());
+    w.v -= up * w.v.dot(up);
+    w.clock = (w.clock + dt).rem_euclid(SWAY_CLOCK_S);
+    // Gusts drift downwind at the wind's speed.
+    for k in 0..2 {
+        w.drift[k] = (w.drift[k] + w.v.dot(w.axes[k]) * dt).rem_euclid(GUST_PERIOD_M);
+    }
+    let speed = w.v.length();
+    let n = GUST_PERIOD_M / c.gust_m.max(1.0);
+    let wave = |a: f64, b: f64| [(n * a).round() * std::f64::consts::TAU / GUST_PERIOD_M, (n * b).round() * std::f64::consts::TAU / GUST_PERIOD_M];
+    let (k0, k1, k2) = (wave(1.0, 0.35), wave(-0.28, 0.5), wave(1.19, -0.94));
+    let field = |k: usize| (w.at[k] - w.drift[k]).rem_euclid(GUST_PERIOD_M) as f32;
+    let dir = w.v.normalize_or(DVec3::ZERO).as_vec3();
+    let u = SwayUniform {
+        wind: dir.extend(if c.sway_on { (c.sway_share * speed / 10.0) as f32 } else { 0.0 }),
+        axis_u: w.axes[0].as_vec3().extend(field(0)),
+        axis_v: w.axes[1].as_vec3().extend(field(1)),
+        k01: Vec4::new(k0[0] as f32, k0[1] as f32, k1[0] as f32, k1[1] as f32),
+        k2: Vec4::new(k2[0] as f32, k2[1] as f32, w.clock as f32, globe.radius_m),
+        mixes: Vec4::new(c.sway_mix[0], c.sway_mix[1], c.sway_mix[2], 0.0),
+    };
+    if let Some(mut m) = materials.get_mut(&plants.material) {
+        m.extension.u = u;
     }
 }
 
