@@ -201,6 +201,17 @@ pub struct PlantsConfig {
     pub straw_lift: f64,
     pub patch_m: f64,
     pub patch_dry: f64,
+    /// Wind sway (`roles.toml` [plants] has the meanings).
+    pub sway_on: bool,
+    pub sway_max: f64,
+    pub sway_half_m_s: f64,
+    pub wind_m_s: f64,
+    pub wind_lag_s: f64,
+    pub gust_m: f64,
+    pub gust_scatter_m: f64,
+    pub sway_lean: f64,
+    pub sway_gust: f64,
+    pub sway_flutter: f64,
     /// Most tufts drawn at once (plan §3's first cap).
     pub max_instances: u32,
 }

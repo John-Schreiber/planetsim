@@ -248,6 +248,28 @@ dead_share = 0.10
 straw_lift = 1.25
 patch_m = 9.0
 patch_dry = 0.45
+# Wind sway (plan step 7, D6), in the plants' vertex shader (plant_sway.wesl).
+#   sway_max, sway_half_m_s  a blade's tip bends by sway_max · v / (v + sway_half_m_s) of its height at
+#                wind v: 0.20 at 4 m/s, 0.30 at 10. Grass visibly leans and ripples from about 3 m/s
+#                (Beaufort 3) and streamlines rather than bending in proportion as the wind grows, so it
+#                saturates. (D6's first 3 % at 10 m/s moved a 0.3 m tuft 4 mm: not visible.) TUNE.
+#                Bending grows as the square of the way along the blade; the root stays put.
+#   wind_m_s     the wind when the sim's (the climate wind at the cell under the eye) is missing.
+#   wind_lag_s   how slowly the drawn wind follows the sim's (owner prefers lag to jumps).
+#   gust_m       size of the gust field (m), fixed to the ground and drifting downwind at the wind's speed;
+#   gust_scatter_m  each plant reads it up to half this far off its place, so neighbours don't move as one.
+#   sway_lean, sway_gust, sway_flutter  the bend's parts (sum 1 keeps sway_max the cap): a steady lean
+#                downwind, the gust field, each plant's own flutter (own phase, 0.35–0.85 Hz).
+sway_on = true
+sway_max = 0.45
+sway_half_m_s = 5.0
+wind_m_s = 4.0
+wind_lag_s = 4.0
+gust_m = 18.0
+gust_scatter_m = 4.0
+sway_lean = 0.4
+sway_gust = 0.4
+sway_flutter = 0.2
 max_instances = 40000
 
 # ANCHOR: draw
@@ -506,14 +528,17 @@ name = "rosette"
 block = "blade"
 at = "base"
 # Bunchgrass tufts hold some 20–60 blades, 3–10 mm wide (2026-12-20, plants-ground: was 5–14 blades, 6–40 mm). TUNE.
-# At most 22: five triangles a blade keeps a tuft under the plan's LOD0 cap of 120 (plants-3d-plan §3).
-count = { from = "openness", ramp = [[0.0, 8.0], [1.0, 22.0]] }
+# At most 17: seven triangles a blade (four segments, so it can arch) keeps a tuft under the plan's LOD0 cap of
+# 120 (plants-3d-plan §3). Fewer than the 22 straight ones, but fuller-bodied, so they cover about as much.
+count = { from = "openness", ramp = [[0.0, 7.0], [1.0, 17.0]] }
 arrange = "radial"
 tilt_deg = { from = "blade", ramp = [[0.0, 70.0], [1.0, 15.0]] }
 length_m = { from = "height_m", scale = 0.9, jitter = 0.3 }
 width_m = { from = "blade", ramp = [[0.0, 0.05], [1.0, 0.009]] }
-curl = { from = "twist" }
-twist = { from = "twist", scale = 0.5 }
+# How far the tip arches over beyond the lean, and the strip rolls along its length (rad); each blade draws
+# 0.4–1.6 times the arch and up to the roll either way. TUNE.
+curl = { from = "twist", scale = 2.0, add = 0.7 }
+twist = { from = "twist", scale = 3.0 }
 colour = "primary"
 skin = "waxy"
 flex = 0.9
