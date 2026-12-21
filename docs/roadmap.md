@@ -318,8 +318,13 @@ disagree on order, this list wins.
    (changes 1 and 2). It no longer waits for L1-4, which still needs its own
    rivers, rock and colour up close.
 10. **Procedural primary producers in 3D.** Plan approved by the owner
-    2026-12-20 with its defaults ([plants in 3D](plants-3d-plan.md));
-    step 1 started. Originally:
+    2026-12-20 with its defaults ([plants in 3D](plants-3d-plan.md)).
+    Step 1 merged 2026-12-20 ([worklog](../worklogs/2026-12-20-plants-step1.md)):
+    one herb shape on a grid, off with `[plants] on` in `roles.toml`. The
+    owner: "a start, but it feels sad" (sparse, even, all alike, flat
+    ground, hard edge). Next, a "feel alive" pass pulling the cheap parts of
+    steps 2, 3, 5 and 6 forward: clumped dense scatter, thinning with
+    distance, variety, ground cover between plants. Originally:
     a small first version:
     three body forms, tuft, branching stalk and cushion, shaped by each
     lineage's frame and marks, with mats drawn as ground cover
