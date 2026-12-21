@@ -19,6 +19,7 @@
 //! | rock | crystals 6 mm, lichen discs 3–10 cm with dark rims, hairline cracks | two joint sets about 2 m apart with dark gaps and a block per cell, stains 0.3 m wide and 6 m long running down | joint-bounded blocks 16 m, long fractures about 50 m, stain patches |
 //! | loose | pebbles of four sizes, 4–60 mm, domes in dust | cobbles 0.2–0.5 m, rills along the fall line, frost-sorted rings 2 m across | frost polygons 13 m with raised rims, stripes down the slope |
 //! | snow | wind crust and fine sastrugi | wind ridges 1.5 m apart, melt cups 0.4 m | drifts with a steep lee side, scoured hollows |
+//! | litter | dead blades 6–10 cm and leaf bits 2–4 cm, pale, on dark humus | moss and humus patches about 1.3 m among paler dead grass, hummocks 2 m | none (neutral: the far cover colour stays as it is) |
 //!
 //! No recipe has horizontal beds or ledges: beds come with dip (step 2), and a
 //! projected texture on a gravity plane would only ever make them level.
@@ -29,8 +30,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use rayon::prelude::*;
 
-/// Layers: surface × 3 + band.
-pub(crate) const LAYERS: usize = 9;
+/// Layers: surface × 3 + band (four surfaces: rock, loose, snow, plant litter).
+pub(crate) const LAYERS: usize = 12;
 
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 pub(crate) struct Bands {
@@ -407,8 +408,41 @@ fn snow_field(u: f32, v: f32) -> (f32, f32) {
     (h, b)
 }
 
+fn litter_hand(u: f32, v: f32) -> (f32, f32) {
+    // The ground under plant cover: pale dead blades (long, thin) and leaf bits 2–4 cm on dark humus and moss;
+    // the topmost wins. Heights in metres.
+    let mut h = 0.0f32;
+    let mut b = 0.70 + 0.05 * vnoise(u * 40.0, v * 40.0, 40, 40, 80); // humus and moss, 5 cm mottles
+    let parts = [(60, 0.7, 1.6, 0.004, 81u32), (90, 0.8, 4.0, 0.003, 83), (140, 0.8, 5.0, 0.002, 85)];
+    for (per, prob, asp, amp, seed) in parts {
+        let (d, r) = stone(u, v, per, seed, prob, (0.3, 0.45), asp);
+        let top = amp * d;
+        if top > h {
+            h = top;
+            b = 0.95 + 0.35 * r;
+        }
+    }
+    (h, b)
+}
+
+fn litter_room(u: f32, v: f32) -> (f32, f32) {
+    // Mat: dark moss and humus patches about 1.3 m among paler dead grass, on low hummocks 2 m apart.
+    let patch = vnoise(u * 24.0, v * 24.0, 24, 24, 90);
+    let w = worley(u * 16.0, v * 16.0, 16, 92);
+    let hummock = smooth(((0.55 - w.f1) / 0.55).clamp(0.0, 1.0));
+    let h = 0.08 * hummock;
+    let b = 1.0 + 0.16 * (2.0 * patch).clamp(-1.0, 1.0) + 0.05 * (hummock - 0.5);
+    (h, b)
+}
+
+fn litter_field(_u: f32, _v: f32) -> (f32, f32) {
+    // Neutral: from far off the cover colour is the simulation's, unchanged (plants-3d-plan §1).
+    (0.0, 1.0)
+}
+
 const RECIPES: [Recipe; LAYERS] = [
-    rock_hand, rock_room, rock_field, loose_hand, loose_room, loose_field, snow_hand, snow_room, snow_field,
+    rock_hand, rock_room, rock_field, loose_hand, loose_room, loose_field, snow_hand, snow_room, snow_field, litter_hand, litter_room,
+    litter_field,
 ];
 
 // ------------------------------------------------------------------- bake
@@ -416,7 +450,7 @@ const RECIPES: [Recipe; LAYERS] = [
 /// One layer: per texel `[slope_u, slope_v, height −1…1, brightness]`.
 pub(crate) type Layer = Vec<[f32; 4]>;
 
-/// Bake layer `layer` (0 … 8): heights and brightness from the recipe,
+/// Bake layer `layer` (0 … 11): heights and brightness from the recipe,
 /// slopes by central differences over the texel size in metres, then the
 /// brightness scaled to mean exactly 1 and the heights to zero mean.
 pub(crate) fn bake_layer(layer: usize) -> Layer {
@@ -552,7 +586,8 @@ pub(crate) fn dummy_image() -> Image {
 pub(crate) fn contact_sheet(texels: usize, light: (f32, f32)) -> (usize, usize, Vec<u8>) {
     let pad = 8;
     let cell = texels;
-    let (w, h) = (3 * cell + 4 * pad, 3 * cell + 4 * pad);
+    let rows = LAYERS / 3;
+    let (w, h) = (3 * cell + 4 * pad, rows * cell + (rows + 1) * pad);
     let mut out = vec![30u8; w * h * 3];
     for layer in 0..LAYERS {
         let l = bake_layer(layer);

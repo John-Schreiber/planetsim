@@ -1,6 +1,6 @@
 # The ground's baked textures (app/src/render/groundtex.rs; docs/ground-textures-plan.md).
 #
-# Three surfaces (rock, loose stony ground, snow), each in three size bands.
+# Four surfaces (rock, loose stony ground, snow, plant litter), each in three size bands.
 # A band is one tileable texture whose tile has a fixed size in metres; a
 # pixel reads the bands whose texels it covers, and a band fades out only
 # because its mips average it to neutral. Nothing here changes with the camera.
