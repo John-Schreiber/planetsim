@@ -19,7 +19,8 @@
 //! eye has moved half the full-density radius (or half its height).
 //! Real GPU instancing with a per-instance record comes with step 3.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use bevy::asset::RenderAssetUsages;
@@ -31,6 +32,7 @@ use bevy::render::render_resource::AsBindGroup;
 use crate::render::globe::Globe;
 use crate::sim_bridge::cell_record::{CellField, get};
 use sim_detail::figure_mesh::{COLOUR_SECONDARY, FigureMesh};
+use sim_lore::stand::{PlantForm, PlantOrderSummary, PlantOrders};
 
 /// Set by the frame bench's plants-off views (`Ablate::NoPlants`).
 pub(crate) static BENCH_OFF: AtomicBool = AtomicBool::new(false);
@@ -146,16 +148,104 @@ struct LodPair {
     lod1: FigureMesh,
 }
 
+/// Number of generated variants per order (plan D4).
+const ORDER_VARIANTS: u32 = 4;
+/// Bounded LRU cap on cached order-specific `LodPair` meshes.
+const MAX_CACHED_ORDER_MESHES: usize = 256;
+
+type OrderMeshKey = (u32, PlantForm, u32);
+
+fn form_slot(form: PlantForm) -> usize {
+    match form {
+        PlantForm::Canopy => 0,
+        PlantForm::Shrub => 1,
+        PlantForm::Herb => 2,
+        PlantForm::Carpet => 3,
+    }
+}
+
+/// Bounded LRU cache of generated `LodPair` meshes keyed by
+/// `(order_id, form, variant_seed)`.
+struct OrderMeshCache {
+    figures: [Option<sim_detail::tables::FigureRow>; 4],
+    entries: HashMap<OrderMeshKey, (u64, Arc<LodPair>)>,
+    tick: u64,
+    max_entries: usize,
+}
+
+impl OrderMeshCache {
+    fn new(figures: [Option<sim_detail::tables::FigureRow>; 4], max_entries: usize) -> Self {
+        Self { figures, entries: HashMap::new(), tick: 0, max_entries: max_entries.max(1) }
+    }
+
+    fn get_or_build(&mut self, order: &PlantOrderSummary, variant_seed: u32) -> Option<Arc<LodPair>> {
+        let seed = variant_seed % ORDER_VARIANTS;
+        let key = (order.order_id, order.form, seed);
+        self.tick = self.tick.wrapping_add(1);
+        let now = self.tick;
+        if let Some((last_used, pair)) = self.entries.get_mut(&key) {
+            *last_used = now;
+            return Some(Arc::clone(pair));
+        }
+        let fig = self.figures[form_slot(order.form)].as_ref()?;
+        let inputs = order.inputs();
+        let mesh_seed = order.order_id.wrapping_mul(0x9E37_79B9) ^ seed;
+        let pair = Arc::new(LodPair {
+            lod0: sim_detail::figure_mesh::build_lod(fig, &inputs, mesh_seed, 0),
+            lod1: sim_detail::figure_mesh::build_lod(fig, &inputs, mesh_seed, 1),
+        });
+        if self.entries.len() >= self.max_entries
+            && let Some(evict_key) = self.entries.iter().min_by_key(|(_, (t, _))| *t).map(|(&k, _)| k)
+        {
+            self.entries.remove(&evict_key);
+        }
+        self.entries.insert(key, (now, Arc::clone(&pair)));
+        Some(pair)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Pick one order matching `filter` proportionally to its `share` using `draw` in [0, 1).
+fn pick_order<'a>(
+    orders: &'a [PlantOrderSummary],
+    draw: f64,
+    filter: impl Fn(PlantForm) -> bool,
+) -> Option<&'a PlantOrderSummary> {
+    let total: f64 = orders.iter().filter(|o| filter(o.form)).map(|o| o.share.max(0.0) as f64).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let target = draw.clamp(0.0, 1.0 - f64::EPSILON) * total;
+    let mut acc = 0.0;
+    let mut last = None;
+    for o in orders.iter().filter(|o| filter(o.form)) {
+        acc += o.share.max(0.0) as f64;
+        last = Some(o);
+        if target < acc {
+            return Some(o);
+        }
+    }
+    last
+}
+
 #[derive(Resource)]
 pub(crate) struct Plants {
     on: bool,
     cfg: Scatter,
-    /// Low-layer variant meshes (`herb` + `carpet`) with cumulative share (0..1].
+    /// Low-layer fallback preset meshes (`herb` + `carpet`) with cumulative share (0..1].
     variants: Vec<(f64, FigureMesh)>,
-    /// Multi-stem shrubs (LOD0/LOD1 pairs), visible to `SHRUB_RANGE_M`.
+    /// Multi-stem shrub fallback presets (LOD0/LOD1 pairs), visible to `SHRUB_RANGE_M`.
     shrubs: Vec<LodPair>,
-    /// Tall canopy stalks / trees (LOD0/LOD1 pairs), visible to `CANOPY_RANGE_M`.
+    /// Tall canopy stalk / tree fallback presets (LOD0/LOD1 pairs), visible to `CANOPY_RANGE_M`.
     canopy: Vec<LodPair>,
+    /// Latest per-region land producer order summaries from the sim thread.
+    orders: Arc<PlantOrders>,
+    /// Bounded LRU cache of lineage/order-driven `LodPair` meshes.
+    order_cache: OrderMeshCache,
     /// Where the current mesh was built (eye ground point, planet radii), the
     /// eye's height then (m), and the anchor.
     built_at: Option<DVec3>,
@@ -169,6 +259,19 @@ pub(crate) struct Plants {
     job: Option<Job>,
     material: Handle<PlantMaterial>,
     wind: Wind,
+}
+
+impl Plants {
+    pub(crate) fn set_orders(&mut self, orders: Arc<PlantOrders>) {
+        if Arc::ptr_eq(&self.orders, &orders) {
+            return;
+        }
+        if self.orders.regions.is_empty() && !orders.regions.is_empty() {
+            // Trigger one rebuild as soon as real order summaries first arrive.
+            self.built_at = None;
+        }
+        self.orders = orders;
+    }
 }
 
 /// Tufts of each variant, their blades drawn differently, so neighbours are not copies.
@@ -332,6 +435,12 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
         base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.0, double_sided: false, cull_mode: None, ..default() },
         extension: PlantSway::default(),
     });
+    let order_figures = [
+        find_fig("canopy").cloned(),
+        find_fig("shrub").cloned(),
+        find_fig("herb").cloned(),
+        find_fig("carpet").cloned(),
+    ];
     commands.insert_resource(Plants {
         material: material.clone(),
         wind: Wind::default(),
@@ -370,6 +479,8 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
         variants,
         shrubs,
         canopy,
+        orders: Arc::new(PlantOrders::default()),
+        order_cache: OrderMeshCache::new(order_figures, MAX_CACHED_ORDER_MESHES),
         built_at: None,
         built_h: 0.0,
         anchor: DVec3::ZERO,
@@ -465,11 +576,20 @@ pub(crate) fn update_plants(
     let near = plants.cfg.full_m.max(eye_h);
     let need = plants.built_at.is_none_or(|b| (b - up).length() * r_m > 0.5 * near || (eye_h - plants.built_h).abs() > 0.25 * near);
     if need && plants.job.is_none() {
-        plants.job = Some(Job::new(&plants.cfg, &globe, up, eye_h));
+        plants.job = Some(Job::new(&plants.cfg, &globe, up, eye_h, Arc::clone(&plants.orders)));
     }
     if let Some(mut job) = plants.job.take() {
         let t0 = std::time::Instant::now();
-        let done = job.run(&plants.cfg, &plants.variants, &plants.shrubs, &plants.canopy, &globe, t0);
+        let plants_ref = &mut *plants;
+        let done = job.run(
+            &plants_ref.cfg,
+            &plants_ref.variants,
+            &plants_ref.shrubs,
+            &plants_ref.canopy,
+            &mut plants_ref.order_cache,
+            globe.as_ref(),
+            t0,
+        );
         job.ms += t0.elapsed().as_secs_f32() * 1e3;
         job.frames += 1;
         if done {
@@ -538,10 +658,11 @@ struct Job {
     count: usize,
     ms: f32,
     frames: u32,
+    orders: Arc<PlantOrders>,
 }
 
 impl Job {
-    fn new(c: &Scatter, globe: &Globe, eye_up: DVec3, eye_h: f64) -> Self {
+    fn new(c: &Scatter, globe: &Globe, eye_up: DVec3, eye_h: f64, orders: Arc<PlantOrders>) -> Self {
         let r_m = globe.radius_m as f64;
         // The lattice: equal-angle coordinates on the cube face the eye is over, fixed to the planet, so a
         // spot keeps its plants however the eye comes and goes.
@@ -573,6 +694,7 @@ impl Job {
             count: 0,
             ms: 0.0,
             frames: 0,
+            orders,
         }
     }
 
@@ -619,6 +741,7 @@ impl Job {
         variants: &[(f64, FigureMesh)],
         shrubs: &[LodPair],
         canopy: &[LodPair],
+        order_cache: &mut OrderMeshCache,
         globe: &Globe,
         t0: std::time::Instant,
     ) -> bool {
@@ -713,7 +836,14 @@ impl Job {
                     };
                     let mut last = (u32::MAX, [0.0f32; 3]);
                     let rv = rnd(i, j, S_VARIANT);
-                    let fig = &variants.iter().find(|v| rv < v.0).unwrap_or(variants.last().expect("a variant")).1;
+                    let cached_pair = pick_order(self.orders.for_cell(cell_i), rv, PlantForm::is_low).and_then(|o| {
+                        let vseed = hash(i ^ 0x517C_C1B7, j) % ORDER_VARIANTS;
+                        order_cache.get_or_build(o, vseed)
+                    });
+                    let fig: &FigureMesh = match &cached_pair {
+                        Some(pair) => &pair.lod0,
+                        None => &variants.iter().find(|v| rv < v.0).unwrap_or(variants.last().expect("a variant")).1,
+                    };
                     let sc = 1.0 + c.scale_spread * (2.0 * rnd(i, j, S_SCALE) - 1.0);
                     let p = up * ground_r - self.anchor;
                     let (e, nn) = tangent_frame(up);
@@ -753,8 +883,8 @@ impl Job {
             self.row = None;
         }
         // Woody stand pass: shrubs (to SHRUB_RANGE_M) and canopy stalks (to CANOPY_RANGE_M).
-        self.scatter_woody(c, shrubs, SHRUB_SPACING_M, SHRUB_RANGE_M, SHRUB_LOD0_M, 0.02, 0.30, 0.04, 17, globe);
-        self.scatter_woody(c, canopy, CANOPY_SPACING_M, CANOPY_RANGE_M, CANOPY_LOD0_M, 0.08, 1.0, 0.08, 29, globe);
+        self.scatter_woody(c, shrubs, PlantForm::Shrub, order_cache, SHRUB_SPACING_M, SHRUB_RANGE_M, SHRUB_LOD0_M, 0.02, 0.30, 0.04, 17, globe);
+        self.scatter_woody(c, canopy, PlantForm::Canopy, order_cache, CANOPY_SPACING_M, CANOPY_RANGE_M, CANOPY_LOD0_M, 0.08, 1.0, 0.08, 29, globe);
         true
     }
 
@@ -764,6 +894,8 @@ impl Job {
         &mut self,
         c: &Scatter,
         pairs: &[LodPair],
+        target_form: PlantForm,
+        order_cache: &mut OrderMeshCache,
         spacing: f64,
         range_m: f64,
         lod0_m: f64,
@@ -834,8 +966,18 @@ impl Job {
                     foliage_base[k] * bright * shift
                 });
                 let bark: [f32; 3] = bark_base.map(|v| v * (0.85 + 0.30 * bright * 0.5));
-                let idx = (rnd(si, sj, S_WOODY_VAR) * pairs.len() as f64) as usize;
-                let pair = &pairs[idx.min(pairs.len() - 1)];
+                let rv = rnd(si, sj, S_WOODY_VAR);
+                let cached_pair = pick_order(self.orders.for_cell(cell_i), rv, |f| f == target_form).and_then(|o| {
+                    let vseed = hash(si ^ 0x517C_C1B7, sj) % ORDER_VARIANTS;
+                    order_cache.get_or_build(o, vseed)
+                });
+                let pair: &LodPair = match &cached_pair {
+                    Some(p) => p.as_ref(),
+                    None => {
+                        let idx = (rv * pairs.len() as f64) as usize;
+                        &pairs[idx.min(pairs.len() - 1)]
+                    }
+                };
                 let fig = if d < lod0_m { &pair.lod0 } else { &pair.lod1 };
                 let sc = 1.0 + c.scale_spread * 1.25 * (2.0 * rnd(si, sj, S_WOODY_SCALE) - 1.0);
                 let p = up * ground_r - self.anchor;
@@ -1002,5 +1144,66 @@ mod tests {
         let m = muted([0.2, 0.4, 0.1], [1.2, 1.0, 0.6], 0.5);
         let y = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         assert!((y(m) - y([0.2, 0.4, 0.1]) * (0.5 + 0.5 * y([1.2, 1.0, 0.6]))).abs() < 1e-6);
+    }
+
+    fn sample_order(order_id: u32, form: PlantForm, share: f32) -> PlantOrderSummary {
+        PlantOrderSummary {
+            order_id,
+            share,
+            form,
+            height_m: match form {
+                PlantForm::Canopy => 12.0,
+                PlantForm::Shrub => 1.8,
+                PlantForm::Herb => 0.35,
+                PlantForm::Carpet => 0.16,
+            },
+            crown: 0.5,
+            crown_size: 0.4,
+            openness: 0.6,
+            clumping: 0.5,
+            blade: 0.7,
+            twist: 0.25,
+            rough: 0.45,
+            rgb: [0.25, 0.5, 0.22],
+            rgb2: [0.28, 0.22, 0.15],
+        }
+    }
+
+    #[test]
+    fn pick_order_follows_share_and_filters() {
+        assert!(pick_order(&[], 0.5, PlantForm::is_low).is_none());
+        let orders = [
+            sample_order(10, PlantForm::Canopy, 0.6),
+            sample_order(20, PlantForm::Herb, 0.3),
+            sample_order(30, PlantForm::Carpet, 0.1),
+        ];
+        assert_eq!(pick_order(&orders, 0.1, PlantForm::is_low).map(|o| o.order_id), Some(20));
+        assert_eq!(pick_order(&orders, 0.9, PlantForm::is_low).map(|o| o.order_id), Some(30));
+        assert_eq!(pick_order(&orders, 0.5, |f| f == PlantForm::Canopy).map(|o| o.order_id), Some(10));
+        assert!(pick_order(&orders, 0.5, |f| f == PlantForm::Shrub).is_none());
+    }
+
+    #[test]
+    fn order_mesh_cache_reuses_and_bounds_entries() {
+        let roles = sim_detail::tables::RolesTable::load().expect("roles.toml");
+        let find_fig = |id: &str| roles.figures.iter().find(|f| f.id == id || f.id.rsplit(':').next() == Some(id)).cloned();
+        let figs = [find_fig("canopy"), find_fig("shrub"), find_fig("herb"), find_fig("carpet")];
+        let mut cache = OrderMeshCache::new(figs, 2);
+        let o1 = sample_order(1, PlantForm::Herb, 0.5);
+        let o2 = sample_order(2, PlantForm::Shrub, 0.5);
+        let o3 = sample_order(3, PlantForm::Canopy, 0.5);
+        let a = cache.get_or_build(&o1, 0).expect("herb mesh");
+        let b = cache.get_or_build(&o1, 0).expect("cached herb mesh");
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(a.lod0.triangles() > 0 && a.lod1.triangles() > 0);
+        let _ = cache.get_or_build(&o2, 1).expect("shrub mesh");
+        assert_eq!(cache.len(), 2);
+        // Touch o1 so o2 is evicted when o3 is inserted.
+        let _ = cache.get_or_build(&o1, 0).expect("touch o1");
+        let _ = cache.get_or_build(&o3, 2).expect("canopy mesh");
+        assert_eq!(cache.len(), 2);
+        assert!(cache.entries.contains_key(&(1, PlantForm::Herb, 0)));
+        assert!(cache.entries.contains_key(&(3, PlantForm::Canopy, 2)));
+        assert!(!cache.entries.contains_key(&(2, PlantForm::Shrub, 1)));
     }
 }
