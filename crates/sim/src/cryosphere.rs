@@ -29,7 +29,7 @@
 //! never enters crustal thickness, so plate decisions don't see it.
 
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, VecDeque};
 
 use rayon::prelude::*;
 
@@ -791,6 +791,104 @@ pub fn erode_and_deposit(
     out.till_m3 += stats.till_deposited_m3;
     out.outwash_m3 += stats.outwash_deposited_m3;
     stats
+}
+
+/// Cool present-day annual temperatures by the cold-phase offset `swing_k` (0e G2 §4.4).
+///
+/// Pure, deterministic helper for cold-phase cryosphere solves and deglaciation masks.
+pub fn cold_phase_temperature(temp_c: &[f64], swing_k: f64) -> Vec<f64> {
+    if swing_k == 0.0 {
+        return temp_c.to_vec();
+    }
+    temp_c.iter().map(|&t| t - swing_k).collect()
+}
+
+/// Deglaciated ground mask: `true` where ice covered the cell during the cold phase
+/// (`cold_ice_m >= cover_m`) and is ice-free today (`present_ice_m < cover_m`).
+///
+/// Used to identify ground shaped by departed ice (glacial lakes, wetlands, erratics).
+pub fn deglaciated_mask(cold_ice_m: &[f64], present_ice_m: &[f64], cover_m: f64) -> Vec<bool> {
+    assert_eq!(cold_ice_m.len(), present_ice_m.len(), "cold and present ice arrays must match");
+    cold_ice_m
+        .iter()
+        .zip(present_ice_m.iter())
+        .map(|(&cold, &present)| cold >= cover_m && present < cover_m)
+        .collect()
+}
+
+/// Active ice-margin mask: `true` where a cell is ice-covered (`ice_m[i] >= cover_m`)
+/// and borders at least one ice-free neighbour (`ice_m[j] < cover_m`).
+///
+/// Returns immediately with all-`false` on ice-free worlds.
+pub fn glacial_margin_mask(ice_m: &[f64], neighbours: &[Vec<usize>], cover_m: f64) -> Vec<bool> {
+    assert_eq!(ice_m.len(), neighbours.len(), "ice and neighbour arrays must match");
+    let n = ice_m.len();
+    if !ice_m.iter().any(|&h| h >= cover_m) {
+        return vec![false; n];
+    }
+    let mut margin = vec![false; n];
+    for (i, nbs) in neighbours.iter().enumerate() {
+        if ice_m[i] < cover_m {
+            continue;
+        }
+        if nbs.iter().any(|&j| ice_m[j] < cover_m) {
+            margin[i] = true;
+        }
+    }
+    margin
+}
+
+/// Open-ocean connectivity mask for below-sea-level cells (0e G2 §4.4).
+///
+/// Performs a deterministic BFS over all cells with `elevation_m[i] < sea_level_m`
+/// and marks the largest connected component (tie-breaking by lowest minimum bed
+/// elevation, then lowest cell index) as `true` (ocean / connected fjord).
+/// Enclosed below-sea-level glacial overdeepenings and land (`>= sea_level_m`)
+/// remain `false` so inland basins are treated as lakes rather than flooded as sea.
+pub fn ocean_connected_mask(elevation_m: &[f64], sea_level_m: f64, neighbours: &[Vec<usize>]) -> Vec<bool> {
+    assert_eq!(elevation_m.len(), neighbours.len(), "elevation and neighbour arrays must match");
+    let n = elevation_m.len();
+    let mut comp_id = vec![u32::MAX; n];
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    let mut best_id = u32::MAX;
+    let mut best_len = 0usize;
+    let mut best_min_elev = f64::INFINITY;
+    let mut next_id = 0u32;
+
+    for start in 0..n {
+        if elevation_m[start] >= sea_level_m || comp_id[start] != u32::MAX {
+            continue;
+        }
+        let id = next_id;
+        next_id += 1;
+        comp_id[start] = id;
+        queue.clear();
+        queue.push_back(start);
+        let mut len = 0usize;
+        let mut min_elev = elevation_m[start];
+        while let Some(u) = queue.pop_front() {
+            len += 1;
+            if elevation_m[u] < min_elev {
+                min_elev = elevation_m[u];
+            }
+            for &v in &neighbours[u] {
+                if elevation_m[v] < sea_level_m && comp_id[v] == u32::MAX {
+                    comp_id[v] = id;
+                    queue.push_back(v);
+                }
+            }
+        }
+        if len > best_len || (len == best_len && min_elev.total_cmp(&best_min_elev) == Ordering::Less) {
+            best_len = len;
+            best_min_elev = min_elev;
+            best_id = id;
+        }
+    }
+
+    if best_id == u32::MAX {
+        return vec![false; n];
+    }
+    comp_id.into_iter().map(|id| id == best_id).collect()
 }
 
 /// Ordered `f64` wrapper for deterministic max-heap routing (`total_cmp`).
@@ -1749,5 +1847,66 @@ mod tests {
         assert_eq!(r1, r2);
         assert_eq!(e1, e2);
         assert_eq!(rec1, rec2);
+    }
+
+    #[test]
+    fn cold_phase_temperature_and_deglaciated_mask() {
+        let temps = [10.0, 2.5, -3.0, 0.0];
+        let cooled = cold_phase_temperature(&temps, 5.0);
+        assert_eq!(cooled, vec![5.0, -2.5, -8.0, -5.0]);
+        assert_eq!(cold_phase_temperature(&temps, 0.0), temps.to_vec());
+
+        // cover_m = 1.0: true iff cold >= 1.0 && present < 1.0
+        let cold_ice = [0.0, 0.99, 1.0, 10.0, 10.0, 5.0];
+        let present_ice = [0.0, 0.0, 0.0, 0.99, 1.0, 2.5];
+        let mask = deglaciated_mask(&cold_ice, &present_ice, 1.0);
+        assert_eq!(mask, vec![false, false, true, true, false, false]);
+    }
+
+    #[test]
+    fn glacial_margin_mask_finds_edge_cells_only() {
+        // 1D chain: 0 -- 1 -- 2 -- 3 -- 4
+        let nbs = vec![vec![1], vec![0, 2], vec![1, 3], vec![2, 4], vec![3]];
+        // Ice-free fast path
+        assert_eq!(glacial_margin_mask(&[0.0; 5], &nbs, 1.0), vec![false; 5]);
+
+        // Ice covers 1, 2, 3; 0 and 4 are bare.
+        // Edges are 1 and 3; interior cell 2 is not a margin.
+        let ice = [0.5, 1.0, 50.0, 2.0, 0.0];
+        assert_eq!(glacial_margin_mask(&ice, &nbs, 1.0), vec![false, true, false, true, false]);
+
+        // Fully glaciated world has no margins.
+        let all_ice = [10.0, 20.0, 30.0, 40.0, 50.0];
+        assert_eq!(glacial_margin_mask(&all_ice, &nbs, 1.0), vec![false; 5]);
+    }
+
+    #[test]
+    fn ocean_connected_mask_separates_fjords_from_enclosed_basins() {
+        // 0-1-2: open ocean (-2000, -1500, -800)
+        // 3: narrow fjord mouth connected to 2 (-120)
+        // 4: fjord head connected to 3 (-300)
+        // 5: coastal barrier ridge (+200) separating fjord from inland basin
+        // 6: enclosed glacial overdeepening below sea level (-400)
+        // 7: highland (+900)
+        let elev = [-2000.0, -1500.0, -800.0, -120.0, -300.0, 200.0, -400.0, 900.0];
+        let nbs = vec![
+            vec![1],       // 0: ocean
+            vec![0, 2],    // 1: ocean
+            vec![1, 3],    // 2: ocean
+            vec![2, 4],    // 3: fjord mouth
+            vec![3, 5],    // 4: fjord head
+            vec![4, 6, 7], // 5: land ridge
+            vec![5, 7],    // 6: enclosed basin below sea level
+            vec![5, 6],    // 7: highland
+        ];
+        let expected = vec![true, true, true, true, true, false, false, false];
+        let run1 = ocean_connected_mask(&elev, 0.0, &nbs);
+        let run2 = ocean_connected_mask(&elev, 0.0, &nbs);
+        assert_eq!(run1, expected);
+        assert_eq!(run1, run2);
+
+        // All-land world yields all-false.
+        let all_land = vec![10.0; elev.len()];
+        assert_eq!(ocean_connected_mask(&all_land, 0.0, &nbs), vec![false; elev.len()]);
     }
 }
