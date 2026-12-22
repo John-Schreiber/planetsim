@@ -344,12 +344,14 @@ disagree on order, this list wins.
       ground ([worklog](../worklogs/2026-12-21-plants-sway.md)).
     - [ ] Owner to watch the motion live: pulses, judder, amount
       (`sway_max`), and whether grass should stop while paused.
-    - [ ] **Plan step 3, next**: shapes from each lineage's own height and
-      form, adding cushions and branching stalks. Today all plants are three
-      variants of one 0.3 m herb. Taller forms are what will show at 100 m
-      and beyond.
-    - [ ] **Plan step 4**: lineage colours and marks; haze and sky light on
-      plants as on the ground.
+    - [x] **Plan step 3** (branch `plants-forms`, not yet merged or visually
+      reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
+      shapes from each lineage's own height and form, adding stalk, crown and
+      blob blocks with LOD0/LOD1 and order/habitus-driven scatter.
+    - [x] **Plan step 4** (branch `plants-forms`, not yet merged or visually
+      reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
+      lineage tint, trait marks (`has_flowers`, `has_thorns`, `has_needles`)
+      and baked vertex AO replacing `Scatter::base_dark`.
     - [ ] **Plan step 5**: ranges and hand-over to the far cover, whose
       fixed palette shows a red forest as green.
     - [ ] **Plan step 6**: mats; humus and moss colours in the litter, which
