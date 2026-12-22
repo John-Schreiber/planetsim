@@ -40,6 +40,15 @@ pub struct ClimateFields {
     pub precip_phase: Vec<f64>,
     pub global_mean_c: f64,
     pub itcz_deg: f64,
+    /// Solar luminosity factor `L(t) / L_0` (Gough 1981).
+    #[serde(default)]
+    pub solar_factor: f64,
+    /// Global ozone UV shield (`0..=1`) derived from atmospheric O₂.
+    #[serde(default)]
+    pub ozone_shield: f64,
+    /// Surface biologically effective UV flux relative to modern Earth (~1.0).
+    #[serde(default)]
+    pub surface_uv_factor: f64,
 }
 
 /// Per-tick tendency of [`ClimateFields`] published when climate solves on a
@@ -77,6 +86,9 @@ impl ClimateTendency {
             precip_phase: diff(&solved.precip_phase, &current.precip_phase),
             global_mean_c: (solved.global_mean_c - current.global_mean_c) * inv,
             itcz_deg: (solved.itcz_deg - current.itcz_deg) * inv,
+            solar_factor: 0.0,
+            ozone_shield: 0.0,
+            surface_uv_factor: 0.0,
         };
         self.ticks_left = cadence;
     }
@@ -247,6 +259,9 @@ impl ClimateTendency {
             precip_phase,
             global_mean_c: r.global_mean_c,
             itcz_deg: r.itcz_deg,
+            solar_factor: 0.0,
+            ozone_shield: 0.0,
+            surface_uv_factor: 0.0,
         };
     }
 }
@@ -620,6 +635,9 @@ impl ClimateGrid {
             },
             global_mean_c: c.global_mean_c,
             itcz_deg: c.itcz_deg,
+            solar_factor: c.solar_factor,
+            ozone_shield: c.ozone_shield,
+            surface_uv_factor: c.surface_uv_factor,
         }
     }
 
@@ -708,6 +726,9 @@ impl ClimateGrid {
             precip_phase: Vec::new(),
             global_mean_c: c.global_mean_c,
             itcz_deg: c.itcz_deg,
+            solar_factor: c.solar_factor,
+            ozone_shield: c.ozone_shield,
+            surface_uv_factor: c.surface_uv_factor,
         }
     }
 }

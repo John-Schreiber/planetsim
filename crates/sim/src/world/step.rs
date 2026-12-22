@@ -243,6 +243,16 @@ impl World {
         let sp = crate::prof::span("carbon/sea_level");
         self.update_sea_level();
         drop(sp);
+        let age_yr = self.params.climate.star_age_start_yr + self.time_yr;
+        let solar_factor = self.params.climate.solar_luminosity_factor(age_yr);
+        let ozone_shield = self.params.climate.ozone_shield();
+        let surface_uv_factor = self.params.climate.surface_uv_factor(solar_factor);
+        self.climate_grid.climate.solar_factor = solar_factor;
+        self.climate_grid.climate.ozone_shield = ozone_shield;
+        self.climate_grid.climate.surface_uv_factor = surface_uv_factor;
+        self.climate.solar_factor = solar_factor;
+        self.climate.ozone_shield = ozone_shield;
+        self.climate.surface_uv_factor = surface_uv_factor;
         let total_area: f64 = self.area_m2.iter().sum();
         let k = self.params.climate.dust_albedo_per_g_m2.max(1e-12);
         let impact_dust_kg_m2 = self.impact_dust_kg / total_area;

@@ -621,3 +621,43 @@ max = 1.0
 default = 0.35
 category = "Atmosphere"
 doc = "Weight blending bare land planetary albedo toward the exposed rock's albedo from materials.toml (0 = uniform albedo_land, off-switch)."
+
+[[knob]]
+key = "atmosphere.star_age_start"
+field = "climate.star_age_start_yr"
+units = "yr"
+min = 0.0
+max = 1.0e11
+default = 4.56e9
+category = "Atmosphere"
+doc = "Planet/star age at simulation time t = 0; defaults to modern Earth (4.56 Gyr) so existing tests keep 1.0× sunlight."
+
+[[knob]]
+key = "atmosphere.star_age_modern"
+field = "climate.star_age_modern_yr"
+units = "yr"
+min = 1.0e6
+max = 1.0e11
+default = 4.56e9
+category = "Atmosphere"
+doc = "Reference age at which solar luminosity equals solar_constant."
+
+[[knob]]
+key = "atmosphere.faint_young_sun_k"
+field = "climate.faint_young_sun_k"
+units = ""
+min = 0.0
+max = 2.0
+default = 0.4
+category = "Atmosphere"
+doc = "Gough (1981) faint-young-Sun dimming coefficient k in L(t)/L_0 = 1 / (1 + k * (1 - t / t_modern))."
+
+[[knob]]
+key = "atmosphere.ozone_o2_half"
+field = "climate.ozone_o2_half_bar"
+units = "bar"
+min = 1.0e-6
+max = 1.0
+default = 0.001
+category = "Atmosphere"
+doc = "O₂ partial pressure at which the global ozone UV shield reaches 0.5 (Chapman/Kasting steep rise at low O₂)."
