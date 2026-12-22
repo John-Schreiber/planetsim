@@ -77,7 +77,8 @@ pub(crate) fn vertex_output_wgsl() -> String {
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
-    @location(1) world_normal: vec3<f32>,
+    // xyz: world normal; w: share of cells with 3D plant orders (plant_rgb validity).
+    @location(1) world_normal: vec4<f32>,
     // Sand, rock, mud; w: ice-coast weight minus volcanic glow.
     @location(2) coast: vec4<f32>,
     // Where two rocks meet: the light one's share, and the step to its colour as stored (`cell_record.rs`).
@@ -85,14 +86,15 @@ struct VertexOutput {
     @location(4) lod_info: vec4<f32>,
     @location(5) color: vec4<f32>,
     @location(6) life: vec4<f32>,
-    @location(7) sphere_up: vec3<f32>,
+    // xyz: unit sphere direction; w: weighted average plant lineage blue (premultiplied by w).
+    @location(7) sphere_up: vec4<f32>,
     @location(8) climate: vec4<f32>,
     @location(9) ground_a: vec4<f32>,
     @location(10) ground_b: vec4<f32>,
     @location(11) ground_c: vec4<f32>,
     @location(12) ground_d: vec4<f32>,
-    // x: wildfire activity, y: share of the sea that is frozen.
-    @location(13) fire_ice: vec2<f32>,
+    // x: wildfire activity, y: share of the sea that is frozen, zw: weighted plant lineage red, green.
+    @location(13) fire_ice: vec4<f32>,
     // x: cells' height floored at sea level, y: what the surface adds to the coast
     // surface (m), z: the cells' height code, w: the cells' coast noise amplitude.
     @location(14) coast_fd: vec4<f32>,
@@ -162,8 +164,11 @@ fn snow_wgsl() -> String {
 fn sheen_wgsl() -> String {
     let r = crate::input::camera::relief_config();
     let litter = plant_litter();
+    let lineage_tint = sim_detail::tables::RolesTable::load()
+        .map(|t| t.plants.lineage_tint.clamp(0.0, 1.0) as f32)
+        .unwrap_or(0.0);
     format!(
-        "const SHEEN_PLANT: f32 = {};\nconst SHEEN_DRY: f32 = {};\nconst SHEEN_WET: f32 = {};\nconst SHEEN_WET_FROM: f32 = {};\nconst SHEEN_SNOW: f32 = {};\nconst SHEEN_SEA_ICE: f32 = {};\nconst PLANT_MUTE: f32 = {};\nconst PLANT_MUTE_WET: f32 = {};\nconst PLANT_LITTER: vec3<f32> = vec3<f32>({}, {}, {});",
+        "const SHEEN_PLANT: f32 = {};\nconst SHEEN_DRY: f32 = {};\nconst SHEEN_WET: f32 = {};\nconst SHEEN_WET_FROM: f32 = {};\nconst SHEEN_SNOW: f32 = {};\nconst SHEEN_SEA_ICE: f32 = {};\nconst PLANT_MUTE: f32 = {};\nconst PLANT_MUTE_WET: f32 = {};\nconst PLANT_LITTER: vec3<f32> = vec3<f32>({}, {}, {});\nconst PLANT_LINEAGE_TINT: f32 = {};",
         wgsl_f32(r.sheen_plant),
         wgsl_f32(r.sheen_dry),
         wgsl_f32(r.sheen_wet),
@@ -175,6 +180,7 @@ fn sheen_wgsl() -> String {
         wgsl_f32(litter[0]),
         wgsl_f32(litter[1]),
         wgsl_f32(litter[2]),
+        wgsl_f32(lineage_tint),
     )
 }
 

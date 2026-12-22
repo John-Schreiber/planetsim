@@ -226,6 +226,8 @@ pub(crate) struct Frame {
     /// Life per region and lineage (life-roles spec §8.2).
     #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
     pub(crate) life_regions: std::sync::Arc<sim::evolution::LifeSnapshot>,
+    /// Per-region top land-producer orders for 3D plant rendering (plan step 3).
+    pub(crate) plant_orders: std::sync::Arc<sim_lore::stand::PlantOrders>,
 }
 
 #[derive(Resource)]

@@ -614,6 +614,295 @@ pub fn stand_cells(world: &World, stands: &Stands) -> Vec<u32> {
     })
 }
 
+// ------------------------------------------------ plant order summaries
+
+/// Default cap on land producer orders summarized per life region (plan D2).
+pub const ORDERS_PER_SPOT: usize = 3;
+
+/// Which 3D figure row (`roles.toml`) a stand-forming order maps to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PlantForm {
+    Canopy,
+    Shrub,
+    Herb,
+    Carpet,
+}
+
+impl PlantForm {
+    /// The `[[figure]]` id in `crates/sim/data/roles.toml`.
+    pub fn figure_id(self) -> &'static str {
+        match self {
+            PlantForm::Canopy => "canopy",
+            PlantForm::Shrub => "shrub",
+            PlantForm::Herb => "herb",
+            PlantForm::Carpet => "carpet",
+        }
+    }
+
+    /// True for low ground-layer forms (`herb`, `carpet`).
+    pub fn is_low(self) -> bool {
+        matches!(self, PlantForm::Herb | PlantForm::Carpet)
+    }
+}
+
+/// Map a lineage's [`Habitus`] layer and height to its 3D plant figure form.
+/// Crusts are ground-cover mats and return `None` (no 3D mesh).
+pub fn habitus_form(h: &Habitus) -> Option<PlantForm> {
+    match h.layer {
+        Layer::Canopy => {
+            if h.height >= 3.0 {
+                Some(PlantForm::Canopy)
+            } else {
+                Some(PlantForm::Shrub)
+            }
+        }
+        Layer::Ground => {
+            if h.height >= 1.0 {
+                Some(PlantForm::Shrub)
+            } else if h.blade < 0.3 && h.height <= 0.4 {
+                Some(PlantForm::Carpet)
+            } else {
+                Some(PlantForm::Herb)
+            }
+        }
+        Layer::Climber => Some(PlantForm::Herb),
+        Layer::Crust => None,
+    }
+}
+
+/// Read-only summary of one land producer order for 3D plant rendering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlantOrderSummary {
+    pub order_id: u32,
+    /// Normalized share of the region's summarized producer orders (sums to 1).
+    pub share: f32,
+    pub form: PlantForm,
+    pub height_m: f32,
+    pub crown: f32,
+    pub crown_size: f32,
+    pub openness: f32,
+    pub clumping: f32,
+    pub blade: f32,
+    pub twist: f32,
+    pub rough: f32,
+    pub rgb: [f32; 3],
+    pub rgb2: [f32; 3],
+    /// Dominant lineage carries flowers, fruit or spores marks (`bodies.toml`).
+    pub has_flowers: bool,
+    /// Dominant lineage carries thorns or spines marks (`bodies.toml`).
+    pub has_thorns: bool,
+    /// Dominant lineage carries needles or cones marks (`bodies.toml`).
+    pub has_needles: bool,
+}
+
+impl PlantOrderSummary {
+    /// Convert habitus parameters into `sim_detail::figure_mesh` inputs.
+    pub fn inputs(&self) -> BTreeMap<String, f64> {
+        let height_m = match self.form {
+            PlantForm::Canopy => (self.height_m as f64).clamp(3.0, 35.0),
+            PlantForm::Shrub => (self.height_m as f64).clamp(0.6, 3.5),
+            PlantForm::Herb => (self.height_m as f64).clamp(0.08, 1.2),
+            PlantForm::Carpet => (self.height_m as f64).clamp(0.04, 0.35),
+        };
+        let mut m = BTreeMap::new();
+        m.insert("height_m".into(), height_m);
+        m.insert("crown".into(), (self.crown as f64).clamp(0.0, 1.0));
+        m.insert("crown_size".into(), (self.crown_size as f64).clamp(0.1, 2.0));
+        m.insert("openness".into(), (self.openness as f64).clamp(0.0, 1.0));
+        m.insert("clumping".into(), (self.clumping as f64).clamp(0.0, 1.0));
+        m.insert("blade".into(), (self.blade as f64).clamp(0.0, 1.0));
+        m.insert("twist".into(), (self.twist as f64).clamp(0.0, 1.0));
+        m.insert("rough".into(), (self.rough as f64).clamp(0.0, 1.0));
+        m.insert("u".into(), 0.5);
+        let f = |b: bool| if b { 1.0 } else { 0.0 };
+        m.insert("trait:flowers".into(), f(self.has_flowers));
+        m.insert("trait:fruit".into(), f(self.has_flowers));
+        m.insert("trait:spores".into(), f(self.has_flowers));
+        m.insert("trait:thorns".into(), f(self.has_thorns));
+        m.insert("trait:spines".into(), f(self.has_thorns));
+        m.insert("trait:needles".into(), f(self.has_needles));
+        m.insert("trait:cones".into(), f(self.has_needles));
+        m
+    }
+}
+
+/// Top land producer order summaries per life region, plus the nearest life
+/// region index for each terrain cell.
+#[derive(Clone, Debug, Default)]
+pub struct PlantOrders {
+    /// Per life region: up to `orders_per_spot` orders sorted by biomass descending.
+    pub regions: Vec<Vec<PlantOrderSummary>>,
+    /// Per life region: biomass-weighted average sRGB colour of crust/mat orders
+    /// (`Layer::Crust`), which spawn no 3D meshes and only tint the ground cover.
+    pub mat_rgb: Vec<Option<[f32; 3]>>,
+    /// Per terrain cell: nearest life region index.
+    pub cell_region: Vec<u32>,
+}
+
+impl PlantOrders {
+    /// Summarized producer orders at terrain cell `cell_i`, if any.
+    pub fn for_cell(&self, cell_i: usize) -> &[PlantOrderSummary] {
+        let Some(&r) = self.cell_region.get(cell_i) else { return &[] };
+        self.regions.get(r as usize).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Weighted average sRGB colour of crust/mat orders at terrain cell `cell_i`, if any.
+    pub fn mat_rgb_for_cell(&self, cell_i: usize) -> Option<[f32; 3]> {
+        let Some(&r) = self.cell_region.get(cell_i) else { return None };
+        self.mat_rgb.get(r as usize).copied().flatten()
+    }
+
+    /// Share-weighted average sRGB lineage colour for terrain cell `cell_i`,
+    /// falling back to crust/mat order colour when no 3D producer orders grow there.
+    pub fn average_rgb_for_cell(&self, cell_i: usize) -> Option<[f32; 3]> {
+        average_order_rgb(self.for_cell(cell_i)).or_else(|| self.mat_rgb_for_cell(cell_i))
+    }
+}
+
+/// Share-weighted average colour of `orders`, or `None` if empty or total share is zero.
+pub fn average_order_rgb(orders: &[PlantOrderSummary]) -> Option<[f32; 3]> {
+    let mut sum = [0.0f64; 3];
+    let mut total = 0.0f64;
+    for o in orders {
+        let w = (o.share as f64).max(0.0);
+        if w <= 0.0 {
+            continue;
+        }
+        total += w;
+        sum[0] += w * (o.rgb[0] as f64).clamp(0.0, 1.0);
+        sum[1] += w * (o.rgb[1] as f64).clamp(0.0, 1.0);
+        sum[2] += w * (o.rgb[2] as f64).clamp(0.0, 1.0);
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    Some([(sum[0] / total) as f32, (sum[1] / total) as f32, (sum[2] / total) as f32])
+}
+
+/// Build read-only 3D plant order summaries for every life region in `world`.
+/// Does not modify simulation state or touch any RNG stream.
+pub fn plant_orders(world: &World, looks: &mut Looks, orders_per_spot: usize) -> PlantOrders {
+    let life = &world.life;
+    let n = life.space.len();
+    if orders_per_spot == 0 || n == 0 {
+        return PlantOrders::default();
+    }
+    // Aggregate per (region, order_id): total weighted biomass and dominant lineage's habitus.
+    #[derive(Clone, Copy)]
+    struct Acc {
+        total: f64,
+        best_pop: f64,
+        habitus: Habitus,
+        form: PlantForm,
+        has_flowers: bool,
+        has_thorns: bool,
+        has_needles: bool,
+    }
+    let mut per_region: Vec<BTreeMap<u32, Acc>> = vec![BTreeMap::new(); n];
+    // Crust/mat orders (`Layer::Crust`) have no 3D mesh; accumulate weighted sRGB colour per region.
+    let mut mat_per_region: Vec<Option<(f64, [f64; 3])>> = vec![None; n];
+    for (li, l) in life.lineages.iter().enumerate() {
+        if base_layer(l).is_none() {
+            continue;
+        }
+        let look = looks.get(life, l);
+        let Some(h) = habitus(l, &look) else { continue };
+        let w = presence(l);
+        let Some(form) = habitus_form(&h) else {
+            for (r, &pop) in l.pop.iter().enumerate() {
+                if pop <= 0.0 || r >= n {
+                    continue;
+                }
+                let x = pop as f64 * w;
+                let acc = mat_per_region[r].get_or_insert((0.0, [0.0f64; 3]));
+                acc.0 += x;
+                acc.1[0] += x * (h.colour[0] as f64).clamp(0.0, 1.0);
+                acc.1[1] += x * (h.colour[1] as f64).clamp(0.0, 1.0);
+                acc.1[2] += x * (h.colour[2] as f64).clamp(0.0, 1.0);
+            }
+            continue;
+        };
+        let order_id = life.order_of(li);
+        let chosen = life.choose_body(l, life.plate_seeds(l).1);
+        let marks = life.marks_for(l, chosen.plan);
+        let has_flowers = marks.iter().any(|&m| matches!(m, "flowers" | "fruit" | "spores"));
+        let has_thorns = marks.iter().any(|&m| matches!(m, "thorns" | "spines"));
+        let has_needles = marks.iter().any(|&m| matches!(m, "needles" | "cones"));
+        for (r, &pop) in l.pop.iter().enumerate() {
+            if pop <= 0.0 || r >= n {
+                continue;
+            }
+            let x = pop as f64 * w;
+            let entry = per_region[r].entry(order_id).or_insert(Acc {
+                total: 0.0,
+                best_pop: -1.0,
+                habitus: h,
+                form,
+                has_flowers,
+                has_thorns,
+                has_needles,
+            });
+            entry.total += x;
+            if x > entry.best_pop {
+                entry.best_pop = x;
+                entry.habitus = h;
+                entry.form = form;
+                entry.has_flowers = has_flowers;
+                entry.has_thorns = has_thorns;
+                entry.has_needles = has_needles;
+            }
+        }
+    }
+    let regions: Vec<Vec<PlantOrderSummary>> = per_region
+        .into_iter()
+        .map(|map| {
+            let mut items: Vec<(u32, Acc)> = map.into_iter().collect();
+            items.sort_by(|a, b| b.1.total.total_cmp(&a.1.total).then_with(|| a.0.cmp(&b.0)));
+            items.truncate(orders_per_spot);
+            let sum: f64 = items.iter().map(|(_, a)| a.total).sum();
+            if sum <= 0.0 {
+                return Vec::new();
+            }
+            items
+                .into_iter()
+                .map(|(order_id, a)| {
+                    let h = a.habitus;
+                    PlantOrderSummary {
+                        order_id,
+                        share: (a.total / sum) as f32,
+                        form: a.form,
+                        height_m: h.height,
+                        crown: h.crown,
+                        crown_size: h.crown_size,
+                        openness: h.openness,
+                        clumping: h.clumping,
+                        blade: h.blade,
+                        twist: h.twist,
+                        rough: h.rough,
+                        rgb: h.colour,
+                        rgb2: h.colour2,
+                        has_flowers: a.has_flowers,
+                        has_thorns: a.has_thorns,
+                        has_needles: a.has_needles,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let mat_rgb: Vec<Option<[f32; 3]>> = mat_per_region
+        .into_iter()
+        .map(|acc| {
+            let (sum, rgb) = acc?;
+            if sum <= 0.0 {
+                return None;
+            }
+            Some([(rgb[0] / sum) as f32, (rgb[1] / sum) as f32, (rgb[2] / sum) as f32])
+        })
+        .collect();
+    let cell_region = sim::render::map_nearest_regions(world, |r| r as u32);
+    PlantOrders { regions, mat_rgb, cell_region }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -791,5 +1080,153 @@ mod tests {
             }
         }
         assert!(forests > 0, "some region is wet and warm enough for forest");
+    }
+
+    #[test]
+    fn habitus_form_mapping_and_inputs() {
+        let base = Habitus {
+            node: 1,
+            layer: Layer::Canopy,
+            height: 12.0,
+            crown: 0.4,
+            crown_size: 0.5,
+            openness: 0.6,
+            spacing: 1.5,
+            clumping: 0.3,
+            blade: 0.7,
+            twist: 0.2,
+            gloss: 0.1,
+            rough: 0.5,
+            colour: [0.2, 0.5, 0.2],
+            colour2: [0.3, 0.2, 0.1],
+        };
+        assert_eq!(habitus_form(&base), Some(PlantForm::Canopy));
+        assert_eq!(habitus_form(&Habitus { height: 2.2, ..base }), Some(PlantForm::Shrub));
+        assert_eq!(habitus_form(&Habitus { layer: Layer::Ground, height: 1.4, ..base }), Some(PlantForm::Shrub));
+        assert_eq!(habitus_form(&Habitus { layer: Layer::Ground, height: 0.25, blade: 0.1, ..base }), Some(PlantForm::Carpet));
+        assert_eq!(habitus_form(&Habitus { layer: Layer::Ground, height: 0.45, blade: 0.6, ..base }), Some(PlantForm::Herb));
+        assert_eq!(habitus_form(&Habitus { layer: Layer::Climber, height: 0.8, ..base }), Some(PlantForm::Herb));
+        assert_eq!(habitus_form(&Habitus { layer: Layer::Crust, height: 0.01, ..base }), None);
+
+        let summary = PlantOrderSummary {
+            order_id: 7,
+            share: 1.0,
+            form: PlantForm::Canopy,
+            height_m: 120.0,
+            crown: 1.5,
+            crown_size: 0.01,
+            openness: -0.2,
+            clumping: 0.4,
+            blade: 0.8,
+            twist: 0.3,
+            rough: 0.6,
+            rgb: [0.2, 0.5, 0.2],
+            rgb2: [0.3, 0.2, 0.1],
+            has_flowers: true,
+            has_thorns: false,
+            has_needles: true,
+        };
+        let inputs = summary.inputs();
+        assert_eq!(inputs["height_m"], 35.0);
+        assert_eq!(inputs["crown"], 1.0);
+        assert_eq!(inputs["crown_size"], 0.1);
+        assert_eq!(inputs["openness"], 0.0);
+        assert_eq!(inputs["u"], 0.5);
+        assert_eq!(inputs["trait:flowers"], 1.0);
+        assert_eq!(inputs["trait:thorns"], 0.0);
+        assert_eq!(inputs["trait:needles"], 1.0);
+        assert!(inputs.values().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn plant_orders_are_deterministic_and_capped() {
+        let w = world();
+        let before = w.snapshot_bytes().unwrap();
+        let mut looks = Looks::new();
+        let a = plant_orders(&w, &mut looks, ORDERS_PER_SPOT);
+        let b = plant_orders(&w, &mut Looks::new(), ORDERS_PER_SPOT);
+        assert_eq!(a.regions, b.regions);
+        assert_eq!(a.cell_region, b.cell_region);
+        assert_eq!(a.regions.len(), w.life.space.len());
+        assert_eq!(a.cell_region.len(), w.space.len());
+        for region in &a.regions {
+            assert!(region.len() <= ORDERS_PER_SPOT);
+            if !region.is_empty() {
+                let sum: f32 = region.iter().map(|o| o.share).sum();
+                assert!((sum - 1.0).abs() < 1e-4, "shares sum to 1: {sum}");
+            }
+        }
+        assert!(a.for_cell(w.space.len() + 100).is_empty());
+        assert!(w.snapshot_bytes().unwrap() == before, "plant_orders must not mutate the world");
+    }
+
+    #[test]
+    fn average_order_rgb_weights_by_share_and_handles_empty() {
+        assert_eq!(average_order_rgb(&[]), None);
+        let mk = |share, rgb| PlantOrderSummary {
+            order_id: 1,
+            share,
+            form: PlantForm::Canopy,
+            height_m: 10.0,
+            crown: 0.5,
+            crown_size: 0.4,
+            openness: 0.5,
+            clumping: 0.5,
+            blade: 0.5,
+            twist: 0.2,
+            rough: 0.4,
+            rgb,
+            rgb2: [0.2, 0.2, 0.2],
+            has_flowers: false,
+            has_thorns: false,
+            has_needles: false,
+        };
+        assert_eq!(average_order_rgb(&[mk(0.0, [1.0, 0.0, 0.0])]), None);
+        let mixed = average_order_rgb(&[mk(0.75, [0.8, 0.2, 0.1]), mk(0.25, [0.0, 0.6, 0.9])]).expect("weighted colour");
+        assert!((mixed[0] - 0.6).abs() < 1e-6);
+        assert!((mixed[1] - 0.3).abs() < 1e-6);
+        assert!((mixed[2] - 0.3).abs() < 1e-6);
+        let orders = PlantOrders {
+            regions: vec![vec![mk(1.0, [0.9, 0.1, 0.2])], vec![]],
+            mat_rgb: vec![None, Some([0.4, 0.5, 0.3])],
+            cell_region: vec![0, 1],
+        };
+        assert_eq!(orders.average_rgb_for_cell(0), Some([0.9, 0.1, 0.2]));
+        assert_eq!(orders.average_rgb_for_cell(1), Some([0.4, 0.5, 0.3]));
+        assert_eq!(orders.mat_rgb_for_cell(0), None);
+        assert_eq!(orders.mat_rgb_for_cell(1), Some([0.4, 0.5, 0.3]));
+        assert_eq!(orders.average_rgb_for_cell(99), None);
+    }
+
+    #[test]
+    fn crust_mats_tint_bare_early_land_without_spawning_3d_orders() {
+        let mut w = world();
+        let n = w.life.space.len();
+        let mut mat_a = producer(&w, 0, 95_000);
+        mat_a.innov &= !bit(MULTICELLULAR);
+        mat_a.pop = vec![0.0; n];
+        let mut mat_b = producer(&w, 0, 95_001);
+        mat_b.innov &= !bit(MULTICELLULAR);
+        mat_b.pop = vec![0.0; n];
+        let r_target = (0..n).find(|&r| w.life.env[r].land > 0.02).expect("a land region");
+        mat_a.pop[r_target] = 3.0;
+        mat_b.pop[r_target] = 1.0;
+        // Isolate the world to only these two crust/mat lineages.
+        w.life.lineages = vec![mat_a.clone(), mat_b.clone()];
+        let mut looks = Looks::new();
+        let rgb_a = habitus(&mat_a, &looks.get(&w.life, &mat_a)).expect("mat_a habitus").colour;
+        let rgb_b = habitus(&mat_b, &looks.get(&w.life, &mat_b)).expect("mat_b habitus").colour;
+        assert_eq!(habitus_form(&habitus(&mat_a, &looks.get(&w.life, &mat_a)).unwrap()), None);
+
+        let orders = plant_orders(&w, &mut looks, ORDERS_PER_SPOT);
+        assert!(orders.regions[r_target].is_empty(), "crusts must not spawn 3D plant orders");
+        let mat_col = orders.mat_rgb[r_target].expect("mat colour recorded for bare early-land region");
+        for k in 0..3 {
+            let expected = (3.0 * rgb_a[k] + 1.0 * rgb_b[k]) / 4.0;
+            assert!((mat_col[k] - expected).abs() < 1e-5, "channel {k}: {mat_col:?} vs {expected}");
+        }
+        let cell_i = orders.cell_region.iter().position(|&r| r as usize == r_target).expect("cell mapped to target region");
+        assert_eq!(orders.average_rgb_for_cell(cell_i), Some(mat_col));
+        assert_eq!(orders.mat_rgb_for_cell(cell_i), Some(mat_col));
     }
 }

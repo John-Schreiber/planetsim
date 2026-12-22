@@ -621,7 +621,7 @@ fn gt_plane(w: vec4<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p_w = in.world_position.xyz;
-    let up = normalize(in.sphere_up);
+    let up = normalize(in.sphere_up.xyz);
     // Bench ablation (bench.rs `Ablate`; the constant is prepended by
     // effects.rs and false outside the bench, so this folds away): the
     // ground at its vertex colour, unlit, so vertex and raster cost can be
@@ -629,7 +629,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (BENCH_FLAT || DEBUG_ID != 0u) {
         return vec4<f32>(in.color.rgb, 1.0);
     }
-    let n0 = normalize(in.world_normal);
+    let n0 = normalize(in.world_normal.xyz);
     let cam_w = world_from_pc(g.camera.xyz, g.origin.xyz);
     let v = normalize(cam_w - p_w);
     let footprint = length(fwidth(p_w));
@@ -804,6 +804,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // their slope tilting the normal in place of the bump above.
         var tex_b = 1.0;
         var tex_h = 0.0;
+        var litter_w = 0.0;
         if (tw > 0.0) {
             let geo_t = clamp(geo, 0.0, 1.0);
             let snow_t = smoothstep(0.62, 0.67, height) * (1.0 - 0.6 * clamp(geo_t * 1.5, 0.0, 1.0));
@@ -812,6 +813,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // the cover, except where steep ground or snow takes over. Its brightness averages 1, so the
             // cover colour is the same at every distance.
             let litter_t = clamp(in.life.x, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, geo_t)) * (1.0 - snow_t);
+            litter_w = litter_t * tw;
             let w4 = vec4<f32>(max(1.0 - snow_t - loose_t, 0.0) * (1.0 - litter_t), loose_t * (1.0 - litter_t), snow_t, litter_t);
             // Tangents along the cube face's own axes: the textures' (u, v).
             let fuv = sphere_to_cube_uv(up);
@@ -882,11 +884,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let wet = smoothstep(0.15, 0.65, in.ground_c.z);
             let herbs = mix(vec3<f32>(1.30, 1.08, 0.62), vec3<f32>(0.80, 1.18, 0.62), wet);
             let plant = mix(herbs, vec3<f32>(0.52, 0.74, 0.55), forest);
-            base *= mix(vec3<f32>(1.0), plant, thick * g.params.z);
+            let plant_rgb_raw = vec3<f32>(in.fire_ice.z, in.fire_ice.w, in.sphere_up.w);
+            let has_plant_rgb = clamp(in.world_normal.w, 0.0, 1.0);
+            let fixed_cover = base * plant;
+            let plant_rgb = select(fixed_cover, plant_rgb_raw / max(has_plant_rgb, 1e-4), has_plant_rgb > 0.01);
+            let cover_col = mix(fixed_cover, plant_rgb, PLANT_LINEAGE_TINT * has_plant_rgb);
+            base = mix(base, cover_col, thick * g.params.z);
             base *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 1.0, 0.75), max(cover - thick, 0.0) * g.params.z);
             // Muted at the same lightness, whatever the pigment (`plant_mute`, relief.toml): toward the dead
             // leaves and litter that show among the live ones, less on wet or wooded ground.
             base = muted(base, PLANT_LITTER, PLANT_MUTE * mix(1.0, PLANT_MUTE_WET, max(wet, forest)) * thick);
+            // Subtle humus-and-moss tint in plant litter (instead of brightness-only tex_b):
+            // warmer dark brown-olive humus on drier/wooded ground, cooler muted green-olive
+            // moss on wet/low-cover ground.
+            let moss_t = wet * (1.0 - forest);
+            let humus_col = vec3<f32>(1.06, 0.95, 0.80);
+            let moss_col = vec3<f32>(0.88, 1.05, 0.86);
+            let litter_tint = mix(humus_col, moss_col, moss_t);
+            let litter_depth = clamp(1.0 - tex_b, 0.0, 0.5);
+            base *= mix(vec3<f32>(1.0), litter_tint, litter_w * (0.35 + 0.8 * litter_depth));
             let canopy = in.life.y * in.life.x;
             // Groves and the gaps between them, and finer, single crowns
             // (two scales of the baked crown tile, the fine one turned so

@@ -222,6 +222,10 @@ spacing_m = 0.2            # TUNE
 full_m = 8.0               # TUNE
 range_m = 150.0            # plan D3: tufts and cushions to 150 m
 fade_share = 0.2           # thinning to none over the last 20 % of the range (plan §1)
+shrub_range_m = 300.0      # plan D3: shrubs to 300 m
+shrub_lod0_m = 50.0        # shrub LOD0 cutoff distance (m)
+canopy_range_m = 900.0     # plan D3: tall canopy stalks to ~1 km
+canopy_lod0_m = 120.0      # canopy LOD0 cutoff distance (m)
 # Clumps: a two-scale value field with cells this size (metres); in its
 # gaps only `clump_gap` of the plants stand.
 clump_m = 3.0              # TUNE
@@ -270,6 +274,9 @@ gust_scatter_m = 4.0
 sway_lean = 0.4
 sway_gust = 0.4
 sway_flutter = 0.2
+# Lineage colour blend (plan D1): 0.0 matches the ground cover palette,
+# 1.0 uses each order's habitus colour directly.
+lineage_tint = 0.6
 max_instances = 40000
 
 # ANCHOR: draw

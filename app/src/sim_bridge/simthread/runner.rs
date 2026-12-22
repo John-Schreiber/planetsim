@@ -76,6 +76,12 @@ struct SimLoopState {
     generation: u64,
     forecast: Option<sim_lore::forecast::Forecast>,
     history: Vec<sim_lore::forecast::Probe>,
+    looks: sim_lore::look::Looks,
+    plant_orders: Arc<sim_lore::stand::PlantOrders>,
+    plant_orders_time_yr: f64,
+    plant_orders_gen: u64,
+    plant_orders_cells: usize,
+    plant_orders_lineages: usize,
 }
 
 impl SimLoopState {
@@ -400,6 +406,18 @@ impl SimLoopState {
         let sea_f32 = world.params.sea_level_m as f32;
         let land: Vec<bool> = elevation.iter().map(|&h| h > sea_f32).collect();
         let space_gen = ((self.generation + 1) << 32) | (world.space_generation() & 0xffff_ffff);
+        if world.time_yr != self.plant_orders_time_yr
+            || self.generation != self.plant_orders_gen
+            || world.space.len() != self.plant_orders_cells
+            || world.life.space.len() != self.plant_orders.regions.len()
+            || world.life.lineages.len() != self.plant_orders_lineages
+        {
+            self.plant_orders = Arc::new(sim_lore::stand::plant_orders(world, &mut self.looks, sim_lore::stand::ORDERS_PER_SPOT));
+            self.plant_orders_time_yr = world.time_yr;
+            self.plant_orders_gen = self.generation;
+            self.plant_orders_cells = world.space.len();
+            self.plant_orders_lineages = world.life.lineages.len();
+        }
         let mut frame = Frame {
             time_myr: world.time_yr / 1e6,
             credits: world.ledger.credits,
@@ -471,6 +489,7 @@ impl SimLoopState {
             plate_rotations: world.plate_rotations(),
             changes,
             life_regions: std::sync::Arc::new(world.life.snapshot(&world.params.evolution)),
+            plant_orders: Arc::clone(&self.plant_orders),
         };
         mailbox.set_carrying(self.carrying.as_ref().map(|(_, name)| name.clone()));
         if let Some(p) = self.inspecting {
@@ -575,6 +594,12 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
         generation: 0,
         forecast: None,
         history,
+        looks: sim_lore::look::Looks::new(),
+        plant_orders: Arc::new(sim_lore::stand::PlantOrders::default()),
+        plant_orders_time_yr: -1.0,
+        plant_orders_gen: u64::MAX,
+        plant_orders_cells: 0,
+        plant_orders_lineages: 0,
     };
     if !note.is_empty() {
         s.notify(note);

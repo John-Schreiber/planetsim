@@ -186,6 +186,11 @@ pub struct PlantsConfig {
     pub full_m: f64,
     pub range_m: f64,
     pub fade_share: f64,
+    /// Per-form scatter ranges and LOD0 cutoff distances (m, plan D3).
+    pub shrub_range_m: f64,
+    pub shrub_lod0_m: f64,
+    pub canopy_range_m: f64,
+    pub canopy_lod0_m: f64,
     /// Clump field cell size (m) and the share of plants left in its gaps.
     pub clump_m: f64,
     pub clump_gap: f64,
@@ -212,6 +217,8 @@ pub struct PlantsConfig {
     pub sway_lean: f64,
     pub sway_gust: f64,
     pub sway_flutter: f64,
+    /// Blend from ground cover palette (0.0) to lineage habitus colours (1.0) (plan D1).
+    pub lineage_tint: f64,
     /// Most tufts drawn at once (plan §3's first cap).
     pub max_instances: u32,
 }
@@ -426,6 +433,19 @@ impl RolesTable {
         }
         if [plants.spacing_m, plants.full_m, plants.range_m, plants.clump_m].iter().any(|v| *v <= 0.0) || plants.variants.is_empty() || plants.variants.iter().any(|v| v.share <= 0.0) {
             return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[plants]: spacing_m, full_m, range_m, clump_m and variant shares must be positive, with at least one variant"));
+        }
+        if !(0.0..=1.0).contains(&plants.lineage_tint) {
+            return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[plants]: lineage_tint must be in 0.0..=1.0"));
+        }
+        if [plants.shrub_range_m, plants.shrub_lod0_m, plants.canopy_range_m, plants.canopy_lod0_m].iter().any(|v| *v <= 0.0)
+            || plants.shrub_lod0_m > plants.shrub_range_m
+            || plants.canopy_lod0_m > plants.canopy_range_m
+        {
+            return Err(DataError::new(
+                file.name,
+                sim_core::data::DataSource::Embedded,
+                "[plants]: shrub/canopy ranges and LOD0 distances must be positive with lod0_m <= range_m",
+            ));
         }
 
         Ok(Self {
