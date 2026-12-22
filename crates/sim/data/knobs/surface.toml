@@ -613,6 +613,66 @@ category = "Surface"
 doc = "Characteristic response time for ice sheets easing toward the climate's steady-state thickness (0 = instant steady state)."
 
 [[knob]]
+key = "ice.glacial_swing_k"
+field = "ice.glacial_swing_k"
+units = "K"
+min = 0.0
+max = 20.0
+default = 5.0
+category = "Surface"
+doc = "Cold-phase temperature offset relative to present climate for glacial-cycle erosion (0e G2)."
+
+[[knob]]
+key = "ice.glacial_fraction"
+field = "ice.glacial_fraction"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.8
+category = "Surface"
+doc = "Fraction of each tick spent in the cold phase for glacial erosion integration (0e G2)."
+
+[[knob]]
+key = "ice.glacial_erosion_k"
+field = "ice.glacial_erosion_k"
+units = "m/yr"
+min = 0.0
+max = 0.01
+default = 1.0e-4
+category = "Surface"
+doc = "Glacial erosion coefficient K_g in E = K_g u_b^l k^w_rock (m/yr at 1 m/yr sliding; 0e G2)."
+
+[[knob]]
+key = "ice.glacial_erosion_exp"
+field = "ice.glacial_erosion_exp"
+units = ""
+min = 0.5
+max = 4.0
+default = 2.0
+category = "Surface"
+doc = "Sliding-speed exponent l in the glacial erosion law E = K_g u_b^l (Herman et al. 2015; 0e G2)."
+
+[[knob]]
+key = "ice.glacial_erosion_cap_m"
+field = "ice.glacial_erosion_cap_m"
+units = "m"
+min = 0.0
+max = 500.0
+default = 50.0
+category = "Surface"
+doc = "Maximum glacial erosion per leaf per cryosphere run so runaway pits cannot form (0e G2)."
+
+[[knob]]
+key = "ice.outwash_share"
+field = "ice.outwash_share"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.3
+category = "Surface"
+doc = "Fraction of glacially eroded drift carried by meltwater and deposited as outwash rather than till (0e G2)."
+
+[[knob]]
 key = "surface.regolith_production"
 field = "regolith_production_m_yr"
 units = "m/yr"

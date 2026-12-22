@@ -92,6 +92,18 @@ pub struct IceParams {
     /// Runs of the cryosphere when a planet is made, so it starts with its
     /// ice instead of growing it in the first ticks.
     pub spinup_runs: u32,
+    /// Cold-phase cooling offset relative to present climate, K (0e G2).
+    pub glacial_swing_k: f64,
+    /// Fraction of each tick spent in the cold phase for glacial erosion (0e G2).
+    pub glacial_fraction: f64,
+    /// Glacial erosion coefficient K_g in E = K_g u_b^l k^w_rock, m/yr at 1 m/yr sliding (0e G2).
+    pub glacial_erosion_k: f64,
+    /// Sliding-speed exponent l in E = K_g u_b^l (Herman et al. 2015; 0e G2).
+    pub glacial_erosion_exp: f64,
+    /// Maximum glacial erosion per leaf per cryosphere run, m (0e G2).
+    pub glacial_erosion_cap_m: f64,
+    /// Meltwater share of deposited glacial drift routed as outwash, 0–1 (0e G2).
+    pub outwash_share: f64,
 }
 
 impl Default for IceParams {
@@ -106,8 +118,27 @@ impl Default for IceParams {
             slope_floor: 5e-4,
             smooth_thicknesses: 4.0,
             spinup_runs: 4,
+            glacial_swing_k: 5.0,
+            glacial_fraction: 0.8,
+            glacial_erosion_k: 1.0e-4,
+            glacial_erosion_exp: 2.0,
+            glacial_erosion_cap_m: 50.0,
+            outwash_share: 0.3,
         }
     }
+}
+
+/// Compact per-leaf glacial history record (0e G2 §4.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GlacialRecord {
+    /// World time (yr) when this leaf was last covered by grounded ice (0 = never).
+    pub last_glaciated_yr: f64,
+    /// Greatest grounded ice thickness recorded on this leaf, m.
+    pub max_ice_m: f64,
+    /// Cumulative cover + bedrock thickness eroded by ice, m.
+    pub ice_eroded_m: f64,
+    /// Dominant source rock material id carried into till here (0 = unset).
+    pub till_source: u16,
 }
 
 /// The cryosphere's derived per-leaf output of the last run, and its
@@ -122,8 +153,14 @@ pub struct Cryosphere {
     pub meltwater_m3_yr: Vec<f64>,
     /// Depth-mean ice velocity (east, north), m/yr.
     pub velocity: Vec<[f64; 2]>,
+    /// Compact per-leaf glacial history record (0e G2 §4.4).
+    pub record: Vec<GlacialRecord>,
     /// Water returned to the ocean by calving since creation, m³.
     pub calved_m3: f64,
+    /// Cumulative glacial till deposited since creation, m³.
+    pub till_m3: f64,
+    /// Cumulative glacial outwash deposited since creation, m³.
+    pub outwash_m3: f64,
     /// Substeps and years integrated in the last run.
     pub substeps: u32,
     pub integrated_yr: f64,
@@ -594,6 +631,166 @@ pub fn step(p: &IceParams, inp: &Inputs, ice: &mut [f64], out: &mut Cryosphere, 
         })
         .collect();
     ice.copy_from_slice(&h);
+}
+
+/// Inputs for glacial erosion and deposition on one cryosphere run (0e G2 §4.4).
+pub struct GlacialErosionInputs<'a> {
+    pub space: &'a Space,
+    pub area_m2: &'a [f64],
+    pub bed: &'a [f64],
+    pub sea: f64,
+    pub rho_w: f64,
+    pub ice: &'a [f64],
+    /// Per-leaf exposed rock erodibility `k` from `materials.toml`.
+    pub rock_k: &'a [f64],
+    /// Per-leaf exposed rock raw `MaterialId` index (for `till_source` / erratics).
+    pub rock_mat: &'a [u16],
+    /// Weight applied to exposed rock erodibility (`k^w_rock`).
+    pub rock_erodibility_weight: f64,
+    /// Current world time, yr.
+    pub time_yr: f64,
+    /// Duration of this cryosphere run, yr.
+    pub dt_yr: f64,
+}
+
+/// Volume accounting returned by one [`erode_and_deposit`] call, m³.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GlacialErosionStats {
+    pub regolith_eroded_m3: f64,
+    pub bedrock_eroded_m3: f64,
+    pub till_deposited_m3: f64,
+    pub outwash_deposited_m3: f64,
+}
+
+/// Glacial erosion, till/outwash deposition, and compact glacial record update
+/// (0e G2 §4.4).
+///
+/// On worlds with no ice (or disabled erosion knobs), returns immediately with
+/// zero cost. Where ice is grounded and sliding (`u_b = |velocity|`):
+///
+///   E = clamp(K_g * u_b^l * k^w_rock * dt_yr * glacial_fraction, 0, cap_m)
+///
+/// Loose cover (`regolith`) is stripped first, then bedrock (recorded in
+/// `bedrock_eroded_m` so the caller strips particle rock columns once). The
+/// eroded volume is conserved and split between `till` and `outwash`
+/// (`outwash_share`), deposited at lower/marginal neighbours (or locally when
+/// enclosed), recording `till_source` for erratics.
+pub fn erode_and_deposit(
+    p: &IceParams,
+    inp: &GlacialErosionInputs<'_>,
+    regolith: &mut [f64],
+    elevation: &mut [f64],
+    bedrock_eroded_m: &mut Vec<f64>,
+    out: &mut Cryosphere,
+) -> GlacialErosionStats {
+    let mut stats = GlacialErosionStats::default();
+    if p.glacial_erosion_k <= 0.0
+        || p.glacial_erosion_cap_m <= 0.0
+        || p.glacial_fraction <= 0.0
+        || inp.dt_yr <= 0.0
+        || !inp.ice.iter().any(|&h| h > 0.0)
+    {
+        return stats;
+    }
+
+    let n = inp.space.len();
+    if out.record.len() != n {
+        out.record.resize(n, GlacialRecord::default());
+    }
+    bedrock_eroded_m.clear();
+    bedrock_eroded_m.resize(n, 0.0);
+
+    let dt_eff = inp.dt_yr * p.glacial_fraction.clamp(0.0, 1.0);
+    let outwash_share = p.outwash_share.clamp(0.0, 1.0);
+    let w_rock = inp.rock_erodibility_weight;
+    let vel = &out.velocity;
+    let cap_m = p.glacial_erosion_cap_m;
+    let k_g = p.glacial_erosion_k;
+    let exp_l = p.glacial_erosion_exp;
+
+    // Collect (src_leaf, dst_leaf, vol_m3, src_mat) deterministically in leaf order.
+    let mut deposits: Vec<(usize, f64, u16)> = Vec::new();
+    let mut erod_elev_delta = vec![0.0f64; n];
+
+    for i in 0..n {
+        let h_i = inp.ice[i];
+        if h_i <= 0.0 || !grounded(inp.bed[i], h_i, inp.sea, inp.rho_w) {
+            continue;
+        }
+        let rec = &mut out.record[i];
+        rec.last_glaciated_yr = inp.time_yr;
+        if h_i > rec.max_ice_m {
+            rec.max_ice_m = h_i;
+        }
+
+        let v = vel.get(i).copied().unwrap_or([0.0, 0.0]);
+        let u_b = (v[0] * v[0] + v[1] * v[1]).sqrt().max(0.0);
+        if u_b <= 0.0 {
+            continue;
+        }
+        let k_raw = inp.rock_k.get(i).copied().unwrap_or(1.0).max(1e-6);
+        let k_rock = if w_rock != 0.0 { k_raw.powf_d(w_rock) } else { 1.0 };
+        let e = (k_g * u_b.powf_d(exp_l) * k_rock * dt_eff).clamp(0.0, cap_m);
+        if e <= 0.0 {
+            continue;
+        }
+
+        let area = inp.area_m2[i];
+        let reg_rem = e.min(regolith[i].max(0.0));
+        regolith[i] -= reg_rem;
+        let bed_rem = (e - reg_rem).max(0.0);
+        bedrock_eroded_m[i] = bed_rem;
+        erod_elev_delta[i] -= e;
+        rec.ice_eroded_m += e;
+
+        let vol = e * area;
+        stats.regolith_eroded_m3 += reg_rem * area;
+        stats.bedrock_eroded_m3 += bed_rem * area;
+
+        // Deposit at the lowest ice-margin/lower neighbour if one exists, else locally.
+        let mut dst = i;
+        let mut best_bed = inp.bed[i];
+        let mut found_margin = false;
+        for nb in inp.space.neighbours(i) {
+            let j = nb.leaf as usize;
+            let is_margin = inp.ice[j] <= 0.0;
+            let bj = inp.bed[j];
+            if (is_margin && !found_margin) || (is_margin == found_margin && bj < best_bed) {
+                found_margin = is_margin;
+                best_bed = bj;
+                dst = j;
+            }
+        }
+        let mat = inp.rock_mat.get(i).copied().unwrap_or(0);
+        deposits.push((dst, vol, mat));
+    }
+
+    for i in 0..n {
+        if erod_elev_delta[i] != 0.0 {
+            elevation[i] += erod_elev_delta[i];
+        }
+    }
+
+    for (dst, vol, mat) in deposits {
+        let area_dst = inp.area_m2[dst];
+        if area_dst <= 0.0 || vol <= 0.0 {
+            continue;
+        }
+        let outwash_vol = vol * outwash_share;
+        let till_vol = vol - outwash_vol;
+        let dh = vol / area_dst;
+        regolith[dst] += dh;
+        elevation[dst] += dh;
+        stats.till_deposited_m3 += till_vol;
+        stats.outwash_deposited_m3 += outwash_vol;
+        if mat != 0 {
+            out.record[dst].till_source = mat;
+        }
+    }
+
+    out.till_m3 += stats.till_deposited_m3;
+    out.outwash_m3 += stats.outwash_deposited_m3;
+    stats
 }
 
 /// Ordered `f64` wrapper for deterministic max-heap routing (`total_cmp`).
@@ -1358,5 +1555,199 @@ mod tests {
         );
         assert!(pole_diff < 0.15, "L7 pole thickness differs by {:.1}% (bf={:.1}, ex={:.1})", pole_diff * 100.0, h_bf[pole], h_ex[pole]);
         assert!(vol_diff < 0.25, "L7 total ice volume differs by {:.1}%", vol_diff * 100.0);
+    }
+
+    fn erosion_fixture(vel_x: f64, rock_k_val: f64, rock_mat_val: u16) -> (Setup, Vec<f64>, Vec<f64>, Vec<u16>, Cryosphere) {
+        let s = setup(3, |p| 500.0 + 100.0 * p[2], |_| -20.0);
+        let n = s.space.len();
+        let ice = vec![500.0; n];
+        let rock_k = vec![rock_k_val; n];
+        let rock_mat = vec![rock_mat_val; n];
+        let mut out = Cryosphere::default();
+        out.velocity = vec![[vel_x, 0.0]; n];
+        (s, ice, rock_k, rock_mat, out)
+    }
+
+    #[test]
+    fn g2_zero_ice_produces_zero_erosion_and_deposits() {
+        let s = setup(3, |_| 500.0, |_| 10.0);
+        let n = s.space.len();
+        let ice = vec![0.0; n];
+        let rock_k = vec![1.0; n];
+        let rock_mat = vec![7; n];
+        let mut reg = vec![2.0; n];
+        let mut elev = s.bed.clone();
+        let mut bed_er = Vec::new();
+        let mut out = Cryosphere::default();
+        let inp = GlacialErosionInputs {
+            space: &s.space,
+            area_m2: &s.area,
+            bed: &s.bed,
+            sea: 0.0,
+            rho_w: 1000.0,
+            ice: &ice,
+            rock_k: &rock_k,
+            rock_mat: &rock_mat,
+            rock_erodibility_weight: 0.5,
+            time_yr: 1e6,
+            dt_yr: 1e5,
+        };
+        let stats = erode_and_deposit(&IceParams::default(), &inp, &mut reg, &mut elev, &mut bed_er, &mut out);
+        assert_eq!(stats.regolith_eroded_m3, 0.0);
+        assert_eq!(stats.bedrock_eroded_m3, 0.0);
+        assert_eq!(stats.till_deposited_m3, 0.0);
+        assert_eq!(stats.outwash_deposited_m3, 0.0);
+        assert_eq!(out.till_m3, 0.0);
+        assert_eq!(out.outwash_m3, 0.0);
+        assert!(out.record.is_empty());
+    }
+
+    #[test]
+    fn g2_faster_sliding_erodes_more_than_slow_sliding() {
+        let p = IceParams { glacial_erosion_cap_m: 1e6, ..IceParams::default() };
+        let run = |v: f64| {
+            let (s, ice, rk, rm, mut out) = erosion_fixture(v, 1.0, 3);
+            let n = s.space.len();
+            let (mut reg, mut elev, mut bed_er) = (vec![0.0; n], s.bed.clone(), Vec::new());
+            let inp = GlacialErosionInputs {
+                space: &s.space,
+                area_m2: &s.area,
+                bed: &s.bed,
+                sea: 0.0,
+                rho_w: 1000.0,
+                ice: &ice,
+                rock_k: &rk,
+                rock_mat: &rm,
+                rock_erodibility_weight: 0.5,
+                time_yr: 1e6,
+                dt_yr: 1000.0,
+            };
+            let stats = erode_and_deposit(&p, &inp, &mut reg, &mut elev, &mut bed_er, &mut out);
+            stats.bedrock_eroded_m3
+        };
+        let slow = run(1.0);
+        let fast = run(3.0);
+        assert!(slow > 0.0);
+        // With l = 2.0, 3x velocity gives 9x erosion.
+        let ratio = fast / slow;
+        assert!((ratio - 9.0).abs() < 1e-9, "expected 9x erosion ratio, got {ratio}");
+    }
+
+    #[test]
+    fn g2_soft_rock_erodes_more_than_hard_rock() {
+        let p = IceParams { glacial_erosion_cap_m: 1e6, ..IceParams::default() };
+        let run = |k_val: f64| {
+            let (s, ice, rk, rm, mut out) = erosion_fixture(2.0, k_val, 5);
+            let n = s.space.len();
+            let (mut reg, mut elev, mut bed_er) = (vec![0.0; n], s.bed.clone(), Vec::new());
+            let inp = GlacialErosionInputs {
+                space: &s.space,
+                area_m2: &s.area,
+                bed: &s.bed,
+                sea: 0.0,
+                rho_w: 1000.0,
+                ice: &ice,
+                rock_k: &rk,
+                rock_mat: &rm,
+                rock_erodibility_weight: 0.5,
+                time_yr: 1e6,
+                dt_yr: 1000.0,
+            };
+            erode_and_deposit(&p, &inp, &mut reg, &mut elev, &mut bed_er, &mut out).bedrock_eroded_m3
+        };
+        let granite = run(0.3);
+        let shale = run(2.5);
+        assert!(shale > granite, "shale ({shale}) should erode more than granite ({granite})");
+    }
+
+    #[test]
+    fn g2_erosion_is_capped_per_tick() {
+        let cap = 12.5;
+        let p = IceParams { glacial_erosion_cap_m: cap, ..IceParams::default() };
+        let (s, ice, rk, rm, mut out) = erosion_fixture(1000.0, 4.0, 9);
+        let n = s.space.len();
+        let (mut reg, mut elev, mut bed_er) = (vec![0.0; n], s.bed.clone(), Vec::new());
+        let inp = GlacialErosionInputs {
+            space: &s.space,
+            area_m2: &s.area,
+            bed: &s.bed,
+            sea: 0.0,
+            rho_w: 1000.0,
+            ice: &ice,
+            rock_k: &rk,
+            rock_mat: &rm,
+            rock_erodibility_weight: 0.5,
+            time_yr: 2e6,
+            dt_yr: 1e5,
+        };
+        erode_and_deposit(&p, &inp, &mut reg, &mut elev, &mut bed_er, &mut out);
+        for (i, &e) in bed_er.iter().enumerate() {
+            assert!((e - cap).abs() < 1e-12, "leaf {i} eroded {e} != cap {cap}");
+            assert!((out.record[i].ice_eroded_m - cap).abs() < 1e-12);
+            assert_eq!(out.record[i].last_glaciated_yr, 2e6);
+            assert_eq!(out.record[i].max_ice_m, 500.0);
+        }
+    }
+
+    #[test]
+    fn g2_mass_budget_conserves_eroded_volume_and_sets_till_source() {
+        let p = IceParams::default();
+        let (s, ice, rk, rm, mut out) = erosion_fixture(2.0, 1.5, 42);
+        let n = s.space.len();
+        let (mut reg, mut elev, mut bed_er) = (vec![0.5; n], s.bed.clone(), Vec::new());
+        let inp = GlacialErosionInputs {
+            space: &s.space,
+            area_m2: &s.area,
+            bed: &s.bed,
+            sea: 0.0,
+            rho_w: 1000.0,
+            ice: &ice,
+            rock_k: &rk,
+            rock_mat: &rm,
+            rock_erodibility_weight: 0.5,
+            time_yr: 3e6,
+            dt_yr: 1e4,
+        };
+        let stats = erode_and_deposit(&p, &inp, &mut reg, &mut elev, &mut bed_er, &mut out);
+        let eroded = stats.regolith_eroded_m3 + stats.bedrock_eroded_m3;
+        let deposited = stats.till_deposited_m3 + stats.outwash_deposited_m3;
+        assert!(eroded > 0.0 && deposited > 0.0);
+        assert!((eroded - deposited).abs() <= 1e-9 * eroded, "eroded {eroded} vs deposited {deposited}");
+        assert!((out.till_m3 - stats.till_deposited_m3).abs() <= 1e-12);
+        assert!((out.outwash_m3 - stats.outwash_deposited_m3).abs() <= 1e-12);
+        let expected_outwash = deposited * p.outwash_share;
+        assert!((stats.outwash_deposited_m3 - expected_outwash).abs() <= 1e-9 * deposited);
+        assert!(out.record.iter().any(|r| r.till_source == 42));
+    }
+
+    #[test]
+    fn g2_determinism_across_repeated_runs() {
+        let run = || {
+            let p = IceParams::default();
+            let (s, ice, rk, rm, mut out) = erosion_fixture(2.5, 1.3, 11);
+            let n = s.space.len();
+            let (mut reg, mut elev, mut bed_er) = (vec![0.2; n], s.bed.clone(), Vec::new());
+            let inp = GlacialErosionInputs {
+                space: &s.space,
+                area_m2: &s.area,
+                bed: &s.bed,
+                sea: 0.0,
+                rho_w: 1000.0,
+                ice: &ice,
+                rock_k: &rk,
+                rock_mat: &rm,
+                rock_erodibility_weight: 0.5,
+                time_yr: 5e6,
+                dt_yr: 2e4,
+            };
+            let stats = erode_and_deposit(&p, &inp, &mut reg, &mut elev, &mut bed_er, &mut out);
+            (stats, reg, elev, out.record)
+        };
+        let (s1, r1, e1, rec1) = run();
+        let (s2, r2, e2, rec2) = run();
+        assert_eq!(s1, s2);
+        assert_eq!(r1, r2);
+        assert_eq!(e1, e2);
+        assert_eq!(rec1, rec2);
     }
 }
