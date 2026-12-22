@@ -732,6 +732,9 @@ impl PlantOrderSummary {
 pub struct PlantOrders {
     /// Per life region: up to `orders_per_spot` orders sorted by biomass descending.
     pub regions: Vec<Vec<PlantOrderSummary>>,
+    /// Per life region: biomass-weighted average sRGB colour of crust/mat orders
+    /// (`Layer::Crust`), which spawn no 3D meshes and only tint the ground cover.
+    pub mat_rgb: Vec<Option<[f32; 3]>>,
     /// Per terrain cell: nearest life region index.
     pub cell_region: Vec<u32>,
 }
@@ -743,10 +746,16 @@ impl PlantOrders {
         self.regions.get(r as usize).map(Vec::as_slice).unwrap_or(&[])
     }
 
+    /// Weighted average sRGB colour of crust/mat orders at terrain cell `cell_i`, if any.
+    pub fn mat_rgb_for_cell(&self, cell_i: usize) -> Option<[f32; 3]> {
+        let Some(&r) = self.cell_region.get(cell_i) else { return None };
+        self.mat_rgb.get(r as usize).copied().flatten()
+    }
+
     /// Share-weighted average sRGB lineage colour for terrain cell `cell_i`,
-    /// or `None` when no land producer orders grow there.
+    /// falling back to crust/mat order colour when no 3D producer orders grow there.
     pub fn average_rgb_for_cell(&self, cell_i: usize) -> Option<[f32; 3]> {
-        average_order_rgb(self.for_cell(cell_i))
+        average_order_rgb(self.for_cell(cell_i)).or_else(|| self.mat_rgb_for_cell(cell_i))
     }
 }
 
@@ -790,15 +799,30 @@ pub fn plant_orders(world: &World, looks: &mut Looks, orders_per_spot: usize) ->
         has_needles: bool,
     }
     let mut per_region: Vec<BTreeMap<u32, Acc>> = vec![BTreeMap::new(); n];
+    // Crust/mat orders (`Layer::Crust`) have no 3D mesh; accumulate weighted sRGB colour per region.
+    let mut mat_per_region: Vec<Option<(f64, [f64; 3])>> = vec![None; n];
     for (li, l) in life.lineages.iter().enumerate() {
         if base_layer(l).is_none() {
             continue;
         }
         let look = looks.get(life, l);
         let Some(h) = habitus(l, &look) else { continue };
-        let Some(form) = habitus_form(&h) else { continue };
-        let order_id = life.order_of(li);
         let w = presence(l);
+        let Some(form) = habitus_form(&h) else {
+            for (r, &pop) in l.pop.iter().enumerate() {
+                if pop <= 0.0 || r >= n {
+                    continue;
+                }
+                let x = pop as f64 * w;
+                let acc = mat_per_region[r].get_or_insert((0.0, [0.0f64; 3]));
+                acc.0 += x;
+                acc.1[0] += x * (h.colour[0] as f64).clamp(0.0, 1.0);
+                acc.1[1] += x * (h.colour[1] as f64).clamp(0.0, 1.0);
+                acc.1[2] += x * (h.colour[2] as f64).clamp(0.0, 1.0);
+            }
+            continue;
+        };
+        let order_id = life.order_of(li);
         let chosen = life.choose_body(l, life.plate_seeds(l).1);
         let marks = life.marks_for(l, chosen.plan);
         let has_flowers = marks.iter().any(|&m| matches!(m, "flowers" | "fruit" | "spores"));
@@ -865,8 +889,18 @@ pub fn plant_orders(world: &World, looks: &mut Looks, orders_per_spot: usize) ->
                 .collect()
         })
         .collect();
+    let mat_rgb: Vec<Option<[f32; 3]>> = mat_per_region
+        .into_iter()
+        .map(|acc| {
+            let (sum, rgb) = acc?;
+            if sum <= 0.0 {
+                return None;
+            }
+            Some([(rgb[0] / sum) as f32, (rgb[1] / sum) as f32, (rgb[2] / sum) as f32])
+        })
+        .collect();
     let cell_region = sim::render::map_nearest_regions(world, |r| r as u32);
-    PlantOrders { regions, cell_region }
+    PlantOrders { regions, mat_rgb, cell_region }
 }
 
 #[cfg(test)]
@@ -1154,10 +1188,45 @@ mod tests {
         assert!((mixed[2] - 0.3).abs() < 1e-6);
         let orders = PlantOrders {
             regions: vec![vec![mk(1.0, [0.9, 0.1, 0.2])], vec![]],
+            mat_rgb: vec![None, Some([0.4, 0.5, 0.3])],
             cell_region: vec![0, 1],
         };
         assert_eq!(orders.average_rgb_for_cell(0), Some([0.9, 0.1, 0.2]));
-        assert_eq!(orders.average_rgb_for_cell(1), None);
+        assert_eq!(orders.average_rgb_for_cell(1), Some([0.4, 0.5, 0.3]));
+        assert_eq!(orders.mat_rgb_for_cell(0), None);
+        assert_eq!(orders.mat_rgb_for_cell(1), Some([0.4, 0.5, 0.3]));
         assert_eq!(orders.average_rgb_for_cell(99), None);
+    }
+
+    #[test]
+    fn crust_mats_tint_bare_early_land_without_spawning_3d_orders() {
+        let mut w = world();
+        let n = w.life.space.len();
+        let mut mat_a = producer(&w, 0, 95_000);
+        mat_a.innov &= !bit(MULTICELLULAR);
+        mat_a.pop = vec![0.0; n];
+        let mut mat_b = producer(&w, 0, 95_001);
+        mat_b.innov &= !bit(MULTICELLULAR);
+        mat_b.pop = vec![0.0; n];
+        let r_target = (0..n).find(|&r| w.life.env[r].land > 0.02).expect("a land region");
+        mat_a.pop[r_target] = 3.0;
+        mat_b.pop[r_target] = 1.0;
+        // Isolate the world to only these two crust/mat lineages.
+        w.life.lineages = vec![mat_a.clone(), mat_b.clone()];
+        let mut looks = Looks::new();
+        let rgb_a = habitus(&mat_a, &looks.get(&w.life, &mat_a)).expect("mat_a habitus").colour;
+        let rgb_b = habitus(&mat_b, &looks.get(&w.life, &mat_b)).expect("mat_b habitus").colour;
+        assert_eq!(habitus_form(&habitus(&mat_a, &looks.get(&w.life, &mat_a)).unwrap()), None);
+
+        let orders = plant_orders(&w, &mut looks, ORDERS_PER_SPOT);
+        assert!(orders.regions[r_target].is_empty(), "crusts must not spawn 3D plant orders");
+        let mat_col = orders.mat_rgb[r_target].expect("mat colour recorded for bare early-land region");
+        for k in 0..3 {
+            let expected = (3.0 * rgb_a[k] + 1.0 * rgb_b[k]) / 4.0;
+            assert!((mat_col[k] - expected).abs() < 1e-5, "channel {k}: {mat_col:?} vs {expected}");
+        }
+        let cell_i = orders.cell_region.iter().position(|&r| r as usize == r_target).expect("cell mapped to target region");
+        assert_eq!(orders.average_rgb_for_cell(cell_i), Some(mat_col));
+        assert_eq!(orders.mat_rgb_for_cell(cell_i), Some(mat_col));
     }
 }

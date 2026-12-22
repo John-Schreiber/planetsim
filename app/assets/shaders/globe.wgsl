@@ -804,6 +804,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // their slope tilting the normal in place of the bump above.
         var tex_b = 1.0;
         var tex_h = 0.0;
+        var litter_w = 0.0;
         if (tw > 0.0) {
             let geo_t = clamp(geo, 0.0, 1.0);
             let snow_t = smoothstep(0.62, 0.67, height) * (1.0 - 0.6 * clamp(geo_t * 1.5, 0.0, 1.0));
@@ -812,6 +813,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // the cover, except where steep ground or snow takes over. Its brightness averages 1, so the
             // cover colour is the same at every distance.
             let litter_t = clamp(in.life.x, 0.0, 1.0) * (1.0 - smoothstep(0.25, 0.6, geo_t)) * (1.0 - snow_t);
+            litter_w = litter_t * tw;
             let w4 = vec4<f32>(max(1.0 - snow_t - loose_t, 0.0) * (1.0 - litter_t), loose_t * (1.0 - litter_t), snow_t, litter_t);
             // Tangents along the cube face's own axes: the textures' (u, v).
             let fuv = sphere_to_cube_uv(up);
@@ -892,6 +894,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // Muted at the same lightness, whatever the pigment (`plant_mute`, relief.toml): toward the dead
             // leaves and litter that show among the live ones, less on wet or wooded ground.
             base = muted(base, PLANT_LITTER, PLANT_MUTE * mix(1.0, PLANT_MUTE_WET, max(wet, forest)) * thick);
+            // Subtle humus-and-moss tint in plant litter (instead of brightness-only tex_b):
+            // warmer dark brown-olive humus on drier/wooded ground, cooler muted green-olive
+            // moss on wet/low-cover ground.
+            let moss_t = wet * (1.0 - forest);
+            let humus_col = vec3<f32>(1.06, 0.95, 0.80);
+            let moss_col = vec3<f32>(0.88, 1.05, 0.86);
+            let litter_tint = mix(humus_col, moss_col, moss_t);
+            let litter_depth = clamp(1.0 - tex_b, 0.0, 0.5);
+            base *= mix(vec3<f32>(1.0), litter_tint, litter_w * (0.35 + 0.8 * litter_depth));
             let canopy = in.life.y * in.life.x;
             // Groves and the gaps between them, and finer, single crowns
             // (two scales of the baked crown tile, the fine one turned so
