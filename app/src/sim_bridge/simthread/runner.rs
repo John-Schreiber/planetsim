@@ -47,6 +47,8 @@ pub(crate) fn run_sim(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<
 
 struct SimLoopState {
     world: World,
+    /// Cached per-leaf erratic `till_source` ids derived from `world.cryosphere.record`.
+    erratics: Arc<Vec<u16>>,
     /// Changes of the ticks since the last frame (`World::changes`).
     changes: Vec<sim::changes::Change>,
     rules: rules::Rules,
@@ -402,6 +404,22 @@ impl SimLoopState {
             bedding_dip_deg[i] = exp.bedding_dip_rad.to_degrees() as f32;
             exposure_age_yr[i] = exp.exposure_age_myr * 1e6;
         }
+        let rec = &world.cryosphere.record;
+        let has_any_till = rec.iter().any(|r| r.till_source != 0);
+        let erratics_changed = if !has_any_till {
+            !self.erratics.is_empty()
+        } else {
+            rec.len() != self.erratics.len()
+                || rec.iter().zip(self.erratics.iter()).any(|(r, &e)| r.till_source != e)
+        };
+        if erratics_changed {
+            self.erratics = if has_any_till {
+                Arc::new(rec.iter().map(|r| r.till_source).collect())
+            } else {
+                Arc::new(Vec::new())
+            };
+        }
+        let erratics = Arc::clone(&self.erratics);
         let rivers = sim::render::rivers(world);
         let sea_f32 = world.params.sea_level_m as f32;
         let land: Vec<bool> = elevation.iter().map(|&h| h > sea_f32).collect();
@@ -488,6 +506,7 @@ impl SimLoopState {
             notices: self.notices.clone(),
             plate_rotations: world.plate_rotations(),
             changes,
+            erratics,
             life_regions: std::sync::Arc::new(world.life.snapshot(&world.params.evolution)),
             plant_orders: Arc::clone(&self.plant_orders),
         };
@@ -566,6 +585,7 @@ fn run_sim_in_pool(start: Start, rx: mpsc::Receiver<Command>, out: Arc<Mutex<Opt
     let history = vec![world.probe()];
     let mut s = SimLoopState {
         changes: Vec::new(),
+        erratics: Arc::new(Vec::new()),
         world,
         rules,
         notices: Vec::new(),

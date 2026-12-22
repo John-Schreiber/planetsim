@@ -613,6 +613,66 @@ category = "Surface"
 doc = "Characteristic response time for ice sheets easing toward the climate's steady-state thickness (0 = instant steady state)."
 
 [[knob]]
+key = "ice.glacial_swing_k"
+field = "ice.glacial_swing_k"
+units = "K"
+min = 0.0
+max = 20.0
+default = 5.0
+category = "Surface"
+doc = "Cold-phase temperature offset relative to present climate for glacial-cycle erosion (0e G2)."
+
+[[knob]]
+key = "ice.glacial_fraction"
+field = "ice.glacial_fraction"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.8
+category = "Surface"
+doc = "Fraction of each tick spent in the cold phase for glacial erosion integration (0e G2)."
+
+[[knob]]
+key = "ice.glacial_erosion_k"
+field = "ice.glacial_erosion_k"
+units = "m/yr"
+min = 0.0
+max = 0.01
+default = 1.0e-4
+category = "Surface"
+doc = "Glacial erosion coefficient K_g in E = K_g u_b^l k^w_rock (m/yr at 1 m/yr sliding; 0e G2)."
+
+[[knob]]
+key = "ice.glacial_erosion_exp"
+field = "ice.glacial_erosion_exp"
+units = ""
+min = 0.5
+max = 4.0
+default = 2.0
+category = "Surface"
+doc = "Sliding-speed exponent l in the glacial erosion law E = K_g u_b^l (Herman et al. 2015; 0e G2)."
+
+[[knob]]
+key = "ice.glacial_erosion_cap_m"
+field = "ice.glacial_erosion_cap_m"
+units = "m"
+min = 0.0
+max = 500.0
+default = 50.0
+category = "Surface"
+doc = "Maximum glacial erosion per leaf per cryosphere run so runaway pits cannot form (0e G2)."
+
+[[knob]]
+key = "ice.outwash_share"
+field = "ice.outwash_share"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.3
+category = "Surface"
+doc = "Fraction of glacially eroded drift carried by meltwater and deposited as outwash rather than till (0e G2)."
+
+[[knob]]
 key = "surface.regolith_production"
 field = "regolith_production_m_yr"
 units = "m/yr"
@@ -661,3 +721,73 @@ max = 1.0
 default = 0.5
 category = "Surface"
 doc = "Weight of the exposed rock's erodibility k from materials.toml on fluvial incision (k^weight; 0 = uniform bedrock, off-switch)."
+
+[[knob]]
+key = "wetlands.slope_ref"
+field = "wetlands.slope_ref"
+units = ""
+min = 0.001
+max = 0.5
+default = 0.02
+category = "Surface"
+doc = "Reference terrain slope for wetland flatness (matching microclimate.toml wetland_slope; 0e W)."
+
+[[knob]]
+key = "wetlands.moisture_min"
+field = "wetlands.moisture_min"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.35
+category = "Surface"
+doc = "Minimum soil moisture / water surplus threshold for wetland formation (0e W)."
+
+[[knob]]
+key = "wetlands.glacial_boost"
+field = "wetlands.glacial_boost"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.25
+category = "Surface"
+doc = "Wetland fraction boost on flat wet ground inside the glacial record (0e W)."
+
+[[knob]]
+key = "wetlands.lake_boost"
+field = "wetlands.lake_boost"
+units = ""
+min = 0.0
+max = 1.0
+default = 0.35
+category = "Surface"
+doc = "Wetland fraction boost on flat wet ground holding or bordering lakes (0e W)."
+
+[[knob]]
+key = "wetlands.peat_growth_m_per_yr"
+field = "wetlands.peat_growth_m_per_yr"
+units = "m/yr"
+min = 0.0
+max = 0.01
+default = 5.0e-4
+category = "Surface"
+doc = "Peat accumulation rate at full plant cover and wetland_fraction = 1 (0e W)."
+
+[[knob]]
+key = "wetlands.peat_decay_per_yr"
+field = "wetlands.peat_decay_per_yr"
+units = "1/yr"
+min = 0.0
+max = 0.01
+default = 1.0e-4
+category = "Surface"
+doc = "Clymo (1984) linear peat decay rate proportional to peat thickness (0e W)."
+
+[[knob]]
+key = "wetlands.peat_cap_m"
+field = "wetlands.peat_cap_m"
+units = "m"
+min = 0.1
+max = 100.0
+default = 12.0
+category = "Surface"
+doc = "Maximum peat thickness cap (0e W)."

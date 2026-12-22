@@ -556,6 +556,80 @@ impl World {
             }
             self.cryosphere.velocity = vel;
         }
+        if !self.cryosphere.record.is_empty() {
+            let old_rec = std::mem::take(&mut self.cryosphere.record);
+            let mut rec = vec![crate::cryosphere::GlacialRecord::default(); n];
+            let mut k = 0;
+            while k < n {
+                match remap.origin[k] {
+                    Origin::Same { old } => {
+                        rec[k] = old_rec[old as usize];
+                        k += 1;
+                    }
+                    Origin::Child { parent, .. } => {
+                        let r = old_rec[parent as usize];
+                        rec[k..k + 4].fill(r);
+                        k += 4;
+                    }
+                    Origin::Merged { first } => {
+                        let f = first as usize;
+                        let (mut last_yr, mut max_ice, mut er_sum, mut sa) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+                        let (mut best_er, mut src) = (-1.0f64, 0u16);
+                        for (j, r) in old_rec.iter().enumerate().skip(f).take(4) {
+                            let a = remap.old_area(j);
+                            last_yr = last_yr.max(r.last_glaciated_yr);
+                            max_ice = max_ice.max(r.max_ice_m);
+                            er_sum += r.ice_eroded_m * a;
+                            sa += a;
+                            if r.till_source != 0 && r.ice_eroded_m > best_er {
+                                best_er = r.ice_eroded_m;
+                                src = r.till_source;
+                            }
+                        }
+                        rec[k] = crate::cryosphere::GlacialRecord {
+                            last_glaciated_yr: last_yr,
+                            max_ice_m: max_ice,
+                            ice_eroded_m: if sa > 0.0 { er_sum / sa } else { 0.0 },
+                            till_source: src,
+                        };
+                        k += 1;
+                    }
+                }
+            }
+            self.cryosphere.record = rec;
+        }
+        for field in [&mut self.wetland_fraction, &mut self.peat_m] {
+            if !field.is_empty() {
+                let old_f = std::mem::take(field);
+                let mut next_f = vec![0.0f64; n];
+                let mut k = 0;
+                while k < n {
+                    match remap.origin[k] {
+                        Origin::Same { old } => {
+                            next_f[k] = old_f[old as usize];
+                            k += 1;
+                        }
+                        Origin::Child { parent, .. } => {
+                            let v = old_f[parent as usize];
+                            next_f[k..k + 4].fill(v);
+                            k += 4;
+                        }
+                        Origin::Merged { first } => {
+                            let f = first as usize;
+                            let (mut sum, mut sa) = (0.0f64, 0.0f64);
+                            for (j, &v) in old_f.iter().enumerate().skip(f).take(4) {
+                                let a = remap.old_area(j);
+                                sum += v * a;
+                                sa += a;
+                            }
+                            next_f[k] = if sa > 0.0 { sum / sa } else { 0.0 };
+                            k += 1;
+                        }
+                    }
+                }
+                *field = next_f;
+            }
+        }
 
         drop(sp);
         let sp = crate::prof::span("refine/apply/climate");

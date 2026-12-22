@@ -2,6 +2,7 @@
 //! sky LUT, moon, atmospheric/ocean flow, fauna, rivers and coastal noise.
 
 pub(crate) mod antialiasing;
+pub(crate) mod boulders;
 pub(crate) mod effects;
 pub(crate) mod fauna;
 pub(crate) mod plants;
@@ -63,6 +64,7 @@ impl Plugin for RenderPlugin {
                     fauna::spawn_glyphs,
                     plants::register_sway_shader,
                     plants::spawn_plants,
+                    boulders::spawn_boulders,
                     flow::spawn_streaks,
                 ),
             )
@@ -85,6 +87,7 @@ impl Plugin for RenderPlugin {
                     moon::update_moon,
                     flow::update_flow,
                     fauna::update_fauna,
+                    boulders::update_boulders,
                     (plants::update_plants, plants::sway_plants).chain(),
                 )
                     .in_set(crate::AppSet::Render),

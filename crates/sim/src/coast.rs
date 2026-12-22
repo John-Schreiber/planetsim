@@ -434,6 +434,21 @@ impl Coast {
         ]
     }
 
+    /// Barrier beach / spit suitability score (0–1) combining shore status,
+    /// `CoastType::Barrier` score, and sand share. Ready for drawn barrier
+    /// strips, spits, and lagoons sharing wetland marshes.
+    #[inline]
+    pub fn barrier_spit_score(&self, cell: usize) -> f64 {
+        let on_shore = self.is_shore.get(cell).copied().unwrap_or(false)
+            || self.kind.get(cell).copied().unwrap_or(0) != 0;
+        if !on_shore {
+            return 0.0;
+        }
+        let barrier = self.score(cell, CoastType::Barrier) as f64;
+        let sand = self.layer_weights(cell)[0] as f64;
+        (barrier * sand).clamp(0.0, 1.0)
+    }
+
     /// Advance coast score tendencies by one tick and derive `kind` as their
     /// argmax (0d plan §3.4).
     pub fn apply_tendencies(&mut self) {
@@ -585,6 +600,33 @@ pub fn classify(p: &CoastParams, input: &CoastInputs) -> Coast {
     let mut coast = Coast::default();
     coast.step_chunk(p, input, 0..input.space.len(), 1, None);
     coast
+}
+
+/// Deterministic longshore sediment drift direction (unit `[east, north]`
+/// vector tangent to the shore) and magnitude driven by wind `[east, north]`,
+/// outward shore normal `[east, north]`, and wave energy. Returns
+/// `([0.0, 0.0], 0.0)` when wave energy is zero, the normal is degenerate, or
+/// the wind has no along-shore component.
+pub fn longshore_drift(wind_en: [f64; 2], shore_normal_en: [f64; 2], wave_energy: f64) -> ([f64; 2], f64) {
+    if wave_energy <= 0.0 {
+        return ([0.0, 0.0], 0.0);
+    }
+    let n2 = shore_normal_en[0] * shore_normal_en[0] + shore_normal_en[1] * shore_normal_en[1];
+    if n2 <= 1e-24 {
+        return ([0.0, 0.0], 0.0);
+    }
+    let inv_n = 1.0 / n2.sqrt();
+    let nx = shore_normal_en[0] * inv_n;
+    let ny = shore_normal_en[1] * inv_n;
+    // Unit tangent 90° CCW from the outward shore normal.
+    let tx = -ny;
+    let ty = nx;
+    let along = wind_en[0] * tx + wind_en[1] * ty;
+    if along.abs() <= 1e-12 {
+        return ([0.0, 0.0], 0.0);
+    }
+    let dir = if along > 0.0 { [tx, ty] } else { [-tx, -ty] };
+    (dir, wave_energy * along.abs())
 }
 
 impl Coast {
@@ -985,5 +1027,50 @@ mod tests {
         // Something besides ice and beach appears (cliffs on the steep side).
         let kinds: std::collections::HashSet<u8> = shore.iter().map(|&i| c.kind[i]).collect();
         assert!(kinds.len() >= 2, "only {kinds:?}");
+    }
+
+    #[test]
+    fn longshore_drift_is_tangential_and_zero_when_onshore_or_calm() {
+        let normal = [1.0, 0.0];
+        // Dead onshore -> zero.
+        let (d0, m0) = longshore_drift([-8.0, 0.0], normal, 0.7);
+        assert_eq!(d0, [0.0, 0.0]);
+        assert_eq!(m0, 0.0);
+        // Zero wave energy -> zero.
+        let (d1, m1) = longshore_drift([4.0, 6.0], normal, 0.0);
+        assert_eq!(d1, [0.0, 0.0]);
+        assert_eq!(m1, 0.0);
+        // Oblique wind -> purely tangential, unit length, deterministic.
+        let (d2, m2) = longshore_drift([3.0, 5.0], [0.6, 0.8], 0.5);
+        let (d3, m3) = longshore_drift([3.0, 5.0], [0.6, 0.8], 0.5);
+        assert_eq!(d2.map(f64::to_bits), d3.map(f64::to_bits));
+        assert_eq!(m2.to_bits(), m3.to_bits());
+        assert!(m2 > 0.0);
+        let dot_n = d2[0] * 0.6 + d2[1] * 0.8;
+        assert!(dot_n.abs() < 1e-12, "drift direction must be tangential, dot={dot_n}");
+        let len = (d2[0] * d2[0] + d2[1] * d2[1]).sqrt();
+        assert!((len - 1.0).abs() < 1e-12, "drift direction must be unit length, len={len}");
+    }
+
+    #[test]
+    fn barrier_spit_score_prefers_sandy_low_tide_shores() {
+        let mut c = Coast {
+            kind: vec![CoastType::Barrier as u8, CoastType::Cliff as u8, 0],
+            scores: vec![[0.0; COAST_TYPES]; 3],
+            is_shore: vec![true, true, false],
+            ..Default::default()
+        };
+        let bi = CoastType::Barrier.score_index().unwrap();
+        let ci = CoastType::Cliff.score_index().unwrap();
+        let be = CoastType::Beach.score_index().unwrap();
+        c.scores[0][bi] = 0.85;
+        c.scores[0][be] = 0.6;
+        c.scores[1][ci] = 0.9;
+        let sandy = c.barrier_spit_score(0);
+        let rocky = c.barrier_spit_score(1);
+        let offshore = c.barrier_spit_score(2);
+        assert!(sandy > 0.5, "expected high barrier spit score on sandy shore, got {sandy}");
+        assert_eq!(rocky, 0.0, "expected 0 on cliff shore");
+        assert_eq!(offshore, 0.0, "expected 0 offshore");
     }
 }

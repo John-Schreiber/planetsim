@@ -41,6 +41,7 @@ pub mod signals;
 pub mod snapshot;
 pub mod tectonics;
 pub mod traits;
+pub mod wetlands;
 pub mod world;
 
 pub use world::{Params, Stats, World};

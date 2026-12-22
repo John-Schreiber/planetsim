@@ -113,6 +113,9 @@ pub struct Params {
     pub evolution: EvolutionParams,
     /// The cryosphere (`crate::cryosphere`).
     pub ice: crate::cryosphere::IceParams,
+    /// Wetlands and peatlands (`crate::wetlands`).
+    #[serde(default)]
+    pub wetlands: crate::wetlands::WetlandParams,
     /// Coast classification thresholds (older saves predate them).
     #[serde(default)]
     pub coast: crate::coast::CoastParams,
@@ -253,6 +256,7 @@ impl Params {
             evolution: EvolutionParams::default(),
             coast: crate::coast::CoastParams::default(),
             ice: crate::cryosphere::IceParams::default(),
+            wetlands: crate::wetlands::WetlandParams::default(),
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
@@ -493,6 +497,10 @@ pub struct World {
     /// The cryosphere's derived output and totals (the ice itself is the
     /// stored field `core:ice`).
     pub cryosphere: crate::cryosphere::Cryosphere,
+    /// Derived wetland fraction per leaf (0–1; 0e step W).
+    pub wetland_fraction: Vec<f64>,
+    /// Peat thickness stock per leaf (m; 0e step W, Clymo 1984).
+    pub peat_m: Vec<f64>,
     /// Cached level-7 coarse view for coast fetch and shelf width on refined
     /// trees (rebuilt on demand on load and updated on refinement apply).
     #[serde(skip)]
@@ -1033,6 +1041,7 @@ impl World {
         lap(&mut timings.tectonics);
 
         self.step_cryosphere(dt, tick, procs, &mut timings);
+        self.step_wetlands(dt);
         lap(&mut timings.climate);
 
         self.steps += 1;
@@ -1473,6 +1482,103 @@ impl World {
         let mut ice = self.fields.values(H.ice).to_vec();
         crate::cryosphere::step(&p.ice, &inp, &mut ice, &mut self.cryosphere, dt);
         self.fields.values_mut(H.ice).copy_from_slice(&ice);
+
+        // G2: glacial erosion, till/outwash deposits, and compact record.
+        // Zero-ice worlds return immediately (0 ms cost).
+        if !ice.iter().any(|&h| h > 0.0) {
+            return;
+        }
+        let n = self.space.len();
+        let mats = self.exposed_materials();
+        let rock_k: Vec<f64> = mats.iter().map(|m| m.props().k).collect();
+        let rock_mat: Vec<u16> = mats.iter().map(|m| m.0).collect();
+        let p = &self.params;
+        let bed = self.fields.values(H.elevation).to_vec();
+        let mut reg = self.fields.values(H.regolith).to_vec();
+        let mut elev = bed.clone();
+        let mut bed_eroded_m = Vec::with_capacity(n);
+        let g_inp = crate::cryosphere::GlacialErosionInputs {
+            space: &self.space,
+            area_m2: &self.area_m2,
+            bed: &bed,
+            sea: p.sea_level_m,
+            rho_w: p.tectonics.water_density_kg_m3,
+            ice: &ice,
+            rock_k: &rock_k,
+            rock_mat: &rock_mat,
+            rock_erodibility_weight: p.rock_erodibility_weight,
+            time_yr: self.time_yr,
+            dt_yr: dt,
+        };
+        let stats = crate::cryosphere::erode_and_deposit(&p.ice, &g_inp, &mut reg, &mut elev, &mut bed_eroded_m, &mut self.cryosphere);
+        if stats.regolith_eroded_m3 > 0.0 || stats.bedrock_eroded_m3 > 0.0 {
+            self.fields.values_mut(H.regolith).copy_from_slice(&reg);
+            self.fields.values_mut(H.elevation).copy_from_slice(&elev);
+
+            let mut col_stripped_m3 = 0.0f64;
+            let mut base_stripped_m3 = 0.0f64;
+            if stats.bedrock_eroded_m3 > 0.0 && !self.plates.particles.is_empty() {
+                use sim_space::particles::State;
+                let r2 = self.params.radius_m * self.params.radius_m;
+                let n_nodes = self.crust_grid.space.len();
+                let mut node_erode = vec![0.0f64; n_nodes];
+                let tr = self.crust_grid.transfer_ref();
+                for i in 0..n {
+                    let e_v = bed_eroded_m[i];
+                    if e_v <= 0.0 {
+                        continue;
+                    }
+                    let node = tr.map_or(i, |t| t.node_of(i));
+                    let node_area = self.crust_grid.space.area(node) * r2;
+                    if node_area > 0.0 {
+                        node_erode[node] += e_v * (self.area_m2[i] / node_area);
+                    }
+                }
+                let h = self.plates.particle_handles_public();
+                let [d_h, m_h, c_h] = h.bedding();
+                for node in 0..n_nodes {
+                    let e_m = node_erode[node];
+                    if e_m <= 0.0 {
+                        continue;
+                    }
+                    let node_area_sr = self.crust_grid.space.area(node);
+                    let (idx, coef) = self.plates.weights_of_node(node);
+                    let states = self.plates.particles.states();
+                    let live: f64 = idx.iter().zip(coef).filter(|&(k, _)| states[*k as usize] == State::Surface).map(|(_, &c)| c).sum();
+                    if live <= 0.0 {
+                        base_stripped_m3 += e_m * node_area_sr * r2;
+                        continue;
+                    }
+                    let targets: Vec<(usize, f64)> = idx
+                        .iter()
+                        .zip(coef)
+                        .filter(|&(k, _)| states[*k as usize] == State::Surface)
+                        .map(|(&k, &c)| (k as usize, node_area_sr * c / live))
+                        .collect();
+                    for (k, share_sr) in targets {
+                        let pa = self.plates.particles.areas()[k];
+                        if pa <= 0.0 {
+                            continue;
+                        }
+                        let ask = e_m * (share_sr / pa);
+                        let (cols, [pluton_depth, d_a, m_a, c_a]) =
+                            self.plates.particles.columns_and_attrs_mut([h.pluton_depth.index(), d_h, m_h, c_h]);
+                        let mut beds = crate::bedding::BeddingMut::new([d_a, m_a, c_a]);
+                        let rem = crate::columns::strip_particle_column(cols, pluton_depth, &mut beds, k, ask);
+                        col_stripped_m3 += rem * pa * r2;
+                        base_stripped_m3 += (ask - rem).max(0.0) * pa * r2;
+                    }
+                }
+            } else {
+                base_stripped_m3 = stats.bedrock_eroded_m3;
+            }
+
+            self.rock_budget.regolith_eroded_m3 += stats.regolith_eroded_m3;
+            self.rock_budget.column_stripped_m3 += col_stripped_m3;
+            self.rock_budget.basement_stripped_m3 += base_stripped_m3;
+            self.rock_budget.till_m3 += stats.till_deposited_m3;
+            self.rock_budget.outwash_m3 += stats.outwash_deposited_m3;
+        }
     }
 
     /// Water held in the ice, m³ (taken from the ocean).

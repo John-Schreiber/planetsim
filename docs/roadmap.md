@@ -280,11 +280,20 @@ disagree on order, this list wins.
    - [x] Cleanup pass, first batch (step 11): done 2026-12-20.
    - [ ] Procedural plants (step 10): **in progress**. They come before
      L1-4, so they bring forward only the placement they need.
-   - [ ] Rock hardness in the sim (10a, part 1).
-   - [ ] **G2**: glacial and river erosion, using that hardness.
-   - [ ] Procedural rock faces and erratics (10a, part 2, and the boulders
-     of step 8).
-   - [ ] **W** (wetlands).
+   - [x] Rock hardness in the sim (10a, part 1): implemented on `sim-g2-w`
+     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet merged or
+     release-benched).
+   - [x] **G2**: glacial and river erosion, using that hardness: implemented
+     on `sim-g2-w` ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet
+     merged or release-benched).
+   - [x] Procedural rock faces and erratics (10a, part 2, and the boulders
+     of step 8): meshes and scatter implemented on `sim-g2-w`
+     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet merged,
+     `sim_bridge`/`simthread` erratic wiring and WGSL mirror open).
+   - [x] **W** (wetlands): implemented on `sim-g2-w`
+     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet merged or
+     release-benched; sim side of barrier beaches/spits below also in,
+     drawing open).
    - **With W: barrier beaches and spits** (owner, 2026-12-19; New England
      is the target: Cape Cod, Plum Island). The sim already scores each
      shore for barrier islands from sand, waves, gentle slope, a wide shelf

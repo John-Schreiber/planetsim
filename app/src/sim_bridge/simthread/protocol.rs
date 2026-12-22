@@ -223,6 +223,10 @@ pub(crate) struct Frame {
     /// changes.
     #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
     pub(crate) changes: Vec<sim::changes::Change>,
+    /// Per-leaf dominant glacial till source material id (0 = unglaciated / unset),
+    /// derived from `world.cryosphere.record`. Shared via `Arc` and replaced only
+    /// when the record changes.
+    pub(crate) erratics: std::sync::Arc<Vec<u16>>,
     /// Life per region and lineage (life-roles spec §8.2).
     #[allow(dead_code)] // read by layer 1's presenter (roadmap L1)
     pub(crate) life_regions: std::sync::Arc<sim::evolution::LifeSnapshot>,
