@@ -30,7 +30,7 @@ use bevy::render::render_resource::AsBindGroup;
 
 use crate::render::globe::Globe;
 use crate::sim_bridge::cell_record::{CellField, get};
-use sim_detail::figure_mesh::FigureMesh;
+use sim_detail::figure_mesh::{COLOUR_SECONDARY, FigureMesh};
 
 /// Set by the frame bench's plants-off views (`Ablate::NoPlants`).
 pub(crate) static BENCH_OFF: AtomicBool = AtomicBool::new(false);
@@ -118,12 +118,44 @@ struct Wind {
     at: [f64; 2],
 }
 
+/// Woody stand scatter defaults (plan D3: shrubs to 300 m, tall canopy stalks to ~1 km).
+const SHRUB_SPACING_M: f64 = 5.5;
+const SHRUB_RANGE_M: f64 = 300.0;
+const SHRUB_LOD0_M: f64 = 50.0;
+const CANOPY_SPACING_M: f64 = 10.5;
+const CANOPY_RANGE_M: f64 = 900.0;
+const CANOPY_LOD0_M: f64 = 120.0;
+const WOODY_CLUMP_M: f64 = 28.0;
+/// Hash salts for woody stand draws.
+const S_WOODY_X: i64 = 31;
+const S_WOODY_Y: i64 = 32;
+const S_WOODY_KEEP: i64 = 33;
+const S_WOODY_FADE: i64 = 34;
+const S_WOODY_VAR: i64 = 35;
+const S_WOODY_SCALE: i64 = 36;
+const S_WOODY_YAW: i64 = 37;
+const S_WOODY_LEAN: i64 = 38;
+const S_WOODY_LEAN_DIR: i64 = 39;
+const S_WOODY_TINT: i64 = 40;
+const S_WOODY_HUE: i64 = 41;
+const S_WOODY_PHASE: i64 = 42;
+
+/// A figure mesh pair (LOD0 close-up, LOD1 distant silhouette).
+struct LodPair {
+    lod0: FigureMesh,
+    lod1: FigureMesh,
+}
+
 #[derive(Resource)]
 pub(crate) struct Plants {
     on: bool,
     cfg: Scatter,
-    /// Variant meshes with their cumulative share (0..1].
+    /// Low-layer variant meshes (`herb` + `carpet`) with cumulative share (0..1].
     variants: Vec<(f64, FigureMesh)>,
+    /// Multi-stem shrubs (LOD0/LOD1 pairs), visible to `SHRUB_RANGE_M`.
+    shrubs: Vec<LodPair>,
+    /// Tall canopy stalks / trees (LOD0/LOD1 pairs), visible to `CANOPY_RANGE_M`.
+    canopy: Vec<LodPair>,
     /// Where the current mesh was built (eye ground point, planet radii), the
     /// eye's height then (m), and the anchor.
     built_at: Option<DVec3>,
@@ -189,22 +221,110 @@ pub(crate) struct PlantMesh(Handle<Mesh>);
 pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<PlantMaterial>>) {
     let roles = sim_detail::tables::RolesTable::load().expect("roles.toml");
     let cfg = &roles.plants;
-    let fig = roles.figures.iter().find(|f| f.id == cfg.tuft_figure).expect("[plants] tuft_figure (checked at load)");
+    let find_fig = |id: &str| roles.figures.iter().find(|f| f.id == id || f.id.rsplit(':').next() == Some(id));
+    let fig = find_fig(&cfg.tuft_figure).expect("[plants] tuft_figure (checked at load)");
     let total: f64 = cfg.variants.iter().map(|v| v.share).sum();
     let mut acc = 0.0;
-    let variants: Vec<(f64, FigureMesh)> = cfg
+    let carpet_share = if find_fig("carpet").is_some() { 0.14 } else { 0.0 };
+    let herb_scale = 1.0 - carpet_share;
+    let mut variants: Vec<(f64, FigureMesh)> = cfg
         .variants
         .iter()
         .flat_map(|v| (0..VARIANT_SEEDS).map(move |seed| (v, seed)))
         .map(|(v, seed)| {
             let mut inputs: BTreeMap<String, f64> = v.inputs.clone();
             inputs.entry("u".into()).or_insert(0.5);
-            acc += v.share / total / VARIANT_SEEDS as f64;
-            (acc, sim_detail::figure_mesh::build(fig, &inputs, seed))
+            acc += herb_scale * (v.share / total / VARIANT_SEEDS as f64);
+            (acc, sim_detail::figure_mesh::build_lod(fig, &inputs, seed, 0))
         })
         .collect();
+    if let Some(carpet_fig) = find_fig("carpet") {
+        let carpet_presets = [
+            (0.14, 0.7, 0.5),
+            (0.22, 0.9, 0.7),
+        ];
+        let step = carpet_share / (carpet_presets.len() * 2) as f64;
+        for (idx, (h, clump_v, rough)) in carpet_presets.iter().enumerate() {
+            for seed in 0..2u32 {
+                let inputs: BTreeMap<String, f64> = [
+                    ("height_m".into(), *h),
+                    ("clumping".into(), *clump_v),
+                    ("rough".into(), *rough),
+                    ("u".into(), 0.5),
+                ]
+                .into();
+                acc += step;
+                variants.push((acc, sim_detail::figure_mesh::build_lod(carpet_fig, &inputs, seed + idx as u32 * 7, 0)));
+            }
+        }
+    }
+    let build_pair = |f: &sim_detail::tables::FigureRow, inputs: &BTreeMap<String, f64>, seed: u32| LodPair {
+        lod0: sim_detail::figure_mesh::build_lod(f, inputs, seed, 0),
+        lod1: sim_detail::figure_mesh::build_lod(f, inputs, seed, 1),
+    };
+    let shrubs: Vec<LodPair> = find_fig("shrub")
+        .map(|shrub_fig| {
+            let presets = [
+                (1.2, 0.5, 0.5, 0.35),
+                (1.8, 0.8, 0.35, 0.40),
+                (2.6, 0.7, 0.7, 0.32),
+            ];
+            presets
+                .iter()
+                .enumerate()
+                .flat_map(|(i, &(h, open, crown, cs))| {
+                    (0..2u32).map(move |s| {
+                        let inputs: BTreeMap<String, f64> = [
+                            ("height_m".into(), h),
+                            ("openness".into(), open),
+                            ("crown".into(), crown),
+                            ("crown_size".into(), cs),
+                            ("rough".into(), 0.45),
+                            ("twist".into(), 0.3),
+                            ("u".into(), 0.5),
+                        ]
+                        .into();
+                        build_pair(shrub_fig, &inputs, s + i as u32 * 11)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let canopy: Vec<LodPair> = find_fig("canopy")
+        .map(|canopy_fig| {
+            let presets = [
+                // Conifer/spire, broad rounded dome, spreading umbrella.
+                (11.0, 0.15, 0.25, 0.22),
+                (14.0, 0.15, 0.50, 0.25),
+                (9.0, 0.50, 0.65, 0.36),
+                (15.0, 0.50, 0.80, 0.38),
+                (10.0, 0.85, 0.75, 0.42),
+                (13.0, 0.85, 0.55, 0.40),
+            ];
+            presets
+                .iter()
+                .enumerate()
+                .map(|(i, &(h, shape, open, cs))| {
+                    let inputs: BTreeMap<String, f64> = [
+                        ("height_m".into(), h),
+                        ("crown".into(), shape),
+                        ("crown_size".into(), cs),
+                        ("openness".into(), open),
+                        ("rough".into(), 0.45),
+                        ("twist".into(), 0.25),
+                        ("u".into(), 0.5),
+                    ]
+                    .into();
+                    build_pair(canopy_fig, &inputs, i as u32 * 13 + 1)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let tris: Vec<usize> = variants.iter().map(|v| v.1.triangles()).collect();
-    eprintln!("plants: figure {:?}, variants {:?} triangles, on = {}", fig.id, tris, cfg.on);
+    eprintln!(
+        "plants: figure {:?}, low variants {:?} tris, {} shrub pairs, {} canopy pairs, on = {}",
+        fig.id, tris, shrubs.len(), canopy.len(), cfg.on
+    );
     let placeholder = roles_tuft_mesh_placeholder(&variants[0].1);
     let relief = crate::input::camera::relief_config();
     // Matte: no specular (owner, 2026-12-20; plan §5).
@@ -248,6 +368,8 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             litter: crate::render::shader_defs::plant_litter(),
         },
         variants,
+        shrubs,
+        canopy,
         built_at: None,
         built_h: 0.0,
         anchor: DVec3::ZERO,
@@ -325,7 +447,7 @@ pub(crate) fn update_plants(
 ) {
     let Ok((pm, mut vis, mut tf)) = q.single_mut() else { return };
     let r_m = globe.radius_m as f64;
-    let range_r = plants.cfg.range_m / r_m;
+    let range_r = plants.cfg.range_m.max(CANOPY_RANGE_M) / r_m;
     let shown = plants.on && !BENCH_OFF.load(Ordering::Relaxed) && map.t <= 0.0 && orbit.altitude < 3.0 * range_r && !globe.shown_cells.is_empty();
     if !shown {
         if *vis != Visibility::Hidden {
@@ -347,7 +469,7 @@ pub(crate) fn update_plants(
     }
     if let Some(mut job) = plants.job.take() {
         let t0 = std::time::Instant::now();
-        let done = job.run(&plants.cfg, &plants.variants, &globe, t0);
+        let done = job.run(&plants.cfg, &plants.variants, &plants.shrubs, &plants.canopy, &globe, t0);
         job.ms += t0.elapsed().as_secs_f32() * 1e3;
         job.frames += 1;
         if done {
@@ -491,7 +613,15 @@ impl Job {
     }
 
     /// Walks rows until the slice is spent; true when the scatter is done.
-    fn run(&mut self, c: &Scatter, variants: &[(f64, FigureMesh)], globe: &Globe, t0: std::time::Instant) -> bool {
+    fn run(
+        &mut self,
+        c: &Scatter,
+        variants: &[(f64, FigureMesh)],
+        shrubs: &[LodPair],
+        canopy: &[LodPair],
+        globe: &Globe,
+        t0: std::time::Instant,
+    ) -> bool {
         let r_m = globe.radius_m as f64;
         let nb = globe.blend.n_cells as usize;
         let cw = crate::sim_bridge::cell_record::CELL_WORDS;
@@ -544,7 +674,7 @@ impl Job {
                     let (up, ground_r, cell_i) = if st < 0.5 * CACHE_M { self.ground_cached(globe, x, y) } else { self.ground(globe, x, y) };
                     let base = (slot_base + cell_i) * cw;
                     let Some(words) = globe.shown_cells.get(base..base + cw) else { continue };
-                    let cover = get(words, CellField::life, 0);
+                    let cover = get(words, CellField::life, 0) as f64;
                     if cover <= 0.0 || rc >= cover * keep {
                         continue;
                     }
@@ -622,7 +752,120 @@ impl Job {
             self.l += 1;
             self.row = None;
         }
+        // Woody stand pass: shrubs (to SHRUB_RANGE_M) and canopy stalks (to CANOPY_RANGE_M).
+        self.scatter_woody(c, shrubs, SHRUB_SPACING_M, SHRUB_RANGE_M, SHRUB_LOD0_M, 0.02, 0.30, 0.04, 17, globe);
+        self.scatter_woody(c, canopy, CANOPY_SPACING_M, CANOPY_RANGE_M, CANOPY_LOD0_M, 0.08, 1.0, 0.08, 29, globe);
         true
+    }
+
+    /// Ground-fixed scatter for shrubs and tall canopy stalks (trees).
+    #[allow(clippy::too_many_arguments)]
+    fn scatter_woody(
+        &mut self,
+        c: &Scatter,
+        pairs: &[LodPair],
+        spacing: f64,
+        range_m: f64,
+        lod0_m: f64,
+        min_forest: f32,
+        min_cover_fallback: f32,
+        sink_m: f64,
+        layer_salt: i64,
+        globe: &Globe,
+    ) {
+        if pairs.is_empty() {
+            return;
+        }
+        let h2 = self.eye_h * self.eye_h;
+        let rh = (range_m * range_m - h2).max(0.0).sqrt();
+        if rh <= 0.0 {
+            return;
+        }
+        let r_m = globe.radius_m as f64;
+        let nb = globe.blend.n_cells as usize;
+        let cw = crate::sim_bridge::cell_record::CELL_WORDS;
+        let slot = (0..4).max_by(|&a, &b| globe.blend.weights[a].total_cmp(&globe.blend.weights[b])).unwrap_or(0);
+        let slot_base = globe.blend.slots[slot] as usize * nb;
+        let (a0, a1) = (((self.ex - rh) / spacing).floor() as i64 - 1, ((self.ex + rh) / spacing).ceil() as i64 + 1);
+        let (b0, b1) = (((self.ey - rh) / spacing).floor() as i64 - 1, ((self.ey + rh) / spacing).ceil() as i64 + 1);
+        let bark_base = muted([0.28, 0.22, 0.16], c.litter, 0.35);
+        for a in a0..=a1 {
+            for b in b0..=b1 {
+                if self.count >= c.max {
+                    return;
+                }
+                let (si, sj) = (a ^ layer_salt.wrapping_mul(0x2545_F491_4F6C_DD1D), b);
+                let (x, y) = ((a as f64 + rnd(si, sj, S_WOODY_X)) * spacing, (b as f64 + rnd(si, sj, S_WOODY_Y)) * spacing);
+                let d = ((x - self.ex).powi(2) + (y - self.ey).powi(2) + h2).sqrt();
+                if d >= range_m * (1.0 - c.fade_share * rnd(si, sj, S_WOODY_FADE)) {
+                    continue;
+                }
+                let keep = 0.20 + 0.80 * clump(x, y, WOODY_CLUMP_M);
+                let rc = rnd(si, sj, S_WOODY_KEEP);
+                if rc >= keep {
+                    continue;
+                }
+                let (up, ground_r, cell_i) = self.ground(globe, x, y);
+                let base = (slot_base + cell_i) * cw;
+                let Some(words) = globe.shown_cells.get(base..base + cw) else { continue };
+                let cover = get(words, CellField::life, 0) as f32;
+                let forest = get(words, CellField::life, 1).clamp(0.0, 1.0) as f32;
+                let density = if forest >= min_forest {
+                    (forest * 1.15).clamp(0.0, 1.0)
+                } else if cover >= min_cover_fallback {
+                    ((cover - min_cover_fallback) * 0.8).clamp(0.0, 0.45)
+                } else {
+                    0.0
+                };
+                if density <= 0.0 || rc >= density as f64 * keep {
+                    continue;
+                }
+                let wet = smoothstep(0.15, 0.65, get(words, CellField::ground_c, 2) as f32);
+                let ground = globe.terrain_colors.get(cell_i).copied().unwrap_or([0.3, 0.3, 0.2]);
+                let bright = (1.0 + c.tint_spread * (2.0 * rnd(si, sj, S_WOODY_TINT) - 1.0)) as f32;
+                let hue = (c.hue_spread * (2.0 * rnd(si, sj, S_WOODY_HUE) - 1.0)) as f32;
+                let cover_col: [f32; 3] = std::array::from_fn(|k| {
+                    let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
+                    ground[k] * (herbs + (FOREST[k] - herbs) * forest.max(0.5))
+                });
+                let foliage_base = muted(cover_col, c.litter, c.mesh_mute * c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
+                let foliage: [f32; 3] = std::array::from_fn(|k| {
+                    let shift = [1.0 + hue, 1.0, 1.0 - hue][k];
+                    foliage_base[k] * bright * shift
+                });
+                let bark: [f32; 3] = bark_base.map(|v| v * (0.85 + 0.30 * bright * 0.5));
+                let idx = (rnd(si, sj, S_WOODY_VAR) * pairs.len() as f64) as usize;
+                let pair = &pairs[idx.min(pairs.len() - 1)];
+                let fig = if d < lod0_m { &pair.lod0 } else { &pair.lod1 };
+                let sc = 1.0 + c.scale_spread * 1.25 * (2.0 * rnd(si, sj, S_WOODY_SCALE) - 1.0);
+                let p = up * ground_r - self.anchor;
+                let (e, nn) = tangent_frame(up);
+                let (sy, cy) = (rnd(si, sj, S_WOODY_YAW) * std::f64::consts::TAU).sin_cos();
+                let (ax, az) = (e * cy + nn * sy, nn * cy - e * sy);
+                let (sl, cl) = (rnd(si, sj, S_WOODY_LEAN_DIR) * std::f64::consts::TAU).sin_cos();
+                let lean = (e * cl + nn * sl) * (c.lean_tan * 0.6 * rnd(si, sj, S_WOODY_LEAN));
+                let v0 = self.pos.len() as u32;
+                let phase = rnd(si, sj, S_WOODY_PHASE) as f32;
+                for (n, (q, m)) in fig.positions.iter().zip(&fig.normals).enumerate() {
+                    let (qx, qy, qz) = (q[0] as f64 * sc, q[1] as f64 * sc, q[2] as f64 * sc);
+                    let local = ax * qx + up * (qy - sink_m * sc) + az * qz + lean * qy;
+                    self.pos.push((p + local / r_m).as_vec3().to_array());
+                    self.nor.push((ax * m[0] as f64 + up * m[1] as f64 + az * m[2] as f64).as_vec3().to_array());
+                    let role = fig.role.get(n).copied().unwrap_or(0);
+                    let along = fig.along.get(n).copied().unwrap_or(0.5);
+                    let shade = if role == COLOUR_SECONDARY {
+                        0.75 + 0.25 * along
+                    } else {
+                        1.0 - c.base_dark * 0.65 * (1.0 - along).powf(1.5)
+                    };
+                    let base_c = if role == COLOUR_SECONDARY { bark } else { foliage };
+                    self.col.push([base_c[0] * shade, base_c[1] * shade, base_c[2] * shade, 1.0]);
+                    self.uv.push([fig.flex.get(n).copied().unwrap_or(0.0) * sc as f32, phase]);
+                }
+                self.idx.extend(fig.indices.iter().map(|k| k + v0));
+                self.count += 1;
+            }
+        }
     }
 }
 
