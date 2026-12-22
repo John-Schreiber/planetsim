@@ -1041,8 +1041,8 @@ impl World {
         }
         lap(&mut timings.tectonics);
 
-        self.step_cryosphere(dt, tick, procs, &mut timings);
-        self.step_wetlands(dt);
+        let cached_mats = self.step_cryosphere(dt, tick, procs, &mut timings);
+        self.step_wetlands(dt, cached_mats);
         lap(&mut timings.climate);
 
         self.steps += 1;
@@ -1461,7 +1461,7 @@ impl World {
 
     /// One run of the cryosphere over `dt` years on the current climate
     /// (`crate::cryosphere::step`), directly on the adaptive leaves (0e G1 §4.3).
-    pub(super) fn step_ice(&mut self, dt: f64) {
+    pub(super) fn step_ice(&mut self, dt: f64) -> Option<Vec<sim_detail::tables::MaterialId>> {
         let p = &self.params;
         let c = &self.climate;
         assert_eq!(c.temperature_c.len(), self.space.len(), "climate temperature length mismatch in step_ice");
@@ -1487,7 +1487,7 @@ impl World {
         // G2: glacial erosion, till/outwash deposits, and compact record.
         // Zero-ice worlds return immediately (0 ms cost).
         if !ice.iter().any(|&h| h > 0.0) {
-            return;
+            return None;
         }
         let n = self.space.len();
         let mats = self.exposed_materials();
@@ -1579,7 +1579,11 @@ impl World {
             self.rock_budget.basement_stripped_m3 += base_stripped_m3;
             self.rock_budget.till_m3 += stats.till_deposited_m3;
             self.rock_budget.outwash_m3 += stats.outwash_deposited_m3;
+            if stats.bedrock_eroded_m3 > 0.0 {
+                return None;
+            }
         }
+        Some(mats)
     }
 
     /// Water held in the ice, m³ (taken from the ocean).

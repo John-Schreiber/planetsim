@@ -234,19 +234,22 @@ impl World {
     ///
     /// Reads `schedule`; `step_ice` reads the climate and surface. Writes the
     /// cryosphere state (`step_ice`) and `timings.climate_parts.cryosphere`.
-    pub(super) fn step_cryosphere(&mut self, dt: f64, tick: u64, procs: Procs, timings: &mut Timings) {
+    pub(super) fn step_cryosphere(&mut self, dt: f64, tick: u64, procs: Procs, timings: &mut Timings) -> Option<Vec<sim_detail::tables::MaterialId>> {
         if !self.schedule.due(procs.cryosphere, tick, &self.space).is_empty() {
             let idt = self.schedule.cadence(procs.cryosphere) as f64 * dt;
             let t_ice = Instant::now();
-            self.step_ice(idt);
+            let cached = self.step_ice(idt);
             timings.climate_parts.cryosphere += t_ice.elapsed();
+            cached
+        } else {
+            None
         }
     }
 
     /// Wetlands and peatlands (0e step W, `crate::wetlands`): derives
     /// `wetland_fraction` from water surplus, slope, material permeability,
     /// glacial disruption, and lake fringes; advances `peat_m` via Clymo (1984).
-    pub(super) fn step_wetlands(&mut self, dt: f64) {
+    pub(super) fn step_wetlands(&mut self, dt: f64, cached_mats: Option<Vec<sim_detail::tables::MaterialId>>) {
         let n = self.space.len();
         let elev = self.fields.values(H.elevation);
         let sea = self.params.sea_level_m;
@@ -269,7 +272,7 @@ impl World {
             })
             .collect();
 
-        let mats = self.exposed_materials();
+        let mats = cached_mats.unwrap_or_else(|| self.exposed_materials());
         let permeability: Vec<f64> = mats.iter().map(|m| m.props().permeability).collect();
         let ice = self.fields.values(H.ice);
         let inp = crate::wetlands::WetlandInputs {
