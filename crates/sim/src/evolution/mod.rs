@@ -46,6 +46,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use ecology::{uv_stress_multiplier, uv_tolerance};
 pub use sameness::{Sameness, ways_of_life};
 pub use species::DrawnSpecies;
 pub use taxonomy::article;
@@ -264,13 +265,13 @@ impl Evolution {
             let food = [1.0, 0.5];
             for r in 0..self.space.len() {
                 let fold = self.fold(p, &l);
-                l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, food, [0.0; 2], ecology::Local::default(), (l.t_opt, p.spread_min_k)) as f32;
+                l.pop[r] = ecology::capacity(p, &l, &fold, &self.env[r], env.o2_bar, t_max, env.surface_uv_factor, food, [0.0; 2], ecology::Local::default(), (l.t_opt, p.spread_min_k)) as f32;
             }
             self.lineages.push(l);
         }
         let t_max = p.max_temp_c(env.surface_pressure_bar);
         for _ in 0..10 {
-            self.ecology(p, 0.5, env.o2_bar, t_max);
+            self.ecology(p, 0.5, env.o2_bar, t_max, env.surface_uv_factor);
         }
         // A starting biosphere arrives with its milestones already behind it.
         if let Some(first) = self.lineages.first() {
@@ -468,7 +469,7 @@ impl Evolution {
         self.update_env(env);
         self.ride_plates(p, env, dt_yr);
         self.disperse(p, dt);
-        let stats = self.ecology(p, dt, env.o2_bar, t_max);
+        let stats = self.ecology(p, dt, env.o2_bar, t_max, env.surface_uv_factor);
         self.innovate(p, dt, env.o2_bar, t_max, &stats);
         self.lose(p, dt, env.o2_bar, t_max, &stats);
         self.transfer(p, dt);

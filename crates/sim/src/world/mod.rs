@@ -38,6 +38,7 @@ macro_rules! environment {
             ice_cover: $ice,
             o2_bar: $w.params.climate.o2_bar.get(),
             surface_pressure_bar: $w.params.climate.surface_pressure_bar(),
+            surface_uv_factor: $w.climate.surface_uv_factor,
             radius_m: $w.params.radius_m,
         }
     };

@@ -230,7 +230,7 @@ impl Evolution {
     }
 
     /// Growth and competition. Returns per-lineage pressure statistics.
-    pub(super) fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64) -> Vec<Pressures> {
+    pub(super) fn ecology(&mut self, p: &EvolutionParams, dt: f64, o2: f64, t_max: f64, surface_uv: f64) -> Vec<Pressures> {
         let n = self.space.len();
         let count = self.lineages.len();
         if self.realm_sea.len() != n {
@@ -351,7 +351,7 @@ impl Evolution {
                     .iter()
                     .zip(&niche)
                     .map(|(&li, &(_, tm, sd))| {
-                        capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, t_max, prod, het, local, (tm, sd))
+                        capacity(p, &lineages[li as usize], &folds[li as usize], e, o2, t_max, surface_uv, prod, het, local, (tm, sd))
                     })
                     .collect();
                 list.iter()
@@ -659,6 +659,41 @@ fn regional_signal(x: Signal, p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o
     }
 }
 
+/// UV tolerance (`0.0..=1.0`) derived from existing lineage traits:
+/// screening pigment (dark melanin-like or reflective coat), mineral armor,
+/// and burrowing shelter below the surface.
+pub fn uv_tolerance(l: &Lineage, f: &Fold) -> f64 {
+    let mut tol = l.pigment.abs().clamp(0.0, 1.0) * 0.65;
+    if f.has(Effect::Armor) {
+        tol += 0.25;
+    }
+    if f.has(Effect::Burrowing) {
+        tol += 0.25;
+    }
+    tol.clamp(0.0, 1.0)
+}
+
+/// Capacity multiplier (`0.1..=1.0`) from surface biologically effective UV
+/// flux relative to modern Earth (`~1.0`).
+///
+/// - In the sea ([`Habitat::Sea`]), water shields life from UV, returning `1.0`.
+/// - At modern-Earth or lower UV (`surface_uv <= 1.0`), returns `1.0`.
+/// - On bare land ([`Habitat::Land`]) under excess UV, stress attenuates
+///   exponentially using [`DetMath::exp_d`]; higher `uv_tolerance` (`0..=1`)
+///   strongly mitigates the penalty.
+/// - Non-finite inputs return `1.0`; result is clamped to `[0.1, 1.0]`.
+pub fn uv_stress_multiplier(surface_uv: f64, uv_tolerance: f64, habitat: Habitat) -> f64 {
+    if habitat == Habitat::Sea || !surface_uv.is_finite() || surface_uv <= 1.0 {
+        return 1.0;
+    }
+    let excess = surface_uv - 1.0;
+    let tol = if uv_tolerance.is_finite() { uv_tolerance.clamp(0.0, 1.0) } else { 0.0 };
+    // Bare land exposure sensitivity: at anoxic ~10× modern UV, tol=0 hits the
+    // 0.1 floor while tol=1 retains ~0.62 capacity.
+    let effective_excess = excess * (1.0 - 0.85 * tol);
+    (-0.35 * effective_excess).exp_d().clamp(0.1, 1.0)
+}
+
 /// Carrying capacity of lineage `l` in a region with producer and consumer
 /// densities `prod`, `het` (by habitat). `niche` is the thermal mean and
 /// spread (K) of the kind's species in this region.
@@ -670,6 +705,7 @@ pub(super) fn capacity(
     e: &RegionEnv,
     o2: f64,
     t_max: f64,
+    surface_uv: f64,
     prod: [f64; 2],
     het: [f64; 2],
     local: Local,
@@ -775,7 +811,15 @@ pub(super) fn capacity(
     };
     let culture = if has(Effect::Culture) { p.culture_gain } else { 1.0 };
     let hearth = if has(Effect::FireMaking) { p.fire_use_gain } else { 1.0 };
-    let base = tools * social * culture * hearth * oversize * resource * rock * thermal * poison * complex * eaten * upkeep * form * room;
+    // High surface UV stresses bare-land life until ozone builds up or
+    // lineages evolve screening/shelter traits; gated at >1.05 so modern-Earth
+    // worlds (~1.0) are unchanged.
+    let uv = if surface_uv > 1.05 {
+        uv_stress_multiplier(surface_uv, uv_tolerance(l, f), l.habitat)
+    } else {
+        1.0
+    };
+    let base = tools * social * culture * hearth * oversize * resource * rock * thermal * poison * complex * eaten * upkeep * form * room * uv;
     // Channel capacity: a constant factor, and terms that scale with where
     // it lives (nitrogen fixers gain most on poor ground).
     let mut chan = f.capacity;

@@ -13,7 +13,7 @@ fn world_like(level: u32) -> (Space, Evolution) {
 /// pressure that `p.t_max_c` is the binding ceiling.
 fn cap(p: &EvolutionParams, l: &Lineage, e: &RegionEnv, o2: f64, prod: [f64; 2], het: [f64; 2], wood: f64) -> f64 {
     let f = crate::traits::base().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep);
-    capacity(p, l, &f, e, o2, p.t_max_c, prod, het, Local { wood, ..Local::default() }, (l.t_opt, 0.0))
+    capacity(p, l, &f, e, o2, p.t_max_c, 1.0, prod, het, Local { wood, ..Local::default() }, (l.t_opt, 0.0))
 }
 
 fn lineage(evo: &mut Evolution, habitat: Habitat, energy: Energy, innov: Mask) -> Lineage {
@@ -451,16 +451,16 @@ fn boiling_point_and_pressure_cap() {
     let f = crate::traits::base().fold(land.innov, land.habitat, land.energy, &p.trait_upkeep);
     let warm = RegionEnv { land: 1.0, temp_c: 50.0, soil_fertility: 0.5, ..Default::default() };
     let cool = RegionEnv { land: 1.0, temp_c: 20.0, soil_fertility: 0.5, ..Default::default() };
-    assert!(capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(1.01325), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)) > 0.0);
+    assert!(capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(1.01325), 1.0, [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)) > 0.0);
     assert_eq!(
-        capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)),
+        capacity(&p, &land, &f, &warm, 0.0, p.max_temp_c(0.05), 1.0, [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)),
         0.0,
         "50 °C water boils at 0.05 bar"
     );
-    assert!(capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.05), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)) > 0.0);
+    assert!(capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.05), 1.0, [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)) > 0.0);
     // Near-vacuum kills even 20 °C and never panics when adapting t_opt.
     assert_eq!(
-        capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.0005), [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)),
+        capacity(&p, &land, &f, &cool, 0.0, p.max_temp_c(0.0005), 1.0, [0.0; 2], [0.0; 2], Local::default(), (land.t_opt, 0.0)),
         0.0,
         "vacuum has no liquid water"
     );
@@ -512,7 +512,7 @@ fn orchard() -> (Evolution, EvolutionParams) {
 fn richness_follows_density_and_crashes_cut_it() {
     let (mut evo, p) = orchard();
     for _ in 0..600 {
-        evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+        evo.ecology(&p, 0.1, 0.21, p.t_max_c, 1.0);
     }
     let l = &evo.lineages[0];
     let (rich, poor) = (l.rich[0] as f64, l.rich[1] as f64);
@@ -524,7 +524,7 @@ fn richness_follows_density_and_crashes_cut_it() {
     // A crash.
     evo.lineages[0].pop[0] *= 0.01;
     for _ in 0..20 {
-        evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+        evo.ecology(&p, 0.1, 0.21, p.t_max_c, 1.0);
     }
     let after = evo.lineages[0].rich[0] as f64;
     assert!(after < 1.0 + 0.5 * (rich - 1.0), "a crash cuts richness: {rich} → {after}");
@@ -545,7 +545,7 @@ fn wide_spread_adapts_faster() {
     wide.set_stats(0, (6.0, 10.0, 4.0));
     wide.node += 1;
     evo.lineages.push(wide);
-    evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+    evo.ecology(&p, 0.1, 0.21, p.t_max_c, 1.0);
     let (narrow, wide) = (evo.lineages[0].t_mean[0], evo.lineages[1].t_mean[0]);
     assert!(wide > narrow && narrow > 10.0, "narrow {narrow}, wide {wide}");
 }
@@ -661,7 +661,7 @@ fn crowded_groups_compete_harder() {
             evo.lineages.push(l);
         }
         for _ in 0..50 {
-            evo.ecology(&p, 0.1, 0.21, p.t_max_c);
+            evo.ecology(&p, 0.1, 0.21, p.t_max_c, 1.0);
         }
         evo.lineages.iter().map(|l| l.pop[3] as f64).sum::<f64>()
     };
@@ -687,4 +687,60 @@ fn family_rank_gains_stay_in_the_kind() {
     assert_eq!(evo.origins[innov::ANTIFREEZE], 1);
     assert!(evo.discovered & bit(innov::ANTIFREEZE) != 0);
     assert!(evo.lineages[0].radiation >= 1.0);
+}
+
+#[test]
+fn uv_stress_sea_and_modern_earth_unaffected() {
+    for &uv in &[0.0, 0.5, 1.0, 1.05, 10.0, 50.0] {
+        assert_eq!(uv_stress_multiplier(uv, 0.0, Habitat::Sea), 1.0);
+        assert_eq!(uv_stress_multiplier(uv, 1.0, Habitat::Sea), 1.0);
+    }
+    for &uv in &[0.0, 0.7, 1.0, -2.0, f64::NAN] {
+        assert_eq!(uv_stress_multiplier(uv, 0.0, Habitat::Land), 1.0);
+        assert_eq!(uv_stress_multiplier(uv, 0.5, Habitat::Land), 1.0);
+    }
+    // Capacity gate at 1.05 leaves modern Earth worlds untouched.
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    let l = lineage(&mut evo, Habitat::Land, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
+    let f = crate::traits::base().fold(l.innov, l.habitat, l.energy, &p.trait_upkeep);
+    let env = RegionEnv { land: 1.0, temp_c: 15.0, precip_m_yr: 1.0, soil_fertility: 0.8, light: 1.0, ..Default::default() };
+    let c1 = capacity(&p, &l, &f, &env, 0.21, p.t_max_c, 1.0, [0.0; 2], [0.0; 2], Local::default(), (l.t_opt, 0.0));
+    let c105 = capacity(&p, &l, &f, &env, 0.21, p.t_max_c, 1.05, [0.0; 2], [0.0; 2], Local::default(), (l.t_opt, 0.0));
+    assert_eq!(c1.to_bits(), c105.to_bits());
+}
+
+#[test]
+fn uv_stress_gates_anoxic_land_by_tolerance() {
+    let uv = 12.0;
+    let low = uv_stress_multiplier(uv, 0.0, Habitat::Land);
+    let mid = uv_stress_multiplier(uv, 0.5, Habitat::Land);
+    let high = uv_stress_multiplier(uv, 1.0, Habitat::Land);
+    assert!((0.1..=0.15).contains(&low), "low tol under high UV: {low}");
+    assert!(mid > low && high > mid, "monotonic in tolerance: {low} < {mid} < {high}");
+    assert!(high > 0.4, "high tol survives much better: {high}");
+
+    // End-to-end capacity check: pigment/armor/burrowing raise UV tolerance on land.
+    let (_, mut evo) = world_like(3);
+    let p = EvolutionParams::default();
+    let env = RegionEnv { land: 1.0, temp_c: 15.0, precip_m_yr: 1.0, soil_fertility: 0.8, light: 1.0, ..Default::default() };
+    let bare = lineage(&mut evo, Habitat::Land, Energy::Photo, bit(innov::PHOTOSYNTHESIS));
+    let mut shielded = lineage(&mut evo, Habitat::Land, Energy::Photo, bit(innov::PHOTOSYNTHESIS) | bit(innov::HARD_PARTS) | bit(innov::BURROWING));
+    shielded.pigment = -0.8;
+    let f_bare = crate::traits::base().fold(bare.innov, bare.habitat, bare.energy, &p.trait_upkeep);
+    let f_sh = crate::traits::base().fold(shielded.innov, shielded.habitat, shielded.energy, &p.trait_upkeep);
+    assert!(uv_tolerance(&shielded, &f_sh) > uv_tolerance(&bare, &f_bare));
+
+    let c_bare_mod = capacity(&p, &bare, &f_bare, &env, 0.0, p.t_max_c, 1.0, [0.0; 2], [0.0; 2], Local::default(), (bare.t_opt, 0.0));
+    let c_bare_uv = capacity(&p, &bare, &f_bare, &env, 0.0, p.t_max_c, uv, [0.0; 2], [0.0; 2], Local::default(), (bare.t_opt, 0.0));
+    let c_sh_mod = capacity(&p, &shielded, &f_sh, &env, 0.0, p.t_max_c, 1.0, [0.0; 2], [0.0; 2], Local::default(), (shielded.t_opt, 0.0));
+    let c_sh_uv = capacity(&p, &shielded, &f_sh, &env, 0.0, p.t_max_c, uv, [0.0; 2], [0.0; 2], Local::default(), (shielded.t_opt, 0.0));
+    assert!(c_sh_uv / c_sh_mod > 3.0 * (c_bare_uv / c_bare_mod), "shielded retains much more capacity under anoxic UV");
+}
+
+#[test]
+fn uv_stress_multiplier_is_deterministic() {
+    let a = uv_stress_multiplier(8.7, 0.42, Habitat::Land);
+    let b = uv_stress_multiplier(8.7, 0.42, Habitat::Land);
+    assert_eq!(a.to_bits(), b.to_bits());
 }
