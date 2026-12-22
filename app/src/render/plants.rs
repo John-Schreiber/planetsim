@@ -120,13 +120,9 @@ struct Wind {
     at: [f64; 2],
 }
 
-/// Woody stand scatter defaults (plan D3: shrubs to 300 m, tall canopy stalks to ~1 km).
+/// Woody stand scatter spacings (ranges and LOD0 cutoffs live in `roles.toml` `[plants]`).
 const SHRUB_SPACING_M: f64 = 5.5;
-const SHRUB_RANGE_M: f64 = 300.0;
-const SHRUB_LOD0_M: f64 = 50.0;
 const CANOPY_SPACING_M: f64 = 10.5;
-const CANOPY_RANGE_M: f64 = 900.0;
-const CANOPY_LOD0_M: f64 = 120.0;
 const WOODY_CLUMP_M: f64 = 28.0;
 /// Hash salts for woody stand draws.
 const S_WOODY_X: i64 = 31;
@@ -238,9 +234,9 @@ pub(crate) struct Plants {
     cfg: Scatter,
     /// Low-layer fallback preset meshes (`herb` + `carpet`) with cumulative share (0..1].
     variants: Vec<(f64, FigureMesh)>,
-    /// Multi-stem shrub fallback presets (LOD0/LOD1 pairs), visible to `SHRUB_RANGE_M`.
+    /// Multi-stem shrub fallback presets (LOD0/LOD1 pairs), visible to `cfg.shrub_range_m`.
     shrubs: Vec<LodPair>,
-    /// Tall canopy stalk / tree fallback presets (LOD0/LOD1 pairs), visible to `CANOPY_RANGE_M`.
+    /// Tall canopy stalk / tree fallback presets (LOD0/LOD1 pairs), visible to `cfg.canopy_range_m`.
     canopy: Vec<LodPair>,
     /// Latest per-region land producer order summaries from the sim thread.
     orders: Arc<PlantOrders>,
@@ -289,6 +285,10 @@ struct Scatter {
     full_m: f64,
     range_m: f64,
     fade_share: f64,
+    shrub_range_m: f64,
+    shrub_lod0_m: f64,
+    canopy_range_m: f64,
+    canopy_lod0_m: f64,
     clump_m: f64,
     clump_gap: f64,
     scale_spread: f64,
@@ -451,6 +451,10 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             full_m: cfg.full_m,
             range_m: cfg.range_m,
             fade_share: cfg.fade_share.clamp(0.0, 1.0),
+            shrub_range_m: cfg.shrub_range_m,
+            shrub_lod0_m: cfg.shrub_lod0_m,
+            canopy_range_m: cfg.canopy_range_m,
+            canopy_lod0_m: cfg.canopy_lod0_m,
             clump_m: cfg.clump_m,
             clump_gap: cfg.clump_gap.clamp(0.0, 1.0),
             scale_spread: cfg.scale_spread,
@@ -559,7 +563,7 @@ pub(crate) fn update_plants(
 ) {
     let Ok((pm, mut vis, mut tf)) = q.single_mut() else { return };
     let r_m = globe.radius_m as f64;
-    let range_r = plants.cfg.range_m.max(CANOPY_RANGE_M) / r_m;
+    let range_r = plants.cfg.range_m.max(plants.cfg.shrub_range_m).max(plants.cfg.canopy_range_m) / r_m;
     let shown = plants.on && !BENCH_OFF.load(Ordering::Relaxed) && map.t <= 0.0 && orbit.altitude < 3.0 * range_r && !globe.shown_cells.is_empty();
     if !shown {
         if *vis != Visibility::Hidden {
@@ -902,9 +906,9 @@ impl Job {
             self.l += 1;
             self.row = None;
         }
-        // Woody stand pass: shrubs (to SHRUB_RANGE_M) and canopy stalks (to CANOPY_RANGE_M).
-        self.scatter_woody(c, shrubs, PlantForm::Shrub, order_cache, SHRUB_SPACING_M, SHRUB_RANGE_M, SHRUB_LOD0_M, 0.02, 0.30, 0.04, 17, globe);
-        self.scatter_woody(c, canopy, PlantForm::Canopy, order_cache, CANOPY_SPACING_M, CANOPY_RANGE_M, CANOPY_LOD0_M, 0.08, 1.0, 0.08, 29, globe);
+        // Woody stand pass: shrubs (to shrub_range_m) and canopy stalks (to canopy_range_m).
+        self.scatter_woody(c, shrubs, PlantForm::Shrub, order_cache, SHRUB_SPACING_M, c.shrub_range_m, c.shrub_lod0_m, 0.02, 0.30, 0.04, 17, globe);
+        self.scatter_woody(c, canopy, PlantForm::Canopy, order_cache, CANOPY_SPACING_M, c.canopy_range_m, c.canopy_lod0_m, 0.08, 1.0, 0.08, 29, globe);
         true
     }
 
@@ -1190,9 +1194,33 @@ mod tests {
         let wgsl = include_str!("../../assets/shaders/globe.wgsl");
         assert!(wgsl.contains("return mix(c, to * dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), amount);"), "globe.wgsl `muted` changed");
         assert!(wgsl.contains("muted(base, PLANT_LITTER, PLANT_MUTE * mix(1.0, PLANT_MUTE_WET, max(wet, forest)) * thick)"), "globe.wgsl cover muting changed");
+        assert!(wgsl.contains("PLANT_LINEAGE_TINT"), "globe.wgsl lost PLANT_LINEAGE_TINT");
         let m = muted([0.2, 0.4, 0.1], [1.2, 1.0, 0.6], 0.5);
         let y = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         assert!((y(m) - y([0.2, 0.4, 0.1]) * (0.5 + 0.5 * y([1.2, 1.0, 0.6]))).abs() < 1e-6);
+    }
+
+    #[test]
+    fn far_cover_tint_matches_shader_formula() {
+        // Mirror of globe.wgsl's far cover blend: premultiplied rgb + validity weight w.
+        let far_blend = |fixed: [f32; 3], premul: [f32; 3], w: f32, tint: f32| -> [f32; 3] {
+            let wc = w.clamp(0.0, 1.0);
+            let rgb = if wc > 0.01 { premul.map(|v| v / wc.max(1e-4)) } else { fixed };
+            blend_lineage_colour(fixed, rgb, tint * wc)
+        };
+        let fixed = [0.22, 0.44, 0.18];
+        let order = [0.75, 0.15, 0.20];
+        // lineage_tint = 0.0 preserves fixed cover colour.
+        assert_eq!(far_blend(fixed, order, 1.0, 0.0), fixed);
+        // lineage_tint = 1.0 matches the order colour.
+        assert_eq!(far_blend(fixed, order, 1.0, 1.0), order);
+        // No orders (w = 0.0) preserves fixed cover colour regardless of lineage_tint.
+        assert_eq!(far_blend(fixed, [0.0; 3], 0.0, 1.0), fixed);
+        // Interpolated boundary (w = 0.5, premultiplied) un-premultiplies cleanly without darkening.
+        let half = far_blend(fixed, order.map(|v| v * 0.5), 0.5, 1.0);
+        for k in 0..3 {
+            assert!((half[k] - (0.5 * fixed[k] + 0.5 * order[k])).abs() < 1e-5);
+        }
     }
 
     fn sample_order(order_id: u32, form: PlantForm, share: f32) -> PlantOrderSummary {

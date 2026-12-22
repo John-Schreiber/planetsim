@@ -165,6 +165,8 @@ struct CellExtras {
     sea_ice: Vec<f32>,
     /// Where two rocks meet (`sim::render::cell_colors_drawn`).
     rocks: Vec<[f32; 4]>,
+    /// Share-weighted average lineage colour (linear RGB; lane 3 = 1.0 when orders exist).
+    plant_rgb: Vec<[f32; 4]>,
 }
 
 /// One record of [`CELL_WORDS`] words per cell, laid out by `cell_record.rs`.
@@ -185,6 +187,7 @@ fn pack_cells(
         fire,
         sea_ice,
         rocks,
+        plant_rgb,
     } = x;
     let or_zero = |v: &[f32], i: usize| [v.get(i).copied().unwrap_or(0.0)];
     let mut out = Vec::with_capacity(e.len() * CELL_WORDS);
@@ -212,6 +215,7 @@ fn pack_cells(
         put(w, CellField::sea_ice, or_zero(sea_ice, i));
         let [share, r, g, b] = rocks.get(i).copied().unwrap_or([0.0; 4]);
         put(w, CellField::rock_share, [share]);
+        put(w, CellField::plant_rgb, plant_rgb.get(i).copied().unwrap_or([0.0; 4]));
         put(w, CellField::rock_step, rock_step_lanes([r, g, b]));
         out.extend_from_slice(&cell);
     }
@@ -308,6 +312,12 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
     let grad = land_gradient(&topo.space, &land);
     let relief = crate::input::camera::relief_config();
     let sea_ice = sea_ice_cover(&topo.space, &above, &frame.climate_cells, frame.ice_temp_c as f32, relief.sea_ice_edge_c, relief.sea_ice_smooth);
+    let plant_rgb: Vec<[f32; 4]> = (0..above.len())
+        .map(|i| match frame.plant_orders.average_rgb_for_cell(i) {
+            Some(c) => [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0],
+            None => [0.0; 4],
+        })
+        .collect();
     let extras = CellExtras {
         sea_ice,
         coast: std::mem::take(&mut frame.coast),
@@ -316,6 +326,7 @@ fn prepare(mut frame: Frame, topo: &crate::render::topology::Topology, glow_env:
         ground: std::mem::take(&mut frame.ground_cells),
         fire: std::mem::take(&mut frame.fire_cells),
         rocks: std::mem::take(&mut frame.rock_cells),
+        plant_rgb,
     };
     // Pack compact per-cell audio cues (4 bytes/cell) on the prep thread so
     // the render thread reads live forest, rain, ice and volcanic glow with

@@ -112,6 +112,8 @@ cell_record! {
     sea_ice: Unorm16(1), Plain;
     /// Where two rocks meet, the light one's share.
     rock_share: Unorm16(1), Plain;
+    /// Share-weighted average plant lineage colour (linear RGB; lane 3 is 1.0 when orders exist, 0.0 otherwise).
+    plant_rgb: Unorm8(4), Plain;
     /// How much lighter than the dark rock it is in red, green and blue, by [`rock_step_lanes`]. 8 bits stay free.
     rock_step: Unorm8(3), Plain;
 }
@@ -264,6 +266,7 @@ mod tests {
             (CellField::coast_amp, &[0.3]),
             (CellField::sea_ice, &[0.75]),
             (CellField::rock_share, &[0.25]),
+            (CellField::plant_rgb, &[0.2, 0.4, 0.6, 1.0]),
             (CellField::rock_step, &rock_step_lanes([1.5, -1.5, 0.0])),
         ];
         let mut w = [0u32; CELL_WORDS];
@@ -278,7 +281,7 @@ mod tests {
         let expected = [
             0xc49a5000, 0x3f800000, 0xc0000000, 0x40600000, 0x80004000, 0x199abfff, 0x664d331a,
             0xccb39980, 0xafbd66b3, 0x664d331a, 0xccb39980, 0x1a00ffe6, 0x80664d33, 0x80008040,
-            0x4000bfff, 0x008040bf,
+            0x4000bfff, 0xff996633, 0x008040bf,
         ];
         assert_eq!(w, expected, "{w:#010x?}");
         for &(field, v) in fields {

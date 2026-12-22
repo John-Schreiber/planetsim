@@ -103,6 +103,7 @@ struct CellSample {
     fire: f32,
     sea_ice: f32,
     rocks: vec4<f32>,
+    plant_rgb: vec4<f32>,
     amp: f32,
     rough: f32,
     leaf_spacing: f32,
@@ -135,6 +136,7 @@ fn accum_leaf(cell: u32, wc: f32, acc: ptr<function, CellSample>) {
         (*acc).fire += w * cell_fire(base);
         (*acc).sea_ice += w * cell_sea_ice(base);
         (*acc).rocks += w * vec4<f32>(cell_rock_share(base), cell_rock_step(base));
+        (*acc).plant_rgb += w * cell_plant_rgb(base);
         @if(GLOBE_TILES) {
             (*acc).rough += w * cell_rough(base);
             (*acc).amp += w * cell_coast_amp(base);
@@ -202,6 +204,7 @@ fn accum_space(face: u32, uv: vec2<f32>, up: vec3<f32>, acc: ptr<function, CellS
         (*acc).fire *= inv;
         (*acc).sea_ice *= inv;
         (*acc).rocks *= inv;
+        (*acc).plant_rgb *= inv;
         (*acc).rough *= inv;
         (*acc).amp *= inv;
         (*acc).leaf_spacing *= inv;
@@ -329,6 +332,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     acc.ground_d = clamp(acc.ground_d, vec4<f32>(0.0), vec4<f32>(1.0));
     acc.fire = clamp(acc.fire, 0.0, 1.0);
     acc.rocks = clamp(acc.rocks, vec4<f32>(0.0), vec4<f32>(1.0));
+    acc.plant_rgb = clamp(acc.plant_rgb, vec4<f32>(0.0), vec4<f32>(1.0));
     acc.rough = max(acc.rough, 0.0);
     acc.amp = max(acc.amp, 0.0);
 
@@ -433,7 +437,7 @@ fn vertex(v: Vertex) -> VertexOutput {
         k_n = mix(k, k_map, g.relief.y);
     }
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(local, 1.0));
-    out.sphere_up = up;
+    out.sphere_up = vec4<f32>(up, acc.plant_rgb.b);
     out.tex_m = vec3<f32>(0.0);
     @if(GLOBE_TILES) {
         // z: the drawn height above the reference sphere, metres (the live relief scale included).
@@ -446,7 +450,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.position = position_world_to_clip(out.world_position.xyz);
     // Tilt the radial normal by the height gradient at this relief scale.
     let along = grad - up * dot(grad, up);
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(up - k_n * along), v.instance_index);
+    out.world_normal = vec4<f32>(mesh_functions::mesh_normal_local_to_world(normalize(up - k_n * along), v.instance_index), acc.plant_rgb.a);
     out.color = vec4<f32>(rgb, shown_code);
     // Ice-coast weight minus volcanic glow: the fragment shader reads
     // positive as ice, negative as glow.
@@ -458,7 +462,7 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.ground_b = ground_b;
     out.ground_c = ground_c;
     out.ground_d = ground_d;
-    out.fire_ice = vec2<f32>(acc.fire, clamp(acc.sea_ice, 0.0, 1.0));
+    out.fire_ice = vec4<f32>(acc.fire, clamp(acc.sea_ice, 0.0, 1.0), acc.plant_rgb.r, acc.plant_rgb.g);
     out.lod_info = lod_info;
     out.coast_fd = coast_fd;
     if (DEBUG_ID != 0u) {

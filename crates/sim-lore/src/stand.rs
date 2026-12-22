@@ -742,6 +742,32 @@ impl PlantOrders {
         let Some(&r) = self.cell_region.get(cell_i) else { return &[] };
         self.regions.get(r as usize).map(Vec::as_slice).unwrap_or(&[])
     }
+
+    /// Share-weighted average sRGB lineage colour for terrain cell `cell_i`,
+    /// or `None` when no land producer orders grow there.
+    pub fn average_rgb_for_cell(&self, cell_i: usize) -> Option<[f32; 3]> {
+        average_order_rgb(self.for_cell(cell_i))
+    }
+}
+
+/// Share-weighted average colour of `orders`, or `None` if empty or total share is zero.
+pub fn average_order_rgb(orders: &[PlantOrderSummary]) -> Option<[f32; 3]> {
+    let mut sum = [0.0f64; 3];
+    let mut total = 0.0f64;
+    for o in orders {
+        let w = (o.share as f64).max(0.0);
+        if w <= 0.0 {
+            continue;
+        }
+        total += w;
+        sum[0] += w * (o.rgb[0] as f64).clamp(0.0, 1.0);
+        sum[1] += w * (o.rgb[1] as f64).clamp(0.0, 1.0);
+        sum[2] += w * (o.rgb[2] as f64).clamp(0.0, 1.0);
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    Some([(sum[0] / total) as f32, (sum[1] / total) as f32, (sum[2] / total) as f32])
 }
 
 /// Build read-only 3D plant order summaries for every life region in `world`.
@@ -1098,5 +1124,40 @@ mod tests {
         }
         assert!(a.for_cell(w.space.len() + 100).is_empty());
         assert!(w.snapshot_bytes().unwrap() == before, "plant_orders must not mutate the world");
+    }
+
+    #[test]
+    fn average_order_rgb_weights_by_share_and_handles_empty() {
+        assert_eq!(average_order_rgb(&[]), None);
+        let mk = |share, rgb| PlantOrderSummary {
+            order_id: 1,
+            share,
+            form: PlantForm::Canopy,
+            height_m: 10.0,
+            crown: 0.5,
+            crown_size: 0.4,
+            openness: 0.5,
+            clumping: 0.5,
+            blade: 0.5,
+            twist: 0.2,
+            rough: 0.4,
+            rgb,
+            rgb2: [0.2, 0.2, 0.2],
+            has_flowers: false,
+            has_thorns: false,
+            has_needles: false,
+        };
+        assert_eq!(average_order_rgb(&[mk(0.0, [1.0, 0.0, 0.0])]), None);
+        let mixed = average_order_rgb(&[mk(0.75, [0.8, 0.2, 0.1]), mk(0.25, [0.0, 0.6, 0.9])]).expect("weighted colour");
+        assert!((mixed[0] - 0.6).abs() < 1e-6);
+        assert!((mixed[1] - 0.3).abs() < 1e-6);
+        assert!((mixed[2] - 0.3).abs() < 1e-6);
+        let orders = PlantOrders {
+            regions: vec![vec![mk(1.0, [0.9, 0.1, 0.2])], vec![]],
+            cell_region: vec![0, 1],
+        };
+        assert_eq!(orders.average_rgb_for_cell(0), Some([0.9, 0.1, 0.2]));
+        assert_eq!(orders.average_rgb_for_cell(1), None);
+        assert_eq!(orders.average_rgb_for_cell(99), None);
     }
 }
