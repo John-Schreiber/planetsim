@@ -385,6 +385,8 @@ pub(crate) fn apply_frame(
     ui_state: Res<ui::UiState>,
     mut images: ResMut<Assets<Image>>,
     mut fauna: ResMut<crate::render::fauna::Fauna>,
+    mut boulders: ResMut<crate::render::boulders::Boulders>,
+    mut last_erratics: Local<Option<Arc<Vec<u16>>>>,
 ) {
     let Ok(mut slot) = prep.0.prepared.try_lock() else { return };
     let Some(mut p) = slot.take() else { return };
@@ -412,6 +414,10 @@ pub(crate) fn apply_frame(
     shell.dust_g_m2 = frame.dust_g_m2 as f32;
     ui::update_fan_image(&ui_state, &mut images, std::mem::take(&mut frame.fan), std::mem::take(&mut frame.spark));
     fauna.set_spots(std::mem::take(&mut frame.fauna));
+    if last_erratics.as_ref().is_none_or(|prev| !Arc::ptr_eq(prev, &frame.erratics)) {
+        boulders.set_erratics(frame.erratics.as_ref().clone());
+        *last_erratics = Some(Arc::clone(&frame.erratics));
+    }
     globe.elevation = std::mem::take(&mut p.elevation);
     globe.sea_level = p.sea_level;
     globe.roughness = std::mem::take(&mut p.roughness);

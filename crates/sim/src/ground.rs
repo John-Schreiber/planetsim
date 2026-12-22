@@ -224,14 +224,25 @@ fn cell_ground_in(
     let _ = (&mut clay, &mut sand, &mut coarse, &mut salt);
     // Cold ground weathers mechanically (frost, till), not chemically.
     let reg_w = weathering * (1.0 - cold);
-    // Organic carbon: dark soils under plants and in wet ground; peat where
-    // it is cold, wet and flat.
-    let wetness = wet_rain.max(lake);
+    // Organic carbon: dark soils under plants and in wet ground; peat from
+    // W's real `wetland_fraction` and `peat_m` stocks when present, falling
+    // back to the legacy climate-only estimate otherwise.
     let plants = cl.vegetation[c].clamp(0.0, 1.0);
-    let peat = smoothstep(-15.0, 0.0, temp)
-        * (1.0 - smoothstep(2.0, 10.0, temp))
-        * wetness
-        * (1.0 - steep);
+    let (wetland, peat) = if world.wetland_fraction.len() == world.space.len()
+        && world.peat_m.len() == world.space.len()
+        && world.time_yr > 0.0
+    {
+        let wf = world.wetland_fraction[c].clamp(0.0, 1.0);
+        let pm = world.peat_m[c].max(0.0);
+        (wf, (1.0 - (-pm / 1.5).exp_d()).clamp(0.0, 1.0))
+    } else {
+        let p = smoothstep(-15.0, 0.0, temp)
+            * (1.0 - smoothstep(2.0, 10.0, temp))
+            * wet_rain.max(lake)
+            * (1.0 - steep);
+        (0.0, p)
+    };
+    let wetness = wet_rain.max(lake).max(wetland);
     // Leaching: rain beyond what the ground holds washes out the bases.
     // - Warm: laterite. Feldspar, mafic minerals and carbonate go;
     //   kaolinite clay and iron oxides stay, deep red.
@@ -245,7 +256,7 @@ fn cell_ground_in(
     let podzol = leaching * (1.0 - warmth) * (1.0 - cold);
     // Gley needs standing water (lakes, mires), not just rain: rainforest
     // soils drain and stay red.
-    let gley = lake.max(peat) * (1.0 - steep);
+    let gley = lake.max(wetland).max(peat) * (1.0 - steep);
     // The soil this ground makes of a rock.
     let soil_of = |rock: &Composition| {
         let mut regolith = Composition::of_regolith(rock, [clay, sand, coarse, salt], reg_w);
@@ -572,9 +583,11 @@ pub fn describe(world: &World, c: usize) -> String {
     if g.cover < 0.35 {
         return if g.grain > 0.7 { format!("{rock} scree") } else { format!("bare {rock}") };
     }
-    let soil = if m.corg > 0.45 && g.wetness > 0.5 && temp < 10.0 {
+    let peat_m = world.peat_m.get(c).copied().unwrap_or(0.0);
+    let wetland = world.wetland_fraction.get(c).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    let soil = if peat_m > 0.35 || (m.corg > 0.45 && g.wetness > 0.5 && temp < 10.0) {
         "peat"
-    } else if lake > 0.3 && m.ox < 0.3 {
+    } else if lake.max(wetland) > 0.3 && m.ox < 0.3 {
         "grey gley"
     } else if g.leaching > 0.25 && temp > 18.0 {
         "red laterite"

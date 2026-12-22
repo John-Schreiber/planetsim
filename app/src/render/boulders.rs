@@ -60,10 +60,11 @@ pub(crate) struct Boulders {
 impl Boulders {
     /// Supplies per-cell glacial `till_source` material ids (from `Cryosphere::record`)
     /// so erratics are scattered with contrasting rock tint on glaciated ground.
-    #[allow(dead_code)]
     pub(crate) fn set_erratics(&mut self, till_source: Vec<u16>) {
-        self.till_source = till_source;
-        self.built_at = None;
+        if self.till_source != till_source {
+            self.till_source = till_source;
+            self.built_at = None;
+        }
     }
 
     #[allow(dead_code)]
