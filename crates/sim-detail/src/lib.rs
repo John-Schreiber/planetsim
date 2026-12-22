@@ -10,6 +10,7 @@ pub mod detail;
 pub mod figure_mesh;
 pub mod geology;
 pub mod height;
+pub mod rock_mesh;
 pub mod scene;
 pub mod tables;
 
