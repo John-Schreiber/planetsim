@@ -27,7 +27,7 @@ Task branches start from `master` and merge back into `master`.
 | Plan | Status | In one line | Doc |
 |---|---|---|---|
 | Replan: adaptive samples, human scale first | accepted (the queue) | Layer 0: an adaptive cube-sphere quadtree with shell columns and crust particles (big bang, old saves dropped). Layer 1: human scale and retiring the focus patch. Layers 2–5 (bands outward, game, life, graphics) are provisional. Smooth pacing and the Rust / data / Luau split apply at every step. | [replan-human-scale.md](replan-human-scale.md) |
-| Plants in 3D | approved 2026-12-20, in progress | Tufts, cushions and stalks shaped by the lineages, drawn close up at real size and handing over to the cover textures. Steps 1, 2 and 7 are in `master`; 3–4 are on `plants-forms` (step 5 next). | [plants-3d-plan.md](plants-3d-plan.md) |
+| Plants in 3D | approved 2026-12-20, in progress | Tufts, cushions and stalks shaped by the lineages, drawn close up at real size and handing over to the cover textures. Steps 1, 2 and 7 are in `master`; 3–6 are on `plants-forms` (awaiting visual review and 4K timing). | [plants-3d-plan.md](plants-3d-plan.md) |
 | Growth directions | ideas | The owner's notes (2026-12-11) sorted and filled out: life with stakes (orders, realms, pyramids), energy-priced and roguelike actions, events, map modes, look. Feeds layers 1–5. | [growth-directions.md](growth-directions.md) |
 | Close-view frame time | plan only (bench prototypes on `0.2`) | Where the 4K close-view fragment time goes after 0c and cuts to bring it under 16.7 ms. | [frame-time-plan.md](frame-time-plan.md) |
 | Previous plans | deprecated, for review | Every plan from 0.1, with the previous roadmap (packages, open decisions, settled list). Reviewed after layers 0–1; valid items are pulled into the queue as they fit. | [deprecated/](deprecated/roadmap-2026-12-06.md) |
@@ -36,10 +36,9 @@ Task branches start from `master` and merge back into `master`.
 
 Brought up to date 2026-12-21: steps 1, 2, 4, 5 and 9 are done, and the first
 batch of step 11. Step 3 is in progress (colour bands paused), and so is
-step 10 (steps 1, 2 and 7 in `master`; 3–4 on `plants-forms`, awaiting live
-visual review and merge). Steps 6 (from rock hardness on), 7 and 8 have not
-started. **Next: step 10, plan step 5** (ranges and hand-over to the far cover,
-on `plants-forms`).
+step 10 (steps 1, 2 and 7 in `master`; 3–6 on `plants-forms`, awaiting live
+visual review, 4K frame-bench timing and merge). Steps 6 (from rock hardness on), 7 and 8 have not
+started. **Next: live visual review & 4K cost check on `plants-forms`, or step 6** (rock hardness).
 
 The order to take work in. The steps' detail and checkpoints are in the
 [joint order](port-plan-0d0e.md#5-steps-and-checkpoints) and the
@@ -353,10 +352,14 @@ disagree on order, this list wins.
       reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
       lineage tint, trait marks (`has_flowers`, `has_thorns`, `has_needles`)
       and baked vertex AO replacing `Scatter::base_dark`.
-    - [ ] **Plan step 5**: ranges and hand-over to the far cover, whose
-      fixed palette shows a red forest as green.
-    - [ ] **Plan step 6**: mats; humus and moss colours in the litter, which
-      changes only brightness today.
+    - [x] **Plan step 5** (branch `plants-forms`, not yet merged or visually
+      reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
+      per-form ranges in `roles.toml` and hand-over to lineage-tinted far
+      cover (`CellField::plant_rgb`, `PLANT_LINEAGE_TINT`).
+    - [x] **Plan step 6** (branch `plants-forms`, not yet merged or visually
+      reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
+      mats (`PlantOrders::mat_rgb` fallback for `Layer::Crust` ground cover
+      without 3D meshes) and subtle humus/moss tint in the litter.
     - [ ] Cost at 4K. Measured so far at 1600x1000: about 0.4 ms at eye
       height.
 
