@@ -859,6 +859,8 @@ pub struct Environment<'a> {
     pub ice_cover: &'a [f64],
     pub o2_bar: f64,
     pub surface_pressure_bar: f64,
+    /// Relative surface biologically effective UV flux (~1.0 on modern Earth).
+    pub surface_uv_factor: f64,
     pub radius_m: f64,
 }
 

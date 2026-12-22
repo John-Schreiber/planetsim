@@ -309,7 +309,9 @@ disagree on order, this list wins.
        ridges when it falls.
      Needs the lakes' shores first, and land this narrow is far below a
      cell, so it is drawn detail shaped by the cell's score.
-7. **Planet age and a brightening Sun**, before any tuning (owner,
+7. **Planet age and a brightening Sun** (**in progress** — Gough Sun, O₂-derived
+   ozone shield/UV, and land UV stress gating landed 2026-12-22;
+   [worklog](../worklogs/2026-12-22-step7-early-earth.md)), before any tuning (owner,
    2026-12-18): the Sun is a fixed 1361 W/m² today, so a young world gets
    modern sunlight. The other missing pieces of early-Earth phases 0–1
    are listed in the
@@ -558,11 +560,12 @@ The rates are from general knowledge: check them against sources first.
 nutrient stocks (N:P:K plus traces, S4 in the [review](deprecated-review.md));
 results change, so each lands as its own step with a drift table.
 
-*Ozone.* DESIGN already wants an ozone shield that gates life on land; the
-sim has none. Derive a shield from oxygen: it rises steeply at low oxygen
+*Ozone.* **Base built (`f248f64` + `step7-uv-life`, 2026-12-22;
+[worklog](../worklogs/2026-12-22-step7-early-earth.md)).** Derive a shield from oxygen: it rises steeply at low oxygen
 and is nearly full well before today's level. UV at the ground follows from
-it, the star and the air. Bare land and shallow water feel UV through the
-UV tolerance trait, so life on land waits for oxygen or tolerance. Then
+it, the star and the air. Bare land feels UV through lineage UV tolerance
+(`pigment`, `Armor`, `Burrowing`), gated at `surface_uv > 1.05` so modern-Earth
+worlds stay unchanged; shallow water is not yet separated from `Habitat::Sea`. Then
 things that damage it for a while: a nearby supernova, big impacts, flood
 basalts, flares when the magnetic field is weak. One value for the planet
 first, by latitude later.
