@@ -687,6 +687,12 @@ pub struct PlantOrderSummary {
     pub rough: f32,
     pub rgb: [f32; 3],
     pub rgb2: [f32; 3],
+    /// Dominant lineage carries flowers, fruit or spores marks (`bodies.toml`).
+    pub has_flowers: bool,
+    /// Dominant lineage carries thorns or spines marks (`bodies.toml`).
+    pub has_thorns: bool,
+    /// Dominant lineage carries needles or cones marks (`bodies.toml`).
+    pub has_needles: bool,
 }
 
 impl PlantOrderSummary {
@@ -708,6 +714,14 @@ impl PlantOrderSummary {
         m.insert("twist".into(), (self.twist as f64).clamp(0.0, 1.0));
         m.insert("rough".into(), (self.rough as f64).clamp(0.0, 1.0));
         m.insert("u".into(), 0.5);
+        let f = |b: bool| if b { 1.0 } else { 0.0 };
+        m.insert("trait:flowers".into(), f(self.has_flowers));
+        m.insert("trait:fruit".into(), f(self.has_flowers));
+        m.insert("trait:spores".into(), f(self.has_flowers));
+        m.insert("trait:thorns".into(), f(self.has_thorns));
+        m.insert("trait:spines".into(), f(self.has_thorns));
+        m.insert("trait:needles".into(), f(self.has_needles));
+        m.insert("trait:cones".into(), f(self.has_needles));
         m
     }
 }
@@ -745,6 +759,9 @@ pub fn plant_orders(world: &World, looks: &mut Looks, orders_per_spot: usize) ->
         best_pop: f64,
         habitus: Habitus,
         form: PlantForm,
+        has_flowers: bool,
+        has_thorns: bool,
+        has_needles: bool,
     }
     let mut per_region: Vec<BTreeMap<u32, Acc>> = vec![BTreeMap::new(); n];
     for (li, l) in life.lineages.iter().enumerate() {
@@ -756,6 +773,11 @@ pub fn plant_orders(world: &World, looks: &mut Looks, orders_per_spot: usize) ->
         let Some(form) = habitus_form(&h) else { continue };
         let order_id = life.order_of(li);
         let w = presence(l);
+        let chosen = life.choose_body(l, life.plate_seeds(l).1);
+        let marks = life.marks_for(l, chosen.plan);
+        let has_flowers = marks.iter().any(|&m| matches!(m, "flowers" | "fruit" | "spores"));
+        let has_thorns = marks.iter().any(|&m| matches!(m, "thorns" | "spines"));
+        let has_needles = marks.iter().any(|&m| matches!(m, "needles" | "cones"));
         for (r, &pop) in l.pop.iter().enumerate() {
             if pop <= 0.0 || r >= n {
                 continue;
@@ -766,12 +788,18 @@ pub fn plant_orders(world: &World, looks: &mut Looks, orders_per_spot: usize) ->
                 best_pop: -1.0,
                 habitus: h,
                 form,
+                has_flowers,
+                has_thorns,
+                has_needles,
             });
             entry.total += x;
             if x > entry.best_pop {
                 entry.best_pop = x;
                 entry.habitus = h;
                 entry.form = form;
+                entry.has_flowers = has_flowers;
+                entry.has_thorns = has_thorns;
+                entry.has_needles = has_needles;
             }
         }
     }
@@ -803,6 +831,9 @@ pub fn plant_orders(world: &World, looks: &mut Looks, orders_per_spot: usize) ->
                         rough: h.rough,
                         rgb: h.colour,
                         rgb2: h.colour2,
+                        has_flowers: a.has_flowers,
+                        has_thorns: a.has_thorns,
+                        has_needles: a.has_needles,
                     }
                 })
                 .collect()
@@ -1031,6 +1062,9 @@ mod tests {
             rough: 0.6,
             rgb: [0.2, 0.5, 0.2],
             rgb2: [0.3, 0.2, 0.1],
+            has_flowers: true,
+            has_thorns: false,
+            has_needles: true,
         };
         let inputs = summary.inputs();
         assert_eq!(inputs["height_m"], 35.0);
@@ -1038,6 +1072,9 @@ mod tests {
         assert_eq!(inputs["crown_size"], 0.1);
         assert_eq!(inputs["openness"], 0.0);
         assert_eq!(inputs["u"], 0.5);
+        assert_eq!(inputs["trait:flowers"], 1.0);
+        assert_eq!(inputs["trait:thorns"], 0.0);
+        assert_eq!(inputs["trait:needles"], 1.0);
         assert!(inputs.values().all(|v| v.is_finite()));
     }
 

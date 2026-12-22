@@ -3,15 +3,16 @@
 //! Plain Rust, no Bevy: a figure's parts, with their values read from a set
 //! of inputs, become one triangle list in the figure's own frame (metres,
 //! x east, y up, z north, the ground point at the origin). Builds `blade`
-//! (tufts), `stalk` (trunks and radial stems), `crown` (tree crowns) and
-//! `blob` (shrub foliage and cushion carpets) without a `when`; trait-gated
-//! parts wait for step 4.
+//! Builds `blade` (tufts), `stalk` (trunks and radial stems), `crown` (tree crowns) and
+//! `blob` (shrub foliage and cushion carpets), with lightweight LOD0 `when.traits_any`
+//! marks (flowers/fruit/spores, thorns/spines, needles/cones) and baked vertex AO.
 
 use std::collections::BTreeMap;
 
 use sim_core::dmath::DetMath;
 
 use crate::tables::FigureRow;
+use crate::tables::roles::MatchWhen;
 
 /// Segments along one blade (two triangles each, one at the tip).
 const BLADE_SEGMENTS: usize = 4;
@@ -36,6 +37,8 @@ pub struct FigureMesh {
     pub blade: Vec<u32>,
     /// Per vertex: colour slot (`COLOUR_PRIMARY` .. `COLOUR_DARK`).
     pub role: Vec<u8>,
+    /// Per vertex: baked ambient occlusion in `0.45..=1.0`.
+    pub ao: Vec<f32>,
 }
 
 impl FigureMesh {
@@ -109,14 +112,48 @@ pub fn build(figure: &FigureRow, inputs: &BTreeMap<String, f64>, seed: u32) -> F
     build_lod(figure, inputs, seed, 0)
 }
 
+/// True when `when` permits building this part at `lod`.
+/// Only lightweight `traits_any` gates are evaluated (and only at LOD0).
+fn when_passes(when: Option<&MatchWhen>, inputs: &BTreeMap<String, f64>, lod: u8) -> bool {
+    let Some(w) = when else {
+        return true;
+    };
+    if lod > 0 {
+        return false;
+    }
+    if w.traits_any.is_empty()
+        || !w.traits_all.is_empty()
+        || !w.traits_none.is_empty()
+        || !w.energy_any.is_empty()
+        || !w.realm_any.is_empty()
+        || !w.habit_layer_any.is_empty()
+        || w.size_above_log10_kg.is_some()
+        || w.size_below_log10_kg.is_some()
+        || !w.inputs_above.is_empty()
+        || !w.inputs_below.is_empty()
+    {
+        return false;
+    }
+    w.traits_any.iter().any(|t| inputs.get(&format!("trait:{t}")).copied().unwrap_or(0.0) > 0.5)
+}
+
+fn has_any_trait(inputs: &BTreeMap<String, f64>, ids: &[&str]) -> bool {
+    ids.iter().any(|t| inputs.get(&format!("trait:{t}")).copied().unwrap_or(0.0) > 0.5)
+}
+
 /// The figure's mesh at `lod` (0: full close-up, 1: simplified distant silhouette).
-/// Builds `blade`, `stalk`, `crown` and `blob` parts without a `when`; skips the rest.
+/// Builds `blade`, `stalk`, `crown` and `blob` parts, plus lightweight LOD0-only
+/// `when.traits_any` marks for flowers/fruit/spores, thorns/spines and needles/cones.
 pub fn build_lod(figure: &FigureRow, inputs: &BTreeMap<String, f64>, seed: u32, lod: u8) -> FigureMesh {
     let mut mesh = FigureMesh::default();
     let mut anchors: BTreeMap<String, Vec<Anchor>> = BTreeMap::new();
     let root = [Anchor { pos: [0.0, 0.0, 0.0], dir: [0.0, 1.0, 0.0], height_m: 0.0 }];
+    let has_flowers = has_any_trait(inputs, &["flowers", "fruit", "spores"]);
+    let has_thorns = has_any_trait(inputs, &["thorns", "spines"]);
+    let has_needles = has_any_trait(inputs, &["needles", "cones"]);
+    let is_herb = figure.id == "herb" || figure.id.rsplit(':').next() == Some("herb");
     for (part_idx, part) in figure.part.iter().enumerate() {
-        if part.when.is_some() {
+        if !when_passes(part.when.as_ref(), inputs, lod) {
             continue;
         }
         let parents: &[Anchor] = match part.on.as_deref() {
@@ -133,7 +170,11 @@ pub fn build_lod(figure: &FigureRow, inputs: &BTreeMap<String, f64>, seed: u32, 
         let mut emitted: Vec<Anchor> = Vec::new();
         match part.block.as_str() {
             "blade" => {
-                let count = val("count", 1.0).round().max(1.0) as usize;
+                let mut count = val("count", 1.0).round().max(1.0) as usize;
+                // Reserve headroom inside herb's 120-tri LOD0 cap for the flower scape + bud.
+                if is_herb && lod == 0 && has_flowers {
+                    count = count.min(15);
+                }
                 let tilt = val("tilt_deg", 0.0).to_radians();
                 let length = val("length_m", 0.1).max(0.0);
                 let width = val("width_m", 0.01).max(0.0);
@@ -175,9 +216,19 @@ pub fn build_lod(figure: &FigureRow, inputs: &BTreeMap<String, f64>, seed: u32, 
                 let bend = val("bend", 0.0).clamp(0.0, 1.5);
                 let ribs = val("ribs", 0.0).clamp(0.0, 1.0);
                 let radial = part.arrange.as_deref() == Some("radial");
-                let (segs, sides) = if lod == 0 { (4, 6) } else { (2, 4) };
+                let is_scape = is_herb && part.when.is_some();
+                let (segs, sides) = if is_scape {
+                    (1, 3)
+                } else if lod == 0 {
+                    (4, 6)
+                } else {
+                    (2, 4)
+                };
                 for (p_i, &anchor) in parents.iter().enumerate() {
                     for k in 0..count {
+                        if is_scape && mesh.triangles() + segs * sides * 2 > 120 {
+                            continue;
+                        }
                         let r = |salt: u32| draw(part_seed ^ p_i as u32, k as u32, salt);
                         let either = |salt: u32| 2.0 * r(salt) - 1.0;
                         let (yaw, lean, len) = if radial && count > 1 {
@@ -204,14 +255,23 @@ pub fn build_lod(figure: &FigureRow, inputs: &BTreeMap<String, f64>, seed: u32, 
                             flex: part_flex,
                             role,
                         };
-                        emitted.push(stalk(&mut mesh, &s));
+                        let tip = stalk(&mut mesh, &s);
+                        if has_thorns && lod == 0 && !is_scape {
+                            let spike_count = if count == 1 { 4 } else { 2 };
+                            thorn_spikes(&mut mesh, &s, spike_count, part_seed ^ k as u32);
+                        }
+                        emitted.push(tip);
                     }
                 }
             }
             "crown" => {
-                let radius = val("radius_m", 1.0).max(0.05);
+                let mut radius = val("radius_m", 1.0).max(0.05);
                 let height = val("height_m", radius * 1.4).max(0.05);
-                let shape = val("shape", 0.5).clamp(0.0, 1.0);
+                let mut shape = val("shape", 0.5).clamp(0.0, 1.0);
+                if has_needles {
+                    shape = (shape * 0.35).min(0.25);
+                    radius *= 0.82;
+                }
                 let openness = val("openness", 0.3).clamp(0.0, 1.0);
                 let lumps = val("lumps", 0.3).clamp(0.0, 1.0);
                 for (p_i, &anchor) in parents.iter().enumerate() {
@@ -228,7 +288,11 @@ pub fn build_lod(figure: &FigureRow, inputs: &BTreeMap<String, f64>, seed: u32, 
                         role,
                     };
                     crown(&mut mesh, &c);
-                    emitted.push(Anchor { pos: [anchor.pos[0], anchor.pos[1] + height * 0.5, anchor.pos[2]], dir: anchor.dir, height_m: anchor.height_m + height });
+                    emitted.push(Anchor {
+                        pos: [anchor.pos[0], anchor.pos[1] + height * 0.5, anchor.pos[2]],
+                        dir: [radius, height, shape],
+                        height_m: anchor.height_m + height,
+                    });
                 }
             }
             "blob" => {
@@ -237,44 +301,68 @@ pub fn build_lod(figure: &FigureRow, inputs: &BTreeMap<String, f64>, seed: u32, 
                 let squash = val("squash", 1.0).clamp(0.15, 3.0);
                 let lumps = val("lumps", 0.2).clamp(0.0, 1.0);
                 let cluster = part.arrange.as_deref() == Some("cluster");
-                let (sides, rings) = if lod == 0 {
-                    if cluster && count > 5 { (5, 2) } else { (6, 2) }
-                } else {
-                    (4, 1)
-                };
-                for (p_i, &anchor) in parents.iter().enumerate() {
-                    for k in 0..count {
-                        let r = |salt: u32| draw(part_seed ^ p_i as u32, k as u32, salt);
-                        let (offset, sc) = if cluster && count > 1 {
-                            let a = k as f64 * 2.399_963 + 0.4 * (r(1) - 0.5);
+                let on_crown_surface = part.on.as_deref() == Some("crown") && part.at.as_deref() == Some("surface");
+                let on_scape_tip = is_herb && part.on.as_deref() == Some("scape");
+                if on_crown_surface {
+                    let dots = count.min(6);
+                    for (p_i, &anchor) in parents.iter().enumerate() {
+                        let (cr, ch) = (anchor.dir[0].max(0.1), anchor.dir[1].max(0.1));
+                        for k in 0..dots {
+                            let r = |salt: u32| draw(part_seed ^ p_i as u32, k as u32, salt);
+                            let a = k as f64 * 2.399_963 + 0.5 * (r(1) - 0.5);
                             let (sa, ca) = a.sin_cos_d();
-                            let dist = if k == 0 { 0.0 } else { radius * (0.6 + 0.55 * (k as f64).sqrt()) };
-                            ([ca * dist, 0.0, sa * dist], 0.65 + 0.5 * r(2))
-                        } else {
-                            ([0.0, 0.0, 0.0], 1.0)
-                        };
-                        let rr = radius * sc;
-                        let h = rr * squash;
-                        let center = if cluster || part.on.is_none() {
-                            [anchor.pos[0] + offset[0], anchor.pos[1] + offset[1], anchor.pos[2] + offset[2]]
-                        } else {
-                            [anchor.pos[0] + offset[0], anchor.pos[1] + offset[1] - h * 0.25, anchor.pos[2] + offset[2]]
-                        };
-                        let b = Blob {
-                            center,
-                            radius: rr,
-                            height: h,
-                            shape: 0.5,
-                            lumps,
-                            seed: part_seed ^ (k as u32).wrapping_mul(0x2545_F491),
-                            sides,
-                            rings,
-                            closed_bottom: part.on.is_some(),
-                            base_h: anchor.height_m,
-                            flex: part_flex,
-                            role,
-                        };
-                        blob(&mut mesh, &b);
+                            let ring = 0.55 + 0.35 * r(2);
+                            let y_off = (0.1 + 0.35 * r(3) - 0.2) * ch;
+                            let pos = [anchor.pos[0] + ca * cr * ring, (anchor.pos[1] + y_off).max(0.05), anchor.pos[2] + sa * cr * ring];
+                            accent_bud(&mut mesh, pos, (radius * 1.4).max(0.06), part_flex, role);
+                        }
+                    }
+                } else if on_scape_tip {
+                    for &anchor in parents {
+                        if mesh.triangles() + 4 <= 120 {
+                            accent_bud(&mut mesh, anchor.pos, radius.max(0.02), part_flex, role);
+                        }
+                    }
+                } else {
+                    let (sides, rings) = if lod == 0 {
+                        if cluster && count > 5 { (5, 2) } else { (6, 2) }
+                    } else {
+                        (4, 1)
+                    };
+                    for (p_i, &anchor) in parents.iter().enumerate() {
+                        for k in 0..count {
+                            let r = |salt: u32| draw(part_seed ^ p_i as u32, k as u32, salt);
+                            let (offset, sc) = if cluster && count > 1 {
+                                let a = k as f64 * 2.399_963 + 0.4 * (r(1) - 0.5);
+                                let (sa, ca) = a.sin_cos_d();
+                                let dist = if k == 0 { 0.0 } else { radius * (0.6 + 0.55 * (k as f64).sqrt()) };
+                                ([ca * dist, 0.0, sa * dist], 0.65 + 0.5 * r(2))
+                            } else {
+                                ([0.0, 0.0, 0.0], 1.0)
+                            };
+                            let rr = radius * sc;
+                            let h = rr * squash;
+                            let center = if cluster || part.on.is_none() {
+                                [anchor.pos[0] + offset[0], anchor.pos[1] + offset[1], anchor.pos[2] + offset[2]]
+                            } else {
+                                [anchor.pos[0] + offset[0], anchor.pos[1] + offset[1] - h * 0.25, anchor.pos[2] + offset[2]]
+                            };
+                            let b = Blob {
+                                center,
+                                radius: rr,
+                                height: h,
+                                shape: 0.5,
+                                lumps,
+                                seed: part_seed ^ (k as u32).wrapping_mul(0x2545_F491),
+                                sides,
+                                rings,
+                                closed_bottom: part.on.is_some(),
+                                base_h: anchor.height_m,
+                                flex: part_flex,
+                                role,
+                            };
+                            blob(&mut mesh, &b);
+                        }
                     }
                 }
             }
@@ -346,6 +434,7 @@ fn blade(mesh: &mut FigureMesh, b: &Blade, origin: [f64; 3], segs: usize, role: 
             mesh.along.push(t as f32);
             mesh.blade.push(id);
             mesh.role.push(role);
+            mesh.ao.push((0.50 + 0.50 * t).clamp(0.45, 1.0) as f32);
         }
         let mid = t + 0.5 / segs as f64;
         let (sa, ca) = angle(mid).sin_cos_d();
@@ -427,6 +516,7 @@ fn stalk(mesh: &mut FigureMesh, s: &Stalk) -> Anchor {
             mesh.flex.push((t as f32) * (t as f32) * height_f * s.flex);
             mesh.blade.push(id);
             mesh.role.push(s.role);
+            mesh.ao.push((0.52 + 0.48 * t).clamp(0.45, 1.0) as f32);
         }
     }
 
@@ -569,6 +659,8 @@ fn blob(mesh: &mut FigureMesh, b: &Blob) {
             mesh.flex.push(h_rel * b.flex * 0.5);
             mesh.blade.push(id);
             mesh.role.push(b.role);
+            let occ = (0.48 + 0.52 * y_frac).clamp(0.45, 1.0) as f32;
+            mesh.ao.push(occ);
         }
     }
 
@@ -582,6 +674,7 @@ fn blob(mesh: &mut FigureMesh, b: &Blob) {
     mesh.flex.push(apex_h * b.flex * 0.5);
     mesh.blade.push(id);
     mesh.role.push(b.role);
+    mesh.ao.push(1.0);
 
     let stride = b.sides as u32;
     for i in 0..(ring_count - 1) as u32 {
@@ -606,10 +699,85 @@ fn blob(mesh: &mut FigureMesh, b: &Blob) {
         mesh.flex.push((b.center[1] - b.base_h).max(0.0) as f32 * b.flex * 0.35);
         mesh.blade.push(id);
         mesh.role.push(b.role);
+        mesh.ao.push(0.45);
         for j in 0..stride {
             let jn = (j + 1) % stride;
             mesh.indices.extend_from_slice(&[bot_idx, base_idx + jn, base_idx + j]);
         }
+    }
+}
+
+/// Tiny 4-triangle pyramid bud used for LOD0-only flower/fruit/spore marks.
+fn accent_bud(mesh: &mut FigureMesh, center: [f64; 3], radius: f64, flex: f32, role: u8) {
+    let base = mesh.positions.len() as u32;
+    let id = mesh.blade.last().map_or(0, |x| x + 1);
+    let h = radius * 1.15;
+    let verts = [
+        ([center[0] + radius, center[1], center[2]], [0.8, 0.4, 0.0], 0.85f32),
+        ([center[0] - radius * 0.5, center[1], center[2] + radius * 0.866], [-0.4, 0.4, 0.7], 0.85),
+        ([center[0] - radius * 0.5, center[1], center[2] - radius * 0.866], [-0.4, 0.4, -0.7], 0.85),
+        ([center[0], center[1] + h, center[2]], [0.0, 1.0, 0.0], 1.0),
+    ];
+    for (p, n, ao) in verts {
+        mesh.positions.push(p.map(|v| v as f32));
+        mesh.normals.push(norm(n).map(|v| v as f32));
+        mesh.along.push(1.0);
+        mesh.flex.push((p[1].max(0.0) as f32) * flex * 0.5);
+        mesh.blade.push(id);
+        mesh.role.push(role);
+        mesh.ao.push(ao);
+    }
+    mesh.indices.extend_from_slice(&[
+        base, base + 1, base + 3,
+        base + 1, base + 2, base + 3,
+        base + 2, base, base + 3,
+        base, base + 2, base + 1,
+    ]);
+}
+
+/// Tiny 2-triangle bark spikes arranged spirally along a stalk for LOD0 `thorns`/`spines`.
+fn thorn_spikes(mesh: &mut FigureMesh, s: &Stalk, count: usize, seed: u32) {
+    let (sl, cl) = s.yaw.sin_cos_d();
+    let (sb, cb) = s.bend_yaw.sin_cos_d();
+    let (sa, ca) = s.lean.sin_cos_d();
+    let dir0 = [sa * sl, ca, sa * cl];
+    let bend_dir = [sb, 0.0, cb];
+    let (u, w) = ortho_basis(dir0);
+    let id = mesh.blade.last().map_or(0, |x| x + 1);
+    for k in 0..count {
+        let t = 0.22 + 0.58 * (k as f64 + 0.5) / count as f64;
+        let sway = s.bend * 0.25 * s.length * t * t;
+        let center = [
+            s.origin[0] + dir0[0] * s.length * t + bend_dir[0] * sway,
+            s.origin[1] + dir0[1] * s.length * t,
+            s.origin[2] + dir0[2] * s.length * t + bend_dir[2] * sway,
+        ];
+        let ang = k as f64 * 2.399_963 + draw(seed, k as u32, 7) * 0.5;
+        let (sa_a, ca_a) = ang.sin_cos_d();
+        let out = norm([u[0] * ca_a + w[0] * sa_a, u[1] * ca_a + w[1] * sa_a, u[2] * ca_a + w[2] * sa_a]);
+        let r = s.radius * (1.0 - 0.85 * s.taper * t);
+        let spike_len = (s.length * 0.045).max(r * 1.4).min(0.35);
+        let spike_w = (r * 0.38).max(0.012);
+        let side = norm([
+            dir0[1] * out[2] - dir0[2] * out[1],
+            dir0[2] * out[0] - dir0[0] * out[2],
+            dir0[0] * out[1] - dir0[1] * out[0],
+        ]);
+        let p0 = [center[0] + out[0] * r * 0.9 + side[0] * spike_w, center[1] + out[1] * r * 0.9 + side[1] * spike_w, center[2] + out[2] * r * 0.9 + side[2] * spike_w];
+        let p1 = [center[0] + out[0] * r * 0.9 - side[0] * spike_w, center[1] + out[1] * r * 0.9 - side[1] * spike_w, center[2] + out[2] * r * 0.9 - side[2] * spike_w];
+        let p2 = [center[0] + out[0] * (r + spike_len), center[1] + out[1] * (r + spike_len) + spike_w * 0.35, center[2] + out[2] * (r + spike_len)];
+        let base = mesh.positions.len() as u32;
+        let h_rel = (center[1] - s.origin[1]).max(0.0) as f32;
+        for (p, ao) in [(p0, 0.72f32), (p1, 0.72), (p2, 0.95)] {
+            mesh.positions.push(p.map(|v| v as f32));
+            mesh.normals.push(out.map(|v| v as f32));
+            mesh.along.push(t as f32);
+            mesh.flex.push((t as f32) * (t as f32) * h_rel * s.flex);
+            mesh.blade.push(id);
+            mesh.role.push(COLOUR_ACCENT);
+            mesh.ao.push(ao);
+        }
+        mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
     }
 }
 
@@ -725,5 +893,76 @@ mod tests {
         assert_eq!(part_value(&ramp, &i), Some(3.0));
         let lin: toml::Value = toml::from_str::<toml::Table>("v = { from = \"x\", scale = 2.0, add = 1 }").unwrap()["v"].clone();
         assert_eq!(part_value(&lin, &i), Some(2.0));
+    }
+
+    #[test]
+    fn ao_is_bounded_and_matches_position_count() {
+        let roles = RolesTable::load().unwrap();
+        let fig = |id: &str| roles.figures.iter().find(|f| f.id == id || f.id.rsplit(':').next() == Some(id)).unwrap();
+        let cases = [
+            ("herb", sample_inputs(0.35, 0.8, 0.5, 0.5)),
+            ("carpet", sample_inputs(0.20, 0.5, 0.5, 1.0)),
+            ("shrub", sample_inputs(2.0, 0.8, 0.5, 0.4)),
+            ("canopy", sample_inputs(12.0, 0.7, 0.5, 0.5)),
+        ];
+        for (id, inputs) in cases {
+            for lod in [0u8, 1] {
+                let m = build_lod(fig(id), &inputs, 11, lod);
+                assert_eq!(m.ao.len(), m.positions.len(), "{id} LOD{lod} ao len");
+                assert!(m.ao.iter().all(|&v| v.is_finite() && (0.45..=1.0).contains(&v)), "{id} LOD{lod} ao out of range");
+                let min_ao = m.ao.iter().copied().fold(1.0f32, f32::min);
+                let max_ao = m.ao.iter().copied().fold(0.0f32, f32::max);
+                assert!(min_ao < max_ao, "{id} LOD{lod} should shade occlusion");
+            }
+        }
+    }
+
+    #[test]
+    fn trait_gated_marks_emit_accent_at_lod0_within_caps() {
+        let roles = RolesTable::load().unwrap();
+        let fig = |id: &str| roles.figures.iter().find(|f| f.id == id || f.id.rsplit(':').next() == Some(id)).unwrap();
+
+        // Plain forms emit no accent vertices.
+        let plain_canopy = build_lod(fig("canopy"), &sample_inputs(12.0, 0.7, 0.5, 0.5), 7, 0);
+        assert!(!plain_canopy.role.contains(&COLOUR_ACCENT));
+        let plain_herb = build_lod(fig("herb"), &sample_inputs(0.4, 1.0, 0.5, 0.5), 7, 0);
+        assert!(!plain_herb.role.contains(&COLOUR_ACCENT));
+
+        // Flowers on canopy and herb (worst-case openness = 1.0).
+        let mut flow_canopy = sample_inputs(12.0, 0.7, 0.5, 0.5);
+        flow_canopy.insert("trait:flowers".into(), 1.0);
+        let fc0 = build_lod(fig("canopy"), &flow_canopy, 7, 0);
+        let fc1 = build_lod(fig("canopy"), &flow_canopy, 7, 1);
+        assert!(fc0.role.contains(&COLOUR_ACCENT), "canopy flowers accent at LOD0");
+        assert!(!fc1.role.contains(&COLOUR_ACCENT), "no accent marks at LOD1");
+        assert!(fc0.triangles() <= 1500, "canopy flowers {} tris", fc0.triangles());
+
+        let mut flow_herb = sample_inputs(0.4, 1.0, 0.5, 0.5);
+        flow_herb.insert("trait:flowers".into(), 1.0);
+        let fh0 = build_lod(fig("herb"), &flow_herb, 7, 0);
+        assert!(fh0.role.contains(&COLOUR_ACCENT), "herb flowers accent at LOD0");
+        assert!(fh0.triangles() <= 120, "herb flowers {} tris", fh0.triangles());
+
+        // Thorns on canopy and shrub.
+        let mut thorn_in = sample_inputs(12.0, 0.7, 0.5, 0.5);
+        thorn_in.insert("trait:thorns".into(), 1.0);
+        let tc0 = build_lod(fig("canopy"), &thorn_in, 7, 0);
+        assert!(tc0.role.contains(&COLOUR_ACCENT), "canopy thorns accent at LOD0");
+        assert!(tc0.triangles() <= 1500, "canopy thorns {} tris", tc0.triangles());
+
+        let mut thorn_shrub = sample_inputs(2.2, 0.8, 0.5, 0.4);
+        thorn_shrub.insert("trait:thorns".into(), 1.0);
+        let ts0 = build_lod(fig("shrub"), &thorn_shrub, 7, 0);
+        assert!(ts0.role.contains(&COLOUR_ACCENT), "shrub thorns accent at LOD0");
+        assert!(ts0.triangles() <= 1500, "shrub thorns {} tris", ts0.triangles());
+
+        // Needles narrow the canopy crown into a sharper spire.
+        let mut needle_in = sample_inputs(12.0, 0.2, 0.8, 0.5);
+        let wide = build_lod(fig("canopy"), &needle_in, 7, 0);
+        needle_in.insert("trait:needles".into(), 1.0);
+        let spire = build_lod(fig("canopy"), &needle_in, 7, 0);
+        let max_r = |m: &FigureMesh| m.positions.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0.0f32, f32::max);
+        assert!(max_r(&spire) < max_r(&wide), "needles crown should be narrower: {} vs {}", max_r(&spire), max_r(&wide));
+        assert!(spire.triangles() <= 1500);
     }
 }

@@ -212,6 +212,8 @@ pub struct PlantsConfig {
     pub sway_lean: f64,
     pub sway_gust: f64,
     pub sway_flutter: f64,
+    /// Blend from ground cover palette (0.0) to lineage habitus colours (1.0) (plan D1).
+    pub lineage_tint: f64,
     /// Most tufts drawn at once (plan §3's first cap).
     pub max_instances: u32,
 }
@@ -426,6 +428,9 @@ impl RolesTable {
         }
         if [plants.spacing_m, plants.full_m, plants.range_m, plants.clump_m].iter().any(|v| *v <= 0.0) || plants.variants.is_empty() || plants.variants.iter().any(|v| v.share <= 0.0) {
             return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[plants]: spacing_m, full_m, range_m, clump_m and variant shares must be positive, with at least one variant"));
+        }
+        if !(0.0..=1.0).contains(&plants.lineage_tint) {
+            return Err(DataError::new(file.name, sim_core::data::DataSource::Embedded, "[plants]: lineage_tint must be in 0.0..=1.0"));
         }
 
         Ok(Self {

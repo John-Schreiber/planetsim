@@ -31,7 +31,7 @@ use bevy::render::render_resource::AsBindGroup;
 
 use crate::render::globe::Globe;
 use crate::sim_bridge::cell_record::{CellField, get};
-use sim_detail::figure_mesh::{COLOUR_SECONDARY, FigureMesh};
+use sim_detail::figure_mesh::{COLOUR_ACCENT, COLOUR_DARK, COLOUR_SECONDARY, FigureMesh};
 use sim_lore::stand::{PlantForm, PlantOrderSummary, PlantOrders};
 
 /// Set by the frame bench's plants-off views (`Ablate::NoPlants`).
@@ -295,7 +295,6 @@ struct Scatter {
     lean_tan: f64,
     tint_spread: f64,
     hue_spread: f64,
-    base_dark: f32,
     tip_pale: f32,
     dead_share: f64,
     straw_lift: f32,
@@ -315,6 +314,8 @@ struct Scatter {
     mute_wet: f32,
     /// `relief.toml`'s `plant_mesh_mute`: the share of that muting the drawn plants take.
     mesh_mute: f32,
+    /// `roles.toml`'s `[plants] lineage_tint`: blend from cover colour (0) to order rgb (1).
+    lineage_tint: f32,
     litter: [f32; 3],
 }
 
@@ -456,7 +457,6 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             lean_tan: cfg.lean_max_deg.to_radians().tan(),
             tint_spread: cfg.tint_spread,
             hue_spread: cfg.hue_spread,
-            base_dark: cfg.base_dark as f32,
             tip_pale: cfg.tip_pale as f32,
             dead_share: cfg.dead_share,
             straw_lift: cfg.straw_lift as f32,
@@ -474,6 +474,7 @@ pub(crate) fn spawn_plants(mut commands: Commands, mut meshes: ResMut<Assets<Mes
             mute: relief.plant_mute,
             mute_wet: relief.plant_mute_wet,
             mesh_mute: relief.plant_mesh_mute,
+            lineage_tint: cfg.lineage_tint.clamp(0.0, 1.0) as f32,
             litter: crate::render::shader_defs::plant_litter(),
         },
         variants,
@@ -815,8 +816,28 @@ impl Job {
                         let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
                         ground[k] * (herbs + (FOREST[k] - herbs) * forest)
                     });
+                    let rv = rnd(i, j, S_VARIANT);
+                    let picked_order = pick_order(self.orders.for_cell(cell_i), rv, PlantForm::is_low);
+                    let cached_pair = picked_order.and_then(|o| {
+                        let vseed = hash(i ^ 0x517C_C1B7, j) % ORDER_VARIANTS;
+                        order_cache.get_or_build(o, vseed)
+                    });
+                    let fig: &FigureMesh = match &cached_pair {
+                        Some(pair) => &pair.lod0,
+                        None => &variants.iter().find(|v| rv < v.0).unwrap_or(variants.last().expect("a variant")).1,
+                    };
+                    let (order_cover, order_bark, order_accent) = match picked_order {
+                        Some(o) => (
+                            blend_lineage_colour(cover_col, o.rgb, c.lineage_tint),
+                            darken_if_bright(o.rgb2),
+                            accent_colour(o.rgb, o.rgb2),
+                        ),
+                        None => (cover_col, [0.28, 0.22, 0.16], accent_colour(cover_col, [0.28, 0.22, 0.16])),
+                    };
                     // Muted as the ground's cover is at full cover (globe.wgsl, `plant_mute`), by the plants' share of it.
-                    let cover_col = muted(cover_col, c.litter, c.mesh_mute * c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
+                    let cover_col = muted(order_cover, c.litter, c.mesh_mute * c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
+                    let bark_col = muted(blend_lineage_colour([0.28, 0.22, 0.16], order_bark, c.lineage_tint), c.litter, 0.35 * c.mesh_mute * c.mute);
+                    let accent_col = muted(order_accent, c.litter, 0.25 * c.mesh_mute * c.mute);
                     // Straw: the same colour's grey toward the litter tone, paler (dead leaf).
                     let straw = muted(cover_col, c.litter, 1.0).map(|v| v * c.straw_lift);
                     let live: [f32; 3] = std::array::from_fn(|k| {
@@ -835,15 +856,6 @@ impl Job {
                         std::array::from_fn(|k| (live[k] + (straw[k] - live[k]) * to_straw) * tone)
                     };
                     let mut last = (u32::MAX, [0.0f32; 3]);
-                    let rv = rnd(i, j, S_VARIANT);
-                    let cached_pair = pick_order(self.orders.for_cell(cell_i), rv, PlantForm::is_low).and_then(|o| {
-                        let vseed = hash(i ^ 0x517C_C1B7, j) % ORDER_VARIANTS;
-                        order_cache.get_or_build(o, vseed)
-                    });
-                    let fig: &FigureMesh = match &cached_pair {
-                        Some(pair) => &pair.lod0,
-                        None => &variants.iter().find(|v| rv < v.0).unwrap_or(variants.last().expect("a variant")).1,
-                    };
                     let sc = 1.0 + c.scale_spread * (2.0 * rnd(i, j, S_SCALE) - 1.0);
                     let p = up * ground_r - self.anchor;
                     let (e, nn) = tangent_frame(up);
@@ -860,17 +872,25 @@ impl Job {
                         let local = ax * qx + up * (qy - 0.02) + az * qz + lean * qy;
                         self.pos.push((p + local / r_m).as_vec3().to_array());
                         self.nor.push((ax * m[0] as f64 + up * m[1] as f64 + az * m[2] as f64).as_vec3().to_array());
+                        let role = fig.role.get(n).copied().unwrap_or(0);
+                        let ao = fig.ao.get(n).copied().unwrap_or(1.0).clamp(0.45, 1.0);
                         let (b, f) = (fig.blade.get(n).copied().unwrap_or(0), fig.along.get(n).copied().unwrap_or(0.5));
                         if last.0 != b {
                             last = (b, blade_colour(b));
                         }
-                        // Along the blade: darker at the base, paler toward straw at the tip.
-                        let shade = 1.0 - c.base_dark * (1.0 - f).powf(1.5);
-                        let tip = c.tip_pale * f * f * f;
-                        let col: [f32; 3] = std::array::from_fn(|k| {
-                            let v = last.1[k] * shade;
-                            v + (straw[k] - v) * tip
-                        });
+                        let col: [f32; 3] = match role {
+                            COLOUR_SECONDARY => bark_col.map(|v| v * ao),
+                            COLOUR_ACCENT => accent_col.map(|v| v * ao),
+                            COLOUR_DARK => last.1.map(|v| v * 0.65 * ao),
+                            _ => {
+                                // Baked AO darkens bases; keep subtle tip drying toward straw.
+                                let tip = c.tip_pale * f * f * f;
+                                std::array::from_fn(|k| {
+                                    let v = last.1[k] * ao;
+                                    v + (straw[k] - v) * tip
+                                })
+                            }
+                        };
                         self.col.push([col[0], col[1], col[2], 1.0]);
                         self.uv.push([fig.flex.get(n).copied().unwrap_or(0.0) * sc as f32, phase]);
                     }
@@ -920,7 +940,6 @@ impl Job {
         let slot_base = globe.blend.slots[slot] as usize * nb;
         let (a0, a1) = (((self.ex - rh) / spacing).floor() as i64 - 1, ((self.ex + rh) / spacing).ceil() as i64 + 1);
         let (b0, b1) = (((self.ey - rh) / spacing).floor() as i64 - 1, ((self.ey + rh) / spacing).ceil() as i64 + 1);
-        let bark_base = muted([0.28, 0.22, 0.16], c.litter, 0.35);
         for a in a0..=a1 {
             for b in b0..=b1 {
                 if self.count >= c.max {
@@ -960,14 +979,9 @@ impl Job {
                     let herbs = HERBS_DRY[k] + (HERBS_WET[k] - HERBS_DRY[k]) * wet;
                     ground[k] * (herbs + (FOREST[k] - herbs) * forest.max(0.5))
                 });
-                let foliage_base = muted(cover_col, c.litter, c.mesh_mute * c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
-                let foliage: [f32; 3] = std::array::from_fn(|k| {
-                    let shift = [1.0 + hue, 1.0, 1.0 - hue][k];
-                    foliage_base[k] * bright * shift
-                });
-                let bark: [f32; 3] = bark_base.map(|v| v * (0.85 + 0.30 * bright * 0.5));
                 let rv = rnd(si, sj, S_WOODY_VAR);
-                let cached_pair = pick_order(self.orders.for_cell(cell_i), rv, |f| f == target_form).and_then(|o| {
+                let picked_order = pick_order(self.orders.for_cell(cell_i), rv, |f| f == target_form);
+                let cached_pair = picked_order.and_then(|o| {
                     let vseed = hash(si ^ 0x517C_C1B7, sj) % ORDER_VARIANTS;
                     order_cache.get_or_build(o, vseed)
                 });
@@ -978,6 +992,22 @@ impl Job {
                         &pairs[idx.min(pairs.len() - 1)]
                     }
                 };
+                let (order_foliage, order_bark, order_accent) = match picked_order {
+                    Some(o) => (
+                        blend_lineage_colour(cover_col, o.rgb, c.lineage_tint),
+                        blend_lineage_colour([0.28, 0.22, 0.16], darken_if_bright(o.rgb2), c.lineage_tint),
+                        accent_colour(o.rgb, o.rgb2),
+                    ),
+                    None => (cover_col, [0.28, 0.22, 0.16], accent_colour(cover_col, [0.28, 0.22, 0.16])),
+                };
+                let foliage_base = muted(order_foliage, c.litter, c.mesh_mute * c.mute * (1.0 + (c.mute_wet - 1.0) * wet.max(forest)));
+                let foliage: [f32; 3] = std::array::from_fn(|k| {
+                    let shift = [1.0 + hue, 1.0, 1.0 - hue][k];
+                    foliage_base[k] * bright * shift
+                });
+                let bark_muted = muted(order_bark, c.litter, 0.35 * c.mesh_mute * c.mute);
+                let bark: [f32; 3] = bark_muted.map(|v| v * (0.85 + 0.30 * bright * 0.5));
+                let accent: [f32; 3] = muted(order_accent, c.litter, 0.25 * c.mesh_mute * c.mute);
                 let fig = if d < lod0_m { &pair.lod0 } else { &pair.lod1 };
                 let sc = 1.0 + c.scale_spread * 1.25 * (2.0 * rnd(si, sj, S_WOODY_SCALE) - 1.0);
                 let p = up * ground_r - self.anchor;
@@ -994,14 +1024,14 @@ impl Job {
                     self.pos.push((p + local / r_m).as_vec3().to_array());
                     self.nor.push((ax * m[0] as f64 + up * m[1] as f64 + az * m[2] as f64).as_vec3().to_array());
                     let role = fig.role.get(n).copied().unwrap_or(0);
-                    let along = fig.along.get(n).copied().unwrap_or(0.5);
-                    let shade = if role == COLOUR_SECONDARY {
-                        0.75 + 0.25 * along
-                    } else {
-                        1.0 - c.base_dark * 0.65 * (1.0 - along).powf(1.5)
+                    let ao = fig.ao.get(n).copied().unwrap_or(1.0).clamp(0.45, 1.0);
+                    let base_c = match role {
+                        COLOUR_SECONDARY => bark,
+                        COLOUR_ACCENT => accent,
+                        COLOUR_DARK => foliage.map(|v| v * 0.65),
+                        _ => foliage,
                     };
-                    let base_c = if role == COLOUR_SECONDARY { bark } else { foliage };
-                    self.col.push([base_c[0] * shade, base_c[1] * shade, base_c[2] * shade, 1.0]);
+                    self.col.push([base_c[0] * ao, base_c[1] * ao, base_c[2] * ao, 1.0]);
                     self.uv.push([fig.flex.get(n).copied().unwrap_or(0.0) * sc as f32, phase]);
                 }
                 self.idx.extend(fig.indices.iter().map(|k| k + v0));
@@ -1075,6 +1105,25 @@ pub(crate) fn sway_plants(
 /// How far a blade's tip bends (share of its height) at `v` m/s: rising with the wind, half of `max` at `half`, never past it.
 fn tip_share(v: f64, max: f64, half: f64) -> f64 {
     max * v / (v + half.max(1e-3))
+}
+
+/// Blend ground cover colour with an order's habitus colour by `lineage_tint` (plan D1).
+fn blend_lineage_colour(cover_col: [f32; 3], lineage_rgb: [f32; 3], tint: f32) -> [f32; 3] {
+    let t = tint.clamp(0.0, 1.0);
+    std::array::from_fn(|k| cover_col[k] * (1.0 - t) + lineage_rgb[k] * t)
+}
+
+/// Darken bright secondary colours slightly so bark/stems stay grounded under crowns.
+fn darken_if_bright(rgb: [f32; 3]) -> [f32; 3] {
+    let y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    let scale = if y > 0.35 { 0.35 / y } else { 1.0 };
+    rgb.map(|v| (v * scale).clamp(0.0, 1.0))
+}
+
+/// Subtle complementary/warm-shifted accent colour for flowers, fruit and thorns.
+fn accent_colour(rgb: [f32; 3], rgb2: [f32; 3]) -> [f32; 3] {
+    let comp = [1.0 - rgb[0], 1.0 - rgb[1], 1.0 - rgb[2]];
+    std::array::from_fn(|k| (0.55 * comp[k] + 0.45 * (rgb2[k] * 1.15 + 0.08)).clamp(0.05, 0.95))
 }
 
 /// globe.wgsl's `muted`: toward `to` at the same luminance (a test checks the shader still says so).
@@ -1166,6 +1215,22 @@ mod tests {
             rough: 0.45,
             rgb: [0.25, 0.5, 0.22],
             rgb2: [0.28, 0.22, 0.15],
+            has_flowers: false,
+            has_thorns: false,
+            has_needles: false,
+        }
+    }
+
+    #[test]
+    fn lineage_tint_blends_between_cover_and_lineage_colour() {
+        let cover = [0.2, 0.5, 0.2];
+        let lineage = [0.8, 0.1, 0.3];
+        assert_eq!(blend_lineage_colour(cover, lineage, 0.0), cover);
+        assert_eq!(blend_lineage_colour(cover, lineage, 1.0), lineage);
+        let mid = blend_lineage_colour(cover, lineage, 0.6);
+        for k in 0..3 {
+            let expected = cover[k] + (lineage[k] - cover[k]) * 0.6;
+            assert!((mid[k] - expected).abs() < 1e-6);
         }
     }
 

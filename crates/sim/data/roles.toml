@@ -270,6 +270,9 @@ gust_scatter_m = 4.0
 sway_lean = 0.4
 sway_gust = 0.4
 sway_flutter = 0.2
+# Lineage colour blend (plan D1): 0.0 matches the ground cover palette,
+# 1.0 uses each order's habitus colour directly.
+lineage_tint = 0.6
 max_instances = 40000
 
 # ANCHOR: draw
