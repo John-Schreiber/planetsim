@@ -27,18 +27,23 @@ Task branches start from `master` and merge back into `master`.
 | Plan | Status | In one line | Doc |
 |---|---|---|---|
 | Replan: adaptive samples, human scale first | accepted (the queue) | Layer 0: an adaptive cube-sphere quadtree with shell columns and crust particles (big bang, old saves dropped). Layer 1: human scale and retiring the focus patch. Layers 2–5 (bands outward, game, life, graphics) are provisional. Smooth pacing and the Rust / data / Luau split apply at every step. | [replan-human-scale.md](replan-human-scale.md) |
-| Plants in 3D | approved 2026-12-20, in progress | Tufts, cushions and stalks shaped by the lineages, drawn close up at real size and handing over to the cover textures. Steps 1, 2 and 7 are in `master`; 3–6 are on `plants-forms` (awaiting visual review and 4K timing). | [plants-3d-plan.md](plants-3d-plan.md) |
+| Plants in 3D | approved 2026-12-20, steps 1–7 merged | Tufts, cushions and stalks shaped by the lineages, drawn close up at real size and handing over to the cover textures. Steps 1–7 are merged into `master` (awaiting live visual review and 4K timing). | [plants-3d-plan.md](plants-3d-plan.md) |
 | Growth directions | ideas | The owner's notes (2026-12-11) sorted and filled out: life with stakes (orders, realms, pyramids), energy-priced and roguelike actions, events, map modes, look. Feeds layers 1–5. | [growth-directions.md](growth-directions.md) |
 | Close-view frame time | plan only (bench prototypes on `0.2`) | Where the 4K close-view fragment time goes after 0c and cuts to bring it under 16.7 ms. | [frame-time-plan.md](frame-time-plan.md) |
 | Previous plans | deprecated, for review | Every plan from 0.1, with the previous roadmap (packages, open decisions, settled list). Reviewed after layers 0–1; valid items are pulled into the queue as they fit. | [deprecated/](deprecated/roadmap-2026-12-06.md) |
 
 ## Next steps (owner, 2026-12-18)
 
-Brought up to date 2026-12-21: steps 1, 2, 4, 5 and 9 are done, and the first
-batch of step 11. Step 3 is in progress (colour bands paused), and so is
-step 10 (steps 1, 2 and 7 in `master`; 3–6 on `plants-forms`, awaiting live
-visual review, 4K frame-bench timing and merge). Steps 6 (from rock hardness on), 7 and 8 have not
-started. **Next: live visual review & 4K cost check on `plants-forms`, or step 6** (rock hardness).
+Brought up to date 2026-12-22 (pushed to `origin/master` at `bee1155`):
+steps 1, 2, 4, 5, 6 (10a.1, G2, 10a.2, W), 7 (Gough Sun, ozone/UV gating land
+life), 9, 10 (plans steps 1–7), and the first batch of step 11 are merged
+into `master`. Release tick profile on `master` (level 7, 105k cells): mean
+129.4 ms, p50 131.0 ms (target ≤ 145 ms), cryosphere 17.18 ms (target ≤ 20 ms),
+p99/p50 1.28 (target ≤ 1.5), followed by `exposed_materials()` reuse
+(`bee1155`). Step 3 is in progress (colour bands paused). **Next:** live
+visual review & 4K frame-bench timing (plants, boulders/erratics, humus/moss
+litter), remaining Step 7 items (space sources of trace elements, then T/V),
+and step 8 (**L1-3** pace, **L1-4** drawing).
 
 The order to take work in. The steps' detail and checkpoints are in the
 [joint order](port-plan-0d0e.md#5-steps-and-checkpoints) and the
@@ -278,22 +283,24 @@ disagree on order, this list wins.
    - [ ] Rock colour bands (step 3, "painted badlands"): paused, retry noted
      there.
    - [x] Cleanup pass, first batch (step 11): done 2026-12-20.
-   - [ ] Procedural plants (step 10): **in progress**. They come before
-     L1-4, so they bring forward only the placement they need.
-   - [x] Rock hardness in the sim (10a, part 1): implemented on `sim-g2-w`
-     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet merged or
-     release-benched).
-   - [x] **G2**: glacial and river erosion, using that hardness: implemented
-     on `sim-g2-w` ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet
-     merged or release-benched).
+   - [x] Procedural plants (step 10): merged into `master` (plan steps 1–7;
+     awaiting live visual review and 4K timing).
+   - [x] Rock hardness in the sim (10a, part 1): merged into `master`
+     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); reuses existing
+     `materials.toml` `k`/`sc`/`joint_m`).
+   - [x] **G2**: glacial and river erosion, using that hardness: merged into
+     `master` ([worklog](../worklogs/2026-12-22-sim-g2-w.md); includes
+     cold-phase deglaciation, margin mask, and fjord/basin connectivity
+     helpers; cryosphere 17.18 ms in release vs 20 ms target).
    - [x] Procedural rock faces and erratics (10a, part 2, and the boulders
-     of step 8): meshes and scatter implemented on `sim-g2-w`
-     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet merged,
-     `sim_bridge`/`simthread` erratic wiring and WGSL mirror open).
-   - [x] **W** (wetlands): implemented on `sim-g2-w`
-     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); not yet merged or
-     release-benched; sim side of barrier beaches/spits below also in,
-     drawing open).
+     of step 8): meshes, scatter, and live `sim_bridge`/`simthread`
+     `till_source` wiring merged into `master`
+     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); WGSL mirror of
+     `bench_relief_factor` still open for L1-4).
+   - [x] **W** (wetlands): merged into `master`
+     ([worklog](../worklogs/2026-12-22-sim-g2-w.md); `wetland_fraction`,
+     Clymo `peat_m`, `ground.rs` switched off legacy estimate, and sim side
+     of barrier beaches/spits; barrier strip drawing open).
    - **With W: barrier beaches and spits** (owner, 2026-12-19; New England
      is the target: Cape Cod, Plum Island). The sim already scores each
      shore for barrier islands from sand, waves, gentle slope, a wide shelf
@@ -343,7 +350,7 @@ disagree on order, this list wins.
       but it feels sad", so cheap parts of later steps came forward.
     - [x] **Plan step 2**, placement: fixed to the planet, in clumps of about
       3 m and 1 m, thinning out to 150 m, no rows (owner: "rows in the
-      layout"). The order adapter is now in step 3 on `plants-forms`.
+      layout"). The order adapter is now in step 3 (merged into `master`).
     - [x] **Ground under plants**: baked ground textures on by default
       (owner, 2026-12-21; `graphics.toml` `ground_textures`)
       ([worklog](../worklogs/2026-12-20-plants-ground.md)).
@@ -355,19 +362,19 @@ disagree on order, this list wins.
       ground ([worklog](../worklogs/2026-12-21-plants-sway.md)).
     - [ ] Owner to watch the motion live: pulses, judder, amount
       (`sway_max`), and whether grass should stop while paused.
-    - [x] **Plan step 3** (branch `plants-forms`, not yet merged or visually
+    - [x] **Plan step 3** (merged into `master`, not yet visually
       reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
       shapes from each lineage's own height and form, adding stalk, crown and
       blob blocks with LOD0/LOD1 and order/habitus-driven scatter.
-    - [x] **Plan step 4** (branch `plants-forms`, not yet merged or visually
+    - [x] **Plan step 4** (merged into `master`, not yet visually
       reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
       lineage tint, trait marks (`has_flowers`, `has_thorns`, `has_needles`)
       and baked vertex AO replacing `Scatter::base_dark`.
-    - [x] **Plan step 5** (branch `plants-forms`, not yet merged or visually
+    - [x] **Plan step 5** (merged into `master`, not yet visually
       reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
       per-form ranges in `roles.toml` and hand-over to lineage-tinted far
       cover (`CellField::plant_rgb`, `PLANT_LINEAGE_TINT`).
-    - [x] **Plan step 6** (branch `plants-forms`, not yet merged or visually
+    - [x] **Plan step 6** (merged into `master`, not yet visually
       reviewed at 4K; [worklog](../worklogs/2026-12-21-plants-forms.md)):
       mats (`PlantOrders::mat_rgb` fallback for `Layer::Crust` ground cover
       without 3D meshes) and subtle humus/moss tint in the litter.
