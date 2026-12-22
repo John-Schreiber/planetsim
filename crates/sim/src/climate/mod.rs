@@ -26,7 +26,7 @@ use sim_space::Space;
 use crate::units::{Bar, In, Microbar};
 
 pub use crate::units::SECONDS_PER_YEAR;
-pub use radiation::annual_insolation;
+pub use radiation::{annual_insolation, ozone_shield, solar_luminosity_factor, surface_uv_factor};
 pub use wind::cell_boundaries;
 
 pub mod grid;
@@ -44,6 +44,21 @@ use wind::upstream_stencil;
 pub struct ClimateParams {
     // --- Planet and orbit ---
     pub solar_constant: f64,
+    /// Planet/star age at simulation time `t = 0`, years. Defaults to modern
+    /// Earth (`4.56e9`) so existing tests see `1.0 × solar_constant`; set to
+    /// `0.0` (or an early-Earth age) to enable Gough (1981) brightening.
+    #[serde(default = "default_star_age_yr")]
+    pub star_age_start_yr: f64,
+    /// Reference age at which luminosity equals `solar_constant`, years.
+    #[serde(default = "default_star_age_yr")]
+    pub star_age_modern_yr: f64,
+    /// Gough (1981) faint-young-Sun dimming coefficient `k` in
+    /// `L(t)/L_0 = 1 / (1 + k * (1 - t / t_modern))`.
+    #[serde(default = "default_faint_young_sun_k")]
+    pub faint_young_sun_k: f64,
+    /// Atmospheric O₂ partial pressure at half ozone shield (`0.5`), bar.
+    #[serde(default = "default_ozone_o2_half_bar")]
+    pub ozone_o2_half_bar: In<Bar>,
     /// Axial tilt, degrees. Sets how insolation is split between equator and poles.
     pub obliquity_deg: f64,
     /// Day length in hours; negative = retrograde. Sets the circulation cells.
@@ -244,10 +259,26 @@ fn default_rock_albedo_weight() -> f64 {
     0.35
 }
 
+fn default_star_age_yr() -> f64 {
+    4.56e9
+}
+
+fn default_faint_young_sun_k() -> f64 {
+    0.4
+}
+
+fn default_ozone_o2_half_bar() -> In<Bar> {
+    In::new(0.001)
+}
+
 impl Default for ClimateParams {
     fn default() -> Self {
         ClimateParams {
             solar_constant: 1361.0,
+            star_age_start_yr: 4.56e9,
+            star_age_modern_yr: 4.56e9,
+            faint_young_sun_k: 0.4,
+            ozone_o2_half_bar: In::new(0.001),
             obliquity_deg: 23.44,
             rotation_hours: 24.0,
             co2_ubar: In::new(280.0),
@@ -416,6 +447,15 @@ pub struct Climate {
     pub dust_column_g_m2: f64,
     /// Surface air density last update, kg/m³.
     pub air_density_kg_m3: f64,
+    /// Solar luminosity factor `L(t) / L_0` last update (Gough 1981).
+    #[serde(default = "default_solar_factor")]
+    pub solar_factor: f64,
+    /// Global ozone UV shield (`0..=1`) derived from atmospheric O₂.
+    #[serde(default)]
+    pub ozone_shield: f64,
+    /// Surface biologically effective UV flux relative to modern Earth (~1.0).
+    #[serde(default = "default_solar_factor")]
+    pub surface_uv_factor: f64,
     /// Geostrophic gyre velocity [east, north], m/s (part of `current`).
     pub gyre_current: Vec<[f64; 2]>,
     /// Per-tick tendency for `gyre_current` when gyres are spread over ticks.
@@ -448,6 +488,10 @@ pub struct Climate {
     /// everywhere, as before the cryosphere ran. Sea ice is always the
     /// temperature rule.
     pub ice_share: Vec<f64>,
+}
+
+fn default_solar_factor() -> f64 {
+    1.0
 }
 
 /// Ice cover of node `i` at temperature `t`, 0–1: the glaciated share
@@ -514,6 +558,9 @@ impl Climate {
             impact_dust_g_m2: 0.0,
             dust_column_g_m2: 0.0,
             air_density_kg_m3: 1.2,
+            solar_factor: 1.0,
+            ozone_shield: 0.0,
+            surface_uv_factor: 1.0,
             gyre_current: vec![[0.0; 2]; n],
             gyre_rate: Vec::new(),
             gyre_ease_left: 0,
@@ -549,6 +596,8 @@ impl Climate {
             clock = now;
         };
         let mut t = self.timings;
+        self.ozone_shield = p.ozone_shield();
+        self.surface_uv_factor = p.surface_uv_factor(self.solar_factor);
         self.energy_balance(p, space, h, sea);
         self.air_density_kg_m3 = p.air_density(self.global_mean_c);
         lap(0, &mut t);
@@ -586,6 +635,8 @@ impl Climate {
             clock = now;
         };
         let mut t = self.timings;
+        self.ozone_shield = p.ozone_shield();
+        self.surface_uv_factor = p.surface_uv_factor(self.solar_factor);
         self.energy_balance(p, space, h, sea);
         self.air_density_kg_m3 = p.air_density(self.global_mean_c);
         lap(0, &mut t);

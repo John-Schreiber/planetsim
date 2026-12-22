@@ -19,7 +19,84 @@ const M_CO2: f64 = 0.044_01;
 const M_CH4: f64 = 0.016_04;
 pub(super) const R_GAS: f64 = 8.314_462;
 
+/// Reference modern-Earth ozone optical depth used to normalize
+/// [`surface_uv_factor`] to ~1.0 at full shield and 1.013 bar.
+const OZONE_MAX_OPTICAL_DEPTH: f64 = 3.5;
+/// Bulk-air UV attenuation optical depth per bar of surface pressure.
+const AIR_UV_ATTEN_PER_BAR: f64 = 0.25;
+/// Modern-Earth reference surface pressure for UV normalization, bar.
+const UV_REF_PRESSURE_BAR: f64 = 1.013;
+
+/// Gough (1981) standard solar evolution curve:
+///
+/// `L(t) / L_0 = 1 / (1 + dimming_k * (1 - t / modern_age_yr))`
+///
+/// Returns `1.0` at `planet_age_yr >= modern_age_yr` (clamped safely for
+/// `t > modern_age_yr`), and `1 / (1 + dimming_k)` (~0.714 for
+/// `dimming_k = 0.4`) at `t = 0`. Pure arithmetic, deterministic across
+/// platforms.
+pub fn solar_luminosity_factor(planet_age_yr: f64, modern_age_yr: f64, dimming_k: f64) -> f64 {
+    if modern_age_yr <= 0.0 || dimming_k <= 0.0 {
+        return 1.0;
+    }
+    let frac = (planet_age_yr / modern_age_yr).clamp(0.0, 1.0);
+    1.0 / (1.0 + dimming_k * (1.0 - frac))
+}
+
+/// Global ozone UV shield (`0..=1`) derived from atmospheric O₂ partial
+/// pressure (Chapman/Kasting-style steep rise at low O₂).
+///
+/// Uses a saturating curve `o2 / (o2 + o2_half_bar)`: returns `0.0` at
+/// anoxic `o2_bar <= 0.0`, `0.5` at `o2_bar == o2_half_bar`, rises steeply
+/// at low O₂ (e.g. >0.65 at 0.002 bar and >0.95 at 0.02 bar for
+/// `o2_half_bar = 0.001`), and approaches `1.0` asymptotically well before
+/// modern `0.21 bar`.
+pub fn ozone_shield(o2_bar: f64, o2_half_bar: f64) -> f64 {
+    if o2_bar <= 0.0 {
+        return 0.0;
+    }
+    if o2_half_bar <= 0.0 {
+        return 1.0;
+    }
+    (o2_bar / (o2_bar + o2_half_bar)).clamp(0.0, 1.0)
+}
+
+/// Dimensionless surface biologically effective UV flux relative to modern
+/// Earth (`~1.0` at `solar_factor = 1.0`, full ozone shield, `1.013 bar`).
+///
+/// Scales linearly with `solar_factor` and attenuates exponentially with
+/// ozone shield and surface pressure (Beer–Lambert, using [`DetMath::exp_d`]).
+pub fn surface_uv_factor(solar_factor: f64, ozone: f64, pressure_bar: f64) -> f64 {
+    let s = solar_factor.max(0.0);
+    let o3 = ozone.clamp(0.0, 1.0);
+    let p = pressure_bar.max(0.0);
+    let tau = OZONE_MAX_OPTICAL_DEPTH * o3 + AIR_UV_ATTEN_PER_BAR * p;
+    let tau_modern = OZONE_MAX_OPTICAL_DEPTH + AIR_UV_ATTEN_PER_BAR * UV_REF_PRESSURE_BAR;
+    s * (tau_modern - tau).exp_d()
+}
+
 impl ClimateParams {
+    /// Solar luminosity factor at `planet_age_yr` (Gough 1981).
+    pub fn solar_luminosity_factor(&self, planet_age_yr: f64) -> f64 {
+        solar_luminosity_factor(planet_age_yr, self.star_age_modern_yr, self.faint_young_sun_k)
+    }
+
+    /// Effective solar constant (W/m²) at `planet_age_yr`.
+    pub fn effective_solar_constant(&self, planet_age_yr: f64) -> f64 {
+        self.solar_constant * self.solar_luminosity_factor(planet_age_yr)
+    }
+
+    /// Global ozone shield (`0..=1`) from the current atmospheric O₂.
+    pub fn ozone_shield(&self) -> f64 {
+        ozone_shield(self.o2_bar.get(), self.ozone_o2_half_bar.get())
+    }
+
+    /// Relative surface UV factor from `solar_factor`, current ozone shield,
+    /// and current surface pressure.
+    pub fn surface_uv_factor(&self, solar_factor: f64) -> f64 {
+        surface_uv_factor(solar_factor, self.ozone_shield(), self.surface_pressure_bar())
+    }
+
     /// CO2 as a mixing ratio, ppm by volume: its partial pressure over the
     /// whole air's.
     pub fn co2_ppm(&self) -> f64 {
@@ -108,7 +185,8 @@ impl Climate {
         let dx = 2.0 / bands as f64;
         let xc: Vec<f64> = (0..bands).map(|j| -1.0 + (j as f64 + 0.5) * dx).collect();
         let obliquity = p.obliquity_deg.to_radians();
-        let insol: Vec<f64> = xc.iter().map(|&x| annual_insolation(p.solar_constant, obliquity, x.asin_d())).collect();
+        let solar = p.solar_constant * self.solar_factor;
+        let insol: Vec<f64> = xc.iter().map(|&x| annual_insolation(solar, obliquity, x.asin_d())).collect();
         let olr_a = p.olr_a - p.greenhouse_forcing();
         let band_of = |z: f64| (((z + 1.0) / dx) as usize).min(bands - 1);
         // A thicker atmosphere carries more heat poleward.
