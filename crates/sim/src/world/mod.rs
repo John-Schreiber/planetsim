@@ -113,6 +113,9 @@ pub struct Params {
     pub evolution: EvolutionParams,
     /// The cryosphere (`crate::cryosphere`).
     pub ice: crate::cryosphere::IceParams,
+    /// Wetlands and peatlands (`crate::wetlands`).
+    #[serde(default)]
+    pub wetlands: crate::wetlands::WetlandParams,
     /// Coast classification thresholds (older saves predate them).
     #[serde(default)]
     pub coast: crate::coast::CoastParams,
@@ -253,6 +256,7 @@ impl Params {
             evolution: EvolutionParams::default(),
             coast: crate::coast::CoastParams::default(),
             ice: crate::cryosphere::IceParams::default(),
+            wetlands: crate::wetlands::WetlandParams::default(),
             k_fluvial: 5e-5,
             m_exp: 0.4,
             kappa_m2_per_yr: 20.0,
@@ -493,6 +497,10 @@ pub struct World {
     /// The cryosphere's derived output and totals (the ice itself is the
     /// stored field `core:ice`).
     pub cryosphere: crate::cryosphere::Cryosphere,
+    /// Derived wetland fraction per leaf (0–1; 0e step W).
+    pub wetland_fraction: Vec<f64>,
+    /// Peat thickness stock per leaf (m; 0e step W, Clymo 1984).
+    pub peat_m: Vec<f64>,
     /// Cached level-7 coarse view for coast fetch and shelf width on refined
     /// trees (rebuilt on demand on load and updated on refinement apply).
     #[serde(skip)]
@@ -1033,6 +1041,7 @@ impl World {
         lap(&mut timings.tectonics);
 
         self.step_cryosphere(dt, tick, procs, &mut timings);
+        self.step_wetlands(dt);
         lap(&mut timings.climate);
 
         self.steps += 1;

@@ -243,6 +243,57 @@ impl World {
         }
     }
 
+    /// Wetlands and peatlands (0e step W, `crate::wetlands`): derives
+    /// `wetland_fraction` from water surplus, slope, material permeability,
+    /// glacial disruption, and lake fringes; advances `peat_m` via Clymo (1984).
+    pub(super) fn step_wetlands(&mut self, dt: f64) {
+        let n = self.space.len();
+        let elev = self.fields.values(H.elevation);
+        let sea = self.params.sea_level_m;
+        let c = &self.climate;
+        let cp = &self.params.climate;
+        let lake_frac = &self.flow.lake_fraction;
+
+        let moisture: Vec<f64> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if elev[i] <= sea || c.temperature_c.len() != n {
+                    return 0.0;
+                }
+                let p = c.precip_m_yr[i];
+                let et = (p - c.runoff_m_yr[i]).max(0.0);
+                let pet = cp.pet_m_yr(c.temperature_c[i]);
+                let beta = if pet > 1e-9 { (et / pet).min(1.0) } else if p > 0.0 { 1.0 } else { 0.0 };
+                let lake = lake_frac.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                beta.max(lake)
+            })
+            .collect();
+
+        let mats = self.exposed_materials();
+        let permeability: Vec<f64> = mats.iter().map(|m| m.props().permeability).collect();
+        let ice = self.fields.values(H.ice);
+        let inp = crate::wetlands::WetlandInputs {
+            space: &self.space,
+            elevation: elev,
+            sea,
+            radius_m: self.params.radius_m,
+            moisture: &moisture,
+            vegetation: &c.vegetation,
+            permeability: &permeability,
+            ice,
+            ice_cover_m: self.params.ice.cover_m,
+            glacial_record: &self.cryosphere.record,
+            lake_fraction: lake_frac,
+        };
+        crate::wetlands::update_wetlands(
+            &self.params.wetlands,
+            &inp,
+            &mut self.wetland_fraction,
+            &mut self.peat_m,
+            dt,
+        );
+    }
+
     /// Global box models, every tick so sea level and atmospheric forcing
     /// have no cadence beat: the carbon cycle, sea level, and the impact
     /// dust veil.

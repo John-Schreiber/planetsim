@@ -235,6 +235,7 @@ sim_units! {
     Myr = "Myr", q(myr());
     Gyr = "Gyr", q(gyr());
     PerS = "1/s", q(1.0 / s());
+    PerYr = "1/yr", q(1.0 / yr());
     PerMyr = "1/Myr", q(1.0 / myr());
     SPerM = "s/m", q(s() / m(1.0));
     MPerS = "m/s", q(m(1.0) / s());
@@ -317,6 +318,7 @@ macro_rules! unit_of {
     ("Myr") => { $crate::units::Myr };
     ("Gyr") => { $crate::units::Gyr };
     ("1/s") => { $crate::units::PerS };
+    ("1/yr") => { $crate::units::PerYr };
     ("1/Myr") => { $crate::units::PerMyr };
     ("s/m") => { $crate::units::SPerM };
     ("m/s") => { $crate::units::MPerS };

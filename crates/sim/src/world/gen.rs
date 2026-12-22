@@ -187,6 +187,8 @@ impl World {
             crust_grid,
             crust: Default::default(),
             cryosphere: crate::cryosphere::Cryosphere::default(),
+            wetland_fraction: vec![0.0; n],
+            peat_m: vec![0.0; n],
             coast_view: None,
             start_level,
             pending_plan: None,

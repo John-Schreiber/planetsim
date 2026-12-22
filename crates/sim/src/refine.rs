@@ -598,6 +598,38 @@ impl World {
             }
             self.cryosphere.record = rec;
         }
+        for field in [&mut self.wetland_fraction, &mut self.peat_m] {
+            if !field.is_empty() {
+                let old_f = std::mem::take(field);
+                let mut next_f = vec![0.0f64; n];
+                let mut k = 0;
+                while k < n {
+                    match remap.origin[k] {
+                        Origin::Same { old } => {
+                            next_f[k] = old_f[old as usize];
+                            k += 1;
+                        }
+                        Origin::Child { parent, .. } => {
+                            let v = old_f[parent as usize];
+                            next_f[k..k + 4].fill(v);
+                            k += 4;
+                        }
+                        Origin::Merged { first } => {
+                            let f = first as usize;
+                            let (mut sum, mut sa) = (0.0f64, 0.0f64);
+                            for (j, &v) in old_f.iter().enumerate().skip(f).take(4) {
+                                let a = remap.old_area(j);
+                                sum += v * a;
+                                sa += a;
+                            }
+                            next_f[k] = if sa > 0.0 { sum / sa } else { 0.0 };
+                            k += 1;
+                        }
+                    }
+                }
+                *field = next_f;
+            }
+        }
 
         drop(sp);
         let sp = crate::prof::span("refine/apply/climate");
