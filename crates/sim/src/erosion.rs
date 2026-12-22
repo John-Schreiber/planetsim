@@ -148,7 +148,10 @@ pub fn deposit(
 
 /// Landsliding: no land cell may stand more than `s_crit` (slope, m/m) above
 /// any neighbor, scaled per face by `(dist_km / reference_spacing_km)^(-scale_exp)`.
-/// One pass in stack order (lowest cells first) settles a whole mountain range.
+/// When `s_crit_leaf` is provided, each land cell uses its own `s_crit` value
+/// (e.g., from exposed rock material `sc` blended by rock weight and regolith
+/// cover) instead of the global `s_crit_ref`. One pass in stack order (lowest
+/// cells first) settles a whole mountain range.
 #[allow(clippy::too_many_arguments)]
 pub fn threshold_slopes(
     space: &Space,
@@ -157,6 +160,7 @@ pub fn threshold_slopes(
     sea: f64,
     radius_m: f64,
     s_crit_ref: f64,
+    s_crit_leaf: Option<&[f64]>,
     reference_spacing_km: f64,
     scale_exp: f64,
     per_face: &mut Vec<f64>,
@@ -164,11 +168,14 @@ pub fn threshold_slopes(
     let ref_km = reference_spacing_km.max(1e-6);
     // What each face allows (`s_crit · distance`) doesn't depend on the
     // heights: found for every face in parallel, then the sweep, which does.
+    // With per-leaf `s_crit_leaf`, `per_face` stores only the scaled distance
+    // factor and the sweep multiplies by the cell's own `s_crit`.
     per_face.resize(space.all_neighbours().len(), 0.0);
+    let face_s = if s_crit_leaf.is_some() { 1.0 } else { s_crit_ref };
     per_face.par_iter_mut().zip(space.all_neighbours().par_iter()).for_each(|(allow, nb)| {
         let dist_m = nb.dist * radius_m;
         let dist_km = dist_m / 1000.0;
-        let s_crit = s_crit_ref * (dist_km / ref_km).max(1e-6).powf_d(-scale_exp);
+        let s_crit = face_s * (dist_km / ref_km).max(1e-6).powf_d(-scale_exp);
         *allow = s_crit * dist_m;
     });
     for &i in stack {
@@ -176,9 +183,10 @@ pub fn threshold_slopes(
         if h[i] <= sea {
             continue;
         }
+        let s_i = s_crit_leaf.map_or(1.0, |s| s.get(i).copied().unwrap_or(s_crit_ref));
         let mut cap = h[i];
         for (nb, &allow) in space.neighbours(i).iter().zip(&per_face[space.neighbour_slots(i)]) {
-            cap = cap.min(h[nb.leaf as usize].max(sea) + allow);
+            cap = cap.min(h[nb.leaf as usize].max(sea) + s_i * allow);
         }
         h[i] = cap;
     }
@@ -308,5 +316,66 @@ mod tests {
         let mut scratch = Vec::new();
         let substeps = diffuse(&space, &mut h, &area, r, 0.0, 20.0, 0.05, 60.0, 1.0, 1e5, &mut scratch, &mut Vec::new());
         assert_eq!(substeps, 1, "expected 1 substep at ~1 km spacing, got {substeps}");
+    }
+
+    /// Hard rock (granite: low k, high sc) retains steeper slopes than soft
+    /// rock (red shale: high k, low sc) under `threshold_slopes` and
+    /// `stream_power`, and both runs are bit-for-bit deterministic.
+    #[test]
+    fn hard_rock_retains_steeper_slopes_than_soft_rock() {
+        use sim_detail::tables::MaterialId;
+
+        let granite = MaterialId::of("core:granite").props();
+        let shale = MaterialId::of("core:red_shale").props();
+        assert!(granite.k < shale.k, "granite k should be lower than shale k");
+        assert!(granite.sc > shale.sc, "granite sc should be higher than shale sc");
+
+        let space = crate::grid::uniform(3, 1);
+        let n = space.len();
+        let r = 6.371e6;
+        let sea = 0.0;
+        let s_ref = 0.1;
+        let w_rock = 0.5;
+        let ref_km = 60.0;
+        let scale_exp = 0.5;
+
+        // Place a steep spire at leaf 0 above a sea-level base, tall enough
+        // to engage `threshold_slopes` for both rocks on a coarse grid.
+        let run = |mat_k: f64, mat_sc: f64| -> (f64, f64) {
+            let mut h = vec![0.0; n];
+            h[0] = 500_000.0;
+            let mut stack: Vec<u32> = (1..n as u32).collect();
+            stack.push(0);
+            let mut per_face = Vec::new();
+            let s_cell = (s_ref + (mat_sc - s_ref) * w_rock).clamp(0.01, 5.0);
+            let s_leaf = vec![s_cell; n];
+            threshold_slopes(&space, &mut h, &stack, sea, r, s_ref, Some(&s_leaf), ref_km, scale_exp, &mut per_face);
+            let after_threshold = h[0];
+
+            let mut flow = Flow::new(n);
+            flow.receiver[0] = 1;
+            flow.receiver_dist_m.fill(100_000.0);
+            flow.stack = stack;
+            flow.filled = h.clone();
+            flow.erosive_discharge.fill(1e6);
+            let erod = vec![mat_k.powf_d(w_rock); n];
+            stream_power(&mut h, &flow, sea, 5e-5, &erod, 0.4, 1e5);
+            (after_threshold, h[0])
+        };
+
+        let (g_thr_a, g_end_a) = run(granite.k, granite.sc);
+        let (g_thr_b, g_end_b) = run(granite.k, granite.sc);
+        let (s_thr, s_end) = run(shale.k, shale.sc);
+
+        assert_eq!((g_thr_a, g_end_a), (g_thr_b, g_end_b), "erosion must be deterministic");
+        assert!(g_thr_a < 500_000.0 && s_thr < 500_000.0, "both rocks should engage threshold_slopes");
+        assert!(
+            g_thr_a > s_thr,
+            "granite threshold height ({g_thr_a}) should exceed shale ({s_thr})"
+        );
+        assert!(
+            g_end_a > s_end,
+            "granite final height ({g_end_a}) should exceed shale ({s_end})"
+        );
     }
 }

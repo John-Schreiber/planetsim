@@ -32,17 +32,18 @@ impl World {
         // rock erodibility scales by `k^surface.rock_erodibility_weight` (0e E2).
         let k_reg = p.regolith_erodibility;
         let w_rock = p.rock_erodibility_weight;
-        let covered: Option<Vec<f64>> = (k_reg != 1.0 || w_rock > 0.0).then(|| {
-            let d = p.regolith_depth_m.max(1e-9);
+        let d_reg = p.regolith_depth_m.max(1e-9);
+        let (covered, rock_s_crit): (Option<Vec<f64>>, Option<Vec<f64>>) = if k_reg != 1.0 || w_rock > 0.0 {
             let _sp = crate::prof::span("surface/covered");
             let sp = crate::prof::span("surface/exposed_materials");
             let rock = if w_rock > 0.0 { self.exposed_materials() } else { Vec::new() };
             drop(sp);
             let (erod, reg) = (self.fields.values(H.erodibility), self.fields.values(H.regolith));
-            (0..erod.len())
+            let s_ref = p.threshold_slope;
+            let cov: Vec<f64> = (0..erod.len())
                 .into_par_iter()
                 .map(|i| {
-                    let cover = 1.0 - (-reg[i] / d).exp_d();
+                    let cover = 1.0 - (-reg[i] / d_reg).exp_d();
                     let k_rock = if w_rock > 0.0 {
                         rock[i].props().k.powf_d(w_rock)
                     } else {
@@ -50,8 +51,22 @@ impl World {
                     };
                     erod[i] * (k_rock * (1.0 - cover) + k_reg * cover)
                 })
-                .collect()
-        });
+                .collect();
+            let sc = (w_rock > 0.0).then(|| {
+                (0..erod.len())
+                    .into_par_iter()
+                    .map(|i| {
+                        let cover = 1.0 - (-reg[i] / d_reg).exp_d();
+                        let mat_sc = rock[i].props().sc;
+                        let rock_sc = (s_ref + (mat_sc - s_ref) * w_rock).clamp(0.01, 5.0);
+                        rock_sc * (1.0 - cover) + s_ref * cover
+                    })
+                    .collect()
+            });
+            (Some(cov), sc)
+        } else {
+            (None, None)
+        };
         let (elev, erod) = self.fields.values_mut2(H.elevation, H.erodibility);
         let erod: &[f64] = covered.as_deref().unwrap_or(erod);
         timings.surface_parts.prep += t_part.elapsed();
@@ -123,6 +138,7 @@ impl World {
             sea,
             p.radius_m,
             p.threshold_slope,
+            rock_s_crit.as_deref(),
             p.reference_spacing_km,
             p.threshold_slope_scale_exp,
             &mut self.per_face,
